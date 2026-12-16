@@ -14,6 +14,26 @@ model.
   carries: a pairing link, an MCP sign-in approval, a link code from a linked environment, and a
   guest link (which reads a thread). Revoking is not capped by the caller's scopes. Admitting a
   T3 Connect device is not delegation; see [T3 Connect](./06_t3-connect.md).
+- **`browser-host:serve` is paired, never held.** It lets a browser extension take preview
+  requests on its own socket and grants no RPC. No client grant includes it, so a client cannot
+  pose as the user's browser by default. A session holding `preview:operate` may put it in a
+  pairing link (`authScopeDelegatedBy`), since hosting browser automation is already part of
+  operating previews. Its socket takes only a session with a proof key, and only through a
+  `browser-host` ticket bound to that key: the upgrade has no token or cookie fallback, so a
+  copied credential cannot serve as the user's browser. The id a host is known by is derived
+  from its session, not taken from the browser: thread bindings name that id, so no other
+  session can take a host's place or the threads bound to it, and a session that ends takes its
+  bindings with it. What those browsers have open (tab titles, URLs) is read with
+  `preview:operate`, not `orchestration:read`, so a read-only client never sees it.
+- **A browser pairs on its own only with T3 Code on its own computer.** Any page can mark itself
+  as T3 Code and offer a pairing link, so the extension takes a link only for the page's own
+  server, and pairs without asking only when that server is on loopback, where no website can
+  stand one up. A T3 Code on another machine waits for the user's answer in the popup. The
+  `/pair-browser` page never redeems its token: it is for the extension, which reads it from the
+  URL, and a sign-in there would hand the browser a session it did not ask for. That page may
+  list pairing links for other environments (`also=`), which the extension takes without asking
+  only after the page's own one-time token pairs: any site can send a browser to a loopback URL
+  with a hash it wrote, and only this computer's T3 Code can mint that token.
 - **Why the default grant includes management scopes.** `terminal:operate` and
   `orchestration:operate` already grant OS-user execution (which can invoke `t3 auth session issue`),
   so withholding access or relay management from the default grant would not be a real boundary.
@@ -26,8 +46,8 @@ model.
   stay stable; T3 Connect, CLI, and desktop sessions never self-renew so revoking/unlinking cuts
   them off.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
-  over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
-  proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
+  over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC and browser-host
+  tickets stay proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
   and checks its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
@@ -128,6 +148,50 @@ model.
   there is and is taken as the person's answer.
   What those files go on to run, such as a package script or a file they source, is not part of
   the digest, so an approval is for the named files and not for everything the push executes.
+- **The user's own browser serves only this environment's threads.** A paired browser carries the
+  user's signed-in sessions and may run on another machine, so full access to this environment's
+  OS user does not imply it. A preview call reaches one only from a turn in a thread of this
+  environment, including subagents and turns another agent started: never from an outside MCP
+  client, a thread a linked environment started (unless adopted), a workflow, or a scheduled run,
+  and never when that cannot be read. Such a turn in a thread bound to the user's browser is refused
+  rather than moved to the built-in preview without saying so, and it cannot change where the
+  thread's later calls go. The check runs on every call in
+  [`browserHost.ts`](../../apps/server/src/mcp/toolkits/preview/browserHost.ts); the broker routes
+  to an external browser only when a call names it.
+- **The browser extension is its own judge of what an agent may load.** The environment asks; the
+  extension ([`apps/browser-extension`](../../apps/browser-extension)) decides, because a paired
+  browser may belong to a different machine and holds the user's signed-in sessions. It acts only
+  in tabs it opened for a thread and in a tab the user handed over from its popup, which the
+  environment can list but never ask for: the first thread to name one keeps it, and letting go of
+  it never closes it. It refuses in every case a page that is not http(s), T3 Code's
+  own pages (an agent there could answer its own approvals), and the browser's loopback and
+  private network, tailnets included, unless the user allows that network for the environment
+  ([`PagePolicy.ts`](../../apps/browser-extension/src/background/PagePolicy.ts)). That setting is
+  the user's, shown in the popup, and starts on only for a pairing through a loopback address: a
+  forwarded port looks like a local environment and is not one, so the address alone decides
+  nothing for good. It is permission to reach the browser's network and no claim about where the
+  environment runs: the extension reports `loopbackShared`, which sends the environment's own
+  `localhost` pages to this browser, only when the setting is on and the pairing address is
+  loopback. Only the per-site question is
+  the environment's to waive, through `autoAllowOrigins`; a paired environment is therefore
+  trusted with every public site, and pairing is the decision that grants it. Pairing from an
+  open tab believes the hosted app, or a page that offers its own origin, and nothing else.
+- **Keeping an agent tab off the local network has two halves, and the second is after the
+  fact.** Request rules block by the URL's text before anything is sent. A public name that
+  resolves to a private address passes them, and no WebExtension API can refuse a request by the
+  address it resolves to. So the extension reads the address each response in a protected tab
+  came from and, when it is private, blanks the tab and refuses every later request on it. The
+  request was already sent and the page's own script may have read the answer; what is prevented
+  is the agent reading it. Responses the worker was not running for go unseen, as do requests a
+  page's service or shared worker makes, which belong to no tab and so match neither the rules
+  nor the watcher, and behind a local
+  proxy Chromium reports the proxy's address, which stops every tab until the user allows the
+  local network. A browser without both halves (Safari) serves only an environment the user
+  allowed on the local network.
+- **What a user allowed belongs to the address they allowed it for.** An environment names
+  itself, so the extension refuses to pair an address that claims the id of an environment it
+  already holds at another origin, before sending it a credential. Otherwise a look-alike
+  server would take over the real one's entry and its "always allow" sites.
 - **Peer-link client pairing.** Only a full-access peer link may mint a one-time client pairing on
   the linked environment (since full-access agents can already run `t3 auth pairing create`). The
   linked side enforces this itself, and the operation stays a human-triggered RPC/HTTP route rather

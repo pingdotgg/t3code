@@ -1,4 +1,6 @@
 import {
+  BUILTIN_BROWSER_HOST_ID,
+  ExternalBrowserThreadBinding,
   PREVIEW_AUTOMATION_V1_OPERATIONS,
   PreviewAutomationClientDisconnectedError,
   PreviewAutomationControlInterruptedError,
@@ -21,34 +23,60 @@ import {
   PreviewAutomationTimeoutDetail,
   PreviewAutomationUnsupportedClientError,
   PreviewTabId,
+  type ExternalBrowserHostSummary,
+  type ExternalBrowserTabSummary,
   type PreviewAutomationError,
   type PreviewAutomationOperation,
   type PreviewAutomationHost,
   type PreviewAutomationHostFocus,
   type PreviewAutomationResponse,
   type PreviewAutomationStreamEvent,
+  type ThreadId,
 } from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import type * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
+import * as ServerConfig from "../config.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 const HOST_RESPONSE_GRACE_MS = 1_000;
+const THREAD_BINDINGS_FILE = "external-browser-bindings.json";
+
+const ThreadBindingsJson = Schema.fromJsonString(Schema.Array(ExternalBrowserThreadBinding));
+const decodeThreadBindings = Schema.decodeUnknownEffect(ThreadBindingsJson);
+const encodeThreadBindings = Schema.encodeSync(ThreadBindingsJson);
+
+/** What a browser of the user's says about itself; the built-in preview hosts have none. */
+export type ExternalBrowserHost = Pick<
+  ExternalBrowserHostSummary,
+  "label" | "browserName" | "os" | "loopbackShared"
+>;
 
 export interface PreviewAutomationInvokeInput {
   readonly scope: McpInvocationContext.McpThreadInvocationScope;
   readonly operation: PreviewAutomationOperation;
   readonly input: unknown;
   readonly tabId?: PreviewTabId;
+  /**
+   * The user's browser to run this in, and nowhere else. Without it the request stays in the
+   * built-in preview. Only a caller that checked the thread may use that browser sets it.
+   */
+  readonly browserHostId?: string;
+  /** Lets the user's browser reach a new site without asking; a full-access thread's setting. */
+  readonly autoAllowOrigins?: boolean;
   readonly timeoutMs?: number;
   /** Background metadata reads must not change the agent's current tab. */
   readonly updateCurrentTab?: boolean;
@@ -57,6 +85,8 @@ export interface PreviewAutomationInvokeInput {
 
 export interface PreviewAutomationConnectOptions {
   readonly preferred?: boolean;
+  /** Marks a browser of the user's: it serves only requests that name it. */
+  readonly external?: ExternalBrowserHost;
 }
 
 export class PreviewAutomationBroker extends Context.Service<
@@ -67,6 +97,41 @@ export class PreviewAutomationBroker extends Context.Service<
       options?: PreviewAutomationConnectOptions,
     ) => Effect.Effect<Stream.Stream<PreviewAutomationStreamEvent>>;
     readonly focusHost: (host: PreviewAutomationHostFocus) => Effect.Effect<void>;
+    /** What a browser of the user's says of the tabs they handed over; each call replaces the last. */
+    readonly setHandedTabs: (
+      host: Pick<PreviewAutomationHostFocus, "clientId" | "connectionId">,
+      tabs: ReadonlyArray<ExternalBrowserTabSummary>,
+    ) => Effect.Effect<void>;
+    readonly listExternalHosts: (
+      environmentId: PreviewAutomationHost["environmentId"],
+    ) => Effect.Effect<
+      ReadonlyArray<
+        ExternalBrowserHost & {
+          readonly clientId: string;
+          /** The user's own tabs there that they handed to an agent. */
+          readonly handedTabs: ReadonlyArray<ExternalBrowserTabSummary>;
+          /** False for a browser that takes no agent work, such as one that cannot open a tab. */
+          readonly canOpen: boolean;
+        }
+      >
+    >;
+    /**
+     * Where a thread's preview calls go, kept across restarts: a browser's id, or
+     * `BUILTIN_BROWSER_HOST_ID` to stay in T3's own preview. `null` leaves the thread to the
+     * user's default. `ifStill` drops the write when the binding has changed from that value.
+     */
+    readonly bindThread: (
+      threadId: ThreadId,
+      clientId: string | null,
+      options?: { readonly ifStill: string | null },
+    ) => Effect.Effect<void>;
+    /** Forgets every thread's choice of these browsers, which can never connect again. */
+    readonly unbindHosts: (isGone: (clientId: string) => boolean) => Effect.Effect<void>;
+    readonly getThreadBinding: (threadId: ThreadId) => Effect.Effect<string | null>;
+    /** Threads bound to a browser; a thread that chose the built-in preview is not listed. */
+    readonly listThreadBindings: Effect.Effect<ReadonlyArray<ExternalBrowserThreadBinding>>;
+    /** The current browser bindings, then every change to them. */
+    readonly threadBindingChanges: Stream.Stream<ReadonlyArray<ExternalBrowserThreadBinding>>;
     readonly respond: (
       response: PreviewAutomationResponse,
     ) => Effect.Effect<void, PreviewAutomationError>;
@@ -83,6 +148,8 @@ interface ClientConnection {
   readonly supportedOperations: ReadonlySet<PreviewAutomationOperation>;
   readonly focused: boolean;
   readonly preferred: boolean;
+  readonly external?: ExternalBrowserHost;
+  readonly handedTabs: ReadonlyArray<ExternalBrowserTabSummary>;
   readonly liveTabs: NonNullable<PreviewAutomationHostFocus["liveTabs"]>;
   readonly focusOrder: number;
   readonly queue: Queue.Queue<PreviewAutomationStreamEvent, Cause.Done>;
@@ -92,6 +159,8 @@ interface PendingRequest {
   readonly queue: ClientConnection["queue"];
   readonly deferred: Deferred.Deferred<unknown, PreviewAutomationError>;
   readonly context: PreviewAutomationRequestErrorContext;
+  /** The host words its own refusals for the agent: the server's browser, or the user's. */
+  readonly showsReason: boolean;
 }
 
 /** A lease belongs to this exact connectionId/queue; replacing the host invalidates it. */
@@ -181,6 +250,44 @@ const supportsOperation = (
   operation: PreviewAutomationOperation,
 ): boolean => connection.supportedOperations.has(operation);
 
+/**
+ * The host a request goes to. A request that names the user's browser goes there or nowhere, and
+ * every other request stays among the built-in hosts, on the one already assigned if any.
+ */
+const routeRequest = (
+  clients: BrokerState["clients"],
+  assigned: ClientConnection | undefined,
+  input: Pick<PreviewAutomationInvokeInput, "scope" | "operation" | "tabId" | "browserHostId">,
+): ClientConnection | undefined => {
+  const serves = (host: ClientConnection) =>
+    host.environmentId === input.scope.environmentId && supportsOperation(host, input.operation);
+  if (input.browserHostId !== undefined) {
+    const host = clients.get(input.browserHostId);
+    return host?.external !== undefined && serves(host) ? host : undefined;
+  }
+  // Pin interactions to one desktop runtime so cookie/DOM state cannot jump between hosts.
+  if (assigned !== undefined) return serves(assigned) ? assigned : undefined;
+  const ownsTargetTab = (host: ClientConnection, visibleOnly = false) =>
+    host.liveTabs.some(
+      (tab) =>
+        tab.threadId === input.scope.thread.threadId &&
+        (!visibleOnly || tab.visible === true) &&
+        (input.tabId === undefined || tab.tabId === input.tabId),
+    );
+  return Array.from(clients.values())
+    .filter((host) => host.external === undefined && serves(host))
+    .sort(
+      (left, right) =>
+        Number(input.tabId !== undefined && ownsTargetTab(right)) -
+          Number(input.tabId !== undefined && ownsTargetTab(left)) ||
+        Number(right.preferred) - Number(left.preferred) ||
+        Number(ownsTargetTab(right, true)) - Number(ownsTargetTab(left, true)) ||
+        Number(ownsTargetTab(right)) - Number(ownsTargetTab(left)) ||
+        Number(right.focused) - Number(left.focused) ||
+        right.focusOrder - left.focusOrder,
+    )[0];
+};
+
 type RemoteDetailKind = "null" | "array" | "object" | "string" | "number" | "boolean";
 
 function remoteDetailKind(detail: unknown): RemoteDetailKind {
@@ -225,7 +332,7 @@ const truncateReason = (reason: string): string => {
 const decodeTimeoutDetail = Schema.decodeUnknownOption(PreviewAutomationTimeoutDetail);
 
 const classifyResponseError = (
-  context: PreviewAutomationRequestErrorContext,
+  { context, showsReason }: PendingRequest,
   error: NonNullable<PreviewAutomationResponse["error"]>,
 ): PreviewAutomationError => {
   const remoteDiagnostics = {
@@ -362,15 +469,48 @@ const classifyResponseError = (
       return new PreviewAutomationExecutionError({
         ...context,
         ...remoteDiagnostics,
-        ...(context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
-          ? { reason: truncateReason(error.message) }
-          : {}),
+        ...(showsReason ? { reason: truncateReason(error.message) } : {}),
       });
   }
 };
 
 export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
   const random = yield* SecureRandom.SecureRandom;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const bindingsPath = path.join((yield* ServerConfig.ServerConfig).stateDir, THREAD_BINDINGS_FILE);
+  const bindings = yield* SubscriptionRef.make<ReadonlyMap<ThreadId, string>>(
+    yield* fileSystem.readFileString(bindingsPath).pipe(
+      Effect.flatMap(decodeThreadBindings),
+      Effect.map((saved) => new Map(saved.map((binding) => [binding.threadId, binding.clientId]))),
+      Effect.catchIf(
+        (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
+        () => Effect.succeed(new Map<ThreadId, string>()),
+      ),
+      Effect.catch((cause) =>
+        Effect.logWarning("external browser bindings could not be read", { cause }).pipe(
+          Effect.as(new Map<ThreadId, string>()),
+        ),
+      ),
+    ),
+  );
+  const toBindingList = (current: ReadonlyMap<ThreadId, string>) =>
+    Array.from(current, ([threadId, clientId]) => ({ threadId, clientId }));
+  const toBrowserBindingList = (current: ReadonlyMap<ThreadId, string>) =>
+    toBindingList(current).filter((binding) => binding.clientId !== BUILTIN_BROWSER_HOST_ID);
+  // A binding that could not be saved still holds until the server restarts.
+  const saveBindings = (next: ReadonlyMap<ThreadId, string>) =>
+    writeFileStringAtomically({
+      filePath: bindingsPath,
+      contents: `${encodeThreadBindings(toBindingList(next))}\n`,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("external browser bindings could not be saved", { cause }),
+      ),
+      Effect.as(next),
+    );
   const state = yield* SynchronizedRef.make<BrokerState>({
     clients: new Map(),
     assignments: new Map(),
@@ -431,7 +571,9 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       supportedOperations: new Set(host.supportedOperations ?? PREVIEW_AUTOMATION_V1_OPERATIONS),
       focused: false,
       preferred: options?.preferred ?? false,
+      ...(options?.external === undefined ? {} : { external: options.external }),
       liveTabs: [],
+      handedTabs: [],
       focusOrder: 0,
       queue,
     };
@@ -495,6 +637,67 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     });
   });
 
+  const setHandedTabs: PreviewAutomationBroker["Service"]["setHandedTabs"] = Effect.fn(
+    "PreviewAutomationBroker.setHandedTabs",
+  )(function* (host, tabs) {
+    yield* SynchronizedRef.update(state, (current) => {
+      const known = current.clients.get(host.clientId);
+      if (known?.connectionId !== host.connectionId) return current;
+      return {
+        ...current,
+        clients: new Map(current.clients).set(host.clientId, {
+          ...known,
+          handedTabs: tabs.filter((tab) => tab.handedOver),
+        }),
+      };
+    });
+  });
+
+  const listExternalHosts: PreviewAutomationBroker["Service"]["listExternalHosts"] = Effect.fn(
+    "PreviewAutomationBroker.listExternalHosts",
+  )(function* (environmentId) {
+    const { clients } = yield* SynchronizedRef.get(state);
+    return Array.from(clients.values()).flatMap((host) =>
+      host.external !== undefined && host.environmentId === environmentId
+        ? [
+            {
+              clientId: host.clientId,
+              canOpen: supportsOperation(host, "open"),
+              handedTabs: host.handedTabs,
+              ...host.external,
+            },
+          ]
+        : [],
+    );
+  });
+
+  const bindThread: PreviewAutomationBroker["Service"]["bindThread"] = Effect.fn(
+    "PreviewAutomationBroker.bindThread",
+  )(function* (threadId, clientId, options) {
+    yield* SubscriptionRef.updateEffect(bindings, (current) => {
+      const bound = current.get(threadId) ?? null;
+      if (bound === clientId || (options !== undefined && bound !== options.ifStill)) {
+        return Effect.succeed(current);
+      }
+      const next = new Map(current);
+      if (clientId === null) next.delete(threadId);
+      else next.set(threadId, clientId);
+      return saveBindings(next);
+    });
+  });
+
+  const unbindHosts: PreviewAutomationBroker["Service"]["unbindHosts"] = Effect.fn(
+    "PreviewAutomationBroker.unbindHosts",
+  )(function* (isGone) {
+    yield* SubscriptionRef.updateEffect(bindings, (current) => {
+      const next = new Map(Array.from(current).filter(([, clientId]) => !isGone(clientId)));
+      return next.size === current.size ? Effect.succeed(current) : saveBindings(next);
+    });
+  });
+
+  const getThreadBinding: PreviewAutomationBroker["Service"]["getThreadBinding"] = (threadId) =>
+    SubscriptionRef.get(bindings).pipe(Effect.map((current) => current.get(threadId) ?? null));
+
   const respond: PreviewAutomationBroker["Service"]["respond"] = Effect.fn(
     "PreviewAutomationBroker.respond",
   )(function* (response) {
@@ -518,7 +721,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       yield* Deferred.fail(
         pending.deferred,
         response.error
-          ? classifyResponseError(pending.context, response.error)
+          ? classifyResponseError(pending, response.error)
           : new PreviewAutomationMalformedResponseError(pending.context),
       );
     }
@@ -541,38 +744,15 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       const assignmentKey = hostAssignmentKey(input.scope);
       const assigned = assignments.get(assignmentKey);
       const assignedConnection = assigned ? current.clients.get(assigned.clientId) : undefined;
-      const hasLiveAssignment = assignedConnection?.environmentId === input.scope.environmentId;
-      // Pin interactions to one desktop runtime so cookie/DOM state cannot jump between hosts.
-      const ownsTargetTab = (host: ClientConnection, visibleOnly = false) =>
-        host.liveTabs.some(
-          (tab) =>
-            tab.threadId === input.scope.thread.threadId &&
-            (!visibleOnly || tab.visible === true) &&
-            (input.tabId === undefined || tab.tabId === input.tabId),
-        );
-      const connection =
-        hasLiveAssignment && supportsOperation(assignedConnection, input.operation)
+      const liveAssignment =
+        assignedConnection?.environmentId === input.scope.environmentId
           ? assignedConnection
-          : hasLiveAssignment
-            ? undefined
-            : Array.from(current.clients.values())
-                .filter(
-                  (host) =>
-                    host.environmentId === input.scope.environmentId &&
-                    supportsOperation(host, input.operation),
-                )
-                .sort(
-                  (left, right) =>
-                    Number(input.tabId !== undefined && ownsTargetTab(right)) -
-                      Number(input.tabId !== undefined && ownsTargetTab(left)) ||
-                    Number(right.preferred) - Number(left.preferred) ||
-                    Number(ownsTargetTab(right, true)) - Number(ownsTargetTab(left, true)) ||
-                    Number(ownsTargetTab(right)) - Number(ownsTargetTab(left)) ||
-                    Number(right.focused) - Number(left.focused) ||
-                    right.focusOrder - left.focusOrder,
-                )[0];
+          : undefined;
+      const connection = routeRequest(current.clients, liveAssignment, input);
       if (!connection) {
-        if (!hasLiveAssignment) assignments.delete(assignmentKey);
+        if (input.browserHostId === undefined && liveAssignment === undefined) {
+          assignments.delete(assignmentKey);
+        }
         return [undefined, { ...current, assignments }] as const;
       }
       // First open may install Chromium for ten minutes; keep it alive without replaying effects.
@@ -582,15 +762,18 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         assigned !== undefined &&
         assigned.connectionId === connection.connectionId &&
         assigned.queue === connection.queue;
-      assignments.set(assignmentKey, {
-        clientId: connection.clientId,
-        connectionId: connection.connectionId,
-        queue: connection.queue,
-        ...(canReuseAssignedTab && assigned.tabId !== undefined ? { tabId: assigned.tabId } : {}),
-        ...(canReuseAssignedTab && assigned.tabSequence !== undefined
-          ? { tabSequence: assigned.tabSequence }
-          : {}),
-      });
+      // The user's browser keeps its own current tab, and the built-in assignment outlives a visit there.
+      if (connection.external === undefined) {
+        assignments.set(assignmentKey, {
+          clientId: connection.clientId,
+          connectionId: connection.connectionId,
+          queue: connection.queue,
+          ...(canReuseAssignedTab && assigned.tabId !== undefined ? { tabId: assigned.tabId } : {}),
+          ...(canReuseAssignedTab && assigned.tabSequence !== undefined
+            ? { tabSequence: assigned.tabSequence }
+            : {}),
+        });
+      }
 
       const requestSequence = current.requestSequence;
       const requestId = `preview-${requestSequence}`;
@@ -610,7 +793,14 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         ...selectorDiagnostics,
       };
       const pending = new Map(current.pending);
-      pending.set(requestId, { queue: connection.queue, deferred, context });
+      pending.set(requestId, {
+        queue: connection.queue,
+        deferred,
+        context,
+        showsReason:
+          connection.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID ||
+          connection.external !== undefined,
+      });
       return [
         { connection, requestId, requestContext: context, requestSequence },
         { ...current, assignments, pending, requestSequence: current.requestSequence + 1 },
@@ -652,6 +842,9 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             tabId: requestContext.tabId,
             tabIdExplicit: input.tabId !== undefined,
             agentSessionId: hostAssignmentKey(input.scope),
+            ...(connection.external === undefined
+              ? {}
+              : { autoAllowOrigins: input.autoAllowOrigins === true }),
             operation: input.operation,
             input: input.input,
             timeoutMs,
@@ -674,9 +867,11 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         onNone: Effect.fnUntraced(function* () {
           // Never replay possibly applied actions; slow metadata reads must not evict the host.
           // The in-process server browser is shared by every thread and cannot hang its stream.
+          // The user's browser answers a heartbeat, so one slow page does not disconnect it.
           if (
             input.updateCurrentTab !== false &&
-            connection.clientId !== SERVER_BROWSER_AUTOMATION_CLIENT_ID
+            connection.clientId !== SERVER_BROWSER_AUTOMATION_CLIENT_ID &&
+            connection.external === undefined
           ) {
             yield* disconnect(connection.clientId, connection.queue, true);
           }
@@ -738,7 +933,31 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     return result;
   });
 
-  return PreviewAutomationBroker.of({ connect, focusHost, respond, invoke });
+  return PreviewAutomationBroker.of({
+    connect,
+    focusHost,
+    setHandedTabs,
+    listExternalHosts,
+    bindThread,
+    unbindHosts,
+    getThreadBinding,
+    listThreadBindings: SubscriptionRef.get(bindings).pipe(Effect.map(toBrowserBindingList)),
+    // A thread choosing the built-in preview changes the store but not this list.
+    threadBindingChanges: SubscriptionRef.changes(bindings).pipe(
+      Stream.map(toBrowserBindingList),
+      Stream.changesWith(
+        (previous, next) =>
+          previous.length === next.length &&
+          previous.every(
+            (binding, index) =>
+              binding.threadId === next[index]?.threadId &&
+              binding.clientId === next[index]?.clientId,
+          ),
+      ),
+    ),
+    respond,
+    invoke,
+  });
 }).pipe(Effect.withSpan("PreviewAutomationBroker.make"));
 
 export const layer = Layer.effect(PreviewAutomationBroker, make);

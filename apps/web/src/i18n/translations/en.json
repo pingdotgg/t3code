@@ -8245,7 +8245,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8254,7 +8258,11 @@
           [
             "term",
             "select",
-            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13384,7 +13392,17 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "0132728080519974": [
     "Failed to copy ",
@@ -15057,7 +15075,14 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -15089,10 +15114,24 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -15780,7 +15819,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -23346,7 +23394,142 @@
   "a0a40e4f3b7652dd": [["label"], " entries"],
   "6bfbb7478e35f0f6": "dictionary",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" ", "via", " ", { "i": 3, "v": "v" }] }
-  ]
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "via",
+        " ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "858c1ce9c11c3d3b": "Browser extension",
+  "b0a959d075326d75": "Use built-in preview",
+  "9bf24d5402b462ce": "Allow",
+  "3fb87663d8f8e876": "Deny",
+  "5cd45b9450dc3f03": "The browser this thread uses is offline.",
+  "c288db0326a57bfd": [
+    "The agent wants to open",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "in ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
+  ],
+  "990bf87c57dceaf0": ["Waiting for you in ", ["browser"], ": ", ["reason"]],
+  "682120668092bfe6": "Browser extension",
+  "63c413a1d389645f": "Clipboard API is unavailable while copying the pairing link.",
+  "1aa131cb2d227297": "Failed to copy the pairing link to the clipboard.",
+  "53c4604934687984": "Click the T3 Code icon in the browser's toolbar and pair it with this environment.",
+  "117727419beeec46": "Open chrome://extensions and turn on Developer mode.",
+  "79fc97bf1259f9f4": "Choose Load unpacked and pick the folder above. If it is already loaded from there, press its reload button instead.",
+  "17b976fa7a6abe93": "Open about:debugging#/runtime/this-firefox.",
+  "2fef3278b0c82c3b": "Choose Load Temporary Add-on and pick manifest.json in the folder above. Firefox forgets a temporary add-on when it quits, so load it again after a restart.",
+  "dc930ccdd4120f24": "Run the command above in Terminal. Safari runs an extension only from inside an app, which Xcode builds.",
+  "7c9fe01ca15c8b9e": "Run the Xcode project it opens.",
+  "a37ebf15952c1f0f": "In Safari, allow unsigned extensions in the Develop menu, then turn the extension on in Settings > Extensions.",
+  "3edb8498db481a34": "The extension could not be installed.",
+  "3c55d32dedeba5be": "Pairing link copied",
+  "578bd4f6f9eca16f": "Paste it in the extension's popup. It works once.",
+  "54d0c099d80ac898": "Could not create a pairing link",
+  "b686846a1f0546bf": "Copy",
+  "13ab126d95864558": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "No agent tabs",
+        "one": [["count"], " agent tab"],
+        "other": [["count"], " agent tabs"]
+      }
+    ]
+  ],
+  "6b534eb162c35405": "Connected",
+  "8c100161d174cd74": "Agents open pages in a browser you paired instead of the built-in preview, whenever one is connected.",
+  "4188ac08f31cc60b": "Reset prefer your own browser to default",
+  "1ad25441a030d246": "Prefer your own browser",
+  "9d39351a386f6bd8": "The extension is in this folder on this machine:",
+  "fd5ff285faaa83f7": "Install extension",
+  "db7c02434be02f06": "Run this on the machine your browser runs on. It unpacks the extension and prints how to load it.",
+  "41b03ef216bdd3f2": "Or download the .zip",
+  "7b2d432b8f06eafa": "Copy pairing link",
+  "c33d49269f25919d": "Install the extension, then pair it from its toolbar popup. A paired browser only serves agent tabs. Chromium covers Chrome, Edge, Brave and Arc; Firefox covers Zen.",
+  "95160674726394cc": "Your browser",
+  "abc868b17260ae00": "external chrome firefox safari extension agent tabs default preview",
+  "42e6f09b5f67cc91": "Connect your browser",
+  "da476a48df99476a": "external chrome chromium edge brave arc firefox zen safari extension install pair",
+  "46a7ecbf36b4e7db": "pairing link connected browsers revoke",
+  "de0acd7f0a0ee3fe": "The connection to this environment is not encrypted, so the download could be changed on the way. Download it on a network you trust, or reach the environment over HTTPS, for example with Tailscale Serve.",
+  "e6aa710856d09a59": "Download the .zip",
+  "a32028fe2e57ff95": "This browser is paired",
+  "8b3826e5d5885068": "Agents can now open tabs here. You can close this tab.",
+  "06500ef658d1b949": "Could not pair this browser",
+  "f7ce5738131ce92c": "Pairing this browser with T3 Code",
+  "e3069ead7cbc24bc": "The T3 Code extension in this browser is finishing the pairing.",
+  "ee83d95b130dd382": "Could not open the pairing link",
+  "4bdaa847094eb112": "Pair a browser",
+  "55ea513f5665ac78": "Opens a one-time link in your default browser. The T3 Code extension there pairs on its own.",
+  "101701866d439788": "Nothing happening? Install the T3 Code extension in this browser and this page pairs it, without reopening the link.",
+  "7f767faec6ae9d3c": "Opened in your default browser",
+  "eb701f69b01e07d5": ["T3 Code could not open ", ["browser"], " directly."],
+  "4a17f506df9dc0ea": "Set up",
+  "4dcc0a103b38196c": "Not available over T3 Connect yet.",
+  "578d3ea623a5d51b": "You need access to share and to operate previews here. Ask its owner for a pairing link, then paste it in the extension's popup.",
+  "2fa3930852ead31e": ["Could not pair with ", ["environment"]],
+  "c647e72869dd48e8": [
+    "Agents on the checked environments can open tabs in ",
+    ["browser"],
+    ". On supervised threads, you approve each new site."
+  ],
+  "69ef4c7d05b13dc9": "Pair",
+  "76a78a9812fb337b": "This computer. The pairing page opens from here.",
+  "0fbc2f67a9e4ccb3": ["Could not disconnect ", ["browser"]],
+  "ad042c2ce4bd26cb": "Your browsers",
+  "26895edc1cae8590": "Each browser you paired, and the environments whose agents can open tabs in it.",
+  "e5984bc42423aaf1": "Not paired yet. Set up pairs it with your environments.",
+  "b20ab57bdb5f3afc": ["Connected to ", ["environment"]],
+  "b61b6a6d288ac23f": [
+    "Connected to ",
+    ["environment"],
+    " and ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more"],
+        "other": [["count"], " more"]
+      }
+    ]
+  ],
+  "4f1110f45e3d21f1": "Manage",
+  "5fac1e73c54e0d84": "Environment to pair with",
+  "9fe2e617cb4e167c": "No browser yet. Install the extension below, then pair it.",
+  "cb7262890e760c6f": "Other ways to pair",
+  "2ba7da541e542cb3": ["Set up ", ["browser"]],
+  "79d24dce70433063": ["Manage ", ["browser"]],
+  "1a314090313cde5b": "This browser runs on another machine. Copy a pairing link and paste it in the extension's popup there.",
+  "210fb15851e41271": "Disconnect",
+  "1e951d5a6faa6e31": "Done",
+  "1aeab1d5a9d82800": "No environment matches.",
+  "263994226044747d": "Open Safari > Settings > Extensions and turn on T3 Code. If it is not listed, quit and reopen T3 Code once."
 }

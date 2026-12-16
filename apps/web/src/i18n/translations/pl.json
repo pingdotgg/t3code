@@ -9280,7 +9280,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
           ]
         ],
         "many": [
@@ -9289,7 +9293,11 @@
           [
             "term",
             "select",
-            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
           ]
         ],
         "one": [
@@ -9298,7 +9306,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -9307,7 +9319,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
           ]
         ]
       }
@@ -14737,7 +14753,17 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -16583,7 +16609,14 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -17359,7 +17392,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -25351,7 +25389,144 @@
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
-  ]
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " przez ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "858c1ce9c11c3d3b": "Rozszerzenie przeglądarki",
+  "b0a959d075326d75": "Użyj wbudowanego podglądu",
+  "9bf24d5402b462ce": "Zezwól",
+  "3fb87663d8f8e876": "Odmów",
+  "5cd45b9450dc3f03": "Przeglądarka używana przez ten wątek jest offline.",
+  "c288db0326a57bfd": [
+    "Agent chce otworzyć",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "w przeglądarce ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
+  ],
+  "990bf87c57dceaf0": ["Czeka na Ciebie w ", ["browser"], ": ", ["reason"]],
+  "682120668092bfe6": "Rozszerzenie przeglądarki",
+  "63c413a1d389645f": "Interfejs schowka jest niedostępny podczas kopiowania linku parowania.",
+  "1aa131cb2d227297": "Nie udało się skopiować linku parowania do schowka.",
+  "53c4604934687984": "Kliknij ikonę T3 Code na pasku narzędzi przeglądarki i sparuj ją z tym środowiskiem.",
+  "117727419beeec46": "Otwórz chrome://extensions i włącz tryb dewelopera.",
+  "79fc97bf1259f9f4": "Wybierz „Załaduj rozpakowane” i wskaż folder powyżej. Jeśli rozszerzenie jest już z niego załadowane, naciśnij zamiast tego jego przycisk ponownego wczytania.",
+  "17b976fa7a6abe93": "Otwórz about:debugging#/runtime/this-firefox.",
+  "2fef3278b0c82c3b": "Wybierz „Tymczasowo wczytaj dodatek” i wskaż manifest.json w folderze powyżej. Firefox zapomina tymczasowy dodatek po zamknięciu, więc wczytaj go ponownie po restarcie.",
+  "dc930ccdd4120f24": "Uruchom powyższe polecenie w Terminalu. Safari uruchamia rozszerzenie tylko z wnętrza aplikacji, którą buduje Xcode.",
+  "7c9fe01ca15c8b9e": "Uruchom projekt Xcode, który się otworzy.",
+  "a37ebf15952c1f0f": "W Safari zezwól na niepodpisane rozszerzenia w menu Programowanie, a potem włącz rozszerzenie w Ustawienia > Rozszerzenia.",
+  "3edb8498db481a34": "Nie udało się zainstalować rozszerzenia.",
+  "3c55d32dedeba5be": "Skopiowano link parowania",
+  "578bd4f6f9eca16f": "Wklej go w okienku rozszerzenia. Działa tylko raz.",
+  "54d0c099d80ac898": "Nie udało się utworzyć linku parowania",
+  "b686846a1f0546bf": "Kopiuj",
+  "13ab126d95864558": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Brak kart agenta",
+        "one": [["count"], " karta agenta"],
+        "few": [["count"], " karty agenta"],
+        "many": [["count"], " kart agenta"],
+        "other": [["count"], " karty agenta"]
+      }
+    ]
+  ],
+  "6b534eb162c35405": "Połączono",
+  "8c100161d174cd74": "Agenci otwierają strony w sparowanej przez Ciebie przeglądarce zamiast we wbudowanym podglądzie, gdy tylko jakaś jest połączona.",
+  "4188ac08f31cc60b": "Przywróć domyślną wartość „Preferuj własną przeglądarkę”",
+  "1ad25441a030d246": "Preferuj własną przeglądarkę",
+  "9d39351a386f6bd8": "Rozszerzenie znajduje się w tym folderze na tym komputerze:",
+  "fd5ff285faaa83f7": "Zainstaluj rozszerzenie",
+  "db7c02434be02f06": "Uruchom to na komputerze, na którym działa Twoja przeglądarka. Polecenie rozpakuje rozszerzenie i wypisze, jak je wczytać.",
+  "41b03ef216bdd3f2": "Lub pobierz plik .zip",
+  "7b2d432b8f06eafa": "Kopiuj link parowania",
+  "c33d49269f25919d": "Zainstaluj rozszerzenie, a potem sparuj je z okienka na pasku narzędzi. Sparowana przeglądarka obsługuje tylko karty agentów. Chromium obejmuje Chrome, Edge, Brave i Arc; Firefox obejmuje Zen.",
+  "95160674726394cc": "Twoja przeglądarka",
+  "abc868b17260ae00": "zewnętrzna chrome firefox safari rozszerzenie karty agenta domyślne podgląd",
+  "42e6f09b5f67cc91": "Połącz swoją przeglądarkę",
+  "da476a48df99476a": "zewnętrzna chrome chromium edge brave arc firefox zen safari rozszerzenie instalacja parowanie",
+  "46a7ecbf36b4e7db": "link parowania połączone przeglądarki unieważnij",
+  "de0acd7f0a0ee3fe": "Połączenie z tym środowiskiem nie jest szyfrowane, więc pobierany plik mógłby zostać zmieniony po drodze. Pobierz go w zaufanej sieci albo połącz się ze środowiskiem przez HTTPS, na przykład za pomocą Tailscale Serve.",
+  "e6aa710856d09a59": "Pobierz plik .zip",
+  "a32028fe2e57ff95": "Ta przeglądarka jest sparowana",
+  "8b3826e5d5885068": "Agenci mogą teraz otwierać tu karty. Możesz zamknąć tę kartę.",
+  "06500ef658d1b949": "Nie udało się sparować tej przeglądarki",
+  "f7ce5738131ce92c": "Parowanie tej przeglądarki z T3 Code",
+  "e3069ead7cbc24bc": "Rozszerzenie T3 Code w tej przeglądarce kończy parowanie.",
+  "ee83d95b130dd382": "Nie udało się otworzyć linku parowania",
+  "4bdaa847094eb112": "Sparuj przeglądarkę",
+  "55ea513f5665ac78": "Otwiera jednorazowy link w domyślnej przeglądarce. Rozszerzenie T3 Code w niej paruje się samo.",
+  "101701866d439788": "Nic się nie dzieje? Zainstaluj rozszerzenie T3 Code w tej przeglądarce, a ta strona ją sparuje bez ponownego otwierania linku.",
+  "7f767faec6ae9d3c": "Otwarto w domyślnej przeglądarce",
+  "eb701f69b01e07d5": ["T3 Code nie mógł bezpośrednio otworzyć przeglądarki ", ["browser"], "."],
+  "4a17f506df9dc0ea": "Skonfiguruj",
+  "4dcc0a103b38196c": "Jeszcze niedostępne przez T3 Connect.",
+  "578d3ea623a5d51b": "Potrzebujesz tu uprawnień do udostępniania dostępu i obsługi podglądów. Poproś właściciela o link parowania i wklej go w okienku rozszerzenia.",
+  "2fa3930852ead31e": ["Nie udało się sparować z ", ["environment"]],
+  "c647e72869dd48e8": [
+    "Agenci w zaznaczonych środowiskach mogą otwierać karty w ",
+    ["browser"],
+    ". W nadzorowanych wątkach zatwierdzasz każdą nową witrynę."
+  ],
+  "69ef4c7d05b13dc9": "Sparuj",
+  "76a78a9812fb337b": "Ten komputer. Strona parowania otwiera się stąd.",
+  "0fbc2f67a9e4ccb3": ["Nie udało się odłączyć ", ["browser"]],
+  "ad042c2ce4bd26cb": "Twoje przeglądarki",
+  "26895edc1cae8590": "Każda sparowana przeglądarka i środowiska, których agenci mogą w niej otwierać karty.",
+  "e5984bc42423aaf1": "Jeszcze nie sparowano. Skonfiguruj, aby sparować ją ze swoimi środowiskami.",
+  "b20ab57bdb5f3afc": ["Połączono z ", ["environment"]],
+  "b61b6a6d288ac23f": [
+    "Połączono z ",
+    ["environment"],
+    " i ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " innym"],
+        "few": [["count"], " innymi"],
+        "many": [["count"], " innymi"],
+        "other": [["count"], " innymi"]
+      }
+    ]
+  ],
+  "4f1110f45e3d21f1": "Zarządzaj",
+  "5fac1e73c54e0d84": "Środowisko do sparowania",
+  "9fe2e617cb4e167c": "Brak przeglądarek. Zainstaluj rozszerzenie poniżej, a następnie je sparuj.",
+  "cb7262890e760c6f": "Inne sposoby parowania",
+  "2ba7da541e542cb3": ["Skonfiguruj ", ["browser"]],
+  "79d24dce70433063": ["Zarządzaj: ", ["browser"]],
+  "1a314090313cde5b": "Ta przeglądarka działa na innym komputerze. Skopiuj link parowania i wklej go tam w okienku rozszerzenia.",
+  "210fb15851e41271": "Odłącz",
+  "1e951d5a6faa6e31": "Gotowe",
+  "1aeab1d5a9d82800": "Żadne środowisko nie pasuje.",
+  "263994226044747d": "Otwórz Safari > Ustawienia > Rozszerzenia i włącz T3 Code. Jeśli go tam nie ma, zamknij T3 Code i otwórz go ponownie."
 }

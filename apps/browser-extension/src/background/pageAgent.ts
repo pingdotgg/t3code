@@ -1,0 +1,575 @@
+// Runs inside an agent tab: the browser serializes it with `toString()`, so it reads nothing
+// outside its own body and returns only JSON. A command never carries `null`, which Chromium
+// drops from an injected function's arguments.
+
+export interface ElementTarget {
+  /** `aria-ref=<ref>` from the last snapshot, or a `role=`, `text=` or `css=` selector. */
+  readonly locator?: string | undefined;
+  readonly selector?: string | undefined;
+}
+
+export type PageCommand =
+  | { readonly kind: "snapshot" }
+  | { readonly kind: "locate"; readonly target: ElementTarget }
+  | {
+      readonly kind: "pointer";
+      readonly action: "click" | "hover";
+      readonly x: number;
+      readonly y: number;
+      readonly button: "left" | "right" | "middle";
+      readonly clickCount: number;
+    }
+  | { readonly kind: "focus"; readonly target?: ElementTarget; readonly clear: boolean }
+  | { readonly kind: "insertText"; readonly text: string }
+  | { readonly kind: "key"; readonly key: string; readonly modifiers: ReadonlyArray<string> }
+  | {
+      readonly kind: "scroll";
+      readonly target?: ElementTarget;
+      readonly deltaX: number;
+      readonly deltaY: number;
+    }
+  | {
+      readonly kind: "select";
+      readonly target: ElementTarget;
+      readonly values: ReadonlyArray<string>;
+    }
+  | {
+      readonly kind: "waitFor";
+      readonly target?: ElementTarget;
+      readonly text?: string;
+      readonly urlIncludes?: string;
+    };
+
+export type PageFailure =
+  | "invalid-selector"
+  | "stale-ref"
+  | "not-found"
+  | "not-editable"
+  /** The document is not of the site the request was admitted for. */
+  | "moved";
+
+export type PageResult =
+  | { readonly ok: false; readonly failure: PageFailure; readonly message: string }
+  | {
+      readonly ok: true;
+      readonly url: string;
+      readonly title: string;
+      readonly width: number;
+      readonly height: number;
+      readonly devicePixelRatio: number;
+      /** `snapshot` only. */
+      readonly visibleText?: string;
+      readonly accessibilityTree?: string;
+      /** `locate` only: the element's centre in the viewport, after it scrolled into view. */
+      readonly x?: number;
+      readonly y?: number;
+      /** `select` only. */
+      readonly selected?: ReadonlyArray<string>;
+      /** `waitFor` only. */
+      readonly matched?: boolean;
+    };
+
+/** `origin` is the site the thread may act on; a document of any other refuses the command. */
+export function pageAgent(command: PageCommand, origin: string): PageResult {
+  if (location.origin !== origin) {
+    return { ok: false, failure: "moved", message: "The tab went to another site." };
+  }
+  const REFS = "__t3AgentRefs";
+  const store = window as unknown as Record<string, Map<string, Element> | undefined>;
+
+  const fail = (failure: PageFailure, message: string): PageResult => ({
+    ok: false,
+    failure,
+    message,
+  });
+  const done = (extra: object = {}): PageResult => ({
+    ok: true,
+    url: location.href,
+    title: document.title,
+    width: Math.max(1, Math.round(window.innerWidth)),
+    height: Math.max(1, Math.round(window.innerHeight)),
+    devicePixelRatio: window.devicePixelRatio || 1,
+    ...extra,
+  });
+
+  const clean = (text: string | null | undefined, max: number) =>
+    (text ?? "")
+      .replace(/data:[^;\s"')]+;base64,[A-Za-z0-9+/=]{32,}/g, "data:<redacted>")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, max);
+
+  const INTERACTIVE = new Set([
+    "button",
+    "link",
+    "textbox",
+    "searchbox",
+    "combobox",
+    "listbox",
+    "option",
+    "checkbox",
+    "radio",
+    "switch",
+    "slider",
+    "spinbutton",
+    "tab",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "treeitem",
+  ]);
+  const STRUCTURE = new Set([
+    "heading",
+    "navigation",
+    "main",
+    "banner",
+    "contentinfo",
+    "form",
+    "dialog",
+    "alertdialog",
+    "alert",
+    "status",
+    "table",
+    "row",
+    "cell",
+    "img",
+    "list",
+    "listitem",
+  ]);
+  const TAG_ROLES: Record<string, string> = {
+    BUTTON: "button",
+    SUMMARY: "button",
+    TEXTAREA: "textbox",
+    OPTION: "option",
+    NAV: "navigation",
+    MAIN: "main",
+    HEADER: "banner",
+    FOOTER: "contentinfo",
+    FORM: "form",
+    DIALOG: "dialog",
+    TABLE: "table",
+    TR: "row",
+    TD: "cell",
+    TH: "cell",
+    UL: "list",
+    OL: "list",
+    LI: "listitem",
+    IMG: "img",
+  };
+  const INPUT_ROLES: Record<string, string> = {
+    hidden: "",
+    button: "button",
+    submit: "button",
+    reset: "button",
+    image: "button",
+    checkbox: "checkbox",
+    radio: "radio",
+    range: "slider",
+    number: "spinbutton",
+    search: "searchbox",
+  };
+
+  const roleOf = (element: Element): string => {
+    const explicit = (element.getAttribute("role") ?? "").trim().split(/\s+/)[0]?.toLowerCase();
+    if (explicit && (INTERACTIVE.has(explicit) || STRUCTURE.has(explicit))) return explicit;
+    const tag = element.tagName;
+    if (tag === "A") return element.hasAttribute("href") ? "link" : "";
+    if (tag === "INPUT") return INPUT_ROLES[(element as HTMLInputElement).type] ?? "textbox";
+    if (tag === "SELECT") {
+      const select = element as HTMLSelectElement;
+      return select.multiple || select.size > 1 ? "listbox" : "combobox";
+    }
+    if (/^H[1-6]$/.test(tag)) return "heading";
+    const known = TAG_ROLES[tag];
+    if (known !== undefined) return known;
+    return (element as HTMLElement).isContentEditable ? "textbox" : "";
+  };
+
+  const nameOf = (element: Element): string => {
+    const labelledBy = element.getAttribute("aria-labelledby");
+    if (labelledBy) {
+      const text = labelledBy
+        .split(/\s+/)
+        .map((id) => document.getElementById(id)?.textContent ?? "")
+        .join(" ");
+      if (clean(text, 140)) return clean(text, 140);
+    }
+    const label = element.getAttribute("aria-label");
+    if (clean(label, 140)) return clean(label, 140);
+    if (
+      element instanceof HTMLInputElement ||
+      element instanceof HTMLTextAreaElement ||
+      element instanceof HTMLSelectElement
+    ) {
+      const labels = Array.from(element.labels ?? [], (node) => node.textContent ?? "").join(" ");
+      if (clean(labels, 140)) return clean(labels, 140);
+      if (element instanceof HTMLInputElement && /^(submit|button|reset)$/.test(element.type)) {
+        return clean(element.value, 140);
+      }
+      return clean(element.getAttribute("placeholder") ?? element.getAttribute("title"), 140);
+    }
+    const alt = element.getAttribute("alt") ?? element.getAttribute("title");
+    if (clean(alt, 140)) return clean(alt, 140);
+    return clean((element as HTMLElement).innerText ?? element.textContent, 140);
+  };
+
+  const valueOf = (element: Element): string => {
+    if (element instanceof HTMLInputElement) {
+      if (element.type === "password") return "";
+      if (element.type === "checkbox" || element.type === "radio") {
+        return element.checked ? "checked" : "unchecked";
+      }
+      return /^(submit|button|reset|image)$/.test(element.type) ? "" : clean(element.value, 120);
+    }
+    if (element instanceof HTMLTextAreaElement) return clean(element.value, 120);
+    if (element instanceof HTMLSelectElement) {
+      return clean(Array.from(element.selectedOptions, (option) => option.text).join(", "), 120);
+    }
+    return "";
+  };
+
+  const isHidden = (element: Element): boolean => {
+    if (element.getAttribute("aria-hidden") === "true" || (element as HTMLElement).hidden) {
+      return true;
+    }
+    const style = getComputedStyle(element);
+    return style.display === "none" || style.visibility === "hidden";
+  };
+
+  const hasBox = (element: Element): boolean => {
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
+
+  /** Every element under `root`, through open shadow roots. */
+  const descendants = (root: ParentNode): Array<Element> => {
+    const found: Array<Element> = [];
+    const visit = (parent: ParentNode) => {
+      for (const child of Array.from(parent.children)) {
+        found.push(child);
+        visit(child);
+        if (child.shadowRoot) visit(child.shadowRoot);
+      }
+    };
+    visit(root);
+    return found;
+  };
+
+  const snapshot = (): PageResult => {
+    const refs = new Map<string, Element>();
+    store[REFS] = refs;
+    // Each snapshot numbers its elements from one, so a ref carries the snapshot it is of:
+    // one from an earlier snapshot names nothing here, rather than another element.
+    // oxlint-disable-next-line effecttsgo/global-random -- runs in the page, where there is no Effect
+    const generation = Math.random().toString(36).slice(2, 6);
+    const lines: Array<string> = [];
+    let size = 0;
+    const visit = (element: Element, depth: number) => {
+      if (size > 60_000) return;
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|HEAD)$/.test(element.tagName) || isHidden(element)) {
+        return;
+      }
+      const role = roleOf(element);
+      const interactive = INTERACTIVE.has(role);
+      let next = depth;
+      if ((interactive || STRUCTURE.has(role)) && hasBox(element)) {
+        const name = nameOf(element);
+        if (interactive || name) {
+          const value = valueOf(element);
+          let line = `${"  ".repeat(Math.min(depth, 12))}- ${role}`;
+          if (name) line += ` ${JSON.stringify(name)}`;
+          if (value) line += ` value=${JSON.stringify(value)}`;
+          if (interactive) {
+            const ref = `s${generation}e${refs.size + 1}`;
+            refs.set(ref, element);
+            line += ` [ref=${ref}]`;
+          }
+          lines.push(line);
+          size += line.length + 1;
+          next = depth + 1;
+        }
+      }
+      for (const child of Array.from(element.children)) visit(child, next);
+      if (element.shadowRoot) {
+        for (const child of Array.from(element.shadowRoot.children)) visit(child, next);
+      }
+    };
+    if (document.body) visit(document.body, 0);
+    return done({
+      visibleText: (document.body?.innerText ?? "")
+        .replace(/data:[^;\s"')]+;base64,[A-Za-z0-9+/=]{32,}/g, "data:<redacted>")
+        .slice(0, 20_000),
+      accessibilityTree: lines.join("\n"),
+    });
+  };
+
+  const find = (target: ElementTarget): Element | PageResult => {
+    const locator = target.locator?.trim();
+    const ref = locator === undefined ? null : /^aria-ref\s*=\s*(\S+)$/.exec(locator);
+    if (ref) {
+      const element = store[REFS]?.get(ref[1] ?? "");
+      return element?.isConnected
+        ? element
+        : fail(
+            "stale-ref",
+            `Element ref ${ref[1]} is not of the latest snapshot. Take a new snapshot and use its refs.`,
+          );
+    }
+    const role =
+      locator === undefined ? null : /^role\s*=\s*([\w-]+)(?:\[name=(.+)\])?$/.exec(locator);
+    if (role) {
+      const wanted = role[2]?.trim().replace(/^(["'])(.*)\1$/, "$2");
+      const match = descendants(document).find(
+        (element) =>
+          roleOf(element) === role[1] &&
+          !isHidden(element) &&
+          (wanted === undefined || nameOf(element) === wanted),
+      );
+      return match ?? fail("not-found", `No ${role[1]} matches ${locator}.`);
+    }
+    const text = locator === undefined ? null : /^text\s*=\s*(.+)$/.exec(locator);
+    if (text) {
+      const wanted = (text[1] ?? "").trim().replace(/^(["'])(.*)\1$/, "$2");
+      const holding = descendants(document).filter(
+        (element) => !isHidden(element) && clean(element.textContent, 10_000).includes(wanted),
+      );
+      // The innermost element that holds the text, as a person would point at it.
+      const match = holding.find(
+        (element) => !Array.from(element.children).some((child) => holding.includes(child)),
+      );
+      return match ?? fail("not-found", `No element shows the text ${JSON.stringify(wanted)}.`);
+    }
+    const css = target.selector?.trim() ?? locator?.replace(/^css\s*=\s*/, "") ?? "";
+    try {
+      return (
+        document.querySelector(css) ??
+        fail("not-found", `No element matches ${JSON.stringify(css)}.`)
+      );
+    } catch {
+      return fail("invalid-selector", `${JSON.stringify(css)} is not a selector.`);
+    }
+  };
+
+  const isEditable = (element: Element | null): element is HTMLElement =>
+    element instanceof HTMLTextAreaElement ||
+    (element instanceof HTMLInputElement &&
+      !/^(button|submit|reset|image|checkbox|radio|range|color|file|hidden)$/.test(element.type)) ||
+    (element instanceof HTMLElement && element.isContentEditable);
+
+  const setValue = (element: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+    // Frameworks that track the value property only hear the prototype's own setter.
+    const prototype =
+      element instanceof HTMLInputElement
+        ? HTMLInputElement.prototype
+        : HTMLTextAreaElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  const insert = (element: HTMLElement, text: string) => {
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+      let start = element.value.length;
+      let end = start;
+      try {
+        start = element.selectionStart ?? start;
+        end = element.selectionEnd ?? end;
+      } catch {
+        // Inputs such as `type=email` have no selection; the text goes at the end.
+      }
+      setValue(element, element.value.slice(0, start) + text + element.value.slice(end));
+      try {
+        element.setSelectionRange(start + text.length, start + text.length);
+      } catch {
+        // As above.
+      }
+    } else {
+      document.execCommand("insertText", false, text);
+    }
+  };
+
+  switch (command.kind) {
+    case "snapshot":
+      return snapshot();
+
+    case "locate": {
+      const element = find(command.target);
+      if (!(element instanceof Element)) return element;
+      element.scrollIntoView({ block: "center", inline: "center" });
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        return fail("not-found", "The element is not visible.");
+      }
+      return done({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+    }
+
+    case "pointer": {
+      const element = document.elementFromPoint(command.x, command.y);
+      if (element === null) return fail("not-found", "Nothing is at that point.");
+      const button = command.button === "right" ? 2 : command.button === "middle" ? 1 : 0;
+      const init = {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: window,
+        clientX: command.x,
+        clientY: command.y,
+        button,
+        detail: command.clickCount,
+      };
+      const fire = (type: string, extra: object = {}) =>
+        element.dispatchEvent(
+          type.startsWith("pointer")
+            ? new PointerEvent(type, { ...init, pointerType: "mouse", isPrimary: true, ...extra })
+            : new MouseEvent(type, { ...init, ...extra }),
+        );
+      fire("pointerover");
+      fire("mouseover");
+      fire("pointerenter", { bubbles: false });
+      fire("mouseenter", { bubbles: false });
+      fire("pointermove");
+      fire("mousemove");
+      if (command.action === "hover") return done();
+      fire("pointerdown");
+      fire("mousedown");
+      const focusable = element.closest<HTMLElement>(
+        "a[href],button,input,textarea,select,[tabindex],[contenteditable]",
+      );
+      focusable?.focus({ preventScroll: true });
+      fire("pointerup");
+      fire("mouseup");
+      if (button === 2) fire("contextmenu");
+      else if (button === 1) fire("auxclick");
+      else if (element instanceof HTMLElement) element.click();
+      else fire("click");
+      if (button === 0 && command.clickCount >= 2) fire("dblclick");
+      return done();
+    }
+
+    case "focus": {
+      let element: Element | null = document.activeElement;
+      if (command.target !== undefined) {
+        const found = find(command.target);
+        if (!(found instanceof Element)) return found;
+        element = found;
+        found.scrollIntoView({ block: "center", inline: "center" });
+        if (found instanceof HTMLElement) found.focus({ preventScroll: true });
+      }
+      if (!isEditable(element)) return fail("not-editable", "The target does not take text.");
+      if (command.clear) {
+        if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+          setValue(element, "");
+        } else {
+          document.execCommand("selectAll");
+          document.execCommand("delete");
+        }
+      }
+      return done();
+    }
+
+    case "insertText": {
+      const element = document.activeElement;
+      if (!isEditable(element))
+        return fail("not-editable", "The focused element does not take text.");
+      insert(element, command.text);
+      return done();
+    }
+
+    case "key": {
+      const element = document.activeElement ?? document.body;
+      const init = {
+        key: command.key,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        altKey: command.modifiers.includes("Alt"),
+        ctrlKey: command.modifiers.includes("Control"),
+        metaKey: command.modifiers.includes("Meta"),
+        shiftKey: command.modifiers.includes("Shift"),
+      };
+      const proceed = element.dispatchEvent(new KeyboardEvent("keydown", init));
+      const plain = !init.altKey && !init.ctrlKey && !init.metaKey;
+      // A scripted key event carries no default action, so the common ones are done by hand.
+      if (proceed && plain) {
+        if (command.key === "Enter" && element instanceof HTMLInputElement && element.form) {
+          element.form.requestSubmit();
+        } else if (
+          (command.key === "Enter" || command.key === " ") &&
+          element instanceof HTMLElement &&
+          /^(button|link|checkbox|radio|switch|tab|menuitem)$/.test(roleOf(element))
+        ) {
+          element.click();
+        } else if (isEditable(element)) {
+          if (command.key.length === 1) insert(element, command.key);
+          else if (command.key === "Enter" && !(element instanceof HTMLInputElement)) {
+            insert(element, "\n");
+          } else if (command.key === "Backspace") {
+            if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+              setValue(element, element.value.slice(0, -1));
+            } else {
+              document.execCommand("delete");
+            }
+          }
+        }
+      }
+      element.dispatchEvent(new KeyboardEvent("keyup", init));
+      return done();
+    }
+
+    case "scroll": {
+      if (command.target === undefined) {
+        window.scrollBy(command.deltaX, command.deltaY);
+        return done();
+      }
+      const found = find(command.target);
+      if (!(found instanceof Element)) return found;
+      // The element itself may not scroll; the nearest ancestor that does takes the delta.
+      let scroller: Element | null = found;
+      while (scroller !== null) {
+        const style = getComputedStyle(scroller);
+        const scrolls =
+          (/(auto|scroll)/.test(style.overflowY) &&
+            scroller.scrollHeight > scroller.clientHeight) ||
+          (/(auto|scroll)/.test(style.overflowX) && scroller.scrollWidth > scroller.clientWidth);
+        if (scrolls) break;
+        scroller = scroller.parentElement;
+      }
+      (scroller ?? document.scrollingElement ?? document.documentElement).scrollBy(
+        command.deltaX,
+        command.deltaY,
+      );
+      return done();
+    }
+
+    case "select": {
+      const found = find(command.target);
+      if (!(found instanceof Element)) return found;
+      if (!(found instanceof HTMLSelectElement)) {
+        return fail("not-editable", "The target is not a <select>.");
+      }
+      for (const option of Array.from(found.options)) {
+        option.selected =
+          command.values.includes(option.value) || command.values.includes(option.text.trim());
+      }
+      found.dispatchEvent(new Event("input", { bubbles: true }));
+      found.dispatchEvent(new Event("change", { bubbles: true }));
+      return done({ selected: Array.from(found.selectedOptions, (option) => option.value) });
+    }
+
+    case "waitFor": {
+      if (command.urlIncludes !== undefined && !location.href.includes(command.urlIncludes)) {
+        return done({ matched: false });
+      }
+      if (command.text !== undefined && !(document.body?.innerText ?? "").includes(command.text)) {
+        return done({ matched: false });
+      }
+      if (command.target !== undefined) {
+        const found = find(command.target);
+        if (!(found instanceof Element)) {
+          return found.ok || found.failure !== "not-found" ? found : done({ matched: false });
+        }
+        if (isHidden(found) || !hasBox(found)) return done({ matched: false });
+      }
+      return done({ matched: true });
+    }
+  }
+}

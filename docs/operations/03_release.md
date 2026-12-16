@@ -55,6 +55,7 @@ Configure `t3` on npm with GitHub Actions Trusted Publishing for `.github/workfl
 
 - **Secrets:** `CSC_LINK` (base64 `.p12`), `CSC_KEY_PASSWORD`, `APPLE_API_KEY` (raw `.p8`), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `MACOS_PROVISIONING_PROFILE` (base64 profile for `com.t3tools.t3code` with Associated Domains).
 - **Variables:** `APPLE_TEAM_ID`, optional `CLERK_PASSKEY_RP_DOMAINS`.
+- **Safari extension:** the mac build embeds the browser extension as `Contents/PlugIns/T3SafariExtension.appex` (bundle id `com.t3tools.t3code.safari-extension` on every channel), built without Xcode by `apps/desktop/scripts/build-safari-extension.mjs`. `scripts/sign-macos.ts` signs it before the app with its own sandbox entitlements (`native/safari-extension/T3SafariExtension.entitlements`); it needs no provisioning profile. To check a built app: `codesign -dvvv --entitlements - "<app>/Contents/PlugIns/T3SafariExtension.appex"`, then, after launching the app once, `pluginkit -m -i com.t3tools.t3code.safari-extension`.
 - The packager only enables passkey entitlements (`keychain-access-groups`, `com.apple.developer.web-browser.public-key-credential`) present in the provisioning profile; regenerate and re-upload `MACOS_PROVISIONING_PROFILE` after Apple approves managed capabilities. Complete Clerk AASA setup per [Connect setup](./02_connect-setup.md#desktop-passkeys).
 
 ### Azure Trusted Signing (Windows)

@@ -8819,7 +8819,13 @@
   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
   "1bd9dfcadea4c554": ["Uruchomiono ", ["groups"]],
   "5caab9cd43475707": ["Czeka na ciebie · ", ["kind"]],
-  "ece450a743ee54dc": ["Czeka na ciebie · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Czeka na ciebie · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Czeka na ciebie",
   "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
   "d0a56145cb89b208": "Oczekiwanie na subagenta",
@@ -15520,5 +15526,12 @@
     "Przytrzymaj puste miejsce na ekranie głównym, stuknij Widżety i dodaj Custom Widget z T3 Code. Następnie wybierz „",
     ["title"],
     "”."
-  ]
+  ],
+  "990bf87c57dceaf0": ["Czeka na Ciebie w ", ["browser"], ": ", ["reason"]],
+  "77d16d33aab9e180": "Przeglądarka używana przez ten wątek jest offline.",
+  "b0cd94f0883e79c6": ["Agent chce otworzyć ", ["origin"], " w przeglądarce ", ["browser"], "."],
+  "9bf24d5402b462ce": "Zezwól",
+  "3fb87663d8f8e876": "Odmów",
+  "b0a959d075326d75": "Użyj wbudowanego podglądu",
+  "b2aac709fba8e183": ["Używana przeglądarka: ", ["browser"]]
 }

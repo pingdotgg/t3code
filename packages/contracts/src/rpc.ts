@@ -376,6 +376,15 @@ import {
   PreviewSessionSnapshot,
 } from "./preview.ts";
 import {
+  ExternalBrowserBindThreadInput,
+  ExternalBrowserEvent,
+  ExternalBrowserHostNotConnectedError,
+  ExternalBrowserInstallError,
+  ExternalBrowserInstallInput,
+  ExternalBrowserInstallResult,
+  ExternalBrowserResolveOriginApprovalInput,
+} from "./externalBrowser.ts";
+import {
   DeviceActionInput,
   DeviceCloseInput,
   DeviceConfigureInput,
@@ -624,6 +633,10 @@ export const WS_METHODS = {
   previewReportStatus: "preview.reportStatus",
   previewStopLocalServer: "preview.stopLocalServer",
 
+  externalBrowserBindThread: "externalBrowser.bindThread",
+  externalBrowserResolveOriginApproval: "externalBrowser.resolveOriginApproval",
+  externalBrowserInstall: "externalBrowser.install",
+
   deviceConfigure: "device.configure",
   deviceList: "device.list",
   deviceTestHost: "device.testHost",
@@ -799,6 +812,7 @@ export const WS_METHODS = {
   worktreeSetupCancel: "worktreeSetup.cancel",
   subscribeTerminalMetadata: "subscribeTerminalMetadata",
   subscribePreviewEvents: "subscribePreviewEvents",
+  subscribeExternalBrowserEvents: "subscribeExternalBrowserEvents",
   subscribeHtmlPreviewTheme: "subscribeHtmlPreviewTheme",
   subscribeDiscoveredLocalServers: "subscribeDiscoveredLocalServers",
   subscribeDeviceState: "subscribeDeviceState",
@@ -2258,6 +2272,32 @@ const WsSubscribeHtmlPreviewThemeRpc = Rpc.make(WS_METHODS.subscribeHtmlPreviewT
   stream: true,
 });
 
+const WsExternalBrowserBindThreadRpc = Rpc.make(WS_METHODS.externalBrowserBindThread, {
+  payload: ExternalBrowserBindThreadInput,
+  error: Schema.Union([ExternalBrowserHostNotConnectedError, EnvironmentAuthorizationError]),
+});
+
+const WsExternalBrowserResolveOriginApprovalRpc = Rpc.make(
+  WS_METHODS.externalBrowserResolveOriginApproval,
+  {
+    payload: ExternalBrowserResolveOriginApprovalInput,
+    error: Schema.Union([ExternalBrowserHostNotConnectedError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsExternalBrowserInstallRpc = Rpc.make(WS_METHODS.externalBrowserInstall, {
+  payload: ExternalBrowserInstallInput,
+  success: ExternalBrowserInstallResult,
+  error: Schema.Union([ExternalBrowserInstallError, EnvironmentAuthorizationError]),
+});
+
+const WsSubscribeExternalBrowserEventsRpc = Rpc.make(WS_METHODS.subscribeExternalBrowserEvents, {
+  payload: Schema.Struct({}),
+  success: ExternalBrowserEvent,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsPreviewStopLocalServerRpc = Rpc.make(WS_METHODS.previewStopLocalServer, {
   payload: PreviewStopLocalServerInput,
   error: Schema.Union([PreviewStopLocalServerError, EnvironmentAuthorizationError]),
@@ -2986,6 +3026,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribePreviewEventsRpc,
   WsSubscribeHtmlPreviewThemeRpc,
   WsPreviewStopLocalServerRpc,
+  WsExternalBrowserBindThreadRpc,
+  WsExternalBrowserResolveOriginApprovalRpc,
+  WsExternalBrowserInstallRpc,
+  WsSubscribeExternalBrowserEventsRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,

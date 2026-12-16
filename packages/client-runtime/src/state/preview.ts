@@ -1,19 +1,59 @@
-import { HtmlPreviewColor, WS_METHODS, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ExternalBrowserStateSnapshot,
+  HtmlPreviewColor,
+  type ScopedThreadRef,
+  type ThreadId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { type EnvironmentRpcInput, subscribe } from "../rpc/client.ts";
 import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
+  createEnvironmentSubscriptionAtomFamily,
 } from "./runtime.ts";
 
 const idleHtmlPreviewTheme = Atom.make(null);
+const idleExternalBrowserSnapshot = Atom.make<ExternalBrowserStateSnapshot | null>(null);
 const isHtmlPreviewColor = Schema.is(HtmlPreviewColor);
+
+/**
+ * What one thread sees of the user's own browsers: the one it is bound to, its tabs there, and
+ * every site it is waiting to open. A thread asks before it is bound, so its requests are read
+ * from every connected browser.
+ */
+export function externalBrowserThreadState(
+  snapshot: ExternalBrowserStateSnapshot | null,
+  threadId: ThreadId,
+) {
+  const hosts = snapshot?.hosts ?? [];
+  const clientId =
+    snapshot?.threadBindings.find((binding) => binding.threadId === threadId)?.clientId ?? null;
+  const host =
+    clientId === null ? null : (hosts.find((candidate) => candidate.clientId === clientId) ?? null);
+  return {
+    clientId,
+    host,
+    offline: clientId !== null && host === null,
+    tabs: host?.tabs.filter((tab) => tab.threadId === threadId) ?? [],
+    pendingApprovals: hosts.flatMap((candidate) =>
+      candidate.pendingApprovals
+        .filter((approval) => approval.threadId === threadId)
+        .map((approval) => ({ ...approval, browserLabel: candidate.label })),
+    ),
+  };
+}
+export type ExternalBrowserThreadState = ReturnType<typeof externalBrowserThreadState>;
 
 export function createPreviewEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -25,6 +65,34 @@ export function createPreviewEnvironmentAtoms<R, E>(
     tag: WS_METHODS.subscribeHtmlPreviewTheme,
     idleTtlMs: 0,
   });
+  const externalBrowserEvents = createEnvironmentSubscriptionAtomFamily(runtime, {
+    label: "environment-data:preview:external-browser-events",
+    // A server from before this method answers with a defect. Reporting it parks the
+    // subscription until the next session, so it starts once that server is updated.
+    subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.subscribeExternalBrowserEvents>) =>
+      subscribe(WS_METHODS.subscribeExternalBrowserEvents, input, {
+        onDefect: (cause) =>
+          Effect.logWarning("The environment could not report the user's browsers.", {
+            cause: Cause.pretty(cause),
+          }),
+      }),
+  });
+  const externalBrowserBindThread = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:preview:external-browser-bind-thread",
+    tag: WS_METHODS.externalBrowserBindThread,
+  });
+  // The server gives what the user's browsers have open only to a client that may operate
+  // previews, the scope binding a thread needs, so any other client does not subscribe.
+  const externalBrowserSnapshot = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      get(externalBrowserBindThread.permissionAtom(environmentId))
+        ? (AsyncResult.getOrElse(
+            get(externalBrowserEvents({ environmentId, input: {} })),
+            () => null,
+          )?.snapshot ?? null)
+        : null,
+    ),
+  );
   const lifecycleConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId, input }: { environmentId: string; input: { threadId: string } }) =>
@@ -113,6 +181,17 @@ export function createPreviewEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.threadId, input.tabId]),
       },
+    }),
+    externalBrowserSnapshot: (environmentId: EnvironmentId | null) =>
+      environmentId === null ? idleExternalBrowserSnapshot : externalBrowserSnapshot(environmentId),
+    externalBrowserBindThread,
+    externalBrowserResolveOriginApproval: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:external-browser-resolve-origin-approval",
+      tag: WS_METHODS.externalBrowserResolveOriginApproval,
+    }),
+    externalBrowserInstall: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:external-browser-install",
+      tag: WS_METHODS.externalBrowserInstall,
     }),
   };
 }

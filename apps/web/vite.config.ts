@@ -11,7 +11,7 @@ import * as Hash from "effect/Hash";
 import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
-import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
+import { DEV_PROXIED_PATH_PREFIXES, DEV_PROXY_PEER_PORT_HEADER } from "@t3tools/shared/devProxy";
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
@@ -491,6 +491,13 @@ export default defineConfig(({ command, mode }) => {
       port,
       strictPort: true,
       allowedHosts,
+      // Vite's localhost CORS default, plus the browser extension's preflights to proxied routes.
+      cors: {
+        origin: [
+          /^https?:\/\/(?:(?:[^:]+\.)?localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/,
+          /^(?:chrome|moz|safari-web)-extension:\/\/[a-z0-9-]+$/i,
+        ],
+      },
       // Warm the module graph before first request to avoid serial import transforms over tailnet.
       // Bundled dev ignores this; warmBundledDevPlugin handles it there.
       warmup: {
@@ -510,6 +517,15 @@ export default defineConfig(({ command, mode }) => {
                   // all compare against the URL the client used.
                   changeOrigin: false,
                   ...(prefix === "/ws" || prefix === "/api" ? { ws: true } : {}),
+                  // The server names a local browser by the app holding its end of the socket.
+                  configure: (proxy) => {
+                    proxy.on("proxyReqWs", (proxyRequest, request) => {
+                      const port = request.socket.remotePort;
+                      if (port !== undefined) {
+                        proxyRequest.setHeader(DEV_PROXY_PEER_PORT_HEADER, String(port));
+                      }
+                    });
+                  },
                 },
               ]),
             ),

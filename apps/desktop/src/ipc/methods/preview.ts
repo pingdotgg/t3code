@@ -19,6 +19,7 @@ import {
   DesktopPreviewSetZoomFactorInputSchema,
   BrowserImportResult,
   BrowserImportSource,
+  DesktopOpenUrlInBrowserInputSchema,
   DesktopPreviewClearDataInputSchema,
   DesktopPreviewImportCookiesInputSchema,
   DesktopPreviewCreateTabInputSchema,
@@ -436,6 +437,16 @@ export const listBrowserImportSources = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.preview.listBrowserImportSources")(function* () {
     const browserImport = yield* BrowserImport.BrowserImport;
     return yield* browserImport.listSources;
+  }),
+});
+
+export const openUrlInBrowser = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.OPEN_URL_IN_BROWSER_CHANNEL,
+  payload: DesktopOpenUrlInBrowserInputSchema,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.preview.openUrlInBrowser")(function* (input) {
+    const browserImport = yield* BrowserImport.BrowserImport;
+    return yield* browserImport.openUrl(input);
   }),
 });
 

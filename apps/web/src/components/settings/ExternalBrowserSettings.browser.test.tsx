@@ -1,0 +1,211 @@
+import {
+  type BrowserImportSource,
+  EnvironmentId,
+  type ExternalBrowserHostSummary,
+} from "@t3tools/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { render } from "../../../test/render";
+import {
+  ExternalBrowserInstallMenuView,
+  OtherWaysToPair,
+  YourBrowsersView,
+} from "./ExternalBrowserSettings";
+import { groupBrowsers, type PairingEnvironment } from "./PairBrowserDialog";
+
+describe("ExternalBrowserInstallMenuView", () => {
+  it("gives a remote environment a command to run on the browser's machine", async () => {
+    const onInstall = vi.fn();
+    await using screen = await render(
+      <ExternalBrowserInstallMenuView
+        local={false}
+        httpBaseUrl="https://devbox.tailnet.ts.net:3773"
+        canInstall
+        onInstall={onInstall}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Install extension" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Firefox" }));
+
+    const copy = screen.getByRole("button", { name: "Copy command" });
+    await expect.element(copy).toBeVisible();
+    expect(copy.element().parentElement?.textContent).toBe(
+      "$curl -fsSL https://devbox.tailnet.ts.net:3773/api/preview/external/extension/install-firefox.sh | sh",
+    );
+    expect(onInstall).not.toHaveBeenCalled();
+  });
+
+  it("sends Safari to its settings when the Mac app carries the extension", async () => {
+    await using screen = await render(
+      <ExternalBrowserInstallMenuView
+        local
+        httpBaseUrl="http://127.0.0.1:3773"
+        canInstall
+        onInstall={async () => ({
+          status: "installed",
+          directory: "/Applications/T3 Code.app/Contents/PlugIns/T3SafariExtension.appex",
+          inApp: true,
+        })}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Install extension" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Safari" }));
+
+    await expect
+      .element(screen.getByText(/^Open Safari > Settings > Extensions and turn on T3 Code\./))
+      .toBeVisible();
+    expect(screen.getByRole("button", { name: "Copy command" }).query()).toBeNull();
+  });
+
+  it("offers no command to pipe into a shell over an unencrypted connection", async () => {
+    await using screen = await render(
+      <ExternalBrowserInstallMenuView
+        local={false}
+        httpBaseUrl="http://192.168.1.20:3773"
+        canInstall
+        onInstall={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Install extension" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Firefox" }));
+
+    await expect.element(screen.getByRole("link", { name: "Download the .zip" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Copy command" }).query()).toBeNull();
+  });
+});
+
+const local = EnvironmentId.make("env-local");
+const nucbox = EnvironmentId.make("env-nucbox");
+const cups = EnvironmentId.make("env-cups");
+
+const source = (id: BrowserImportSource["id"], name: string): BrowserImportSource => ({
+  id,
+  name,
+  profiles: [],
+});
+
+const host = (
+  clientId: string,
+  fields: Partial<ExternalBrowserHostSummary> = {},
+): ExternalBrowserHostSummary => ({
+  clientId,
+  sessionId: `session-${clientId}`,
+  label: "Helium",
+  browserName: "Helium",
+  os: "macOS",
+  loopbackShared: false,
+  connectedAt: "2026-12-14T00:00:00.000Z",
+  tabs: [],
+  pendingApprovals: [],
+  ...fields,
+});
+
+const environments: ReadonlyArray<PairingEnvironment> = [
+  {
+    environmentId: local,
+    label: "Julius's MacBook Pro",
+    local: true,
+    blocked: null,
+    canRevoke: true,
+  },
+  { environmentId: nucbox, label: "nucbox-1", local: false, blocked: null, canRevoke: true },
+  { environmentId: cups, label: "cups", local: false, blocked: null, canRevoke: true },
+];
+
+const browsers = groupBrowsers(
+  [source("helium", "Helium"), source("safari", "Safari")],
+  [
+    { environmentId: local, local: true, hosts: [host("a", { loopbackShared: true })] },
+    {
+      environmentId: nucbox,
+      local: false,
+      hosts: [host("b"), host("c", { label: "Work laptop", browserName: "Chrome", os: "Windows" })],
+    },
+    {
+      environmentId: cups,
+      local: false,
+      hosts: [host("d", { label: "Work laptop", browserName: "Chrome", os: "Windows" })],
+    },
+  ],
+);
+
+function renderView(props: { readonly onDisconnect?: () => Promise<void> } = {}) {
+  return render(
+    <YourBrowsersView
+      browsers={browsers}
+      environments={environments}
+      launchable
+      loading={false}
+      canInstall
+      onInstall={vi.fn()}
+      onPair={vi.fn()}
+      onDisconnect={props.onDisconnect ?? vi.fn()}
+      renderPairingLink={() => <button type="button">Copy pairing link</button>}
+      renderOtherWays={() => null}
+    />,
+  );
+}
+
+describe("YourBrowsersView", () => {
+  it("lists each browser once, with this computer's and every environment's connections", async () => {
+    await using screen = await renderView();
+
+    const rows = screen.getByRole("list", { name: "Your browsers" }).getByRole("listitem");
+    await expect
+      .element(rows.nth(0))
+      .toMatchTextContent("Connected to Julius's MacBook Pro and 1 more");
+    await expect.element(rows.nth(1)).toMatchTextContent("Safari");
+    await expect.element(rows.nth(1)).toMatchTextContent("Not paired yet.");
+    await expect.element(rows.nth(2)).toMatchTextContent("Chrome· Work laptop");
+    await expect.element(rows.nth(2)).toMatchTextContent("Connected to nucbox-1 and 1 more");
+    expect(rows.elements()).toHaveLength(3);
+  });
+
+  it("manages a browser's environments in its dialog", async () => {
+    const onDisconnect = vi.fn(async () => {});
+    await using screen = await renderView({ onDisconnect });
+
+    await userEvent.click(screen.getByRole("button", { name: "Manage" }).first());
+    const dialog = page.getByRole("dialog", { name: "Manage Helium" });
+    const rows = dialog.getByRole("list", { name: "Environments" }).getByRole("listitem");
+    expect(rows.elements()).toHaveLength(3);
+    await expect.element(rows.nth(2)).toMatchTextContent("cups");
+    // Already paired somewhere, so another environment is the user's pick, not a default.
+    await expect.element(rows.nth(2).getByRole("checkbox")).not.toBeChecked();
+
+    await userEvent.click(rows.nth(1).getByRole("button", { name: "Disconnect" }));
+    expect(onDisconnect).toHaveBeenCalledWith({ environmentId: nucbox, host: host("b") });
+  });
+
+  it("offers a pairing link per environment for a browser on another machine", async () => {
+    await using screen = await renderView();
+
+    await userEvent.click(screen.getByRole("button", { name: "Manage" }).last());
+    const dialog = page.getByRole("dialog", { name: "Manage Chrome · Work laptop" });
+    const rows = dialog.getByRole("list", { name: "Environments" }).getByRole("listitem");
+    await expect
+      .element(rows.nth(0).getByRole("button", { name: "Copy pairing link" }))
+      .toBeVisible();
+    await expect.element(rows.nth(1).getByRole("button", { name: "Disconnect" })).toBeVisible();
+  });
+});
+
+describe("OtherWaysToPair", () => {
+  it("offers the manual ways for one picked environment", async () => {
+    await using screen = await render(
+      <OtherWaysToPair environments={environments} launchable={false} defaultOpen />,
+    );
+
+    await expect
+      .element(screen.getByRole("combobox", { name: "Environment to pair with" }))
+      .toMatchTextContent("Julius's MacBook Pro");
+    await expect.element(screen.getByRole("button", { name: "Install extension" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Pair a browser" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Copy pairing link" })).toBeVisible();
+  });
+});

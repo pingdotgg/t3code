@@ -8416,7 +8416,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitação de alteração", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8425,7 +8429,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitações de alteração", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13633,7 +13641,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quer mesclar em ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quer mesclar em ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
   "0132728080519974": [
     "Falha ao copiar o link ",
@@ -15285,7 +15303,14 @@
   "90084d8fffa782d8": "Vinculado por você",
   "d7ed527e069220cf": "Criado a partir desta thread",
   "8f6d43742110dd63": "Vinculado pelo agente",
-  "a3d03da7c8b9912e": ["vinculado", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrado na pilha",
   "edd5611a96a67013": "Dispensado",
   "3d6039f3e56f6448": "Aguardando o estado do host",
@@ -15318,10 +15343,24 @@
   "5f029a6440de2840": "Itens vinculados indisponíveis",
   "f4c3f09d10b451b3": "O ambiente da thread não está disponível.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculado"], "other": [["count"], " vinculados"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculado"],
+        "other": [["count"], " vinculados"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " aberto"], "other": [["count"], " abertos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aberto"],
+        "other": [["count"], " abertos"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito",
   "15a560968264b0ed": "Abrir",
@@ -16011,7 +16050,16 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -23659,7 +23707,140 @@
   "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
   "6bfbb7478e35f0f6": "dicionário",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
-  ]
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "858c1ce9c11c3d3b": "Extensão do navegador",
+  "b0a959d075326d75": "Usar a prévia integrada",
+  "9bf24d5402b462ce": "Permitir",
+  "3fb87663d8f8e876": "Negar",
+  "5cd45b9450dc3f03": "O navegador usado por esta conversa está offline.",
+  "c288db0326a57bfd": [
+    "O agente quer abrir",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "em ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
+  ],
+  "990bf87c57dceaf0": ["Aguardando você em ", ["browser"], ": ", ["reason"]],
+  "682120668092bfe6": "Extensão do navegador",
+  "63c413a1d389645f": "A API da área de transferência não está disponível ao copiar o link de pareamento.",
+  "1aa131cb2d227297": "Não foi possível copiar o link de pareamento para a área de transferência.",
+  "53c4604934687984": "Clique no ícone do T3 Code na barra de ferramentas do navegador e pareie-o com este ambiente.",
+  "117727419beeec46": "Abra chrome://extensions e ative o modo do desenvolvedor.",
+  "79fc97bf1259f9f4": "Escolha “Carregar sem compactação” e selecione a pasta acima. Se ela já estiver carregada a partir dali, pressione o botão de recarregar.",
+  "17b976fa7a6abe93": "Abra about:debugging#/runtime/this-firefox.",
+  "2fef3278b0c82c3b": "Escolha “Carregar extensão temporária” e selecione manifest.json na pasta acima. O Firefox esquece uma extensão temporária ao ser fechado, então carregue-a de novo após reiniciar.",
+  "dc930ccdd4120f24": "Execute o comando acima no Terminal. O Safari só executa uma extensão de dentro de um app, que o Xcode compila.",
+  "7c9fe01ca15c8b9e": "Execute o projeto do Xcode que for aberto.",
+  "a37ebf15952c1f0f": "No Safari, permita extensões não assinadas no menu Desenvolvedor e depois ative a extensão em Ajustes > Extensões.",
+  "3edb8498db481a34": "Não foi possível instalar a extensão.",
+  "3c55d32dedeba5be": "Link de pareamento copiado",
+  "578bd4f6f9eca16f": "Cole-o no pop-up da extensão. Ele funciona uma única vez.",
+  "54d0c099d80ac898": "Não foi possível criar um link de pareamento",
+  "b686846a1f0546bf": "Copiar",
+  "13ab126d95864558": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Nenhuma aba de agente",
+        "one": [["count"], " aba de agente"],
+        "other": [["count"], " abas de agente"]
+      }
+    ]
+  ],
+  "6b534eb162c35405": "Conectado",
+  "8c100161d174cd74": "Os agentes abrem páginas em um navegador que você pareou em vez da prévia integrada, sempre que houver um conectado.",
+  "4188ac08f31cc60b": "Redefinir “Preferir seu próprio navegador” para o padrão",
+  "1ad25441a030d246": "Preferir seu próprio navegador",
+  "9d39351a386f6bd8": "A extensão está nesta pasta nesta máquina:",
+  "fd5ff285faaa83f7": "Instalar extensão",
+  "db7c02434be02f06": "Execute isto na máquina em que seu navegador roda. O comando descompacta a extensão e mostra como carregá-la.",
+  "41b03ef216bdd3f2": "Ou baixe o .zip",
+  "7b2d432b8f06eafa": "Copiar link de pareamento",
+  "c33d49269f25919d": "Instale a extensão e depois pareie-a pelo pop-up na barra de ferramentas. Um navegador pareado só atende abas de agentes. Chromium abrange Chrome, Edge, Brave e Arc; Firefox abrange o Zen.",
+  "95160674726394cc": "Seu navegador",
+  "abc868b17260ae00": "externo chrome firefox safari extensão abas agente padrão prévia",
+  "42e6f09b5f67cc91": "Conecte seu navegador",
+  "da476a48df99476a": "externo chrome chromium edge brave arc firefox zen safari extensão instalar parear",
+  "46a7ecbf36b4e7db": "link de pareamento navegadores conectados revogar",
+  "de0acd7f0a0ee3fe": "A conexão com este ambiente não é criptografada, então o download pode ser alterado no caminho. Baixe-o em uma rede confiável ou acesse o ambiente por HTTPS, por exemplo com o Tailscale Serve.",
+  "e6aa710856d09a59": "Baixar o .zip",
+  "a32028fe2e57ff95": "Este navegador está pareado",
+  "8b3826e5d5885068": "Os agentes já podem abrir abas aqui. Você pode fechar esta aba.",
+  "06500ef658d1b949": "Não foi possível parear este navegador",
+  "f7ce5738131ce92c": "Pareando este navegador com o T3 Code",
+  "e3069ead7cbc24bc": "A extensão do T3 Code neste navegador está concluindo o pareamento.",
+  "ee83d95b130dd382": "Não foi possível abrir o link de pareamento",
+  "4bdaa847094eb112": "Parear um navegador",
+  "55ea513f5665ac78": "Abre um link de uso único no seu navegador padrão. A extensão do T3 Code nele faz o pareamento sozinha.",
+  "101701866d439788": "Nada acontecendo? Instale a extensão do T3 Code neste navegador e esta página faz o pareamento, sem abrir o link de novo.",
+  "7f767faec6ae9d3c": "Aberto no seu navegador padrão",
+  "eb701f69b01e07d5": ["O T3 Code não conseguiu abrir o ", ["browser"], " diretamente."],
+  "4a17f506df9dc0ea": "Configurar",
+  "4dcc0a103b38196c": "Ainda não disponível pelo T3 Connect.",
+  "578d3ea623a5d51b": "Você precisa de permissão para compartilhar acesso e operar pré-visualizações aqui. Peça ao proprietário um link de pareamento e cole-o no pop-up da extensão.",
+  "2fa3930852ead31e": ["Não foi possível parear com ", ["environment"]],
+  "c647e72869dd48e8": [
+    "Agentes nos ambientes marcados podem abrir abas no ",
+    ["browser"],
+    ". Em threads supervisionadas, você aprova cada site novo."
+  ],
+  "69ef4c7d05b13dc9": "Parear",
+  "76a78a9812fb337b": "Este computador. A página de pareamento abre daqui.",
+  "0fbc2f67a9e4ccb3": ["Não foi possível desconectar ", ["browser"]],
+  "ad042c2ce4bd26cb": "Seus navegadores",
+  "26895edc1cae8590": "Cada navegador que você pareou e os ambientes cujos agentes podem abrir abas nele.",
+  "e5984bc42423aaf1": "Ainda não pareado. Configurar o pareia com seus ambientes.",
+  "b20ab57bdb5f3afc": ["Conectado a ", ["environment"]],
+  "b61b6a6d288ac23f": [
+    "Conectado a ",
+    ["environment"],
+    " e mais ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], ""],
+        "other": [["count"], ""]
+      }
+    ]
+  ],
+  "4f1110f45e3d21f1": "Gerenciar",
+  "5fac1e73c54e0d84": "Ambiente para parear",
+  "9fe2e617cb4e167c": "Nenhum navegador ainda. Instale a extensão abaixo e depois faça o pareamento.",
+  "cb7262890e760c6f": "Outras formas de parear",
+  "2ba7da541e542cb3": ["Configurar ", ["browser"]],
+  "79d24dce70433063": ["Gerenciar ", ["browser"]],
+  "1a314090313cde5b": "Este navegador roda em outra máquina. Copie um link de pareamento e cole-o lá no pop-up da extensão.",
+  "210fb15851e41271": "Desconectar",
+  "1e951d5a6faa6e31": "Concluído",
+  "1aeab1d5a9d82800": "Nenhum ambiente corresponde.",
+  "263994226044747d": "Abra Safari > Ajustes > Extensões e ative o T3 Code. Se ele não aparecer, feche o T3 Code e abra-o novamente uma vez."
 }

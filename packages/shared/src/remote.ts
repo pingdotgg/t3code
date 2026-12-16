@@ -145,6 +145,13 @@ export interface HostedPairingRequest {
   readonly label: string;
 }
 
+/**
+ * Repeated in a browser-extension pairing page's hash, each a pairing link for another
+ * environment. The extension takes them only from a page served on this computer, which vouches
+ * for them.
+ */
+export const PAIR_BROWSER_EXTRA_LINK_PARAM = "also";
+
 export const getPairingTokenFromUrl = (url: URL): string | null => {
   const hashToken = readHashParams(url).get(PAIRING_TOKEN_PARAM)?.trim() ?? "";
   if (hashToken.length > 0) {

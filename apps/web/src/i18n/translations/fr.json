@@ -8431,7 +8431,11 @@
           [
             "term",
             "select",
-            { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8440,7 +8444,11 @@
           [
             "term",
             "select",
-            { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13671,7 +13679,17 @@
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
   "2fa87a620c5db1e0": "Associer une pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " veut fusionner dans ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " veut fusionner dans ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "0132728080519974": [
     "Impossible de copier le lien de la ",
@@ -15323,7 +15341,14 @@
   "90084d8fffa782d8": "Associée par vous",
   "d7ed527e069220cf": "Créée depuis ce fil",
   "8f6d43742110dd63": "Associée par l’agent",
-  "a3d03da7c8b9912e": ["associée", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "associée",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Trouvée dans la pile",
   "edd5611a96a67013": "Écartée",
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
@@ -15356,10 +15381,24 @@
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " associée"], "other": [["count"], " associées"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " associée"],
+        "other": [["count"], " associées"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " ouverte"], "other": [["count"], " ouvertes"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ouverte"],
+        "other": [["count"], " ouvertes"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
   "15a560968264b0ed": "Ouvrir",
@@ -16052,7 +16091,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -23758,7 +23806,140 @@
   "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
   "6bfbb7478e35f0f6": "dictionnaire",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
-  ]
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "858c1ce9c11c3d3b": "Extension de navigateur",
+  "b0a959d075326d75": "Utiliser l'aperçu intégré",
+  "9bf24d5402b462ce": "Autoriser",
+  "3fb87663d8f8e876": "Refuser",
+  "5cd45b9450dc3f03": "Le navigateur utilisé par ce fil est hors ligne.",
+  "c288db0326a57bfd": [
+    "L'agent veut ouvrir",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "dans ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
+  ],
+  "990bf87c57dceaf0": ["En attente de vous dans ", ["browser"], " : ", ["reason"]],
+  "682120668092bfe6": "Extension de navigateur",
+  "63c413a1d389645f": "L'API du presse-papiers est indisponible lors de la copie du lien d'appairage.",
+  "1aa131cb2d227297": "Impossible de copier le lien d'appairage dans le presse-papiers.",
+  "53c4604934687984": "Cliquez sur l'icône T3 Code dans la barre d'outils du navigateur et appairez-la avec cet environnement.",
+  "117727419beeec46": "Ouvrez chrome://extensions et activez le mode développeur.",
+  "79fc97bf1259f9f4": "Choisissez « Charger l'extension non empaquetée » et sélectionnez le dossier ci-dessus. Si elle est déjà chargée depuis ce dossier, appuyez plutôt sur son bouton de rechargement.",
+  "17b976fa7a6abe93": "Ouvrez about:debugging#/runtime/this-firefox.",
+  "2fef3278b0c82c3b": "Choisissez « Charger un module complémentaire temporaire » et sélectionnez manifest.json dans le dossier ci-dessus. Firefox oublie un module temporaire à sa fermeture : rechargez-le après un redémarrage.",
+  "dc930ccdd4120f24": "Exécutez la commande ci-dessus dans Terminal. Safari n'exécute une extension que depuis une app, que Xcode compile.",
+  "7c9fe01ca15c8b9e": "Exécutez le projet Xcode qui s'ouvre.",
+  "a37ebf15952c1f0f": "Dans Safari, autorisez les extensions non signées dans le menu Développement, puis activez l'extension dans Réglages > Extensions.",
+  "3edb8498db481a34": "Impossible d'installer l'extension.",
+  "3c55d32dedeba5be": "Lien d'appairage copié",
+  "578bd4f6f9eca16f": "Collez-le dans la fenêtre de l'extension. Il ne fonctionne qu'une fois.",
+  "54d0c099d80ac898": "Impossible de créer un lien d'appairage",
+  "b686846a1f0546bf": "Copier",
+  "13ab126d95864558": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Aucun onglet d'agent",
+        "one": [["count"], " onglet d'agent"],
+        "other": [["count"], " onglets d'agent"]
+      }
+    ]
+  ],
+  "6b534eb162c35405": "Connecté",
+  "8c100161d174cd74": "Les agents ouvrent les pages dans un navigateur que vous avez appairé plutôt que dans l'aperçu intégré, dès qu'il y en a un de connecté.",
+  "4188ac08f31cc60b": "Réinitialiser « Préférer votre propre navigateur » à la valeur par défaut",
+  "1ad25441a030d246": "Préférer votre propre navigateur",
+  "9d39351a386f6bd8": "L'extension se trouve dans ce dossier sur cette machine :",
+  "fd5ff285faaa83f7": "Installer l'extension",
+  "db7c02434be02f06": "Exécutez ceci sur la machine où tourne votre navigateur. La commande décompresse l'extension et indique comment la charger.",
+  "41b03ef216bdd3f2": "Ou téléchargez le .zip",
+  "7b2d432b8f06eafa": "Copier le lien d'appairage",
+  "c33d49269f25919d": "Installez l'extension, puis appairez-la depuis sa fenêtre dans la barre d'outils. Un navigateur appairé ne sert que les onglets d'agent. Chromium couvre Chrome, Edge, Brave et Arc ; Firefox couvre Zen.",
+  "95160674726394cc": "Votre navigateur",
+  "abc868b17260ae00": "externe chrome firefox safari extension onglets agent défaut aperçu",
+  "42e6f09b5f67cc91": "Connecter votre navigateur",
+  "da476a48df99476a": "externe chrome chromium edge brave arc firefox zen safari extension installer appairer",
+  "46a7ecbf36b4e7db": "lien d'appairage navigateurs connectés révoquer",
+  "de0acd7f0a0ee3fe": "La connexion à cet environnement n’est pas chiffrée, le téléchargement pourrait donc être modifié en chemin. Téléchargez-le sur un réseau de confiance, ou accédez à l’environnement en HTTPS, par exemple avec Tailscale Serve.",
+  "e6aa710856d09a59": "Télécharger le .zip",
+  "a32028fe2e57ff95": "Ce navigateur est appairé",
+  "8b3826e5d5885068": "Les agents peuvent désormais ouvrir des onglets ici. Vous pouvez fermer cet onglet.",
+  "06500ef658d1b949": "Impossible d'appairer ce navigateur",
+  "f7ce5738131ce92c": "Appairage de ce navigateur avec T3 Code",
+  "e3069ead7cbc24bc": "L'extension T3 Code de ce navigateur termine l'appairage.",
+  "ee83d95b130dd382": "Impossible d'ouvrir le lien d'appairage",
+  "4bdaa847094eb112": "Appairer un navigateur",
+  "55ea513f5665ac78": "Ouvre un lien à usage unique dans votre navigateur par défaut. L'extension T3 Code de ce navigateur s'appaire d'elle-même.",
+  "101701866d439788": "Rien ne se passe ? Installez l'extension T3 Code dans ce navigateur et cette page l'appairera, sans rouvrir le lien.",
+  "7f767faec6ae9d3c": "Ouvert dans votre navigateur par défaut",
+  "eb701f69b01e07d5": ["T3 Code n'a pas pu ouvrir ", ["browser"], " directement."],
+  "4a17f506df9dc0ea": "Configurer",
+  "4dcc0a103b38196c": "Pas encore disponible via T3 Connect.",
+  "578d3ea623a5d51b": "Il vous faut l'autorisation de partager l'accès et de piloter les aperçus ici. Demandez un lien d'appairage à son propriétaire, puis collez-le dans la fenêtre de l'extension.",
+  "2fa3930852ead31e": ["Impossible d'appairer avec ", ["environment"]],
+  "c647e72869dd48e8": [
+    "Les agents des environnements cochés peuvent ouvrir des onglets dans ",
+    ["browser"],
+    ". Dans les fils supervisés, vous approuvez chaque nouveau site."
+  ],
+  "69ef4c7d05b13dc9": "Appairer",
+  "76a78a9812fb337b": "Cet ordinateur. La page d'appairage s'ouvre depuis ici.",
+  "0fbc2f67a9e4ccb3": ["Impossible de déconnecter ", ["browser"]],
+  "ad042c2ce4bd26cb": "Vos navigateurs",
+  "26895edc1cae8590": "Chaque navigateur que vous avez appairé, et les environnements dont les agents peuvent y ouvrir des onglets.",
+  "e5984bc42423aaf1": "Pas encore appairé. Configurer l'appaire avec vos environnements.",
+  "b20ab57bdb5f3afc": ["Connecté à ", ["environment"]],
+  "b61b6a6d288ac23f": [
+    "Connecté à ",
+    ["environment"],
+    " et ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " autre"],
+        "other": [["count"], " autres"]
+      }
+    ]
+  ],
+  "4f1110f45e3d21f1": "Gérer",
+  "5fac1e73c54e0d84": "Environnement avec lequel appairer",
+  "9fe2e617cb4e167c": "Aucun navigateur pour l'instant. Installez l'extension ci-dessous, puis appairez-la.",
+  "cb7262890e760c6f": "Autres façons d'appairer",
+  "2ba7da541e542cb3": ["Configurer ", ["browser"]],
+  "79d24dce70433063": ["Gérer ", ["browser"]],
+  "1a314090313cde5b": "Ce navigateur s'exécute sur une autre machine. Copiez un lien d'appairage et collez-le là-bas dans la fenêtre de l'extension.",
+  "210fb15851e41271": "Déconnecter",
+  "1e951d5a6faa6e31": "Terminé",
+  "1aeab1d5a9d82800": "Aucun environnement ne correspond.",
+  "263994226044747d": "Ouvrez Safari > Réglages > Extensions et activez T3 Code. S'il n'apparaît pas, quittez T3 Code puis rouvrez-le une fois."
 }

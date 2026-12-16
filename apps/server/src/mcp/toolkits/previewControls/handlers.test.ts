@@ -32,21 +32,17 @@ it.effect("list and close require the preview capability before closing a tab", 
       capabilities: new Set(capabilities),
       issuedAt: 0,
     });
-    const manager = yield* Preview.make.pipe(
-      Effect.provide(
-        Layer.merge(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-controls-" }).pipe(
-            Layer.provide(NodeServices.layer),
-          ),
-          NodeCrypto.layer,
-        ),
+    const layerPlatform = Layer.mergeAll(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-controls-" }).pipe(
+        Layer.provide(NodeServices.layer),
       ),
+      NodeServices.layer,
+      NodeCrypto.layer,
     );
+    const manager = yield* Preview.make.pipe(Effect.provide(layerPlatform));
     const tab = yield* manager.open({ threadId, url: "http://localhost:3000" });
     const layerBase = Layer.mergeAll(
-      PreviewAutomationBroker.layer.pipe(
-        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
+      PreviewAutomationBroker.layer.pipe(Layer.provide(layerPlatform)),
       Layer.succeed(Preview.PreviewManager, manager),
       McpToolAccessTestkit.liveThreadsLayer,
     );

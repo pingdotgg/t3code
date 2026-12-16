@@ -8322,7 +8322,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8331,7 +8335,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäranden", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13531,7 +13539,17 @@
   "ec4bf0bce12d6b9c": "Länkar...",
   "3e42814d5a07cf27": "Länka",
   "2fa87a620c5db1e0": "Länka pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " vill merga in i ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vill merga in i ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
   "0132728080519974": [
     "Kunde inte kopiera länken till ",
@@ -15182,7 +15200,14 @@
   "90084d8fffa782d8": "Länkad av dig",
   "d7ed527e069220cf": "Skapad från den här tråden",
   "8f6d43742110dd63": "Länkad av agenten",
-  "a3d03da7c8b9912e": ["länkad", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "länkad",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Hittad i stacken",
   "edd5611a96a67013": "Avfärdad",
   "3d6039f3e56f6448": "Väntar på värdens status",
@@ -15214,10 +15239,24 @@
   "5f029a6440de2840": "Länkade objekt är inte tillgängliga",
   "f4c3f09d10b451b3": "Trådens miljö är inte tillgänglig.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " länkad"], "other": [["count"], " länkade"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " länkad"],
+        "other": [["count"], " länkade"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " öppen"], "other": [["count"], " öppna"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " öppen"],
+        "other": [["count"], " öppna"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
   "15a560968264b0ed": "Öppna",
@@ -15896,7 +15935,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -23487,7 +23535,140 @@
   "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
   "6bfbb7478e35f0f6": "ordlistan",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
-  ]
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "858c1ce9c11c3d3b": "Webbläsartillägg",
+  "b0a959d075326d75": "Använd inbyggd förhandsvisning",
+  "9bf24d5402b462ce": "Tillåt",
+  "3fb87663d8f8e876": "Neka",
+  "5cd45b9450dc3f03": "Webbläsaren som den här tråden använder är offline.",
+  "c288db0326a57bfd": [
+    "Agenten vill öppna",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "i ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
+  ],
+  "990bf87c57dceaf0": ["Väntar på dig i ", ["browser"], ": ", ["reason"]],
+  "682120668092bfe6": "Webbläsartillägg",
+  "63c413a1d389645f": "Urklipps-API:et är inte tillgängligt när parkopplingslänken kopieras.",
+  "1aa131cb2d227297": "Det gick inte att kopiera parkopplingslänken till urklipp.",
+  "53c4604934687984": "Klicka på T3 Code-ikonen i webbläsarens verktygsfält och parkoppla den med den här miljön.",
+  "117727419beeec46": "Öppna chrome://extensions och aktivera utvecklarläget.",
+  "79fc97bf1259f9f4": "Välj ”Läs in okomprimerat” och välj mappen ovan. Om det redan är inläst därifrån trycker du på dess uppdateringsknapp i stället.",
+  "17b976fa7a6abe93": "Öppna about:debugging#/runtime/this-firefox.",
+  "2fef3278b0c82c3b": "Välj ”Läs in tillfälligt tillägg” och välj manifest.json i mappen ovan. Firefox glömmer ett tillfälligt tillägg när det avslutas, så läs in det igen efter en omstart.",
+  "dc930ccdd4120f24": "Kör kommandot ovan i Terminal. Safari kör ett tillägg bara inifrån en app, som Xcode bygger.",
+  "7c9fe01ca15c8b9e": "Kör Xcode-projektet som öppnas.",
+  "a37ebf15952c1f0f": "Tillåt osignerade tillägg i menyn Utvecklare i Safari och aktivera sedan tillägget i Inställningar > Tillägg.",
+  "3edb8498db481a34": "Det gick inte att installera tillägget.",
+  "3c55d32dedeba5be": "Parkopplingslänk kopierad",
+  "578bd4f6f9eca16f": "Klistra in den i tilläggets popupfönster. Den fungerar en gång.",
+  "54d0c099d80ac898": "Det gick inte att skapa en parkopplingslänk",
+  "b686846a1f0546bf": "Kopiera",
+  "13ab126d95864558": [
+    [
+      "count",
+      "plural",
+      {
+        "=0": "Inga agentflikar",
+        "one": [["count"], " agentflik"],
+        "other": [["count"], " agentflikar"]
+      }
+    ]
+  ],
+  "6b534eb162c35405": "Ansluten",
+  "8c100161d174cd74": "Agenter öppnar sidor i en webbläsare som du har parkopplat i stället för den inbyggda förhandsvisningen, när en sådan är ansluten.",
+  "4188ac08f31cc60b": "Återställ ”Föredra din egen webbläsare” till standard",
+  "1ad25441a030d246": "Föredra din egen webbläsare",
+  "9d39351a386f6bd8": "Tillägget finns i den här mappen på den här datorn:",
+  "fd5ff285faaa83f7": "Installera tillägg",
+  "db7c02434be02f06": "Kör detta på datorn där din webbläsare körs. Det packar upp tillägget och skriver ut hur du läser in det.",
+  "41b03ef216bdd3f2": "Eller ladda ned .zip-filen",
+  "7b2d432b8f06eafa": "Kopiera parkopplingslänk",
+  "c33d49269f25919d": "Installera tillägget och parkoppla det sedan från dess popupfönster i verktygsfältet. En parkopplad webbläsare hanterar bara agentflikar. Chromium omfattar Chrome, Edge, Brave och Arc; Firefox omfattar Zen.",
+  "95160674726394cc": "Din webbläsare",
+  "abc868b17260ae00": "extern chrome firefox safari tillägg agentflikar standard förhandsvisning",
+  "42e6f09b5f67cc91": "Anslut din webbläsare",
+  "da476a48df99476a": "extern chrome chromium edge brave arc firefox zen safari tillägg installera parkoppla",
+  "46a7ecbf36b4e7db": "parkopplingslänk anslutna webbläsare återkalla",
+  "de0acd7f0a0ee3fe": "Anslutningen till den här miljön är inte krypterad, så nedladdningen kan ändras på vägen. Ladda ner den i ett nätverk du litar på, eller nå miljön via HTTPS, till exempel med Tailscale Serve.",
+  "e6aa710856d09a59": "Ladda ner .zip-filen",
+  "a32028fe2e57ff95": "Den här webbläsaren är parkopplad",
+  "8b3826e5d5885068": "Agenter kan nu öppna flikar här. Du kan stänga den här fliken.",
+  "06500ef658d1b949": "Det gick inte att parkoppla den här webbläsaren",
+  "f7ce5738131ce92c": "Parkopplar den här webbläsaren med T3 Code",
+  "e3069ead7cbc24bc": "T3 Code-tillägget i den här webbläsaren slutför parkopplingen.",
+  "ee83d95b130dd382": "Det gick inte att öppna parkopplingslänken",
+  "4bdaa847094eb112": "Parkoppla en webbläsare",
+  "55ea513f5665ac78": "Öppnar en engångslänk i din standardwebbläsare. T3 Code-tillägget där parkopplar sig självt.",
+  "101701866d439788": "Händer inget? Installera T3 Code-tillägget i den här webbläsaren så parkopplar den här sidan den, utan att du öppnar länken igen.",
+  "7f767faec6ae9d3c": "Öppnades i din standardwebbläsare",
+  "eb701f69b01e07d5": ["T3 Code kunde inte öppna ", ["browser"], " direkt."],
+  "4a17f506df9dc0ea": "Konfigurera",
+  "4dcc0a103b38196c": "Inte tillgängligt via T3 Connect än.",
+  "578d3ea623a5d51b": "Du behöver behörighet att dela åtkomst och styra förhandsvisningar här. Be ägaren om en parkopplingslänk och klistra in den i tilläggets popup.",
+  "2fa3930852ead31e": ["Kunde inte parkoppla med ", ["environment"]],
+  "c647e72869dd48e8": [
+    "Agenter i de markerade miljöerna kan öppna flikar i ",
+    ["browser"],
+    ". I övervakade trådar godkänner du varje ny webbplats."
+  ],
+  "69ef4c7d05b13dc9": "Parkoppla",
+  "76a78a9812fb337b": "Den här datorn. Parkopplingssidan öppnas härifrån.",
+  "0fbc2f67a9e4ccb3": ["Det gick inte att koppla från ", ["browser"]],
+  "ad042c2ce4bd26cb": "Dina webbläsare",
+  "26895edc1cae8590": "Varje webbläsare du har parkopplat, och de miljöer vars agenter kan öppna flikar i den.",
+  "e5984bc42423aaf1": "Inte parkopplad än. Konfigurera parkopplar den med dina miljöer.",
+  "b20ab57bdb5f3afc": ["Ansluten till ", ["environment"]],
+  "b61b6a6d288ac23f": [
+    "Ansluten till ",
+    ["environment"],
+    " och ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " till"],
+        "other": [["count"], " till"]
+      }
+    ]
+  ],
+  "4f1110f45e3d21f1": "Hantera",
+  "5fac1e73c54e0d84": "Miljö att parkoppla med",
+  "9fe2e617cb4e167c": "Ingen webbläsare än. Installera tillägget nedan och parkoppla det sedan.",
+  "cb7262890e760c6f": "Andra sätt att parkoppla",
+  "2ba7da541e542cb3": ["Konfigurera ", ["browser"]],
+  "79d24dce70433063": ["Hantera ", ["browser"]],
+  "1a314090313cde5b": "Den här webbläsaren körs på en annan dator. Kopiera en parkopplingslänk och klistra in den i tilläggets popup där.",
+  "210fb15851e41271": "Koppla från",
+  "1e951d5a6faa6e31": "Klar",
+  "1aeab1d5a9d82800": "Ingen miljö matchar.",
+  "263994226044747d": "Öppna Safari > Inställningar > Tillägg och slå på T3 Code. Om det inte finns i listan avslutar du T3 Code och öppnar det igen en gång."
 }
