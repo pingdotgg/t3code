@@ -44,16 +44,6 @@ export function useBotPaneJoined() {
   return paneOpen && !isMobile && state === "expanded";
 }
 
-/** The joined pane's shade on the sidebar, drawn here so the button above it covers it. */
-export function SidebarBotPaneShade() {
-  return useBotPaneJoined() ? (
-    <div
-      aria-hidden
-      className="pointer-events-none absolute top-(--workspace-topbar-height) right-0 bottom-0 w-3 bg-linear-to-l from-black/8 to-transparent dark:from-black/40"
-    />
-  ) : null;
-}
-
 export function BotBand({ target }: { readonly target: BotTarget }) {
   const gt = useGT();
   const router = useRouter();
@@ -73,10 +63,11 @@ export function BotBand({ target }: { readonly target: BotTarget }) {
       : gt`Open bot`;
   return (
     <div
+      data-bot-pane-joined={joined || undefined}
       className={cn(
-        "pb-1.5 pointer-coarse:pb-4",
-        // Joined, the button reaches over the sidebar's padding and edge line into the pane.
-        joined && "-mr-[calc(var(--sidebar-content-inset)_+_1px)]",
+        "relative mb-1.5 flex items-center pointer-coarse:mb-4 md:-mt-(--sidebar-content-inset) md:h-(--workspace-topbar-height)",
+        joined &&
+          "-mr-[calc(var(--sidebar-content-inset)_+_1px)] rounded-l-xl shadow-sm ring-1 ring-border after:pointer-events-none after:absolute after:top-full after:right-0 after:size-(--radius-xl) after:bg-bot-pane-corner",
       )}
     >
       <SharedTooltipTrigger
@@ -100,7 +91,7 @@ export function BotBand({ target }: { readonly target: BotTarget }) {
       >
         <BotIcon />
         <span className="shrink-0">{gt({ context: "the persistent assistant" })`Bot`}</span>
-        <BotBandState threadRef={threadRef} shell={shell} />
+        <BotBandState threadRef={threadRef} shell={shell} joined={joined} />
       </SharedTooltipTrigger>
     </div>
   );
@@ -109,9 +100,11 @@ export function BotBand({ target }: { readonly target: BotTarget }) {
 function BotBandState({
   threadRef,
   shell,
+  joined,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly shell: EnvironmentThreadShell | null;
+  readonly joined: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -135,6 +128,7 @@ function BotBandState({
       </span>
     );
   }
+  if (joined) return null;
   return (
     <span className="min-w-0 flex-1 truncate text-xs font-normal text-sidebar-muted-foreground">
       {gt`Message the bot`}
