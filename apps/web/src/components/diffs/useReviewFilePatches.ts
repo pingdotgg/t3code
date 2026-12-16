@@ -214,20 +214,25 @@ export function useReviewFilePatches({
       ] as const;
     }),
   );
+  // The first unsettled file already requested means a batch is in flight; wait for it.
+  const loadNextFiles = useStableCallback(() => {
+    if (queries.some(({ index }) => index === settledFileCount)) return;
+    requestFiles(Array.from({ length: PAGE_SIZE }, (_, index) => settledFileCount + index));
+  });
+  const requestFile = useStableCallback((path: string) => {
+    requestFiles([files.findIndex((file) => file.path === path)]);
+  });
   return {
     scope,
     family,
     fileStates,
     isPending: [...patches.values()].some((patch) => patch._tag === "Initial" || patch.waiting),
     retry,
-    requestFile: (path: string) => requestFiles([files.findIndex((file) => file.path === path)]),
+    requestFile,
     readyFilePaths,
     renderableFiles,
     remainingFileCount: lazy ? files.length - settledFileCount : 0,
-    loadNextFiles: () => {
-      if (queries.some(({ index }) => index === settledFileCount)) return;
-      requestFiles(Array.from({ length: PAGE_SIZE }, (_, index) => settledFileCount + index));
-    },
+    loadNextFiles,
   };
 }
 
