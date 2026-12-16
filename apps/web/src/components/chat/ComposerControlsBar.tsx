@@ -7,7 +7,7 @@ import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerGraphifyButton } from "./ComposerGraphifyButton";
 import { ComposerCheapModelChip } from "./ComposerCheapModelChip";
-import { findCheapModelSuggestion } from "./cheapModelSuggestion";
+import type { findCheapModelSuggestion } from "./cheapModelSuggestion";
 import { ComposerContextChip, type ComposerContextUsage } from "./ComposerContextChip";
 import { ComposerControl } from "./ComposerControl";
 import {
@@ -63,7 +63,9 @@ export function ComposerControlsBar(props: {
   /** The strip under a new thread names the permissions, so the row does not repeat them. */
   permissionsShownInStrip: boolean;
   contextUsage: ComposerContextUsage | null;
-  prompt: string;
+  cheapModelSuggestion: ReturnType<typeof findCheapModelSuggestion>;
+  hasPrompt: boolean;
+  getPrompt: () => string;
   projectId: ProjectId | null;
   onInsertText: (text: string) => void;
   hasAttachments: boolean;
@@ -159,16 +161,7 @@ export function ComposerControlsBar(props: {
     measuredHiddenBlockCount,
   });
   const controlSize = composerControlsCollapsed ? "xs" : "sm";
-  const cheapModelSuggestion =
-    multipleModelSelections === null
-      ? findCheapModelSuggestion({
-          prompt: props.prompt,
-          hasAttachments: props.hasAttachments,
-          selectedInstanceId,
-          selectedModel,
-          providerStatuses: props.providerStatuses,
-        })
-      : null;
+  const { cheapModelSuggestion } = props;
   const gt = useGT();
   const m = useMessages();
   const applyThreadModelPick = useApplyThreadModelPick();
@@ -297,7 +290,8 @@ export function ComposerControlsBar(props: {
         <ComposerGraphifyButton
           environmentId={environmentId}
           projectId={props.projectId}
-          prompt={props.prompt}
+          hasPrompt={props.hasPrompt}
+          getPrompt={props.getPrompt}
           size={controlSize}
           onInsertText={props.onInsertText}
         />

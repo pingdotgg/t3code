@@ -23,24 +23,26 @@ const MAX_FILES_SHOWN = 8;
 interface FolderStatus {
   readonly folder: ChangesFolder;
   readonly status: VcsStatusResult | null;
+  readonly failed: boolean;
 }
 
 // Mounted only while the page shows, so the status subscriptions end with it.
 const folderStatusesAtom = Atom.family((key: string) => {
   const folders = JSON.parse(key) as ReadonlyArray<ChangesFolder>;
   return Atom.make((get): ReadonlyArray<FolderStatus> =>
-    folders.map((folder) => ({
-      folder,
-      status: AsyncResult.getOrElse(
-        get(
-          vcsEnvironment.status({
-            environmentId: folder.environmentId as EnvironmentId,
-            input: { cwd: folder.cwd },
-          }),
-        ),
-        () => null,
-      ),
-    })),
+    folders.map((folder) => {
+      const result = get(
+        vcsEnvironment.status({
+          environmentId: folder.environmentId as EnvironmentId,
+          input: { cwd: folder.cwd },
+        }),
+      );
+      return {
+        folder,
+        status: AsyncResult.getOrElse(result, () => null),
+        failed: AsyncResult.isFailure(result),
+      };
+    }),
   ).pipe(Atom.setIdleTTL(60_000));
 });
 
@@ -96,7 +98,7 @@ function ChangesList({ folders }: { folders: ReadonlyArray<ChangesFolder> }) {
     (entry): entry is FolderStatus & { status: VcsStatusResult } =>
       entry.status !== null && entry.status.hasWorkingTreeChanges,
   );
-  const settled = entries.every((entry) => entry.status !== null);
+  const settled = entries.every((entry) => entry.status !== null || entry.failed);
   if (changed.length === 0 && !settled) return null;
   if (changed.length === 0) {
     return (

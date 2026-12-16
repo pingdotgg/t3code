@@ -16,13 +16,15 @@ import { formatGraphContext } from "./graphifyContext";
 export function ComposerGraphifyButton({
   environmentId,
   projectId,
-  prompt,
+  hasPrompt,
+  getPrompt,
   size,
   onInsertText,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId;
-  prompt: string;
+  hasPrompt: boolean;
+  getPrompt: () => string;
   size: "sm" | "xs";
   onInsertText: (text: string) => void;
 }) {
@@ -30,13 +32,13 @@ export function ComposerGraphifyButton({
   const query = useAtomCommand(projectEnvironment.graphifyQuery, { reportFailure: false });
   const allowed = useAtomValue(projectEnvironment.graphifyQuery.permissionAtom(environmentId));
   const [running, setRunning] = useState(false);
-  const text = prompt.trim().slice(0, 500);
   if (!allowed) return null;
 
   const fail = (description: string) =>
     toastManager.add({ type: "error", title: gt`Graph context failed`, description });
 
   const run = async () => {
+    const text = getPrompt().trim().slice(0, 500);
     setRunning(true);
     const result = await query({ environmentId, input: { projectId, query: text } });
     setRunning(false);
@@ -58,7 +60,7 @@ export function ComposerGraphifyButton({
     <button
       type="button"
       data-composer-graphify-button
-      disabled={running || text === ""}
+      disabled={running || !hasPrompt}
       onClick={() => void run()}
       className={cn(
         "inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50",

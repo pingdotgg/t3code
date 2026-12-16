@@ -227,7 +227,7 @@ export function createProjectEnvironmentAtoms<R, E>(
       label: "environment-data:projects:graphify-query",
       tag: WS_METHODS.projectsGraphifyQuery,
       scheduler: projectScheduler,
-      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+      concurrency: { mode: "serial", key: ({ environmentId }) => `${environmentId}:graphify` },
     }),
     createNew: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:create-new",

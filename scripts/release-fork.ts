@@ -102,7 +102,8 @@ function main() {
   }
   // Fail before the long build, not after it.
   run("gh", ["auth", "status"]);
-  run("git", ["push", "--dry-run", "origin", "HEAD:main"]);
+  // A beta pushes only its tag, so main need not be pushable.
+  if (!beta) run("git", ["push", "--dry-run", "origin", "HEAD:main"]);
 
   for (const file of VERSIONED_PACKAGES) setPackageVersion(file, version);
 

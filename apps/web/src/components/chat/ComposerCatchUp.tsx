@@ -30,7 +30,7 @@ export function useCatchUpBannerItem(input: {
   > | null;
   readonly checkpoints: ReadonlyArray<ThreadCheckpointSummary>;
   readonly messages: ReadonlyArray<
-    Pick<OrchestrationV2ConversationMessage, "id" | "role" | "createdAt">
+    Pick<OrchestrationV2ConversationMessage, "id" | "role" | "createdBy" | "createdAt">
   >;
 }): ComposerBannerStackItem | null {
   const gt = useGT();
@@ -53,12 +53,12 @@ export function useCatchUpBannerItem(input: {
   const sinceMs = snapshot.sinceMs;
   const messageTimes = input.messages.map((message) => ({
     id: message.id,
-    role: message.role,
+    typed: message.role === "user" && message.createdBy === "user",
     createdAtMs: DateTime.toEpochMillis(message.createdAt),
   }));
   if (
     snapshot.dismissed ||
-    messageTimes.some((message) => message.role === "user" && message.createdAtMs > sinceMs)
+    messageTimes.some((message) => message.typed && message.createdAtMs > sinceMs)
   )
     return null;
   const summary = summarizeCatchUp({

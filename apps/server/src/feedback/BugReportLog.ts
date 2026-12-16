@@ -1,6 +1,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as NodeOS from "node:os";
 
 import { scrubFeedbackText } from "./scrubFeedback.ts";
 
@@ -35,18 +36,30 @@ function failureLine(line: string): string | null {
 }
 
 /** The newest failed spans as one-line summaries, each scrubbed: raw spans are mostly noise from the dialog's own requests. */
-export function scrubLogTail(raw: string, maxLines = LINES): string[] {
+export function scrubLogTail(
+  raw: string,
+  maxLines = LINES,
+  sensitive: ReadonlyArray<string> = [],
+): string[] {
   const failures: string[] = [];
   for (const line of raw.split(/\r?\n/u)) {
     const summary = failureLine(line);
     if (summary !== null) failures.push(summary);
   }
-  return failures.slice(-maxLines).map((line) => scrubFeedbackText(line, [], LINE_CHARS).text);
+  return failures
+    .slice(-maxLines)
+    .map((line) => scrubFeedbackText(line, sensitive, LINE_CHARS).text);
 }
 
 export const readBugReportLog = Effect.fn("BugReportLog.read")(function* (path: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   // A missing or unreadable log is an empty report, not an error.
   const raw = yield* fileSystem.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
-  return { lines: scrubLogTail(raw) };
+  return {
+    lines: scrubLogTail(raw, LINES, [
+      NodeOS.homedir(),
+      NodeOS.userInfo().username,
+      NodeOS.hostname(),
+    ]),
+  };
 });

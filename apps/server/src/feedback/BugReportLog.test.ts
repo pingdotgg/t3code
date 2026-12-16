@@ -24,4 +24,13 @@ describe("scrubLogTail", () => {
       "? http: 502 bad",
     ]);
   });
+
+  it("redacts sensitive values", () => {
+    const raw = JSON.stringify({
+      name: "x",
+      startTimeUnixNano: "1797460413505500000",
+      exit: { _tag: "Failure", cause: "cannot open /home/secretuser/app" },
+    });
+    expect(scrubLogTail(raw, 5, ["/home/secretuser"])[0]).not.toContain("secretuser");
+  });
 });
