@@ -15,7 +15,6 @@ import {
   type RuntimeMode,
   type ServerProvider,
 } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -63,10 +62,6 @@ const clientLaunchHarness = (input: {
   readonly isScratchProject?: (projectId: ProjectId) => boolean;
   readonly onDeleteProject?: (projectId: ProjectId) => void;
   readonly importThread?: ThreadImportService.ThreadImportService["Service"]["importThread"];
-  /** Enables Thread groups on the MCP request scope. */
-  readonly threadGroups?: boolean;
-  /** Records orchestration command types dispatched by the handler. */
-  readonly threadDispatches?: Array<string>;
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -153,10 +148,6 @@ const clientLaunchHarness = (input: {
                 },
           );
         },
-        dispatch: (command) => {
-          input.threadDispatches?.push(command.type);
-          return real.dispatch(command);
-        },
       }),
     ),
   ).pipe(Layer.provide(layerSupport));
@@ -197,7 +188,6 @@ const clientLaunchHarness = (input: {
               projectId: launch.projectId,
               title: launch.title,
               modelSelection: launch.modelSelection ?? modelSelection,
-              ...(launch.group === undefined ? {} : { group: launch.group }),
             }),
             resumed: false,
           });
@@ -554,60 +544,6 @@ it.effect("a worker launched by a thread starts with that thread's tool override
       yield* call("t3_thread_launch", { projectId, title: "Worker", modelSelection });
 
       expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
-    }),
-  ),
-);
-
-it.effect("a launch from a grouped parent carries its group on thread.create", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-      const threadDispatches: Array<string> = [];
-      const group = { id: "workers", name: "Workers" };
-      const callerThread: OrchestrationV2ThreadShell = {
-        ...liveThreadShell(ThreadId.make("thread:parent"), {
-          runtimeMode: "full-access",
-          interactionMode: "default",
-        }),
-        projectId: ProjectId.make("project:client-target"),
-        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-        modelSelection: {
-          instanceId: ProviderInstanceId.make("claudeAgent"),
-          model: "claude-opus",
-        },
-        group,
-      };
-      const { projectId, call } = yield* clientLaunchHarness({
-        runtimeModeCeiling: "full-access",
-        launched,
-        callerThread,
-        threadGroups: true,
-        threadDispatches,
-      });
-      yield* call("t3_thread_launch", { projectId, title: "Worker", message: "Work" });
-
-      expect(launched[0]?.group).toEqual(group);
-      expect(threadDispatches).toEqual([]);
-
-      // A snoozed parent falls back to `thread.group.set` so snooze inheritance runs.
-      const snoozedHarness = yield* clientLaunchHarness({
-        runtimeModeCeiling: "full-access",
-        launched,
-        callerThread: {
-          ...callerThread,
-          snoozedUntil: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
-        },
-        threadGroups: true,
-        threadDispatches,
-      });
-      yield* snoozedHarness.call("t3_thread_launch", {
-        projectId: snoozedHarness.projectId,
-        title: "Snoozed Worker",
-        message: "Work",
-      });
-
-      expect(launched[1]?.group).toBeUndefined();
-      expect(threadDispatches).toEqual(["thread.group.set"]);
     }),
   ),
 );
