@@ -195,7 +195,11 @@ const make = Effect.gen(function* () {
       readonly cutoff: DateTime.Utc;
     }> = [];
 
-    for (const status of ["down", "inactive"] as const) {
+    // Cloudflare's filtered list takes 10-17 s per page over a large backlog. Listed one at a time,
+    // the pages used up the whole delete budget and sweeps deleted nothing.
+    const listStatus = Effect.fn("relay.managed_endpoint_reaper.list")(function* (
+      status: "down" | "inactive",
+    ) {
       const cutoff = cutoffFor(status);
       const cutoffIso = DateTime.formatIso(cutoff);
       const listPage = (page: number) => {
@@ -222,7 +226,10 @@ const make = Effect.gen(function* () {
         slot,
         limit: Math.floor(MANAGED_ENDPOINT_SWEEP_LIST_REQUEST_LIMIT / 2) - 1,
       });
-      const responses = [first, ...(yield* Effect.forEach(pages, listPage, { concurrency: 1 }))];
+      const responses = [
+        first,
+        ...(yield* Effect.forEach(pages, listPage, { concurrency: "unbounded" })),
+      ];
       if (
         totalCount !== undefined &&
         Math.ceil(totalCount / MANAGED_ENDPOINT_SWEEP_PAGE_SIZE) > responses.length
@@ -242,7 +249,11 @@ const make = Effect.gen(function* () {
             .map(({ tunnel }) => ({ tunnel, status, cutoff })),
         );
       }
-    }
+    });
+    yield* Effect.forEach(["down", "inactive"] as const, listStatus, {
+      concurrency: "unbounded",
+      discard: true,
+    });
 
     const collected = [...new Map(expired.map((entry) => [entry.tunnel.id, entry])).values()];
     // Rotate the start offset so repeatedly failing candidates cannot starve later ones.

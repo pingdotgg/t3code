@@ -256,6 +256,22 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     alertOnNoData: true,
   },
   {
+    id: "RelayTunnelCleanupStalledMonitor",
+    // Pages because sweeps that finish without deleting pass both other cleanup alerts: from
+    // 2026-12-15 listing outlasted the delete budget and 120k down tunnels piled up unnoticed.
+    severity: "page",
+    name: "T3 Connect relay: tunnel cleanup stalled",
+    description:
+      "Share of tunnels due for deletion that sweeps deleted in 2 h. Healthy: most of them; a sweep deletes up to 500. Low means sweeps run but stop before deleting, usually because listing tunnels used the delete budget. Idle tunnels pile up and are billed meanwhile.",
+    query: (dataset) =>
+      `['${dataset}']\n| where ${SWEEP}\n| summarize due = sum(min_of(${sweepCounter("wouldDelete")} + ${sweepCounter("wouldDeleteLegacy")}, 500)), deleted = sum(${sweepCounter("deleted")})\n| project deleted_pct = iff(due < 100, 100.0, 100.0 * deleted / due)`,
+    operator: "Below",
+    threshold: 25,
+    rangeMinutes: 120,
+    intervalMinutes: 15,
+    triggerFromNRuns: 2,
+  },
+  {
     id: "RelayTunnelCleanupFailingMonitor",
     severity: "warn",
     name: "T3 Connect relay: tunnel deletions failing",
