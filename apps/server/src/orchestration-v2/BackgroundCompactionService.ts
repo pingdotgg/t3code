@@ -1,11 +1,12 @@
-import type {
-  OrchestrationV2DomainEvent,
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunAttemptId,
-  RunId,
-  ThreadId,
+import {
+  isBotThreadId,
+  type OrchestrationV2DomainEvent,
+  type ProviderSessionId,
+  type ProviderThreadId,
+  type ProviderTurnId,
+  type RunAttemptId,
+  type RunId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
@@ -417,6 +418,8 @@ export const make = Effect.gen(function* () {
         return;
       }
       if (
+        // A compaction replaces the bot's session, which a background one would only delay.
+        isBotThreadId(event.threadId) ||
         event.payload.runAttemptId === null ||
         compacted.has(event.payload.id) ||
         event.payload.tokenUsage === undefined ||

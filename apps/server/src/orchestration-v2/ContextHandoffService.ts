@@ -1,4 +1,6 @@
 import {
+  BOT_THREAD_ID_PREFIX,
+  isBotThreadId,
   type OrchestrationV2AppThread,
   OrchestrationV2ContextHandoff,
   type OrchestrationV2TurnItem,
@@ -8,6 +10,8 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
+  type TurnItemId,
+  withMessageSenderNote,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -28,6 +32,7 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
+import { quoteSlashCommands } from "./ContextHandoffDelivery.ts";
 import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
@@ -100,6 +105,18 @@ export interface ContextHandoffServiceV2Shape {
     readonly toProviderInstanceId: ProviderInstanceId;
     readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
     readonly parentItems: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly createdAt: DateTime.Utc;
+  }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
+  /** The bot's compacted session, carried whole into the first prompt of the session after it. */
+  readonly prepareBotCarryOver: (input: {
+    readonly threadId: ThreadId;
+    readonly targetRunId: RunId;
+    readonly fromProviderThreadIds: ReadonlyArray<ProviderThreadId>;
+    readonly toProviderThreadId: ProviderThreadId;
+    readonly providerInstanceId: ProviderInstanceId;
+    readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
+    readonly summary: string | undefined;
+    readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
 }
@@ -311,6 +328,80 @@ export function makeSideChatContext(input: {
 /** Side chat context is prepended to the provider prompt, never replayed as budgeted history. */
 export const isSideChatContextHandoff = (handoff: OrchestrationV2ContextHandoff): boolean =>
   handoff.strategy === "manual_context" && handoff.transferId != null;
+
+/**
+ * The bot's previous session as a conversation: every user message whole, and of the agent only
+ * its reply text. A reply (the assistant text up to the next user message) keeps at most twice as
+ * many code points as the user message it answers; a blank user message starts no new reply.
+ */
+export function botSessionTranscript(items: ReadonlyArray<OrchestrationV2TurnItem>): string {
+  const blocks: Array<string> = [];
+  let limit = 0;
+  let reply: Array<{ readonly id: TurnItemId; readonly text: string }> = [];
+  const endReply = () => {
+    let left = limit;
+    const kept: Array<string> = [];
+    let cutAt: TurnItemId | undefined;
+    for (const part of reply) {
+      const chars = Array.from(part.text);
+      if (chars.length > left) {
+        kept.push(chars.slice(0, left).join(""));
+        cutAt = part.id;
+        break;
+      }
+      kept.push(part.text);
+      left -= chars.length;
+    }
+    const text = kept.filter((part) => part !== "").join("\n\n");
+    if (text !== "" || cutAt !== undefined) {
+      blocks.push(
+        `Assistant:\n${text}${cutAt === undefined ? "" : `…[truncated at item ${cutAt}]`}`,
+      );
+    }
+    reply = [];
+  };
+  for (const item of items) {
+    if (item.type === "assistant_message" && item.text.trim() !== "") {
+      reply.push({ id: item.id, text: item.text });
+    } else if (item.type === "user_message" && item.text.trim() !== "") {
+      endReply();
+      blocks.push(`User:\n${withMessageSenderNote(item, item.text)}`);
+      limit = 2 * Array.from(item.text).length;
+    }
+  }
+  endReply();
+  return blocks.join("\n\n");
+}
+
+function makeBotCarryOver(input: {
+  readonly threadId: ThreadId;
+  readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
+  readonly summary: string | undefined;
+  readonly transcript: string;
+}): string {
+  const target = `environmentId:"${input.threadId.slice(BOT_THREAD_ID_PREFIX.length)}",threadId:"${input.threadId}"`;
+  const { from, to } = input.coveredRunOrdinals;
+  return quoteSlashCommands(
+    [
+      "[T3 Code: this session continues a long-running personal assistant conversation. The previous session's context was compacted, so T3 Code replaced it with this session and carries it over below.]",
+      ...(input.summary?.trim()
+        ? ["", "Summary of the previous session:", input.summary.trim()]
+        : []),
+      "",
+      `Transcript of the previous session (runs ${from}-${to}). User messages are complete. Assistant replies keep only their text, at most twice as long as the message they answer. Tool calls are left out.`,
+      "",
+      input.transcript,
+      "",
+      `The full history, with tool calls and earlier sessions, stays in this thread. Read it with t3_thread_read({${target},view:"activity",afterPosition:-1}) and page with afterPosition=nextPosition. Read a truncated reply whole with t3_thread_read({${target},view:"activity",itemId:"<item ID>",maxCharsPerItem:4000}), continuing with textOffset=nextTextOffset until null.`,
+    ].join("\n"),
+  );
+}
+
+/** The bot's carry-over goes whole ahead of a prompt, never as budgeted history. */
+export const isBotCarryOverHandoff = (handoff: OrchestrationV2ContextHandoff): boolean =>
+  handoff.strategy === "full_thread_summary" &&
+  handoff.history === undefined &&
+  isBotThreadId(handoff.threadId);
 
 function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>): string {
   const sections = items.flatMap((item) => {
@@ -633,11 +724,54 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       } satisfies OrchestrationV2ContextHandoff;
     });
 
+    const prepareBotCarryOver = Effect.fn("orchestrationV2.contextHandoff.prepareBotCarryOver")(
+      function* (input: Parameters<ContextHandoffServiceV2Shape["prepareBotCarryOver"]>[0]) {
+        const handoffId = yield* idAllocator.allocate
+          .contextHandoff({
+            threadId: input.threadId,
+            fromProviderInstanceId: input.providerInstanceId,
+            toProviderInstanceId: input.providerInstanceId,
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ContextHandoffPrepareError({
+                  threadId: input.threadId,
+                  targetRunId: input.targetRunId,
+                  fromProviderThreadIds: Array.from(input.fromProviderThreadIds),
+                  toProviderThreadId: input.toProviderThreadId,
+                  cause,
+                }),
+            ),
+          );
+        return {
+          id: handoffId,
+          transferId: null,
+          threadId: input.threadId,
+          targetRunId: input.targetRunId,
+          fromProviderThreadIds: Array.from(input.fromProviderThreadIds),
+          toProviderThreadId: input.toProviderThreadId,
+          coveredRunOrdinals: input.coveredRunOrdinals,
+          strategy: "full_thread_summary",
+          status: "ready",
+          summaryMessageId: null,
+          summaryText: makeBotCarryOver({
+            ...input,
+            transcript: botSessionTranscript(input.items),
+          }),
+          createdByProviderInstanceId: null,
+          createdAt: input.createdAt,
+          updatedAt: input.createdAt,
+        } satisfies OrchestrationV2ContextHandoff;
+      },
+    );
+
     return ContextHandoffServiceV2.of({
       prepareLegacyImport,
       prepareForkDelta,
       prepareProviderHandoff,
       prepareSideChatContext,
+      prepareBotCarryOver,
     });
   },
 );

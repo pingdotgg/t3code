@@ -46,6 +46,12 @@ export function assertClaudeCompactAfterPeerTurnOutput(
       compactions: [[27445, 1192]],
     },
   ]);
+  const compaction = projection.turnItems.find((item) => item.type === "compaction");
+  // Claude sends the summary as the synthetic prompt that follows the compact boundary.
+  assert.include(
+    compaction?.type === "compaction" ? compaction.summary : undefined,
+    "Summary:\nThe user asked for an exact reply, which was given.",
+  );
   assert.lengthOf(runs, 3);
   assert.isFalse(runs[2]?.fromUser);
   assert.equal(runs[2]?.status, "completed");

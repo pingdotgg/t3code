@@ -66,7 +66,11 @@ import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
-import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
+import {
+  compactedBotSession,
+  contextBoundaryOrdinal,
+  isScheduledFreshRun,
+} from "./contextBoundary.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -1072,7 +1076,15 @@ export const layer: Layer.Layer<
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>
           !isSideChatHandoff(handoff) &&
+          !ContextHandoffService.isBotCarryOverHandoff(handoff) &&
           (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
+          isPendingForRun(handoff),
+      );
+      // Like a side chat's context, carried until a provider turn accepts it.
+      let botCarryOver = projection.contextHandoffs.findLast(
+        (handoff) =>
+          ContextHandoffService.isBotCarryOverHandoff(handoff) &&
+          handoff.delivery === undefined &&
           isPendingForRun(handoff),
       );
       // Carried forward until a provider turn accepts them, also after a provider switch. A fresh
@@ -1130,6 +1142,61 @@ export const layer: Layer.Layer<
           ),
         });
         if (!retired.committed) return;
+      }
+      if (
+        botCarryOver === undefined &&
+        run.freshContext === true &&
+        !isScheduledFreshRun(run, projection.turnItems)
+      ) {
+        const compacted = yield* compactedBotSession(projectionStore, threadId, run.ordinal);
+        if (compacted !== undefined) {
+          const createdAt = yield* DateTime.now;
+          const prepared = yield* contextHandoffService.prepareBotCarryOver({
+            threadId,
+            targetRunId: run.id,
+            fromProviderThreadIds: Array.from(
+              new Set(
+                compacted.runs.flatMap((source) =>
+                  source.providerThreadId === null ? [] : [source.providerThreadId],
+                ),
+              ),
+            ),
+            toProviderThreadId: providerThread.id,
+            providerInstanceId: run.providerInstanceId,
+            coveredRunOrdinals: {
+              from: compacted.runs[0]!.ordinal,
+              to: compacted.runs.at(-1)!.ordinal,
+            },
+            summary: compacted.compactions.findLast((item) => item.summary?.trim())?.summary,
+            items: ContextHandoffService.visibleConversationItems(
+              projection,
+              yield* projectionStore.getTurnStartHistory(
+                threadId,
+                compacted.runs.map((source) => source.id),
+              ),
+            ),
+            createdAt,
+          });
+          const written = yield* eventSink.writeIfRunCurrent({
+            threadId,
+            runId,
+            activeAttemptId: attempt.id,
+            expectedStatus: "starting",
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "context-handoff.updated",
+                threadId,
+                runId,
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: createdAt,
+                payload: prepared,
+              },
+            ],
+          });
+          if (!written.committed) return;
+          botCarryOver = prepared;
+        }
       }
       const manualResume =
         run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart";
@@ -2740,6 +2807,7 @@ export const layer: Layer.Layer<
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
+        botCarryOver !== undefined ||
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
         noteContinuation;
@@ -3011,11 +3079,12 @@ export const layer: Layer.Layer<
           });
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
           const start = compact ? session.compactThread! : session.startTurn;
-          // Like history, the side chat context waits for a turn that sends a prompt.
-          const sideChatContext =
-            sideChatHandoff === undefined || compact || slashCommand
-              ? ""
-              : sideChatHandoff.summaryText;
+          // Like history, the bot's carry-over and the side chat context wait for a turn that sends
+          // a prompt; each goes whole ahead of it.
+          const [botContext, sideChatContext] = [botCarryOver, sideChatHandoff].map((handoff) =>
+            compact || slashCommand ? undefined : handoff,
+          );
+          const promptHandoffs = [botContext, sideChatContext].filter(Predicate.isNotUndefined);
           // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
           inlineDeliveredHandoffs = [
             ...delivery.inlineHandoffs.map((handoff) =>
@@ -3023,9 +3092,14 @@ export const layer: Layer.Layer<
                 ? { ...handoff, status: "superseded" as const }
                 : handoff,
             ),
-            ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
+            ...promptHandoffs,
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          const context = [
+            botContext?.summaryText ?? "",
+            delivery.context,
+            sideChatContext?.summaryText ?? "",
+            restartNote,
+          ]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3090,13 +3164,11 @@ export const layer: Layer.Layer<
               yield* Effect.forEach(
                 [
                   delivery.delivered,
-                  ...(sideChatContext === "" ||
-                  sideChatHandoff === undefined ||
-                  nativeThreadId == null
+                  ...(nativeThreadId == null
                     ? []
-                    : [
+                    : promptHandoffs.map((handoff) =>
                         persistHandoff({
-                          ...sideChatHandoff,
+                          ...handoff,
                           toProviderThreadId: targetThread.id,
                           delivery: {
                             nativeThreadId,
@@ -3105,7 +3177,7 @@ export const layer: Layer.Layer<
                             itemIds: [],
                           },
                         }),
-                      ]),
+                      )),
                 ],
                 (record) =>
                   record.pipe(

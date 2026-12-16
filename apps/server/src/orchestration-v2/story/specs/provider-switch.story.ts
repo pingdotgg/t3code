@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
@@ -115,6 +115,75 @@ describe("Spec: Provider Switch & Context Handoff", () => {
           assert.isDefined(handoff);
           assert.notInclude(handoff.summaryText, "TOP_SECRET_EARLIER_CONTEXT");
         }),
+      );
+    },
+  );
+
+  it.effect(
+    "rolls the bot over to a fresh session after its provider compacts, carrying that session over",
+    () => {
+      const bot = ThreadId.make("bot-story-environment");
+      const plain = Thread.ref("compacted-plain-thread");
+      const compacted = (threadId: ThreadId, id: string, summary?: string) =>
+        Provider.turnItem(threadId, {
+          id,
+          type: "compaction",
+          driver: ProviderDriverKind.make("codex"),
+          status: "completed",
+          ...(summary === undefined ? {} : { summary }),
+        });
+      return story(
+        Story.runningTurn(bot, "remember PAPAYA"),
+        Story.emit(
+          Provider.assistantMessage(bot, "Stored PAPAYA. I will keep it safe until you ask."),
+        ),
+        Story.emit(compacted(bot, "bot-compaction-1", "SUMMARY_ONE")),
+        // The compacting turn finishes in its session; the message queued meanwhile starts anew.
+        Story.when(Thread.queue(bot, "what was the marker?")),
+        Story.emit(Provider.turnCompleted(bot)),
+        Story.turnStarts(
+          bot,
+          /^\[T3 Code: this session continues a long-running personal assistant conversation\.[\s\S]*Summary of the previous session:\nSUMMARY_ONE\n\nTranscript of the previous session \(runs 1-1\)[\s\S]*User:\nremember PAPAYA\n\nAssistant:\nStored PAPAYA\. I will keep it …\[truncated at item [^\]]+\]\n\n[\s\S]*environmentId:"story-environment",threadId:"bot-story-environment"[\s\S]*\n\nUser message:\nwhat was the marker\?$/,
+        ),
+        Story.emit(Provider.assistantMessage(bot, "PAPAYA")),
+        Story.emit(Provider.turnCompleted(bot)),
+
+        // Without another compaction the new session continues.
+        Story.when(Thread.send(bot, "thanks")),
+        Story.turnStarts(bot, "thanks"),
+        Story.emit(compacted(bot, "bot-compaction-2")),
+        Story.emit(Provider.turnCompleted(bot)),
+
+        // A message sent while idle rolls over too, carrying only the session since the last one.
+        Story.when(Thread.send(bot, "next topic")),
+        Story.turnStarts(
+          bot,
+          /^(?![\s\S]*remember PAPAYA)(?![\s\S]*Summary of the previous session)[\s\S]*\(runs 2-3\)[\s\S]*User:\nwhat was the marker\?\n\nAssistant:\nPAPAYA\n\nUser:\nthanks\n\n[\s\S]*User message:\nnext topic$/,
+        ),
+        Story.emit(Provider.turnCompleted(bot)),
+        Story.projection(bot, (p) => {
+          assert.deepEqual(
+            p.turnItems.flatMap((item) =>
+              item.type === "user_message" ? [item.freshContext === true] : [],
+            ),
+            [false, true, false, true],
+          );
+          assert.deepEqual(
+            p.contextHandoffs.map((handoff) => [handoff.strategy, handoff.delivery?.status]),
+            [
+              ["full_thread_summary", "inline"],
+              ["full_thread_summary", "inline"],
+            ],
+          );
+        }),
+
+        // Any other thread keeps its session through a compaction.
+        Story.runningTurn(plain, "remember PAPAYA"),
+        Story.emit(compacted(plain, "plain-compaction")),
+        Story.emit(Provider.turnCompleted(plain)),
+        Story.when(Thread.send(plain, "what was the marker?")),
+        Story.turnStarts(plain, "what was the marker?"),
+        Story.emit(Provider.turnCompleted(plain)),
       );
     },
   );
