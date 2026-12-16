@@ -213,10 +213,37 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["app: main.c:12: main: Assertion `x > 0' failed.", "main.c:12"],
+    ["app: vec.cpp:40: int Vec::at(int): Assertion `i < size' failed.", "vec.cpp:40"],
+  ])("opens the source file of the failed assert %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 5, end: 5 + text.length },
+    ]);
+  });
+
+  it("leaves a bare name before text that is not a failed assert unlinked", () => {
+    expect(extractTerminalLinks("see main.c:12: for details")).toEqual([]);
+  });
+
   it("opens the script of a GNU sed error at its line", () => {
     expect(extractTerminalLinks("sed: file fix.sed line 2: unterminated `s' command")).toEqual([
       { kind: "path", text: "fix.sed:2", start: 10, end: 17 },
     ]);
+  });
+
+  it.each([
+    ['gawk: prog.awk:3:   print "x', "prog.awk:3", "prog.awk:3"],
+    ['mawk: prog.awk: line 3: runaway string constant "x ...', "prog.awk", "prog.awk:3"],
+  ])("opens the program of the awk error %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it("links nothing in an awk error about an inline program", () => {
+    expect(extractTerminalLinks('gawk: cmd. line:1: BEGIN { print "x }')).toEqual([]);
   });
 
   it.each([

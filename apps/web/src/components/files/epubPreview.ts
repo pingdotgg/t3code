@@ -1002,8 +1002,9 @@ export async function openEpub(archive: JSZip) {
       if (tag === "svg")
         props +=
           ' xmlns="http://www.w3.org/2000/svg"' +
-          (svgDepth ? ' xmlns:epub="http://www.idpf.org/2007/ops"' : "") +
-          attr("xml:space", node.attrs["xml:space"]);
+          (svgDepth ? ' xmlns:epub="http://www.idpf.org/2007/ops"' : "");
+      // Inkscape preserves spaces on each text element rather than on the drawing.
+      if (namespace === "svg" && allowed) props += attr("xml:space", node.attrs["xml:space"]);
       if (tag === "math") props += ' xmlns="http://www.w3.org/1998/Math/MathML"';
       if (tag === "table" && node.children.some((child) => tagName(child) === "tr"))
         props += ' data-epub-direct-rows=""';
