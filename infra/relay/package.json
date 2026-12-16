@@ -3,13 +3,14 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "plan": "alchemy plan",
     "deploy": "alchemy deploy",
     "push:android:smoke": "node scripts/android-push-smoke.ts",
     "push:android:watch": "node scripts/android-push-watch.ts",
     "tunnels:census": "node scripts/tunnel-census.ts",
     "destroy": "alchemy destroy",
     "test": "vp test run --config ../../vite.config.ts --dir .",
-    "typecheck": "effect-tsgo tsrs --noEmit"
+    "test:live": "vp test run --config ../../vite.config.ts stories/LiveStage.e2e.test.ts"
   },
   "dependencies": {
     "@alchemy.run/axiom": "catalog:",
@@ -17,6 +18,7 @@
     "@alchemy.run/drizzle": "catalog:",
     "@alchemy.run/planetscale": "catalog:",
     "@clerk/backend": "catalog:",
+    "@distilled.cloud/axiom": "catalog:",
     "@distilled.cloud/cloudflare": "catalog:",
     "@effect/sql-pg": "catalog:",
     "@effect/sql-sqlite-do": "catalog:",
@@ -31,7 +33,7 @@
   },
   "devDependencies": {
     "@alchemy.run/test": "catalog:",
-    "@cloudflare/workers-types": "^4.20260601.1",
+    "@cloudflare/workers-types": "catalog:",
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@electric-sql/pglite": "0.3.15",

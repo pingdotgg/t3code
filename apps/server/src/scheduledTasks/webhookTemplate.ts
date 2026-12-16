@@ -65,11 +65,29 @@ const isFormBody = (request: WebhookRequest) =>
   (request.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase() ===
   "application/x-www-form-urlencoded";
 
+// TypeScript's lib does not yet type JSON.rawJSON or the reviver's source-text context (Node 22+).
+const RawJson = JSON as unknown as {
+  rawJSON(text: string): { readonly rawJSON: string };
+  isRawJSON(value: unknown): value is { readonly rawJSON: string };
+};
+export const isWebhookRawNumber = (value: unknown): value is { readonly rawJSON: string } =>
+  RawJson.isRawJSON(value);
+
+// Integers above 2^53, such as 64-bit IDs, would round to a neighbouring double; keep their exact
+// digits as raw JSON, so they still print as numbers inside an object or list placeholder.
+const keepUnsafeInteger = (_key: string, value: unknown, context?: { source?: string }) =>
+  typeof value === "number" &&
+  !Number.isSafeInteger(value) &&
+  context?.source !== undefined &&
+  /^-?\d+$/.test(context.source)
+    ? RawJson.rawJSON(context.source)
+    : value;
+
 function parseBody(request: WebhookRequest): unknown {
   if (isFormBody(request)) return paramsObject(parseParams(request.bodyText));
   // Senders mislabel content types; accept any parseable JSON body.
   try {
-    return JSON.parse(request.bodyText) as unknown;
+    return JSON.parse(request.bodyText, keepUnsafeInteger) as unknown;
   } catch {
     return undefined;
   }
@@ -83,19 +101,21 @@ export function hasWebhookWildcard(expression: string): boolean {
 }
 
 /**
- * Walks `segments` from `root`; a `[]` segment applies the rest of the path to
- * each array element, dropping elements that lack it. A wildcard on null is an
- * empty list, as Go senders such as Forgejo encode one, and on any other
- * non-array it is undefined.
+ * Walks `segments`; a `[]` segment maps the rest of the path over an array,
+ * dropping elements that lack it. Bare `[]` on an array fans out that array, on
+ * an object it names the `""` key. Null fans out to [], as Forgejo sends it.
  */
 function lookup(root: unknown, segments: ReadonlyArray<string>): unknown {
   let current = root;
   for (const [index, segment] of segments.entries()) {
-    if (current === null || typeof current !== "object") return undefined;
+    if (current === null || typeof current !== "object" || RawJson.isRawJSON(current))
+      return undefined;
     const wildcard = WILDCARD.exec(segment);
     const key = wildcard ? wildcard[1]! : segment;
-    if (!Object.hasOwn(current, key)) return undefined;
-    current = (current as Record<string, unknown>)[key];
+    if (!(wildcard && key === "" && Array.isArray(current))) {
+      if (!Object.hasOwn(current, key)) return undefined;
+      current = (current as Record<string, unknown>)[key];
+    }
     if (!wildcard) continue;
     if (current === null) return [];
     if (!Array.isArray(current)) return undefined;
