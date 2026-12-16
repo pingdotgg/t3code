@@ -272,7 +272,9 @@ function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleIdentifier: APP_BUNDLE_ID,
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
-    NSScreenCaptureUsageDescription: `${INSTALL_IDENTITY.productName} captures the active window when you use the snapshot shortcut.`,
+    NSScreenCaptureUsageDescription: `${INSTALL_IDENTITY.productName} uses screen access for window snapshots and to start chat minimap audio sync. Sync stops video immediately.`,
+    NSAudioCaptureUsageDescription:
+      "The chat minimap reacts to system audio, including calls and alerts. Audio stays on this Mac and is never saved.",
     NSDocumentsFolderUsageDescription: `${INSTALL_IDENTITY.productName} reads project files you open in the desktop app.`,
   };
 }

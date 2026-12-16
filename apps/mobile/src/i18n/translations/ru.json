@@ -15415,5 +15415,8 @@
     ["title"],
     "»."
   ],
-  "3048db76201decac": "Connect to a TruHub server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer."
+  "3048db76201decac": "Connect to a TruHub server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.",
+  "929573e3cfc82ae9": "Одновременно можно скачивать или изменять только одну модель. Дождитесь завершения текущей операции и повторите попытку.",
+  "1d39176684bf17b3": "Не удалось вставить инструкции навыка. Выберите полный локальный файл навыка, доступный для чтения.",
+  "184a922d82984a2b": "С этими инструкциями навыка сообщение станет слишком длинным для отправки. Сократите черновик или выберите навык покороче."
 }

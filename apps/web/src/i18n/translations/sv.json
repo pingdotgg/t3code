@@ -22009,7 +22009,6 @@
   "7d18906752214fc4": "Använd en gateway",
   "87f675585aa3c65e": "Servernamn",
   "c7f2031ce7732568": "Verktyg följer mönstret mcp__<name>__*",
-  "c5f83d20a9dc96d6": "MCP-servrar gäller hela miljön. Välj Alla projekt för att ändra dem.",
   "87fb3f6be3f8e816": ["Återkalla godkännandet för ", ["tool"]],
   "f0636125267e255b": ["Kunde inte logga ut från ", ["server"]],
   "7f29049c25857579": ["Utloggad från ", ["server"]],
@@ -25657,5 +25656,14 @@
   "5506eda91a439e49": "Clear after",
   "18a492033d775ebc": "Show as Do Not Disturb",
   "6a471a5e03884fa4": "Coworkers see you'd rather not be interrupted, and Messaging doesn't notify you, while this status lasts.",
-  "892a7867bad364da": "Clear status"
+  "892a7867bad364da": "Clear status",
+  "1ed037385c0ab77b": "Det här projektets servrar",
+  "c05d6d0dace18dc4": "Bara agenter som arbetar i det här projektet får dem.",
+  "a9a28873cfcc18bd": "De här servrarna gäller hela miljön. Välj Alla projekt för att ändra dem.",
+  "2c61b7165fa9c4bb": "Använder rubrikerna som anges här. Alla agenter i det här projektet får den.",
+  "c81395b5770debd2": "Behöver ingen inloggning. Alla agenter i det här projektet får den.",
+  "929573e3cfc82ae9": "Endast en modell kan laddas ned eller ändras åt gången. Vänta tills den pågående åtgärden är klar och försök igen.",
+  "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
+  "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
+  "3f03e263cdc77407": "Skicka igen när de visas i utkastet."
 }

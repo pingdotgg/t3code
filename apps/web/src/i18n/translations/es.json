@@ -22117,7 +22117,6 @@
   "7d18906752214fc4": "Usar un gateway",
   "87f675585aa3c65e": "Nombre del servidor",
   "c7f2031ce7732568": "Las herramientas siguen el patrón mcp__<name>__*",
-  "c5f83d20a9dc96d6": "Los servidores MCP se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
   "87fb3f6be3f8e816": ["Revocar la aprobación de ", ["tool"]],
   "f0636125267e255b": ["No se pudo cerrar la sesión en ", ["server"]],
   "7f29049c25857579": ["Sesión cerrada en ", ["server"]],
@@ -25841,5 +25840,14 @@
   "5506eda91a439e49": "Clear after",
   "18a492033d775ebc": "Show as Do Not Disturb",
   "6a471a5e03884fa4": "Coworkers see you'd rather not be interrupted, and Messaging doesn't notify you, while this status lasts.",
-  "892a7867bad364da": "Clear status"
+  "892a7867bad364da": "Clear status",
+  "1ed037385c0ab77b": "Servidores de este proyecto",
+  "c05d6d0dace18dc4": "Solo los agentes que trabajan en este proyecto los reciben.",
+  "a9a28873cfcc18bd": "Estos servidores se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
+  "2c61b7165fa9c4bb": "Usa los encabezados definidos aquí. Todos los agentes de este proyecto lo reciben.",
+  "c81395b5770debd2": "No necesita iniciar sesión. Todos los agentes de este proyecto lo reciben.",
+  "929573e3cfc82ae9": "Solo se puede descargar o cambiar un modelo a la vez. Espera a que termine el actual y vuelve a intentarlo.",
+  "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
+  "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
+  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador."
 }

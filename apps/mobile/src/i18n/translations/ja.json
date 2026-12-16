@@ -13770,5 +13770,8 @@
     ["title"],
     "」を選びます。"
   ],
-  "3048db76201decac": "Connect to a TruHub server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer."
+  "3048db76201decac": "Connect to a TruHub server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.",
+  "929573e3cfc82ae9": "一度にダウンロードまたは変更できるモデルは1つだけです。現在の処理が完了してから、もう一度お試しください。",
+  "1d39176684bf17b3": "スキルの指示を挿入できませんでした。読み取り可能な完全なローカルスキルファイルを選択してください。",
+  "184a922d82984a2b": "このスキルの指示を挿入すると、メッセージが長すぎて送信できなくなります。下書きを短くするか、短いスキルを選んでください。"
 }

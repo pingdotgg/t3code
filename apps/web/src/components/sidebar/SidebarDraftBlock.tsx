@@ -20,7 +20,8 @@ import { terminalContextDisplayLabels } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
-import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
+import { resolveSidebarRowAccessibility, setFileDragActive } from "../Sidebar.logic";
+import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import {
   composerDraftHasUserContent,
@@ -141,8 +142,9 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  onFileDrop: (draftId: DraftId, files: File[]) => void;
 }) {
-  const { draftId, onContextMenu, onDiscard, onNavigate } = props;
+  const { draftId, onContextMenu, onDiscard, onFileDrop, onNavigate } = props;
   const composer = props.composer ?? EMPTY_COMPOSER_PARTS;
   const gt = useGT();
   const resolve = useMessages();
@@ -214,6 +216,12 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
     event.preventDefault();
     onContextMenu(draftId, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
   };
+  const [isFileDragOver, setIsFileDragOver] = useState(false);
+  const fileDropHandlers = makeWorkspaceFileDropHandlers({
+    setDragActive: (active) => setFileDragActive(setIsFileDragOver, active),
+    addFiles: (files) => onFileDrop(draftId, files),
+    addFolders: () => {},
+  });
   const handleDiscard = (event: ReactMouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -233,7 +241,9 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
           props.isActive
             ? "bg-sidebar-row-active forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
             : draftSurfaceClassName,
+          isFileDragOver && "ring-1 ring-inset ring-primary/70",
         )}
+        {...fileDropHandlers}
         onClick={handleActivate}
         onAuxClick={handleAuxClick}
         onContextMenu={handleContextMenu}
@@ -367,6 +377,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  onFileDropDraft: (draftId: DraftId, files: File[]) => void;
 }) {
   const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
   const draftsByThreadKey = useComposerDraftStore(
@@ -414,6 +425,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             onNavigate={props.onNavigateToDraft}
             onDiscard={discardComposerDraft}
             onContextMenu={props.onDraftContextMenu}
+            onFileDrop={props.onFileDropDraft}
           />
         );
       })}

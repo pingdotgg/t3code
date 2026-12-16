@@ -14397,5 +14397,8 @@
     ["title"],
     "”."
   ],
-  "3048db76201decac": "Connect to a TruHub server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer."
+  "3048db76201decac": "Connect to a TruHub server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.",
+  "929573e3cfc82ae9": "Endast en modell kan laddas ned eller ändras åt gången. Vänta tills den pågående åtgärden är klar och försök igen.",
+  "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
+  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet."
 }

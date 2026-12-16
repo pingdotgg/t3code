@@ -549,7 +549,11 @@ export function useComposerSend(input: ComposerSendInput) {
     if ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();
-      } else {
+      } else if (
+        promptAtSend.trim().length > 0 ||
+        draftHasNonPromptContent(composerDraftTarget) ||
+        countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0
+      ) {
         toastManager.add(
           stackedThreadToast({
             type: "info",
@@ -1133,7 +1137,7 @@ export function useComposerSend(input: ComposerSendInput) {
       const draftBeforeConfirm = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
-      const question = switchStopsWorkQuestion(stoppedBySwitch);
+      const question = switchStopsWorkQuestion(stoppedBySwitch, m);
       sendInFlightRef.current = true;
       const confirmed = await (
         requestConfirmDialog(question) ?? Promise.resolve(window.confirm(question))

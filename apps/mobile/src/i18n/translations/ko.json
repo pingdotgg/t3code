@@ -13691,5 +13691,8 @@
     ["title"],
     "”을(를) 선택하세요."
   ],
-  "3048db76201decac": "Connect to a TruHub server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer."
+  "3048db76201decac": "Connect to a TruHub server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.",
+  "929573e3cfc82ae9": "모델은 한 번에 하나만 다운로드하거나 변경할 수 있습니다. 현재 작업이 끝난 후 다시 시도하세요.",
+  "1d39176684bf17b3": "스킬 지침을 삽입하지 못했습니다. 완전하고 읽을 수 있는 로컬 스킬 파일을 선택하세요.",
+  "184a922d82984a2b": "이 스킬 지침을 넣으면 메시지가 너무 길어 보낼 수 없습니다. 초안을 줄이거나 더 짧은 스킬을 선택하세요."
 }

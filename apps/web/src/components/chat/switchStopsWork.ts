@@ -1,9 +1,9 @@
 import type { ModelSelection, OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { msg } from "gt-react";
+import { msg, mSource } from "gt-react";
 
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 /** Background work a send on `selection` would stop: all of it when the model or provider changes. */
 export function backgroundWorkStoppedBySwitch(input: {
@@ -24,6 +24,7 @@ const MAX_NAMED = 3;
 
 export function switchStopsWorkQuestion(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  m: MessageResolver = mSource,
 ): string {
   const named = tasks
     .slice(0, MAX_NAMED)

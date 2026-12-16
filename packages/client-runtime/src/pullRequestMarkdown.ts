@@ -69,14 +69,17 @@ const MARKDOWN_DESTINATION_TOKEN_PATTERN =
   /\\([!-/:-@[-`{-~])|&(?:#\d{1,7}|#[xX][\da-fA-F]{1,6}|[A-Za-z][A-Za-z\d]{1,31});/gu;
 const VIDEO_EXTENSION_PATTERN = /\.(?:mp4|webm|mov|m4v|ogv)$/iu;
 
-// Stops at the next `<`, so matching stays linear in the length of the line.
-const VIDEO_SOURCE_TAG_PATTERN = /<(?:video|source)(?=[\s/>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/giu;
+// Consume comments as a unit so a disabled <source> cannot win over a live one.
+// An unclosed comment consumes the rest of the bounded video block in one pass.
+const VIDEO_SOURCE_TAG_PATTERN =
+  /<!--.*?(?:-->|$)|<(?:video|source)(?=[\s/>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/gisu;
 const HTML_ATTRIBUTE_PATTERN = /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/gu;
 const HTML_AMPERSAND_REFERENCE_PATTERN = /&(?:amp|AMP|#0*38|#[xX]0*26);/gu;
 
 function videoTagSource(html: string): string | undefined {
   for (const tag of html.matchAll(VIDEO_SOURCE_TAG_PATTERN)) {
-    for (const attribute of tag[1]!.matchAll(HTML_ATTRIBUTE_PATTERN)) {
+    if (tag[1] === undefined) continue;
+    for (const attribute of tag[1].matchAll(HTML_ATTRIBUTE_PATTERN)) {
       if (attribute[1]!.toLowerCase() !== "src") continue;
       const value = attribute[2] ?? attribute[3] ?? attribute[4];
       if (value) return value.replace(HTML_AMPERSAND_REFERENCE_PATTERN, "&");
