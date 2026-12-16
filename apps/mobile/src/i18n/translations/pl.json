@@ -8819,13 +8819,7 @@
   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
   "1bd9dfcadea4c554": ["Uruchomiono ", ["groups"]],
   "5caab9cd43475707": ["Czeka na ciebie · ", ["kind"]],
-  "ece450a743ee54dc": [
-    "Czeka na ciebie · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "ece450a743ee54dc": ["Czeka na ciebie · ", { "i": 1, "v": "v" }],
   "3e1325a7c4923f84": "Czeka na ciebie",
   "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
   "d0a56145cb89b208": "Oczekiwanie na subagenta",
@@ -14826,6 +14820,7 @@
   "afbadb4e8f9cf280": "Dokończ logowanie w OpenRouter, a potem wróć tutaj.",
   "394673f8222519ae": "lub wklej klucz API",
   "e26f668651d90a25": "Nie udało się wczytać modeli mowy. Sprawdź połączenie ze środowiskiem i konfigurację serwera mowy.",
+  "929573e3cfc82ae9": "Jednocześnie można pobierać lub zmieniać tylko jeden model. Poczekaj na zakończenie bieżącej operacji i spróbuj ponownie.",
   "d36051f565e7adbe": "Nie udało się pobrać modelu. Sprawdź połączenie środowiska i wolne miejsce na dysku.",
   "0a75e07822f0a9dc": "Nie udało się zmienić modelu. Spróbuj ponownie.",
   "60558c23fb38674e": [
@@ -15527,6 +15522,8 @@
     ["title"],
     "”."
   ],
+  "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
+  "184a922d82984a2b": "Te instrukcje umiejętności sprawiłyby, że wiadomość byłaby zbyt długa do wysłania. Skróć wersję roboczą lub wybierz krótszą umiejętność.",
   "5afc832c2b411877": "Wrapped 2026",
   "140af66789b1f777": "WRAPPED 2026",
   "c06631383e62c445": "Zobacz swój rok na połączonych maszynach",

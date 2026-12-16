@@ -13,6 +13,7 @@ import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-c
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
+import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { absoluteFilePathMatches, escapeFileLinkDollars } from "@t3tools/shared/markdownLinks";
@@ -120,6 +121,8 @@ const isRuby = (node: Root | Element) => node.type === "element" && node.tagName
 // Where implicit cell and row closing stops, so a table inside a cell keeps its own.
 const TABLE_SCOPE = new Set(["table", "tbody", "thead", "tfoot", "tr"]);
 const TABLE_SECTIONS = new Set(["thead", "tbody", "tfoot"]);
+// A caption or column group left open closes at the next row, cell or table part, as in HTML.
+const CAPTION_AND_COLGROUP = new Set(["caption", "colgroup"]);
 const TABLE_PARTS = new Set("caption col colgroup tbody td tfoot th thead tr".split(" "));
 
 type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
@@ -150,6 +153,7 @@ function properties(source: string | undefined, inSvg: boolean): Element["proper
   for (const match of source.matchAll(ATTRIBUTE)) {
     const name = match[1]!;
     const info = find(inSvg ? svgSchema : htmlSchema, inSvg ? name : name.toLowerCase());
+    if (Object.hasOwn(result, info.property)) continue;
     const raw = match[2] ?? match[3] ?? match[4];
     if (raw === undefined) {
       result[info.property] = info.boolean || info.overloadedBoolean ? true : "";
@@ -296,14 +300,17 @@ function tokenize(
           stack.length = index;
           break;
         }
-        if (TABLE_SCOPE.has(openTag)) break;
+        if (CAPTION_AND_COLGROUP.has(openTag)) stack.length = index;
+        if (TABLE_SCOPE.has(openTag) || CAPTION_AND_COLGROUP.has(openTag)) break;
       }
     }
-    // A new table section closes the open one with its row and cell, inside the same table.
-    if (!inSvg && TABLE_SECTIONS.has(tagName)) {
+    // A new section, caption or column group closes the open section, row and cell in its table.
+    if (!inSvg && (TABLE_SECTIONS.has(tagName) || CAPTION_AND_COLGROUP.has(tagName))) {
       for (let index = stack.length - 1; index > 0; index--) {
         const openTag = (stack[index] as Element).tagName;
         if (TABLE_SECTIONS.has(openTag)) stack.length = index;
+        // Rows written straight in the table sat in an implicit section, which this closes too.
+        else if (openTag === "table") stack.length = index + 1;
         if (TABLE_SECTIONS.has(openTag) || openTag === "table") break;
       }
     }
@@ -988,6 +995,15 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         props.className = ["task-list-item"];
         const { checked } = checkbox.properties;
         checkbox.properties = { type: "checkbox", checked, disabled: true };
+        // Only the generated checkbox owns the marker, not raw HTML inputs in the same item.
+        const start = child.position?.start.offset;
+        const marker = start === undefined ? null : taskListMarkerOffset(walk.source, start);
+        if (marker !== null) {
+          checkbox.position = {
+            start: { line: 1, column: marker + 1, offset: marker },
+            end: { line: 1, column: marker + 4, offset: marker + 3 },
+          };
+        }
         if (node.type === "element") node.properties.className = ["contains-task-list"];
       }
       if (child.position) breakLines(child, walk.options.breaks);

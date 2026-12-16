@@ -64,6 +64,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr"><a href="./.gitignore:3">.gitignore</a> and <a href="./README.md:3">README.md</a> and <a href="file:2026/report.md">report</a></p>',
   ],
   [
+    "[a.ts](src\\a.ts:3) and [notes](~\\work\\notes.md:3) and [share](\\\\\\\\host\\share\\a.ts:3) and [n](notes%5C100%.md:3)",
+    '<p dir="ltr"><a href="src/a.ts:3">a.ts</a> and <a href="~/work/notes.md:3">notes</a> and <a href="./%5C%5Chost%5Cshare%5Ca.ts:3">share</a> and <a href="./notes%5C100%.md:3">n</a></p>',
+  ],
+  [
     'Read :codex-file-citation[a.ts]{path="src/a.ts" line_range_start="3"} and [x :codex-file-citation[b]{path="b.ts"}](u).',
     '<p dir="ltr">Read <a href="src/a.ts#L3">a.ts</a> and <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="u">x :codex-file-citation[b]{path="b.ts"}</a>.</span></p>',
   ],
@@ -104,6 +108,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     "From <A> to <A> keeps /tmp/a.ts",
     '<p dir="ltr">From &#x3C;A> to &#x3C;A> keeps <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
   ],
+  [
+    'Open <a href="docs/safe.md" HREF="/etc/passwd">the guide</a>',
+    '<p dir="ltr">Open <a href="docs/safe.md">the guide</a></p>',
+  ],
 ];
 
 describe("wordsHast", () => {
@@ -136,6 +144,18 @@ describe("wordsHast", () => {
     [
       "<table><thead><tr><th>a<th>b<tbody><tr><td>1<td>2<tfoot><tr><td>3<td>4</table>",
       '<table dir="ltr"><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody><tfoot><tr><td>3</td><td>4</td></tr></tfoot></table>',
+    ],
+    [
+      "<table><tr><th>a<th>b<tbody><tr><td>1<td>2</table>",
+      '<table dir="ltr"><tbody><tr><th>a</th><th>b</th></tr></tbody><tbody><tr><td>1</td><td>2</td></tr></tbody></table>',
+    ],
+    [
+      "<table><caption><b>Title<tr><td>1<td>2</table>",
+      '<table dir="ltr"><b>Title</b><tbody><tr><td>1</td><td>2</td></tr></tbody></table>',
+    ],
+    [
+      "<table><tr><td>1<caption>Title</caption></table>",
+      '<table dir="ltr"><tbody><tr><td>1</td></tr></tbody>Title</table>',
     ],
   ])("closes table cells, rows and sections at the next one in %j", (markdown, html) => {
     expect(wordsHtml(markdown)).toBe(html);
@@ -284,7 +304,8 @@ describe("wordsHast", () => {
 
   it("gives elements the source positions components read", () => {
     // A wide item's text is parsed again on its own, so its link has no place in the message.
-    const markdown = "é [a](u)\n\n- [ ] task\n\n```sh\nls\n```\n\n-      [b](./b.ts)";
+    const markdown =
+      "é [a](u)\n\n- [ ] task <input type=checkbox> QA\n\n```sh\nls\n```\n\n-      [b](./b.ts)";
     const tree = wordsHast(markdown, ASSISTANT);
     const slices: string[] = [];
     const visit = (node: Root | Element) => {
@@ -297,7 +318,13 @@ describe("wordsHast", () => {
       }
     };
     visit(tree);
-    expect(slices).toEqual(["[a](u)", "- [ ] task", "```sh\nls\n```", "-      [b](./b.ts)"]);
+    expect(slices).toEqual([
+      "[a](u)",
+      "- [ ] task <input type=checkbox> QA",
+      "[ ]",
+      "```sh\nls\n```",
+      "-      [b](./b.ts)",
+    ]);
 
     const withInsight =
       "★ Insight ─────\nInside $x^2$ and\n\n$$\ny = 1\n$$\n─────\n\nAfter [a/$b.ts](/r/a/$b.ts) and $z$.";

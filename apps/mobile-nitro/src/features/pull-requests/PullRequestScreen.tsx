@@ -14,9 +14,13 @@ import {
 } from "@t3tools/client-runtime/pull-request-editing";
 import { reviewGuideState, stopFilePaths } from "@t3tools/client-runtime/review-guide-tour";
 import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  pullRequestAuthenticationSettingsProvider,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
+  EnvironmentId,
   PullRequestActivity,
   PullRequestComment,
   PullRequestCommit,
@@ -26,7 +30,9 @@ import type {
   PullRequestReviewGuideStop,
   PullRequestStack,
   PullRequestSummary,
+  SourceControlProviderKind,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   createContext,
@@ -58,6 +64,7 @@ import {
   useCanUseSplitInspector,
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
@@ -142,7 +149,16 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
   loading: { readonly summary: PullRequestListEntry | PullRequestSummary | null };
-  message: { readonly icon: string; readonly title: string; readonly detail: string };
+  message: {
+    readonly icon: string;
+    readonly title: string;
+    readonly detail: string;
+    /** The provider whose missing credentials caused this, so the row offers its settings. */
+    readonly settings?: {
+      readonly environmentId: EnvironmentId;
+      readonly kind: SourceControlProviderKind;
+    };
+  };
   header: {
     readonly pr: PullRequestHeaderIdentity;
     readonly section: Section;
@@ -403,12 +419,34 @@ function GuideStart(props: Rows["guideStart"]) {
   );
 }
 
+function PullRequestMessage(props: Rows["message"]) {
+  const m = useMessages();
+  const { settings, ...message } = props;
+  return (
+    <ListMessage
+      {...message}
+      {...(settings === undefined
+        ? {}
+        : {
+            actionLabel: m(msg("Open settings")),
+            onAction: () =>
+              openAppLink({
+                kind: "settings",
+                screen: { name: "SourceControlProvider", ...settings },
+              }),
+          })}
+    />
+  );
+}
+
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   loading: (left, right) => left.data.summary === right.data.summary,
   message: (left, right) =>
     left.data.icon === right.data.icon &&
     left.data.title === right.data.title &&
-    left.data.detail === right.data.detail,
+    left.data.detail === right.data.detail &&
+    left.data.settings?.environmentId === right.data.settings?.environmentId &&
+    left.data.settings?.kind === right.data.settings?.kind,
   header: (left, right) =>
     left.data.pr === right.data.pr &&
     left.data.section === right.data.section &&
@@ -469,7 +507,7 @@ function sameListItem<Key extends keyof Rows & string>(
 
 const renderers: ListRenderers<Rows> = {
   loading: ({ item }) => <PullRequestOverviewLoading summary={item.data.summary} />,
-  message: ({ item }) => <ListMessage {...item.data} />,
+  message: ({ item }) => <PullRequestMessage {...item.data} />,
   header: ({ item }) => <PullRequestHeader pr={item.data.pr} nowMs={item.data.nowMs} />,
   status: ({ item }) => <PullRequestStatusCard pr={item.data.pr} activity={item.data.activity} />,
   labels: ({ item }) => <PullRequestLabels pr={item.data.pr} />,
@@ -694,6 +732,17 @@ export function PullRequestScreen() {
     detailResult._tag === "Failure" && baseDetail === null
       ? formatQueryError(detailResult.cause)
       : null;
+  const settingsProvider =
+    detailResult._tag === "Failure" && baseDetail === null
+      ? pullRequestAuthenticationSettingsProvider(Cause.squash(detailResult.cause))
+      : undefined;
+  const settings = useMemo(
+    () =>
+      settingsProvider === undefined
+        ? {}
+        : { settings: { environmentId: params.environmentId, kind: settingsProvider } },
+    [params.environmentId, settingsProvider],
+  );
   const activityError =
     activityResult._tag === "Failure" && activity === null
       ? formatQueryError(activityResult.cause)
@@ -803,6 +852,7 @@ export function PullRequestScreen() {
                     msg`Couldn't load this ${select({ term: changeRequestTermKind(term) }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
                   ),
                   detail: detailError,
+                  ...settings,
                 },
               }
             : { type: "loading", key: "loading", data: { summary: null } },
@@ -821,6 +871,7 @@ export function PullRequestScreen() {
               msg`Couldn't load this ${select({ term: changeRequestTermKind(term) }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
             ),
             detail: detailError,
+            ...settings,
           },
         });
       } else if (section === "overview") {
@@ -920,6 +971,7 @@ export function PullRequestScreen() {
     activity,
     activityError,
     detailError,
+    settings,
     diff.error,
     diff.nextCursor,
     diff.parsed,
