@@ -142,6 +142,7 @@ import {
   shouldPushCoordinatorRightPaneMode,
   validateCoordinatorHubSearch,
 } from "./coordinatorNavigation";
+import { HubCloudEnvironment } from "../settings/ProjectCloudEnvSettings";
 import { CoordinatorRolloverControls } from "./CoordinatorRolloverControls";
 
 const NO_OP_RUN_SHELL = () => {};
@@ -365,6 +366,9 @@ export function ProjectCoordinatorHubPage(props: {
   const targetEnvironmentId =
     coordinatorThread?.environmentId ?? primaryProject?.environmentId ?? null;
   const targetProjectId = coordinatorThread?.projectId ?? primaryProject?.id ?? null;
+  const cloudMember = projectGroup?.memberProjects.find(
+    (member) => member.id === targetProjectId && member.environmentId === targetEnvironmentId,
+  );
   const projectContextQuery = useProjectContextSnapshot(
     targetEnvironmentId !== null && targetProjectId !== null
       ? { environmentId: targetEnvironmentId, projectId: targetProjectId }
@@ -1049,6 +1053,9 @@ export function ProjectCoordinatorHubPage(props: {
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+              {cloudMember && (
+                <HubCloudEnvironment key={cloudMember.physicalProjectKey} member={cloudMember} />
+              )}
               {coordinatorRef !== null ? (
                 <CoordinatorRolloverControls
                   coordinatorRef={coordinatorRef}

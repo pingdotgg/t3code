@@ -1,3 +1,4 @@
+import { CloudEnvApply, CloudEnvError, CloudEnvSnapshot } from "./cloudProjectEnv.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -549,6 +550,9 @@ export const WS_METHODS = {
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
+  cloudEnvStatus: "cloudEnv.status",
+  cloudEnvApply: "cloudEnv.apply",
+  projectNotifyCoordinator: "project.notifyCoordinator",
   projectContextGet: "projectContext.get",
   projectContextSubscribeChanges: "projectContext.subscribeChanges",
   projectContextSetInstructions: "projectContext.setInstructions",
@@ -1856,6 +1860,21 @@ const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThre
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsCloudEnvStatusRpc = Rpc.make(WS_METHODS.cloudEnvStatus, {
+  payload: ProjectContextGetInput,
+  success: CloudEnvSnapshot,
+  error: Schema.Union([CloudEnvError, EnvironmentAuthorizationError]),
+});
+const WsProjectNotifyCoordinatorRpc = Rpc.make(WS_METHODS.projectNotifyCoordinator, {
+  payload: ProjectContextGetInput,
+  success: Schema.Boolean,
+  error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
+});
+const WsCloudEnvApplyRpc = Rpc.make(WS_METHODS.cloudEnvApply, {
+  payload: CloudEnvApply,
+  success: CloudEnvSnapshot,
+  error: Schema.Union([CloudEnvError, EnvironmentAuthorizationError]),
+});
 const WsProjectContextGetRpc = Rpc.make(WS_METHODS.projectContextGet, {
   payload: ProjectContextGetInput,
   success: ProjectContextSnapshot,
@@ -2970,6 +2989,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsEnsureScratchRpc,
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
+  WsCloudEnvStatusRpc,
+  WsCloudEnvApplyRpc,
+  WsProjectNotifyCoordinatorRpc,
   WsProjectContextGetRpc,
   WsProjectContextSubscribeChangesRpc,
   WsProjectContextSetInstructionsRpc,

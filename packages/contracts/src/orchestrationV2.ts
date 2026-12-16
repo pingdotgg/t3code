@@ -1981,6 +1981,15 @@ export type OrchestrationV2UserMessageInputIntent =
   typeof OrchestrationV2UserMessageInputIntent.Type;
 
 /** Notices without a level predate it and are warnings. */
+export const ProjectManualAction = Schema.Literals([
+  "cloud",
+  "instructions",
+  "memory",
+  "library",
+  "delegate",
+]);
+export type ProjectManualAction = typeof ProjectManualAction.Type;
+
 const OrchestrationV2SystemNoticeLevel = Schema.Literals(["info", "warning", "error"]);
 
 /** A notice about an MCP server that a sign-in from the thread would fix. */
@@ -2305,6 +2314,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("system_notice"),
     message: Schema.String,
+    manualAction: Schema.optionalKey(ProjectManualAction),
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
   }),
@@ -3361,6 +3371,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("system_notice"),
     message: Schema.String,
+    manualAction: Schema.optionalKey(ProjectManualAction),
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
   }),

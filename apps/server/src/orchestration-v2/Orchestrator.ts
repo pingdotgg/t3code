@@ -5,6 +5,7 @@ import type {
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
   ProjectId,
+  ProjectManualAction,
   ServerSettings as ServerSettingsValue,
   ThreadGroup,
 } from "@t3tools/contracts";
@@ -470,6 +471,12 @@ export interface OrchestratorV2DispatchResult {
 }
 
 export interface OrchestratorV2Shape {
+  readonly recordProjectAction: (
+    projectId: ProjectId,
+    threadId: ThreadId,
+    action: ProjectManualAction,
+    message: string,
+  ) => Effect.Effect<void, OrchestratorProjectionError>;
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
@@ -19660,6 +19667,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
     dispatch: dispatchWithReceipt,
+    recordProjectAction: Effect.fn("OrchestratorV2.recordProjectAction")(
+      function* (projectId, threadId, action, message) {
+        const { thread } = yield* projectionStore.getThreadRecords(threadId, []);
+        if (
+          thread.projectId !== projectId ||
+          thread.archivedAt !== null ||
+          thread.deletedAt !== null
+        )
+          return;
+        const now = yield* DateTime.now;
+        const id = yield* idAllocator.allocate.event({ threadId });
+        const notice: OrchestrationV2TurnItem = {
+          id: TurnItemId.make(`project-action:${id}`),
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: yield* nextTurnItemOrdinal({ thread }),
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "system_notice",
+          level: "info",
+          manualAction: action,
+          message,
+        };
+        yield* writeSystemEvents([
+          { type: "turn-item.updated", threadId, occurredAt: now, payload: notice },
+        ]);
+      },
+      (effect, _projectId, threadId) =>
+        threadDispatch
+          .withLock(threadId, effect)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+    ),
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
       return threadDispatch.withLock(
         input.threadId,

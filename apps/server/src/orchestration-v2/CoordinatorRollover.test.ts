@@ -1,6 +1,7 @@
 import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,
+  decodeCloudEnv,
   EnvironmentId,
   IsoDateTime,
   MessageId,
@@ -42,6 +43,7 @@ import { runMigrations } from "../persistence/Migrations.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectContextService from "../project/ProjectContextService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { makeManualActions } from "./ProjectManualActions.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -1089,6 +1091,51 @@ describe("CoordinatorRollover", () => {
         }
       });
 
+      const actions = makeManualActions(
+        orchestrator,
+        Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        (command) => dispatchAndWaitForRunCompleted(4, command),
+      );
+      const otherProject = ProjectId.make("project-no-coordinator");
+      yield* actions.memory(otherProject, "Added", "Unrelated");
+      expect(yield* actions.notify(otherProject, CommandId.make("no-target"))).toBe(false);
+      const spec = decodeCloudEnv({
+        projectSlug: "demo",
+        displayName: "Demo",
+        repositories: [{ url: "https://github.com/owner/repo" }],
+        runtime: {
+          baseImage: "debian",
+          aptPackages: ["jq"],
+          npmPackages: [],
+          pythonPackages: [],
+          envVarNames: ["EXAMPLE"],
+          setupCommands: ["echo private-setup"],
+        },
+        persistence: { workspace: "named-volume" },
+      });
+      yield* actions.cloud({ projectId: coordProjectId, action: "save", expected: null, spec });
+      yield* actions.instructions(coordProjectId);
+      yield* actions.memory(coordProjectId, "Edited", "Release");
+      yield* actions.library(coordProjectId, "Pinned", "Checklist");
+      yield* actions.delegate(
+        DEFAULT_SERVER_SETTINGS,
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          projectSettingsOverrides: {
+            [coordProjectId]: { defaultDelegateModelSelection: modelSelection },
+          },
+        },
+        [coordProjectId],
+      );
+      yield* actions.delegate(DEFAULT_SERVER_SETTINGS, DEFAULT_SERVER_SETTINGS, [coordProjectId]);
+      const silent = yield* orchestrator.getThreadProjection(coordThreadId);
+      expect(silent.runs).toHaveLength(0);
+      expect(startedTurns).toHaveLength(0);
+      expect(
+        silent.turnItems.flatMap((item) =>
+          item.type === "system_notice" ? [item.manualAction] : [],
+        ),
+      ).toEqual(["cloud", "instructions", "memory", "library", "delegate"]);
       // Turn 1: fresh Coordinator thread receives <project_context> even with zero handoffs.
       yield* dispatchAndWaitForRunCompleted(1, {
         type: "message.dispatch",
@@ -1105,6 +1152,13 @@ describe("CoordinatorRollover", () => {
 
       expect(startedTurns).toHaveLength(1);
       expect(startedTurns[0]?.text).toContain("<project_context>");
+      expect(startedTurns[0]?.text).toContain("<project_manual_actions>");
+      expect(startedTurns[0]?.text).toContain("Pinned reference · Checklist");
+      expect(startedTurns[0]?.text).toContain("added repo owner/repo");
+      expect(startedTurns[0]?.text).toContain("added apt jq");
+      expect(startedTurns[0]?.text).toContain(modelSelection.model);
+      expect(startedTurns[0]?.text).not.toContain("private-setup");
+      expect(startedTurns[0]?.text).not.toContain("Unrelated");
       expect(startedTurns[0]?.text).toContain(
         "Always reply concisely in Chinese for Solidworks Mod.",
       );
@@ -1188,6 +1242,18 @@ describe("CoordinatorRollover", () => {
       );
       expect(rolloverTurn.text.endsWith("User message:\n可以")).toBe(true);
       expect(rolloverTurn.inlineContextLength).toBe(rolloverTurn.text.length - "可以".length);
+      yield* actions.cloud({
+        projectId: coordProjectId,
+        action: "reconcile",
+        expected: spec,
+        spec: { ...spec, repositories: [{ url: "https://github.com/owner/api" }] },
+      });
+      expect(startedTurns).toHaveLength(3);
+      expect(yield* actions.notify(coordProjectId, CommandId.make("cmd-coord-notify"))).toBe(true);
+      expect(startedTurns).toHaveLength(4);
+      expect(startedTurns[3]?.text).toContain("<project_manual_actions>");
+      expect(startedTurns[3]?.text).toContain("added repo owner/api");
+      expect(startedTurns[3]?.text).not.toContain("Pinned reference · Checklist");
     }).pipe(Effect.provide(runtimeLayer), Effect.runPromise);
   });
 

@@ -17,6 +17,7 @@ import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequ
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
+import { makeManualActions } from "./orchestration-v2/ProjectManualActions.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -279,6 +280,7 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as CloudProjectEnvService from "./project/CloudProjectEnvService.ts";
 import * as ProjectContextService from "./project/ProjectContextService.ts";
 import * as CoordinatorRolloverService from "./orchestration-v2/CoordinatorRolloverService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
@@ -2078,6 +2080,7 @@ export const layerWsRpc = (
         new WorkflowRequestError({ message: error.message });
       const secretRequests = yield* SecretRequests.SecretRequests;
       const feedbackStore = yield* FeedbackStore.FeedbackStore;
+      const cloudEnv = yield* CloudProjectEnvService.CloudProjectEnvService;
       const projectContext = yield* ProjectContextService.ProjectContextService;
       const coordinatorRollover = yield* CoordinatorRolloverService.CoordinatorRolloverService;
       const guestShares = yield* GuestShareService.GuestShareService;
@@ -2160,6 +2163,13 @@ export const layerWsRpc = (
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+      const manual = makeManualActions(orchestrationEngine, serverSettings.getSettings, (command) =>
+        startup.enqueueCommand(
+          ThreadMessageIntake.dispatchCommand(command, {
+            managesProviders: currentSession.scopes.includes(AuthProvidersManageScope),
+          }).pipe(Effect.provide(intakeContext)),
+        ),
+      );
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
       const taskFolders = yield* TaskFolders.TaskFolders;
@@ -3716,9 +3726,18 @@ export const layerWsRpc = (
                 )
               : undefined;
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
+            const before = patch.projectSettingsOverrides
+              ? yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined))
+              : undefined;
             const settings = yield* providerInstanceMutation === undefined
               ? serverSettings.updateSettings(nextPatch)
               : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
+            if (before)
+              yield* manual.delegate(
+                before,
+                settings,
+                Object.keys(patch.projectSettingsOverrides ?? {}),
+              );
             const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST
@@ -3947,6 +3966,13 @@ export const layerWsRpc = (
                 (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
               ),
             ),
+        [WS_METHODS.cloudEnvStatus]: (input) => cloudEnv.status(input.projectId),
+        [WS_METHODS.cloudEnvApply]: (input) =>
+          cloudEnv.apply(input).pipe(Effect.tap(() => manual.cloud(input))),
+        [WS_METHODS.projectNotifyCoordinator]: ({ projectId }) =>
+          serverCommandId("notify-coordinator").pipe(
+            Effect.flatMap((id) => manual.notify(projectId, id)),
+          ),
         [WS_METHODS.projectContextGet]: (input) =>
           projectContext.get(input.projectId).pipe(
             Effect.mapError(
@@ -3969,6 +3995,7 @@ export const layerWsRpc = (
           coordinatorRollover.triggerRollover(input),
         [WS_METHODS.projectContextSetInstructions]: (input) =>
           projectContext.setInstructions(input).pipe(
+            Effect.tap(() => manual.instructions(input.projectId)),
             Effect.mapError(
               (cause) =>
                 new ProjectContextError({
@@ -3986,6 +4013,9 @@ export const layerWsRpc = (
               actor: { kind: "user" },
             })
             .pipe(
+              Effect.tap((entry) =>
+                manual.memory(input.projectId, input.memoryId ? "Edited" : "Added", entry.title),
+              ),
               Effect.mapError(
                 (cause) =>
                   new ProjectContextError({
@@ -4006,6 +4036,13 @@ export const layerWsRpc = (
               actor: { kind: "user" },
             })
             .pipe(
+              Effect.tap((entry) =>
+                manual.memory(
+                  input.projectId,
+                  input.status === "archived" ? "Archived" : "Restored",
+                  entry.title,
+                ),
+              ),
               Effect.mapError(
                 (cause) =>
                   new ProjectContextError({
@@ -4026,6 +4063,7 @@ export const layerWsRpc = (
               origin: "user_pinned",
             })
             .pipe(
+              Effect.tap((item) => manual.library(input.projectId, "Pinned", item.title)),
               Effect.mapError(
                 (cause) =>
                   new ProjectContextError({
@@ -4038,6 +4076,9 @@ export const layerWsRpc = (
             ),
         [WS_METHODS.projectContextSetLibraryItemArchived]: (input) =>
           projectContext.setLibraryItemArchived(input).pipe(
+            Effect.tap((item) =>
+              manual.library(input.projectId, input.archived ? "Archived" : "Restored", item.title),
+            ),
             Effect.mapError(
               (cause) =>
                 new ProjectContextError({
@@ -4053,6 +4094,9 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.projectContextRemoveLibraryItem]: (input) =>
           projectContext.removeLibraryItem(input).pipe(
+            Effect.tap((removed) =>
+              removed ? manual.library(input.projectId, "Removed") : Effect.void,
+            ),
             Effect.map((removed) => ({ removed })),
             Effect.mapError(
               (cause) =>

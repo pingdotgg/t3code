@@ -55,6 +55,20 @@ export function createProjectContextAtoms<R, E>(
     );
   });
 
+  const cloudEnvStatus = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:cloud-env:status",
+    tag: WS_METHODS.cloudEnvStatus,
+    staleTimeMs: 0,
+    idleTtlMs: 0,
+  });
+  const notifyCoordinator = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:project:notify-coordinator",
+    tag: WS_METHODS.projectNotifyCoordinator,
+  });
+  const cloudEnvApply = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:cloud-env:apply",
+    tag: WS_METHODS.cloudEnvApply,
+  });
   const get = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:project-context:get",
     tag: WS_METHODS.projectContextGet,
@@ -125,6 +139,9 @@ export function createProjectContextAtoms<R, E>(
 
   return {
     get,
+    cloudEnvStatus,
+    cloudEnvApply,
+    notifyCoordinator,
     setInstructions,
     upsertMemory,
     setMemoryStatus,

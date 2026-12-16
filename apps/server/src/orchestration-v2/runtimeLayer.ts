@@ -18,6 +18,7 @@ import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as CloudProjectEnvService from "../project/CloudProjectEnvService.ts";
 import * as ProjectContextService from "../project/ProjectContextService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -445,6 +446,7 @@ export const layerProduction = Layer.mergeAll(
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
+  CloudProjectEnvService.layer,
   ProjectContextService.layer,
   layerCoordinatorRolloverProvided,
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),

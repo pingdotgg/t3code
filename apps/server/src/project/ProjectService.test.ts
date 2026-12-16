@@ -1,13 +1,17 @@
+import * as PlatformError from "effect/PlatformError";
+import { ChildProcessSpawner } from "effect/process";
+import * as CloudProjectEnvService from "./CloudProjectEnvService.ts";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
-import { assert, it } from "@effect/vitest";
+import { assert, it, expect } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
+  decodeCloudEnv,
   type Project,
   ProjectId,
   type ProjectTrackedFolder,
@@ -1076,4 +1080,58 @@ it.effect(
       });
       assert.equal(yield* service.topologyRevision, 3);
     }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
+it.effect(
+  "binds the manifest to the project root, rejects stale saves and ignores unrelated files",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const projectId = ProjectId.make("demo");
+      const projects = yield* ProjectService.ProjectService;
+      yield* projects.create({
+        commandId: CommandId.make("cloud-create"),
+        projectId,
+        title: "Demo",
+        workspaceRoot: root,
+      });
+      const unavailable = ChildProcessSpawner.make(() =>
+        Effect.fail(
+          PlatformError.systemError({ _tag: "NotFound", module: "ChildProcess", method: "spawn" }),
+        ),
+      );
+      const layer = CloudProjectEnvService.layer.pipe(
+        Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, unavailable)),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* CloudProjectEnvService.CloudProjectEnvService;
+        expect((yield* service.status(projectId)).state).toBe("unconfigured");
+        const spec = decodeCloudEnv({
+          projectSlug: "demo",
+          displayName: "Demo",
+          repositories: [{ url: "https://github.com/o/demo" }],
+          runtime: {
+            baseImage: "debian:12",
+            aptPackages: [],
+            npmPackages: [],
+            pythonPackages: [],
+            setupCommands: [],
+            envVarNames: [],
+          },
+          persistence: { workspace: "named-volume" },
+        });
+        const request = { projectId, expected: null, spec, action: "save" as const };
+        expect((yield* service.apply(request)).state).toBe("unavailable");
+        expect((yield* Effect.flip(service.apply(request))).stage).toBe("changed");
+        const updated = { ...spec, displayName: "Revised" };
+        expect((yield* service.apply({ ...request, expected: spec, spec: updated })).spec).toEqual(
+          updated,
+        );
+        expect(yield* fs.readDirectory(root)).toEqual(["cloud-env.json"]);
+        yield* fs.writeFileString(path.join(root, "cloud-env.json"), '{"secret":"invalid"}');
+        expect((yield* Effect.flip(service.status(projectId))).stage).toBe("invalid");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerTest, NodeServices.layer))),
 );

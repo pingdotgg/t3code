@@ -88,6 +88,8 @@ import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
+import { CloudEnvToolkit } from "./toolkits/cloudEnv/tools.ts";
+import * as CloudEnvHandlers from "./toolkits/cloudEnv/handlers.ts";
 import { ProjectContextToolkit } from "./toolkits/projectContext/tools.ts";
 import * as ProjectContextHandlers from "./toolkits/projectContext/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
@@ -1681,6 +1683,7 @@ export const layerTools = Layer.mergeAll(
   layerAttachmentToolkit,
   layerProjectRegistration,
   layerProjectContextRegistration,
+  toolkitRegistration(CloudEnvToolkit, CloudEnvHandlers.layer),
   layerFeedbackToolkit,
   layerEnvironmentToolkit,
   layerThemeToolkit,
