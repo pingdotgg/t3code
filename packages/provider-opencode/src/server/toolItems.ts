@@ -3,7 +3,11 @@ import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
+import {
+  commandDescription,
+  formatReadToolLabel,
+  formatSearchToolLabel,
+} from "@t3tools/shared/toolActivity";
 import {
   MAX_TOOL_OUTPUT_IMAGES,
   readToolOutputImage,
@@ -106,6 +110,17 @@ function patchChanges(metadata: unknown) {
   });
 }
 
+function openCodeFileOperation(status: string | undefined) {
+  switch (status) {
+    case "added":
+      return "create" as const;
+    case "modified":
+      return "edit" as const;
+    case "deleted":
+      return "delete" as const;
+  }
+}
+
 // OpenCode 2 reports each file's unified patch and line counts under metadata.files.
 function openCodeFilePatches(metadata: unknown) {
   const files = (metadata as { readonly files?: unknown } | null | undefined)?.files;
@@ -125,7 +140,14 @@ function openCodeFilePatches(metadata: unknown) {
     additions = count(additions, file, "additions");
     deletions = count(deletions, file, "deletions");
   }
-  return { diffStr: patches.length === 0 ? undefined : patches.join(""), additions, deletions };
+  const single = Array.isArray(files) && files.length === 1 ? files[0] : undefined;
+  return {
+    diffStr: patches.length === 0 ? undefined : patches.join(""),
+    additions,
+    deletions,
+    path: recordString(single, "file"),
+    operation: openCodeFileOperation(recordString(single, "status")),
+  };
 }
 
 function recordNumber(input: unknown, ...keys: ReadonlyArray<string>): number | undefined {
@@ -327,6 +349,7 @@ export function openCodeToolTurnItem(
         ...base,
         type: "command_execution",
         input: recordString(input, "command", "cmd") ?? stableJson(input),
+        ...commandDescription(input),
         ...(output === undefined ? {} : { output }),
         ...(exitCode === undefined ? {} : { exitCode }),
       };
@@ -346,15 +369,25 @@ export function openCodeToolTurnItem(
       // Clients read the diff of a lone add or delete change as raw file contents.
       const lone = files.length === 1 && ["add", "delete"].includes(files[0]?.operation ?? "");
       const changes = lone ? [] : files;
+      const operation = lone
+        ? files[0]?.operation === "add"
+          ? "create"
+          : "delete"
+        : filePatches.operation;
       return {
         ...base,
         type: "file_change",
-        fileName: recordString(input, "filePath", "path", "file") ?? files[0]?.path ?? tool.name,
+        fileName:
+          recordString(input, "filePath", "path", "file") ??
+          files[0]?.path ??
+          filePatches.path ??
+          tool.name,
         ...(oldStr === undefined ? {} : { oldStr }),
         ...(newStr === undefined ? {} : { newStr }),
         ...(diffStr === undefined ? {} : { diffStr }),
         ...(filePatches.additions === undefined ? {} : { additions: filePatches.additions }),
         ...(filePatches.deletions === undefined ? {} : { deletions: filePatches.deletions }),
+        ...(operation === undefined || changes.length > 0 ? {} : { operation }),
         ...(changes.length === 0 ? {} : { changes }),
       };
     }
