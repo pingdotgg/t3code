@@ -1318,6 +1318,9 @@ function CheckoutGitActionsControl({
       ...(owner?.projectId ? { projectId: owner.projectId } : {}),
       onProgress: (event) => {
         if (event.kind === "action_failed") createdBranch = event.createdBranch;
+        if (event.kind === "phase_started" && event.createdBranch && action === "commit_push") {
+          createdBranch = event.createdBranch;
+        }
       },
     });
 
@@ -1333,6 +1336,9 @@ function CheckoutGitActionsControl({
 
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) {
+        if (featureBranch && createdBranch && branchFollower?.canFollow()) {
+          branchFollower.follow(createdBranch);
+        }
         requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
         return false;
       }

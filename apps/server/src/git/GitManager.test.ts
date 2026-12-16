@@ -2799,6 +2799,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const cwd = yield* fs.realPath(yield* makeTempDir("t3code-git-manager-"));
         yield* initRepo(cwd);
         yield* runGit(cwd, ["remote", "add", "origin", yield* createBareRemote()]);
+        yield* runGit(cwd, ["branch", "feature/implement-stacked-git-actions"]);
         yield* fs.writeFileString(NodePath.join(cwd, "feature.txt"), "feature\n");
         const gate = {
           matches: (args: ReadonlyArray<string>) => args.includes("push"),
@@ -2811,12 +2812,21 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           Effect.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
         );
 
+        let reportedBranch: string | undefined;
         const events: string[] = [];
         const record = (name: string) => Effect.sync(() => events.push(name));
         const action = yield* workflow
           .runStackedAction(
             { cwd, actionId: "publish", action: "commit_push", featureBranch: true },
             {
+              progressReporter: {
+                publish: (event) =>
+                  Effect.sync(() => {
+                    if (event.kind === "phase_started" && event.phase === "commit") {
+                      reportedBranch = event.createdBranch;
+                    }
+                  }),
+              },
               beforeCheckout: Effect.gen(function* () {
                 yield* withTurnStartLease(cwd, record("start")).pipe(
                   Effect.forkChild({ startImmediately: true }),
@@ -2827,6 +2837,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           )
           .pipe(Effect.forkChild);
         yield* Deferred.await(gate.reached);
+        const branchDuringPush = reportedBranch;
         const checkout = yield* withGitCheckoutLease(cwd, record("switch")).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
@@ -2838,7 +2849,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         );
         const duringPush = [...events];
         yield* Deferred.succeed(gate.release, undefined);
-        expect((yield* Fiber.join(action)).push.status).toBe("pushed");
+        const result = yield* Fiber.join(action);
+        expect(result.push.status).toBe("pushed");
+        expect(branchDuringPush).toBe(result.branch.name);
         yield* Fiber.join(checkout);
         yield* Fiber.join(later);
         yield* Fiber.join(cleanup);
