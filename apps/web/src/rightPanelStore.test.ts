@@ -183,19 +183,6 @@ describe("rightPanelStore", () => {
     number: 42,
   });
 
-  it("opens a proactive diff on the turn that completed", () => {
-    const store = useRightPanelStore.getState();
-    expect(store.openProactive(refA, completedDiff, store.getUserActionRevision(refA))).toBe(true);
-
-    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("diff");
-    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), refA)).toEqual({
-      kind: "turn",
-      turnId: completedDiff.turnId,
-      filePath: null,
-      revealRequestId: 1,
-    });
-  });
-
   it.each([
     { order: "diff-first", surface: linkedPullRequest },
     { order: "pull-request-first", surface: linkedPullRequest },
@@ -264,6 +251,12 @@ describe("rightPanelStore", () => {
     const store = useRightPanelStore.getState();
     expect(store.openProactive(refA, completedDiff, store.getUserActionRevision(refA))).toBe(true);
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("diff");
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), refA)).toEqual({
+      kind: "turn",
+      turnId: completedDiff.turnId,
+      filePath: null,
+      revealRequestId: 1,
+    });
 
     store.close(refA);
     await reloadRightPanelStore();
