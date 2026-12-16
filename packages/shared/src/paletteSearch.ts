@@ -788,7 +788,7 @@ const NO_BLANK_LINE = String.raw`(?![^\S\n]*\n[^\S\n]*\n)`;
 function wordsTogether(words: ReadonlyArray<string>, exact: boolean): RegExp | null {
   // A word that folds to nothing would match anywhere.
   if (words.length < 2 || words.some((word) => word.length === 0)) return null;
-  const escaped = words.map(accentedWordPattern);
+  const escaped = words.map((word) => accentedWordPattern(word));
   return exact
     ? new RegExp(
         `${escaped.join(`${between}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}`,
