@@ -341,6 +341,19 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["configure.ac:12: error: possibly undefined macro: AC_FOO", "configure.ac:12"],
+    ["Makefile.am:3: error: 'foo_SOURCES' is used but 'foo' is undefined", "Makefile.am:3"],
+    ["m4:macros.m4:5: Warning: too many arguments to builtin `len'", "macros.m4:5"],
+    ["hello.cob:5: error: syntax error, unexpected Identifier", "hello.cob:5"],
+    ["PAYROLL.CBL:12: warning: line not terminated by a newline", "PAYROLL.CBL:12"],
+  ])("opens the Autotools or COBOL file in %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
   it("opens the Java file in a javac diagnostic at its line", () => {
     expect(
       extractTerminalLinks(
