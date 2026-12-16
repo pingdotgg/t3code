@@ -223,7 +223,11 @@ function TrackerRow({
                         </InlineButton>
                       </>
                     ) : null}
-                    {failure ? <span className="block text-destructive">{failure}</span> : null}
+                    {failure ? (
+                      <span role="alert" className="block text-destructive">
+                        {failure}
+                      </span>
+                    ) : null}
                   </>
                 }
                 control={
