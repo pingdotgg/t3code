@@ -67,6 +67,22 @@ function topLine(viewer: Viewer): TopLine | null {
   return null;
 }
 
+// The rendered item whose top is nearest above the scroll position, with the distance below it.
+function anchorAt(viewer: Viewer, scrollTop: number): ScrollAnchor | null {
+  let anchor: ScrollAnchor | null = null;
+  for (const { id } of viewer.getRenderedItems()) {
+    const top = viewer.getTopForItem(id);
+    if (
+      top !== undefined &&
+      top <= scrollTop &&
+      (anchor === null || top > scrollTop - anchor.offset)
+    ) {
+      anchor = { id, offset: scrollTop - top };
+    }
+  }
+  return anchor;
+}
+
 /**
  * Puts a remounted code view back where its scope was last scrolled. `attach` is the viewer's
  * ref and `flush` its post-render handler; the position waits until the content can reach it,
@@ -76,6 +92,7 @@ export function createCodeViewScrollRestore() {
   let scopeKey: string | null = null;
   let settled = true;
   let loadMore: (() => void) | null = null;
+  let isPending: (id: string) => boolean = () => false;
   let viewer: Viewer | undefined;
   let handle: ScrollRestoreHandle | null = null;
   let pending: SavedPosition | null = null;
@@ -86,7 +103,12 @@ export function createCodeViewScrollRestore() {
     const { line } = pending;
     if (!userScrolled && line !== null && viewer.getTopForItem(line.id) !== undefined) {
       pending = null;
-      handle.scrollTo({ type: "line", ...line, align: "start" });
+      // A pending file has no rows to land a line on, so its header stands in.
+      handle.scrollTo(
+        isPending(line.id)
+          ? { type: "item", id: line.id, align: "start" }
+          : { type: "line", ...line, align: "start" },
+      );
       return;
     }
     const maxScrollTop = viewer.getScrollHeight() - viewer.getHeight();
@@ -104,7 +126,8 @@ export function createCodeViewScrollRestore() {
     if (anchor !== null && viewer.getTopForItem(anchor.id) !== undefined) {
       pending = null;
       // Pierre lands an item target at the item's top less the offset.
-      handle.scrollTo({ type: "item", id: anchor.id, align: "start", offset: -anchor.offset });
+      const offset = isPending(anchor.id) ? 0 : -anchor.offset;
+      handle.scrollTo({ type: "item", id: anchor.id, align: "start", offset });
       return;
     }
     const first = viewer.getRenderedItems()[0];
@@ -115,10 +138,16 @@ export function createCodeViewScrollRestore() {
     handle.scrollTo({ type: "item", id: first.id, align: "start", offset });
   };
   return {
-    update(nextScopeKey: string | null, nextSettled: boolean, nextLoadMore: (() => void) | null) {
+    update(
+      nextScopeKey: string | null,
+      nextSettled: boolean,
+      nextLoadMore: (() => void) | null,
+      nextIsPending: (id: string) => boolean = () => false,
+    ) {
       scopeKey = nextScopeKey;
       settled = nextSettled;
       loadMore = nextLoadMore;
+      isPending = nextIsPending;
     },
     attach(next: ScrollRestoreHandle | null) {
       handle = next;
@@ -139,17 +168,7 @@ export function createCodeViewScrollRestore() {
         positionByScopeKey.delete(scopeKey);
         return;
       }
-      let anchor: ScrollAnchor | null = null;
-      for (const { id } of viewer.getRenderedItems()) {
-        const top = viewer.getTopForItem(id);
-        if (
-          top !== undefined &&
-          top <= scrollTop &&
-          (anchor === null || top > scrollTop - anchor.offset)
-        ) {
-          anchor = { id, offset: scrollTop - top };
-        }
-      }
+      const anchor = anchorAt(viewer, scrollTop);
       positionByScopeKey.set(scopeKey, { scrollTop, anchor, line: null });
     },
     /** Before the viewer unmounts, while the rows the user left are still laid out. */
@@ -158,8 +177,9 @@ export function createCodeViewScrollRestore() {
       // Development mounts run this cleanup once mid-restore, at another offset.
       if (scopeKey === null || !saved || !viewer || viewer.getScrollTop() !== saved.scrollTop)
         return;
-      const line = topLine(viewer);
-      if (line !== null) positionByScopeKey.set(scopeKey, { ...saved, line });
+      // Rows can lag a fast scroll; read the anchor here, once they catch up.
+      const anchor = anchorAt(viewer, saved.scrollTop) ?? saved.anchor;
+      positionByScopeKey.set(scopeKey, { ...saved, anchor, line: topLine(viewer) ?? saved.line });
     },
     /** Something else positions the viewer, such as a file reveal or collapsing every file. */
     discard() {
@@ -175,9 +195,10 @@ export function useCodeViewScrollRestore(
   scopeKey: string | null,
   settled: boolean,
   loadMore: (() => void) | null,
+  isPending: (id: string) => boolean = () => false,
 ) {
   const [restore] = useState(createCodeViewScrollRestore);
-  restore.update(scopeKey, settled, loadMore);
+  restore.update(scopeKey, settled, loadMore, isPending);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a loaded batch can leave the viewer's rendered items alone, so no ref or post-render call re-checks the pending position
   useEffect(() => restore.flush());
   // A layout cleanup runs before the DOM is removed and before the child viewer tears down.

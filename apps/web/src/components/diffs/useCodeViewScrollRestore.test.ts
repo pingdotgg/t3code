@@ -67,9 +67,10 @@ function mount(
   view: ReturnType<typeof viewer>,
   settled = true,
   loadMore: (() => void) | null = null,
+  isPending: (id: string) => boolean = () => false,
 ) {
   const restore = createCodeViewScrollRestore();
-  restore.update(scopeKey, settled, loadMore);
+  restore.update(scopeKey, settled, loadMore, isPending);
   restore.attach(view);
   return restore;
 }
@@ -112,5 +113,30 @@ describe("createCodeViewScrollRestore", () => {
     expect(again.targets).toEqual([
       { type: "line", id: "notes.txt", lineNumber: 18, side: "additions", align: "start" },
     ]);
+  });
+
+  it("reads the anchor at unmount when a jump outran the rendered rows", () => {
+    const first = viewer(10_000, 500, null, { "a.ts": 0, "b.ts": 1000, "c.ts": 3000 });
+    let rendered = ["c.ts"];
+    first.instance.getRenderedItems = () => rendered.map((id) => ({ id }));
+    const left = mount("jump-scope", first);
+    first.instance.scrollTop = 1200;
+    left.onScroll(1200, first.instance);
+    rendered = ["b.ts"];
+    left.leave();
+
+    const again = viewer(10_000, 500, null, { "a.ts": 0, "b.ts": 4000, "c.ts": 6000 });
+    mount("jump-scope", again);
+    expect(again.targets).toEqual([{ type: "item", id: "b.ts", align: "start", offset: -200 }]);
+  });
+
+  // A pending file has no rows yet, so an offset into it would land past its header.
+  it("lands on a pending anchor's header instead of offsetting into its unloaded rows", () => {
+    const first = viewer(10_000, 500, null, { "notes.txt": 120 });
+    mount("pending-scope", first).onScroll(170, first.instance);
+
+    const again = viewer(10_000, 500, null, { "notes.txt": 120 });
+    mount("pending-scope", again, true, null, (id) => id === "notes.txt");
+    expect(again.targets).toEqual([{ type: "item", id: "notes.txt", align: "start", offset: 0 }]);
   });
 });

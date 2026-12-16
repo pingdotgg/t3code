@@ -193,6 +193,13 @@ export function useReviewFilePatches({
       ? [path]
       : [];
   });
+  // A refresh can unsettle a settled file; keep it mounted until it settles again.
+  const reloaded = queries.flatMap(({ index, target }) => {
+    const path = files[index]?.path;
+    return target.input.background && path !== undefined && settled.has(path) && isUnsettled(index)
+      ? [path]
+      : [];
+  });
   const newlyFailed = newlySettled.filter(
     (path) => patches.get(indexByPath.get(path) ?? -1)?._tag === "Failure",
   );
@@ -209,9 +216,10 @@ export function useReviewFilePatches({
     newlySettled,
     newlyFailed,
     forgotten,
+    reloaded,
   ]);
   const syncBackground = useStableCallback(
-    (picks: string[], done: string[], failed: string[], forget: string[]) =>
+    (picks: string[], done: string[], failed: string[], forget: string[], reload: string[]) =>
       update((current) => {
         const kept = (path: string) => !forget.includes(path);
         return {
@@ -221,7 +229,7 @@ export function useReviewFilePatches({
             ...picks.filter((p) => !current.background.includes(p)),
           ],
           settled: [
-            ...current.settled.filter(kept),
+            ...current.settled.filter((p) => kept(p) && !reload.includes(p)),
             ...done.filter((p) => !current.settled.includes(p)),
           ],
           failed: [
@@ -235,13 +243,15 @@ export function useReviewFilePatches({
   // render could chain past React's re-render limit; each commit asks for the next picks instead.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the next background reads and unloads finished ones once the patch atoms report them settled
   useEffect(() => {
-    const [picks, done, failed, forget] = JSON.parse(syncKey) as [
+    const [picks, done, failed, forget, reload] = JSON.parse(syncKey) as [
+      string[],
       string[],
       string[],
       string[],
       string[],
     ];
-    if (picks.length + done.length + forget.length > 0) syncBackground(picks, done, failed, forget);
+    if (picks.length + done.length + forget.length + reload.length > 0)
+      syncBackground(picks, done, failed, forget, reload);
   }, [syncKey, syncBackground]);
 
   const renderableFiles = source

@@ -1077,7 +1077,12 @@ export default function DiffPanel({
     ? diffFileTreeEntries(shownFileEntries.map((entry) => entry.fileDiff))
     : EMPTY_FILE_TREE_ENTRIES;
   const codeViewReveal = useCodeViewFileReveal();
-  const codeViewScroll = useCodeViewScrollRestore(collapseScopeKey, true, null);
+  const isPendingFile = (fileKey: string) =>
+    renderableFileEntries.some(
+      (entry) =>
+        entry.fileKey === fileKey && entry.fileDiff.cacheKey?.endsWith(":pending") === true,
+    );
+  const codeViewScroll = useCodeViewScrollRestore(collapseScopeKey, true, null, isPendingFile);
   const codeViewHandleRef = useRef<AnnotatableCodeViewHandle | null>(null);
   const attachCodeView = useStableCallback((handle: AnnotatableCodeViewHandle | null) => {
     codeViewHandleRef.current = handle;
