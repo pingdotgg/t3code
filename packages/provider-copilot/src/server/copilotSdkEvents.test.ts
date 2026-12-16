@@ -114,6 +114,38 @@ it("translates tool events into the ACP updates Copilot's native layer sends", (
   );
 });
 
+it("shows a command's whole output while it runs, then its exit code", () => {
+  const translate = makeCopilotSdkEventTranslator();
+  const output = (toolCallId: string, text: string) =>
+    translate(event("tool.shell_output", { toolCallId, text }));
+  const shown = (toolCallId: string, text: string) => [
+    {
+      sessionUpdate: "tool_call_update" as const,
+      toolCallId,
+      content: [{ type: "content" as const, content: { type: "text" as const, text } }],
+    },
+  ];
+  translate(event("tool.execution_start", { toolCallId: "a", toolName: "bash" }));
+  translate(event("tool.execution_start", { toolCallId: "b", toolName: "bash" }));
+  output("a", "one");
+  output("b", "other");
+  output("a", "\n");
+  assert.deepEqual(output("a", "two"), shown("a", "one\ntwo"));
+
+  const marker = "<shellId: 0 completed with exit code 3>";
+  const [done] = translate(
+    event("tool.execution_complete", {
+      toolCallId: "a",
+      success: true,
+      shellExecution: { exitCode: 3 },
+      // The command printed the same line itself.
+      result: { content: `${marker}\n${marker}` },
+    }),
+  );
+  assert.deepInclude(done, { rawOutput: { content: marker, exitCode: 3 } });
+  assert.deepEqual(output("a", "late"), []);
+});
+
 it("fails the main agent's running tools on abort and leaves agent tools alone", () => {
   const translate = makeCopilotSdkEventTranslator();
   translate(event("tool.execution_start", { toolCallId: "main", toolName: "bash" }));
@@ -532,12 +564,8 @@ it("clears MCP tool identity on abort and ignores prototype-key tool names", () 
       _meta: { serverId: "t3", toolName: "search" },
     },
   ]);
-  // After abort, the MCP identity is cleared rather than leaked on late output.
-  assert.deepEqual(translate(event("tool.shell_output", { toolCallId: "mcp-1", text: "late" })), [
-    {
-      sessionUpdate: "tool_call_update",
-      toolCallId: "mcp-1",
-      content: [{ type: "content", content: { type: "text", text: "late" } }],
-    },
-  ]);
+  assert.deepEqual(
+    translate(event("tool.shell_output", { toolCallId: "mcp-1", text: "late" })),
+    [],
+  );
 });

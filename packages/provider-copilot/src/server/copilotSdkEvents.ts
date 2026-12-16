@@ -190,9 +190,17 @@ function toolMeta(
   return Object.keys(meta).length === 0 ? {} : { _meta: meta };
 }
 
+// The shared adapter shows less than this; the bound only keeps a chatty command out of memory.
+const MAX_LIVE_OUTPUT = 16_000;
+
+/** Copilot closes a command's output with this line, which its own terminal hides. */
+const withoutExitMarker = (text: string, exitCode: number) =>
+  text.replace(new RegExp(`\\n?<shellId: [^>\\n]* completed with exit code ${exitCode}>\\s*$`), "");
+
 /** Remembers each tool's input so a completed edit can report the same diff ACP does. */
 export function makeCopilotSdkEventTranslator() {
   const toolInputs = new Map<string, Record<string, unknown>>();
+  const liveOutput = new Map<string, string>();
   const openMainTools = new Set<string>();
   const toolIdentities = new Map<string, ToolIdentity>();
 
@@ -240,26 +248,49 @@ export function makeCopilotSdkEventTranslator() {
           },
         ];
       }
-      case "tool.shell_output":
+      case "tool.shell_output": {
+        const { toolCallId } = event.data;
+        // Output can trail in after the tool ended, and would replace its result.
+        if (!toolInputs.has(toolCallId)) return [];
+        // Copilot sends only what is new, while an ACP update replaces the tool's content.
+        const text = `${liveOutput.get(toolCallId) ?? ""}${event.data.text}`.slice(
+          -MAX_LIVE_OUTPUT,
+        );
+        liveOutput.set(toolCallId, text);
+        if (event.data.text.trim() === "") return [];
         return [
           {
             sessionUpdate: "tool_call_update",
-            toolCallId: event.data.toolCallId,
-            content: [{ type: "content", content: { type: "text", text: event.data.text } }],
-            ...toolMeta(event.agentId, toolIdentities.get(event.data.toolCallId)),
+            toolCallId,
+            content: [{ type: "content", content: { type: "text", text } }],
+            ...toolMeta(event.agentId, toolIdentities.get(toolCallId)),
           },
         ];
+      }
       case "tool.execution_complete": {
         const input = toolInputs.get(event.data.toolCallId);
         toolInputs.delete(event.data.toolCallId);
+        liveOutput.delete(event.data.toolCallId);
         openMainTools.delete(event.data.toolCallId);
         const path = stringField(input, "path");
         const newText = stringField(input, "new_str");
         const identity = toolIdentities.get(event.data.toolCallId);
         toolIdentities.delete(event.data.toolCallId);
         // The UI document travels in `_meta` so it never lands in the stored tool output.
-        const { uiResource, ...result } = event.data.result ?? {};
-        const text = event.data.result?.content ?? event.data.error?.message;
+        const { uiResource, ...result } = event.data.result ?? { content: "" };
+        const exitCode = event.data.shellExecution?.exitCode;
+        const output =
+          exitCode === undefined
+            ? result
+            : {
+                ...result,
+                content: withoutExitMarker(result.content, exitCode),
+                ...(result.detailedContent === undefined
+                  ? {}
+                  : { detailedContent: withoutExitMarker(result.detailedContent, exitCode) }),
+                exitCode,
+              };
+        const text = event.data.result === undefined ? event.data.error?.message : output.content;
         const content: ReadonlyArray<AcpSchema.ToolCallContent> =
           event.data.success && path !== undefined && newText !== undefined
             ? [
@@ -282,7 +313,7 @@ export function makeCopilotSdkEventTranslator() {
               ? { locations: event.data.fileEdits.map(({ path }) => ({ path })) }
               : {}),
             ...(content.length === 0 ? {} : { content: [...content] }),
-            rawOutput: event.data.result === undefined ? (event.data.error ?? null) : result,
+            rawOutput: event.data.result === undefined ? (event.data.error ?? null) : output,
             ...toolMeta(event.agentId, identity, uiResource),
           },
         ];
@@ -304,6 +335,7 @@ export function makeCopilotSdkEventTranslator() {
         openMainTools.clear();
         return interrupted.map((toolCallId) => {
           toolInputs.delete(toolCallId);
+          liveOutput.delete(toolCallId);
           const identity = toolIdentities.get(toolCallId);
           toolIdentities.delete(toolCallId);
           return {
