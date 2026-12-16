@@ -198,7 +198,8 @@ export interface EnvironmentThreadShell {
   readonly remoteWorking?: boolean | undefined;
   /**
    * On a moved copy: the `environmentId:projectId` whose Settled shelf lists its continuation,
-   * which shells leave out. Lists scoped to that project show only the continuation.
+   * which shells leave out. Lists scoped to that project show only the continuation. Until the
+   * continuation is read it is `environmentId:`, and any of that environment's projects counts.
    */
   readonly continuesSettledIn?: string | undefined;
   readonly id: ThreadId;

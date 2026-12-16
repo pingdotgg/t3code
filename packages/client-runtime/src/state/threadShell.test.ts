@@ -120,8 +120,15 @@ describe("v2 thread shell lists", () => {
   });
 
   it("hides a moved thread's copy only once its continuation is known to be archived or deleted", () => {
-    const { registry, threads, snapshotAtom, shellStateAtom, threadFamilyAtom, catalogValueAtom } =
-      makeHarness([environmentId, remoteEnvironmentId]);
+    const {
+      registry,
+      threads,
+      snapshotAtom,
+      shellStateAtom,
+      connectionPhaseAtom,
+      threadFamilyAtom,
+      catalogValueAtom,
+    } = makeHarness([environmentId, remoteEnvironmentId]);
     const continuationId = ThreadId.make("thread-continues");
     const copy: OrchestrationV2ThreadShell = {
       ...v2ThreadShell,
@@ -179,12 +186,14 @@ describe("v2 thread shell lists", () => {
       expectListed([]);
       expect(ids(threads.threadShellsAtom)).toEqual(["thread-left-behind"]);
 
-      // Offline, the destination cannot say, so the copy is reachable again.
+      // Unreachable, the destination cannot say, so the copy is reachable again.
       registry.set(shellStateAtom(remoteEnvironmentId), { status: "cached", removedAt: removal });
+      registry.set(connectionPhaseAtom(remoteEnvironmentId), "offline");
       expectListed(["thread-left-behind"]);
+      registry.set(connectionPhaseAtom(remoteEnvironmentId), "connected");
 
-      // A new generation forgets removals: missing from a cut snapshot proves nothing until the
-      // continuation's family is read without it.
+      // A new generation forgets removals: missing from a cut snapshot means settled or deleted,
+      // and only the continuation's family read without it removes the copy everywhere.
       registry.set(shellStateAtom(remoteEnvironmentId), { status: "live", removedAt: new Map() });
       expectListed(["thread-left-behind"]);
       family([]);
@@ -213,6 +222,7 @@ describe("v2 thread shell lists", () => {
       threads,
       snapshotAtom,
       shellStateAtom,
+      connectionPhaseAtom,
       threadFamilyAtom,
       hiddenThreadTagsAtom,
     } = makeHarness([environmentId, remoteEnvironmentId]);
@@ -253,19 +263,26 @@ describe("v2 thread shell lists", () => {
       filterVisibleThreadListThreads(registry.get(threads.navigationThreadShellsAtom), {
         scopedProjectKeys,
       }).map((thread) => thread.id);
+    const here = `${environmentId}:${v2ThreadShell.projectId}`;
     const dispose = registry.mount(threads.navigationThreadShellsAtom);
     try {
-      // The family read has not answered, so the copy stays reachable.
-      expect(listed()).toEqual(["thread-left-behind"]);
+      // The shell leaves the continuation out, so before the family read answers the copy is
+      // already off every list that could show one of the destination's Settled shelves.
+      expect(listed()).toEqual([]);
+      expect(listed(new Set([here]))).toEqual(["thread-left-behind"]);
+      expect(listed(new Set([here, `${remoteEnvironmentId}:${otherProjectId}`]))).toEqual([]);
 
       // Settled below the cut: the shelf lists it, so the copy leaves Active, but only in lists
       // whose scope includes the destination's project.
       family(settledContinuation);
       expect(listed()).toEqual([]);
-      expect(listed(new Set([`${environmentId}:${v2ThreadShell.projectId}`]))).toEqual([
+      expect(listed(new Set([here]))).toEqual(["thread-left-behind"]);
+      expect(listed(new Set([here, `${remoteEnvironmentId}:${v2ThreadShell.projectId}`]))).toEqual(
+        [],
+      );
+      expect(listed(new Set([here, `${remoteEnvironmentId}:${otherProjectId}`]))).toEqual([
         "thread-left-behind",
       ]);
-      expect(listed(new Set([`${remoteEnvironmentId}:${v2ThreadShell.projectId}`]))).toEqual([]);
 
       // The destination's tag filter keeps it off the shelf, so the copy stays.
       registry.set(hiddenThreadTagsAtom(remoteEnvironmentId), ["private"]);
@@ -282,9 +299,15 @@ describe("v2 thread shell lists", () => {
       family({ ...settledContinuation, settledOverride: null, settledAt: null });
       expect(listed()).toEqual(["thread-left-behind"]);
 
-      // Offline, the destination cannot confirm it.
-      family(settledContinuation);
+      // A cached shell is as complete as a live one, so a reload keeps the copy hidden while the
+      // destination connects; once an attempt fails it can no longer say, so the copy comes back.
       registry.set(shellStateAtom(remoteEnvironmentId), { status: "cached", removedAt: new Map() });
+      registry.set(connectionPhaseAtom(remoteEnvironmentId), "connecting");
+      expect(listed()).toEqual([]);
+      registry.set(connectionPhaseAtom(remoteEnvironmentId), "reconnecting");
+      expect(listed()).toEqual(["thread-left-behind"]);
+      registry.set(connectionPhaseAtom(remoteEnvironmentId), "connected");
+      registry.set(shellStateAtom(remoteEnvironmentId), { status: "empty", removedAt: new Map() });
       expect(listed()).toEqual(["thread-left-behind"]);
     } finally {
       dispose();

@@ -109,7 +109,7 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
       !(
         thread.continuesSettledIn !== undefined &&
         (environmentId === null || thread.continuesSettledIn.startsWith(`${environmentId}:`)) &&
-        (scopedProjectKeys === null || scopedProjectKeys.has(thread.continuesSettledIn))
+        (scopedProjectKeys === null || shelfInScope(thread.continuesSettledIn, scopedProjectKeys))
       ),
   );
   // Only a continuation the list shows hides its source; otherwise both would vanish.
@@ -121,6 +121,13 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
         threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id }),
       ),
   );
+}
+
+// `environmentId:` alone means the shelf's project is not read yet, so any of its projects counts.
+function shelfInScope(shelf: string, scopedProjectKeys: ReadonlySet<string>): boolean {
+  if (!shelf.endsWith(":")) return scopedProjectKeys.has(shelf);
+  for (const key of scopedProjectKeys) if (key.startsWith(shelf)) return true;
+  return false;
 }
 
 export function resolveThreadListSection(input: {
