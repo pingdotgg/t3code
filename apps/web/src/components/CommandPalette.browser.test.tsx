@@ -166,6 +166,33 @@ describe("CommandPalette open intents", () => {
     );
   });
 
+  it("searches everything from New thread in... when no project matches", async () => {
+    setup({
+      projects: [makeProject("server")],
+      threads: [
+        makeThreadFixture({
+          id: ThreadId.make("investigation"),
+          environmentId: EnvironmentId.make("local"),
+          projectId: ProjectId.make("server"),
+          title: "Flaky deploy investigation",
+        }),
+      ],
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ open: "new-thread-in" });
+    await expect.element(page.getByRole("option", { name: /server/ })).toBeVisible();
+    await userEvent.fill(page.getByPlaceholder("Search..."), "Flaky deploy");
+
+    await expect.element(page.getByRole("combobox")).toHaveValue("Flaky deploy");
+    await userEvent.keyboard(" inv");
+
+    await expect.element(page.getByRole("combobox")).toHaveValue("Flaky deploy inv");
+    await expect
+      .element(page.getByRole("option", { name: /Flaky deploy investigation/ }))
+      .toBeVisible();
+  });
+
   it("lets Shift+Home and Shift+End select text in the search input", async () => {
     setup({ projects: [makeProject("server"), makeProject("lima")] });
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
