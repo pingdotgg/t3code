@@ -149,6 +149,15 @@ describe("VcsProcess.run", () => {
       }),
   );
 
+  it("stops Git discovery at the T3 home and keeps the user's own ceilings", () => {
+    expect(VcsProcess.ceilingDirectoriesEnv({}, "/home/me/.t3", "linux")).toEqual({
+      GIT_CEILING_DIRECTORIES: "/home/me/.t3",
+    });
+    expect(
+      VcsProcess.ceilingDirectoriesEnv({ GIT_CEILING_DIRECTORIES: "D:\\work" }, "C:\\t3", "win32"),
+    ).toEqual({ GIT_CEILING_DIRECTORIES: "C:\\t3;D:\\work" });
+  });
+
   // Without LANG, macOS Git follows the system language, as in an app launched from Finder.
   it.effect("reads Git failures in English when Git would follow the system language", () =>
     Effect.gen(function* () {
