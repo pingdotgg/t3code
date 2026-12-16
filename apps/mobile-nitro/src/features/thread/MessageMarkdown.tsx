@@ -746,6 +746,17 @@ function InlineResolvedMarkdown(props: {
     () => rewriteInlineMarkdownImageUrls(props.text, signedByHref),
     [props.text, signedByHref],
   );
+  // Native reports the signed URL it was given; the gallery knows each image by its written path.
+  const { onImagePress } = props;
+  const onSignedImagePress = useCallback(
+    (url: string) => {
+      for (const [href, signed] of signedByHref) {
+        if (signed === url) return onImagePress(href);
+      }
+      onImagePress(url);
+    },
+    [onImagePress, signedByHref],
+  );
 
   return (
     <>
@@ -768,7 +779,7 @@ function InlineResolvedMarkdown(props: {
         linksJson={props.linksJson}
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
-        onImagePress={props.onImagePress}
+        onImagePress={onSignedImagePress}
         renderImage={props.renderImage}
       />
     </>
