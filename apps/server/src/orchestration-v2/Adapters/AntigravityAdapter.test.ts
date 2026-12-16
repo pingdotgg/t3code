@@ -941,6 +941,8 @@ describe("AntigravityAdapter profile MCP wait", () => {
       const log: Array<string> = [];
       const firstArrived = yield* Deferred.make<void>();
       const finishFirst = yield* Deferred.make<void>();
+      const secondSent = yield* Deferred.make<void>();
+      const answerSecond = yield* Deferred.make<void>();
       let emit: Parameters<
         AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]
       >[0] = () => Effect.void;
@@ -959,6 +961,10 @@ describe("AntigravityAdapter profile MCP wait", () => {
             log.push(text);
             if (options?.dispatched) yield* Deferred.succeed(options.dispatched, undefined);
             if (text === "A") yield* Deferred.await(finishFirst);
+            if (text === "B") {
+              yield* Deferred.succeed(secondSent, undefined);
+              yield* Deferred.await(answerSecond);
+            }
             return END_TURN;
           }),
         cancel: Effect.void,
@@ -992,16 +998,36 @@ describe("AntigravityAdapter profile MCP wait", () => {
         { startImmediately: true },
       );
       yield* TestClock.adjust("1 second");
-      log.push("agy works on A");
-      yield* emit({
-        sessionId: SESSION_ID,
-        update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "..." } },
-      });
+      const activity = (entry: string) =>
+        Effect.sync(() => log.push(entry)).pipe(
+          Effect.andThen(
+            emit({
+              sessionId: SESSION_ID,
+              update: {
+                sessionUpdate: "agent_thought_chunk",
+                content: { type: "text", text: "..." },
+              },
+            }),
+          ),
+        );
+      yield* activity("agy works on A");
+      yield* Deferred.await(secondSent);
+
+      // A's later output says nothing about B, so a second steer still waits for agy's reply to B.
+      const third = yield* Effect.forkChild(
+        runtime.prompt({ prompt: [{ type: "text", text: "C" }] }),
+        { startImmediately: true },
+      );
+      yield* Effect.forkChild(Effect.andThen(Effect.sleep("1 second"), activity("more of A")));
+      yield* TestClock.adjust("1 second");
+      log.push("agy answers B");
+      yield* Deferred.succeed(answerSecond, undefined);
       yield* Fiber.join(steer);
+      yield* Fiber.join(third);
       yield* Deferred.succeed(finishFirst, undefined);
       yield* Fiber.join(first);
 
-      assert.deepEqual(log, ["A", "agy works on A", "B"]);
+      assert.deepEqual(log, ["A", "agy works on A", "B", "more of A", "agy answers B", "C"]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

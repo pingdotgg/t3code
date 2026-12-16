@@ -196,6 +196,7 @@ export function makeAntigravityAcpAdapterFlavor(
       const updates = yield* Semaphore.make(1);
       const startOrder = yield* Semaphore.make(1);
       let promptActivity: Deferred.Deferred<void> | undefined;
+      let openPrompts = 0;
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
       return {
         ...runtime,
@@ -254,11 +255,17 @@ export function makeAntigravityAcpAdapterFlavor(
               }
               reads.reset();
               const started = yield* Deferred.make<void>();
-              promptActivity = started;
+              // Updates cannot be told apart by prompt, so only a prompt sent alone counts them.
+              promptActivity = openPrompts === 0 ? started : undefined;
+              openPrompts += 1;
               const sending = yield* runtime
                 .prompt(payload, { ...promptOptions, dispatched })
-                .pipe(Effect.forkChild({ startImmediately: true }));
-              // agy takes concurrent prompts in any order, so the next one waits until agy works on this one.
+                .pipe(
+                  Effect.ensuring(Effect.sync(() => void (openPrompts -= 1))),
+                  Effect.forkChild({ startImmediately: true }),
+                );
+              // agy takes concurrent prompts in any order, so the next one waits until agy works on
+              // this one: its first activity, or agy's reply to a prompt sent behind another.
               yield* Effect.raceFirst(
                 Deferred.await(dispatched).pipe(Effect.andThen(Deferred.await(started))),
                 Fiber.await(sending),
