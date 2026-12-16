@@ -837,9 +837,6 @@ importers:
       expo-widgets:
         specifier: 58.0.29
         version: 58.0.29(patch_hash=0a40438807232976d995357bfe457613d93157e824738fe7d4b4d50139768b92)(6d22e59706b853b4be60470da3f0c600)
-      gt-i18n:
-        specifier: 12.0.0-samsara.21
-        version: 12.0.0-samsara.21(typescript@6.0.3)
       gt-react-native:
         specifier: 12.0.0-samsara.21
         version: 12.0.0-samsara.21(@types/react@19.3.0)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@6.0.3)

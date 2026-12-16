@@ -572,50 +572,38 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
     }),
   );
   it.effect("uses the repository's remote when origin is a fork with an older base", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const repositories = yield* makeRepositories;
-        const fork = `${repositories.root}/fork`;
-        yield* git(repositories.root, ["clone", "--quiet", `${repositories.root}/remote`, fork]);
-        yield* git(fork, ["update-ref", "refs/heads/stack-base", `${repositories.lowerSha}^`]);
-        yield* git(repositories.workspace, ["remote", "set-url", "origin", fork]);
-        yield* git(repositories.workspace, [
-          "remote",
-          "add",
-          "upstream",
-          `${repositories.root}/remote`,
-        ]);
-        const stored = yield* Deferred.make<void>();
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        let changed = "";
-        const context = yield* Layer.build(
-          makeLayer({
-            ...repositories,
-            stored,
-            identity: { ...ACME_APP, locator: { ...ACME_APP.locator, remoteName: "upstream" } },
-            generate: (input) =>
-              Effect.gen(function* () {
-                changed = yield* git(input.cwd, [
-                  "diff",
-                  "--name-only",
-                  `${input.baseCommit}...HEAD`,
-                ]).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, driver), Effect.orDie);
-                return { stops: [] };
-              }),
-          }),
-        );
-        const service = Context.get(
-          context,
-          PullRequestReviewGuideService.PullRequestReviewGuideService,
-        );
-        yield* service.generate(reference);
-        yield* Deferred.await(stored);
-        expect(changed).toBe("feature.txt");
-        const result = yield* service.get(reference);
-        expect(
-          result.guide?.stops.flatMap((chapter) => chapter.files.map((file) => file.path)),
-        ).toEqual(["feature.txt"]);
-      }),
-    ),
+    Effect.gen(function* () {
+      const repositories = yield* makeRepositories;
+      const fork = `${repositories.root}/fork`;
+      yield* git(repositories.root, ["clone", "--quiet", repositories.remote, fork]);
+      yield* git(fork, ["update-ref", "refs/heads/stack-base", `${repositories.lowerSha}^`]);
+      yield* git(repositories.workspace, ["remote", "set-url", "origin", fork]);
+      yield* git(repositories.workspace, ["remote", "add", "upstream", repositories.remote]);
+      const stored = yield* Deferred.make<void>();
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      let changed = "";
+      const service = yield* makeService({
+        ...repositories,
+        stored,
+        locator: { ...ACME_APP.locator, remoteName: "upstream", remoteUrl: repositories.remote },
+        generate: (input) =>
+          git(input.cwd, ["diff", "--name-only", `${input.baseCommit}...HEAD`]).pipe(
+            Effect.provideService(GitVcsDriver.GitVcsDriver, driver),
+            Effect.orDie,
+            Effect.map((output) => {
+              changed = output;
+              return { stops: [] };
+            }),
+          ),
+      });
+      const runs = yield* watchRuns;
+      yield* runs.generate(service, reference);
+      const result = yield* runs.settled(service, reference);
+      assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
+      expect(changed).toBe("feature.txt");
+      expect(
+        result.guide?.stops.flatMap((chapter) => chapter.files.map((file) => file.path)),
+      ).toEqual(["feature.txt"]);
+    }),
   );
 });

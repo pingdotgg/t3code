@@ -1,4 +1,4 @@
-import { mFallback, msg, type M as MFunctionType } from "gt-i18n";
+import { mSource, msg, type M as MFunctionType } from "gt-i18n";
 import type { PullRequestReviewPosition } from "@t3tools/contracts";
 
 export function reviewPositionAnchor(position: PullRequestReviewPosition) {
@@ -46,7 +46,7 @@ export function reviewLineRangeLabel(
     startLine?: number | undefined;
     startSide?: "left" | "right" | undefined;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: MFunctionType = mSource,
 ) {
   if (input.line === null) return resolve(msg({ context: "review comment on a whole file" })`File`);
   const line = input.line;
@@ -68,7 +68,7 @@ export function reviewLineRangeLabel(
 export function reviewPositionLabel(
   position: PullRequestReviewPosition,
   startPosition?: PullRequestReviewPosition,
-  resolve: MFunctionType = mFallback,
+  resolve: MFunctionType = mSource,
 ) {
   const start =
     startPosition === undefined || sameAnchor(startPosition, position)

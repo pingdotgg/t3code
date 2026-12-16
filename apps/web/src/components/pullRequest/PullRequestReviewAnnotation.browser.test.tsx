@@ -2,8 +2,6 @@ import { EnvironmentId, ProjectId, type PullRequestReviewThread } from "@t3tools
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { getTranslationsSnapshot, GTProvider } from "gt-react";
-import { initializeI18n } from "~/i18n/initializeI18n";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { act, render } from "../../../test/render";
@@ -100,7 +98,9 @@ it("lays a pending right-to-left comment out right to left, as its editor did", 
         path: "a.ts",
         position: { kind: "added", newLine: 3 },
       }}
-      onRemove={() => {}}
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
+      canCopyLink={false}
     />,
   );
   const body = screen.getByText("يرجى إعادة تسمية `fetchUser` هنا.");
@@ -176,33 +176,25 @@ it("Escape cancels a review reply without closing the right panel sheet", async 
 });
 
 it("renders the outdated label in the UI language", async () => {
-  const translations = await getTranslationsSnapshot("de");
-  using _locale = {
-    [Symbol.dispose]() {
-      // GTProvider leaves its locale in a cookie; this sets it back to English.
-      initializeI18n();
-    },
-  };
   await using screen = await render(
-    <GTProvider locale="de" translations={translations}>
-      <ReviewThreadCard
-        thread={{ ...thread, isOutdated: true }}
-        workspaceRoot="/workspace"
-        canReply
-        canResolve={false}
-        canReact={false}
-        environmentId={EnvironmentId.make("environment")}
-        reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
-        completionScope={null}
-        pending={false}
-        onReply={async () => true}
-        onLoadMore={async () => null}
-        canEditComment={() => false}
-        onEditComment={async () => false}
-        onToggleResolved={() => {}}
-        onReacted={() => {}}
-      />
-    </GTProvider>,
+    <ReviewThreadCard
+      thread={{ ...thread, isOutdated: true }}
+      workspaceRoot="/workspace"
+      canReply
+      canResolve={false}
+      canReact={false}
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
+      completionScope={null}
+      pending={false}
+      onReply={async () => true}
+      onLoadMore={async () => null}
+      canEditComment={() => false}
+      onEditComment={async () => false}
+      onToggleResolved={() => {}}
+      onReacted={() => {}}
+    />,
+    { locale: "de" },
   );
 
   await expect

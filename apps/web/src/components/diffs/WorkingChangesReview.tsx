@@ -67,7 +67,6 @@ import { useReviewFilePatches } from "./useReviewFilePatches";
 import { applyWorkingChangesMutation, type WorkingChangesState } from "./workingChangesState";
 import { reviewDiffEdits } from "@t3tools/client-runtime/review-diff-context";
 import { hideWhitespaceChanges } from "~/lib/diffRendering";
-import { m } from "~/i18n/messages";
 
 const workingFileCache = new WeakMap<
   FileDiffMetadata,
@@ -406,8 +405,10 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
     else
       toastManager.add({
         type: "error",
-        title: m(msg`Could not generate a commit message`),
-        description: m(msg`Check your source-control writing model in Settings and try again.`),
+        title: messages(msg`Could not generate a commit message`),
+        description: messages(
+          msg`Check your source-control writing model in Settings and try again.`,
+        ),
       });
   };
   const runCommit = async (action: "commit" | "amend" | "commit-push" = "commit") => {
@@ -426,8 +427,8 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: m(msg`Could not commit`),
-        description: m(
+        title: messages(msg`Could not commit`),
+        description: messages(
           msg`Check your staged changes and Git or source-control writer settings, then try again.`,
         ),
       });
@@ -437,13 +438,13 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
         type: result.value.pushStatus === "failed" ? "error" : "success",
         title:
           result.value.pushStatus === "failed"
-            ? m(msg`Committed, but push failed`)
+            ? messages(msg`Committed, but push failed`)
             : result.value.pushStatus === "pushed"
-              ? m(msg`Committed and pushed`)
-              : m(msg({ context: "Git commit success notification" })`Committed`),
+              ? messages(msg`Committed and pushed`)
+              : messages(msg({ context: "Git commit success notification" })`Committed`),
         description:
           result.value.pushStatus === "failed"
-            ? m(
+            ? messages(
                 msg`Your commit is saved locally. Check the remote connection and retry pushing from the Git menu.`,
               )
             : result.value.commitSha.slice(0, 7),
@@ -480,8 +481,8 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
       setPending(false);
       toastManager.add({
         type: "error",
-        title: m(msg`Could not revert changes`),
-        description: m(msg`Refresh the diff and try again.`),
+        title: messages(msg`Could not revert changes`),
+        description: messages(msg`Refresh the diff and try again.`),
       });
     } else {
       setOptimistic((current) =>
@@ -566,8 +567,8 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
         onFailure: () =>
           toastManager.add({
             type: "error",
-            title: m(msg`Could not update changes`),
-            description: m(
+            title: messages(msg`Could not update changes`),
+            description: messages(
               msg`The failed action was rolled back. Your other changes have been kept.`,
             ),
           }),

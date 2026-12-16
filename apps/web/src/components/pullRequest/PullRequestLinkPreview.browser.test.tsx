@@ -1,4 +1,3 @@
-import { initializeI18n } from "~/i18n/initializeI18n";
 import { EnvironmentId, ProjectId, type PullRequestSummary } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -61,8 +60,6 @@ import { PullRequestLinkPreview } from "./PullRequestLinkPreview";
 
 function setup(next: Partial<typeof state> = {}) {
   Object.assign(state, { restoredPreview: null, activity: null, detail: null }, next);
-  // GTProvider leaves its locale in a cookie; this sets it back to English.
-  initializeI18n();
 }
 
 function renderPreview() {

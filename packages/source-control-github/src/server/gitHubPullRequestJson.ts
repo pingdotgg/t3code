@@ -1522,7 +1522,8 @@ function toThreadComment(
   comment: ThreadComment | ConversationComment,
   viewer: string | null,
 ): PullRequestThreadComment {
-  const reviewUrl = "pullRequestReview" in comment ? trimmed(comment.pullRequestReview?.url) : null;
+  const review = "pullRequestReview" in comment ? comment.pullRequestReview : null;
+  const reviewUrl = trimmed(review?.url);
   return {
     id: comment.id,
     author: toActor(comment.author),
@@ -1530,13 +1531,11 @@ function toThreadComment(
     createdAt: comment.createdAt,
     editedAt: comment.lastEditedAt,
     url:
-      comment.url && comment.pullRequestReview?.state === "PENDING"
+      comment.url && review?.state === "PENDING"
         ? gitHubPendingReviewCommentUrl(comment.url)
         : trimmed(comment.url),
     ...(reviewUrl === null ? {} : { reviewUrl }),
-    ...(comment.pullRequestReview?.state === "PENDING"
-      ? { pendingReviewId: comment.pullRequestReview.id }
-      : {}),
+    ...(review?.state === "PENDING" ? { pendingReviewId: review.id } : {}),
     ...("reactionGroups" in comment
       ? { reactions: toReactions(comment.reactionGroups, viewer) }
       : {}),

@@ -1,5 +1,4 @@
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentId,
@@ -25,6 +24,7 @@ export function useReviewThreadActions(
   detail: Pick<PullRequestDetailView, "capabilities" | "viewerPermissions" | "author" | "viewer">,
   onRefresh: () => void,
 ) {
+  const m = useMessages();
   const [pending, setPending] = useState(false);
   const sending = useRef(false);
   const canReply = useAtomValue(pullRequestEnvironment.replyToThread.permissionAtom(environmentId));

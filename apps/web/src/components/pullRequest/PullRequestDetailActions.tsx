@@ -407,8 +407,8 @@ export function PullRequestApproveAction({
       setApprovedHead(null);
     }
   }
-  const pendingComments = usePendingReviewComments(reference);
   const reviewKey = pullRequestReviewKey(reference);
+  const pendingComments = usePendingReviewComments(reviewKey);
   const summaryStarted = usePullRequestReviewStore(
     (store) => (store.summaries[reviewKey] ?? "").trim().length > 0,
   );

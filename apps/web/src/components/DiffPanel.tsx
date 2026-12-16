@@ -504,12 +504,12 @@ export default function DiffPanel({
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- initializes review scope from the environment git status
   useEffect(() => {
-    if (routeThreadRef && gitStatusQuery.data) {
+    if (panelThreadRef && gitStatusQuery.data) {
       useDiffPanelStore
         .getState()
-        .initializeGitScope(routeThreadRef, gitStatusQuery.data.hasWorkingTreeChanges);
+        .initializeGitScope(panelThreadRef, gitStatusQuery.data.hasWorkingTreeChanges);
     }
-  }, [routeThreadRef, gitStatusQuery.data]);
+  }, [panelThreadRef, gitStatusQuery.data]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rewrites the persisted diff store selection to the latest turn when the selected turn disappears
   useEffect(() => {

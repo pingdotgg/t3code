@@ -1,5 +1,4 @@
-import { T, msg, useGT } from "gt-react";
-import { m } from "~/i18n/messages";
+import { T, msg, useGT, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { publishReviewAttachment } from "@t3tools/client-runtime/review-attachments";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -31,6 +30,7 @@ export function PullRequestAttachments({
   onTextChange: (text: string) => void;
   onBusyChange?: (busy: boolean) => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const fileInput = useRef<HTMLInputElement>(null);
   const target = { environmentId, input: reference };

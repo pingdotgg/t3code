@@ -200,9 +200,9 @@ describe("diffPanelStore", () => {
 
   it("opens new threads to Uncommitted when there are local changes", () => {
     useDiffPanelStore.getState().initializeGitScope(THREAD_REF, true);
-    expect(
-      selectThreadDiffPanelSelection(useDiffPanelStore.getState(), THREAD_REF),
-    ).toEqual({ kind: "unstaged" });
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), THREAD_REF)).toEqual({
+      kind: "unstaged",
+    });
   });
 
   it("keeps the unsaved Uncommitted snapshot stable until initialization", () => {
@@ -213,31 +213,33 @@ describe("diffPanelStore", () => {
     expect(selectThreadDiffPanelSelection(state, THREAD_REF, true)).toBe(initial);
 
     initializeGitScope(THREAD_REF, true);
-    expect(
-      selectThreadDiffPanelSelection(useDiffPanelStore.getState(), THREAD_REF, true),
-    ).toBe(initial);
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), THREAD_REF, true)).toBe(
+      initial,
+    );
   });
 
   it("opens clean threads to Changes and keeps the initial choice after status changes", () => {
     const store = useDiffPanelStore.getState();
     store.initializeGitScope(THREAD_REF, false);
     store.initializeGitScope(THREAD_REF, true);
-    expect(
-      selectThreadDiffPanelSelection(useDiffPanelStore.getState(), THREAD_REF),
-    ).toEqual({ kind: "branch", baseRef: null });
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), THREAD_REF)).toEqual({
+      kind: "branch",
+      baseRef: null,
+    });
   });
 
   it("preserves explicit selections when returning to a thread with local changes", () => {
     const store = useDiffPanelStore.getState();
     store.selectBranchBaseRef(THREAD_REF, "origin/release");
     store.initializeGitScope(THREAD_REF, true);
-    expect(
-      selectThreadDiffPanelSelection(useDiffPanelStore.getState(), THREAD_REF),
-    ).toEqual({ kind: "branch", baseRef: "origin/release" });
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), THREAD_REF)).toEqual({
+      kind: "branch",
+      baseRef: "origin/release",
+    });
     store.selectTurn(THREAD_REF, RunId.make("turn-1"));
     store.initializeGitScope(THREAD_REF, true);
-    expect(
-      selectThreadDiffPanelSelection(useDiffPanelStore.getState(), THREAD_REF).kind,
-    ).toBe("turn");
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), THREAD_REF).kind).toBe(
+      "turn",
+    );
   });
 });

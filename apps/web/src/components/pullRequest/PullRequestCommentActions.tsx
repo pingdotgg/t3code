@@ -7,8 +7,7 @@ import {
   TextIcon,
   ExternalLinkIcon,
 } from "lucide-react";
-import { T, msg, useGT } from "gt-react";
-import { m } from "~/i18n/messages";
+import { T, msg, useGT, useMessages } from "gt-react";
 import { readLocalApi } from "~/localApi";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Button } from "../ui/button";
@@ -54,6 +53,7 @@ export function PullRequestCommentActions({
       }
     | undefined;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const { copyToClipboard } = useCopyToClipboard({
     target: {

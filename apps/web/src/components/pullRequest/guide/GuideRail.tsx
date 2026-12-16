@@ -3,7 +3,7 @@ import type { FileDiffMetadata } from "@pierre/diffs";
 
 import { getDiffLineStat } from "~/lib/diffRendering";
 
-import { CheckIcon, EyeIcon } from "lucide-react";
+import { EyeIcon } from "lucide-react";
 import type {
   PullRequestReviewGuideAttention,
   PullRequestReviewGuideStop,

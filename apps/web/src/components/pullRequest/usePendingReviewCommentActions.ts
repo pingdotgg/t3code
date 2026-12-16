@@ -1,5 +1,4 @@
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { msg, useMessages } from "gt-react";
 import { usePullRequestReviewScope } from "./usePullRequestReviewKey";
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -19,6 +18,7 @@ export function usePendingReviewCommentActions(
   environmentId: EnvironmentId,
   reference: PullRequestRef,
 ) {
+  const m = useMessages();
   const { key, ready } = usePullRequestReviewScope(environmentId, reference);
   const canSave = useAtomValue(
     pullRequestEnvironment.saveDraftComment.permissionAtom(environmentId),

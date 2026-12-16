@@ -1073,10 +1073,8 @@ const mountSpecEntry = (
       const atom = atoms[spec.kind]({
         environmentId,
         input: spec.input,
-        ...(spec.viewer === undefined ? {} : { viewer: spec.viewer }),
-      } as never) as Atom.Atom<
-        AsyncResult.AsyncResult<unknown, unknown>
-      >;
+        ...("viewer" in spec && spec.viewer !== undefined ? { viewer: spec.viewer } : {}),
+      } as never) as Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>;
       return makeMountedEntry(registry, atom);
     }
   }

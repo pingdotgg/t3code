@@ -1239,7 +1239,7 @@ export function PullRequestDiffContent({
           ?.path
       : undefined;
   // String conversion stops the compiler aliasing this path to mutable parsed data.
-  const linkPath = matchedLinkPath === undefined ? undefined : `${matchedLinkPath}`;
+  const linkPath = matchedLinkPath === undefined ? undefined : String(matchedLinkPath);
   const [filesOpen, setFilesOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);

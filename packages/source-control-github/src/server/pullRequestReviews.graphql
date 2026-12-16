@@ -380,6 +380,8 @@ fragment ConversationThreads on PullRequestReviewThreadConnection {
     path
     line
     diffSide
+    startLine
+    startDiffSide
     comments(first: 10) {
       totalCount
       pageInfo {

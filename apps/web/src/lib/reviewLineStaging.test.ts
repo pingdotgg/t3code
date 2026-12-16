@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - applies generated patches to a real temporary Git index.
+// oxlint-disable effecttsgo/node-builtin-import -- applies generated patches to a real temporary Git index.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

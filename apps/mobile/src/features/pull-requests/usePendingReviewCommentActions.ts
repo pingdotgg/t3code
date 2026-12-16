@@ -1,5 +1,4 @@
-import { msg } from "gt-react-native";
-import { m } from "../../i18n/messages";
+import { msg, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { Alert } from "react-native";
@@ -19,6 +18,7 @@ import {
 
 /** A copied link saves a private GitHub draft; discard and submit retain that host identity. */
 export function usePendingReviewCommentActions(params: PullRequestParams) {
+  const m = useMessages();
   const target = pullRequestTarget(params);
   const detail = useEnvironmentQuery(
     composerPullRequests.detail({ ...target, input: { ...target.input, allowStale: false } }),

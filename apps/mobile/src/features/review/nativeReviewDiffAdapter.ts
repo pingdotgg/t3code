@@ -19,7 +19,7 @@ import {
   type ReviewRenderableLineRow,
 } from "./reviewModel";
 import type { ReviewInlineComment } from "./reviewCommentSelection";
-import { msg, mSource } from "gt-react-native";
+import { type Msg, msg, mSource } from "gt-react-native";
 
 const NATIVE_REVIEW_MAX_WORD_DIFF_RANGE_COUNT = 4;
 const NATIVE_REVIEW_MAX_WORD_DIFF_COVERAGE = 0.45;
@@ -166,7 +166,7 @@ export interface NativeReviewDiffCommentTarget {
   readonly lineIndex: number;
 }
 
-type NoticeText = (message: string) => string;
+type NoticeText = (message: string | Msg) => string;
 
 export interface BuildNativeReviewDiffDataInput {
   readonly resolve?: NoticeText;

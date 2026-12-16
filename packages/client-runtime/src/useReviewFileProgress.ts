@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - React owns the debounced UI lifecycle and clears its timer on scope changes and unmount.
+// oxlint-disable effecttsgo/global-timers -- React owns the debounced UI lifecycle and clears its timer on scope changes and unmount.
 import { isAtomCommandInterrupted } from "./state/runtime.ts";
 import type { AsyncResult } from "effect/reactivity";
 import type { PullRequestFilesViewedResult } from "@t3tools/contracts";

@@ -1,9 +1,8 @@
-import { msg, T, useGT, Var } from "gt-react";
+import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ContextMenuItem } from "@t3tools/contracts";
 
-import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 
 import { cn } from "~/lib/utils";
@@ -27,7 +26,7 @@ interface ReviewChapter {
   };
 }
 
-function showChapterReviewMenu(chapter: ReviewChapter, position: { x: number; y: number }) {
+function showChapterReviewMenu(chapter: ReviewChapter, position: { x: number; y: number }, m: M) {
   const review = chapter.review;
   if (!review || review.disabled || review.fileCount === 0) return;
   const items: ContextMenuItem<"viewed" | "unviewed">[] = [];
@@ -53,6 +52,7 @@ export function ReviewChapterRail({
   onSelect: (position: number) => void;
   ariaLabel: string;
 }) {
+  const messages = useMessages();
   const gt = useGT();
   return (
     <nav aria-label={ariaLabel} className="flex min-h-0 flex-col gap-4">
@@ -71,7 +71,7 @@ export function ReviewChapterRail({
               const review = chapter.review;
               if (!review || review.disabled || review.fileCount === 0) return;
               event.preventDefault();
-              showChapterReviewMenu(chapter, { x: event.clientX, y: event.clientY });
+              showChapterReviewMenu(chapter, { x: event.clientX, y: event.clientY }, messages);
             }}
             onKeyDown={(event) => {
               const review = chapter.review;
@@ -79,7 +79,7 @@ export function ReviewChapterRail({
               if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
               event.preventDefault();
               const bounds = event.currentTarget.getBoundingClientRect();
-              showChapterReviewMenu(chapter, { x: bounds.left, y: bounds.bottom });
+              showChapterReviewMenu(chapter, { x: bounds.left, y: bounds.bottom }, messages);
             }}
             className={cn(position === index && "rounded-md bg-accent/35 text-foreground")}
           >

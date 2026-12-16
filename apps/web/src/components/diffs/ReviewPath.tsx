@@ -11,11 +11,13 @@ export function ReviewPath({
   path: string;
   children?: ReactNode;
   className?: string;
-  dir?: "ltr" | "rtl" | "auto";
+  dir?: "ltr" | "rtl" | "auto" | undefined;
 }) {
   return (
     <Tooltip>
-      <TooltipTrigger render={<span className={className} dir={dir} />}>{children ?? path}</TooltipTrigger>
+      <TooltipTrigger render={<span className={className} dir={dir} />}>
+        {children ?? path}
+      </TooltipTrigger>
       <TooltipPopup>
         <span className="break-all font-mono text-xs">{path}</span>
       </TooltipPopup>

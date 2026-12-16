@@ -114,14 +114,20 @@ function layer(input: {
     ),
     Layer.provide(projectStore),
     Layer.provide(
-      Layer.mock(GitWorkflowService.GitWorkflowService)({
-        generateStagedCommitMessage: () => Effect.succeed("Generated staged commit"),
-        invalidateLocalStatus: (cwd) =>
-          Effect.sync(() => {
-            input.invalidations?.push(cwd);
+      Layer.effect(
+        GitWorkflowService.GitWorkflowService,
+        Effect.map(GitWorkflowService.GitWorkflowService, (workflow) =>
+          GitWorkflowService.GitWorkflowService.of({
+            ...workflow,
+            // Commit message generation needs a model provider; the test only checks the commit.
+            generateStagedCommitMessage: () => Effect.succeed("Generated staged commit"),
+            invalidateLocalStatus: (cwd) =>
+              Effect.sync(() => {
+                input.invalidations?.push(cwd);
+              }),
           }),
-        invalidateStatus: () => Effect.void,
-      }),
+        ),
+      ).pipe(Layer.provide(GitWorkflowService.layerGitOnly)),
     ),
     Layer.provide(
       Layer.effect(

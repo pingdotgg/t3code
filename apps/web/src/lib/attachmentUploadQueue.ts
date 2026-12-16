@@ -188,8 +188,8 @@ export function uploadAttachmentBytes(input: {
 const canOperate = (environmentId: EnvironmentId) =>
   readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
 
-const uploadFailureReason = (reasonMessage: string) => ({
-  reason: reasonMessage,
+const uploadFailureReason = (reasonMessage: string | Msg) => ({
+  reason: mSource(reasonMessage),
   reasonMessage,
 });
 

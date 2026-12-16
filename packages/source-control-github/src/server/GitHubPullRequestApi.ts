@@ -3747,7 +3747,11 @@ export const make = Effect.gen(function* () {
         }
         const ready = IMMEDIATELY_MERGEABLE.has(state.mergeStateStatus);
         const adminOverride = action === "merge" && input.adminOverride === true;
-        if (!adminOverride && state.isMergeQueueEnabled && (ready || !repository.autoMergeAllowed)) {
+        if (
+          !adminOverride &&
+          state.isMergeQueueEnabled &&
+          (ready || !repository.autoMergeAllowed)
+        ) {
           return yield* client
             .EnqueuePullRequest({
               input: {
@@ -3808,7 +3812,7 @@ export const make = Effect.gen(function* () {
         const auto =
           !adminOverride &&
           (state.isMergeQueueEnabled || (action === "enable-auto-merge" && !ready));
-        const variables = {
+        const merge = {
           pullRequestId: state.id,
           mergeMethod: GRAPHQL_MERGE_METHODS[method],
           ...((input.expectedHeadSha ?? expectedHead) === undefined
@@ -3819,10 +3823,10 @@ export const make = Effect.gen(function* () {
         return yield* actionSummary(
           auto
             ? client
-                .EnablePullRequestAutoMerge({ input: variables })
+                .EnablePullRequestAutoMerge({ input: merge })
                 .pipe(Effect.map((result) => result.enablePullRequestAutoMerge?.pullRequest))
             : client
-                .MergePullRequest({ input: variables })
+                .MergePullRequest({ input: merge })
                 .pipe(Effect.map((result) => result.mergePullRequest?.pullRequest)),
         ).pipe(graphql(target));
       });

@@ -1,5 +1,5 @@
 import { part, plural } from "gt-i18n";
-import { mFallback, msg, type M as MFunctionType } from "gt-i18n";
+import { mSource, msg, type M as MFunctionType } from "gt-i18n";
 import type { PullRequestActor, PullRequestReviewThread } from "@t3tools/contracts";
 
 /**
@@ -52,7 +52,7 @@ function actorName(actor: PullRequestActor | null | undefined) {
 /** "a and b", or "a, b and 2 more" once a list stops fitting on one line. */
 export function reviewParticipantsLabel(
   actors: ReadonlyArray<PullRequestActor | null>,
-  resolve: MFunctionType = mFallback,
+  resolve: MFunctionType = mSource,
 ) {
   const names = [...new Set(actors.map(actorName))];
   return names.length > 2
@@ -67,7 +67,7 @@ export function reviewParticipantsLabel(
 /** The one line a review conversation shows when collapsed, matching desktop's header. */
 export function reviewThreadSummary(
   thread: Pick<PullRequestReviewThread, "isResolved" | "commentCount" | "comments">,
-  resolve: MFunctionType = mFallback,
+  resolve: MFunctionType = mSource,
 ) {
   const count = thread.commentCount ?? thread.comments.length;
   if (!thread.isResolved)

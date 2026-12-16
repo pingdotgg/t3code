@@ -1,6 +1,5 @@
 import { select, part } from "gt-react-native";
-import { msg, useGT } from "gt-react-native";
-import { m } from "../../i18n/messages";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import type { OrchestrationMessageContext } from "@t3tools/contracts";
 import {
@@ -156,6 +155,7 @@ export function WorkingChangesReview(props: Props) {
 }
 
 function WorkingChangesReader(props: Props & { readonly memoryKey: string }) {
+  const m = useMessages();
   const gt = useGT();
   const { environmentId, threadId, cwd } = props;
   const [remembered] = useState(() => getWorkingChangesReviewMemory(props.memoryKey));

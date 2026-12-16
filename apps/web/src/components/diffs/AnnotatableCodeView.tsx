@@ -1,5 +1,4 @@
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { msg, useMessages } from "gt-react";
 import type {
   AnnotationSide,
   CodeViewDiffItem,
@@ -200,6 +199,7 @@ export function AnnotatableCodeView({
   imagePreviewPath,
   renderImagePreview,
 }: AnnotatableCodeViewProps) {
+  const m = useMessages();
   const gt = useGT();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
@@ -464,6 +464,7 @@ export function AnnotatableCodeView({
     canStageLines,
     onRevertLines,
     canRevertLines,
+    m,
   ]);
 
   return (
