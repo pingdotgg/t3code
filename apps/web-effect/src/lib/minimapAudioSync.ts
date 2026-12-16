@@ -1,12 +1,13 @@
 import * as Schema from "effect/Schema";
 import { UiAtom } from "effect/ui";
 
+import { isElectron } from "./desktop.ts";
 import { storedAtom } from "./storage.ts";
 
 // apps/web minimapAudioSync. System output can include private calls, so the choice belongs to
-// this device only.
+// this device only. The desktop app syncs by default; a browser has no system audio to follow.
 export const MinimapSystemAudio = UiAtom.share(
-  storedAtom("t3code.minimapSystemAudio", Schema.Boolean, () => false),
+  storedAtom("t3code.minimapSystemAudio", Schema.Boolean, () => isElectron),
   { name: "MinimapSystemAudio", schema: Schema.Boolean },
 );
 
@@ -123,7 +124,8 @@ export function addMinimapAudioRail(rail: HTMLElement, onFailed: () => void) {
     const [report] = rails.values();
     report?.();
   };
-  const timeout = setTimeout(fail, 30_000);
+  // macOS can wait nearly a minute for the first system audio permission.
+  const timeout = setTimeout(fail, 65_000);
   signal.addEventListener(
     "abort",
     () => {
