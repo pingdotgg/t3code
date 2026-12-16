@@ -9057,6 +9057,64 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("retries transient shared-config read failures for remote and config lookups", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["config", "t3.test", "read"]);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let remoteReadFailures = 0;
+        let configReadFailures = 0;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (!ChildProcess.isStandardCommand(command)) return yield* delegate.spawn(command);
+            const args = command.args.map(String);
+            if (args[0] === "remote" && remoteReadFailures === 0) {
+              remoteReadFailures += 1;
+              return makeFailedHandle(
+                "fatal: unable to read config file '/private/repo/.git/config': Permission denied\n",
+              );
+            }
+            if (
+              args[0] === "config" &&
+              args[1] === "--get" &&
+              args[2] === "t3.test" &&
+              configReadFailures === 0
+            ) {
+              configReadFailures += 1;
+              return makeFailedHandle(
+                "fatal: unable to read config file '/private/repo/.git/config': No such file or directory\n",
+              );
+            }
+            return yield* delegate.spawn(command);
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+
+        const { remoteRead, configValue } = yield* TestClock.withLive(
+          Effect.gen(function* () {
+            const remoteRead = yield* driver.resolveWorktreeBaseRemote({
+              cwd,
+              refName: initialBranch,
+            });
+            const configValue = yield* driver.readConfigValue(cwd, "t3.test");
+            return { remoteRead, configValue };
+          }),
+        );
+
+        assert.equal(remoteReadFailures, 1);
+        assert.equal(configReadFailures, 1);
+        assert.deepEqual(remoteRead, { remoteName: "origin", branchName: initialBranch });
+        assert.equal(configValue, "read");
+      }),
+    );
+
     // regression: #12485 explain fetch failures without exposing remote output
     it.effect("explains a real fetch failure for a missing local remote", () =>
       Effect.gen(function* () {
@@ -10014,6 +10072,83 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           "release",
         );
         assert.equal(changes.baseRef, "upstream/release");
+      }),
+    );
+
+    it.effect("coalesces concurrent worktree base fetches for one remote branch", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-remote-");
+        const peer = yield* makeTmpDir("git-peer-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        yield* git(peer, ["clone", remote, "."]);
+        yield* git(peer, ["config", "user.email", "test@test.com"]);
+        yield* git(peer, ["config", "user.name", "Test"]);
+        yield* writeTextFile(peer, "remote-change.txt", "remote\n");
+        yield* git(peer, ["add", "remote-change.txt"]);
+        yield* git(peer, ["commit", "-m", "remote change"]);
+        yield* git(peer, ["push", "origin", initialBranch]);
+        const remoteHead = yield* git(peer, ["rev-parse", "HEAD"]);
+
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let fetchSpawns = 0;
+        const firstFetchStarted = yield* Deferred.make<void>();
+        const releaseFirstFetch = yield* Deferred.make<void>();
+        const refspec = `+refs/heads/${initialBranch}:refs/remotes/origin/${initialBranch}`;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (
+              ChildProcess.isStandardCommand(command) &&
+              command.args.includes("fetch") &&
+              command.args.includes(refspec)
+            ) {
+              fetchSpawns += 1;
+              if (fetchSpawns === 1) {
+                yield* Deferred.succeed(firstFetchStarted, undefined);
+                yield* Deferred.await(releaseFirstFetch);
+              }
+            }
+            return yield* delegate.spawn(command);
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+        const fetchBase = () =>
+          driver.fetchWorktreeBaseCommit({
+            cwd,
+            refName: initialBranch,
+            remote: { remoteName: "origin", branchName: initialBranch },
+          });
+
+        // Warm repository discovery so every caller reaches the shared fetch synchronously.
+        yield* driver.listRefs({ cwd });
+        const first = yield* fetchBase().pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(firstFetchStarted);
+        const joiners = yield* Effect.forEach(Array.from({ length: 7 }), () =>
+          fetchBase().pipe(Effect.forkChild({ startImmediately: true })),
+        );
+        yield* Deferred.succeed(releaseFirstFetch, undefined);
+        const results = yield* Effect.forEach([first, ...joiners], Fiber.join);
+
+        assert.equal(fetchSpawns, 1);
+        for (const result of results) {
+          assert.deepEqual(result, {
+            commitSha: remoteHead,
+            remoteRefName: `origin/${initialBranch}`,
+          });
+        }
+
+        // A later call fetches again rather than reusing a retained result.
+        assert.deepEqual(yield* fetchBase(), {
+          commitSha: remoteHead,
+          remoteRefName: `origin/${initialBranch}`,
+        });
+        assert.equal(fetchSpawns, 2);
       }),
     );
 
