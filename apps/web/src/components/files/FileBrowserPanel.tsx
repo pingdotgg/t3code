@@ -218,6 +218,7 @@ export default function FileBrowserPanel({
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
   const syncingSelectionRef = useRef(false);
   const treeSelectionPathRef = useRef<string | null>(null);
+  const keepNextSelectionRef = useRef(false);
   const handledRevealRef = useRef<{ path: string; revealId: number } | null>(null);
   // Tree path of the revealed row. Folders restored or loaded later insert rows above it, so each
   // path update scrolls to it again until the user takes over the scroll position.
@@ -351,6 +352,8 @@ export default function FileBrowserPanel({
     onSelectionChange: (selectedPaths) => {
       // Update drag selection even for reveals so subsequent drags cannot use stale paths.
       dragMention.handleSelectionChange(selectedPaths);
+      const keep = keepNextSelectionRef.current;
+      keepNextSelectionRef.current = false;
       if (syncingSelectionRef.current) return;
       if (dragMention.isDragInProgress()) {
         return;
@@ -358,7 +361,7 @@ export default function FileBrowserPanel({
       const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
       if (selectedPath && entryKindsRef.current.get(selectedPath) === "file") {
         treeSelectionPathRef.current = selectedPath;
-        onOpenFile(panelPath(selectedPath), "preview");
+        onOpenFile(panelPath(selectedPath), keep ? "kept" : "preview");
       }
     },
     paths: [],
@@ -743,6 +746,20 @@ export default function FileBrowserPanel({
           aria-label={gt`${{ projectName }} files`}
           className="min-h-0 flex-1 overflow-hidden"
           onClickCapture={(event) => {
+            const keepsTab = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
+            if (keepsTab && event.button === 0 && !event.shiftKey && !event.altKey) {
+              // Pierre adds the row to the multi-selection on this click; open that file as a kept tab.
+              const row = event.nativeEvent
+                .composedPath()
+                .find((node) => node instanceof HTMLElement && node.hasAttribute("data-item-path"));
+              const clickedPath =
+                row instanceof HTMLElement ? row.getAttribute("data-item-path") : null;
+              keepNextSelectionRef.current =
+                clickedPath !== null &&
+                entryKindsRef.current.get(clickedPath) === "file" &&
+                !model.getSelectedPaths().includes(clickedPath);
+              return;
+            }
             if (
               event.defaultPrevented ||
               event.button !== 0 ||
