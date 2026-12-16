@@ -61,8 +61,14 @@ export class JiraAgentSessions extends Context.Service<
       session: Pick<SessionRow, "accountId" | "issueKey">,
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
-    /** Stops one session's work and says so on the issue; nothing happens when it is not active. */
-    readonly stopSession: (sessionId: string) => Effect.Effect<void>;
+    /**
+     * Stops one session's work and says so on the issue, unless `comment` is false (the issue is
+     * gone). Nothing happens when it is not active.
+     */
+    readonly stopSession: (
+      sessionId: string,
+      options?: { readonly comment?: boolean },
+    ) => Effect.Effect<void>;
     /** Moves on whenever a session changes state, so the mirror looks at it again. */
     readonly revision: Effect.Effect<number>;
   }
@@ -208,9 +214,10 @@ const make = Effect.gen(function* () {
       return { _tag: "refused", text: REFUSED_SWITCH } as const satisfies Admission;
     }
     const route = yield* store.getRoute(account.accountId, projectKey);
-    if (route === null) return { _tag: "unrouted" } as const satisfies Admission;
-    if (!route.enabled) {
-      return { _tag: "refused", text: REFUSED_ROUTE(projectKey) } as const satisfies Admission;
+    // A project with no route, or a switched-off one, may belong to another agent account or
+    // reach the webhook only because the filter keeps it: its events are ignored quietly.
+    if (route === null || !route.enabled) {
+      return { _tag: "unrouted" } as const satisfies Admission;
     }
     const allowed = route.allowedPeople;
     if (
@@ -538,7 +545,10 @@ const make = Effect.gen(function* () {
   const act = (effect: Effect.Effect<void, JiraAgentHost.JiraAgentHostError>) =>
     effect.pipe(Effect.result);
 
-  const stop = Effect.fn("JiraAgentSessions.stop")(function* (session: SessionRow) {
+  const stop = Effect.fn("JiraAgentSessions.stop")(function* (
+    session: SessionRow,
+    options: { readonly comment?: boolean } = {},
+  ) {
     if (!isActive(session)) return;
     // Marking the session first keeps the mirror from reporting this stop a second time.
     yield* setSession(session.sessionId, { state: "stopped", pending: [] });
@@ -561,6 +571,7 @@ const make = Effect.gen(function* () {
         summary = "The run was interrupted.";
       }
     }
+    if (options.comment === false) return;
     yield* outbox.comment(session.sessionId, stoppedSpec(`Stopped. ${summary}`));
   });
 
@@ -899,14 +910,14 @@ const make = Effect.gen(function* () {
 
   const stopSession: JiraAgentSessions["Service"]["stopSession"] = Effect.fn(
     "JiraAgentSessions.stopSession",
-  )(function* (sessionId) {
+  )(function* (sessionId, options) {
     const row = yield* store.getSession(sessionId);
     if (row === null) return;
     yield* locks.withLock(
       lockKey(row),
       Effect.gen(function* () {
         const session = yield* store.getSession(sessionId);
-        if (session !== null) yield* stop(session);
+        if (session !== null) yield* stop(session, options);
       }),
     );
   });

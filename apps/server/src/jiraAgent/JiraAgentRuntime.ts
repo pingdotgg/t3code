@@ -40,6 +40,9 @@ const hooks = Layer.effect(
         Effect.orElseSucceed(() => []),
       ),
       allowed: Effect.map(store.isEnabled, (enabled) => enabled && policyBlock(policy) === null),
+      issueGone: Effect.fn("JiraAgentPoller.JiraAgentPollerHooks.issueGone")((sessionId: string) =>
+        sessions.stopSession(sessionId, { comment: false }),
+      ),
     });
   }),
 );

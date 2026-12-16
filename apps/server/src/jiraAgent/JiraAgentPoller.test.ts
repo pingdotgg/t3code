@@ -201,19 +201,27 @@ const harness = (script: {
       ),
   };
   const jira = Layer.succeed(JiraApi, fake as JiraApi["Service"]);
-  const hooks = Layer.succeed(JiraAgentPoller.JiraAgentPollerHooks, {
-    onEvents: (input) =>
-      (script.onEvents ?? (() => Effect.void))(input.events).pipe(
-        Effect.tap(() => Effect.sync(() => void received.push(...input.events))),
-      ),
-    pipelineNames: Effect.succeed(["Code Review"]),
-    allowed: Effect.succeed(script.allowed ?? true),
-  });
+  const hooks = Layer.effect(
+    JiraAgentPoller.JiraAgentPollerHooks,
+    Effect.gen(function* () {
+      const store = yield* JiraAgentStore.JiraAgentStore;
+      return {
+        onEvents: (input) =>
+          (script.onEvents ?? (() => Effect.void))(input.events).pipe(
+            Effect.tap(() => Effect.sync(() => void received.push(...input.events))),
+          ),
+        pipelineNames: Effect.succeed(["Code Review"]),
+        allowed: Effect.succeed(script.allowed ?? true),
+        issueGone: (sessionId) =>
+          store.updateSession(sessionId, { state: "stopped" }, "2026-05-01T10:00:00.000Z"),
+      };
+    }),
+  );
   const layer = JiraAgentPoller.layer.pipe(
-    Layer.provideMerge(memoryStore),
     Layer.provide(jira),
     Layer.provide(hooks),
     Layer.provide(JiraAgentSiteLimiter.layer),
+    Layer.provideMerge(memoryStore),
   );
   return { calls, received, layer };
 };
@@ -304,9 +312,15 @@ describe("JiraAgentPoller", () => {
       assert.strictEqual(first.status, "failed");
       assert.strictEqual(yield* store.getCursor(null, "ENG-1"), null);
       assert.strictEqual((yield* store.getAccount(null))?.lastPolledAt, NOW);
+      // Kept as a stored delivery too, so a restart before the retry still reads the issue.
+      assert.deepStrictEqual(
+        (yield* store.unprocessedDeliveries(0)).map((row) => row.issueKey),
+        ["ENG-1"],
+      );
       const second = yield* poller.pollOnce(null);
       assert.strictEqual(second.status, "ok");
       assert.strictEqual(h.received.length, 1);
+      assert.deepStrictEqual(yield* store.unprocessedDeliveries(0), []);
       assert.deepStrictEqual(h.calls.changelog[1], {
         key: "ENG-1",
         createdAfter: NOW - JiraAgentPoller.POLL_MARGIN_MS,
@@ -329,7 +343,7 @@ describe("JiraAgentPoller", () => {
     }).pipe(Effect.provide(h.layer));
   });
 
-  it.effect("ends the session of a deleted issue that broke the search for active keys", () => {
+  it.effect("stops the session of a deleted issue that broke the search for active keys", () => {
     const h = harness({
       search: () => ["ENG-1"],
       searchFails: (jql) => jql.includes("key in"),
@@ -343,7 +357,7 @@ describe("JiraAgentPoller", () => {
       assert.strictEqual(summary.status, "ok");
       assert.strictEqual(h.calls.searches.length, 2);
       assert.ok(!h.calls.searches[1]?.includes("key in"));
-      assert.strictEqual((yield* store.getSession("s1"))?.state, "ended");
+      assert.strictEqual((yield* store.getSession("s1"))?.state, "stopped");
       assert.deepStrictEqual(yield* store.activeIssueKeys(null), []);
       assert.ok(h.calls.changelog.length === 1);
     }).pipe(Effect.provide(h.layer));

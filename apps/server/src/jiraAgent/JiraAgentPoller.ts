@@ -128,6 +128,8 @@ export class JiraAgentPollerHooks extends Context.Service<
     readonly pipelineNames: Effect.Effect<ReadonlyArray<string>>;
     /** The master switch is on and the managed policy allows the agent. */
     readonly allowed: Effect.Effect<boolean>;
+    /** Stops a session whose issue is gone or hidden from the account, without a comment. */
+    readonly issueGone: (sessionId: string) => Effect.Effect<void>;
   }
 >()("t3/jiraAgent/JiraAgentPoller/JiraAgentPollerHooks") {}
 
@@ -236,7 +238,7 @@ const make = Effect.gen(function* () {
           }).pipe(Effect.as<IssueOutcome>({ _tag: "failed" }));
 
   /**
-   * The issue is gone or hidden from the account: its active session ends without a comment, and
+   * The issue is gone or hidden from the account: its active session stops without a comment, and
    * its deliveries are done, so it leaves the search and is not woken again.
    */
   const forgetIssue = Effect.fn("JiraAgentPoller.forgetIssue")(function* (
@@ -246,11 +248,7 @@ const make = Effect.gen(function* () {
   ) {
     const session = yield* store.latestForIssue(accountId, issueKey);
     if (session !== null && ACTIVE_STATES.includes(session.state)) {
-      yield* store.updateSession(
-        session.sessionId,
-        { state: "ended" },
-        DateTime.formatIso(DateTime.makeUnsafe(now)),
-      );
+      yield* hooks.issueGone(session.sessionId);
     }
     yield* store.markDeliveriesProcessed({ accountId, issueKey, upTo: now, now });
   });
@@ -454,13 +452,24 @@ const make = Effect.gen(function* () {
           return { issues: hits.length, events, status: "unauthorized" } as const;
         }
         if (outcome._tag === "processed") events += outcome.events;
-        if (outcome._tag === "failed") failed.set(item.key, item.seedFrom);
+        if (outcome._tag === "failed") {
+          failed.set(item.key, item.seedFrom);
+          // Stored like a delivery, so the retry survives a restart once the window has moved on.
+          yield* store.insertDelivery({
+            deliveryId: `poll-retry:${issueId(accountId, item.key)}:${item.seedFrom}`,
+            accountId,
+            issueKey: item.key,
+            receivedAt: item.seedFrom + POLL_MARGIN_MS,
+          });
+        }
       }
       if (failed.size > 0) pollRetries.set(retryKey, failed);
       else pollRetries.delete(retryKey);
 
       // A search cut short at the page cap moves on only as far as it read (oldest change first).
-      const newest = truncated ? millis(hits.at(-1)?.updated ?? "") : startedAt;
+      // The next search starts at the newest hit read (its margin is spent), so a burst larger than
+      // the page cap inside one margin still moves on.
+      const newest = truncated ? millis(hits.at(-1)?.updated ?? "") + POLL_MARGIN_MS : startedAt;
       if (!Number.isNaN(newest)) {
         const next = Math.max(account.lastPolledAt ?? 0, Math.min(newest, startedAt));
         yield* store.setLastPolledAt(accountId, next);

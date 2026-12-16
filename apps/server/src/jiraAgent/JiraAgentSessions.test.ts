@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { fail } from "@t3tools/issue-tracker-jira/server/JiraApi";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -253,17 +254,18 @@ it.effect("tells a person who is not allowed once and starts nothing", () => {
   );
 });
 
-it.effect("refuses while the switch is off or the route is disabled", () => {
+it.effect("refuses while the switch is off and ignores a disabled route quietly", () => {
   const state = makeState();
   return run(state, (sessions) =>
     Effect.gen(function* () {
       const store = yield* JiraAgentStore;
       yield* seedAccount({ enabled: false });
       yield* sessions.handle(events(state, [assigned("1")]));
+      assert.strictEqual(texts(state).length, 0);
       yield* store.setEnabled(false);
       yield* sessions.handle(events(state, [commented("2", "/j4 go", "command")]));
       assert.strictEqual(calls(state, "host.launchChat").length, 0);
-      assert.strictEqual(texts(state).length, 2);
+      assert.strictEqual(texts(state).length, 1);
     }),
   );
 });
@@ -358,6 +360,91 @@ it.effect("ends the session with an error comment when the work cannot start", (
       assert.strictEqual((yield* store.getSession(SESSION))?.state, "error");
       assert.include(texts(state).join("\n"), "no provider");
       assert.strictEqual(calls(state, "api.transition").length, 0);
+    }),
+  );
+});
+
+it.effect("starts the work without moving the issue when no transition is allowed", () => {
+  const state = makeState();
+  state.issue = { ...defaultIssue, transitions: [] };
+  return run(state, (sessions) =>
+    Effect.gen(function* () {
+      const store = yield* JiraAgentStore;
+      yield* seedAccount();
+      yield* sessions.handle(events(state, [assigned("1")]));
+      assert.strictEqual(calls(state, "host.launchChat").length, 1);
+      assert.strictEqual(calls(state, "api.transition").length, 0);
+      assert.strictEqual((yield* store.getSession(SESSION))?.state, "working");
+    }),
+  );
+});
+
+it.effect("keeps working without a comment when Jira refuses the transition", () => {
+  const state = makeState();
+  state.transitionFailure = fail(
+    "transition",
+    "failed",
+    "This Jira account is not allowed to do that.",
+  );
+  return run(state, (sessions) =>
+    Effect.gen(function* () {
+      const store = yield* JiraAgentStore;
+      yield* seedAccount();
+      yield* sessions.handle(events(state, [assigned("1")]));
+      assert.strictEqual(calls(state, "api.transition").length, 1);
+      assert.strictEqual((yield* store.getSession(SESSION))?.state, "working");
+      assert.strictEqual(state.sent.length, 0);
+    }),
+  );
+});
+
+it.effect("a person outside the allowed list can neither steer nor stop active work", () => {
+  const state = makeState();
+  const outsider = actor("user-9", "Eve");
+  return run(state, (sessions) =>
+    Effect.gen(function* () {
+      const store = yield* JiraAgentStore;
+      yield* seedAccount({ allowedPeople: [{ accountId: "user-1", displayName: "Ada" }] } as never);
+      yield* sessions.handle(events(state, [assigned("1")]));
+      yield* sessions.handle(
+        events(state, [
+          commented("5", "Also delete the tests", "plain", { by: outsider, active: true }),
+          commented("6", "/j4 push to main", "command", { by: outsider, active: true }),
+          commented("7", "/j4 stop", "stop", { by: outsider, active: true }),
+        ]),
+      );
+      assert.strictEqual(calls(state, "host.sendMessage").length, 0);
+      assert.strictEqual(calls(state, "host.interrupt").length, 0);
+      assert.strictEqual((yield* store.getSession(SESSION))?.state, "working");
+      assert.strictEqual(texts(state).length, 1);
+      assert.include(texts(state)[0], "not on the list");
+    }),
+  );
+});
+
+it.effect("stopSession cancels a pipeline run and says so on the issue", () => {
+  const state = makeState();
+  state.issue = { ...defaultIssue, labels: ["j4:pipeline/review"] };
+  state.runs.set(`run-${SESSION}`, {
+    id: `run-${SESSION}`,
+    status: "running",
+    currentStepIndex: 1,
+    definition: { name: "Review", steps: [{ name: "Plan" }, { name: "Build" }] },
+    steps: [],
+  } as never);
+  return run(state, (sessions) =>
+    Effect.gen(function* () {
+      const store = yield* JiraAgentStore;
+      yield* seedAccount();
+      yield* sessions.handle(events(state, [labelAdded("1", "j4:pipeline/review")]));
+      yield* sessions.stopSession(SESSION);
+      assert.deepStrictEqual(calls(state, "host.cancelPipeline"), [{ runId: `run-${SESSION}` }]);
+      assert.strictEqual(calls(state, "host.interrupt").length, 0);
+      assert.strictEqual((yield* store.getSession(SESSION))?.state, "stopped");
+      assert.deepStrictEqual(
+        state.sent.filter((row) => row.spec.kind === "stopped").map((row) => row.spec.markdown),
+        ['**J4 Code**\n\nStopped. The pipeline run was cancelled at "Build".'],
+      );
     }),
   );
 });
