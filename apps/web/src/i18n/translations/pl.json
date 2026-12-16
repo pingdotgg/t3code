@@ -17402,6 +17402,18 @@
       { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
     ]
   ],
+  "958e2fc2680d9042": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " konfiguracje"],
+        "many": [["count"], " konfiguracji"],
+        "one": [["count"], " konfiguracja"],
+        "other": [["count"], " konfiguracji"]
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
   "bae66b38e31db722": "Odświeżaj dostępność dostawców, wersje i stan uwierzytelniania. Aktualizacje katalogu modeli następują po sprawdzeniach aktualizacji dostawcy.",
   "4105164e21ea3baf": "Monitor zasilania hosta",

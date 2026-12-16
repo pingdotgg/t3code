@@ -9,7 +9,9 @@ Agent sessions get the change when they next start.
 
 **Found in your agents** in Settings → Tools lists the servers Claude, Codex, Grok Build, Kiro,
 Antigravity and fx load from their own config files on that environment. **Add** copies one
-into T3 Code's list, so every agent gets it. `${NAME}` references come along; keys and other values
+into T3 Code's list, so every agent gets it. A server that two agents start differently, such as
+through `npx` and through a URL, appears once with a row for each way; **Add** on a row copies that
+one. `${NAME}` references come along; keys and other values
 written into the agent's config don't, so the form asks for them again. T3 Code never changes those
 files. A server that signs in with OAuth needs signing in again in T3 Code.
 
