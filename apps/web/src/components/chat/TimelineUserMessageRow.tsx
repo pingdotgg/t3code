@@ -531,34 +531,62 @@ export function FoldedMessageHeader(props: {
   summary: string;
   expanded: boolean;
   onToggle: () => void;
+  onOpenSender?: (() => void) | undefined;
 }) {
   const Icon = props.icon;
+  const sender = (
+    <>
+      <Icon className="size-4 shrink-0 stroke-2" />
+      <span className="truncate">{props.label}</span>
+    </>
+  );
+  const senderClass = cn(
+    "flex shrink-0 items-center gap-1.5 text-muted-foreground",
+    !props.fitLabel && "max-w-1/2",
+  );
   return (
-    <button
-      type="button"
-      aria-expanded={props.expanded}
-      data-scroll-anchor-ignore
-      onClick={props.onToggle}
-      className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
-    >
-      <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
-      <span
+    <div className="flex w-full min-w-0 items-center text-sm" data-scroll-anchor-ignore>
+      {props.onOpenSender && (
+        <SharedTooltipTrigger
+          label={<T>Open thread</T>}
+          render={
+            <button
+              type="button"
+              onClick={props.onOpenSender}
+              className={cn(
+                senderClass,
+                "cursor-pointer rounded-2xl py-2 ps-3 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+              )}
+            />
+          }
+        >
+          {sender}
+        </SharedTooltipTrigger>
+      )}
+      <button
+        type="button"
+        aria-expanded={props.expanded}
+        onClick={props.onToggle}
         className={cn(
-          "shrink-0 text-muted-foreground",
-          props.fitLabel !== true && "max-w-1/2 truncate",
+          "flex min-w-0 flex-1 items-center gap-1.5 rounded-2xl py-2 pe-3 text-left focus-visible:outline-2 focus-visible:outline-ring",
+          props.onOpenSender ? "ps-1.5" : "ps-3",
         )}
       >
-        {props.label}
-      </span>
-      {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
-      <span className="min-w-0 flex-1 truncate">{props.summary.normalize("NFC")}</span>
-      <ChevronDownIcon
-        className={cn(
-          "size-3.5 shrink-0 text-muted-foreground transition-transform",
-          props.expanded && "rotate-180",
+        {props.onOpenSender ? (
+          <span className="sr-only">{props.label} </span>
+        ) : (
+          <span className={senderClass}>{sender}</span>
         )}
-      />
-    </button>
+        {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
+        <span className="min-w-0 flex-1 truncate">{props.summary.normalize("NFC")}</span>
+        <ChevronDownIcon
+          className={cn(
+            "size-3.5 shrink-0 text-muted-foreground transition-transform",
+            props.expanded && "rotate-180",
+          )}
+        />
+      </button>
+    </div>
   );
 }
 
@@ -635,9 +663,12 @@ function UserTimelineRow({
     senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
   // Only an environment this client is connected to can open the sender's thread there.
   const linkedSenderEnvironment = useEnvironment(row.message.linkedSender?.environmentId ?? null);
-  const canOpenSender =
-    senderRef !== null &&
-    (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
+  const openSender =
+    folded &&
+    senderRef &&
+    (row.message.linkedSender === undefined || linkedSenderEnvironment !== null)
+      ? () => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId)
+      : undefined;
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
   const annotationImages = new Map(
@@ -1006,11 +1037,8 @@ function UserTimelineRow({
         floatActions ? "flex-wrap" : "shrink-0",
       )}
     >
-      {folded && senderRef && canOpenSender ? (
-        <InlineButton
-          onClick={() => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId)}
-          tone="muted"
-        >
+      {openSender ? (
+        <InlineButton onClick={openSender} tone="muted">
           <T>Open thread</T>
         </InlineButton>
       ) : null}
@@ -1148,6 +1176,7 @@ function UserTimelineRow({
           <FoldedMessageHeader
             icon={MessagesSquareIcon}
             label={senderLabel}
+            onOpenSender={openSender}
             fitLabel={!senderTitle}
             summary={foldSummary}
             expanded={expanded}

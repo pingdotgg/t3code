@@ -605,6 +605,12 @@ function QueuedMessage(props: {
   const linkedSenderEnvironment = useEnvironment(
     props.message?.linkedSender?.environmentId ?? null,
   );
+  const openSender =
+    attribution === "agent" &&
+    senderRef &&
+    (props.message?.linkedSender === undefined || linkedSenderEnvironment !== null)
+      ? () => props.onOpenThread(senderRef.threadId, senderRef.environmentId)
+      : undefined;
   const senderTitle = senderShell?.title.trim() || props.message?.linkedSender?.title.trim();
   const summaryText =
     attribution === "automation" || attribution === "agent"
@@ -657,6 +663,7 @@ function QueuedMessage(props: {
           <FoldedMessageHeader
             icon={fold.icon}
             label={fold.label}
+            onOpenSender={openSender}
             fitLabel={fold.fitLabel}
             summary={fold.summary}
             expanded={expanded}
@@ -706,14 +713,8 @@ function QueuedMessage(props: {
       <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
         {props.message ? (
           <span className="me-1 flex items-center gap-2 px-1 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
-            {attribution === "agent" &&
-            senderRef &&
-            // Only an environment this client is connected to can open the sender's thread there.
-            (props.message?.linkedSender === undefined || linkedSenderEnvironment !== null) ? (
-              <InlineButton
-                tone="muted"
-                onClick={() => props.onOpenThread(senderRef.threadId, senderRef.environmentId)}
-              >
+            {openSender ? (
+              <InlineButton tone="muted" onClick={openSender}>
                 <T>Open thread</T>
               </InlineButton>
             ) : null}
