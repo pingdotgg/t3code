@@ -346,6 +346,16 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
       ),
     ).toEqual([]);
   });
+
+  it.each([
+    ["127.0.0.1:8080", false],
+    ["10.0.0.5:443", false],
+    ["1.2.3.ts:4", true],
+    ["Dockerfile.dev:12", true],
+    ["logo.ai:1", true],
+  ])("links %s in inline code only when it can name a file", (text, linked) => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(linked);
+  });
 });
 
 describe("absoluteFilePathMatches", () => {
