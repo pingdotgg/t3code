@@ -55,6 +55,8 @@ let releaseWatchers: (() => void) | null = null;
 let releaseDictation: (() => void) | null = null;
 let clock: ReturnType<typeof setInterval> | null = null;
 let lastDictation: VoiceModeDictation | null = null;
+// The recording voice mode follows, which the composer stops owning once it shows another thread.
+let followed: { readonly session: VoiceInputSession; readonly ownerKey: string } | null = null;
 
 function sameView(a: VoiceModeView, b: VoiceModeView) {
   return (
@@ -109,6 +111,7 @@ function readDictation(session: VoiceInputSession, ownerKey: string): VoiceModeD
 
 function followDictation(session: VoiceInputSession, ownerKey: string) {
   releaseDictation?.();
+  followed = { session, ownerKey };
   lastDictation = readDictation(session, ownerKey);
   const onSnapshot = () => {
     const dictation = readDictation(session, ownerKey);
@@ -147,6 +150,7 @@ function stopWatching() {
   releaseDictation?.();
   releaseDictation = null;
   lastDictation = null;
+  followed = null;
   host = null;
 }
 
@@ -304,6 +308,7 @@ function runEffect(effect: VoiceModeEffect, current: VoiceModeHost) {
         if (latest && latest !== session) followDictation(latest, current.ownerKey());
         dispatch({
           type: "listen-settled",
+          at: Date.now(),
           attempt: effect.attempt,
           dictation: latest
             ? readDictation(latest, current.ownerKey())
@@ -316,7 +321,8 @@ function runEffect(effect: VoiceModeEffect, current: VoiceModeHost) {
       current.submit();
       return;
     case "cancel-listening":
-      current.cancelDictation();
+      if (followed && followed.session.ownerKey === followed.ownerKey) followed.session.cancel();
+      else current.cancelDictation();
       return;
     case "find-reply":
       void resolveReply(current, effect.runId);
