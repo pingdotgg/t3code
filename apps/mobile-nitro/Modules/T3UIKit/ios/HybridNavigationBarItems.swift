@@ -745,25 +745,22 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     syncToolbarVisibility(for: controller)
   }
 
-  /// Places compose in this screen's bar where no sidebar or floating tab bar carries it:
-  /// - Duo folded: workspace tab roots' trailing bar (UIKit lifts it into the vertical rail); never on pushed screens.
-  /// - Duo unfolded landscape: full-width tab roots' trailing bar (Usage), which have no sidebar.
-  /// Split layouts keep compose in the sidebar (its tab bar or bottom toolbar), never in the detail column.
+  /// In an iPad thread compose follows the sidebar toggle. Other workspace roots use the
+  /// trailing group, which UIKit lifts into the vertical rail on the folded Duo.
   private func applyCompose(
     _ item: UINavigationItem, controller: UIViewController,
     columnInfo: (split: UISplitViewController, column: SplitColumnKind)?,
     posture: String, inInspector: Bool, isPresentedModal: Bool
   ) {
     let isRootOfColumn = controller.navigationController?.viewControllers.first === controller
-    let wantsTrailingCompose =
-      railCompose
-      && WorkspaceComposeAction.action != nil
-      && !inInspector
-      && !isPresentedModal
-      && isRootOfColumn
-      && (posture == "duo-folded" || (posture == "duo-unfolded-landscape" && columnInfo == nil))
-    let withoutRight = (item.rightBarButtonItems ?? []).filter { $0 !== composeButton }
-    if wantsTrailingCompose, let action = WorkspaceComposeAction.action {
+    let leading =
+      posture == "pad" && columnInfo?.column == .secondary && columnInfo?.split.isCollapsed == false
+    let trailing =
+      posture == "duo-folded" || (posture == "duo-unfolded-landscape" && columnInfo == nil)
+      || (posture == "pad" && (columnInfo == nil || columnInfo?.column == .primary))
+    if railCompose, !inInspector, !isPresentedModal, isRootOfColumn, leading || trailing,
+      let action = WorkspaceComposeAction.action
+    {
       let button =
         composeButton
         ?? UIBarButtonItem(
@@ -772,11 +769,18 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
       button.accessibilityLabel = action.title
       if #available(iOS 26.0, *) { button.sharesBackground = false }
       composeButton = button
-      // Matches apps/mobile's V5StackHeader: append compose after trailing actions so it sits
-      // above More on vertical rails.
-      item.rightBarButtonItems = withoutRight + [button]
-    } else {
-      if composeButton != nil { item.rightBarButtonItems = withoutRight }
+      if leading {
+        item.leftItemsSupplementBackButton = true
+        if item.leftBarButtonItems?.contains(button) != true {
+          item.leftBarButtonItems = (item.leftBarButtonItems ?? []) + [button]
+        }
+      } else {
+        let others = (item.rightBarButtonItems ?? []).filter { $0 !== button }
+        item.rightBarButtonItems = others + [button]
+      }
+    } else if let button = composeButton {
+      item.leftBarButtonItems = item.leftBarButtonItems?.filter { $0 !== button }
+      item.rightBarButtonItems = item.rightBarButtonItems?.filter { $0 !== button }
       composeButton = nil
     }
   }

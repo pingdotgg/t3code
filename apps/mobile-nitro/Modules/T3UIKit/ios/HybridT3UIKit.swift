@@ -882,9 +882,8 @@ private final class WorkspaceTabBar: UITabBar {
   }
 }
 
-/// apps/mobile's T3SidebarTabBarView / WorkspaceTabDock: a real native UITabBar (genuine iOS 26
-/// Liquid Glass chrome, lensing, and sizing) with a separate .glass() compose circle beside it
-/// on phones and inside the sidebar on iPad Split View and the unfolded Duo in portrait.
+/// A native UITabBar with a separate compose circle in compact layouts and on the unfolded
+/// Duo in portrait. The iPad sidebar uses its full width for tabs.
 @MainActor
 final class ComposeTab: UIView, UITabBarDelegate {
   static let splitLayoutChanged = Notification.Name("T3SplitDisplayModeChanged")
@@ -1232,10 +1231,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
     return (leading: 0, width: min(maxReasonable, isDuoPortrait ? 350 : 336))
   }
 
-  /// Compose sits beside the tab bar wherever this bar draws: full width on phones, in the
-  /// sidebar on iPad and the unfolded Duo in portrait. The Duo's rail postures place it elsewhere.
   private func wantsCompose(compact: Bool, posture: String) -> Bool {
-    compact ? !Self.isDuoDevice : posture == "duo-unfolded-portrait" || posture == "pad"
+    compact ? !Self.isDuoDevice : posture == "duo-unfolded-portrait"
   }
 
   /// The selected tab's sidebar column, which holds the bar on iPad and Duo unfolded portrait so
@@ -1339,12 +1336,12 @@ final class ComposeTab: UIView, UITabBarDelegate {
     NotificationCenter.default.post(name: Notification.Name("NitroUIDevBottomChromeDidChange"), object: nil)
     #endif
 
-    let action: WorkspaceComposeAction.Action = (
+    let action: WorkspaceComposeAction.Action? = showsCompose ? nil : (
       title, systemImage, { [onPress] in onPress.callAndForget(()) }
     )
     let previous = WorkspaceComposeAction.action
     WorkspaceComposeAction.action = action
-    if previous?.title != title || previous?.systemImage != systemImage {
+    if previous?.title != action?.title || previous?.systemImage != action?.systemImage {
       NotificationCenter.default.post(name: WorkspaceComposeAction.changed, object: nil)
     }
   }
@@ -1508,9 +1505,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
   }
 }
 
-/// Shared compose action provided by TabsScreen; NavigationBarItemsView places it per device posture
-/// (Duo folded list rail, Duo unfolded landscape sidebar toolbar or hidden-sidebar detail bar,
-/// or iPad detail leading bar).
+/// NavigationBarItemsView takes over compose only when the floating tab bar leaves it out.
 @MainActor
 enum WorkspaceComposeAction {
   typealias Action = (title: String, systemImage: String, run: () -> Void)

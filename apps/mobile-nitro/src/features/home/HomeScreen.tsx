@@ -139,6 +139,7 @@ import {
   useSidebarRowThreadKey,
   useThreadListOnScreen,
 } from "../../state/threads.ts";
+import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { type ChipButton, MenuChips } from "../../ui/MenuChips.tsx";
 import {
   type FilterGroup,
@@ -605,6 +606,7 @@ function ChatsContent() {
   const splitRole = useSplitRole();
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
+  const posture = useIOSChromePosture();
   const selectedSplitDetail = useSelectedSplitDetail("Chats");
   const openSplitThreadKey =
     splitRole === "sidebar" &&
@@ -1755,7 +1757,7 @@ function ChatsContent() {
               },
             }
           : {})}
-        railCompose
+        railCompose={posture !== "pad"}
       />
       {hasAnyThreads ? (
         chatsList
