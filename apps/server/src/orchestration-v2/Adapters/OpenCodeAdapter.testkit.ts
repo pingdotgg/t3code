@@ -7,7 +7,8 @@ import * as Duration from "effect/Duration";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { OpenCodeAdapterDriver, OpenCodeDriver } from "@t3tools/provider-opencode/server";
+import { OpenCodeAdapterDriver } from "@t3tools/provider-opencode/server";
+import { OpenCodeDriver } from "@t3tools/provider-opencode/server/driver";
 import * as OpenCodeRuntime from "@t3tools/provider-opencode/server/OpenCodeRuntime";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -402,7 +403,7 @@ function layerOpenCodeReplayRuntime(transcript: OpenCodeSdkReplayTranscript) {
               detail: "OpenCode replay does not execute commands.",
             }),
           ),
-        createOpenCodeSdkClient: () => client,
+        createOpenCodeSdkClient: () => Effect.succeed(client),
         loadOpenCodeInventory: () =>
           Effect.fail(
             new OpenCodeRuntime.OpenCodeRuntimeError({
