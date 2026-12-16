@@ -413,6 +413,12 @@ function CommandPaletteDialog(props: {
 }) {
   const gt = useGT();
   const composerHandleRef = useComposerHandleContext();
+  const [expandedSession, setExpandedSession] = useState<number | null>(null);
+  const useNewThreadInFastPath =
+    props.mode === "command" &&
+    props.openIntent?.kind === "new-thread-in" &&
+    props.initialContext === undefined &&
+    expandedSession !== props.session;
 
   return (
     <CommandDialogPopup
@@ -446,16 +452,367 @@ function CommandPaletteDialog(props: {
         <ProjectFilePicker setOpen={props.setOpen} />
       ) : props.mode === "content" ? (
         <ProjectContentSearchDialog onOpenChange={props.setOpen} />
+      ) : useNewThreadInFastPath ? (
+        <NewThreadInCommandPalette
+          key={props.session}
+          setOpen={props.setOpen}
+          onBackToRoot={() => setExpandedSession(props.session)}
+        />
       ) : (
         <OpenCommandPaletteDialog
           key={props.session}
-          openIntent={props.openIntent}
+          openIntent={expandedSession === props.session ? null : props.openIntent}
           setOpen={props.setOpen}
           openChildSearch={props.openChildSearch}
           initialContext={props.initialContext}
         />
       )}
     </CommandDialogPopup>
+  );
+}
+
+/**
+ * Lightweight palette for the "New thread" project picker: skips building every thread,
+ * command, theme, and browse query until the user explicitly steps back to the root palette.
+ */
+function NewThreadInCommandPalette(props: {
+  readonly setOpen: (open: boolean) => void;
+  readonly onBackToRoot: () => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { setOpen, onBackToRoot } = props;
+  const [query, setQuery] = useState("");
+  const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
+  const resultListRef = useRef<LegendListRef | null>(null);
+  const highlightClearedRef = useRef(true);
+
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
+    useHandleNewThread();
+  const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
+  const { environmentLabelById, projectEnvironmentLocationById } = useEnvironmentLookups();
+  const projectGroups = useSortedProjectGroups(environmentLabelById);
+  const contextualProjectRef = resolveThreadActionProjectRef({
+    activeDraftThread,
+    activeThread: activeThread ?? undefined,
+    defaultProjectRef,
+    handleNewThread,
+  });
+  const projectPickerEntries = buildSidebarProjectPickerEntries({
+    groups: pickableProjectGroups(projectGroups),
+    preferredProjectRef: contextualProjectRef,
+  });
+  const pickerProjects = projectPickerEntries.map(({ group, targetProject }) => ({
+    ...targetProject,
+    displayName: group.displayName,
+  }));
+  const projectGroupByTargetKey = new Map(
+    projectPickerEntries.map(({ group, targetProject }) => [
+      `${targetProject.environmentId}:${targetProject.id}`,
+      group,
+    ]),
+  );
+  const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
+  const rowOrderKey = (item: CommandPaletteActionItem) =>
+    projectGroupByTargetKey.get(item.value.slice("new-thread-in".length + 1))?.projectKey ??
+    item.value;
+  const projectPin = (project: CommandPaletteProject) => {
+    const group = projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
+    return group && canPinProjectGroup(group)
+      ? {
+          name: group.displayName,
+          pinned: group.pinned,
+          toggle: () => toggleProjectGroupPin(group),
+        }
+      : null;
+  };
+  const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
+  const scratchTargetEnvironmentId = scratchEnvironmentId(
+    contextualProjectRef?.environmentId ?? null,
+  );
+  const openingOrderThreadItems = useOrderWhileOpen(
+    (() => {
+      const isScratch = (project: CommandPaletteProject) =>
+        isScratchProject(project, scratchWorkspaceRootFor(project.environmentId));
+      const currentEntry =
+        currentProjectId === null
+          ? undefined
+          : projectPickerEntries.find((entry) => entry.isPreferred);
+      const projectItems = buildNewThreadInProjectItems({
+        projects: pickerProjects.filter((project) => !isScratch(project)),
+        currentProjectKey: currentEntry
+          ? `${currentEntry.targetProject.environmentId}:${currentEntry.targetProject.id}`
+          : null,
+        projectGroupByTargetKey,
+        locationByEnvironmentId: projectEnvironmentLocationById,
+        pin: projectPin,
+        runProject: async (project) => {
+          const group = projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
+          const contextualProjectIsEligible =
+            contextualProjectRef !== null &&
+            group?.memberProjects.some(
+              (member) =>
+                member.environmentId === contextualProjectRef.environmentId &&
+                member.id === contextualProjectRef.projectId &&
+                isPickableProjectMember(member),
+            );
+          await handleNewThread(
+            contextualProjectIsEligible
+              ? contextualProjectRef
+              : scopeProjectRef(project.environmentId, project.id),
+          );
+        },
+      });
+      if (scratchTargetEnvironmentId === null) return projectItems;
+
+      const noProjectIndex = newThreadNoProjectIndex(
+        projectPickerEntries.map(({ group, targetProject, isPreferred }) => ({
+          isScratch: isScratchProject(
+            targetProject,
+            scratchWorkspaceRootFor(targetProject.environmentId),
+          ),
+          pinned: group.pinned,
+          isPreferred,
+        })),
+      );
+      return [
+        ...projectItems.slice(0, noProjectIndex),
+        {
+          kind: "action" as const,
+          value: NEW_THREAD_NO_PROJECT_VALUE,
+          searchTerms: ["no project", "without project", "none"],
+          title: gt`No project`,
+          icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
+          shortcutCommand: "chat.newWithoutProject" as const,
+          run: () => startScratchThread(scratchTargetEnvironmentId),
+        },
+        ...projectItems.slice(noProjectIndex),
+      ];
+    })(),
+    rowOrderKey,
+    true,
+  );
+
+  const addProjectAction: CommandPaletteActionItem = {
+    kind: "action",
+    value: "action:add-project",
+    searchTerms: ["add project", "open folder", "repository", "repo"],
+    title: gt`Add project`,
+    icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
+    keepOpen: true,
+    run: async () => {
+      dispatchCommandPalette({ _tag: "OpenAddProject" });
+    },
+  };
+
+  const activeGroups: ReadonlyArray<CommandPaletteGroup> = [
+    {
+      value: NEW_THREAD_IN_GROUP,
+      label: gt`Projects`,
+      items: openingOrderThreadItems.length > 0 ? openingOrderThreadItems : [addProjectAction],
+    },
+  ];
+
+  const searchedGroups = filterCommandPaletteGroups(
+    {
+      activeGroups,
+      query,
+      isInSubmenu: true,
+      projectSearchItems: [],
+      settingsSearchItems: [],
+      threadSearchItems: [],
+      threadMessageItems: [],
+      now: 0,
+    },
+    messages,
+  );
+
+  const displayedGroups = searchedGroups.map((group) => {
+    if (group.value !== NEW_THREAD_IN_GROUP) return group;
+    const jumpItems = new Map(
+      enumerateCommandPaletteItems(
+        group.items.filter(
+          (item): item is CommandPaletteActionItem =>
+            item.kind === "action" &&
+            item.value !== NEW_THREAD_NO_PROJECT_VALUE &&
+            item.value !== addProjectAction.value,
+        ),
+      ).map((item) => [item.value, item] as const),
+    );
+    return { ...group, items: group.items.map((item) => jumpItems.get(item.value) ?? item) };
+  });
+
+  const resultRows = buildCommandPaletteRows(displayedGroups);
+  const inputPlaceholder = getCommandPaletteInputPlaceholder("submenu", messages);
+
+  function executeItem(item: CommandPaletteActionItem | CommandPaletteSubmenuItem): void {
+    if (item.disabled || item.kind === "submenu") {
+      return;
+    }
+    if (!item.keepOpen) {
+      setOpen(false);
+    }
+    void item.run().catch((error: unknown) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Unable to run command`,
+          description: thrownErrorMessage(error, messages) ?? gt`An unexpected error occurred.`,
+        }),
+      );
+    });
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
+    if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
+      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+      return;
+    }
+
+    const command = resolveShortcutCommand(event, keybindings, {
+      platform: navigator.platform,
+      context: { modelPickerOpen: false, editableFocus: true },
+    });
+    if (command === "thread.pin") {
+      const highlightedItem = findHighlightedCommandPaletteItem(
+        displayedGroups,
+        highlightedItemValue ?? resultRows.itemValues[0] ?? null,
+      );
+      if (highlightedItem?.kind === "action" && highlightedItem.pin) {
+        event.preventDefault();
+        event.stopPropagation();
+        highlightedItem.pin.toggle();
+        return;
+      }
+    }
+    const isJump = threadJumpIndexFromCommand(command ?? "") !== null;
+    const isNewThread =
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229 &&
+      (command === "chat.new" ||
+        command === "chat.newLocal" ||
+        command === "chat.newWithoutProject");
+    const matchingItem =
+      isJump || isNewThread
+        ? displayedGroups
+            .flatMap((group) => group.items)
+            .find((item) => item.shortcutCommand === command)
+        : undefined;
+    if (isJump || matchingItem) {
+      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+      event.preventDefault();
+      event.stopPropagation();
+      if (matchingItem) {
+        executeItem(matchingItem);
+      }
+      return;
+    }
+
+    if (event.shiftKey && (event.key === "Home" || event.key === "End")) {
+      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+      return;
+    }
+
+    if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
+
+    if (
+      event.key === "Backspace" &&
+      query === "" &&
+      !event.repeat &&
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229
+    ) {
+      event.preventDefault();
+      onBackToRoot();
+      return;
+    }
+
+    const firstItemValue = resultRows.itemValues[0];
+    if (
+      event.key === "ArrowDown" &&
+      highlightClearedRef.current &&
+      firstItemValue &&
+      !event.nativeEvent.isComposing
+    ) {
+      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+      event.preventDefault();
+      highlightClearedRef.current = false;
+      setHighlightedItemValue(firstItemValue);
+      scrollCommandPaletteRowIntoView(
+        resultListRef.current,
+        resultRows.rowIndexByItemIndex[0] ?? 0,
+        true,
+      );
+      return;
+    }
+
+    if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+      const highlightedItem = findHighlightedCommandPaletteItem(
+        displayedGroups,
+        highlightedItemValue ?? firstItemValue ?? null,
+      );
+      if (highlightedItem) {
+        (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+        event.preventDefault();
+        event.stopPropagation();
+        executeItem(highlightedItem);
+      }
+    }
+  }
+
+  return (
+    <CommandPaletteContent
+      aria-label={gt`Command palette`}
+      autoHighlight="always"
+      footerActionLabel={gt`Select`}
+      inputProps={{
+        placeholder: inputPlaceholder,
+        startAddon: (
+          <button
+            type="button"
+            className="flex cursor-pointer items-center"
+            aria-label={gt`Back`}
+            onClick={onBackToRoot}
+          >
+            <ArrowLeftIcon />
+          </button>
+        ),
+        onKeyDown: handleKeyDown,
+      }}
+      mode="none"
+      items={resultRows.itemValues}
+      virtualized
+      onItemHighlighted={(value, eventDetails) => {
+        if (eventDetails.reason === "none" && highlightClearedRef.current) return;
+        highlightClearedRef.current = false;
+        setHighlightedItemValue(typeof value === "string" ? value : null);
+        const rowIndex = resultRows.rowIndexByItemIndex[eventDetails.index];
+        if (eventDetails.reason === "keyboard" && rowIndex !== undefined) {
+          scrollCommandPaletteRowIntoView(
+            resultListRef.current,
+            rowIndex,
+            eventDetails.index === 0,
+          );
+        }
+      }}
+      onValueChange={(nextQuery) => {
+        highlightClearedRef.current = false;
+        setHighlightedItemValue(null);
+        setQuery(nextQuery);
+      }}
+      showBackHint
+      value={query}
+    >
+      <CommandPaletteVirtualizedResults
+        rows={resultRows.rows}
+        listRef={resultListRef}
+        highlightedItemValue={highlightedItemValue}
+        isActionsOnly={false}
+        keybindings={keybindings}
+        onExecuteItem={executeItem}
+      />
+    </CommandPaletteContent>
   );
 }
 
