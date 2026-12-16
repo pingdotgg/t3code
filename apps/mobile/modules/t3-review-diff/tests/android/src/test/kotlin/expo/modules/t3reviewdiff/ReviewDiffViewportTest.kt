@@ -190,6 +190,44 @@ class ReviewDiffViewportTest {
     }
   }
 
+  @Test
+  fun collapsingThePinnedFileReturnsToItsHeader() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    val view = T3ReviewDiffView(activity, AppContext())
+    val decoder = ManualDecoder()
+    view.javaClass.getDeclaredField("payloadDecodeExecutor").apply { isAccessible = true }
+      .set(view, decoder)
+    activity.setContentView(view)
+    val canvas = view.getChildAt(0)
+    val measure = View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY)
+    canvas.measure(measure, measure)
+    canvas.layout(0, 0, 320, 320)
+    try {
+      view.setRowsJson(rows("second-file"))
+      decoder.completeNext()
+      val insideFirstFile = rowTop(canvas, 400)
+      canvas.javaClass.getDeclaredMethod("setVerticalOffset", Int::class.javaPrimitiveType)
+        .apply { isAccessible = true }.invoke(canvas, insideFirstFile)
+
+      view.setCollapsedFileIdsJson("[\"second-file\"]")
+      assertEquals(
+        "collapsing another file keeps the reading position",
+        insideFirstFile,
+        verticalOffset(canvas)
+      )
+
+      view.setCollapsedFileIdsJson("[\"first-file\"]")
+      assertEquals(0, verticalOffset(canvas))
+    } finally {
+      view.cleanup()
+      activity.finish()
+    }
+  }
+
+  private fun verticalOffset(canvas: View): Int = canvas.javaClass
+    .getDeclaredMethod("verticalOffset").apply { isAccessible = true }
+    .invoke(canvas) as Int
+
   private fun rowTop(canvas: View, index: Int): Int = canvas.javaClass
     .getDeclaredMethod("rowTop", Int::class.javaPrimitiveType).apply { isAccessible = true }
     .invoke(canvas, index) as Int
