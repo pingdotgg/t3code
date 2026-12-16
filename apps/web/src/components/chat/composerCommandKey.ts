@@ -20,7 +20,7 @@ import {
 import { promptSuggestionToAccept } from "./usePromptSuggestion";
 import { type EnvironmentContextRecord, type ThreadContextRecord } from "@t3tools/contracts";
 import { composerTargetKey } from "../../composerDraftStore";
-import { isMobileOs } from "~/connection/clientMetadata";
+import { isElectron } from "~/env";
 import {
   type ComposerListEdit,
   listContinuationForEnter,
@@ -238,7 +238,7 @@ export function composerCommandKeyHandler(input: {
       keybindings,
       context: () => getShortcutContext(event.target),
       isSoftwareKeyboardOpen,
-      isMobileOs: isMobileOs(),
+      isElectron,
       isDraftThread: routeKind === "draft",
       isRunning: phase === "running" || phase === "connecting",
       sendShortcut,

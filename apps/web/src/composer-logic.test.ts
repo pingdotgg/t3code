@@ -44,7 +44,7 @@ describe("composerSubmissionIntentForKey", () => {
     context: {},
     platform: "Linux",
     isSoftwareKeyboardOpen: false,
-    isMobileOs: false,
+    isElectron: false,
     isDraftThread: false,
   };
   const enter = {
@@ -171,8 +171,7 @@ describe("composerSubmissionIntentForKey", () => {
 
   it.each([
     { isSoftwareKeyboardOpen: true },
-    { isMobileOs: true, event: { ...enter, code: "" } },
-    { event: { ...enter, code: "", isTrusted: false } },
+    { event: { ...enter, code: "" } },
     { event: { ...enter, isComposing: true } },
     { event: { ...enter, keyCode: 229 } },
     { event: { ...enter, repeat: true } },
@@ -180,10 +179,10 @@ describe("composerSubmissionIntentForKey", () => {
     expect(composerSubmissionIntentForKey({ ...input, event: enter, ...override })).toBeNull();
   });
 
-  it("submits an injected Enter with an empty code on desktop", () => {
-    expect(composerSubmissionIntentForKey({ ...input, event: { ...enter, code: "" } })).toBe(
-      "foreground",
-    );
+  it("submits an injected Enter with an empty code in the desktop app", () => {
+    expect(
+      composerSubmissionIntentForKey({ ...input, isElectron: true, event: { ...enter, code: "" } }),
+    ).toBe("foreground");
   });
 
   it("falls through Ctrl+Enter to foreground submit when no queued message intercepted it", () => {
