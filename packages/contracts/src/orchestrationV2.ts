@@ -2196,6 +2196,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
       freshContext: OrchestrationV2Run.fields.freshContext,
       inputIntent: OrchestrationV2UserMessageInputIntent,
+      noQueueFollowUp: Schema.optional(Schema.Literal(true)),
       text: Schema.String,
       /** Same as the text of message `messageId`. */
       textOmitted: DedupedBodyMarker,

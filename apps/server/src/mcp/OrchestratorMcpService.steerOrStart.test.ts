@@ -796,7 +796,8 @@ describe("OrchestratorMcpService mode:'steer_or_start' and executedOptions", () 
           const followUpSubagent = (yield* orchestrator.getThreadProjection(
             parentThreadId,
           )).subagents.find((candidate) => candidate.id === allowedFinished.taskId);
-          assert.equal(followUpSubagent?.executedOptions, undefined);
+          assert.isDefined(followUpSubagent);
+          assert.equal(followUpSubagent.executedOptions, undefined);
 
           // Remote delegated child (delegatedFrom set) also requires allowStartOnFinishedChild once finished.
           const remoteChildId = ThreadId.make("thread:remote-delegated-child");

@@ -4183,7 +4183,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* effectOutbox.firstSteer(threadId, message.id),
       )?.request;
       const steer = firstSteer?.type === "provider-turn.steer" ? firstSteer : undefined;
-      if (steer?.noQueueFollowUp === true) {
+      if (
+        (item.type === "user_message" && item.noQueueFollowUp === true) ||
+        steer?.noQueueFollowUp === true
+      ) {
         const now = yield* DateTime.now;
         yield* writeSystemEvents([
           {
@@ -4224,7 +4227,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               updatedAt: now,
             },
           },
-        ]);
+        ]).pipe(Effect.retry({ times: 2 }));
         continue;
       }
       const afterRunOrdinal = Math.max(
@@ -7672,6 +7675,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             input.command.type === "queued-message.promote-to-steer"
               ? "promoted_queued_to_steer"
               : "steer",
+          ...(input.command.type === "message.dispatch" &&
+          input.command.dispatchMode.type === "steer_or_start"
+            ? { noQueueFollowUp: true as const }
+            : {}),
           text: input.text,
           attachments: input.attachments,
           ...(input.context ? { context: input.context } : {}),
@@ -8418,6 +8425,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
+    if (projection.thread.rollbackRequestId != null) {
+      const rollbackEffects = yield* effectOutbox
+        .listByCommandId(projection.thread.rollbackRequestId)
+        .pipe(mapDispatchError(command));
+      if (
+        rollbackEffects.some(
+          (effect) =>
+            effect.request.type === "provider-thread.rollback" &&
+            (effect.status === "pending" || effect.status === "running"),
+        )
+      ) {
+        return yield* conflict(
+          "ambiguous_thread_state",
+          `Thread ${command.threadId} has a pending rewind; wait for it to finish and retry. Nothing was sent.`,
+        );
+      }
+    }
+
     if (request.expectedRunId !== undefined) {
       if (activeRun !== undefined && activeRun.id !== request.expectedRunId) {
         return yield* conflict(
@@ -8557,7 +8582,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* conflict(
         "ambiguous_thread_state",
         workspaceFailure !== null
-          ? `Thread ${command.threadId} worktree preparation failed (${workspaceFailure}), so it will not start in the project checkout; nothing was sent.`
+          ? `Thread ${command.threadId} worktree preparation failed, so it will not start in the project checkout. Launch a new thread to try again; nothing was sent.`
           : `Thread ${command.threadId} is preparing or missing its worktree and cannot start immediately; nothing was sent.`,
       );
     }

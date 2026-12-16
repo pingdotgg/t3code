@@ -2286,7 +2286,11 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
-    const executedOptions = runExecutedOptions(childControls, executionRun);
+    const executedOptions =
+      runExecutedOptions(childControls, executionRun) ??
+      (task.executedOptions === undefined || task.executedOptions.length === 0
+        ? undefined
+        : task.executedOptions);
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,

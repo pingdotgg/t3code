@@ -193,6 +193,7 @@ export function makeAntigravityAcpAdapterFlavor(
     ...extraRoots,
     options.host.paths.attachmentsDir,
   ];
+  const cancelledBeforePromptSessions = new Set<string>();
   const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
     function* (input: AcpAdapterRuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
@@ -207,6 +208,7 @@ export function makeAntigravityAcpAdapterFlavor(
             );
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
+      let activeSessionId: string | undefined = input.resumeSessionId;
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
@@ -252,6 +254,9 @@ export function makeAntigravityAcpAdapterFlavor(
           payload: Parameters<typeof runtime.prompt>[0],
           promptOptions?: Parameters<typeof runtime.prompt>[1],
         ) {
+          if (activeSessionId !== undefined) {
+            cancelledBeforePromptSessions.delete(activeSessionId);
+          }
           if (
             !profileMcpChecked &&
             profileDirectory !== undefined &&
@@ -271,6 +276,9 @@ export function makeAntigravityAcpAdapterFlavor(
             );
             if (!ready) {
               // Stop came before the prompt reached agy, so its cancel had nothing to target.
+              if (activeSessionId !== undefined) {
+                cancelledBeforePromptSessions.add(activeSessionId);
+              }
               if (promptOptions?.dispatched) {
                 yield* Deferred.succeed(promptOptions.dispatched, undefined);
               }
@@ -295,14 +303,16 @@ export function makeAntigravityAcpAdapterFlavor(
         },
         start: () =>
           runtime.start().pipe(
-            Effect.tap(
-              (started) =>
+            Effect.tap((started) => {
+              activeSessionId = started.sessionId;
+              return (
                 options.onSessionStarted?.(started, input.cwd, {
                   resumed:
                     input.resumeSessionId !== undefined &&
                     started.sessionId === input.resumeSessionId,
-                }) ?? Effect.void,
-            ),
+                }) ?? Effect.void
+              );
+            }),
           ),
       } satisfies typeof runtime;
     },
@@ -468,7 +478,10 @@ export function makeAntigravityAcpAdapterFlavor(
             }),
           executedModel: (sessionId: string) =>
             readAntigravityExecutedModel({ profileDirectory, sessionId }),
-          executedOptions: (input) => Effect.succeed(antigravityExecutedOptions(input)),
+          executedOptions: (input) =>
+            cancelledBeforePromptSessions.delete(input.sessionId)
+              ? Effect.undefined
+              : Effect.succeed(antigravityExecutedOptions(input)),
         }),
   };
 }

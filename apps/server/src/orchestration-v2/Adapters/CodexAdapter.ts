@@ -8182,7 +8182,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 (goalsByNativeThread.get(nativeThreadId)?.status === "active" ||
                   (activation !== undefined && !activation.stopped));
               const executedModel = reportedTurnModel(nativeThreadId ?? "", input.nativeTurnId);
-              const executedOptions = reportedTurnOptions(nativeThreadId ?? "", input.nativeTurnId);
+              const rawExecutedOptions = reportedTurnOptions(
+                nativeThreadId ?? "",
+                input.nativeTurnId,
+              );
+              // A mid-turn thread/settings/update changes serviceTier for future turns, so omit
+              // serviceTier on the already-running turn rather than attributing the new tier to it.
+              const filteredExecutedOptions =
+                rawExecutedOptions === undefined
+                  ? undefined
+                  : input.context.appliedServiceTier === undefined
+                    ? rawExecutedOptions
+                    : rawExecutedOptions.filter((option) => option.id !== "serviceTier");
+              const executedOptions =
+                filteredExecutedOptions !== undefined && filteredExecutedOptions.length > 0
+                  ? filteredExecutedOptions
+                  : undefined;
               const completedTurn: OrchestrationV2ProviderTurn = {
                 id: input.context.providerTurnId,
                 providerThreadId: input.context.providerThread.id,

@@ -984,14 +984,8 @@ const make = Effect.gen(function* () {
       !isSteerOrStart && startsNewTurn && (input.mode === "steer" || input.mode === "restart")
         ? "queue"
         : input.mode;
-    const target = isSteerOrStart
-      ? {
-          ...(yield* getProjectThreadRecords(input, ["runs", "runtimeRequests"], {
-            runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
-          })),
-          providerTurns: [],
-        }
-      : mode === "queue"
+    const target =
+      isSteerOrStart || mode === "queue"
         ? {
             ...(yield* getProjectThreadRecords(input, [])),
             runs: [],
