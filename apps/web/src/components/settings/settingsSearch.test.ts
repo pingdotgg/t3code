@@ -160,7 +160,7 @@ describe("searchSettings", () => {
     }
   });
 
-  it("shows the Bot page in nav and search only when an environment enables the assistant", () => {
+  it("always shows the Bot page in nav and search so it can be enabled", () => {
     for (const enabled of [false, true]) {
       const navPaths = settingsNavGroups(false, false, enabled).flatMap((group) => group.paths);
       const searchItems = filterAvailableSettingsSearchItems({
@@ -180,22 +180,19 @@ describe("searchSettings", () => {
         "wechat connection",
       ]) {
         const tos = searchSettings(query, searchItems).map((item) => item.to);
-        expect(tos.includes("/settings/bot"), query).toBe(enabled);
+        expect(tos.includes("/settings/bot"), query).toBe(true);
         expect(tos.includes("/settings/agents"), query).toBe(false);
       }
-      if (enabled) {
-        for (const [id, query] of [
-          ["bot-entry-placement", "bot entry placement"],
-          ["bot-activity-window", "bot subagent history"],
-          ["bot-wechat", "bot wechat connection"],
-        ] as const) {
-          expect(searchSettings(query, searchItems).map((item) => item.id)).toContain(id);
-        }
+      for (const [id, query] of [
+        ["bot-entry-placement", "bot entry placement"],
+        ["bot-activity-window", "bot subagent history"],
+        ["bot-wechat", "bot wechat connection"],
+        ["bot-supervision-model", "supervision model"],
+      ] as const) {
+        expect(searchSettings(query, searchItems).map((item) => item.id)).toContain(id);
       }
-      expect(navPaths.includes("/settings/bot")).toBe(enabled);
-      if (enabled) {
-        expect(navPaths[navPaths.indexOf("/settings/bot") + 1]).toBe("/settings/providers");
-      }
+      expect(navPaths.includes("/settings/bot")).toBe(true);
+      expect(navPaths[navPaths.indexOf("/settings/bot") + 1]).toBe("/settings/providers");
     }
     expect(
       searchSettings(

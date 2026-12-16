@@ -1,4 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import { msg, mSource } from "gt-react";
+
+import type { MessageResolver } from "../i18n/messages";
 
 /**
  * A hand-off clicked before the environment's Bot thread exists. The text is held here (not in the
@@ -52,37 +55,48 @@ export function mergeBotHandoffPrompt(
 export type BotHandoffIntent = "research" | "implement";
 
 /** A structured instruction so the Bot knows the work item and what is being asked of it. */
-export function buildBotWorkItemPrompt(input: {
-  readonly title: string;
-  readonly workItemId: string;
-  readonly projectTitle?: string | undefined;
-  readonly intent: BotHandoffIntent;
-}): string {
-  return [
+export function buildBotWorkItemPrompt(
+  input: {
+    readonly title: string;
+    readonly workItemId: string;
+    readonly projectTitle?: string | undefined;
+    readonly intent: BotHandoffIntent;
+  },
+  resolve: MessageResolver = mSource,
+): string {
+  const intro =
     input.intent === "research"
-      ? "Research this work item and report the affected surface before changing code."
-      : "Pick up this work item and drive it to delivery.",
-    `Work item: ${input.title}`,
-    `Work item id: ${input.workItemId}`,
-    ...(input.projectTitle ? [`Project: ${input.projectTitle}`] : []),
+      ? resolve(msg`Research this work item and report the affected surface before changing code.`)
+      : resolve(msg`Pick up this work item and drive it to delivery.`);
+  return [
+    intro,
+    resolve(msg`Work item: ${{ title: input.title }}`),
+    resolve(msg`Work item id: ${{ workItemId: input.workItemId }}`),
+    ...(input.projectTitle ? [resolve(msg`Project: ${{ projectTitle: input.projectTitle }}`)] : []),
   ].join("\n");
 }
 
 /** A structured instruction for an external issue link the reader wants Bot to take over. */
-export function buildBotIssuePrompt(input: {
-  readonly title?: string | undefined;
-  readonly provider: string;
-  readonly issueId: string;
-  readonly url: string;
-  readonly intent: BotHandoffIntent;
-}): string {
-  return [
+export function buildBotIssuePrompt(
+  input: {
+    readonly title?: string | undefined;
+    readonly provider: string;
+    readonly issueId: string;
+    readonly url: string;
+    readonly intent: BotHandoffIntent;
+  },
+  resolve: MessageResolver = mSource,
+): string {
+  const intro =
     input.intent === "research"
-      ? "Research this issue and report the affected surface before changing code."
-      : "Pick up this issue and drive it through delivery.",
-    `Issue: ${input.title?.trim() || `#${input.issueId}`}`,
-    `Tracker: ${input.provider}`,
-    `Issue id: ${input.issueId}`,
-    `URL: ${input.url}`,
+      ? resolve(msg`Research this issue and report the affected surface before changing code.`)
+      : resolve(msg`Pick up this issue and drive it through delivery.`);
+  const issueLabel = input.title?.trim() || `#${input.issueId}`;
+  return [
+    intro,
+    resolve(msg`Issue: ${{ issue: issueLabel }}`),
+    resolve(msg`Tracker: ${{ provider: input.provider }}`),
+    resolve(msg`Issue id: ${{ issueId: input.issueId }}`),
+    resolve(msg`URL: ${{ url: input.url }}`),
   ].join("\n");
 }

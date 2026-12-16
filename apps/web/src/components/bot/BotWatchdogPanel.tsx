@@ -5,6 +5,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  effectiveBotName,
   type BotWatchdogHealthStatus,
   type BotWatchdogTargetKind,
   type BotWatchdogTargetSnapshot,
@@ -41,7 +42,7 @@ const HEALTH_LABELS: Readonly<Record<BotWatchdogHealthStatus, string | Msg>> = {
   degraded: msg`Degraded`,
   stalled: msg`Stalled`,
   awaiting_confirmation: msg`Needs confirmation`,
-  circuit_open: msg`Circuit open`,
+  circuit_open: msg`Auto-retry paused`,
   muted: msg({ context: "watchdog target muted state" })`Muted`,
 };
 
@@ -65,8 +66,8 @@ const LOG_ACTION_LABELS: Readonly<Record<string, string | Msg>> = {
   probe: msg`Probe`,
   auto_resume: msg`Auto resume`,
   escalate_confirmation: msg`Needs confirmation`,
-  circuit_open: msg`Circuit opened`,
-  circuit_reset: msg`Circuit reset`,
+  circuit_open: msg`Auto-retry paused`,
+  circuit_reset: msg`Auto-retry resumed`,
   manual_recover: msg`Manual recovery`,
   mute: msg`Muted`,
   unmute: msg`Unmuted`,
@@ -114,6 +115,7 @@ export function BotWatchdogPanel({
   const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const serverSettings = useServerConfigs().get(environmentId)?.settings;
+  const botName = effectiveBotName(serverSettings?.botName);
   const snapshotQuery = useEnvironmentQuery(
     serverEnvironment.botWatchdogSnapshot({ environmentId, input: {} }),
   );
@@ -122,8 +124,11 @@ export function BotWatchdogPanel({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [logsExpanded, setLogsExpanded] = useState(false);
+  const [diagnosticsExpanded, setDiagnosticsExpanded] = useState(false);
 
   const snapshot = snapshotQuery.data;
+  const loading = snapshot === null && snapshotQuery.isPending;
+  const errorWithoutData = snapshot === null && snapshotQuery.error !== null;
   const targets = snapshot === null ? [] : rankWatchdogTargets(snapshot.targets);
   const botTarget = snapshot?.botTarget ?? null;
   const allTargets = withBotTarget(botTarget, targets);
@@ -198,7 +203,7 @@ export function BotWatchdogPanel({
             onClick={() => void perform(target, "mute")}
           >
             {muting ? <Spinner size="xs" /> : null}
-            {gt`Mute`}
+            {gt`Mute 1h`}
           </Button>
         )}
         {target.circuitState === "open" ? (
@@ -209,7 +214,7 @@ export function BotWatchdogPanel({
             onClick={() => void perform(target, "reset_circuit")}
           >
             {resetting ? <Spinner size="xs" /> : null}
-            {gt`Reset circuit`}
+            {gt`Resume & retry`}
           </Button>
         ) : null}
         {awaitingConfirmation && !confirming ? (
@@ -278,7 +283,9 @@ export function BotWatchdogPanel({
               <span className="tabular-nums">
                 {gt`Recovery ${{ count: formatRecoveryCount(target.recoveryCount, target.maxRecoveryAttempts) }}`}
               </span>
-              <span>{target.circuitState === "open" ? gt`Circuit open` : gt`Circuit closed`}</span>
+              <span>
+                {target.circuitState === "open" ? gt`Auto-retry paused` : gt`Auto-retry active`}
+              </span>
               {target.tier2Status !== undefined && target.tier2Status !== "disabled" ? (
                 <span>
                   {gt`Tier-2`} {m(TIER2_STATUS_LABELS[target.tier2Status] ?? target.tier2Status)}
@@ -319,22 +326,32 @@ export function BotWatchdogPanel({
           {openCircuits > 0 ? (
             <span className="tabular-nums text-destructive-foreground">
               {openCircuits === 1
-                ? gt`1 circuit open`
-                : gt`${{ count: openCircuits }} circuits open`}
+                ? gt`1 auto-retry paused`
+                : gt`${{ count: openCircuits }} auto-retry paused`}
             </span>
           ) : null}
         </div>
-        <span className="text-2xs text-muted-foreground">
-          {gt`Tier-1 probes every ${{ seconds: snapshot?.tier1IntervalSeconds ?? 45 }}s`}
-        </span>
-        <span className="text-2xs text-muted-foreground">
-          {tier2Enabled ? gt`Tier-2 on` : gt`Tier-2 off`}
-        </span>
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-expanded={diagnosticsExpanded}
+          onClick={() => setDiagnosticsExpanded((value) => !value)}
+        >
+          <ChevronDownIcon
+            aria-hidden
+            strokeWidth={1.5}
+            className={cn(
+              "size-3.5 shrink-0 transition-transform",
+              !diagnosticsExpanded && "-rotate-90",
+            )}
+          />
+          {gt`Diagnostics`}
+        </Button>
         <Link
           to="/settings/bot"
           className="text-2xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
         >
-          {gt`Bot settings`}
+          {gt`${{ name: botName }} settings`}
         </Link>
         <div className="ml-auto">
           <Button
@@ -354,15 +371,33 @@ export function BotWatchdogPanel({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6">
-        {snapshotQuery.error !== null ? (
-          <p className="mb-3 text-sm text-destructive-foreground">{snapshotQuery.error}</p>
+        {diagnosticsExpanded ? (
+          <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-2xs text-muted-foreground">
+            <span>
+              {gt`Tier-1 probes every ${{ seconds: snapshot?.tier1IntervalSeconds ?? 45 }}s`}
+            </span>
+            <span>{tier2Enabled ? gt`Tier-2 on` : gt`Tier-2 off`}</span>
+          </div>
+        ) : null}
+        {snapshotQuery.error !== null && !loading ? (
+          <div
+            role="alert"
+            className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm"
+          >
+            <p className="min-w-0 text-destructive-foreground">{snapshotQuery.error}</p>
+            {snapshot === null ? (
+              <Button size="xs" variant="outline" onClick={() => snapshotQuery.refresh()}>
+                {gt`Retry`}
+              </Button>
+            ) : null}
+          </div>
         ) : null}
 
         <div>
           {botTarget !== null ? (
             <ul className="divide-y divide-border/60">
               <li className="pt-2 pb-0.5 text-2xs font-medium text-muted-foreground">
-                {gt`Bot self-check`}
+                {gt`${{ name: botName }} self-check`}
               </li>
               {renderRow(botTarget)}
             </ul>
@@ -371,8 +406,15 @@ export function BotWatchdogPanel({
             <li className="pt-3 pb-0.5 text-2xs font-medium text-muted-foreground">
               {gt`Supervised targets`}
             </li>
-            {targets.length === 0 ? (
-              <li className="py-2 text-sm text-muted-foreground">{gt`No supervised threads yet.`}</li>
+            {loading ? (
+              <li className="flex items-center gap-1.5 py-2 text-sm text-muted-foreground">
+                <Spinner size="xs" />
+                {gt`Loading watchdog…`}
+              </li>
+            ) : targets.length === 0 ? (
+              errorWithoutData ? null : (
+                <li className="py-2 text-sm text-muted-foreground">{gt`No supervised threads yet.`}</li>
+              )
             ) : (
               targets.map(renderRow)
             )}
@@ -415,7 +457,7 @@ export function BotWatchdogPanel({
                         {m(FAULT_KIND_LABELS[log.faultKind] ?? log.faultKind)}
                       </span>
                     ) : null}
-                    {log.fingerprint !== null ? (
+                    {diagnosticsExpanded && log.fingerprint !== null ? (
                       <span className="max-w-full break-all font-mono text-2xs text-muted-foreground">
                         {log.fingerprint}
                       </span>

@@ -9,6 +9,7 @@ import { consumeLastAgentNotificationResponse } from "./notificationResponseCons
 import {
   extractAgentNotificationDeepLink,
   routeAgentNotificationResponseOnce,
+  threadDeepLinkOnScreen,
 } from "./notificationPayload";
 
 const readyQueue = vi.hoisted(() => [] as Array<() => void>);
@@ -69,6 +70,26 @@ describe("extractAgentNotificationDeepLink", () => {
         }),
       ),
     ).toBe("/threads/env%201/thread%2F2");
+  });
+
+  it("accepts Bot and supervision links with or without an environment", () => {
+    const link = (deepLink: string) =>
+      extractAgentNotificationDeepLink(responseWithData({ deepLink }));
+    expect(link("/bot")).toBe("/bot");
+    expect(link("/bot/env%201")).toBe("/bot/env%201");
+    expect(link("/bot/supervision")).toBe("/bot/supervision");
+    expect(link("/bot/supervision/env%201")).toBe("/bot/supervision/env%201");
+    expect(link("/bot/")).toBeNull();
+    expect(link("/bot/supervision/")).toBeNull();
+    expect(link("/bot/a/b")).toBeNull();
+  });
+
+  it("normalizes the Bot path on screen for foreground suppression", () => {
+    expect(threadDeepLinkOnScreen("/bot/env-1")).toBe("/bot/env-1");
+    expect(threadDeepLinkOnScreen("/bot/supervision")).toBe("/bot/supervision");
+    expect(threadDeepLinkOnScreen("/bot/supervision/env-1")).toBe("/bot/supervision/env-1");
+    expect(threadDeepLinkOnScreen("/threads/env-1/thread-1")).toBe("/threads/env-1/thread-1");
+    expect(threadDeepLinkOnScreen("/settings")).toBeNull();
   });
 
   it("ignores malformed or external links", () => {

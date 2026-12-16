@@ -279,9 +279,9 @@ jobs:
     env:
       # The Apple Speech helper requires the macOS 26 SDK.
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
-      # No Apple credentials are passed; manual builds still need the ad hoc bundle signature.
+      # No Apple credentials are passed; stable/manual builds use ad hoc signing,
+      # and nightly builds use the fork's self-signed certificate when configured.
       CSC_FOR_PULL_REQUEST: "true"
-      T3CODE_DESKTOP_DISABLE_UPDATE_FEED: "true"
       T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
       T3CODE_TELEMETRY_CHANNEL: dev
     steps:
@@ -307,26 +307,132 @@ jobs:
               exit 1
             }
           done
+      - id: macos_signing
+        name: Configure macOS self-signed signing (nightly only)
+        env:
+          RELEASE_CHANNEL: ${{ needs.prepare.outputs.release_channel }}
+          MACOS_SELF_SIGNED_P12_BASE64: ${{ secrets.MACOS_SELF_SIGNED_P12_BASE64 }}
+          MACOS_SELF_SIGNED_P12_PASSWORD: ${{ secrets.MACOS_SELF_SIGNED_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cert_file="apps/desktop/certs/fork-macos-codesign.cer"
+          if [[ "$RELEASE_CHANNEL" != "nightly" ]]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping macOS self-signed signing on release channel '${RELEASE_CHANNEL}' (nightly only)."
+            exit 0
+          fi
+          if [[ ! -f "$cert_file" || -z "$MACOS_SELF_SIGNED_P12_BASE64" || -z "$MACOS_SELF_SIGNED_P12_PASSWORD" ]]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### macOS nightly signing: \`ad-hoc\` (fallback)"
+              echo "- 未检测到 \`${cert_file}\` 或 \`MACOS_SELF_SIGNED_P12_*\` Secrets，回退为临时签名（不启用应用内自动更新）"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if grep -q "BEGIN CERTIFICATE" "$cert_file"; then
+            cert_inform="PEM"
+          else
+            cert_inform="DER"
+          fi
+          expected_sha1="$(openssl x509 -inform "$cert_inform" -in "$cert_file" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          expected_sha256="$(openssl x509 -inform "$cert_inform" -in "$cert_file" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+
+          touch "$RUNNER_TEMP/t3-fork-macos-trusted-cert"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$cert_file"
+
+          umask 077
+          keychain="$RUNNER_TEMP/t3-fork-macos-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 16)"
+          cert_p12="$RUNNER_TEMP/t3-fork-macos-signing.p12"
+          echo "::add-mask::$keychain_password"
+          printf '%s' "$MACOS_SELF_SIGNED_P12_BASE64" | base64 --decode > "$cert_p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$cert_p12" -k "$keychain" -P "$MACOS_SELF_SIGNED_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          existing_keychains=()
+          while IFS= read -r kc; do
+            kc="$(printf '%s' "$kc" | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//')"
+            [[ -n "$kc" ]] && existing_keychains+=("$kc")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$keychain" "${existing_keychains[@]}"
+
+          identity_line="$(security find-identity -v -p codesigning "$keychain" | grep -F "$expected_sha1" | head -n 1 || true)"
+          if [[ -z "$identity_line" ]]; then
+            echo "::error::No valid code-signing identity matching ${cert_file} (${expected_sha1}) found in MACOS_SELF_SIGNED_P12_BASE64." >&2
+            security find-identity -p codesigning "$keychain" >&2 || true
+            exit 1
+          fi
+
+          {
+            echo "CSC_KEYCHAIN=$keychain"
+            echo "CSC_NAME=$expected_sha1"
+            echo "T3CODE_CLI_MAC_SIGN_IDENTITY=$expected_sha1"
+            echo "T3CODE_CLI_MAC_SELF_SIGNED=true"
+            echo "MACOS_SELF_SIGNED_CERT_SHA256=$expected_sha256"
+          } >> "$GITHUB_ENV"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "### macOS nightly signing: \`self-signed\`"
+            echo "- Certificate SHA-256: \`${expected_sha256}\`"
+            echo "- Enabled nightly in-app auto-updates (\`nightly-mac.yml\`, \`.zip\`, \`.zip.blockmap\`) and CLI self-signing."
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Build Apple Silicon DMG
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          T3CODE_DESKTOP_DISABLE_UPDATE_FEED: ${{ steps.macos_signing.outputs.enabled == 'true' && 'false' || 'true' }}
+          T3CODE_DESKTOP_MAC_SELF_SIGNED: ${{ steps.macos_signing.outputs.enabled == 'true' && 'true' || 'false' }}
         run: |
           test "$(uname -m)" = arm64
           vp run dist:desktop:artifact --platform mac --target dmg --arch arm64 \
             --build-version "$RELEASE_VERSION" --output-dir "$GITHUB_WORKSPACE/release"
       - name: Verify packaged desktop starts
+        env:
+          MACOS_SELF_SIGNED_ENABLED: ${{ steps.macos_signing.outputs.enabled }}
         run: |
+          set -euo pipefail
           mount="$RUNNER_TEMP/t3-dmg"
+          cert_dir=""
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$(ls release/*.dmg)"
-          trap 'hdiutil detach "$mount" -force >/dev/null || true' EXIT
+          trap 'hdiutil detach "$mount" -force >/dev/null || true; [[ -n "$cert_dir" ]] && rm -rf "$cert_dir"' EXIT
           app=$(ls -d "$mount"/*.app)
+          codesign --verify --deep --strict "$app"
+          if [[ "$MACOS_SELF_SIGNED_ENABLED" == "true" ]]; then
+            sig_info="$(codesign -dvvv "$app" 2>&1)"
+            if printf '%s\n' "$sig_info" | grep -q '^Signature=adhoc$'; then
+              echo "::error::Expected self-signed desktop bundle, got ad-hoc signature." >&2
+              exit 1
+            fi
+            cert_dir="$(mktemp -d "$RUNNER_TEMP/t3-app-cert.XXXXXX")"
+            codesign -d --extract-certificates="$cert_dir/cert-" "$app"
+            actual_sha256="$(shasum -a 256 "$cert_dir/cert-0" | awk '{ print toupper($1) }')"
+            rm -rf "$cert_dir"
+            if [[ "$actual_sha256" != "$MACOS_SELF_SIGNED_CERT_SHA256" ]]; then
+              echo "::error::Desktop app certificate SHA-256 ($actual_sha256) does not match expected ($MACOS_SELF_SIGNED_CERT_SHA256)." >&2
+              exit 1
+            fi
+            test -f "$app/Contents/Resources/app-update.yml"
+            test -f release/nightly-mac.yml
+            test "$(find release -maxdepth 1 -name '*.zip' | wc -l)" -eq 1
+            test "$(find release -maxdepth 1 -name '*.zip.blockmap' | wc -l)" -eq 1
+          else
+            test ! -f "$app/Contents/Resources/app-update.yml"
+            test ! -f release/latest-mac.yml
+            test ! -f release/nightly-mac.yml
+            test "$(find release -maxdepth 1 -name '*.zip' | wc -l)" -eq 0
+            test "$(find release -maxdepth 1 -name '*.zip.blockmap' | wc -l)" -eq 0
+          fi
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
           node scripts/smoke-desktop-app.ts --executable "$app/Contents/MacOS/$executable" \
             --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
       - name: Build macOS CLI runtime
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          MACOS_SELF_SIGNED_ENABLED: ${{ steps.macos_signing.outputs.enabled }}
         run: |
+          set -euo pipefail
           node scripts/update-release-package-versions.ts "$RELEASE_VERSION"
           node apps/server/scripts/cli.ts build-exe --verbose
           cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
@@ -337,12 +443,52 @@ jobs:
             --version "$RELEASE_VERSION" --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
             --output-dir release
           node scripts/smoke-cli-archive.ts --archive "release/t3-$RELEASE_VERSION-darwin-arm64.tar.gz" --expect-version "$RELEASE_VERSION"
+          if [[ "$MACOS_SELF_SIGNED_ENABLED" == "true" ]]; then
+            cli_verify_dir="$(mktemp -d "$RUNNER_TEMP/t3-cli-verify.XXXXXX")"
+            trap 'rm -rf "$cli_verify_dir"' EXIT
+            tar -xzf "release/t3-$RELEASE_VERSION-darwin-arm64.tar.gz" -C "$cli_verify_dir"
+            cli_bin="$cli_verify_dir/t3-$RELEASE_VERSION-darwin-arm64/t3"
+            codesign --verify --strict "$cli_bin"
+            cli_sig_info="$(codesign -dvvv "$cli_bin" 2>&1)"
+            if printf '%s\n' "$cli_sig_info" | grep -q '^Signature=adhoc$'; then
+              echo "::error::Expected self-signed macOS CLI binary, got ad-hoc signature." >&2
+              exit 1
+            fi
+            codesign -d --extract-certificates="$cli_verify_dir/cert-" "$cli_bin"
+            actual_cli_sha256="$(shasum -a 256 "$cli_verify_dir/cert-0" | awk '{ print toupper($1) }')"
+            if [[ "$actual_cli_sha256" != "$MACOS_SELF_SIGNED_CERT_SHA256" ]]; then
+              echo "::error::macOS CLI certificate SHA-256 ($actual_cli_sha256) does not match expected ($MACOS_SELF_SIGNED_CERT_SHA256)." >&2
+              exit 1
+            fi
+          fi
+      - name: Remove macOS signing material
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/t3-fork-macos-signing.p12"
+          if [[ -f "$RUNNER_TEMP/t3-fork-macos-signing.keychain-db" ]]; then
+            security delete-keychain "$RUNNER_TEMP/t3-fork-macos-signing.keychain-db" || true
+          fi
+          if [[ -f "$RUNNER_TEMP/t3-fork-macos-trusted-cert" ]]; then
+            if [[ -f apps/desktop/certs/fork-macos-codesign.cer ]]; then
+              sudo security remove-trusted-cert -d apps/desktop/certs/fork-macos-codesign.cer || true
+            fi
+            rm -f "$RUNNER_TEMP/t3-fork-macos-trusted-cert"
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: fork-macos-arm64
           path: |
             release/*.dmg
             release/t3-*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: steps.macos_signing.outputs.enabled == 'true'
+        with:
+          name: fork-macos-arm64-updater
+          path: |
+            release/*.zip
+            release/*.zip.blockmap
+            release/nightly-mac.yml
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: failure()
@@ -832,7 +978,18 @@ jobs:
             test -f "t3-${RELEASE_VERSION}-linux-x64.tar.gz"
             test -f "t3-${RELEASE_VERSION}-linux-arm64.tar.gz"
             test -f "t3-browser-bridge-${RELEASE_VERSION}.xpi"
-            sha256sum *.dmg *.apk *.AppImage *.deb nightly-linux*.yml t3-*.tar.gz t3-browser-bridge-*.xpi > SHA256SUMS
+            mac_updater_files=()
+            if [[ -f nightly-mac.yml ]]; then
+              test "$(find . -maxdepth 1 -name '*.zip' | wc -l)" -eq 1
+              test "$(find . -maxdepth 1 -name '*.zip.blockmap' | wc -l)" -eq 1
+              mac_updater_files=(*.zip *.zip.blockmap nightly-mac.yml)
+              mac_release_note='macOS Nightly 应用与独立 CLI 均使用本分支自签证书签名，在每台 Mac 首次信任证书后支持应用内原地自动更新。'
+            else
+              test "$(find . -maxdepth 1 -name '*.zip' | wc -l)" -eq 0
+              test "$(find . -maxdepth 1 -name '*.zip.blockmap' | wc -l)" -eq 0
+              mac_release_note='macOS 应用采用临时签名，未经 Apple 公证，可从“设置 → 关于”下载安装包更新。'
+            fi
+            sha256sum *.dmg ${mac_updater_files[@]+"${mac_updater_files[@]}"} *.apk *.AppImage *.deb nightly-linux*.yml t3-*.tar.gz t3-browser-bridge-*.xpi > SHA256SUMS
             previous_tag=$(gh release list --repo "$GH_REPO" --exclude-drafts --limit 100 \
               --json tagName --jq 'map(select(.tagName != env.RELEASE_TAG and .tagName != "hot-update-live" and .tagName != "update-feed"))[0].tagName // empty')
             notes_args=(--generate-notes)
@@ -843,8 +1000,8 @@ jobs:
             if [[ "$IS_TAG" == true ]]; then
               tag_args=(--verify-tag)
             fi
-            release_notes='每日构建版（Nightly）预发布，仅供测试 nightly 渠道使用，不影响稳定版用户。本版本提供 Apple Silicon macOS DMG 与 CLI、支持 nightly 自动更新的 Linux x64/arm64 AppImage、DEB 与 CLI、独立签名的 ARM64 Android APK，以及未经 AMO 在线签名的 Zen/Firefox 浏览器扩展（t3-browser-bridge-*.xpi）。macOS 应用采用临时签名，未经 Apple 公证，可从“设置 → 关于”下载安装包更新。'
-            gh release create "$RELEASE_TAG" *.dmg *.apk *.AppImage *.deb nightly-linux*.yml t3-*.tar.gz t3-browser-bridge-*.xpi SHA256SUMS \
+            release_notes="每日构建版（Nightly）预发布，仅供测试 nightly 渠道使用，不影响稳定版用户。本版本提供 Apple Silicon macOS DMG 与 CLI、支持 nightly 自动更新的 Linux x64/arm64 AppImage、DEB 与 CLI、独立签名的 ARM64 Android APK，以及未经 AMO 在线签名的 Zen/Firefox 浏览器扩展（t3-browser-bridge-*.xpi）。${mac_release_note}"
+            gh release create "$RELEASE_TAG" *.dmg ${mac_updater_files[@]+"${mac_updater_files[@]}"} *.apk *.AppImage *.deb nightly-linux*.yml t3-*.tar.gz t3-browser-bridge-*.xpi SHA256SUMS \
               "${tag_args[@]}" --prerelease --latest=false \
               --title "T3 Code Nightly $RELEASE_TAG (fork)" \
               "${notes_args[@]}" \
@@ -860,6 +1017,10 @@ jobs:
           fi
 
           test "$(find . -maxdepth 1 -name '*.dmg' | wc -l)" -eq 1
+          test ! -f latest-mac.yml
+          test ! -f nightly-mac.yml
+          test "$(find . -maxdepth 1 -name '*.zip' | wc -l)" -eq 0
+          test "$(find . -maxdepth 1 -name '*.zip.blockmap' | wc -l)" -eq 0
           test "$(find . -maxdepth 1 -name '*.AppImage' | wc -l)" -eq 2
           test "$(find . -maxdepth 1 -name '*.deb' | wc -l)" -eq 2
           test -f latest-linux.yml

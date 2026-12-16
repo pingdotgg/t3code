@@ -23,8 +23,13 @@ interface StubConfig {
 // state/bot only reads these atoms, so stub them with writable atoms. This keeps the unit test off
 // the connection runtime (and React Native) behind the real modules.
 vi.mock("./server", async () => {
-  const { Atom } = await import("effect/reactivity");
-  return { environmentServerConfigsAtom: Atom.make(new Map<EnvironmentId, StubConfig>()) };
+  const { Atom, AsyncResult } = await import("effect/reactivity");
+  return {
+    environmentServerConfigsAtom: Atom.make(new Map<EnvironmentId, StubConfig>()),
+    serverEnvironment: {
+      botRouterOverview: () => Atom.make(AsyncResult.success(null)),
+    },
+  };
 });
 vi.mock("./workspace", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -45,6 +50,7 @@ import {
   activeBotEnabledAtom,
   activeBotIconAtom,
   activeBotNameAtom,
+  activeBotPendingDecisionCount,
   activeBotTargetAtom,
   activeBotTargetsAtom,
   effectiveWorkspaceBotEnvironmentIdAtom,
@@ -314,14 +320,14 @@ it("lists only connected environments with Bot enabled", () => {
   ]);
 });
 
-it("reports the default bot name, icon and disabled state when no connected Bot exists", () => {
+it("reports the default bot name, icon and disabled state when no Bot is configured", () => {
   setEnvironments([
     { environmentId: envA, connectionState: "connected" },
     { environmentId: envB, connectionState: "connecting" },
   ]);
   setConfigs([
     [envA, configFor("无 Bot", { botEnabled: false })],
-    [envB, configFor("未连接", { botEnabled: true, botName: "未连接" })],
+    [envB, configFor("未连接", { botEnabled: false })],
   ]);
 
   expect(appAtomRegistry.get(activeBotTargetsAtom)).toEqual([]);
@@ -329,6 +335,42 @@ it("reports the default bot name, icon and disabled state when no connected Bot 
   expect(appAtomRegistry.get(activeBotEnabledAtom)).toBe(false);
   expect(appAtomRegistry.get(activeBotNameAtom)).toBe(DEFAULT_BOT_NAME);
   expect(appAtomRegistry.get(activeBotIconAtom)).toBe(DEFAULT_BOT_ICON);
+});
+
+it("keeps the configured Bot target while its environment is disconnected", () => {
+  for (const connectionState of ["disconnected", "offline", "error", "connecting"]) {
+    setEnvironments([{ environmentId: envA, connectionState }]);
+    setConfigs([
+      [envA, configFor("Gmac", { botEnabled: true, botName: "哈基米", botIcon: "paw" })],
+    ]);
+
+    expect(appAtomRegistry.get(activeBotTargetAtom)?.environmentId, connectionState).toBe(envA);
+    expect(appAtomRegistry.get(activeBotEnabledAtom), connectionState).toBe(true);
+    expect(appAtomRegistry.get(activeBotNameAtom), connectionState).toBe("哈基米");
+  }
+});
+
+it("keeps a disconnected preferred target over another configured host only after live targets", () => {
+  setConfigs([
+    [envA, configFor("Gmac", { botEnabled: true, botName: "哈基米", botIcon: "paw" })],
+    [envB, configFor("Gmac Air", { botEnabled: true, botName: "七喜", botIcon: "cat" })],
+  ]);
+  setPreferredBotEnvironmentId(envA);
+
+  // Another host connecting wins over the offline override, matching the live-first priority.
+  setEnvironments([
+    { environmentId: envA, connectionState: "offline" },
+    { environmentId: envB, connectionState: "reconnecting" },
+  ]);
+  expect(appAtomRegistry.get(activeBotTargetAtom)?.environmentId).toBe(envB);
+
+  // With every host offline the preferred one stays selected instead of dropping the Bot tab.
+  setEnvironments([
+    { environmentId: envA, connectionState: "offline" },
+    { environmentId: envB, connectionState: "error" },
+  ]);
+  expect(appAtomRegistry.get(activeBotTargetAtom)?.environmentId).toBe(envA);
+  expect(appAtomRegistry.get(activeBotEnabledAtom)).toBe(true);
 });
 
 it("keeps an open Bot screen pinned across disconnects and other hosts reconnecting", () => {
@@ -395,4 +437,32 @@ it("keeps an open Bot screen pinned across disconnects and other hosts reconnect
       selectionChanged: false,
     }),
   ).toBe(hajimi);
+});
+
+it("activeBotPendingDecisionCount counts only unresolved decision blockers, not updates", () => {
+  expect(activeBotPendingDecisionCount(null)).toBe(0);
+  expect(
+    activeBotPendingDecisionCount({
+      inboxItems: [
+        {
+          id: "approval:1",
+          kind: "approval",
+          resolvedAt: null,
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+        {
+          id: "mention:1",
+          kind: "mention",
+          resolvedAt: null,
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+        {
+          id: "approval:2",
+          kind: "approval",
+          resolvedAt: "2026-01-02T00:00:00Z",
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+    } as never),
+  ).toBe(1);
 });

@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import { resolveBotPendingDecisionCount } from "@t3tools/client-runtime/bot-inbox";
 import {
   DEFAULT_BOT_ICON,
   DEFAULT_BOT_NAME,
   effectiveBotName,
   type BotIconId,
+  type BotRouterOverviewSnapshot,
   type EnvironmentId,
   type ServerConfig,
 } from "@t3tools/contracts";
@@ -12,7 +14,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import type { ActiveBotTarget, BotEnvironmentSnapshot } from "../features/bot/bot.logic";
 import { appAtomRegistry } from "./atom-registry";
 import { mobilePreferencesAtom } from "./preferences";
-import { environmentServerConfigsAtom } from "./server";
+import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { workspaceConnections } from "./workspace";
 
 export type { ActiveBotTarget, BotEnvironmentSnapshot };
@@ -50,9 +52,9 @@ export function syncWorkspaceBotEnvironmentId(environmentId: EnvironmentId | nul
 }
 
 /**
- * Picks the Bot tab's target: the explicit override first, then the Home filter, then any connected
- * environment with Bot enabled. Explicit/filter selections tolerate transient reconnects while
- * their cached config still has Bot enabled so the active Bot does not bounce between hosts.
+ * Picks the Bot tab's target: explicit override, Home filter, then any connected environment, each
+ * tolerating transient reconnects for live hosts. Configured offline environments still yield a
+ * target as a last resort so a dropped connection keeps the Bot tab instead of removing it.
  */
 export function resolveActiveBotTarget(input: {
   readonly environments: ReadonlyArray<{
@@ -73,14 +75,16 @@ export function resolveActiveBotTarget(input: {
   }
   const targetFor = (
     environmentId: EnvironmentId | null,
-    allowReconnecting: boolean,
+    states: "connected" | "live" | "any",
   ): ActiveBotTarget | null => {
     if (environmentId === null) return null;
     const connectionState = connectionStateById.get(environmentId);
+    if (connectionState === undefined) return null;
+    if (states === "connected" && connectionState !== "connected") return null;
     if (
-      connectionState === undefined ||
-      (connectionState !== "connected" &&
-        !(allowReconnecting && TRANSIENT_RECONNECT_STATES.has(connectionState)))
+      states === "live" &&
+      connectionState !== "connected" &&
+      !TRANSIENT_RECONNECT_STATES.has(connectionState)
     ) {
       return null;
     }
@@ -93,10 +97,18 @@ export function resolveActiveBotTarget(input: {
     };
   };
   return (
-    targetFor(preferredEnvironmentId, true) ??
-    targetFor(workspaceEnvironmentId, true) ??
+    targetFor(preferredEnvironmentId, "live") ??
+    targetFor(workspaceEnvironmentId, "live") ??
     environments
-      .map((environment) => targetFor(environment.environmentId, false))
+      .map((environment) => targetFor(environment.environmentId, "connected"))
+      .find((target): target is ActiveBotTarget => target !== null) ??
+    environments
+      .map((environment) => targetFor(environment.environmentId, "live"))
+      .find((target): target is ActiveBotTarget => target !== null) ??
+    targetFor(preferredEnvironmentId, "any") ??
+    targetFor(workspaceEnvironmentId, "any") ??
+    environments
+      .map((environment) => targetFor(environment.environmentId, "any"))
       .find((target): target is ActiveBotTarget => target !== null) ??
     null
   );
@@ -189,6 +201,38 @@ export function usePreferredBotEnvironmentId(): EnvironmentId | null {
 
 export function useWorkspaceBotEnvironmentId(): EnvironmentId | null | undefined {
   return useAtomValue(effectiveWorkspaceBotEnvironmentIdAtom);
+}
+
+const EMPTY_BOT_ROUTER_OVERVIEW_ATOM = Atom.make(
+  AsyncResult.success<BotRouterOverviewSnapshot | null>(null),
+).pipe(Atom.withLabel("mobile:bot-router-overview:empty"));
+
+export function activeBotPendingDecisionCount(
+  overview: BotRouterOverviewSnapshot | null | undefined,
+): number {
+  return resolveBotPendingDecisionCount(overview);
+}
+
+export function useActiveBotPendingCount(environmentId?: EnvironmentId | null): number {
+  const target = useActiveBotTarget();
+  const targetEnvironmentId =
+    environmentId !== undefined ? environmentId : (target?.environmentId ?? null);
+  const environments = useAtomValue(workspaceConnections.environmentsAtom);
+  const connected =
+    targetEnvironmentId !== null &&
+    environments.some(
+      (environment) =>
+        environment.environmentId === targetEnvironmentId &&
+        environment.connectionState === "connected",
+    );
+  const queryAtom =
+    connected && targetEnvironmentId !== null
+      ? serverEnvironment.botRouterOverview({ environmentId: targetEnvironmentId, input: {} })
+      : EMPTY_BOT_ROUTER_OVERVIEW_ATOM;
+  const result = useAtomValue(
+    queryAtom as Atom.Atom<AsyncResult.AsyncResult<BotRouterOverviewSnapshot | null, unknown>>,
+  );
+  return activeBotPendingDecisionCount(AsyncResult.isSuccess(result) ? result.value : null);
 }
 
 export function useBotEnvironmentSnapshot(

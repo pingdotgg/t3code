@@ -1,3 +1,4 @@
+import { summarizeBotSupervisionLanes } from "@t3tools/client-runtime/bot-inbox";
 import {
   EnvironmentId,
   ProjectId,
@@ -16,6 +17,8 @@ import { BotQueueDock } from "./BotQueueDock";
 import { BotRouterHeaderAddon, BotRouterHeaderTrailing } from "./BotRouterHeader";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useBotInboxActions } from "./useBotInboxActions";
+import { BotEmptyWelcome } from "./BotEmptyWelcome";
+import "../../index.css";
 
 const ENV = "env:test" as never;
 
@@ -25,6 +28,8 @@ const state = vi.hoisted(() => ({
   onOpenLane: vi.fn(),
   onOpenLedger: vi.fn(),
   onOpenPanel: vi.fn(),
+  onOpenMissionPanel: vi.fn(),
+  onOpenMemory: vi.fn(),
   onFocusItem: vi.fn(),
   navigate: vi.fn(),
   canUpdateBotSettings: true,
@@ -287,20 +292,32 @@ const overview = (
 function Harness({
   overview,
   directOpenDock = false,
+  isLoading = false,
+  error = null,
+  onRetry,
 }: {
   readonly overview: BotRouterOverviewSnapshot | null;
   readonly directOpenDock?: boolean;
+  readonly isLoading?: boolean;
+  readonly error?: string | null;
+  readonly onRetry?: () => void;
 }) {
   const inbox = useBotInboxActions({
     environmentId: ENV,
     overview,
     onRefresh: () => {},
   });
+  const laneSummary = summarizeBotSupervisionLanes(inbox.lanes);
+  const decisionCount = inbox.buckets.needsYou.length;
+  const attentionCount = decisionCount + laneSummary.failedCount + laneSummary.attentionCount;
   return (
     <>
       <BotInboxPanel
         environmentId={ENV}
         inbox={inbox}
+        isLoading={isLoading}
+        error={error}
+        onRetry={onRetry}
         highlightedItemId={null}
         onOpenLane={(laneThreadId) => state.onOpenLane(laneThreadId)}
         onOpenLedger={() => state.onOpenLedger()}
@@ -312,11 +329,21 @@ function Harness({
         onOpenLane={(laneThreadId) => state.onOpenLane(laneThreadId)}
       />
       <BotRouterHeaderAddon
-        lanes={inbox.lanes}
+        pendingCount={attentionCount}
+        runningCount={laneSummary.runningCount}
+        supervisedCount={laneSummary.total}
+        hasDanger={inbox.badge.danger || laneSummary.failedCount > 0}
         environmentSelector={null}
-        onOpenLane={(laneThreadId) => state.onOpenLane(laneThreadId)}
+        onOpenMissionPanel={(tab) =>
+          state.onOpenMissionPanel(tab === "queue" && decisionCount === 0 ? "fleet" : tab)
+        }
       />
-      <BotRouterHeaderTrailing onOpenLedger={() => state.onOpenLedger()} />
+      <BotRouterHeaderTrailing
+        botName="Bot"
+        pendingCount={decisionCount}
+        onOpenMemory={() => state.onOpenMemory()}
+        onOpenMissionPanel={() => state.onOpenMissionPanel("fleet")}
+      />
     </>
   );
 }
@@ -348,6 +375,8 @@ function reset() {
   state.onOpenLane.mockClear();
   state.onOpenLedger.mockClear();
   state.onOpenPanel.mockClear();
+  state.onOpenMissionPanel.mockClear();
+  state.onOpenMemory.mockClear();
   state.onFocusItem.mockClear();
   state.navigate.mockClear();
   state.toastAdd.mockClear();
@@ -377,17 +406,17 @@ it("shows one primary decision per card and reveals a receipt only after the ite
   ).toHaveLength(1);
 
   await userEvent.click(page.getByRole("button", { name: "More actions" }));
-  await userEvent.click(page.getByRole("menuitem", { name: "Add to Todo" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Save to To do" }));
 
   // The item is still pending, so its receipt stays hidden.
-  expect(screen.container.textContent).not.toContain("Added to the Todo list ·");
+  expect(screen.container.textContent).not.toContain("Saved to To do ·");
 
   state.overview = overview([]);
   await screen.rerender(<Harness overview={state.overview as BotRouterOverviewSnapshot | null} />);
 
   await userEvent.click(page.getByRole("button", { name: /Handled/ }));
   expect(screen.container.textContent).toContain(
-    "Added to the Todo list · ONES #2048001 · Fix the narrow card",
+    "Saved to To do · ONES #2048001 · Fix the narrow card",
   );
 });
 
@@ -419,7 +448,7 @@ it("protects against same-tick double clicks on one card", async () => {
 
   const card = cardFor(screen.container, "triage:1");
   const start = [...card.querySelectorAll("button")].find(
-    (button) => button.textContent?.trim() === "Start lane",
+    (button) => button.textContent?.trim() === "Start thread",
   )!;
   await act(() => {
     start.click();
@@ -449,7 +478,7 @@ it("spins only the running card's primary action", async () => {
   const second = cardFor(screen.container, "triage:2");
   await act(() => {
     [...first.querySelectorAll("button")]
-      .find((button) => button.textContent?.trim() === "Start lane")!
+      .find((button) => button.textContent?.trim() === "Start thread")!
       .click();
   });
 
@@ -489,7 +518,9 @@ it("keeps Open thread on an escalated approval whose lane does not exist", async
   );
 
   await expect.element(page.getByRole("button", { name: "Open thread" })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Open lane" })).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("button", { name: "Open supervision" }))
+    .not.toBeInTheDocument();
 
   await userEvent.click(page.getByRole("button", { name: "Open thread" }));
   expect(state.navigate).toHaveBeenCalledWith(
@@ -509,13 +540,13 @@ it("offers the imperative recovery action and settles to the past-tense receipt"
     { router: false },
   );
 
-  await expect.element(page.getByRole("button", { name: "Confirm recovery" })).toBeVisible();
-  await userEvent.click(page.getByRole("button", { name: "Confirm recovery" }));
+  await expect.element(page.getByRole("button", { name: "Recover now" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Recover now" }));
 
   state.overview = overview([]);
   await screen.rerender(<Harness overview={state.overview as BotRouterOverviewSnapshot | null} />);
   await userEvent.click(page.getByRole("button", { name: /Handled/ }));
-  expect(screen.container.textContent).toContain("Confirmed recovery · Attention");
+  expect(screen.container.textContent).toContain("Recovery started · Attention");
 });
 
 it("groups repeated mentions and milestones for one thread and clears them in one batch", async () => {
@@ -760,12 +791,12 @@ it("disables the draft supervision switch without settings permission", async ()
     { router: false },
   );
   const toggle = page.getByRole("switch");
-  expect(toggle.element().hasAttribute("disabled")).toBe(true);
+  expect(toggle.element().getAttribute("aria-disabled")).toBe("true");
   (toggle.element() as HTMLElement).click();
   expect(useComposerDraftStore.getState().getDraftSession(draftId)?.botSupervision).toBeUndefined();
 });
 
-it("shows active lane pill and Ledger action without redundant topbar counters", async () => {
+it("shows a calm status pill and mission controls without redundant topbar counters", async () => {
   reset();
   state.overview = overview([approvalItem], [lane]);
   await using screen = await render(
@@ -773,14 +804,73 @@ it("shows active lane pill and Ledger action without redundant topbar counters",
     { router: false },
   );
 
-  const narrowCount = screen.container.querySelector('[class*="max-sm:inline"]');
-  expect(narrowCount?.textContent).toBe("1");
   expect(screen.container.textContent).not.toContain("Bypassed");
   expect(screen.container.textContent).not.toContain("Needs a person");
 
-  await expect.element(page.getByRole("button", { name: "Ledger" }).first()).toBeVisible();
+  const statusPill = page.getByRole("button", { name: "0 active · 1 needs your call" });
+  await expect.element(statusPill).toBeVisible();
+  await userEvent.click(statusPill);
+  expect(state.onOpenMissionPanel).toHaveBeenCalledWith("queue");
+
+  await expect.element(page.getByRole("button", { name: "Memory & instructions" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Memory & instructions" }));
+  expect(state.onOpenMemory).toHaveBeenCalledTimes(1);
+
   expect(page.getByRole("button", { name: "Watchdog" }).query()).toBeNull();
   expect(page.getByRole("button", { name: "More Bot actions" }).query()).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Bot settings" }));
+  expect(state.navigate).toHaveBeenCalledWith({ to: "/settings/bot" });
+});
+
+it("shows loading and error states in the inbox instead of a false empty state", async () => {
+  reset();
+  state.overview = overview([]);
+  const onRetry = vi.fn();
+  await using screen = await render(
+    <Harness
+      overview={state.overview as BotRouterOverviewSnapshot | null}
+      isLoading
+      onRetry={onRetry}
+    />,
+  );
+
+  expect(screen.container.textContent).toContain("Loading inbox");
+  expect(screen.container.textContent).not.toContain("All caught up.");
+
+  await screen.rerender(
+    <Harness
+      overview={state.overview as BotRouterOverviewSnapshot | null}
+      error="Temporary network error"
+      onRetry={onRetry}
+    />,
+  );
+  expect(screen.container.textContent).toContain("Temporary network error");
+  expect(screen.container.textContent).not.toContain("All caught up.");
+  await userEvent.click(page.getByRole("button", { name: "Retry" }));
+  expect(onRetry).toHaveBeenCalledTimes(1);
+});
+
+it("offers starter prompts and supervision scope in the empty Bot welcome", async () => {
+  reset();
+  const onSelectPrompt = vi.fn();
+  await using _screen = await render(
+    <BotEmptyWelcome
+      botName="Bot"
+      botIcon="paw"
+      globalSupervision={false}
+      onSelectPrompt={onSelectPrompt}
+    />,
+  );
+
+  await expect.element(page.getByText("Bot", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Mention supervision")).toBeVisible();
+  await expect.element(page.getByRole("link", { name: "Bot settings" })).toBeVisible();
+
+  const prompt = page.getByRole("button", {
+    name: "Check open pull requests and failing checks",
+  });
+  await userEvent.click(prompt);
+  expect(onSelectPrompt).toHaveBeenCalledWith("Check open pull requests and failing checks");
 });
 
 it("reports completed and idle lanes as supervised tasks rather than running", async () => {
@@ -802,7 +892,7 @@ it("reports completed and idle lanes as supervised tasks rather than running", a
     { router: false },
   );
 
-  const pill = page.getByRole("button", { name: "2 supervised tasks" });
+  const pill = page.getByRole("button", { name: "2 supervised · All clear" });
   await expect.element(pill).toBeVisible();
   expect(laneDot(pill.element())).toContain("bg-muted-foreground/50");
   expect(screen.container.querySelector("[data-bot-queue-dock]")?.textContent).toContain(
@@ -821,7 +911,7 @@ it("reports completed and idle lanes as supervised tasks rather than running", a
   expect(screen.container.querySelector('[class*="bg-muted-foreground/50"]')).not.toBeNull();
 });
 
-it("shows a failed lane on a completed target as a muted lane error, not a failed task", async () => {
+it("shows a failed lane on a completed target as a muted supervision error, not a failed task", async () => {
   reset();
   state.overview = overview(
     [],
@@ -839,7 +929,7 @@ it("shows a failed lane on a completed target as a muted lane error, not a faile
     { router: false },
   );
 
-  const pill = page.getByRole("button", { name: "1 supervised task" });
+  const pill = page.getByRole("button", { name: "1 supervised · All clear" });
   await expect.element(pill).toBeVisible();
   expect(page.getByRole("button", { name: "1 task failed" }).query()).toBeNull();
   expect(laneDot(pill.element())).toContain("bg-muted-foreground/50");
@@ -849,11 +939,14 @@ it("shows a failed lane on a completed target as a muted lane error, not a faile
   expect(dockDotClass(screen.container)).toContain("text-muted-foreground");
 
   await userEvent.click(pill);
-  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-  expect(items).toHaveLength(1);
-  expect(items[0]?.textContent).toContain("Completed work");
-  expect(items[0]?.textContent).toContain("Lane error");
-  expect(laneDot(items[0]!)).toContain("bg-muted-foreground/50");
+  expect(state.onOpenMissionPanel).toHaveBeenCalledWith("fleet");
+
+  const trigger = screen.container.querySelector<HTMLButtonElement>(
+    "[data-bot-queue-dock] > button",
+  )!;
+  await act(() => trigger.click());
+  expect(screen.container.textContent).toContain("Completed work");
+  expect(screen.container.textContent).toContain("Supervision error");
 });
 
 it("keeps a failed lane on a completed target out of the failed headline beside a running task", async () => {
@@ -875,7 +968,7 @@ it("keeps a failed lane on a completed target out of the failed headline beside 
     { router: false },
   );
 
-  const pill = page.getByRole("button", { name: "1 task running" });
+  const pill = page.getByRole("button", { name: "1 active" });
   await expect.element(pill).toBeVisible();
   expect(page.getByRole("button", { name: "1 task failed" }).query()).toBeNull();
   expect(laneDot(pill.element())).toContain("bg-success");
@@ -892,7 +985,7 @@ it("maps running, failed, and attention lanes to their own pill and dock states"
     { router: false },
   );
 
-  const runningPill = page.getByRole("button", { name: "1 task running" });
+  const runningPill = page.getByRole("button", { name: "1 active" });
   await expect.element(runningPill).toBeVisible();
   expect(laneDot(runningPill.element())).toContain("bg-success");
   expect(screen.container.querySelector("[data-bot-queue-dock]")?.textContent).toContain(
@@ -905,9 +998,11 @@ it("maps running, failed, and attention lanes to their own pill and dock states"
     [laneWith({ id: "failed", title: "Failed", targetStatus: "failed" })],
   );
   await screen.rerender(<Harness overview={state.overview as BotRouterOverviewSnapshot | null} />);
-  const failedPill = page.getByRole("button", { name: "1 task failed" });
+  const failedPill = page.getByRole("button", { name: "0 active · 1 needs your call" });
   await expect.element(failedPill).toBeVisible();
   expect(laneDot(failedPill.element())).toContain("bg-destructive");
+  await userEvent.click(failedPill);
+  expect(state.onOpenMissionPanel).toHaveBeenCalledWith("fleet");
   expect(screen.container.querySelector("[data-bot-queue-dock]")?.textContent).toContain(
     "1 task failed",
   );
@@ -924,7 +1019,7 @@ it("maps running, failed, and attention lanes to their own pill and dock states"
     ],
   );
   await screen.rerender(<Harness overview={state.overview as BotRouterOverviewSnapshot | null} />);
-  const attentionPill = page.getByRole("button", { name: "1 task needs input" });
+  const attentionPill = page.getByRole("button", { name: "0 active · 1 needs your call" });
   await expect.element(attentionPill).toBeVisible();
   expect(laneDot(attentionPill.element())).toContain("bg-warning");
   expect(screen.container.querySelector("[data-bot-queue-dock]")?.textContent).toContain(
@@ -933,7 +1028,7 @@ it("maps running, failed, and attention lanes to their own pill and dock states"
   expect(dockDotClass(screen.container)).toContain("text-warning");
 });
 
-it("sorts mixed lanes in the pill menu and keeps each lane's state color", async () => {
+it("summarizes mixed lanes in the status pill and opens the mission panel", async () => {
   reset();
   state.overview = overview(
     [],
@@ -953,29 +1048,19 @@ it("sorts mixed lanes in the pill menu and keeps each lane's state color", async
       }),
     ],
   );
-  await using _screen = await render(
+  await using screen = await render(
     <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
     { router: false },
   );
 
-  const pill = page.getByRole("button", { name: "1 task failed" });
+  const pill = page.getByRole("button", { name: "1 active · 3 needs your call" });
   await expect.element(pill).toBeVisible();
   expect(laneDot(pill.element())).toContain("bg-destructive");
   await userEvent.click(pill);
-
-  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-  expect(items.map((item) => item.textContent?.trim())).toEqual([
-    "Failed",
-    "Needs approval",
-    "Needs input",
-    "Running",
-    "Idle",
-  ]);
-  expect(laneDot(items[0]!)).toContain("bg-destructive");
-  expect(laneDot(items[1]!)).toContain("bg-warning");
-  expect(laneDot(items[2]!)).toContain("bg-warning");
-  expect(laneDot(items[3]!)).toContain("bg-success");
-  expect(laneDot(items[4]!)).toContain("bg-muted-foreground/50");
+  expect(state.onOpenMissionPanel).toHaveBeenCalledWith("fleet");
+  expect(screen.container.querySelector("[data-bot-queue-dock]")?.textContent).toContain(
+    "1 task failed",
+  );
 });
 
 it("keeps the pill and dock aligned on a failed lane over a running one", async () => {
@@ -992,7 +1077,7 @@ it("keeps the pill and dock aligned on a failed lane over a running one", async 
     { router: false },
   );
 
-  const pill = page.getByRole("button", { name: "1 task failed" });
+  const pill = page.getByRole("button", { name: "1 active · 1 needs your call" });
   await expect.element(pill).toBeVisible();
   expect(laneDot(pill.element())).toContain("bg-destructive");
   expect(screen.container.querySelector("[data-bot-queue-dock]")?.textContent).toContain(
@@ -1001,10 +1086,7 @@ it("keeps the pill and dock aligned on a failed lane over a running one", async 
   expect(dockDotClass(screen.container)).toContain("text-destructive");
 
   await userEvent.click(pill);
-  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-  expect(items.map((item) => item.textContent?.trim())).toEqual(["Failed", "Running"]);
-  expect(laneDot(items[0]!)).toContain("bg-destructive");
-  expect(laneDot(items[1]!)).toContain("bg-success");
+  expect(state.onOpenMissionPanel).toHaveBeenCalledWith("fleet");
 });
 
 it("keeps the pill and dock aligned on an attention lane over a running one", async () => {
@@ -1025,7 +1107,7 @@ it("keeps the pill and dock aligned on an attention lane over a running one", as
     { router: false },
   );
 
-  const pill = page.getByRole("button", { name: "1 task needs input" });
+  const pill = page.getByRole("button", { name: "1 active · 1 needs your call" });
   await expect.element(pill).toBeVisible();
   expect(laneDot(pill.element())).toContain("bg-warning");
   expect(screen.container.querySelector("[data-bot-queue-dock]")?.textContent).toContain(
@@ -1034,7 +1116,7 @@ it("keeps the pill and dock aligned on an attention lane over a running one", as
   expect(dockDotClass(screen.container)).toContain("text-warning");
 });
 
-it("continues a matched active thread and keeps Start new lane in the overflow menu", async () => {
+it("continues a matched active thread and keeps Start new thread in the overflow menu", async () => {
   reset();
   const threadId = ThreadId.make("thread:existing");
   const item = matchedTriageItem("triage:1", "Fix the narrow card", threadId);
@@ -1084,7 +1166,7 @@ it("continues a matched active thread and keeps Start new lane in the overflow m
     ).toBe(false);
   });
   await userEvent.click(page.getByRole("button", { name: "More actions" }));
-  await userEvent.click(page.getByRole("menuitem", { name: "Start new lane" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Start new thread" }));
   expect(state.commands.actOnTriage).toHaveBeenLastCalledWith({
     environmentId: ENV,
     input: { itemId: "triage:1", action: "start_lane" },
@@ -1105,7 +1187,7 @@ it("switches the target project for a triage with multiple candidate projects", 
   await userEvent.click(page.getByRole("menuitem", { name: "Platform" }));
   expect(card.textContent).toContain("Platform");
 
-  await userEvent.click(page.getByRole("button", { name: "Start lane" }));
+  await userEvent.click(page.getByRole("button", { name: "Start thread" }));
   expect(state.commands.actOnTriage).toHaveBeenCalledWith({
     environmentId: ENV,
     input: { itemId: "triage:1", action: "start_lane", projectId: "proj:2" },
@@ -1117,7 +1199,7 @@ it("switches the target project for a triage with multiple candidate projects", 
     ).toBe(false);
   });
   await userEvent.click(page.getByRole("button", { name: "More actions" }));
-  await userEvent.click(page.getByRole("menuitem", { name: "Add to Todo" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Save to To do" }));
   expect(state.commands.actOnTriage).toHaveBeenLastCalledWith({
     environmentId: ENV,
     input: { itemId: "triage:1", action: "add_todo", projectId: "proj:2" },
@@ -1136,7 +1218,7 @@ it("keeps legacy triage cards free of projectId and threadId", async () => {
   const card = cardFor(screen.container, "triage:1");
   expect(card.textContent).toContain("Business");
 
-  await userEvent.click(page.getByRole("button", { name: "Start lane" }));
+  await userEvent.click(page.getByRole("button", { name: "Start thread" }));
   expect(state.commands.actOnTriage).toHaveBeenCalledWith({
     environmentId: ENV,
     input: { itemId: "triage:1", action: "start_lane" },
@@ -1148,8 +1230,8 @@ it("keeps legacy triage cards free of projectId and threadId", async () => {
     ).toBe(false);
   });
   await userEvent.click(page.getByRole("button", { name: "More actions" }));
-  expect(page.getByRole("menuitem", { name: "Start new lane" }).query()).toBeNull();
-  await userEvent.click(page.getByRole("menuitem", { name: "Add to Todo" }));
+  expect(page.getByRole("menuitem", { name: "Start new thread" }).query()).toBeNull();
+  await userEvent.click(page.getByRole("menuitem", { name: "Save to To do" }));
   expect(state.commands.actOnTriage).toHaveBeenLastCalledWith({
     environmentId: ENV,
     input: { itemId: "triage:1", action: "add_todo" },
@@ -1179,7 +1261,7 @@ it("switches a matched triage to start_lane when another candidate project is se
 
   await userEvent.click(page.getByRole("button", { name: "Business" }));
   await userEvent.click(page.getByRole("menuitem", { name: "Platform" }));
-  await expect.element(page.getByRole("button", { name: "Start lane" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Start thread" })).toBeVisible();
   expect(page.getByRole("button", { name: "Continue thread" }).query()).toBeNull();
 
   // Switching back to the matched thread's project restores Continue thread.
@@ -1189,7 +1271,7 @@ it("switches a matched triage to start_lane when another candidate project is se
 
   await userEvent.click(page.getByRole("button", { name: "Business" }));
   await userEvent.click(page.getByRole("menuitem", { name: "Platform" }));
-  await userEvent.click(page.getByRole("button", { name: "Start lane" }));
+  await userEvent.click(page.getByRole("button", { name: "Start thread" }));
   expect(state.commands.actOnTriage).toHaveBeenCalledWith({
     environmentId: ENV,
     input: { itemId: "triage:1", action: "start_lane", projectId: "proj:2" },
@@ -1201,7 +1283,7 @@ it("switches a matched triage to start_lane when another candidate project is se
     ).toBe(false);
   });
   await userEvent.click(page.getByRole("button", { name: "More actions" }));
-  expect(page.getByRole("menuitem", { name: "Start new lane" }).query()).toBeNull();
+  expect(page.getByRole("menuitem", { name: "Start new thread" }).query()).toBeNull();
 });
 
 it("hides the compact Active thread strip while triage details are expanded", async () => {

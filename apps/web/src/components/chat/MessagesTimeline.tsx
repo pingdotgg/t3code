@@ -371,6 +371,8 @@ interface MessagesTimelineProps {
   onFooterGrow?: () => void;
   findOpen?: boolean;
   hideEmptyPlaceholder?: boolean;
+  /** Replaces the generic empty state when the timeline has no messages. */
+  emptyState?: ReactNode;
   /** Composer space to center the empty state against; held steady through collapse. */
   emptyPlaceholderInset: number;
   topFadeEnabled?: boolean;
@@ -479,6 +481,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onViewportAttach,
   onFooterGrow,
   hideEmptyPlaceholder = false,
+  emptyState = null,
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
@@ -1812,7 +1815,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
               {footerStatus}
             </div>
           )}
-          {hideEmptyPlaceholder ? null : (
+          {hideEmptyPlaceholder ? null : emptyState !== null ? (
+            emptyState
+          ) : (
             <Empty size="compact">
               <EmptyMedia variant="icon">
                 <MessageSquareIcon />

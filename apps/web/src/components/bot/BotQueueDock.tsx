@@ -8,7 +8,7 @@ import {
   resolveBotSupervisionLaneHeadline,
   summarizeBotSupervisionLanes,
 } from "@t3tools/client-runtime/bot-inbox";
-import type { BotRouterInboxItem, ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts";
 import { part, plural, useGT, useMessages } from "gt-react";
 import { ArrowUpRightIcon } from "lucide-react";
 import { useState } from "react";
@@ -19,12 +19,6 @@ import { ComposerBanner } from "../chat/ComposerBanner";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import type { BotInboxActions } from "./useBotInboxActions";
-
-function inboxPriority(item: BotRouterInboxItem): number {
-  if (item.kind === "watchdog_circuit_open") return 0;
-  if (item.kind === "watchdog_confirmation" || item.kind === "lane_attention") return 1;
-  return 2;
-}
 
 /**
  * One-line fallback queue attached to the top of the Bot composer when the right panel is
@@ -50,7 +44,7 @@ export function BotQueueDock({
   const totalInboxCount = needsYou.length + updates.length;
   if (!hasQueueDockContent({ items: totalInboxCount, lanes: lanes.length })) return null;
 
-  const sortedNeeds = [...needsYou].toSorted((a, b) => inboxPriority(a) - inboxPriority(b));
+  const sortedNeeds = needsYou;
   const sortedLanes = [...lanes].toSorted(compareBotSupervisionLanes);
   const laneHeadline = resolveBotSupervisionLaneHeadline(summarizeBotSupervisionLanes(sortedLanes));
 
@@ -144,7 +138,7 @@ export function BotQueueDock({
             <div className="flex flex-col gap-0.5 px-1 pb-0.5">
               {showSectionHeaders && sortedNeeds.length > 0 ? (
                 <div className="px-1.5 pt-1 pb-0.5 text-2xs font-medium text-muted-foreground">
-                  {gt`Needs decision`}
+                  {gt`Needs your call`}
                 </div>
               ) : null}
               {sortedNeeds.map((item) => {

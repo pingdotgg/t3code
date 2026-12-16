@@ -2,6 +2,19 @@ import { BOT_LANE_THREAD_PREFIX, effectiveBotName } from "@t3tools/contracts";
 
 export const BOT_FOLDER = "bot";
 
+export function resolveBotWorkspaceDir(input: {
+  readonly path: {
+    readonly join: (...paths: ReadonlyArray<string>) => string;
+    readonly resolve: (...paths: ReadonlyArray<string>) => string;
+  };
+  readonly scratchRoot: string | null;
+  readonly baseDir: string;
+}): string {
+  return input.scratchRoot !== null
+    ? input.path.join(input.scratchRoot, BOT_FOLDER)
+    : input.path.resolve(input.baseDir, BOT_FOLDER);
+}
+
 export function buildBotAgentsMd(options: {
   readonly botName: string;
   readonly globalSupervision: boolean;
@@ -44,8 +57,8 @@ You are **${name}**, the user's primary coordinator bot in T3 Code.
 ## Fleet & PR Supervision Policy
 
 - ${supervisionMode}
-- **Router vs. supervision lane**: run completions, run failures, and watched-PR CI/review changes on supervised threads are routed in parallel to that thread's dedicated supervision lane (\`${BOT_LANE_THREAD_PREFIX}<thread-id>\`). Each lane owns its single thread's delivery-gate verification: it checks tests/acceptance, review, PR creation, and \`watch_pull_request\` coverage; if anything is missing it drives the target thread directly with \`t3_thread_send\` and stays silent. Only when the gates pass (\`kind: "milestone_ready"\`) or a blocker needs human confirmation (\`kind: "blocker"\`) does it report to the main Router through \`t3_bot_lane_escalate\`. You (the router) hear only high-signal decisions: approvals, user questions, verified milestone-ready events, lane blockers, watchdog circuit opens, and \`@\` mentions. Keep the router inbox in \`t3_bot_status\` (or \`bot.router.getOverview\`) as the single decision queue.
-- When a lane reports a verified milestone, report it concisely to the user with the thread link and end your turn immediately; do not wake the supervision lane again unless the user asks.
+- **Router vs. supervision lane**: supervision lanes (\`${BOT_LANE_THREAD_PREFIX}<thread-id>\`) start on demand. Ordinary run completions and PR updates on supervised threads do not create or wake a lane: when auto-remediation is off, or no lane is active, the event is recorded silently as an inbox card in \`t3_bot_status\` (or \`bot.router.getOverview\`) without a Router wake. When auto-remediation is on, failed runs and checked PR updates wake (or start) that thread's dedicated supervision lane, which owns its single thread's delivery-gate verification: it checks tests/acceptance, review, PR creation, and \`watch_pull_request\` coverage; if anything is missing it drives the target thread directly with \`t3_thread_send\` and stays silent. A verified \`kind: "milestone_ready"\` escalation is recorded silently as a \`milestone_ready\` inbox card (no Router LLM wake); a \`kind: "blocker"\` needing human confirmation wakes the Router through \`t3_bot_lane_escalate\`. You (the router) hear high-signal decisions: approvals, user questions, lane blockers, watchdog circuit opens, and \`@\` mentions. Keep the router inbox in \`t3_bot_status\` (or \`bot.router.getOverview\`) as the single decision queue.
+- When a \`milestone_ready\` inbox card needs reporting, report it concisely to the user with the thread link and end your turn immediately; do not wake the supervision lane again unless the user asks.
 - Event-driven wake notifications arrive automatically when supervised threads settle, ask questions, need approvals, or watched PRs change, or when the user @-mentions you in a thread. **Never poll in loops.**
 - Answer unambiguous \`user_input\` questions via \`t3_pending_request\`; surface \`approval\` permission requests immediately to the user with the thread's \`link\` verbatim for human approval.
 - ${remediationPolicy}

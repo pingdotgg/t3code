@@ -2707,6 +2707,55 @@ describe("merged local branch cleanup", () => {
       }),
     ),
   );
+
+  it.effect(
+    "skips remote tracking branch fetch when local tracking ref already matches remote",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture();
+          fixture.disable();
+          fixture.setSettings({ autoDeleteMergedBranches: true });
+          const remote = yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+          yield* fixture.command(remote, ["init", "--bare", "-b", "main"]);
+          yield* fixture.command(fixture.repo, ["remote", "add", "origin", remote]);
+          yield* fixture.command(fixture.repo, ["push", "-u", "origin", "main"]);
+          yield* fixture.fs.writeFileString(`${fixture.worktree}/feature.txt`, "remote merge\n");
+          yield* fixture.command(fixture.worktree, ["add", "."]);
+          yield* fixture.command(fixture.worktree, ["commit", "-m", "feature"]);
+          yield* fixture.command(fixture.repo, ["push", "origin", "feature"]);
+
+          const first = yield* fixture.service.runNow;
+          expect(first.counts.failed).toBe(0);
+          expect(fixture.fetchCalls()).toBe(0);
+          expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+          expect(
+            (yield* fixture.command(fixture.repo, ["branch", "--list", "feature"])).stdout,
+          ).toContain("feature");
+
+          const head = (yield* fixture.command(fixture.worktree, [
+            "rev-parse",
+            "HEAD",
+          ])).stdout.trim();
+          yield* fixture.command(fixture.repo, [
+            "--git-dir",
+            remote,
+            "update-ref",
+            "refs/heads/main",
+            head,
+          ]);
+
+          const second = yield* fixture.service.runNow;
+          expect(second.counts.failed).toBe(0);
+          expect(fixture.fetchCalls()).toBe(1);
+          expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
+          expect(
+            (yield* fixture.command(fixture.repo, ["branch", "--list", "feature"])).stdout,
+          ).toBe("");
+        }),
+      ),
+  );
 });
 
 it.live("removes a worktree whose ignored folder holds a gitfile pointing nowhere", () =>
@@ -6691,6 +6740,77 @@ describe("storage cleanup reports and local file policies", () => {
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
       }),
     ),
+  );
+  it.live(
+    "reads HEAD directly for normal branches and detached HEAD while falling back to git symbolic-ref for reftable",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          const branchChangedCommands: Array<ReadonlyArray<string>> = [];
+          let simulateReftableHead = false;
+          const { service, worktree, command, threadBranches } = yield* cleanupFixture().pipe(
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              readFileString: (filePath, encoding) =>
+                simulateReftableHead && path.basename(filePath) === "HEAD"
+                  ? Effect.succeed("ref: refs/heads/.invalid\n")
+                  : fs.readFileString(filePath, encoding),
+            }),
+            Effect.provideService(GitVcsDriver.GitVcsDriver, {
+              ...git,
+              execute: (input) => {
+                if (input.operation === "StorageCleanup.branchChanged") {
+                  branchChangedCommands.push(input.args);
+                }
+                return git.execute(input);
+              },
+            }),
+          );
+
+          // Switched branch: avoids symbolic-ref and keeps the worktree while reconciling branch.
+          yield* command(worktree, ["switch", "-c", "renamed"]);
+          expect((yield* service.runNow).entries[0]).toMatchObject({
+            outcome: "kept",
+            reason: "Repository or branch changed",
+          });
+          expect(threadBranches()).toEqual(["renamed"]);
+          expect(branchChangedCommands.some((args) => args[0] === "symbolic-ref")).toBe(false);
+          expect(branchChangedCommands.some((args) => args.includes("HEAD"))).toBe(true);
+
+          // Reftable sentinel in HEAD: falls back to symbolic-ref and still detects branch change.
+          branchChangedCommands.length = 0;
+          simulateReftableHead = true;
+          yield* command(worktree, ["switch", "-c", "reftable-branch"]);
+          expect((yield* service.runNow).entries[0]).toMatchObject({
+            outcome: "kept",
+            reason: "Repository or branch changed",
+          });
+          expect(threadBranches()).toEqual(["reftable-branch"]);
+          expect(branchChangedCommands).toContainEqual(["symbolic-ref", "--quiet", "HEAD"]);
+
+          // Detached HEAD: avoids symbolic-ref, protects unreachable commits, and removes reachable ones.
+          simulateReftableHead = false;
+          branchChangedCommands.length = 0;
+          yield* command(worktree, ["checkout", "--detach"]);
+          yield* fs.writeFileString(`${worktree}/tracked.txt`, "detached unpushed\n");
+          yield* command(worktree, ["commit", "-am", "detached unpushed"]);
+          expect((yield* service.runNow).entries[0]).toMatchObject({
+            outcome: "kept",
+            reason: "Repository or branch changed",
+          });
+          expect(branchChangedCommands.some((args) => args[0] === "symbolic-ref")).toBe(false);
+          expect(branchChangedCommands.some((args) => args[0] === "rev-list")).toBe(true);
+
+          branchChangedCommands.length = 0;
+          yield* command(worktree, ["checkout", "--detach", "main"]);
+          expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+          expect(branchChangedCommands.some((args) => args[0] === "symbolic-ref")).toBe(false);
+          expect(branchChangedCommands.some((args) => args[0] === "rev-list")).toBe(true);
+        }),
+      ),
   );
   it.live.each([
     ["any-local-files", ".env", "kept"],

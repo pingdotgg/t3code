@@ -48,7 +48,7 @@ import {
   usePrimaryEnvironmentId,
   usePullRequestsSupported,
 } from "../../state/environments";
-import { useServerConfigs, useVisibleThreadShells } from "../../state/entities";
+import { useServerConfigs, useQuietThreadShells } from "../../state/entities";
 import { resolveBotIndicatorState, resolveBotTarget, summarizeBotStatus } from "../../lib/bot";
 import { BOT_ICON_COMPONENTS } from "../bot/BotPetIcon";
 import { prefetchRequirementIssues } from "@t3tools/client-runtime/state/requirement-board";
@@ -58,6 +58,7 @@ import { issueEnvironment } from "../../state/issues";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { SidebarShortcut, type SidebarShortcutIndicator } from "./SidebarShortcut";
 import { useSidebarPreferences } from "./sidebarPreferences";
+import { useNavigateToMainApp } from "./mainAppLocation";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuRadioGroup, MenuRadioItem } from "../ui/menu";
 import { NavigationHistoryControls } from "../NavigationHistoryControls";
 import {
@@ -299,6 +300,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
     }),
   );
   const navigate = useNavigate();
+  const navigateToMainApp = useNavigateToMainApp();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const pathname = useLocation({ select: (location) => location.pathname });
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
@@ -307,7 +309,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const environmentIds = useConnectedEnvironmentIds();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const serverConfigs = useServerConfigs();
-  const visibleThreads = useVisibleThreadShells();
+  const visibleThreads = useQuietThreadShells();
   const botTarget = resolveBotTarget({
     connectedEnvironmentIds: environmentIds,
     serverConfigs,
@@ -330,6 +332,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   };
   const handleBotClick = () => {
     closeMobileSidebar();
+    if (pathname === "/bot") {
+      void navigateToMainApp();
+      return;
+    }
     void navigate({
       to: "/bot",
       search: botTarget ? { env: botTarget.environmentId } : {},

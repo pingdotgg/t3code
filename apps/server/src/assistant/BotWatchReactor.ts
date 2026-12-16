@@ -168,9 +168,6 @@ function outcomeForItems(
   ) {
     return "failed";
   }
-  if (items.some((item) => item.event.type === "thread.needs_input")) {
-    return "updated";
-  }
   return "completed";
 }
 
@@ -188,12 +185,6 @@ function summaryForItems(items: ReadonlyArray<PendingWakeItem>): typeof TrimmedN
     switch (item.event.type) {
       case "thread.run_settled":
         return TrimmedNonEmptyString.make(`Thread "${item.thread.title}" ${item.event.outcome}`);
-      case "thread.needs_input":
-        return TrimmedNonEmptyString.make(
-          item.event.kind === "approval"
-            ? `Thread "${item.thread.title}" awaits approval`
-            : `Thread "${item.thread.title}" asked a question`,
-        );
       case "pr.watch_wake":
         return TrimmedNonEmptyString.make(
           item.event.summary.trim() || `Watched PR update on "${item.thread.title}"`,
@@ -222,11 +213,6 @@ function formatWakeItem(item: PendingWakeItem, threadLink: string, autoRemediate
         return `- ${threadLink} (${thread.id}): Run failed (runId: ${event.runId}). ${guidance}`;
       }
       return `- ${threadLink} (${thread.id}): Run completed (runId: ${event.runId}). Read the outcome with \`t3_thread_read\` and report concise results or follow up as needed.`;
-    case "thread.needs_input":
-      if (event.kind === "approval") {
-        return `- ${threadLink} (${thread.id}): Waiting for human approval (requestId: ${event.requestId}). Surface this approval request immediately to the user with the thread link.`;
-      }
-      return `- ${threadLink} (${thread.id}): Asked a question (requestId: ${event.requestId}). Read it with \`t3_pending_request\` (action \`read\`). Answer via \`respond\` if unambiguous from instructions/context; otherwise ask the user.`;
     case "pr.watch_wake": {
       const prs = event.pullRequests.map((pr) => `${pr.repository}#${pr.number}`).join(", ");
       const guidance = autoRemediate
@@ -1164,28 +1150,60 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const hasActiveLane = Effect.fnUntraced(function* (targetThreadId: ThreadId) {
+    const laneShell = yield* projections
+      .getThreadShell(botLaneThreadIdFor(targetThreadId))
+      .pipe(Effect.orElseSucceed(() => null));
+    return (
+      laneShell !== null &&
+      laneShell.deletedAt === null &&
+      laneShell.archivedAt === null &&
+      !isSettledThread(laneShell)
+    );
+  });
+
   const deliverCompletedRunWake = Effect.fnUntraced(function* (
     event: CompletedRunSettledMilestoneEvent,
     thread: OrchestrationV2ThreadShell,
     scope: Scope.Scope,
+    settings: ServerSettingsType | null,
   ) {
     if (Option.isSome(laneService)) {
+      const recordMilestoneCard = () =>
+        !hasUnresolvedPullRequestFollowUp(thread)
+          ? laneService.value
+              .resolveInboxItems({
+                targetThreadId: thread.id,
+                kinds: ["lane_attention"],
+                dedupeKeyPrefixes: [
+                  `${String(thread.id)}\0failed_run\0`,
+                  `${String(thread.id)}\0pr_attention\0`,
+                ],
+              })
+              .pipe(
+                Effect.andThen(
+                  laneService.value.recordEscalation({
+                    kind: "milestone_ready",
+                    targetThreadId: thread.id,
+                    targetTitle: thread.title,
+                    summary: `Run completed on "${thread.title}"`,
+                    detail: String(event.runId),
+                    dedupeKey: runSettledMilestoneDedupeKey(thread.id),
+                  }),
+                ),
+                Effect.ignore,
+              )
+          : Effect.void;
+      const activeLaneExists = yield* hasActiveLane(thread.id);
+      if (!activeLaneExists || !settings?.botAutoRemediate) {
+        yield* recordMilestoneCard();
+        return;
+      }
       const laneCircuitOpen =
         Option.isSome(watchdog) &&
         (yield* watchdog.value.isCircuitOpen(botLaneThreadIdFor(thread.id)));
       if (laneCircuitOpen) {
-        if (!hasUnresolvedPullRequestFollowUp(thread)) {
-          yield* laneService.value
-            .recordEscalation({
-              kind: "milestone_ready",
-              targetThreadId: thread.id,
-              targetTitle: thread.title,
-              summary: `Run completed on "${thread.title}"`,
-              detail: String(event.runId),
-              dedupeKey: runSettledMilestoneDedupeKey(thread.id),
-            })
-            .pipe(Effect.ignore);
-        }
+        yield* recordMilestoneCard();
         yield* queueRouterWake({ event, thread, escalation: false }, scope);
         return;
       }
@@ -1246,9 +1264,9 @@ const make = Effect.gen(function* () {
       yield* watchdog.value.handleThreadMilestone(event).pipe(Effect.ignore);
     }
 
-    // A supervision lane is observed by the watchdog above and never re-enters a lane. Only a
-    // decision it cannot make itself (a question/approval) or a finished watched PR reaches
-    // the router, and it is reported against the thread the lane supervises.
+    // A supervision lane is observed by the watchdog above and never re-enters a lane. Its
+    // questions/approvals surface live in the Router inbox, and a finished watched PR records a
+    // silent milestone card; neither wakes the Router LLM.
     if (isBotLaneThreadId(event.threadId)) {
       if (event.type === "thread.run_settled" && Option.isSome(laneService)) {
         const targetThreadId = botLaneTargetThreadId(event.threadId);
@@ -1313,14 +1331,6 @@ const make = Effect.gen(function* () {
                     : `${String(targetThreadId)}\0milestone_ready\0${event.id}`,
               })
               .pipe(Effect.ignore);
-            yield* queueRouterWake(
-              {
-                event,
-                thread: { ...laneShell, id: targetThreadId, title: targetShell.title },
-                escalation: false,
-              },
-              scope,
-            );
           }
         }
       }
@@ -1337,8 +1347,7 @@ const make = Effect.gen(function* () {
         (event.outcome === "completed" || event.outcome === "failed")) ||
       (event.type === "thread.needs_input" &&
         (event.kind === "user_input" || event.kind === "approval")) ||
-      (event.type === "pr.watch_wake" &&
-        (laneEnabled || event.watchEnded || event.outcome === "completed"));
+      (event.type === "pr.watch_wake" && event.watchEnded);
     if (!actionable) return;
 
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -1364,6 +1373,27 @@ const make = Effect.gen(function* () {
       settings.botGlobalSupervision || settings.botWatchedThreadIds.includes(thread.id);
     if (!supervised) return;
 
+    // Approvals and questions are surfaced live in the Router inbox for the human; the Router LLM
+    // cannot approve permission requests, so needs_input never wakes it.
+    if (event.type === "thread.needs_input") {
+      if (laneEnabled && (event.kind === "user_input" || event.kind === "approval")) {
+        yield* laneService.value
+          .recordEscalation({
+            kind: event.kind,
+            targetThreadId: thread.id,
+            targetTitle: thread.title,
+            summary:
+              event.kind === "approval"
+                ? `Waiting for human approval on "${thread.title}"`
+                : `Asked a question on "${thread.title}"`,
+            requestId: event.requestId,
+            dedupeKey: `${String(thread.id)}\0${event.kind}\0${String(event.requestId)}`,
+          })
+          .pipe(Effect.ignore);
+      }
+      return;
+    }
+
     if (event.type === "thread.run_settled" && event.outcome === "completed") {
       if (isRunCompletionSupersededOrHeld(thread, event.runId)) {
         if (!isRunCompletionSuperseded(thread, event.runId)) {
@@ -1387,12 +1417,12 @@ const make = Effect.gen(function* () {
             heldCompletedRunMilestones.get(thread.id)?.runId === event.runId
           ) {
             heldCompletedRunMilestones.delete(thread.id);
-            yield* deliverCompletedRunWake(event, latestThread, scope);
+            yield* deliverCompletedRunWake(event, latestThread, scope, latestSettings);
           }
         }
         return;
       }
-      yield* deliverCompletedRunWake(event, thread, scope);
+      yield* deliverCompletedRunWake(event, thread, scope, settings);
       return;
     }
 
@@ -1401,8 +1431,10 @@ const make = Effect.gen(function* () {
       // Ordinary failures, CI/review churn, and mid-run completions stay inside the thread's
       // own lane; only decisions and finished milestones reach the global router.
       if (event.type === "pr.watch_wake") {
+        // Mid-watch PR updates wake the coding thread itself; only a finished watch surfaces here.
+        if (!event.watchEnded) return;
         const prs = event.pullRequests.map((pr) => `${pr.repository}#${pr.number}`).join(", ");
-        if (event.watchEnded && event.outcome === "completed") {
+        if (event.outcome === "completed") {
           yield* lane
             .recordEscalation({
               kind: "milestone_ready",
@@ -1413,28 +1445,22 @@ const make = Effect.gen(function* () {
               dedupeKey: `${String(thread.id)}\0milestone_ready\0${event.id}`,
             })
             .pipe(Effect.ignore);
-          yield* queueRouterWake({ event, thread, escalation: false }, scope);
+          return;
+        }
+        if (!settings.botAutoRemediate) {
+          yield* lane
+            .recordEscalation({
+              kind: "lane_attention",
+              targetThreadId: thread.id,
+              targetTitle: thread.title,
+              summary: event.summary.trim() || `Watched pull request update on "${thread.title}"`,
+              detail: prs.length === 0 ? null : prs,
+              dedupeKey: `${String(thread.id)}\0pr_attention\0${event.id}`,
+            })
+            .pipe(Effect.ignore);
           return;
         }
         yield* scheduleLaneWake({ event, thread }, scope);
-        return;
-      }
-
-      if (event.type === "thread.needs_input") {
-        yield* lane
-          .recordEscalation({
-            kind: event.kind,
-            targetThreadId: thread.id,
-            targetTitle: thread.title,
-            summary:
-              event.kind === "approval"
-                ? `Waiting for human approval on "${thread.title}"`
-                : `Asked a question on "${thread.title}"`,
-            requestId: event.requestId,
-            dedupeKey: `${String(thread.id)}\0${event.kind}\0${String(event.requestId)}`,
-          })
-          .pipe(Effect.ignore);
-        yield* queueRouterWake({ event, thread, escalation: false }, scope);
         return;
       }
 
@@ -1442,6 +1468,23 @@ const make = Effect.gen(function* () {
         if (Option.isSome(watchdog)) {
           if (yield* watchdog.value.isCircuitOpen(thread.id)) return;
           if (yield* watchdog.value.isMuted(thread.id)) return;
+        }
+        if (!settings.botAutoRemediate) {
+          yield* lane
+            .recordEscalation({
+              kind: "lane_attention",
+              targetThreadId: thread.id,
+              targetTitle: thread.title,
+              summary: `Run failed on "${thread.title}"`,
+              detail: String(event.runId),
+              dedupeKey: `${String(thread.id)}\0failed_run\0${String(event.runId)}`,
+            })
+            .pipe(Effect.ignore);
+          return;
+        }
+        if (Option.isSome(watchdog)) {
+          yield* scheduleLaneWake({ event, thread }, scope);
+          return;
         }
         const nextCount = (failureWakeCounts.get(thread.id) ?? 0) + 1;
         failureWakeCounts.set(thread.id, nextCount);
@@ -1469,19 +1512,21 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    if (event.type === "pr.watch_wake" && event.outcome === "completed") return;
     let escalation = false;
     if (event.type === "thread.run_settled" && event.outcome === "failed") {
       if (Option.isSome(watchdog)) {
         if (yield* watchdog.value.isCircuitOpen(thread.id)) return;
         if (yield* watchdog.value.isMuted(thread.id)) return;
-      }
-      const nextCount = (failureWakeCounts.get(thread.id) ?? 0) + 1;
-      failureWakeCounts.set(thread.id, nextCount);
-      if (nextCount > ESCALATION_FAILURE_WAKE) {
-        return;
-      }
-      if (nextCount === ESCALATION_FAILURE_WAKE) {
-        escalation = true;
+      } else {
+        const nextCount = (failureWakeCounts.get(thread.id) ?? 0) + 1;
+        failureWakeCounts.set(thread.id, nextCount);
+        if (nextCount > ESCALATION_FAILURE_WAKE) {
+          return;
+        }
+        if (nextCount === ESCALATION_FAILURE_WAKE) {
+          escalation = true;
+        }
       }
     }
 
@@ -1694,7 +1739,7 @@ const make = Effect.gen(function* () {
               heldCompletedRunMilestones.get(event.threadId)?.runId === held.runId
             ) {
               heldCompletedRunMilestones.delete(event.threadId);
-              yield* deliverCompletedRunWake(held, thread, scope);
+              yield* deliverCompletedRunWake(held, thread, scope, settings);
             }
           }
         }

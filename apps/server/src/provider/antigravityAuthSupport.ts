@@ -1,4 +1,6 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- lstat distinguishes symlinks without following them and rmdir refuses non-empty paths.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- synchronous SHA-256 hashing avoids async WebCrypto copies on small skill files.
+import * as NodeCrypto from "node:crypto";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- lstat distinguishes symlinks without following them, readdir returns dirent types, and rmdir refuses non-empty paths.
 import * as NodeFSP from "node:fs/promises";
 
 import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";
@@ -338,16 +340,24 @@ class AntigravitySkillSyncError extends Schema.TaggedError<
   }
 }
 
+type SkillDigestSummary = {
+  readonly kind: "file" | "directory";
+  readonly digest: string;
+  readonly totalBytes: number;
+};
+
 type MaterializedSkillSnapshot =
   | {
       readonly kind: "file";
       readonly digest: string;
+      readonly totalBytes: number;
       readonly bytes: Uint8Array;
       readonly mode: number;
     }
   | {
       readonly kind: "directory";
       readonly digest: string;
+      readonly totalBytes: number;
       readonly directories: ReadonlyArray<string>;
       readonly files: ReadonlyArray<{
         readonly relativePath: string;
@@ -355,6 +365,12 @@ type MaterializedSkillSnapshot =
         readonly mode: number;
       }>;
     };
+
+interface SkillSnapshotCollector {
+  readonly setSingleFile: (bytes: Uint8Array, mode: number) => void;
+  readonly addDirectory: (relativePath: string) => void;
+  readonly addFile: (relativePath: string, bytes: Uint8Array, mode: number) => void;
+}
 
 function isInsideRoot(path: Path.Path, root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
@@ -385,7 +401,13 @@ const lstatIfPresent = Effect.fnUntraced(function* (filePath: string) {
   });
 });
 
+const SYNC_SHA256_MAX_BYTES = 1024 * 1024;
+const SKILL_SYNC_CONCURRENCY = 8;
+
 const sha256Hex = Effect.fnUntraced(function* (bytes: Uint8Array) {
+  if (bytes.byteLength <= SYNC_SHA256_MAX_BYTES) {
+    return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+  }
   const input =
     bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
       ? (bytes as Uint8Array<ArrayBuffer>)
@@ -394,68 +416,120 @@ const sha256Hex = Effect.fnUntraced(function* (bytes: Uint8Array) {
   return Hex.encode(new Uint8Array(digest));
 });
 
-const snapshotSkillEntry = Effect.fnUntraced(function* (input: {
-  readonly sourceEntryPath: string;
-  readonly remainingRootBytes: { value: number };
-}): Effect.fn.Return<
-  MaterializedSkillSnapshot,
+const readDirectoryEntries = Effect.fnUntraced(function* (directory: string) {
+  return yield* Effect.tryPromise({
+    try: async () => {
+      const entries = await NodeFSP.readdir(directory, { withFileTypes: true });
+      return entries.toSorted((left, right) =>
+        left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+      );
+    },
+    catch: (cause) =>
+      new AntigravitySkillSyncError({ destination: directory, reason: "io", cause }),
+  });
+});
+
+const walkSkillEntry = Effect.fnUntraced(function* (
+  sourceEntryPath: string,
+  maxBytes: number,
+  collector?: SkillSnapshotCollector,
+): Effect.fn.Return<
+  SkillDigestSummary,
   AntigravitySkillSyncError | PlatformError.PlatformError,
   FileSystem.FileSystem | Path.Path
 > {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const entryRealRoot = yield* fs.realPath(input.sourceEntryPath);
+  const skillByteLimit = Math.min(MAX_SYNC_BYTES_PER_SKILL, Math.max(0, maxBytes));
+  const entryRealRoot = yield* fs.realPath(sourceEntryPath);
   const rootInfo = yield* fs.stat(entryRealRoot);
   const textEncoder = new TextEncoder();
 
   if (rootInfo.type === "File") {
     const declaredSize = Number(rootInfo.size);
-    if (declaredSize > MAX_SYNC_BYTES_PER_SKILL || declaredSize > input.remainingRootBytes.value) {
+    if (declaredSize > skillByteLimit) {
       return yield* new AntigravitySkillSyncError({
-        destination: input.sourceEntryPath,
+        destination: sourceEntryPath,
         reason: "budget-exhausted",
       });
     }
     const bytes = yield* fs.readFile(entryRealRoot);
-    if (
-      bytes.byteLength > MAX_SYNC_BYTES_PER_SKILL ||
-      bytes.byteLength > input.remainingRootBytes.value
-    ) {
+    if (bytes.byteLength > skillByteLimit) {
       return yield* new AntigravitySkillSyncError({
-        destination: input.sourceEntryPath,
+        destination: sourceEntryPath,
         reason: "budget-exhausted",
       });
     }
     const hash = yield* sha256Hex(bytes);
     const mode = (rootInfo.mode & 0o777) | 0o600;
     const digest = yield* sha256Hex(textEncoder.encode(`file\0${mode & 0o111}\0${hash}`));
-    input.remainingRootBytes.value -= bytes.byteLength;
-    return { kind: "file", digest, bytes, mode };
+    collector?.setSingleFile(bytes, mode);
+    return { kind: "file", digest, totalBytes: bytes.byteLength };
   }
 
   if (rootInfo.type !== "Directory") {
     return yield* new AntigravitySkillSyncError({
-      destination: input.sourceEntryPath,
+      destination: sourceEntryPath,
       reason: "unexpected-type",
     });
   }
 
-  const directories: Array<string> = [];
-  const files: Array<{
-    readonly relativePath: string;
-    readonly bytes: Uint8Array;
-    readonly mode: number;
-  }> = [];
   const hashes: Array<string> = [];
   let entryCount = 0;
   let skillBytes = 0;
+
+  const recordFileEntry = Effect.fnUntraced(function* (
+    readTarget: string,
+    childPath: string,
+    relativePath: string,
+    posixRelative: string,
+    info: FileSystem.File.Info,
+  ) {
+    const declaredSize = Number(info.size);
+    if (declaredSize > skillByteLimit || skillBytes + declaredSize > skillByteLimit) {
+      return yield* new AntigravitySkillSyncError({
+        destination: childPath,
+        reason: "budget-exhausted",
+      });
+    }
+    const bytes = yield* fs.readFile(readTarget);
+    skillBytes += bytes.byteLength;
+    if (++entryCount > MAX_SYNC_FILES_PER_SKILL || skillBytes > skillByteLimit) {
+      return yield* new AntigravitySkillSyncError({
+        destination: childPath,
+        reason: "budget-exhausted",
+      });
+    }
+    const hash = yield* sha256Hex(bytes);
+    const mode = (info.mode & 0o777) | 0o600;
+    collector?.addFile(relativePath, bytes, mode);
+    hashes.push(`file\0${posixRelative}\0${mode & 0o111}\0${hash}`);
+  });
+
+  const visitDirectoryEntry = Effect.fnUntraced(function* (
+    childPath: string,
+    childReal: string,
+    relativePath: string,
+    posixRelative: string,
+    nextAncestors: ReadonlySet<string>,
+  ): Effect.fn.Return<void, AntigravitySkillSyncError | PlatformError.PlatformError> {
+    if (++entryCount > MAX_SYNC_FILES_PER_SKILL) {
+      return yield* new AntigravitySkillSyncError({
+        destination: childPath,
+        reason: "budget-exhausted",
+      });
+    }
+    collector?.addDirectory(relativePath);
+    hashes.push(`dir\0${posixRelative}`);
+    yield* visit(childPath, relativePath, nextAncestors, childReal);
+  });
 
   const visit = Effect.fnUntraced(function* (
     directory: string,
     relative: string,
     ancestors: ReadonlySet<string>,
+    real: string,
   ): Effect.fn.Return<void, AntigravitySkillSyncError | PlatformError.PlatformError> {
-    const real = yield* fs.realPath(directory);
     if (!isInsideRoot(path, entryRealRoot, real) || ancestors.has(real)) {
       return yield* new AntigravitySkillSyncError({
         destination: directory,
@@ -463,70 +537,110 @@ const snapshotSkillEntry = Effect.fnUntraced(function* (input: {
       });
     }
     const nextAncestors = new Set([...ancestors, real]);
-    for (const childName of (yield* fs.readDirectory(directory)).toSorted()) {
-      if (SKIPPED_SKILL_SUBENTRIES.has(childName)) continue;
-      const childPath = path.join(directory, childName);
-      const childReal = yield* fs.realPath(childPath);
-      if (!isInsideRoot(path, entryRealRoot, childReal)) {
-        return yield* new AntigravitySkillSyncError({
-          destination: childPath,
-          reason: "escaped-symlink",
-        });
-      }
-      const info = yield* fs.stat(childReal);
-      const relativePath = relative ? path.join(relative, childName) : childName;
+    for (const dirent of yield* readDirectoryEntries(real)) {
+      if (SKIPPED_SKILL_SUBENTRIES.has(dirent.name)) continue;
+      const childPath = path.join(directory, dirent.name);
+      const relativePath = relative ? path.join(relative, dirent.name) : dirent.name;
       const posixRelative = relativePath.split(path.sep).join("/");
-      if (info.type === "Directory") {
-        if (++entryCount > MAX_SYNC_FILES_PER_SKILL) {
+
+      if (dirent.isDirectory()) {
+        yield* visitDirectoryEntry(
+          childPath,
+          path.join(real, dirent.name),
+          relativePath,
+          posixRelative,
+          nextAncestors,
+        );
+      } else if (dirent.isFile()) {
+        const childReal = path.join(real, dirent.name);
+        const info = yield* fs.stat(childReal);
+        if (info.type !== "File") {
           return yield* new AntigravitySkillSyncError({
             destination: childPath,
-            reason: "budget-exhausted",
+            reason: "unexpected-type",
           });
         }
-        directories.push(relativePath);
-        hashes.push(`dir\0${posixRelative}`);
-        yield* visit(childPath, relativePath, nextAncestors);
-      } else if (info.type === "File") {
-        const declaredSize = Number(info.size);
-        if (
-          declaredSize > MAX_SYNC_BYTES_PER_SKILL ||
-          skillBytes + declaredSize > MAX_SYNC_BYTES_PER_SKILL ||
-          skillBytes + declaredSize > input.remainingRootBytes.value
-        ) {
-          return yield* new AntigravitySkillSyncError({
-            destination: childPath,
-            reason: "budget-exhausted",
-          });
-        }
-        const bytes = yield* fs.readFile(childReal);
-        skillBytes += bytes.byteLength;
-        if (
-          ++entryCount > MAX_SYNC_FILES_PER_SKILL ||
-          skillBytes > MAX_SYNC_BYTES_PER_SKILL ||
-          skillBytes > input.remainingRootBytes.value
-        ) {
-          return yield* new AntigravitySkillSyncError({
-            destination: childPath,
-            reason: "budget-exhausted",
-          });
-        }
-        const hash = yield* sha256Hex(bytes);
-        const mode = (info.mode & 0o777) | 0o600;
-        files.push({ relativePath, bytes, mode });
-        hashes.push(`file\0${posixRelative}\0${mode & 0o111}\0${hash}`);
+        yield* recordFileEntry(childReal, childPath, relativePath, posixRelative, info);
       } else {
-        return yield* new AntigravitySkillSyncError({
-          destination: childPath,
-          reason: "unexpected-type",
-        });
+        const childReal = yield* fs.realPath(childPath);
+        if (!isInsideRoot(path, entryRealRoot, childReal)) {
+          return yield* new AntigravitySkillSyncError({
+            destination: childPath,
+            reason: "escaped-symlink",
+          });
+        }
+        const info = yield* fs.stat(childReal);
+        if (info.type === "Directory") {
+          yield* visitDirectoryEntry(
+            childPath,
+            childReal,
+            relativePath,
+            posixRelative,
+            nextAncestors,
+          );
+        } else if (info.type === "File") {
+          yield* recordFileEntry(childReal, childPath, relativePath, posixRelative, info);
+        } else {
+          return yield* new AntigravitySkillSyncError({
+            destination: childPath,
+            reason: "unexpected-type",
+          });
+        }
       }
     }
   });
 
-  yield* visit(entryRealRoot, "", new Set());
-  input.remainingRootBytes.value -= skillBytes;
+  yield* visit(entryRealRoot, "", new Set(), entryRealRoot);
   const digest = yield* sha256Hex(textEncoder.encode(`dir\0${hashes.join("\0")}`));
-  return { kind: "directory", digest, directories, files };
+  return { kind: "directory", digest, totalBytes: skillBytes };
+});
+
+const snapshotSkillDigest = (sourceEntryPath: string, maxBytes: number) =>
+  walkSkillEntry(sourceEntryPath, maxBytes);
+
+const snapshotSkillEntry = Effect.fnUntraced(function* (
+  sourceEntryPath: string,
+  maxBytes: number,
+): Effect.fn.Return<
+  MaterializedSkillSnapshot,
+  AntigravitySkillSyncError | PlatformError.PlatformError,
+  FileSystem.FileSystem | Path.Path
+> {
+  let fileBytes: Uint8Array = new Uint8Array(0);
+  let fileMode = 0o600;
+  const directories: Array<string> = [];
+  const files: Array<{
+    readonly relativePath: string;
+    readonly bytes: Uint8Array;
+    readonly mode: number;
+  }> = [];
+  const summary = yield* walkSkillEntry(sourceEntryPath, maxBytes, {
+    setSingleFile: (bytes, mode) => {
+      fileBytes = bytes;
+      fileMode = mode;
+    },
+    addDirectory: (relativePath) => {
+      directories.push(relativePath);
+    },
+    addFile: (relativePath, bytes, mode) => {
+      files.push({ relativePath, bytes, mode });
+    },
+  });
+  return summary.kind === "file"
+    ? {
+        kind: "file",
+        digest: summary.digest,
+        totalBytes: summary.totalBytes,
+        bytes: fileBytes,
+        mode: fileMode,
+      }
+    : {
+        kind: "directory",
+        digest: summary.digest,
+        totalBytes: summary.totalBytes,
+        directories,
+        files,
+      };
 });
 
 const writeMaterializedSkillEntry = Effect.fnUntraced(function* (input: {
@@ -716,7 +830,7 @@ export const syncAntigravityUserSkills = Effect.fn("syncAntigravityUserSkills")(
         });
       }
 
-      const remainingRootBytes = { value: MAX_SYNC_BYTES_PER_ROOT };
+      let remainingRootBytes = MAX_SYNC_BYTES_PER_ROOT;
       const allSourceNames = (yield* fs.readDirectory(source))
         .filter((name) => !name.startsWith("."))
         .toSorted();
@@ -749,53 +863,155 @@ export const syncAntigravityUserSkills = Effect.fn("syncAntigravityUserSkills")(
         }
       }
 
-      for (const name of sourceNames) {
-        const sourceEntryPath = path.join(source, name);
-        const targetPath = path.join(destination, name);
-        const snapshotResult = yield* snapshotSkillEntry({
-          sourceEntryPath,
-          remainingRootBytes,
-        }).pipe(Effect.result);
-        if (snapshotResult._tag === "Failure") {
-          yield* Effect.logWarning("Skipping Antigravity user skill during profile sync.", {
-            source: sourceEntryPath,
-            destination: targetPath,
-            error: snapshotResult.failure,
-          });
-          yield* preservePrevious(name);
-          continue;
-        }
-        const snapshot = snapshotResult.success;
+      type PreparedSkillSync =
+        | {
+            readonly name: string;
+            readonly sourceEntryPath: string;
+            readonly targetPath: string;
+            readonly status: "up-to-date";
+            readonly digest: string;
+            readonly totalBytes: number;
+          }
+        | {
+            readonly name: string;
+            readonly sourceEntryPath: string;
+            readonly targetPath: string;
+            readonly status: "needs-write";
+          }
+        | {
+            readonly name: string;
+            readonly sourceEntryPath: string;
+            readonly targetPath: string;
+            readonly status: "failed";
+            readonly error: AntigravitySkillSyncError | PlatformError.PlatformError;
+          };
 
-        const existingTarget = yield* lstatIfPresent(targetPath);
-        const matchesKind =
-          existingTarget !== undefined &&
-          !existingTarget.isSymbolicLink() &&
-          (snapshot.kind === "directory" ? existingTarget.isDirectory() : existingTarget.isFile());
-        const upToDate =
-          matchesKind &&
-          Object.hasOwn(previousManifest.entries, name) &&
-          previousManifest.entries[name] === snapshot.digest;
-        if (!upToDate) {
+      // Batch at SKILL_SYNC_CONCURRENCY so root-byte exhaustion short-circuits subsequent batches before reading files.
+      for (let offset = 0; offset < sourceNames.length; offset += SKILL_SYNC_CONCURRENCY) {
+        const batch = sourceNames.slice(offset, offset + SKILL_SYNC_CONCURRENCY);
+        const batchBudget = remainingRootBytes;
+        const preparedEntries = yield* Effect.forEach(
+          batch,
+          Effect.fnUntraced(function* (name): Effect.fn.Return<
+            PreparedSkillSync,
+            never,
+            FileSystem.FileSystem | Path.Path
+          > {
+            const sourceEntryPath = path.join(source, name);
+            const targetPath = path.join(destination, name);
+            const result = yield* Effect.gen(function* () {
+              const existingTarget = yield* lstatIfPresent(targetPath);
+              const previousDigest = Object.hasOwn(previousManifest.entries, name)
+                ? previousManifest.entries[name]
+                : undefined;
+              if (
+                previousDigest !== undefined &&
+                existingTarget !== undefined &&
+                !existingTarget.isSymbolicLink()
+              ) {
+                const summary = yield* snapshotSkillDigest(sourceEntryPath, batchBudget);
+                const matchesKind =
+                  summary.kind === "directory"
+                    ? existingTarget.isDirectory()
+                    : existingTarget.isFile();
+                if (matchesKind && summary.digest === previousDigest) {
+                  return {
+                    name,
+                    sourceEntryPath,
+                    targetPath,
+                    status: "up-to-date",
+                    digest: summary.digest,
+                    totalBytes: summary.totalBytes,
+                  } satisfies PreparedSkillSync;
+                }
+              }
+              return {
+                name,
+                sourceEntryPath,
+                targetPath,
+                status: "needs-write",
+              } satisfies PreparedSkillSync;
+            }).pipe(Effect.result);
+
+            if (result._tag === "Failure") {
+              return {
+                name,
+                sourceEntryPath,
+                targetPath,
+                status: "failed",
+                error: result.failure,
+              } satisfies PreparedSkillSync;
+            }
+            return result.success;
+          }),
+          { concurrency: SKILL_SYNC_CONCURRENCY },
+        );
+
+        for (const entry of preparedEntries) {
+          if (entry.status === "failed") {
+            yield* Effect.logWarning("Skipping Antigravity user skill during profile sync.", {
+              source: entry.sourceEntryPath,
+              destination: entry.targetPath,
+              error: entry.error,
+            });
+            yield* preservePrevious(entry.name);
+            continue;
+          }
+
+          if (entry.status === "up-to-date") {
+            if (entry.totalBytes > remainingRootBytes) {
+              yield* Effect.logWarning("Skipping Antigravity user skill during profile sync.", {
+                source: entry.sourceEntryPath,
+                destination: entry.targetPath,
+                error: new AntigravitySkillSyncError({
+                  destination: entry.sourceEntryPath,
+                  reason: "budget-exhausted",
+                }),
+              });
+              yield* preservePrevious(entry.name);
+              continue;
+            }
+            remainingRootBytes -= entry.totalBytes;
+            nextEntries[entry.name] = entry.digest;
+            continue;
+          }
+
+          const snapshotResult = yield* snapshotSkillEntry(
+            entry.sourceEntryPath,
+            remainingRootBytes,
+          ).pipe(Effect.result);
+          if (snapshotResult._tag === "Failure") {
+            yield* Effect.logWarning("Skipping Antigravity user skill during profile sync.", {
+              source: entry.sourceEntryPath,
+              destination: entry.targetPath,
+              error: snapshotResult.failure,
+            });
+            yield* preservePrevious(entry.name);
+            continue;
+          }
+          const snapshot = snapshotResult.success;
+          remainingRootBytes -= snapshot.totalBytes;
+
           const writeResult = yield* writeMaterializedSkillEntry({
             destinationRoot: destination,
-            entryName: name,
+            entryName: entry.name,
             snapshot,
           }).pipe(Effect.result);
           if (writeResult._tag === "Failure") {
             yield* Effect.logWarning(
               "Failed to write Antigravity user skill during profile sync.",
               {
-                source: sourceEntryPath,
-                destination: targetPath,
+                source: entry.sourceEntryPath,
+                destination: entry.targetPath,
                 error: writeResult.failure,
               },
             );
-            yield* preservePrevious(name);
+            yield* preservePrevious(entry.name);
             continue;
           }
+
+          nextEntries[entry.name] = snapshot.digest;
         }
-        nextEntries[name] = snapshot.digest;
       }
 
       for (const existingName of yield* fs.readDirectory(destination)) {

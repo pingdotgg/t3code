@@ -47,10 +47,11 @@ if (!projectRoot) {
 }
 
 // Unattended installs need pnpm's confirmation flag and closed stdin so other prompts fail.
-// A stale lockfile must fail, not be rewritten. Pipe output so the failure marker can keep its tail.
+// A stale lockfile must fail, not be rewritten. Trust the committed frozen lockfile so pnpm 12
+// does not re-fetch full packument metadata for every package on lockfile hash changes.
 const install = NodeChildProcess.spawn(
   "vp",
-  ["i", "--frozen-lockfile", "--prefer-offline", "--", "--yes"],
+  ["i", "--frozen-lockfile", "--prefer-offline", "--", "--yes", "--trust-lockfile"],
   {
     cwd: worktree,
     stdio: ["ignore", "pipe", "pipe"],

@@ -57,7 +57,23 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => true }));
-vi.mock("@legendapp/list/react-native", () => ({ LegendList: () => null }));
+vi.mock("@legendapp/list/react-native", () => ({
+  LegendList: ({
+    data,
+    renderItem,
+    keyExtractor,
+  }: {
+    data?: ReadonlyArray<unknown>;
+    renderItem?: (info: { readonly item: unknown; readonly index: number }) => ReactNode;
+    keyExtractor?: (item: unknown) => string;
+  }) => (
+    <div>
+      {(data ?? []).map((item, index) => (
+        <div key={keyExtractor ? keyExtractor(item) : index}>{renderItem?.({ item, index })}</div>
+      ))}
+    </div>
+  ),
+}));
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ navigate: vi.fn() }),
 }));
@@ -66,19 +82,21 @@ vi.mock("../../components/ui/AppText", () => ({
   AppTextInput: ({
     accessibilityLabel,
     defaultValue,
+    value,
     editable,
     onChangeText,
     onEndEditing,
   }: {
     accessibilityLabel?: string;
     defaultValue?: string;
+    value?: string;
     editable?: boolean;
     onChangeText?: (value: string) => void;
     onEndEditing?: () => void;
   }) => (
     <input
       aria-label={accessibilityLabel}
-      defaultValue={defaultValue}
+      {...(value === undefined ? { defaultValue } : { value })}
       disabled={editable === false}
       onChange={(event) => onChangeText?.(event.currentTarget.value)}
       onBlur={() => onEndEditing?.()}
@@ -86,8 +104,18 @@ vi.mock("../../components/ui/AppText", () => ({
   ),
 }));
 vi.mock("../../components/ui/Button", () => ({
-  Button: ({ label, onPress }: { label: ReactNode; onPress?: () => void }) => (
-    <button onClick={onPress}>{label}</button>
+  Button: ({
+    label,
+    onPress,
+    disabled,
+  }: {
+    label: ReactNode;
+    onPress?: () => void;
+    disabled?: boolean;
+  }) => (
+    <button disabled={disabled} onClick={onPress}>
+      {label}
+    </button>
   ),
 }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
@@ -133,7 +161,18 @@ vi.mock("../../components/ui/Sheet", () => ({
   ),
 }));
 vi.mock("../../lib/cn", () => ({ cn: (...values: unknown[]) => values.filter(Boolean).join(" ") }));
-vi.mock("../../lib/modelOptions", () => ({ buildModelOptions: () => [] }));
+vi.mock("../../lib/modelOptions", () => ({
+  buildModelOptions: () => [
+    {
+      key: "codex:model-one",
+      label: "Model One",
+      providerLabel: "Codex",
+      selection: { instanceId: "codex", model: "model-one" },
+      isUnavailable: false,
+      isHidden: false,
+    },
+  ],
+}));
 vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
 vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: (environmentId: string | null) =>
@@ -301,6 +340,16 @@ const iconButton = (label: string) =>
   container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 const nameInput = () =>
   container.querySelector<HTMLInputElement>('input[aria-label="Assistant name"]');
+const instructionsInput = () =>
+  container.querySelector<HTMLInputElement>('input[aria-label="Custom instructions"]');
+const expandAdvanced = () =>
+  act(() => {
+    const button = [...container.querySelectorAll<HTMLButtonElement>("button")].find((candidate) =>
+      candidate.textContent?.includes("Advanced"),
+    );
+    expect(button).toBeDefined();
+    button!.click();
+  });
 const listRowButton = (label: string) =>
   [...container.querySelectorAll<HTMLButtonElement>('[data-row="list"]')].find((button) =>
     button.textContent?.trim().startsWith(label),
@@ -391,6 +440,10 @@ describe("SettingsBotRouteScreen", () => {
     expect(text("settings-subtitle")).toBe("Machine A");
     expect(container.textContent).not.toContain("Mixed");
     expect(container.textContent).toContain("model-a");
+    expect(container.textContent).toContain("Supervision model");
+    expect(container.textContent).toContain("Same as Bot");
+    expect(container.textContent).not.toContain("Last hour");
+    expandAdvanced();
     expect(container.textContent).toContain("Last hour");
     expect(
       [...container.querySelectorAll<HTMLButtonElement>('[data-row="choice"]')].map((row) => ({
@@ -472,6 +525,7 @@ describe("SettingsBotRouteScreen", () => {
     mocks.selectedTargets = [machineA, machineB];
     renderScreen("a");
 
+    expandAdvanced();
     act(() => listRowButton("Model")!.click());
     act(() => listRowButton("History window")!.click());
     expect(sheetTitles()).toEqual(["Model", "Subagent & background history"]);
@@ -547,15 +601,68 @@ describe("SettingsBotRouteScreen", () => {
     expect(writes()[2]).toEqual([{ environmentId: id("a"), patch: { botName: "Renamed" } }]);
   });
 
-  it("shows the semantic stall inspection switch on by default", () => {
+  it("shows the semantic stall inspection switch on by default under Advanced", () => {
     mocks.availableTargets = [machineA];
     mocks.selectedTargets = [machineA];
     renderScreen("a");
 
-    const row = [...container.querySelectorAll<HTMLElement>('[data-row="switch"]')].find(
-      (candidate) => candidate.textContent?.trim() === "Semantic stall inspection",
-    );
-    expect(row?.dataset.value).toBe("true");
+    const row = () =>
+      [...container.querySelectorAll<HTMLElement>('[data-row="switch"]')].find(
+        (candidate) => candidate.textContent?.trim() === "Semantic stall inspection",
+      );
+    expect(row()).toBeUndefined();
+    expandAdvanced();
+    expect(row()?.dataset.value).toBe("true");
+  });
+
+  it("lets a disabled bot be turned on in place", async () => {
+    mocks.availableTargets = [machineC];
+    mocks.selectedTargets = [machineC];
+    renderScreen("c");
+
+    const toggle = switchRow("Enable Bot");
+    expect(toggle?.dataset.value).toBe("false");
+    await act(async () => toggle!.click());
+    expect(writes()).toEqual([[{ environmentId: id("c"), patch: { botEnabled: true } }]]);
+  });
+
+  it("picks a custom supervision model or falls back to Same as Bot", async () => {
+    mocks.availableTargets = [machineA];
+    mocks.selectedTargets = [machineA];
+    renderScreen("a");
+
+    act(() => listRowButton("Supervision model")!.click());
+    expect(sheetTitles()).toEqual(["Model"]);
+    await act(async () => buttonByLabel("Model One")!.click());
+    expect(writes()).toEqual([
+      [
+        {
+          environmentId: id("a"),
+          patch: { botLaneModelSelection: { instanceId: "codex", model: "model-one" } },
+        },
+      ],
+    ]);
+  });
+
+  it("saves or discards custom instructions explicitly", async () => {
+    mocks.availableTargets = [machineA];
+    mocks.selectedTargets = [machineA];
+    renderScreen("a");
+
+    const input = instructionsInput();
+    expect(input).not.toBeNull();
+    await typeInto(input!, "Keep answers short");
+    expect(buttonByLabel("Discard")).not.toBeUndefined();
+    expect(buttonByLabel("Save")).not.toBeUndefined();
+    await act(async () => buttonByLabel("Discard")!.click());
+    expect(writes()).toEqual([]);
+    expect(instructionsInput()?.value).toBe("");
+
+    await typeInto(instructionsInput()!, "Keep answers short");
+    await act(async () => buttonByLabel("Save")!.click());
+    expect(writes()).toEqual([
+      [{ environmentId: id("a"), patch: { botCustomInstructions: "Keep answers short" } }],
+    ]);
   });
 
   it("keeps the name field editable and rolls an unapplied toggle back to the server value", async () => {

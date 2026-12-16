@@ -1,8 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  hasQueueDockContent,
-  reconcileBotRouterOverviewWithShells,
-} from "@t3tools/client-runtime/bot-inbox";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -13,13 +9,13 @@ import { effectiveBotName, type EnvironmentId, type ThreadId } from "@t3tools/co
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
-import { msg, useGT, useMessages } from "gt-react-native";
-import { use, useEffect, useEffectEvent, useRef, useState } from "react";
+import { msg, part, plural, useGT, useMessages } from "gt-react-native";
+import { use, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
+import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -29,6 +25,7 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import {
   setPreferredBotEnvironmentId,
   useActiveBotName,
+  useActiveBotPendingCount,
   useActiveBotTarget,
   useActiveBotTargets,
   useBotEnvironmentSnapshot,
@@ -39,17 +36,20 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ThreadSelectionOverrideContext } from "../../state/use-thread-selection";
-import { useQuietThreadShell, useQuietThreadShells } from "../../state/entities";
+import { useQuietThreadShell } from "../../state/entities";
+import { useRetryEnvironment } from "../connection/useRetryEnvironment";
+import { Inspector, useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
 import { useAndroidWorkspaceBack } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { ThreadRouteScreen, type BotTabChromeProps } from "../threads/ThreadRouteScreen";
-import { BotQueueDock } from "./BotQueueDock";
+import { BotMemorySheet } from "./BotMemorySheet";
+import { BotMissionInspector, type BotMissionTab } from "./BotMissionInspector";
+import { BotQueueBanner, useBotQueueSummary } from "./BotQueueBanner";
 import {
   mobileWechatHeader,
   reconcilePinnedBotTarget,
   type ActiveBotTarget,
   type MobileWechatStatus,
 } from "./bot.logic";
-import { useMobileBotInboxActions } from "./useMobileBotInboxActions";
 
 const FALSE_PERMISSION_ATOM = Atom.make(false);
 
@@ -68,6 +68,7 @@ export function BotRouteScreen({
   const m = useMessages();
   const navigation = useNavigation();
   const goBack = useAndroidWorkspaceBack();
+  const { showInspector } = useAdaptiveWorkspaceLayout();
   const tabActivity = use(NativeWorkspaceTabActivityContext);
   const headerOnly = tabActivity?.headerOnly === true;
   const tabActive = tabActivity?.active ?? true;
@@ -75,13 +76,21 @@ export function BotRouteScreen({
   const resolvedActiveTarget = useActiveBotTarget();
   const preferredEnvironmentId = usePreferredBotEnvironmentId();
   const workspaceEnvironmentId = useWorkspaceBotEnvironmentId();
-  // Only a thread's explicit push names a host that may open while offline. The bottom tab and
-  // sidebar push Bot without params, so a stale remembered host must not outrank the live target.
+  // An explicit route param (deep link or thread push) names a host that may open while offline,
+  // unless the reader switches hosts inside this screen.
   const routeEnvironmentId = route.params?.environmentId ?? null;
+  const [manualOverride, setManualOverride] = useState<{
+    readonly forRouteEnvironmentId: EnvironmentId | null;
+    readonly environmentId: EnvironmentId;
+  } | null>(null);
+  const overriddenOffRoute =
+    manualOverride !== null &&
+    manualOverride.forRouteEnvironmentId === routeEnvironmentId &&
+    manualOverride.environmentId !== routeEnvironmentId;
   const explicitEnvironment = useBotEnvironmentSnapshot(routeEnvironmentId);
   const explicitTarget =
     routeEnvironmentId !== null &&
-    preferredEnvironmentId === routeEnvironmentId &&
+    !overriddenOffRoute &&
     explicitEnvironment?.present === true &&
     explicitEnvironment.config?.settings.botEnabled === true
       ? {
@@ -94,15 +103,18 @@ export function BotRouteScreen({
     readonly target: ActiveBotTarget | null;
     readonly preferredEnvironmentId: EnvironmentId | null;
     readonly workspaceEnvironmentId: EnvironmentId | null | undefined;
+    readonly routeEnvironmentId: EnvironmentId | null;
   }>(() => ({
     target: explicitTarget ?? resolvedActiveTarget,
     preferredEnvironmentId,
     workspaceEnvironmentId,
+    routeEnvironmentId,
   }));
   const pinnedEnvironment = useBotEnvironmentSnapshot(pinnedState.target?.environmentId ?? null);
   const selectionChanged =
     preferredEnvironmentId !== pinnedState.preferredEnvironmentId ||
-    workspaceEnvironmentId !== pinnedState.workspaceEnvironmentId;
+    workspaceEnvironmentId !== pinnedState.workspaceEnvironmentId ||
+    routeEnvironmentId !== pinnedState.routeEnvironmentId;
   const activeTarget = reconcilePinnedBotTarget({
     pinned: pinnedState.target,
     pinnedEnvironment,
@@ -113,12 +125,14 @@ export function BotRouteScreen({
   if (
     activeTarget !== pinnedState.target ||
     preferredEnvironmentId !== pinnedState.preferredEnvironmentId ||
-    workspaceEnvironmentId !== pinnedState.workspaceEnvironmentId
+    workspaceEnvironmentId !== pinnedState.workspaceEnvironmentId ||
+    routeEnvironmentId !== pinnedState.routeEnvironmentId
   ) {
     setPinnedState({
       target: activeTarget,
       preferredEnvironmentId,
       workspaceEnvironmentId,
+      routeEnvironmentId,
     });
   }
   const fallbackBotName = useActiveBotName();
@@ -126,7 +140,11 @@ export function BotRouteScreen({
     activeTarget !== null ? effectiveBotName(activeTarget.settings.botName) : fallbackBotName;
 
   const activeEnvironmentId = activeTarget?.environmentId ?? null;
+  const pendingCount = useActiveBotPendingCount(activeEnvironmentId);
+  const activeEnvironment = useBotEnvironmentSnapshot(activeEnvironmentId);
+  const activeConnectionState = activeEnvironment?.connectionState ?? null;
   const wechatEnabled = activeTarget?.settings.botWechatEnabled === true;
+  const retryEnvironment = useRetryEnvironment();
 
   const canEnsureBot = useAtomValue(
     activeEnvironmentId === null
@@ -158,6 +176,7 @@ export function BotRouteScreen({
   } | null>(null);
   const ensuringEnvRef = useRef<EnvironmentId | null>(null);
   const [wechatBusy, setWechatBusy] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
 
   const configuredThreadId = activeTarget?.settings.botThreadId ?? null;
   const effectiveEnsuredId =
@@ -214,6 +233,7 @@ export function BotRouteScreen({
     !headerOnly &&
     tabActive &&
     activeEnvironmentId !== null &&
+    activeConnectionState === "connected" &&
     !shellReady &&
     canEnsureBot &&
     ensureFailure?.environmentId !== activeEnvironmentId;
@@ -321,6 +341,16 @@ export function BotRouteScreen({
     );
   };
 
+  const handleOpenSupervision = () => {
+    if (activeEnvironmentId === null) return;
+    navigation.dispatch(
+      StackActions.push("BotSupervision", {
+        environmentId: activeEnvironmentId,
+        botName,
+      }),
+    );
+  };
+
   const wechatHeader = mobileWechatHeader({
     wechatEnabled,
     canMutateWechat,
@@ -360,10 +390,15 @@ export function BotRouteScreen({
         subtitle: effectiveBotName(target.settings.botName),
         selected: target.environmentId === activeTarget.environmentId,
         onPress: () => {
+          setManualOverride({
+            forRouteEnvironmentId: routeEnvironmentId,
+            environmentId: target.environmentId,
+          });
           setPinnedState({
             target,
             preferredEnvironmentId: target.environmentId,
             workspaceEnvironmentId,
+            routeEnvironmentId,
           });
           setPreferredBotEnvironmentId(target.environmentId);
         },
@@ -403,6 +438,39 @@ export function BotRouteScreen({
       ],
     });
   }
+  const moreItems: AppBarMenuItem[] = [
+    ...(activeEnvironmentId !== null
+      ? [
+          {
+            id: "memory",
+            title: gt`Memory & instructions`,
+            icon: "doc.text",
+            onPress: () => setMemoryOpen(true),
+          } satisfies AppBarMenuItem,
+        ]
+      : []),
+    {
+      id: "settings",
+      title: gt`Bot settings`,
+      icon: "slider.horizontal.3",
+      onPress: handleOpenSettings,
+    },
+    ...(activeEnvironmentId !== null
+      ? [
+          {
+            id: "supervision",
+            title: gt`Supervision`,
+            icon: "exclamationmark.shield",
+            onPress: handleOpenSupervision,
+          } satisfies AppBarMenuItem,
+        ]
+      : []),
+  ];
+  menus.push({
+    title: gt`More`,
+    icon: "ellipsis",
+    items: moreItems,
+  });
 
   const actions: AppBarAction[] = [
     ...(wechatHeader.kind === "connect" && activeEnvironmentId !== null
@@ -415,33 +483,32 @@ export function BotRouteScreen({
           },
         ]
       : []),
-    ...(activeEnvironmentId !== null
+    ...(activeEnvironmentId !== null && (headerOnly || (shellReady && activeThreadId !== null))
       ? [
           {
-            accessibilityLabel: gt({ context: "bot supervision dashboard" })`Supervision`,
-            icon: "exclamationmark.shield" as const,
+            accessibilityLabel: gt`Mission panel`,
+            icon: "sidebar.right" as const,
             separateBackground: false,
-            onPress: () =>
-              navigation.dispatch(
-                StackActions.push("BotSupervision", {
-                  environmentId: activeEnvironmentId,
-                  botName,
-                }),
-              ),
+            onPress: showInspector,
           },
         ]
       : []),
-    {
-      accessibilityLabel: gt`${{ name: botName }} settings`,
-      icon: "slider.horizontal.3",
-      separateBackground: false,
-      onPress: handleOpenSettings,
-    },
   ];
 
+  const pendingLabel =
+    pendingCount > 0
+      ? gt`${plural(
+          { count: pendingCount },
+          {
+            one: part`${{ count: pendingCount }} needs your call`,
+            other: part`${{ count: pendingCount }} need your call`,
+          },
+        )}`
+      : null;
   const subtitleParts = [
     menuTargets.length > 1 ? (activeTarget?.label ?? null) : null,
     wechatStatusLabel,
+    pendingLabel,
   ].filter((part): part is string => part !== null);
   const botChrome: BotTabChromeProps = {
     title: botName,
@@ -449,6 +516,14 @@ export function BotRouteScreen({
     actions,
     menus,
   };
+  const memorySheet =
+    memoryOpen && activeEnvironmentId !== null ? (
+      <BotMemorySheet
+        environmentId={activeEnvironmentId}
+        botCustomInstructions={activeTarget?.settings.botCustomInstructions ?? ""}
+        onClose={() => setMemoryOpen(false)}
+      />
+    ) : null;
 
   if (headerOnly) {
     return (
@@ -461,6 +536,7 @@ export function BotRouteScreen({
           onBackToList={goBack}
           hideBottomBorder
         />
+        {memorySheet}
       </View>
     );
   }
@@ -479,13 +555,11 @@ export function BotRouteScreen({
             <EmptyState
               icon="cat"
               title={gt`Assistant unavailable`}
-              detail={gt`Enable Bot on a connected environment in Maintenance settings.`}
+              detail={gt`Enable Bot on a connected environment in Bot settings.`}
               action={
                 <Button
                   label={gt`Open settings`}
-                  onPress={() =>
-                    navigation.dispatch(StackActions.push("SettingsEnvironmentMaintenance"))
-                  }
+                  onPress={() => navigation.dispatch(StackActions.push("SettingsBot"))}
                 />
               }
             />
@@ -497,6 +571,9 @@ export function BotRouteScreen({
 
   if (!shellReady || activeThreadId === null) {
     const failed = ensureFailure?.environmentId === activeEnvironmentId;
+    const connecting =
+      activeConnectionState === "connecting" || activeConnectionState === "reconnecting";
+    const offline = activeConnectionState !== null && activeConnectionState !== "connected";
     return (
       <View className="flex-1 bg-screen">
         <AppBar
@@ -526,6 +603,32 @@ export function BotRouteScreen({
                 }
               />
             </View>
+          ) : offline ? (
+            <View className="flex-1 items-center justify-center px-8">
+              <EmptyState
+                icon={connecting ? "clock" : "wifi.slash"}
+                title={
+                  connecting
+                    ? gt`Connecting to ${{ environment: activeTarget.label }}`
+                    : gt`Can't reach ${{ environment: activeTarget.label }}`
+                }
+                detail={gt`Your assistant opens once the connection returns.`}
+                action={
+                  <Button
+                    label={gt`Reconnect`}
+                    onPress={() => retryEnvironment(activeEnvironmentId)}
+                  />
+                }
+              />
+            </View>
+          ) : !canEnsureBot ? (
+            <View className="flex-1 items-center justify-center px-8">
+              <EmptyState
+                icon="exclamationmark.triangle"
+                title={gt`${{ name: botName }} is unavailable`}
+                detail={gt`This connection does not have permission to start Bot on this environment.`}
+              />
+            </View>
           ) : (
             <LoadingScreen
               message={gt`Starting ${{ name: botName }}…`}
@@ -534,6 +637,7 @@ export function BotRouteScreen({
             />
           )}
         </ScreenContent>
+        {memorySheet}
       </View>
     );
   }
@@ -554,13 +658,14 @@ export function BotRouteScreen({
         botChrome={botChrome}
         routeParams={routeParams}
       />
+      {memorySheet}
     </ThreadSelectionOverrideContext>
   );
 }
 
 /**
- * The live Bot thread plus the in-stream decision cards and the queue dock. Split out so the
- * inbox hooks only subscribe while an environment is actually open.
+ * The live Bot thread plus the Mission Panel inspector. Split out so the inbox hooks only
+ * subscribe while an environment is actually open.
  */
 export function BotTabThreadScreen({
   environmentId,
@@ -578,53 +683,54 @@ export function BotTabThreadScreen({
   readonly routeParams: { readonly environmentId: string; readonly threadId: string };
 }) {
   const navigation = useNavigation();
-  const threadShells = useQuietThreadShells(active);
-  const overviewQuery = useEnvironmentQuery(
-    active ? serverEnvironment.botRouterOverview({ environmentId, input: {} }) : null,
+  const { showInspector } = useAdaptiveWorkspaceLayout();
+  const [activeTab, setActiveTab] = useState<BotMissionTab>("queue");
+  const queueSummary = useBotQueueSummary(environmentId, active);
+  const openThread = useCallback(
+    (targetThreadId: ThreadId) => {
+      navigation.dispatch(StackActions.push("Thread", { environmentId, threadId: targetThreadId }));
+    },
+    [environmentId, navigation],
   );
-  const reconciledOverview = reconcileBotRouterOverviewWithShells(
-    overviewQuery.data,
-    environmentId,
-    threadShells,
+  const inspectorContent = useMemo(
+    () => ({
+      active: "mission",
+      panes: [
+        {
+          key: "mission",
+          render: () => (
+            <BotMissionInspector
+              environmentId={environmentId}
+              botName={botName}
+              activeTab={activeTab}
+              onTabChange={setActiveTab}
+              onOpenThread={openThread}
+              currentThreadId={threadId}
+            />
+          ),
+        },
+      ],
+    }),
+    [activeTab, botName, environmentId, openThread, threadId],
   );
-  const openThread = (threadId: ThreadId) => {
-    navigation.dispatch(StackActions.push("Thread", { environmentId, threadId }));
-  };
-  const openSupervision = (initialTab?: "ledger") => {
-    navigation.dispatch(
-      StackActions.push("BotSupervision", {
-        environmentId,
-        botName,
-        ...(initialTab !== undefined ? { initialTab } : {}),
-      }),
-    );
-  };
-  const inbox = useMobileBotInboxActions({
-    environmentId,
-    overview: reconciledOverview,
-    onRefresh: () => overviewQuery.refresh(),
-    onOpenThread: openThread,
-    currentThreadId: threadId,
-  });
-  const totalInboxCount = inbox.buckets.needsYou.length + inbox.buckets.updates.length;
-  // An empty dock must not mount its composer wrapper (ThreadDetailScreen adds padding for it) and
-  // a stable null keeps ThreadScreenHost's sameProps optimization working.
-  const composerAccessory = hasQueueDockContent({
-    items: totalInboxCount,
-    lanes: inbox.lanes.length,
-    receipts: inbox.settledReceipts.length,
-  }) ? (
-    <BotQueueDock
-      inbox={inbox}
-      onOpenThread={openThread}
-      onOpenSupervision={openSupervision}
-      onOpenLedger={() => openSupervision("ledger")}
-    />
-  ) : null;
+  const topBanner =
+    queueSummary.count > 0 ? (
+      <BotQueueBanner
+        count={queueSummary.count}
+        firstTitle={queueSummary.firstTitle}
+        onPress={() => {
+          setActiveTab("queue");
+          showInspector();
+        }}
+      />
+    ) : undefined;
   return (
-    <ThreadRouteScreen
-      botTab={{ ...botChrome, feedFooter: null, composerAccessory }}
-      route={{ params: routeParams }}
-    />
+    <>
+      <Inspector content={inspectorContent} />
+      <ThreadRouteScreen
+        botTab={{ ...botChrome, feedFooter: null, topBanner }}
+        route={{ params: routeParams }}
+      />
+    </>
   );
 }

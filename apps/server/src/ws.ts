@@ -1461,7 +1461,7 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
       Effect.forEach(
         projects,
         (project) =>
-          projectEnrichment.getAvailable(project.workspaceRoot).pipe(
+          projectEnrichment.getAvailable(project.workspaceRoot, { includeFavicon: false }).pipe(
             Effect.map((enrichment) => ({
               project: {
                 ...project,
@@ -2545,59 +2545,89 @@ export const layerServerConfigWsRpc = (options: {
               );
               return { providers: [] };
             }
-            if (input.refreshModels) {
-              yield* providerRegistry.invalidateModelCaches({
-                instanceId: input.instanceId,
-                cwd: input.cwd,
-                fresh: input.fresh,
-              });
-            }
             if (input.reloadSecrets === true && input.instanceId === undefined) {
               yield* invalidateSettingsSecrets(secretResolver, serverSettings.getSettings);
             }
             // Await refresh; RPC scope closure would interrupt a fork before the hub answered.
-            if (input.instanceId === undefined) {
-              yield* usageLimitSources.refresh;
-            }
-            let providers = yield* input.cwd !== undefined && input.instanceId !== undefined
-              ? providerRegistry.refreshWorkspaceSnapshot({
-                  instanceId: input.instanceId,
-                  cwd: input.cwd,
-                  scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
-                  fresh: input.fresh === true,
-                })
-              : input.reloadSecrets === true
-                ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
-                : input.instanceId !== undefined
-                  ? providerRegistry.refreshInstance(input.instanceId)
-                  : providerRegistry.refresh();
-            if (input.refreshModels) {
-              const instances = yield* providerInstances.listInstances;
-              for (const instance of instances) {
-                if (
-                  !instance.refreshModels ||
-                  (input.instanceId !== undefined && input.instanceId !== instance.instanceId) ||
-                  !providers.some(
-                    (provider) =>
-                      provider.instanceId === instance.instanceId &&
-                      provider.enabled &&
-                      provider.installed,
-                  )
-                )
-                  continue;
-                yield* instance.refreshModels().pipe(
-                  Effect.mapError(
-                    (error) =>
-                      new ProviderSetupError({
-                        instanceId: instance.instanceId,
-                        operation: "refresh-models",
-                        detail: error.detail,
-                      }),
-                  ),
-                );
-                providers = yield* providerRegistry.refreshInstance(instance.instanceId);
-              }
-            }
+            const [, providers] = yield* Effect.all(
+              [
+                input.instanceId === undefined ? usageLimitSources.refresh : Effect.void,
+                Effect.gen(function* () {
+                  if (input.refreshModels) {
+                    yield* providerRegistry.invalidateModelCaches({
+                      instanceId: input.instanceId,
+                      cwd: input.cwd,
+                      fresh: input.fresh,
+                    });
+                  }
+                  let providers = yield* input.cwd !== undefined && input.instanceId !== undefined
+                    ? providerRegistry.refreshWorkspaceSnapshot({
+                        instanceId: input.instanceId,
+                        cwd: input.cwd,
+                        scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
+                        fresh: input.fresh === true,
+                      })
+                    : input.reloadSecrets === true
+                      ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
+                      : input.instanceId !== undefined
+                        ? providerRegistry.refreshInstance(input.instanceId)
+                        : providerRegistry.refresh();
+                  if (input.refreshModels) {
+                    const instances = yield* providerInstances.listInstances;
+                    const targets = instances.flatMap((instance) =>
+                      instance.refreshModels &&
+                      (input.instanceId === undefined ||
+                        input.instanceId === instance.instanceId) &&
+                      providers.some(
+                        (provider) =>
+                          provider.instanceId === instance.instanceId &&
+                          provider.enabled &&
+                          provider.installed,
+                      )
+                        ? [
+                            {
+                              instanceId: instance.instanceId,
+                              refreshModels: instance.refreshModels,
+                            },
+                          ]
+                        : [],
+                    );
+                    if (targets.length > 0) {
+                      yield* Effect.forEach(
+                        targets,
+                        (target) =>
+                          target.refreshModels().pipe(
+                            Effect.mapError(
+                              (error) =>
+                                new ProviderSetupError({
+                                  instanceId: target.instanceId,
+                                  operation: "refresh-models",
+                                  detail: error.detail,
+                                }),
+                            ),
+                          ),
+                        { concurrency: "unbounded", discard: true },
+                      );
+                      const [singleTarget] = targets;
+                      if (singleTarget !== undefined && targets.length === 1) {
+                        providers = yield* providerRegistry.refreshInstance(
+                          singleTarget.instanceId,
+                        );
+                      } else {
+                        yield* Effect.forEach(
+                          targets,
+                          (target) => providerRegistry.refreshInstance(target.instanceId),
+                          { concurrency: "unbounded", discard: true },
+                        );
+                        providers = yield* providerRegistry.getProviders;
+                      }
+                    }
+                  }
+                  return providers;
+                }),
+              ],
+              { concurrency: "unbounded" },
+            );
             const { instanceId, cwd } = input;
             if (input.omitProviders === true && (instanceId === undefined || cwd === undefined)) {
               return { providers: [] };

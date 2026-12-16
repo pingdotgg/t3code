@@ -150,6 +150,32 @@ describe("file deep links", () => {
   });
 });
 
+describe("bot deep links", () => {
+  const { getStateFromPath } = NodeModule.createRequire(
+    NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
+  )("@react-navigation/core") as {
+    readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
+  };
+  const screens = {
+    Home: "",
+    Thread: "threads/:environmentId?/:threadId?",
+    Bot: "bot/:environmentId?",
+    BotSupervision: "bot/supervision/:environmentId?",
+    NotFound: "*",
+  };
+
+  it.each([
+    ["bot", "Bot", undefined],
+    ["bot/env-1", "Bot", "env-1"],
+    ["bot/supervision", "BotSupervision", undefined],
+    ["bot/supervision/env-1", "BotSupervision", "env-1"],
+  ])("routes /%s to %s", (path, name, environmentId) => {
+    expect(getStateFromPath(path, { screens })?.routes).toEqual([
+      { name, params: { environmentId }, path },
+    ]);
+  });
+});
+
 describe("cloud-only deep links", () => {
   it.each(["t3code://connect-onboarding"])("ignores %s without cloud config", (url) => {
     expect(shouldHandleAppLink(url, false)).toBe(false);

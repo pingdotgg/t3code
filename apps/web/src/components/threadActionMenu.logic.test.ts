@@ -142,7 +142,7 @@ describe("buildThreadActionMenuItems", () => {
     );
     expect(resumedGlobal).toEqual({
       botExcludedThreadIds: [],
-      botWatchedThreadIds: [threadB, threadA],
+      botWatchedThreadIds: [threadB],
     });
     expect(isThreadSupervisedByBot(threadA, { ...globalSettings, ...resumedGlobal })).toBe(true);
 
@@ -164,7 +164,7 @@ describe("buildThreadActionMenuItems", () => {
       "pause",
     );
     expect(pausedOptIn).toEqual({
-      botExcludedThreadIds: [],
+      botExcludedThreadIds: [threadA],
       botWatchedThreadIds: [threadB],
     });
     expect(isThreadSupervisedByBot(threadA, { ...optInSettings, ...pausedOptIn })).toBe(false);
@@ -438,7 +438,7 @@ describe("buildThreadActionMenuItems", () => {
       threads,
     });
     expect(optInView.supervised.map((thread) => thread.id)).toEqual(["idle-older"]);
-    expect(optInView.paused).toEqual([]);
+    expect(optInView.paused.map((thread) => thread.id)).toEqual(["paused-thread"]);
   });
 
   it("excludes settled, leftover bot:, and nested supervised threads", () => {

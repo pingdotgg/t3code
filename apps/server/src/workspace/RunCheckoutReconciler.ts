@@ -179,13 +179,27 @@ const make = Effect.gen(function* () {
             (current.workspace?.id ?? null) !== (expected.workspace?.id ?? null)
           )
             break;
-          yield* checkout.bind({
-            threadId,
-            cwd: target.checkoutPath,
-            expectedWorktreePath: current.worktreePath,
-            expectedWorkspaceRevisionId: current.workspace?.id ?? null,
-            ...(target.resourceId === undefined ? {} : { resourceId: target.resourceId }),
-          });
+          // RunFinalizationService refreshes local VCS status asynchronously right after reconcile returns.
+          const bindResult = yield* checkout
+            .bind(
+              {
+                threadId,
+                cwd: target.checkoutPath,
+                expectedWorktreePath: current.worktreePath,
+                expectedWorkspaceRevisionId: current.workspace?.id ?? null,
+                ...(target.resourceId === undefined ? {} : { resourceId: target.resourceId }),
+              },
+              { refreshLocalStatus: false },
+            )
+            .pipe(Effect.result);
+          if (bindResult._tag === "Failure") {
+            yield* Effect.logWarning("Failed to reconcile agent checkout changes", {
+              threadId,
+              runId,
+              cause: bindResult.failure,
+            });
+            break;
+          }
           if (target.checkoutPath !== target.identity.checkoutRoot)
             refreshed.push(target.checkoutPath);
           const next = yield* projections.getThreadShell(threadId);

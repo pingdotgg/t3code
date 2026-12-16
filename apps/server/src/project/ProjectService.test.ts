@@ -117,9 +117,17 @@ const layerTestFor = (
     | RepositoryIdentityResolver.RepositoryIdentityResolver
   >,
   realPaths = false,
+  enrichmentOptions?: ProjectEnrichmentService.ProjectEnrichmentServiceOptions,
 ) =>
   RuntimeLayer.layerProjectService.pipe(
-    Layer.provideMerge(ProjectEnrichmentService.layer),
+    Layer.provideMerge(
+      enrichmentOptions === undefined
+        ? ProjectEnrichmentService.layer
+        : Layer.effect(
+            ProjectEnrichmentService.ProjectEnrichmentService,
+            ProjectEnrichmentService.make(enrichmentOptions),
+          ),
+    ),
     Layer.provideMerge(realPaths ? WorkspacePaths.layer : layerWorkspacePaths),
     Layer.provideMerge(projectMetadataLayer),
     Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -278,6 +286,72 @@ it.effect("resolves only the requested active project page in creation order", (
         nextCursor: null,
       });
     }).pipe(Effect.scoped, Effect.provide(layerTestFor(metadata)));
+  }),
+);
+
+it.effect("listShells enriches repositoryIdentity without triggering favicon resolution", () =>
+  Effect.gen(function* () {
+    const faviconCalls = yield* Ref.make<ReadonlyArray<string>>([]);
+    const metadata = Layer.merge(
+      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        resolve: (workspaceRoot) =>
+          Effect.succeed({
+            canonicalKey: `example.test${workspaceRoot}`,
+            locator: {
+              source: "git-remote" as const,
+              remoteName: "origin",
+              remoteUrl: `https://example.test${workspaceRoot}.git`,
+            },
+            rootPath: workspaceRoot,
+          }),
+      }),
+      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+        invalidate: () => Effect.void,
+        resolvePath: (workspaceRoot) =>
+          Ref.update(faviconCalls, (calls) => [...calls, workspaceRoot]).pipe(
+            Effect.as(`${workspaceRoot}/favicon.svg`),
+          ),
+      }),
+    );
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ProjectService.ProjectService;
+      const enrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+      const completions = yield* EnrichmentCompletions;
+      const changes = yield* enrichment.subscribeChanges;
+      yield* sql`INSERT INTO projection_projects ${sql.insert([
+        {
+          project_id: "shell:1",
+          title: "Shell Project",
+          workspace_root: "/work/shell-only",
+          scripts_json: "[]",
+          created_at: "2026-10-01T00:00:00.000Z",
+          updated_at: "2026-10-01T00:00:00.000Z",
+          deleted_at: null,
+          auto_pull: 0,
+        },
+      ])}`;
+
+      const initial = yield* service.listShells();
+      assert.equal(initial.length, 1);
+      assert.isNull(initial[0]?.repositoryIdentity);
+
+      const resolved = yield* PubSub.take(changes);
+      assert.equal(resolved.workspaceRoot, "/work/shell-only");
+      assert.isTrue(resolved.repositoryIdentityResolved);
+
+      const enriched = yield* service.listShells();
+      assert.equal(enriched[0]?.repositoryIdentity?.canonicalKey, "example.test/work/shell-only");
+
+      yield* enrichment.request("/work/shell-sentinel");
+      for (;;) {
+        const peeked = yield* enrichment.peek("/work/shell-sentinel");
+        if (peeked.faviconPath !== null) break;
+        yield* Queue.take(completions);
+      }
+      assert.deepEqual(yield* Ref.get(faviconCalls), ["/work/shell-sentinel"]);
+    }).pipe(Effect.scoped, Effect.provide(layerTestFor(metadata, false, { concurrency: 1 })));
   }),
 );
 

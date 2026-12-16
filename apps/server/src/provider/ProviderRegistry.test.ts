@@ -2868,6 +2868,120 @@ it.layer(
     );
 
     it.effect(
+      "refreshes the model manifest and installer release sources concurrently during invalidateModelCaches",
+      () =>
+        Effect.gen(function* () {
+          const driver = ProviderDriverKind.make("codex");
+          const instanceId = ProviderInstanceId.make("codex_concurrent");
+          const manifestStarted = yield* Deferred.make<void>();
+          const releaseManifest = yield* Deferred.make<void>();
+          const installerStarted = yield* Deferred.make<void>();
+          const releaseInstaller = yield* Deferred.make<void>();
+          const provider = {
+            instanceId,
+            driver,
+            status: "ready",
+            enabled: true,
+            installed: true,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-06-10T00:00:00.000Z",
+            version: "1.0.0",
+            models: [],
+            slashCommands: [],
+            skills: [],
+          } as const satisfies ServerProvider;
+          const instance = {
+            instanceId,
+            driverKind: driver,
+            continuationIdentity: {
+              driverKind: driver,
+              continuationKey: "codex:instance:codex_concurrent",
+            },
+            displayName: undefined,
+            enabled: true,
+            snapshot: {
+              resolveMaintenance: () =>
+                Effect.succeed({
+                  ...makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: driver,
+                    packageName: "codex_concurrent-package",
+                  }),
+                  refreshLatestVersionSource: {
+                    key: "shared-installer",
+                    run: Deferred.succeed(installerStarted, undefined).pipe(
+                      Effect.andThen(Deferred.await(releaseInstaller)),
+                    ),
+                  },
+                }),
+              getSnapshot: Effect.succeed(provider),
+              refresh: Effect.succeed(provider),
+              streamChanges: Stream.empty,
+              applyUsageLimits: () => Effect.void,
+            },
+            orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          } satisfies ProviderInstance;
+          const layerInstanceRegistry = Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            {
+              getInstance: (candidateId) =>
+                Effect.succeed(candidateId === instanceId ? instance : undefined),
+              listInstances: Effect.succeed([instance]),
+              listUnavailable: Effect.succeed([]),
+              streamChanges: Stream.empty,
+              subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+            },
+          );
+          const layerModelManifest = Layer.succeed(ModelManifest.ModelManifest, {
+            current: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+            refresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+            forceRefresh: Deferred.succeed(manifestStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseManifest)),
+              Effect.as(ModelManifest.BUNDLED_MODEL_MANIFEST),
+            ),
+            refreshOnDemand: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+            refreshInBackground: Effect.void,
+          });
+          const layerLatestVersions = Layer.effect(
+            ProviderLatestVersions.ProviderLatestVersions,
+            ProviderLatestVersions.make([["codex_concurrent-package", "1.0.0"]]),
+          );
+
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
+            const pending = yield* registry.invalidateModelCaches({}).pipe(Effect.forkChild);
+
+            yield* Deferred.await(manifestStarted);
+            yield* Deferred.await(installerStarted);
+            yield* Deferred.succeed(releaseManifest, undefined);
+            yield* Deferred.succeed(releaseInstaller, undefined);
+            yield* Fiber.join(pending);
+
+            assert.strictEqual(
+              yield* latestVersions.cached("codex_concurrent-package", Effect.succeed("2.0.0")),
+              "2.0.0",
+            );
+          }).pipe(
+            Effect.provide(
+              ProviderRegistry.layer.pipe(
+                Layer.provideMerge(layerInstanceRegistry),
+                Layer.provideMerge(layerModelManifest),
+                Layer.provideMerge(layerLatestVersions),
+                Layer.provide(layerUnusedMutator),
+                Layer.provideMerge(
+                  ServerConfig.layerTest(process.cwd(), {
+                    prefix: "t3-provider-registry-concurrent-cache-",
+                  }),
+                ),
+                Layer.provideMerge(NodeServices.layer),
+              ),
+            ),
+          );
+        }),
+    );
+
+    it.effect(
       "a second request for a cwd being scanned gets its result, even if the first leaves",
       () =>
         Effect.gen(function* () {

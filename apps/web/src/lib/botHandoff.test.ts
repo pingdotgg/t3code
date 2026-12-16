@@ -1,7 +1,12 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
+import type { MessageResolver } from "../i18n/messages";
+
 import {
+  buildBotIssuePrompt,
+  buildBotWorkItemPrompt,
   getBotHandoffVersion,
   mergeBotHandoffPrompt,
   queueBotHandoff,
@@ -68,5 +73,58 @@ describe("mergeBotHandoffPrompt", () => {
   it("keeps the existing draft when the incoming prompt is blank", () => {
     expect(mergeBotHandoffPrompt("my own note", "   ")).toBe("my own note");
     expect(mergeBotHandoffPrompt(null, "")).toBe("");
+  });
+});
+
+describe("localized Bot handoff prompts", () => {
+  it("builds English work item prompts by default", () => {
+    expect(
+      buildBotWorkItemPrompt({
+        title: "Fix the build",
+        workItemId: "wi:1",
+        projectTitle: "Platform",
+        intent: "implement",
+      }),
+    ).toBe(
+      [
+        "Pick up this work item and drive it to delivery.",
+        "Work item: Fix the build",
+        "Work item id: wi:1",
+        "Project: Platform",
+      ].join("\n"),
+    );
+  });
+
+  it("resolves work item and issue prompts through the supplied message resolver", () => {
+    const translate = ((message: Parameters<MessageResolver>[0]) => {
+      const english = mSource(message);
+      if (typeof english !== "string") return english;
+      if (english.startsWith("Pick up this work item")) return "接手这个工作项并推进到交付。";
+      if (english.startsWith("Research this issue")) return "调研这个问题并在改代码前汇报影响面。";
+      return english.replace("Work item", "工作项").replace("Issue", "问题");
+    }) as MessageResolver;
+
+    expect(
+      buildBotWorkItemPrompt(
+        {
+          title: "Fix the build",
+          workItemId: "wi:1",
+          intent: "implement",
+        },
+        translate,
+      ),
+    ).toBe(["接手这个工作项并推进到交付。", "工作项: Fix the build", "工作项 id: wi:1"].join("\n"));
+
+    expect(
+      buildBotIssuePrompt(
+        {
+          provider: "github",
+          issueId: "42",
+          url: "https://github.com/acme/app/issues/42",
+          intent: "research",
+        },
+        translate,
+      ),
+    ).toContain("调研这个问题并在改代码前汇报影响面。");
   });
 });

@@ -298,6 +298,7 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { filterNonBotProjects } from "../lib/bot";
 import { BotPetIcon } from "./bot/BotPetIcon";
+import { BotEmptyWelcome } from "./bot/BotEmptyWelcome";
 import { DraftBotSupervisionToggle } from "./bot/DraftBotSupervisionToggle";
 import { useNavigateToMainApp } from "./sidebar/mainAppLocation";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -564,6 +565,8 @@ type ChatViewProps =
       embedded?: SideChatParentPanel;
       /** Dedicated clean `/bot` page mode: hides right panels, branch controls, and renders Bot header utilities. */
       botPage?: boolean;
+      /** Hides the legacy Bot details card and queue dock in favor of the page's Mission panel. */
+      hideLegacyBotDetails?: boolean;
       botHeaderAddon?: ReactNode;
       botHeaderTrailing?: ReactNode;
       botSubHeader?: ReactNode;
@@ -580,6 +583,7 @@ type ChatViewProps =
       forceExpandedMobileComposer?: boolean;
       embedded?: never;
       botPage?: never;
+      hideLegacyBotDetails?: never;
       botHeaderAddon?: never;
       botHeaderTrailing?: never;
       botSubHeader?: never;
@@ -670,6 +674,7 @@ export default function ChatView(props: ChatViewProps) {
     forceExpandedMobileComposer = false,
     embedded: parentPanel,
     botPage = false,
+    hideLegacyBotDetails,
     botHeaderAddon,
     botHeaderTrailing,
     botSubHeader,
@@ -677,6 +682,7 @@ export default function ChatView(props: ChatViewProps) {
     botComposerAccessory,
   } = props;
   const embedded = parentPanel !== undefined;
+  const hideLegacyBotChrome = botPage && hideLegacyBotDetails !== false;
   const view = useOwnerWindow();
   // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
   // only the main window's chat follows the app's route and takes app-wide actions.
@@ -1996,7 +2002,7 @@ export default function ChatView(props: ChatViewProps) {
           })
         : null;
   const activeRunPreparing = activeActivityRun?.status === "preparing";
-  const sendQueuesBehindSetup =
+  const activeRunQueuesBehindSetup =
     isServerThread && (activeRunPreparing || activeActivityRun?.status === "starting");
   const [setupQueueSendThreadKey, setSetupQueueSendThreadKey] = useState<string | null>(null);
   const downloadFileAttachment = async (attachment: ChatFileAttachment) => {
@@ -2121,6 +2127,7 @@ export default function ChatView(props: ChatViewProps) {
   const {
     worktreeSetup,
     isPreparingWorktree,
+    queuesBehindSetup: sendQueuesBehindSetup,
     blocksSend: worktreeSetupBlocksSend,
     retryableRunIds: retryableWorkspacePreparationRunIds,
     begin: beginWorktreeSetup,
@@ -2135,7 +2142,7 @@ export default function ChatView(props: ChatViewProps) {
     serverProjection,
     activityRun: activeActivityRun,
     localPreparing: isLocallyPreparingWorktree,
-    sendQueuesBehindSetup,
+    sendQueuesBehindSetup: activeRunQueuesBehindSetup,
     // Include optimistic sends to retire the row before the server echo.
     userMessages: timelineMessages.filter((message) => message.role === "user"),
   });
@@ -2406,6 +2413,11 @@ export default function ChatView(props: ChatViewProps) {
 
   const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
     useComposerFocus(composerRef);
+  const selectBotEmptyPrompt = (prompt: string) => {
+    setComposerDraftPrompt(routeThreadRef, prompt);
+    focusComposerStable();
+  };
+  const selectBotEmptyPromptStable = useStableCallback(selectBotEmptyPrompt);
   const canInterruptRunningThread =
     canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
   const onInterrupt = async () => {
@@ -4306,7 +4318,10 @@ export default function ChatView(props: ChatViewProps) {
   );
   const effectiveBotComposerAccessory =
     botComposerAccessory ??
-    (botPage && botDetailsRuntime !== undefined && !inlineDetailsPanelOpen ? (
+    (botPage &&
+    !hideLegacyBotChrome &&
+    botDetailsRuntime !== undefined &&
+    !inlineDetailsPanelOpen ? (
       <BotQueueDock
         inbox={botDetailsRuntime.inbox}
         onOpenPanel={openBotDetailsPanelStable}
@@ -4429,7 +4444,7 @@ export default function ChatView(props: ChatViewProps) {
                       </Button>
                     </SharedTooltipTrigger>
                   ) : null}
-                  {botHeaderPanelControls}
+                  {hideLegacyBotChrome ? null : botHeaderPanelControls}
                 </div>
               </div>
             ) : (
@@ -4663,6 +4678,16 @@ export default function ChatView(props: ChatViewProps) {
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
                   hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
+                  emptyState={
+                    botPage ? (
+                      <BotEmptyWelcome
+                        botName={botDisplayName}
+                        botIcon={settings.botIcon}
+                        globalSupervision={settings.botGlobalSupervision}
+                        onSelectPrompt={selectBotEmptyPromptStable}
+                      />
+                    ) : null
+                  }
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
                   {...(threadHistoryControls === undefined
@@ -5106,7 +5131,7 @@ export default function ChatView(props: ChatViewProps) {
                   />
                 )}
 
-                {botPage || isActiveBot ? (
+                {hideLegacyBotChrome ? null : botPage || isActiveBot ? (
                   <BotDetailsPanel
                     anchor={threadPanelPopoverAnchorRef}
                     handle={threadPanelPopoverHandle}

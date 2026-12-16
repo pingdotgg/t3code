@@ -4,26 +4,34 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   RuntimeRequestId,
   SourceControlProviderKind,
   ThreadId,
   ThreadWorkspaceRevision,
+  TurnItemId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
+  type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
@@ -454,6 +462,123 @@ const stubAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
   openSession: () => Effect.die("unused"),
 };
 
+const makeRealSettlementEnv = Effect.fn("makeRealSettlementEnv")(function* (options: {
+  readonly name: string;
+  readonly settings?: Partial<ServerSettingsValue>;
+  readonly fileExists?: (targetPath: string) => boolean;
+  readonly runSetupScript?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
+}) {
+  const activation = yield* Deferred.make<void>();
+  const snapshotReads = yield* Queue.unbounded<number>();
+  const candidateReads = yield* Queue.unbounded<ThreadId | undefined>();
+  const settings: Partial<ServerSettingsValue> = {
+    sidebarAutoSettleOnMerge: false,
+    sidebarAutoSettleAfterDays: null,
+    ...options.settings,
+  };
+
+  const layerDb = SqlitePersistence.layerMemory;
+  const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const layerServerSettings = ServerSettings.layerTest(settings);
+  const layerCore = ProviderReplayHarness.layerWithRegistry(
+    { name: options.name },
+    ProviderAdapterRegistry.layerFromAdapters([stubAdapter]),
+    {
+      databaseLayer: layerDb,
+      runEffectWorker: false,
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getSettlementCandidates: (tid) =>
+          store
+            .getSettlementCandidates(tid)
+            .pipe(Effect.tap(() => Queue.offer(candidateReads, tid))),
+        getShellSnapshot: (readOptions) =>
+          store
+            .getShellSnapshot(readOptions)
+            .pipe(Effect.tap((snap) => Queue.offer(snapshotReads, snap.threads.length))),
+      }),
+      settings,
+    },
+  );
+  const layerProjects = ProjectStore.layer.pipe(Layer.provide(layerDb));
+  const layerPending = PendingSettleScripts.layer.pipe(Layer.provide(layerDb));
+  const layerExternal = Layer.mergeAll(
+    layerServerSettings,
+    ServerConfig.layerTest("/test", { prefix: "t3-settlement-" }).pipe(Layer.provide(layerNode)),
+    Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
+    FileSystem.layerNoop({
+      exists: (targetPath) => Effect.sync(() => options.fileExists?.(targetPath) ?? false),
+    }),
+    Path.layer,
+    Layer.succeed(Previews.PreviewManager, {
+      stopForThread: () => Effect.void,
+    } as unknown as Previews.PreviewManager["Service"]),
+    Layer.succeed(Tasks.ScheduledTaskService, {
+      list: () => Effect.succeed([]),
+      cancel: () => Effect.void,
+    } as unknown as Tasks.ScheduledTaskService["Service"]),
+    Layer.effect(DeviceService.DeviceService, DeviceService.makeWithHosts(new Map())).pipe(
+      Layer.provide(Layer.mergeAll(layerNode, layerServerSettings)),
+    ),
+    Layer.effect(
+      PortScanner.PortDiscovery,
+      Effect.map(PortScanner.PortDiscovery, (scanner) => ({
+        ...scanner,
+        scan: () => Effect.succeed([]),
+      })),
+    ).pipe(Layer.provide(PortScanner.layerTest)),
+    Layer.succeed(TerminalManager.TerminalManager, {
+      closeOnSettle: () => Effect.void,
+      hasActiveSubprocess: () => Effect.succeed(false),
+      listMetadata: Effect.succeed([]),
+      subscribeMetadata: ((listener: (event: unknown) => Effect.Effect<void>) =>
+        listener({ type: "snapshot", terminals: [] }).pipe(
+          Effect.as(() => {}),
+        )) as unknown as TerminalManager.TerminalManager["Service"]["subscribeMetadata"],
+    } as unknown as TerminalManager.TerminalManager["Service"]),
+    Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
+      runForThread: options.runSetupScript ?? (() => Effect.succeed({ status: "no-script" })),
+    }),
+    Layer.succeed(GitManager.GitManager, {
+      branchPullRequest: () => Effect.succeed(null),
+      invalidateStatus: () => Effect.void,
+    } as unknown as GitManager.GitManager["Service"]),
+    Layer.succeed(PullRequestService.PullRequestService, {
+      summary: () => Effect.die("unused"),
+      subscribeMerges: Effect.succeed(Stream.empty),
+      subscribeRefreshes: Stream.empty,
+    } as unknown as PullRequestService.PullRequestService["Service"]),
+    Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+      resolve: () =>
+        Effect.succeed({
+          canonicalKey: "example.test/owner/repository",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "https://example.test/owner/repository.git",
+          },
+          provider: SourceControlProviderKind.make("github"),
+        }),
+    }),
+  );
+  const layerCleanup = Cleanup.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(layerCore, layerExternal, layerProjects, layerPending).pipe(
+        Layer.provideMerge(layerNode),
+      ),
+    ),
+  );
+  const layerTest = Layer.mergeAll(
+    layerCore,
+    layerProjects,
+    layerPending,
+    layerCleanup,
+    layerExternal,
+  ).pipe(Layer.provideMerge(layerNode));
+
+  return { layer: layerTest, activation, snapshotReads, candidateReads };
+});
+
 it.effect(
   "clears held settle scripts once covered and preserves unwritten multi-repo targets across holds",
   () =>
@@ -515,132 +640,41 @@ it.effect(
             })),
           });
 
-        const activation = yield* Deferred.make<void>();
-        const snapshotReads = yield* Queue.unbounded<number>();
         const scriptRuns =
           yield* Queue.unbounded<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput>();
         let retryFrontendAttempts = 0;
         let frontendExistsChecks = 0;
 
-        const layerDb = SqlitePersistence.layerMemory;
-        const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-        const layerServerSettings = ServerSettings.layerTest({
-          sidebarAutoSettleOnMerge: false,
-          sidebarAutoSettleAfterDays: null,
-        });
-        const layerCore = ProviderReplayHarness.layerWithRegistry(
-          { name: "settlement-multi-repo" },
-          ProviderAdapterRegistry.layerFromAdapters([stubAdapter]),
-          {
-            databaseLayer: layerDb,
-            runEffectWorker: false,
-            wrapProjectionStore: (store) => ({
-              ...store,
-              getShellSnapshot: (readOptions) =>
-                store
-                  .getShellSnapshot(readOptions)
-                  .pipe(Effect.tap((snap) => Queue.offer(snapshotReads, snap.threads.length))),
-            }),
-            settings: {
-              sidebarAutoSettleOnMerge: false,
-              sidebarAutoSettleAfterDays: null,
-            },
+        const {
+          layer: layerTest,
+          activation,
+          snapshotReads,
+        } = yield* makeRealSettlementEnv({
+          name: "settlement-multi-repo",
+          fileExists: (targetPath) => {
+            if (targetPath === frontendPath) frontendExistsChecks += 1;
+            return existingPaths.has(targetPath);
           },
-        );
-        const layerProjects = ProjectStore.layer.pipe(Layer.provide(layerDb));
-        const layerPending = PendingSettleScripts.layer.pipe(Layer.provide(layerDb));
-        const layerExternal = Layer.mergeAll(
-          layerServerSettings,
-          ServerConfig.layerTest("/test", { prefix: "t3-settlement-" }).pipe(
-            Layer.provide(layerNode),
-          ),
-          Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
-          FileSystem.layerNoop({
-            exists: (targetPath) =>
-              Effect.sync(() => {
-                if (targetPath === frontendPath) frontendExistsChecks += 1;
-                return existingPaths.has(targetPath);
+          runSetupScript: (input) =>
+            Queue.offer(scriptRuns, input).pipe(
+              Effect.map(() => {
+                if (input.worktreePath === retryFrontendPath) {
+                  retryFrontendAttempts += 1;
+                  return {
+                    status: "started" as const,
+                    scriptId: "teardown",
+                    scriptName: "Teardown",
+                    scriptCommand: "echo teardown",
+                    cwd: input.worktreePath,
+                    async: false,
+                    terminalId: `term-fe-${retryFrontendAttempts}`,
+                    commandWritten: Effect.succeed(retryFrontendAttempts > 1),
+                  };
+                }
+                return { status: "no-script" as const };
               }),
-          }),
-          Path.layer,
-          Layer.succeed(Previews.PreviewManager, {
-            stopForThread: () => Effect.void,
-          } as unknown as Previews.PreviewManager["Service"]),
-          Layer.succeed(Tasks.ScheduledTaskService, {
-            list: () => Effect.succeed([]),
-            cancel: () => Effect.void,
-          } as unknown as Tasks.ScheduledTaskService["Service"]),
-          Layer.succeed(DeviceService.DeviceService, {
-            sessionsForThread: () => Effect.succeed([]),
-            closeRetired: () => Effect.void,
-          } as unknown as DeviceService.DeviceService["Service"]),
-          PortScanner.layerTest,
-          Layer.succeed(TerminalManager.TerminalManager, {
-            closeOnSettle: () => Effect.void,
-            hasActiveSubprocess: () => Effect.succeed(false),
-            listMetadata: Effect.succeed([]),
-            subscribeMetadata: ((listener: (event: unknown) => Effect.Effect<void>) =>
-              listener({ type: "snapshot", terminals: [] }).pipe(
-                Effect.as(() => {}),
-              )) as unknown as TerminalManager.TerminalManager["Service"]["subscribeMetadata"],
-          } as unknown as TerminalManager.TerminalManager["Service"]),
-          Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
-            runForThread: (input) =>
-              Queue.offer(scriptRuns, input).pipe(
-                Effect.map(() => {
-                  if (input.worktreePath === retryFrontendPath) {
-                    retryFrontendAttempts += 1;
-                    return {
-                      status: "started" as const,
-                      scriptId: "teardown",
-                      scriptName: "Teardown",
-                      scriptCommand: "echo teardown",
-                      cwd: input.worktreePath,
-                      async: false,
-                      terminalId: `term-fe-${retryFrontendAttempts}`,
-                      commandWritten: Effect.succeed(retryFrontendAttempts > 1),
-                    };
-                  }
-                  return { status: "no-script" as const };
-                }),
-              ),
-          }),
-          Layer.succeed(GitManager.GitManager, {
-            branchPullRequest: () => Effect.succeed(null),
-            invalidateStatus: () => Effect.void,
-          } as unknown as GitManager.GitManager["Service"]),
-          Layer.succeed(PullRequestService.PullRequestService, {
-            summary: () => Effect.die("unused"),
-            subscribeMerges: Effect.succeed(Stream.empty),
-            subscribeRefreshes: Stream.empty,
-          } as unknown as PullRequestService.PullRequestService["Service"]),
-          Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
-            resolve: () =>
-              Effect.succeed({
-                canonicalKey: "example.test/owner/repository",
-                locator: {
-                  source: "git-remote",
-                  remoteName: "origin",
-                  remoteUrl: "https://example.test/owner/repository.git",
-                },
-                provider: SourceControlProviderKind.make("github"),
-              }),
-          }),
-        );
-        const layerCleanup = Cleanup.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(layerCore, layerExternal, layerProjects, layerPending).pipe(
-              Layer.provideMerge(layerNode),
             ),
-          ),
-        );
-        const layerTest = Layer.mergeAll(
-          layerCore,
-          layerProjects,
-          layerPending,
-          layerCleanup,
-          layerExternal,
-        ).pipe(Layer.provideMerge(layerNode));
+        });
 
         yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -819,6 +853,291 @@ it.effect(
           yield* Effect.yieldNow;
           yield* service.drain;
           assert.isFalse(pending.has(ThreadId.make("multi-unwritten")));
+        }).pipe(Effect.provide(layerTest));
+      }),
+    ),
+);
+
+function seedUsageLimitChild(input: {
+  readonly id: string;
+  readonly parentId: string;
+  readonly now: DateTime.Utc;
+  readonly resetAt: string;
+  readonly armed: boolean;
+}) {
+  return Effect.gen(function* () {
+    const eventSink = yield* EventSink.EventSinkV2;
+    const projectId = ProjectId.make("project-1");
+    const parentId = ThreadId.make(input.parentId);
+    const childId = ThreadId.make(input.id);
+    const runId = RunId.make(`run:${input.id}`);
+    const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    const makeAppThread = (
+      id: ThreadId,
+      lineage: OrchestrationV2AppThread["lineage"],
+      limitRecovery?: OrchestrationV2AppThread["limitRecovery"],
+    ): OrchestrationV2AppThread => ({
+      id,
+      projectId,
+      title: id,
+      providerInstanceId: modelSelection.instanceId,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage,
+      forkedFrom: null,
+      createdBy: "user",
+      creationSource: "web",
+      createdAt: input.now,
+      updatedAt: input.now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+      ...(limitRecovery !== undefined ? { limitRecovery } : {}),
+    });
+    const parent = makeAppThread(parentId, {
+      rootThreadId: parentId,
+      parentThreadId: null,
+      relationshipToParent: null,
+    });
+    const child = makeAppThread(
+      childId,
+      {
+        rootThreadId: parentId,
+        parentThreadId: parentId,
+        relationshipToParent: "subagent",
+      },
+      input.armed
+        ? {
+            runId,
+            resetAt: input.resetAt,
+            autoResume: true,
+            snooze: false,
+          }
+        : undefined,
+    );
+    const run: OrchestrationV2Run = {
+      id: runId,
+      threadId: childId,
+      ordinal: 1,
+      providerInstanceId: modelSelection.instanceId,
+      modelSelection,
+      providerThreadId: null,
+      userMessageId: MessageId.make(`message:${input.id}`),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "failed",
+      requestedAt: input.now,
+      startedAt: input.now,
+      completedAt: input.now,
+      checkpointId: null,
+      contextHandoffId: null,
+    };
+    yield* eventSink.write({
+      events: [
+        {
+          type: "thread.created",
+          id: EventId.make(`created:${parentId}`),
+          threadId: parentId,
+          occurredAt: input.now,
+          payload: parent,
+        },
+        {
+          type: "thread.created",
+          id: EventId.make(`created:${childId}`),
+          threadId: childId,
+          occurredAt: input.now,
+          payload: child,
+        },
+        {
+          type: "run.created",
+          id: EventId.make(`created:${runId}`),
+          threadId: childId,
+          occurredAt: input.now,
+          payload: run,
+        },
+        {
+          type: "turn-item.updated",
+          id: EventId.make(`error:${runId}`),
+          threadId: childId,
+          occurredAt: input.now,
+          payload: {
+            id: TurnItemId.make(`error:${runId}`),
+            type: "error",
+            threadId: childId,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "failed",
+            title: "Usage limit reached",
+            startedAt: input.now,
+            completedAt: input.now,
+            updatedAt: input.now,
+            failure: {
+              class: "usage_limit",
+              message: "Plan limit reached.",
+              code: "usageLimitExceeded",
+              retryable: null,
+              resetAt: input.resetAt,
+            },
+          },
+        },
+      ],
+    });
+    return { parentId, childId, runId };
+  });
+}
+
+it.effect("skips auto-settling a failed delegated child armed for usage-limit auto-resume", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const nowIso = "2026-08-28T12:00:00.000Z";
+      const nowUtc = DateTime.makeUnsafe(nowIso);
+      yield* TestClock.setTime(Date.parse(nowIso));
+      const {
+        layer: layerTest,
+        activation,
+        candidateReads,
+      } = yield* makeRealSettlementEnv({
+        name: "settlement-armed-usage-limit",
+        settings: { autoResumeLimitedThreads: false },
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const { childId } = yield* seedUsageLimitChild({
+          id: "armed-limit-child",
+          parentId: "armed-limit-parent",
+          now: nowUtc,
+          resetAt: "2026-08-29T12:00:00.000Z",
+          armed: true,
+        });
+        const service = yield* ThreadSettlementService.make;
+        yield* service.start();
+        yield* Deferred.succeed(activation, undefined);
+        yield* Queue.take(candidateReads);
+        yield* service.drain;
+        assert.isNull((yield* orchestrator.getThreadProjection(childId)).thread.settledOverride);
+      }).pipe(Effect.provide(layerTest));
+    }),
+  ),
+);
+
+it.effect(
+  "skips auto-settling an unarmed usage-limit failed delegated child when auto-resume applies unless stopped",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const nowIso = "2026-08-28T12:00:00.000Z";
+        const nowUtc = DateTime.makeUnsafe(nowIso);
+        yield* TestClock.setTime(Date.parse(nowIso));
+        const {
+          layer: layerTest,
+          activation,
+          candidateReads,
+        } = yield* makeRealSettlementEnv({
+          name: "settlement-unarmed-usage-limit",
+          settings: { autoResumeLimitedThreads: true },
+        });
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const { childId, runId } = yield* seedUsageLimitChild({
+            id: "unarmed-limit-child",
+            parentId: "unarmed-limit-parent",
+            now: nowUtc,
+            resetAt: "2026-08-29T12:00:00.000Z",
+            armed: false,
+          });
+          const markerId = ThreadId.make("unarmed-limit-marker");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create:marker"),
+            threadId: markerId,
+            projectId: ProjectId.make("project-1"),
+            title: "marker",
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          const service = yield* ThreadSettlementService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Queue.take(candidateReads);
+          yield* service.drain;
+          assert.isNull((yield* orchestrator.getThreadProjection(childId)).thread.settledOverride);
+
+          yield* eventSink.write({
+            events: [
+              {
+                type: "turn-item.updated",
+                id: EventId.make(`interrupt:${runId}`),
+                threadId: childId,
+                occurredAt: nowUtc,
+                payload: {
+                  id: TurnItemId.make(`interrupt:${runId}`),
+                  type: "run_interrupt_request",
+                  threadId: childId,
+                  runId,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 2,
+                  status: "completed",
+                  title: "Stopping",
+                  message: "Stopping",
+                  startedAt: nowUtc,
+                  completedAt: nowUtc,
+                  updatedAt: nowUtc,
+                },
+              },
+            ],
+          });
+          const settledFiber = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter((event) => event.type === "thread.settled" && event.threadId === childId),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkChild,
+          );
+          yield* Effect.yieldNow;
+          const markerThread = (yield* orchestrator.getThreadProjection(markerId)).thread;
+          yield* eventSink.write({
+            events: [
+              {
+                type: "thread.settled",
+                id: EventId.make("event:marker:settled"),
+                threadId: markerId,
+                occurredAt: nowUtc,
+                payload: {
+                  ...markerThread,
+                  settledOverride: "settled",
+                  settledAt: nowUtc,
+                  updatedAt: nowUtc,
+                },
+              },
+            ],
+          });
+          yield* Fiber.join(settledFiber);
+          yield* service.drain;
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(childId)).thread.settledOverride,
+            "settled",
+          );
         }).pipe(Effect.provide(layerTest));
       }),
     ),

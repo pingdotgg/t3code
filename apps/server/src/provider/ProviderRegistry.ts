@@ -1545,45 +1545,56 @@ export const layer = Layer.effect(
     const invalidateModelCaches = Effect.fn("ProviderRegistry.invalidateModelCaches")(function* (
       input: Parameters<ProviderRegistry["Service"]["invalidateModelCaches"]>[0],
     ) {
-      yield* manifestService.forceRefresh;
-      const instances = yield* instanceRegistry.listInstances;
-      const resolved = yield* Effect.forEach(
-        instances.filter(
-          (instance) => input.instanceId === undefined || input.instanceId === instance.instanceId,
-        ),
-        (instance) =>
+      const [, resolved] = yield* Effect.all(
+        [
+          manifestService.forceRefresh,
           Effect.gen(function* () {
-            yield* instance.invalidateCaches ?? Effect.void;
-            // Instance and full refreshes resolve installer metadata fresh
-            // themselves; a cached workspace refresh needs it resolved here.
-            const maintenance = yield* instance.snapshot.resolveMaintenance({
-              fresh:
-                input.instanceId !== undefined && input.cwd !== undefined && input.fresh !== true,
-            });
-            return { instance, maintenance };
+            const instances = yield* instanceRegistry.listInstances;
+            const resolved = yield* Effect.forEach(
+              instances.filter(
+                (instance) =>
+                  input.instanceId === undefined || input.instanceId === instance.instanceId,
+              ),
+              (instance) =>
+                Effect.gen(function* () {
+                  yield* instance.invalidateCaches ?? Effect.void;
+                  // Instance and full refreshes resolve installer metadata fresh
+                  // themselves; a cached workspace refresh needs it resolved here.
+                  const maintenance = yield* instance.snapshot.resolveMaintenance({
+                    fresh:
+                      input.instanceId !== undefined &&
+                      input.cwd !== undefined &&
+                      input.fresh !== true,
+                  });
+                  return { instance, maintenance };
+                }),
+              { concurrency: "unbounded" },
+            );
+            if (yield* updateChecksEnabled) {
+              // The version cache shares a key's run in flight, so instances on one installation (and
+              // a second check started meanwhile) wait for a single refresh before reading versions.
+              yield* Effect.forEach(
+                new Map(
+                  resolved.flatMap(({ instance, maintenance }) =>
+                    instance.enabled && maintenance.refreshLatestVersionSource
+                      ? [
+                          [
+                            maintenance.refreshLatestVersionSource.key,
+                            maintenance.refreshLatestVersionSource.run,
+                          ] as const,
+                        ]
+                      : [],
+                  ),
+                ),
+                ([key, run]) => latestVersions.cached(key, Effect.as(run, null)),
+                { concurrency: "unbounded", discard: true },
+              );
+            }
+            return resolved;
           }),
+        ],
         { concurrency: "unbounded" },
       );
-      if (yield* updateChecksEnabled) {
-        // The version cache shares a key's run in flight, so instances on one installation (and
-        // a second check started meanwhile) wait for a single refresh before reading versions.
-        yield* Effect.forEach(
-          new Map(
-            resolved.flatMap(({ instance, maintenance }) =>
-              instance.enabled && maintenance.refreshLatestVersionSource
-                ? [
-                    [
-                      maintenance.refreshLatestVersionSource.key,
-                      maintenance.refreshLatestVersionSource.run,
-                    ] as const,
-                  ]
-                : [],
-            ),
-          ),
-          ([key, run]) => latestVersions.cached(key, Effect.as(run, null)),
-          { concurrency: "unbounded", discard: true },
-        );
-      }
       yield* Effect.forEach(
         resolved.flatMap(({ maintenance }) => latestProviderVersionCacheKeys(maintenance)),
         latestVersions.invalidate,

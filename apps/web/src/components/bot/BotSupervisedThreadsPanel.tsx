@@ -96,7 +96,7 @@ const HEALTH_LABELS: Readonly<Record<BotWatchdogHealthStatus, string | Msg>> = {
   degraded: msg`Degraded`,
   stalled: msg`Stalled`,
   awaiting_confirmation: msg`Needs confirmation`,
-  circuit_open: msg`Circuit open`,
+  circuit_open: msg`Auto-retry paused`,
   muted: msg({ context: "watchdog target muted state" })`Muted`,
 };
 
@@ -360,6 +360,7 @@ export function BotSupervisedThreadsPanel({
     const project = projectsById.get(thread.projectId);
     const isBusy = busyThreadId === thread.id;
     const lane = laneByTarget.get(String(thread.id));
+    const laneExists = lane?.laneExists === true;
     const watchdogTarget =
       watchdogByThread.get(String(thread.id)) ??
       (lane !== undefined ? watchdogByThread.get(String(lane.laneThreadId)) : undefined);
@@ -447,21 +448,23 @@ export function BotSupervisedThreadsPanel({
         </Tooltip>
         {canManage ? (
           <div className="pointer-events-none absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
-            <SharedTooltipTrigger
-              label={gt`Open supervision lane`}
-              side="left"
-              render={
-                <ThreadDetailsControl
-                  size="icon-xs"
-                  variant="ghost"
-                  part="icon"
-                  aria-label={gt`Open supervision lane`}
-                  onClick={() => openLane(thread.id)}
-                >
-                  <LayersIcon className="size-3.5" aria-hidden strokeWidth={1.5} />
-                </ThreadDetailsControl>
-              }
-            />
+            {laneExists ? (
+              <SharedTooltipTrigger
+                label={gt`Open supervision lane`}
+                side="left"
+                render={
+                  <ThreadDetailsControl
+                    size="icon-xs"
+                    variant="ghost"
+                    part="icon"
+                    aria-label={gt`Open supervision lane`}
+                    onClick={() => openLane(thread.id)}
+                  >
+                    <LayersIcon className="size-3.5" aria-hidden strokeWidth={1.5} />
+                  </ThreadDetailsControl>
+                }
+              />
+            ) : null}
             <SharedTooltipTrigger
               label={actionLabel}
               side="left"
@@ -533,7 +536,9 @@ export function BotSupervisedThreadsPanel({
             <span data-privacy="title" className="block font-medium">
               {botName}
             </span>
-            <span className="block text-muted-foreground">{gt`Bot self-check`}</span>
+            <span className="block text-muted-foreground">
+              {gt`${{ name: botName }} self-check`}
+            </span>
             <span className="block text-muted-foreground">{gt`Watchdog`}</span>
           </TooltipPopup>
         </Tooltip>

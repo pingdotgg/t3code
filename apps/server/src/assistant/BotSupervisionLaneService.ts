@@ -8,10 +8,12 @@ import {
   type BotRouterConfirmIssueCreateResult,
   type BotRouterDismissInboxItemResult,
   type BotRouterDismissInboxItemsResult,
+  type BotRouterInboxApprovalPayload,
   type BotRouterInboxDeliveryPayload,
-  type BotRouterInboxIssueCreatePayload,
+  BotRouterInboxIssueCreatePayload,
   type BotRouterInboxItem,
-  type BotRouterInboxItemKind,
+  BotRouterInboxItemKind,
+  type BotRouterInboxUserInputPayload,
   type BotRouterOverviewSnapshot,
   type BotSupervisionLaneSummary,
   type BranchIssueRef,
@@ -22,11 +24,11 @@ import {
   type OrchestrationV2ThreadShell,
   type ProjectId,
   type ProviderInstanceId,
-  type RuntimeRequestId,
+  RuntimeRequestId,
   type RunId,
   type ServerProvider,
   type ServerSettings,
-  type ThreadId,
+  ThreadId,
   CommandId,
   WorkItemError,
   IsoDateTime,
@@ -49,6 +51,8 @@ import {
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -60,6 +64,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -80,11 +85,47 @@ import { BotIssueTriageService, canonicalizeIssueUrl } from "./BotIssueTriageSer
 import { BotLaneStateStore } from "./BotLaneStateStore.ts";
 import { deriveDeliveryAttention } from "./botDeliveryDerivation.ts";
 import { resolveBotModelSelection, resolveRuntimeModeForProvider } from "./BotService.ts";
-import { BOT_FOLDER } from "./botCharter.ts";
+import { resolveBotWorkspaceDir } from "./botCharter.ts";
 
 const MAX_INBOX_ITEMS = 100;
 const MAX_DELIVERY_BLOCKERS = 20;
 const MAX_LANE_ESCALATION_TOKENS = 500;
+const INBOX_STATE_VERSION = 1;
+const APPROVAL_PROMPT_MAX_CHARS = 1_600;
+const APPROVAL_REASON_MAX_CHARS = 600;
+
+const PersistedInboxEntry = Schema.Struct({
+  id: Schema.String,
+  kind: BotRouterInboxItemKind,
+  dedupeKey: Schema.String,
+  targetThreadId: Schema.NullOr(ThreadId),
+  targetTitle: Schema.String,
+  laneThreadId: Schema.NullOr(ThreadId),
+  summary: Schema.String,
+  detail: Schema.NullOr(Schema.String),
+  requestId: Schema.NullOr(RuntimeRequestId),
+  createdAtMs: Schema.Number,
+  resolvedAtMs: Schema.NullOr(Schema.Number),
+  updatedSeq: Schema.Number,
+  issueCreate: Schema.optional(BotRouterInboxIssueCreatePayload),
+});
+type PersistedInboxEntry = typeof PersistedInboxEntry.Type;
+
+const InboxState = Schema.Struct({
+  version: Schema.Literal(INBOX_STATE_VERSION),
+  entries: Schema.Array(PersistedInboxEntry),
+});
+type InboxState = typeof InboxState.Type;
+
+const decodeInboxState = Schema.decodeUnknownOption(Schema.fromJsonString(InboxState));
+const encodeInboxState = Schema.encodeSync(fromJsonStringPretty(InboxState));
+const emptyInboxState = (): InboxState => ({ version: INBOX_STATE_VERSION, entries: [] });
+
+const boundedOptionalText = (value: string | undefined, maxChars: number): string | undefined => {
+  const trimmed = value?.trim();
+  if (trimmed === undefined || trimmed.length === 0) return undefined;
+  return trimmed.length <= maxChars ? trimmed : `${trimmed.slice(0, maxChars - 1)}…`;
+};
 
 export const botLaneDispatchFailedDedupeKey = (targetThreadId: ThreadId): string =>
   `${String(targetThreadId)}\0lane_dispatch_failed`;
@@ -303,15 +344,22 @@ const make = Effect.gen(function* () {
 
   // Serializes async lane launch/bind I/O only; pure in-memory inbox/lane mutations execute inside
   // synchronous steps so streamDomainEvents and overview reads never stall behind lane launches.
+  const serviceScope = yield* Effect.scope;
   const laneEnsureMutex = yield* Semaphore.make(1);
+  const inboxLoadMutex = yield* Semaphore.make(1);
+  const inboxPersistMutex = yield* Semaphore.make(1);
   const lanes = new Map<ThreadId, LaneState>();
   const lastEscalatedByKey = new Map<string, string>();
   const laneEscalationsInFlight = new Set<string>();
   const inbox: Array<InboxEntry> = [];
-  let inboxSequence = 0;
+  let inboxLoaded = false;
+  let inboxPersistDirty = false;
+  let inboxPersistRunning = false;
   let inboxMutationSeq = 0;
   let totalBypassedEventCount = 0;
   let totalEscalatedEventCount = 0;
+  const pendingLaneSyncs = new Map<ThreadId, ThreadId>();
+  const laneSyncInFlight = new Set<ThreadId>();
   const overviewRefreshes = yield* PubSub.sliding<typeof NonNegativeInt.Type>(1);
   let overviewRefreshRevision = 0;
 
@@ -329,6 +377,133 @@ const make = Effect.gen(function* () {
 
   const randomId = Effect.fnUntraced(function* () {
     return yield* random.uuidV4().pipe(Effect.orElseSucceed(() => "fallback"));
+  });
+
+  const nextInboxId = Effect.fnUntraced(function* () {
+    return `bot-router-inbox:${yield* randomId()}`;
+  });
+
+  const inboxStatePath = Effect.fnUntraced(function* () {
+    const scratchRoot = yield* managedFolders.scratchRoot;
+    const botWorkspaceDir = resolveBotWorkspaceDir({
+      path,
+      scratchRoot: Option.getOrNull(scratchRoot),
+      baseDir: config.baseDir,
+    });
+    return path.join(botWorkspaceDir, "router-inbox-state.json");
+  });
+
+  const loadInbox = Effect.fnUntraced(function* () {
+    if (inboxLoaded) return;
+    yield* inboxLoadMutex.withPermit(
+      Effect.gen(function* () {
+        if (inboxLoaded) return;
+        const filePath = yield* inboxStatePath();
+        const contents = yield* fileSystem
+          .readFileString(filePath)
+          .pipe(Effect.orElseSucceed(() => null));
+        const decoded =
+          contents === null
+            ? emptyInboxState()
+            : Option.getOrElse(decodeInboxState(contents), emptyInboxState);
+        const entries: Array<InboxEntry> = decoded.entries
+          .filter((entry) => entry.kind !== "approval" && entry.kind !== "user_input")
+          .map((entry) => ({
+            id: entry.id,
+            kind: entry.kind,
+            dedupeKey: entry.dedupeKey,
+            targetThreadId: entry.targetThreadId,
+            targetTitle: entry.targetTitle,
+            laneThreadId: entry.laneThreadId,
+            summary: entry.summary,
+            detail: entry.detail,
+            requestId: entry.requestId,
+            createdAtMs: entry.createdAtMs,
+            resolvedAtMs: entry.resolvedAtMs,
+            updatedSeq: entry.updatedSeq,
+            ...(entry.issueCreate === undefined ? {} : { issueCreate: entry.issueCreate }),
+          }));
+        inbox.splice(0, inbox.length, ...entries);
+        for (const entry of entries) {
+          inboxMutationSeq = Math.max(inboxMutationSeq, entry.updatedSeq);
+        }
+        inboxLoaded = true;
+      }),
+    );
+  });
+
+  const persistInboxNow = Effect.fnUntraced(function* () {
+    yield* loadInbox();
+    yield* inboxPersistMutex.withPermit(
+      Effect.gen(function* () {
+        const filePath = yield* inboxStatePath();
+        const entries: Array<PersistedInboxEntry> = inbox
+          .filter(
+            (entry) =>
+              entry.resolvedAtMs === null &&
+              entry.kind !== "approval" &&
+              entry.kind !== "user_input",
+          )
+          .map((entry) => ({
+            id: entry.id,
+            kind: entry.kind,
+            dedupeKey: entry.dedupeKey,
+            targetThreadId: entry.targetThreadId,
+            targetTitle: entry.targetTitle,
+            laneThreadId: entry.laneThreadId,
+            summary: entry.summary,
+            detail: entry.detail,
+            requestId: entry.requestId,
+            createdAtMs: entry.createdAtMs,
+            resolvedAtMs: entry.resolvedAtMs,
+            updatedSeq: entry.updatedSeq,
+            ...(entry.issueCreate === undefined ? {} : { issueCreate: entry.issueCreate }),
+          }));
+        yield* writeFileStringAtomically({
+          filePath,
+          contents: `${encodeInboxState({ version: INBOX_STATE_VERSION, entries })}\n`,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("Bot router inbox state write failed", { filePath, cause }),
+          ),
+        );
+      }),
+    );
+  });
+
+  // Coalesces disk writes off the event path; every mutation marks the snapshot dirty.
+  const schedulePersistInbox = Effect.fnUntraced(function* () {
+    inboxPersistDirty = true;
+    if (inboxPersistRunning) return;
+    inboxPersistRunning = true;
+    yield* Effect.gen(function* () {
+      while (true) {
+        if (!inboxPersistDirty) {
+          inboxPersistRunning = false;
+          if (!inboxPersistDirty) return;
+          if (inboxPersistRunning) return;
+          inboxPersistRunning = true;
+        }
+        inboxPersistDirty = false;
+        yield* persistInboxNow();
+      }
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("Bot router inbox background persist failed", { cause }),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          inboxPersistRunning = false;
+        }),
+      ),
+      Effect.forkIn(serviceScope, { startImmediately: true }),
+    );
   });
 
   /** Proposal dedupe keys whose external creation is running, so both entry points share one claim. */
@@ -564,6 +739,7 @@ const make = Effect.gen(function* () {
   ) {
     const dedupeKey = issueDedupeKey(payload);
     const atMs = yield* nowMs();
+    yield* loadInbox();
     // Resolution must complete even when the creating fiber is being interrupted: otherwise a
     // created issue could leave its card pending and invite a duplicate retry.
     yield* Effect.uninterruptible(
@@ -578,7 +754,9 @@ const make = Effect.gen(function* () {
           }
           return changed;
         });
-        if (resolved) yield* notifyOverviewChanged;
+        if (!resolved) return;
+        yield* notifyOverviewChanged;
+        yield* persistInboxNow();
       }),
     );
   });
@@ -590,6 +768,7 @@ const make = Effect.gen(function* () {
 
   const executeIssueCreateProposal: BotSupervisionLaneService["Service"]["executeIssueCreateProposal"] =
     Effect.fn("BotSupervisionLaneService.executeIssueCreateProposal")(function* (payload) {
+      yield* loadInbox();
       const dedupeKey = issueDedupeKey(payload);
       const claimed = yield* Effect.sync(() => {
         if (issueCreateInFlight.has(dedupeKey)) return false;
@@ -612,7 +791,9 @@ const make = Effect.gen(function* () {
       input.sourceThreadId !== undefined && (yield* isSupervisedThread(input.sourceThreadId))
         ? botLaneThreadIdFor(input.sourceThreadId)
         : null;
+    yield* loadInbox();
     const atMs = yield* nowMs();
+    const newId = yield* nextInboxId();
     const item = yield* Effect.sync(() => {
       const existing = inbox.find(
         (entry) => entry.dedupeKey === dedupeKey && entry.resolvedAtMs === null,
@@ -626,9 +807,8 @@ const make = Effect.gen(function* () {
         existing.updatedSeq = inboxMutationSeq;
         return toInboxItemOf(existing);
       }
-      inboxSequence += 1;
       const entry: InboxEntry = {
-        id: `bot-router-inbox:${inboxSequence}`,
+        id: newId,
         kind: "issue_create_confirm",
         dedupeKey,
         targetThreadId: input.sourceThreadId ?? null,
@@ -647,12 +827,14 @@ const make = Effect.gen(function* () {
       return toInboxItemOf(entry);
     });
     yield* notifyOverviewChanged;
+    yield* persistInboxNow();
     return item;
   });
 
   const confirmIssueCreate: BotSupervisionLaneService["Service"]["confirmIssueCreate"] = Effect.fn(
     "BotSupervisionLaneService.confirmIssueCreate",
   )(function* (itemId) {
+    yield* loadInbox();
     const claimed = yield* Effect.sync(() => {
       const entry = inbox.find((candidate) => candidate.id === itemId);
       if (
@@ -714,9 +896,11 @@ const make = Effect.gen(function* () {
       };
     }
     const scratchRoot = yield* managedFolders.scratchRoot;
-    const workspaceDir = Option.isSome(scratchRoot)
-      ? path.join(scratchRoot.value, BOT_FOLDER)
-      : path.resolve(config.baseDir, BOT_FOLDER);
+    const workspaceDir = resolveBotWorkspaceDir({
+      path,
+      scratchRoot: Option.getOrNull(scratchRoot),
+      baseDir: config.baseDir,
+    });
     return {
       projectId: botShell.projectId,
       workspaceDir,
@@ -796,11 +980,54 @@ const make = Effect.gen(function* () {
     readonly anchor: string | null;
     readonly autoRemediate: boolean;
   }): string =>
-    [
-      input.anchor ?? "<lane_state_anchor>\n(no lane state was available)\n</lane_state_anchor>",
-      "",
-      laneEventText(input),
-    ].join("\n");
+    input.anchor === null
+      ? laneEventText(input)
+      : [input.anchor, "", laneEventText(input)].join("\n");
+
+  // Coalesces per-target lane file writes so router escalations never block MilestoneHub.
+  const scheduleLaneSync = Effect.fnUntraced(function* (
+    targetThreadId: ThreadId,
+    laneThreadId: ThreadId,
+  ) {
+    pendingLaneSyncs.set(targetThreadId, laneThreadId);
+    if (laneSyncInFlight.has(targetThreadId)) return;
+    laneSyncInFlight.add(targetThreadId);
+    yield* Effect.gen(function* () {
+      while (true) {
+        const nextLaneThreadId = pendingLaneSyncs.get(targetThreadId);
+        if (nextLaneThreadId === undefined) {
+          laneSyncInFlight.delete(targetThreadId);
+          if (!pendingLaneSyncs.has(targetThreadId)) return;
+          if (laneSyncInFlight.has(targetThreadId)) return;
+          laneSyncInFlight.add(targetThreadId);
+          continue;
+        }
+        pendingLaneSyncs.delete(targetThreadId);
+        yield* laneStore
+          .syncLane({
+            threadId: targetThreadId,
+            laneThreadId: nextLaneThreadId,
+            flushReason: "router_escalation",
+          })
+          .pipe(Effect.ignore);
+      }
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("Bot supervision lane background sync failed", {
+              targetThreadId,
+              cause,
+            }),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          laneSyncInFlight.delete(targetThreadId);
+        }),
+      ),
+      Effect.forkIn(serviceScope, { startImmediately: true }),
+    );
+  });
 
   const readLaneShell = Effect.fnUntraced(function* (threadId: ThreadId) {
     return yield* projections
@@ -822,7 +1049,7 @@ const make = Effect.gen(function* () {
       providers,
       projectId,
       now,
-      preferredSelection: botShell.modelSelection,
+      preferredSelection: settings.botLaneModelSelection ?? botShell.modelSelection,
     });
     if (
       healthySelection === null ||
@@ -957,7 +1184,7 @@ const make = Effect.gen(function* () {
             providers,
             projectId: workspace.projectId,
             now: yield* nowMs(),
-            preferredSelection: botShell.modelSelection,
+            preferredSelection: settings.botLaneModelSelection ?? botShell.modelSelection,
           });
           if (modelSelection === null) {
             return yield* new BotLaneEnsureError({ reason: "unavailable" });
@@ -1249,16 +1476,15 @@ const make = Effect.gen(function* () {
       return true;
     }
 
-    const anchor = yield* laneStore
-      .buildRecoveryAnchor(targetThreadId)
-      .pipe(Effect.orElseSucceed(() => null));
+    // The lane is a persistent session; the recovery anchor is delivered on creation and after
+    // compaction/watchdog recovery, never repeated on routine follow-ups.
     const text = dispatchText({
       targetThreadId,
       targetTitle: shell.title,
       summary: input.summary,
       outcome: input.outcome,
       text: input.text,
-      anchor,
+      anchor: null,
       autoRemediate,
     });
     const sendId = yield* randomId();
@@ -1328,13 +1554,37 @@ const make = Effect.gen(function* () {
 
   const trimInbox = () => {
     if (inbox.length <= MAX_INBOX_ITEMS) return;
-    const excess = inbox.length - MAX_INBOX_ITEMS;
-    const resolved = inbox.filter((entry) => entry.resolvedAtMs !== null).slice(0, excess);
-    const remove = new Set(resolved.map((entry) => entry.id));
-    if (remove.size < excess) {
-      for (const entry of inbox) {
-        if (remove.size >= excess) break;
+    let excess = inbox.length - MAX_INBOX_ITEMS;
+    const remove = new Set<string>();
+    for (const entry of inbox) {
+      if (excess <= 0) break;
+      if (entry.resolvedAtMs !== null) {
         remove.add(entry.id);
+        excess -= 1;
+      }
+    }
+    if (excess > 0) {
+      const unresolvedByLowestPriority = inbox
+        .filter((entry) => !remove.has(entry.id) && entry.resolvedAtMs === null)
+        .toSorted(
+          (left, right) =>
+            BOT_ROUTER_INBOX_KIND_PRIORITY[right.kind] -
+              BOT_ROUTER_INBOX_KIND_PRIORITY[left.kind] ||
+            left.createdAtMs - right.createdAtMs ||
+            left.updatedSeq - right.updatedSeq,
+        );
+      for (const entry of unresolvedByLowestPriority) {
+        if (excess <= 0) break;
+        remove.add(entry.id);
+        excess -= 1;
+      }
+    }
+    if (excess > 0) {
+      for (const entry of inbox) {
+        if (excess <= 0) break;
+        if (remove.has(entry.id)) continue;
+        remove.add(entry.id);
+        excess -= 1;
       }
     }
     for (let index = inbox.length - 1; index >= 0; index -= 1) {
@@ -1347,7 +1597,15 @@ const make = Effect.gen(function* () {
     "BotSupervisionLaneService.recordEscalation",
   )(function* (input) {
     const targetThreadId = targetThreadIdOf(input.targetThreadId);
+    // Approvals and questions are derived live from pending runtime requests; this call only
+    // signals connected clients to refresh the Router overview.
+    if (input.kind === "approval" || input.kind === "user_input") {
+      yield* notifyOverviewChanged;
+      return;
+    }
+    yield* loadInbox();
     const atMs = yield* nowMs();
+    const newId = yield* nextInboxId();
     const syncLaneThreadId = yield* Effect.sync(() => {
       const dedupeKey =
         input.dedupeKey ??
@@ -1377,9 +1635,8 @@ const make = Effect.gen(function* () {
         existing.updatedSeq = state.updatedSeq;
         return state.laneThreadId;
       }
-      inboxSequence += 1;
       inbox.push({
-        id: `bot-router-inbox:${inboxSequence}`,
+        id: newId,
         kind: input.kind,
         dedupeKey,
         targetThreadId,
@@ -1397,14 +1654,9 @@ const make = Effect.gen(function* () {
     });
     if (syncLaneThreadId === null) return;
     yield* notifyOverviewChanged;
+    yield* schedulePersistInbox();
     // A milestone or escalation is worth flushing so a later recovery anchor sees it.
-    yield* laneStore
-      .syncLane({
-        threadId: targetThreadId,
-        laneThreadId: syncLaneThreadId,
-        flushReason: "router_escalation",
-      })
-      .pipe(Effect.ignore);
+    yield* scheduleLaneSync(targetThreadId, syncLaneThreadId);
   });
 
   const rememberLaneEscalation = (key: string, token: string) => {
@@ -1531,6 +1783,42 @@ const make = Effect.gen(function* () {
       } satisfies BotLaneEscalateResult;
     }
 
+    if (input.kind === "milestone_ready") {
+      return yield* Effect.gen(function* () {
+        rememberLaneEscalation(dedupeBase, token);
+        // A verified milestone supersedes stale lane-attention cards for this target.
+        yield* resolveInboxItems({
+          targetThreadId,
+          kinds: ["lane_attention"],
+        });
+        yield* recordEscalation({
+          kind: "milestone_ready",
+          targetThreadId,
+          targetTitle: targetShell.title,
+          summary: summaryText,
+          detail:
+            effectiveRunId !== null
+              ? String(effectiveRunId)
+              : input.detail
+                ? truncate(input.detail, 600)
+                : null,
+          dedupeKey: `${String(targetThreadId)}\0milestone_ready`,
+        });
+        return {
+          escalated: true,
+          reason: "escalated",
+          targetThreadId,
+          message: "Recorded the verified milestone in the Bot router inbox.",
+        } satisfies BotLaneEscalateResult;
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            laneEscalationsInFlight.delete(inFlightKey);
+          }),
+        ),
+      );
+    }
+
     return yield* Effect.gen(function* () {
       const environmentId = Option.isSome(serverEnvironment)
         ? yield* serverEnvironment.value.getEnvironmentId
@@ -1539,27 +1827,15 @@ const make = Effect.gen(function* () {
         { environmentId, threadId: targetThreadId },
         targetShell.title,
       );
-      const lines =
-        input.kind === "milestone_ready"
-          ? [
-              "Supervision lane milestone ready:",
-              "",
-              `- Thread: ${threadLink} (${String(targetThreadId)})`,
-              `- Summary: ${summaryText}`,
-              ...(input.detail ? [`- Detail: ${truncate(input.detail, 600)}`] : []),
-              ...(effectiveRunId !== null ? [`- Run: ${String(effectiveRunId)}`] : []),
-              "",
-              "Report this verified milestone concisely to the user with the thread link, then end your turn immediately. Do not wake or message the supervision lane again.",
-            ]
-          : [
-              "Supervision lane blocker:",
-              "",
-              `- Thread: ${threadLink} (${String(targetThreadId)})`,
-              `- Summary: ${summaryText}`,
-              ...(input.detail ? [`- Detail: ${truncate(input.detail, 600)}`] : []),
-              "",
-              "Present this blocker to the user immediately with the thread link and ask for direction. Do not wake or message the supervision lane again.",
-            ];
+      const lines = [
+        "Supervision lane blocker:",
+        "",
+        `- Thread: ${threadLink} (${String(targetThreadId)})`,
+        `- Summary: ${summaryText}`,
+        ...(input.detail ? [`- Detail: ${truncate(input.detail, 600)}`] : []),
+        "",
+        "Present this blocker to the user immediately with the thread link and ask for direction. Do not wake or message the supervision lane again.",
+      ];
       const suffix = yield* randomId();
       const dispatched = yield* threadManagement
         .dispatch({
@@ -1569,14 +1845,8 @@ const make = Effect.gen(function* () {
           messageId: MessageId.make(`message:bot-lane-escalate:${targetThreadId}:${suffix}`),
           text: lines.join("\n"),
           notification: {
-            source:
-              input.kind === "milestone_ready" && effectiveRunId !== null
-                ? {
-                    kind: "monitor",
-                    completedRuns: [{ threadId: targetThreadId, runId: effectiveRunId }],
-                  }
-                : { kind: "monitor" },
-            outcome: input.kind === "milestone_ready" ? "completed" : "failed",
+            source: { kind: "monitor" },
+            outcome: "failed",
             summary: TrimmedNonEmptyString.make(summaryText),
           },
           attachments: [],
@@ -1605,52 +1875,28 @@ const make = Effect.gen(function* () {
         } satisfies BotLaneEscalateResult;
       }
       rememberLaneEscalation(dedupeBase, token);
-      if (input.kind === "milestone_ready") {
-        // A verified milestone supersedes stale lane-attention cards for this target.
-        yield* resolveInboxItems({
-          targetThreadId,
-          kinds: ["lane_attention"],
-        });
-        yield* recordEscalation({
-          kind: "milestone_ready",
-          targetThreadId,
-          targetTitle: targetShell.title,
-          summary: summaryText,
-          detail:
-            effectiveRunId !== null
-              ? String(effectiveRunId)
-              : input.detail
-                ? truncate(input.detail, 600)
-                : null,
-          dedupeKey: `${String(targetThreadId)}\0milestone_ready`,
-        });
-      } else {
-        yield* resolveInboxItems({
-          targetThreadId,
-          kinds: ["lane_attention"],
-          dedupeKeyPrefixes: [botLaneDispatchFailedDedupeKey(targetThreadId)],
-        });
-        yield* recordEscalation({
-          kind: "lane_attention",
-          targetThreadId,
-          targetTitle: targetShell.title,
-          summary: summaryText,
-          detail: input.detail
-            ? truncate(input.detail, 600)
-            : effectiveRunId !== null
-              ? String(effectiveRunId)
-              : null,
-          dedupeKey: `${String(targetThreadId)}\0lane_blocker\0${token}`,
-        });
-      }
+      yield* resolveInboxItems({
+        targetThreadId,
+        kinds: ["lane_attention"],
+        dedupeKeyPrefixes: [botLaneDispatchFailedDedupeKey(targetThreadId)],
+      });
+      yield* recordEscalation({
+        kind: "lane_attention",
+        targetThreadId,
+        targetTitle: targetShell.title,
+        summary: summaryText,
+        detail: input.detail
+          ? truncate(input.detail, 600)
+          : effectiveRunId !== null
+            ? String(effectiveRunId)
+            : null,
+        dedupeKey: `${String(targetThreadId)}\0lane_blocker\0${token}`,
+      });
       return {
         escalated: true,
         reason: "escalated",
         targetThreadId,
-        message:
-          input.kind === "milestone_ready"
-            ? "Reported the verified milestone to the Bot router."
-            : "Reported the blocker to the Bot router.",
+        message: "Reported the blocker to the Bot router.",
       } satisfies BotLaneEscalateResult;
     }).pipe(
       Effect.ensuring(
@@ -1682,12 +1928,20 @@ const make = Effect.gen(function* () {
         !input.excludeDedupeKeyPrefixes.some((prefix) => entry.dedupeKey.startsWith(prefix))) &&
       (input.dedupeKeyPrefixes === undefined ||
         input.dedupeKeyPrefixes.some((prefix) => entry.dedupeKey.startsWith(prefix)));
-    if (!inbox.some(matches)) return;
+    yield* loadInbox();
+    const liveDerivedKinds = input.kinds?.some(
+      (kind) => kind === "approval" || kind === "user_input",
+    );
+    if (!inbox.some(matches)) {
+      if (liveDerivedKinds === true) yield* notifyOverviewChanged;
+      return;
+    }
     const resolvedAtMs = yield* nowMs();
     for (const entry of inbox) {
       if (matches(entry)) entry.resolvedAtMs = resolvedAtMs;
     }
     yield* notifyOverviewChanged;
+    yield* schedulePersistInbox();
   });
 
   const dismissInboxItem: BotSupervisionLaneService["Service"]["dismissInboxItem"] = Effect.fn(
@@ -1702,6 +1956,7 @@ const make = Effect.gen(function* () {
       if (result.ok) yield* notifyOverviewChanged;
       return result;
     }
+    yield* loadInbox();
     const atMs = yield* nowMs();
     const result = yield* Effect.sync(() => {
       const entry = inbox.find((candidate) => candidate.id === itemId);
@@ -1711,17 +1966,22 @@ const make = Effect.gen(function* () {
       entry.resolvedAtMs = atMs;
       return { ok: true } satisfies BotRouterDismissInboxItemResult;
     });
-    if (result.ok) yield* notifyOverviewChanged;
+    if (result.ok) {
+      yield* notifyOverviewChanged;
+      yield* persistInboxNow();
+    }
     return result;
   });
 
   const dismissInboxItems: BotSupervisionLaneService["Service"]["dismissInboxItems"] = Effect.fn(
     "BotSupervisionLaneService.dismissInboxItems",
   )(function* (itemIds) {
+    yield* loadInbox();
     const uniqueIds = [...new Set(itemIds)];
     const dismissedIds: Array<typeof TrimmedNonEmptyString.Type> = [];
     const failedIds: Array<typeof TrimmedNonEmptyString.Type> = [];
     const atMs = yield* nowMs();
+    let persistedInboxChanged = false;
     for (const itemId of uniqueIds) {
       if (itemId.startsWith("triage:")) {
         if (Option.isSome(triage)) {
@@ -1748,9 +2008,11 @@ const make = Effect.gen(function* () {
       if (entry !== undefined && entry.resolvedAtMs === null) {
         entry.resolvedAtMs = atMs;
         dismissedIds.push(TrimmedNonEmptyString.make(itemId));
+        persistedInboxChanged = true;
       }
     }
     if (dismissedIds.length > 0) yield* notifyOverviewChanged;
+    if (persistedInboxChanged) yield* persistInboxNow();
     return {
       ok: dismissedIds.length > 0 && failedIds.length === 0,
       dismissedCount: NonNegativeInt.make(dismissedIds.length),
@@ -1872,9 +2134,107 @@ const make = Effect.gen(function* () {
     } satisfies BotSupervisionLaneSummary;
   });
 
+  const derivePendingRequestItem = Effect.fnUntraced(function* (input: {
+    readonly supervisedShell: OrchestrationV2ThreadShell;
+    readonly requestThreadId: ThreadId;
+    readonly pending: NonNullable<OrchestrationV2ThreadShell["pendingRuntimeRequest"]>;
+    readonly laneThreadId: ThreadId;
+  }) {
+    const { supervisedShell, requestThreadId, pending, laneThreadId } = input;
+    if (pending.kind === "auth_refresh" || pending.kind === "dynamic_tool_call") return null;
+    const records = yield* projections
+      .getThreadRecords(requestThreadId, ["runtimeRequests", "turnItems"], {
+        runtimeRequestStatuses: ["pending"],
+        turnItemRequestIds: [pending.id],
+        turnItemTypes: ["approval_request", "user_input_request"],
+      })
+      .pipe(Effect.orElseSucceed(() => null));
+    if (records === null) return null;
+    const request = records.runtimeRequests.find((candidate) => candidate.id === pending.id);
+    if (request === undefined || request.status !== "pending") return null;
+    const requestId = request.id;
+    const createdAt = IsoDateTime.make(DateTime.formatIso(request.createdAt));
+    if (request.kind === "user_input") {
+      const item = records.turnItems.findLast(
+        (candidate) => candidate.type === "user_input_request" && candidate.requestId === requestId,
+      );
+      if (item === undefined || item.type !== "user_input_request") return null;
+      const questions = item.questions.map((question) => ({
+        id: question.id,
+        header: question.header,
+        question: question.question,
+        options: question.options.map((option) => ({
+          label: option.label,
+          description: option.description,
+          ...(option.value === undefined ? {} : { value: option.value }),
+        })),
+        ...(question.allowCustomAnswer === undefined
+          ? {}
+          : { allowCustomAnswer: question.allowCustomAnswer }),
+        ...(question.initialAnswer === undefined ? {} : { initialAnswer: question.initialAnswer }),
+        multiSelect: question.multiSelect ?? false,
+      }));
+      const userInput: BotRouterInboxUserInputPayload = {
+        requestId,
+        questions,
+        responseCapability: request.responseCapability.type,
+      };
+      return {
+        id: `pending:${String(requestThreadId)}:${String(requestId)}`,
+        kind: "user_input",
+        targetThreadId: supervisedShell.id,
+        targetTitle: supervisedShell.title,
+        laneThreadId,
+        summary: `Asked a question on "${supervisedShell.title}"`,
+        detail: null,
+        requestId,
+        createdAt,
+        resolvedAt: null,
+        requestThreadId,
+        userInput,
+      } satisfies BotRouterInboxItem;
+    }
+    if (request.kind === "auth_refresh" || request.kind === "dynamic_tool_call") return null;
+    const item = records.turnItems.findLast(
+      (candidate) => candidate.type === "approval_request" && candidate.requestId === requestId,
+    );
+    const approvalItem = item?.type === "approval_request" ? item : undefined;
+    const prompt = boundedOptionalText(approvalItem?.prompt, APPROVAL_PROMPT_MAX_CHARS);
+    const reason = boundedOptionalText(approvalItem?.reason, APPROVAL_REASON_MAX_CHARS);
+    const appNameRaw = approvalItem?.appName?.trim();
+    const appName =
+      appNameRaw !== undefined && appNameRaw.length > 0
+        ? TrimmedNonEmptyString.make(appNameRaw)
+        : undefined;
+    const approval: BotRouterInboxApprovalPayload = {
+      requestId,
+      requestKind: request.kind,
+      ...(prompt === undefined ? {} : { prompt }),
+      ...(reason === undefined ? {} : { reason }),
+      ...(appName === undefined ? {} : { appName }),
+      responseCapability: request.responseCapability.type === "live" ? "live" : "not_resumable",
+      ...(approvalItem?.options === undefined ? {} : { options: approvalItem.options }),
+    };
+    return {
+      id: `pending:${String(requestThreadId)}:${String(requestId)}`,
+      kind: "approval",
+      targetThreadId: supervisedShell.id,
+      targetTitle: supervisedShell.title,
+      laneThreadId,
+      summary: `Waiting for human approval on "${supervisedShell.title}"`,
+      detail: prompt ?? reason ?? null,
+      requestId,
+      createdAt,
+      resolvedAt: null,
+      requestThreadId,
+      approval,
+    } satisfies BotRouterInboxItem;
+  });
+
   const getRouterOverview: BotSupervisionLaneService["Service"]["getRouterOverview"] = Effect.fn(
     "BotSupervisionLaneService.getRouterOverview",
   )(function* () {
+    yield* loadInbox();
     const snapshotSeq = inboxMutationSeq;
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     const now = yield* DateTime.now;
@@ -2009,7 +2369,47 @@ const make = Effect.gen(function* () {
             .pipe(Effect.orElseSucceed(() => []))
         : [];
 
-    const activeInboxEntries = yield* Effect.sync(() => {
+    // Pending approvals and questions are derived live from active runtime requests so a restart
+    // or a resolution never leaves stale or duplicate cards.
+    const pendingRequestItems: Array<BotRouterInboxItem> = [];
+    if (settings !== null) {
+      for (const shell of threads) {
+        if (!isSupervisedTarget(shell, settings) || isSettledTarget(shell)) continue;
+        const laneThreadId = botLaneThreadIdFor(shell.id);
+        const laneShell = byId.get(laneThreadId);
+        const candidates: Array<{
+          readonly requestThreadId: ThreadId;
+          readonly pending: NonNullable<OrchestrationV2ThreadShell["pendingRuntimeRequest"]>;
+        }> = [];
+        if (shell.pendingRuntimeRequest !== null) {
+          candidates.push({ requestThreadId: shell.id, pending: shell.pendingRuntimeRequest });
+        }
+        if (
+          laneShell !== undefined &&
+          laneShell.deletedAt === null &&
+          laneShell.archivedAt === null &&
+          !isSettledTarget(laneShell) &&
+          laneShell.pendingRuntimeRequest !== null
+        ) {
+          candidates.push({
+            requestThreadId: laneShell.id,
+            pending: laneShell.pendingRuntimeRequest,
+          });
+        }
+        for (const candidate of candidates) {
+          const item = yield* derivePendingRequestItem({
+            supervisedShell: shell,
+            requestThreadId: candidate.requestThreadId,
+            pending: candidate.pending,
+            laneThreadId,
+          });
+          if (item !== null) pendingRequestItems.push(item);
+        }
+      }
+    }
+
+    const { activeInboxEntries, resolvedStale } = yield* Effect.sync(() => {
+      let resolved = false;
       if (activeTargetIds !== null) {
         for (const entry of inbox) {
           if (
@@ -2023,15 +2423,27 @@ const make = Effect.gen(function* () {
             !activeTargetIds.has(String(entry.targetThreadId))
           ) {
             entry.resolvedAtMs = nowEpochMs;
+            resolved = true;
           }
         }
       }
-      return inbox
-        .filter((entry) => entry.resolvedAtMs === null)
-        .map((entry) => toInboxItemOf(entry, byId));
+      return {
+        activeInboxEntries: inbox
+          .filter((entry) => entry.resolvedAtMs === null)
+          .map((entry) => toInboxItemOf(entry, byId)),
+        resolvedStale: resolved,
+      };
     });
+    if (resolvedStale) {
+      yield* schedulePersistInbox();
+    }
 
-    const inboxItems = [...activeInboxEntries, ...deliveryItems, ...triageItems].toSorted(
+    const inboxItems = [
+      ...activeInboxEntries,
+      ...pendingRequestItems,
+      ...deliveryItems,
+      ...triageItems,
+    ].toSorted(
       (left, right) =>
         BOT_ROUTER_INBOX_KIND_PRIORITY[left.kind] - BOT_ROUTER_INBOX_KIND_PRIORITY[right.kind] ||
         right.createdAt.localeCompare(left.createdAt),
@@ -2051,6 +2463,9 @@ const make = Effect.gen(function* () {
       updatedAt: IsoDateTime.make(DateTime.formatIso(now)),
     } satisfies BotRouterOverviewSnapshot;
   });
+
+  // Warm persisted inbox entries on startup so the first hot-path escalation never stalls on fs I/O.
+  yield* loadInbox();
 
   return BotSupervisionLaneService.of({
     ensureLane,

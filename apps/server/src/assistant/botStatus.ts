@@ -33,8 +33,9 @@ import * as BotSupervisionLaneService from "./BotSupervisionLaneService.ts";
 import * as BotWatchdogService from "./BotWatchdogService.ts";
 import { BOT_FOLDER } from "./botCharter.ts";
 
-const MAX_SUPERVISED_THREADS = 50;
-const MEMORY_MAX_CHARS = 8_192;
+const MAX_SUPERVISED_THREADS = 20;
+const MEMORY_MAX_CHARS = 4_096;
+const WATCHDOG_LOG_TAIL = 10;
 
 const ACTIVE_SHELL_STATUSES: ReadonlySet<OrchestrationV2ShellThreadStatus> = new Set([
   "queued",
@@ -229,7 +230,10 @@ export const readBotStatus = Effect.fn("Bot.readStatus")(function* (
     const raw = yield* fileSystem.readFileString(memoryPath).pipe(Effect.orElseSucceed(() => null));
     if (raw !== null) {
       const chars = Array.from(raw);
-      content = chars.length > MEMORY_MAX_CHARS ? chars.slice(0, MEMORY_MAX_CHARS).join("") : raw;
+      content =
+        chars.length > MEMORY_MAX_CHARS
+          ? `${chars.slice(0, MEMORY_MAX_CHARS).join("")}\n...(truncated)`
+          : raw;
     }
   }
 
@@ -277,6 +281,39 @@ export const readBotStatus = Effect.fn("Bot.readStatus")(function* (
     });
   }
 
+  const watchdogSnapshot = Option.isSome(watchdogService)
+    ? yield* watchdogService.value.getSnapshot().pipe(Effect.orElseSucceed(() => null))
+    : null;
+  const watchdog =
+    watchdogSnapshot === null
+      ? null
+      : ({
+          ...watchdogSnapshot,
+          targets: watchdogSnapshot.targets.filter(
+            (target) =>
+              target.healthStatus !== "healthy" ||
+              target.mutedUntil !== null ||
+              target.circuitState === "open",
+          ),
+          logs: watchdogSnapshot.logs.slice(-WATCHDOG_LOG_TAIL),
+        } satisfies BotWatchdogSnapshot);
+  const routerOverviewSnapshot = Option.isSome(laneService)
+    ? yield* laneService.value.getRouterOverview().pipe(Effect.orElseSucceed(() => null))
+    : null;
+  const routerOverview =
+    routerOverviewSnapshot === null
+      ? null
+      : ({
+          ...routerOverviewSnapshot,
+          inboxItems: routerOverviewSnapshot.inboxItems.filter(
+            (item) => item.kind !== "delivery_attention",
+          ),
+          lanes: routerOverviewSnapshot.lanes.filter(
+            (lane) =>
+              lane.laneExists || lane.laneStatus === "failed" || lane.targetStatus === "failed",
+          ),
+        } satisfies BotRouterOverviewSnapshot);
+
   return {
     enabled: settings.botEnabled,
     botName: effectiveBotName(settings.botName),
@@ -291,12 +328,8 @@ export const readBotStatus = Effect.fn("Bot.readStatus")(function* (
       exists,
       content,
     },
-    watchdog: Option.isSome(watchdogService)
-      ? yield* watchdogService.value.getSnapshot().pipe(Effect.orElseSucceed(() => null))
-      : null,
-    routerOverview: Option.isSome(laneService)
-      ? yield* laneService.value.getRouterOverview().pipe(Effect.orElseSucceed(() => null))
-      : null,
+    watchdog,
+    routerOverview,
     deliveryBlockers,
     todos,
   } satisfies BotStatusSnapshot;

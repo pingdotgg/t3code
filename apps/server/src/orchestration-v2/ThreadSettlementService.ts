@@ -55,6 +55,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { QUIET_AFTER_MS, QUIET_SYNC_INTERVAL_MS } from "./PullRequestSyncReactor.ts";
+import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 export interface SettlementPullRequest {
   readonly state: "open" | "closed" | "merged";
@@ -474,6 +475,38 @@ export const make = Effect.gen(function* () {
           if (isDelegatedAppThread(thread)) {
             if (isSnoozed(thread, nowMs)) return null;
             if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
+            if (thread.status === "failed") {
+              const currentSettings = yield* settingsService.getSettings;
+              const decisionNow = yield* DateTime.now;
+              const recoveries = yield* projections.getLimitRecoveryCandidates({
+                threadId: thread.id,
+                now: decisionNow,
+                autoResume: currentSettings.autoResumeLimitedThreads,
+                snooze: currentSettings.snoozeLimitedThreads,
+                includePendingResumes: true,
+              });
+              const recovery = recoveries[0];
+              const arm =
+                recovery &&
+                limitRecoveryCommand(
+                  recovery,
+                  currentSettings.autoResumeLimitedThreads,
+                  DateTime.toEpochMillis(decisionNow),
+                  currentSettings.snoozeLimitedThreads,
+                );
+              const armed =
+                recovery?.limitRecovery?.autoResume === true &&
+                recovery.limitRecovery.runId === recovery.latestRunId &&
+                recovery.limitRecovery.resetAt === recovery.usageLimitResetAt;
+              if (
+                armed ||
+                (arm?.type === "thread.metadata.update" &&
+                  arm.limitRecovery?.autoResume === true &&
+                  !(yield* projections.hasRunInterruptRequest(thread.id, arm.limitRecovery.runId)))
+              ) {
+                return null;
+              }
+            }
             // The store returns a subagent once its parent is done, or once its own run ended and
             // the parent holds its result. A task delegated from a linked environment has no parent
             // here, so it settles once its own work is done. Neither runs its own lookup.

@@ -217,4 +217,51 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
       assert.isTrue(notarySubcommands(stub.calls)[0]?.includes("--wait"));
     }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "signs macOS CLI archives and bundled native binaries with --timestamp=none and skips notarization in self-signed mode",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const content = yield* makeContent();
+        const nestedBinaries = [
+          "node_modules/node-pty/prebuilds/darwin-arm64/pty.node",
+          "node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper",
+          "node_modules/example/libfoo.dylib",
+          "resource-monitor/darwin-arm64/t3-resource-monitor",
+        ];
+        for (const relative of nestedBinaries) {
+          const target = path.join(content.contentDir, relative);
+          yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+          yield* fs.writeFileString(target, "bin");
+        }
+        const stub = stubSpawner(() => ({ exitCode: 0 }));
+        yield* withStubs(
+          signMacArchiveContents({
+            repoRoot: content.root,
+            contentDir: content.contentDir,
+            executablePath: content.executablePath,
+            notarySubmissionFile: Option.none(),
+          }),
+          stub,
+          {
+            ...signedEnv,
+            T3CODE_CLI_MAC_SIGN_IDENTITY: "ABCDEF0123456789ABCDEF0123456789ABCDEF01",
+            T3CODE_CLI_MAC_SELF_SIGNED: "true",
+          },
+        );
+        const codesignCalls = stub.calls.filter((argv) => argv[0] === "codesign");
+        assert.equal(codesignCalls.length, nestedBinaries.length + 1);
+        for (const argv of codesignCalls) {
+          assert.include(argv, "--timestamp=none");
+          assert.notInclude(argv, "--timestamp");
+          assert.notInclude(argv, "runtime");
+          assert.include(argv, "ABCDEF0123456789ABCDEF0123456789ABCDEF01");
+          const isMainExecutable = argv.at(-1) === content.executablePath;
+          assert.equal(argv.includes("--entitlements"), isMainExecutable);
+        }
+        assert.isEmpty(notarySubcommands(stub.calls));
+      }).pipe(Effect.scoped),
+  );
 });

@@ -37,6 +37,7 @@ const decodeWorkflow = Schema.decodeUnknownSync(
         macos: Schema.Struct({
           if: Schema.String,
           env: Schema.Record(Schema.String, Schema.String),
+          steps: Schema.Array(workflowStep),
         }),
         linux: Schema.Struct({
           if: Schema.String,
@@ -179,6 +180,7 @@ ${step.run}`,
         encoding: "utf8",
         env: {
           ...process.env,
+          FORCE_COLOR: undefined,
           GITHUB_REF_NAME: options.refName,
           GITHUB_RUN_NUMBER: options.runNumber ?? "77",
           GITHUB_OUTPUT: outputPath,
@@ -688,4 +690,145 @@ it("publishes nightlies as prereleases without touching stable latest or OTA poi
   );
   assert.ok(otaAssets?.if);
   assert.include(otaAssets.if, "needs.prepare.outputs.release_channel == 'stable'");
+});
+
+it("enables macOS self-signed signing and updater artifacts only for nightly releases", () => {
+  const workflow = readWorkflow();
+  assert.notProperty(workflow.jobs.macos.env, "T3CODE_DESKTOP_DISABLE_UPDATE_FEED");
+
+  const signingStep = workflow.jobs.macos.steps.find((step) => step.id === "macos_signing");
+  assert.ok(signingStep?.run);
+  assert.equal(signingStep.env?.RELEASE_CHANNEL, "${{ needs.prepare.outputs.release_channel }}");
+  assert.include(signingStep.run, 'if [[ "$RELEASE_CHANNEL" != "nightly" ]]; then');
+  assert.include(signingStep.run, "apps/desktop/certs/fork-macos-codesign.cer");
+  assert.include(signingStep.run, "MACOS_SELF_SIGNED_P12_BASE64");
+  assert.include(signingStep.run, "T3CODE_CLI_MAC_SIGN_IDENTITY=$expected_sha1");
+  assert.include(signingStep.run, "T3CODE_CLI_MAC_SELF_SIGNED=true");
+
+  const dmgStep = workflow.jobs.macos.steps.find((step) => step.name === "Build Apple Silicon DMG");
+  assert.ok(dmgStep?.env);
+  const withSigning = {
+    ...context(
+      "workflow_dispatch",
+      "refs/heads/main",
+      { publish_nightly: true },
+      { release_channel: "nightly" },
+    ),
+    steps: { macos_signing: { outputs: { enabled: "true" } } },
+  };
+  const withoutSigning = {
+    ...context("push", "refs/tags/v0.2.8", {}, { release_channel: "stable" }),
+    steps: { macos_signing: { outputs: { enabled: "false" } } },
+  };
+  assert.equal(
+    evaluate(
+      dmgStep.env.T3CODE_DESKTOP_DISABLE_UPDATE_FEED ?? "",
+      withSigning as ReturnType<typeof context>,
+    ),
+    "false",
+  );
+  assert.equal(
+    evaluate(
+      dmgStep.env.T3CODE_DESKTOP_MAC_SELF_SIGNED ?? "",
+      withSigning as ReturnType<typeof context>,
+    ),
+    "true",
+  );
+  assert.equal(
+    evaluate(
+      dmgStep.env.T3CODE_DESKTOP_DISABLE_UPDATE_FEED ?? "",
+      withoutSigning as ReturnType<typeof context>,
+    ),
+    "true",
+  );
+  assert.equal(
+    evaluate(
+      dmgStep.env.T3CODE_DESKTOP_MAC_SELF_SIGNED ?? "",
+      withoutSigning as ReturnType<typeof context>,
+    ),
+    "false",
+  );
+
+  const updaterUpload = workflow.jobs.macos.steps.find(
+    (step) => step.with?.name === "fork-macos-arm64-updater",
+  );
+  assert.ok(updaterUpload?.if);
+  assert.equal(evaluate(updaterUpload.if, withSigning as ReturnType<typeof context>), true);
+  assert.equal(evaluate(updaterUpload.if, withoutSigning as ReturnType<typeof context>), false);
+  const updaterPaths = String(updaterUpload.with?.path ?? "");
+  assert.include(updaterPaths, "release/*.zip");
+  assert.include(updaterPaths, "release/*.zip.blockmap");
+  assert.include(updaterPaths, "release/nightly-mac.yml");
+
+  const verifyStep = workflow.jobs.macos.steps.find(
+    (step) => step.name === "Verify packaged desktop starts",
+  );
+  assert.ok(verifyStep?.run);
+  assert.include(verifyStep.run, "test ! -f release/latest-mac.yml");
+  assert.include(verifyStep.run, "test ! -f release/nightly-mac.yml");
+  assert.include(
+    verifyStep.run,
+    "test \"$(find release -maxdepth 1 -name '*.zip' | wc -l)\" -eq 0",
+  );
+
+  const cleanupStep = workflow.jobs.macos.steps.find(
+    (step) => step.name === "Remove macOS signing material",
+  );
+  assert.equal(cleanupStep?.if, "always()");
+  assert.include(cleanupStep?.run ?? "", "sudo security remove-trusted-cert -d");
+  assert.include(cleanupStep?.run ?? "", "security delete-keychain");
+
+  // Execute the real macos_signing shell script for stable skip and nightly fallback paths.
+  for (const [channel, expectSummary] of [
+    ["stable", false],
+    ["nightly", true],
+  ] as const) {
+    const dir = NodeFS.mkdtempSync(
+      NodePath.join(NodeOS.tmpdir(), `fork-macos-signing-${channel}-`),
+    );
+    const outputPath = NodePath.join(dir, "output");
+    const envPath = NodePath.join(dir, "env");
+    const summaryPath = NodePath.join(dir, "summary");
+    NodeFS.writeFileSync(outputPath, "");
+    NodeFS.writeFileSync(envPath, "");
+    NodeFS.writeFileSync(summaryPath, "");
+    try {
+      const result = NodeChildProcess.spawnSync("bash", ["-c", signingStep.run], {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          RELEASE_CHANNEL: channel,
+          MACOS_SELF_SIGNED_P12_BASE64: "",
+          MACOS_SELF_SIGNED_P12_PASSWORD: "",
+          GITHUB_OUTPUT: outputPath,
+          GITHUB_ENV: envPath,
+          GITHUB_STEP_SUMMARY: summaryPath,
+          RUNNER_TEMP: dir,
+        },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.include(NodeFS.readFileSync(outputPath, "utf8"), "enabled=false");
+      assert.equal(NodeFS.readFileSync(envPath, "utf8").trim(), "");
+      assert.equal(
+        NodeFS.readFileSync(summaryPath, "utf8").includes("macOS nightly signing: `ad-hoc`"),
+        expectSummary,
+      );
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  const publishStep = workflow.jobs.publish.steps.find(
+    (step) => step.name === "Publish GitHub Release",
+  );
+  assert.ok(publishStep?.run);
+  const nightlyStart = publishStep.run.indexOf('if [[ "$RELEASE_CHANNEL" == "nightly" ]]; then');
+  const nightlyEnd = publishStep.run.indexOf("exit 0", nightlyStart);
+  const nightlyScript = publishStep.run.slice(nightlyStart, nightlyEnd);
+  const stableScript = publishStep.run.slice(nightlyEnd);
+  assert.include(nightlyScript, "if [[ -f nightly-mac.yml ]]; then");
+  assert.include(nightlyScript, "mac_updater_files=(*.zip *.zip.blockmap nightly-mac.yml)");
+  assert.include(stableScript, "test ! -f latest-mac.yml");
+  assert.include(stableScript, "test ! -f nightly-mac.yml");
 });

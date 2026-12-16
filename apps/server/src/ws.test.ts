@@ -82,6 +82,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -2646,6 +2647,139 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       [0, 1, 2].map(() => ({ optionProfileId: "p0" })),
     );
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect(
+  "serverRefreshProviders runs usage limit sources, provider refresh, and instance model refreshes concurrently",
+  () =>
+    Effect.gen(function* () {
+      const firstId = ProviderInstanceId.make("codex");
+      const secondId = ProviderInstanceId.make("antigravity");
+      const makeProvider = (instanceId: ProviderInstanceId, driver: string): ServerProvider => ({
+        instanceId,
+        driver: ProviderDriverKind.make(driver),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-11-07T00:00:00.000Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      });
+      const providersRef = yield* Ref.make<ReadonlyArray<ServerProvider>>([
+        makeProvider(firstId, "codex"),
+        makeProvider(secondId, "antigravity"),
+      ]);
+      const responses = yield* Queue.unbounded<unknown>();
+      const sourcesStarted = yield* Deferred.make<void>();
+      const releaseSources = yield* Deferred.make<void>();
+      const providersStarted = yield* Deferred.make<void>();
+      const releaseProviders = yield* Deferred.make<void>();
+      const modelsFirstStarted = yield* Deferred.make<void>();
+      const releaseModelsFirst = yield* Deferred.make<void>();
+      const modelsSecondStarted = yield* Deferred.make<void>();
+      const releaseModelsSecond = yield* Deferred.make<void>();
+
+      const configRpcServices = Layer.mergeAll(
+        layerServerConfigRpcServices("refresh-concurrent-test"),
+        overrideService(ProviderRegistry.ProviderRegistry, {
+          invalidateModelCaches: () => Effect.void,
+          refresh: () =>
+            Deferred.succeed(providersStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseProviders)),
+              Effect.andThen(Ref.get(providersRef)),
+            ),
+          refreshInstance: (targetId) =>
+            Ref.updateAndGet(providersRef, (current) =>
+              current.map((entry) =>
+                entry.instanceId === targetId
+                  ? { ...entry, checkedAt: "2026-11-07T00:05:00.000Z" }
+                  : entry,
+              ),
+            ),
+          getProviders: Ref.get(providersRef),
+        }),
+        overrideService(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+          listInstances: Effect.succeed([
+            makeTestProviderInstance({
+              instanceId: firstId,
+              driverKind: ProviderDriverKind.make("codex"),
+              refreshModels: () =>
+                Deferred.succeed(modelsFirstStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseModelsFirst)),
+                ),
+            }),
+            makeTestProviderInstance({
+              instanceId: secondId,
+              driverKind: ProviderDriverKind.make("antigravity"),
+              refreshModels: () =>
+                Deferred.succeed(modelsSecondStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseModelsSecond)),
+                ),
+            }),
+          ]),
+        }),
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          UsageLimitSources.UsageLimitSources.of({
+            current: Effect.succeed([]),
+            streamChanges: Stream.make([]),
+            refresh: Deferred.succeed(sourcesStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseSources)),
+            ),
+            refreshSource: () => Effect.void,
+            consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
+          }),
+        ),
+      );
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsServerRefreshProvidersRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Exit" && response.exit._tag === "Success"
+              ? Queue.offer(responses, response.exit.value)
+              : response._tag === "Exit"
+                ? Queue.offer(responses, response.exit)
+                : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("refresh-concurrent-test").pipe(
+            Layer.provide(configRpcServices),
+          ),
+        ),
+      );
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("refresh-concurrent"),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload: { refreshModels: true },
+        headers: Headers.empty,
+      });
+      yield* Deferred.await(sourcesStarted);
+      yield* Deferred.await(providersStarted);
+      yield* Deferred.succeed(releaseProviders, undefined);
+      yield* Deferred.await(modelsFirstStarted);
+      yield* Deferred.await(modelsSecondStarted);
+      yield* Deferred.succeed(releaseModelsFirst, undefined);
+      yield* Deferred.succeed(releaseModelsSecond, undefined);
+      yield* Deferred.succeed(releaseSources, undefined);
+
+      const refreshed = (yield* Queue.take(responses)) as {
+        readonly providers: ReadonlyArray<ServerProvider>;
+      };
+      assert.deepEqual(
+        refreshed.providers.map((entry) => [entry.instanceId, entry.checkedAt]),
+        [
+          [firstId, "2026-11-07T00:05:00.000Z"],
+          [secondId, "2026-11-07T00:05:00.000Z"],
+        ],
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
 it.effect(

@@ -198,17 +198,17 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 ];
 
 /**
- * Sidebar groups. Bot shows only when some environment has the assistant on, Secrets only when
- * some environment's server enables secret providers, and Tools when an environment has MCP
- * servers to manage or the Labs gateway on.
+ * Sidebar groups. Bot is always listed so the page can explain and enable the assistant; Secrets
+ * shows only when some environment's server enables secret providers, and Tools when an
+ * environment has MCP servers to manage or the Labs gateway on.
  */
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
   hasMcpGatewayEnvironment: boolean,
-  hasBotEnvironment: boolean,
+  _hasBotEnvironment?: boolean,
 ) {
   return NAV_GROUPS_BY_AVAILABILITY[
-    `${hasBotEnvironment ? 1 : 0}${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
+    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
   ]!;
 }
 
@@ -219,13 +219,11 @@ const navGroupsWithout = (hidden: ReadonlySet<string>) =>
   }));
 
 const navGroupsFor = (
-  bot: boolean,
   secretProviders: boolean,
   mcpGateway: boolean,
 ): ReturnType<typeof navGroupsWithout> =>
   navGroupsWithout(
     new Set([
-      ...(bot ? [] : ["/settings/bot"]),
       ...(secretProviders ? [] : ["/settings/secrets"]),
       ...(mcpGateway ? [] : ["/settings/tools"]),
     ]),
@@ -233,14 +231,10 @@ const navGroupsFor = (
 
 /** Built once per combination, so the sidebar gets a stable list. */
 const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
-  "000": navGroupsFor(false, false, false),
-  "001": navGroupsFor(false, false, true),
-  "010": navGroupsFor(false, true, false),
-  "011": navGroupsFor(false, true, true),
-  "100": navGroupsFor(true, false, false),
-  "101": navGroupsFor(true, false, true),
-  "110": navGroupsFor(true, true, false),
-  "111": navGroupsFor(true, true, true),
+  "00": navGroupsFor(false, false),
+  "01": navGroupsFor(false, true),
+  "10": navGroupsFor(true, false),
+  "11": navGroupsFor(true, true),
 };
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -809,6 +803,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("bot model provider effort automatic default"), "模型 专属模型"],
   },
   {
+    id: "bot-supervision-model",
+    title: msg("Supervision model"),
+    to: "/settings/bot",
+    targetId: "bot-supervision-model",
+    scope: "environment",
+    botOnly: true,
+    searchTerms: [
+      msg("bot supervision model lane lightweight fast background remediation"),
+      "督导模型 监督模型 轻量 快速 后台 修复",
+    ],
+  },
+  {
     id: "bot-supervision-scope",
     title: msg("Supervision scope"),
     to: "/settings/bot",
@@ -836,7 +842,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "bot-watchdog-semantic-inspection",
     title: msg("Semantic stall inspection"),
     to: "/settings/bot",
-    targetId: "bot",
+    targetId: "bot-watchdog-semantic-inspection",
     scope: "environment",
     botOnly: true,
     searchTerms: [
@@ -848,7 +854,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "bot-auto-triage-new-issues",
     title: msg("Pre-triage newly assigned issues"),
     to: "/settings/bot",
-    targetId: "bot",
+    targetId: "bot-auto-triage-new-issues",
     scope: "environment",
     botOnly: true,
     searchTerms: [
@@ -2191,8 +2197,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.spotlightExclusionOnly || availability.hasSpotlightExclusionEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true) &&
-      (!item.botOnly || availability.hasBotEnvironment === true),
+      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
   );
 }
 

@@ -11,6 +11,8 @@ const MCM_THREAD = ThreadId.make("thread:mcm");
 const queryState = vi.hoisted(() => ({
   isPending: true,
   items: null as ReadonlyArray<unknown> | null,
+  error: null as string | null,
+  refresh: vi.fn(),
   meituanEnabled: false,
   permissions: {
     canCreate: false,
@@ -51,7 +53,7 @@ vi.mock(import("@effect/atom-react"), async (importOriginal) => ({
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   useProjects: (() => []) as never,
-  useThreadShells: (() => []) as never,
+  useQuietThreadShells: (() => []) as never,
   useServerConfigs: (() => new Map()) as never,
 }));
 vi.mock(import("../../state/environments"), async (importOriginal) => ({
@@ -67,8 +69,8 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
     data:
       atom?.kind === "workItems" && queryState.items !== null ? { items: queryState.items } : null,
     isPending: queryState.isPending,
-    error: null,
-    refresh: noop,
+    error: queryState.error,
+    refresh: queryState.refresh,
   })) as never,
 }));
 vi.mock(import("../../state/server"), async (importOriginal) => ({
@@ -155,6 +157,8 @@ function renderLedger(search: BotSearch) {
 function resetLedgerState(items?: ReadonlyArray<unknown>) {
   queryState.isPending = items === undefined;
   queryState.items = items ?? null;
+  queryState.error = null;
+  queryState.refresh.mockClear();
   queryState.meituanEnabled = false;
   queryState.permissions = {
     canCreate: false,
@@ -183,6 +187,27 @@ it("opens a work item deep link without looping while the ledger is still loadin
       REQUIREMENTS_PANEL_REF,
     ),
   ).toMatchObject({ kind: "work-item", workItemId: "wi-ones-active" });
+});
+
+it("shows loading and error states instead of an empty ledger", async () => {
+  resetLedgerState();
+  const screen = await renderLedger({});
+  try {
+    expect(screen.container.textContent).toContain("Loading ledger");
+    expect(screen.container.textContent).not.toContain("No active deliveries.");
+  } finally {
+    await screen.unmount();
+    screen.container.remove();
+  }
+
+  resetLedgerState();
+  queryState.isPending = false;
+  queryState.error = "Temporary network error";
+  await using errorScreen = await renderLedger({});
+  expect(errorScreen.container.textContent).toContain("Temporary network error");
+  expect(errorScreen.container.textContent).not.toContain("No active deliveries.");
+  await userEvent.click(page.getByRole("button", { name: "Retry" }));
+  expect(queryState.refresh).toHaveBeenCalledTimes(1);
 });
 
 it("closes a stale drawer when an issue URL resolves to nothing", async () => {
@@ -318,6 +343,46 @@ it("shows Done for closed deliveries and Archived for archived items in the clos
     await screen.unmount();
     screen.container.remove();
   }
+});
+
+it("reopens an archived todo from the Closed & archived section", async () => {
+  const now = "2099-01-01T00:00:00.000Z";
+  resetLedgerState([
+    {
+      id: WorkItemId.make("archived-todo"),
+      projectId: PROJECT,
+      title: "Archived todo",
+      description: "",
+      specRevision: 1,
+      version: 3,
+      status: "todo",
+      priority: "P2",
+      archived: true,
+      createdAt: now,
+      updatedAt: now,
+      executionCount: 0,
+      activeExecutionCount: 0,
+    },
+  ]);
+  queryState.permissions.canCreate = true;
+  queryState.commands.mutateWorkItem = vi.fn(async () => ({
+    _tag: "Success" as const,
+    value: { item: {} },
+  }));
+  await using _screen = await renderLedger({});
+
+  await userEvent.click(page.getByRole("button", { name: /Closed & archived/ }));
+  await userEvent.click(page.getByRole("button", { name: "Reopen" }));
+  expect(queryState.commands.mutateWorkItem).toHaveBeenCalledWith({
+    environmentId: ENV,
+    input: expect.objectContaining({
+      type: "archive",
+      id: "archived-todo",
+      expectedVersion: 3,
+      archived: false,
+    }),
+  });
+  expect(queryState.refresh).toHaveBeenCalledTimes(1);
 });
 
 function deliveryItem(input: {

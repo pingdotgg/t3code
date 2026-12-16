@@ -76,7 +76,7 @@ function SetupProgress({
           createdAt: "2026-11-02T00:00:00.000Z",
         },
   };
-  const { worktreeSetup, blocksSend } = useWorktreeSetup({
+  const { worktreeSetup, queuesBehindSetup, blocksSend } = useWorktreeSetup({
     routeThreadRef: ref,
     ownerKey: "group-thread",
     activeThread,
@@ -90,6 +90,7 @@ function SetupProgress({
   return (
     <output>
       {worktreeSetup?.phase ?? "missing"}:{blocksSend ? "blocked" : "ready"}
+      {queuesBehindSetup ? ":queued" : ""}
     </output>
   );
 }
@@ -102,6 +103,13 @@ it.each([true, false])(
     await expect.element(screen.getByRole("status")).toHaveTextContent("running:ready");
   },
 );
+
+it("queues sends on an existing server thread while blocking worktree setup is still running", async () => {
+  setup();
+  state.snapshot = { ...state.snapshot!, stages: [] };
+  await using screen = await render(<SetupProgress grouped={false} />);
+  await expect.element(screen.getByRole("status")).toHaveTextContent("running:ready:queued");
+});
 
 it("receives the final setup state after an unbound workspace stops preparing", async () => {
   setup();

@@ -48,7 +48,7 @@ export class PortDiscovery extends Context.Service<
   {
     readonly scan: (
       configuredUrls?: ReadonlyArray<string>,
-      options?: { readonly refreshAgents: true },
+      options?: { readonly refreshAgents?: true | "backoff" },
     ) => Effect.Effect<ReadonlyArray<DiscoveredLocalServer>>;
     readonly subscribe: (
       input: {
@@ -119,6 +119,8 @@ const PORT_DISCOVERY_ENV = "T3CODE_PORT_DISCOVERY";
 
 const POLL_INTERVAL_MS = 3_000;
 const IDLE_POLL_MAX_INTERVAL_MS = 15_000;
+const AGENT_RECOVERY_BASE_INTERVAL_MS = 60_000;
+const AGENT_RECOVERY_MAX_INTERVAL_MS = 15 * 60_000;
 const LSOF_TIMEOUT_MS = 5_000;
 const PROC_FD_WALK_LIMIT = 50_000;
 const SOCKET_OWNER_ATTEMPTS = 3;
@@ -619,6 +621,13 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
   // An agent that exited, or a cache cleared with a marked listener, owes one listener read: the
   // servers it left may still run. So does startup, for agents that ran before a restart.
   let agentScanPending = true;
+  let agentRecoveryIntervalMs = AGENT_RECOVERY_BASE_INTERVAL_MS;
+  let nextAgentRecoveryAtMs = 0;
+
+  const resetAgentRecoveryBackoff = () => {
+    agentRecoveryIntervalMs = AGENT_RECOVERY_BASE_INTERVAL_MS;
+    nextAgentRecoveryAtMs = 0;
+  };
 
   const readAgentThreads = Effect.fn("PortDiscovery.readAgentThreads", {
     attributes: routineSpan,
@@ -1149,8 +1158,49 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
       return hasMatchingAgentThread(outcome.result, threadIds);
     }
   });
-  const scanSnapshot = (configuredUrls: ReadonlyArray<string>) =>
-    scanSemaphore.withPermits(1)(scanUnlocked(configuredUrls));
+  const scanSnapshot = (
+    configuredUrls: ReadonlyArray<string>,
+    options?: { readonly refreshAgents?: true | "backoff" },
+  ) =>
+    scanSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const nowMs = yield* Clock.currentTimeMillis;
+        const alreadyPossible = yield* hasPossibleAgents;
+        let forcedRecovery = false;
+        if (options?.refreshAgents === true) {
+          agentScanPending = true;
+          resetAgentRecoveryBackoff();
+        } else if (
+          options?.refreshAgents === "backoff" &&
+          !alreadyPossible &&
+          nowMs >= nextAgentRecoveryAtMs
+        ) {
+          agentScanPending = true;
+          forcedRecovery = true;
+        }
+        const scannedAgents = alreadyPossible || options?.refreshAgents === true || forcedRecovery;
+        const snapshot = yield* scanUnlocked(configuredUrls);
+        const stillPossible = yield* hasPossibleAgents;
+        if (stillPossible) {
+          resetAgentRecoveryBackoff();
+        } else if (forcedRecovery) {
+          const completedAtMs = yield* Clock.currentTimeMillis;
+          nextAgentRecoveryAtMs = completedAtMs + agentRecoveryIntervalMs;
+          agentRecoveryIntervalMs = Math.min(
+            AGENT_RECOVERY_MAX_INTERVAL_MS,
+            agentRecoveryIntervalMs * 2,
+          );
+        } else if (scannedAgents) {
+          const completedAtMs = yield* Clock.currentTimeMillis;
+          nextAgentRecoveryAtMs = completedAtMs + AGENT_RECOVERY_BASE_INTERVAL_MS;
+          agentRecoveryIntervalMs = Math.min(
+            AGENT_RECOVERY_MAX_INTERVAL_MS,
+            AGENT_RECOVERY_BASE_INTERVAL_MS * 2,
+          );
+        }
+        return snapshot;
+      }),
+    );
 
   let pollDelayMs = POLL_INTERVAL_MS;
   let pollResetGeneration = 0;
@@ -1169,10 +1219,9 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
 
   const scanOnce: PortDiscovery["Service"]["scan"] = (configuredUrls = [], options) =>
     Effect.suspend(() => {
-      if (options?.refreshAgents) agentScanPending = true;
-      resetPollDelay();
+      if (options?.refreshAgents !== "backoff") resetPollDelay();
       const normalized = normalizeConfiguredUrls(configuredUrls);
-      return scanSnapshot(normalized).pipe(
+      return scanSnapshot(normalized, options).pipe(
         Effect.map((snapshot) => projectWebProbeSnapshot(snapshot, normalized)),
       );
     }).pipe(Effect.withSpan("PortDiscovery.scan", { attributes: routineSpan }));
@@ -1337,6 +1386,7 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
   const trackAgent: PortDiscovery["Service"]["trackAgent"] = () => {
     runningAgents += 1;
     resetPollDelay();
+    resetAgentRecoveryBackoff();
     let released = false;
     return () => {
       if (released) return;
@@ -1344,6 +1394,7 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
       runningAgents -= 1;
       agentScanPending = true;
       resetPollDelay();
+      resetAgentRecoveryBackoff();
     };
   };
 
@@ -1526,8 +1577,7 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
     shouldStop,
     mode,
   }: Parameters<PortDiscovery["Service"]["stopThreadServers"]>[0]) {
-    agentScanPending = true;
-    const servers = yield* scanOnce();
+    const servers = yield* scanOnce([], { refreshAgents: true });
     const seen = new Set<number>();
     const [, failures] = yield* Effect.partition(
       servers,

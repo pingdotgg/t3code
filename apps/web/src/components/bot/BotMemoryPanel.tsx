@@ -70,6 +70,8 @@ function BotMemoryPanelContent({ environmentId }: { readonly environmentId: Envi
   const [expanded, setExpanded] = useState(false);
 
   const snapshot = memoryQuery.data;
+  const loading = snapshot === null && memoryQuery.isPending;
+  const errorMessage = snapshot === null ? memoryQuery.error : null;
   const content = snapshot?.content ?? "";
   const entries = parseBotMemoryEntries(content);
   const entryCounts = new Map<string, number>();
@@ -251,7 +253,21 @@ function BotMemoryPanelContent({ environmentId }: { readonly environmentId: Envi
             </form>
           ) : null}
 
-          {entries.length > 0 ? (
+          {loading ? (
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Spinner size="xs" />
+              {gt`Loading memory…`}
+            </p>
+          ) : errorMessage !== null ? (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="min-w-0 break-words text-destructive-foreground">
+                {errorMessage.trim() === "" ? gt`Could not load memory.` : errorMessage}
+              </span>
+              <Button size="xs" variant="outline" onClick={() => memoryQuery.refresh()}>
+                {gt`Retry`}
+              </Button>
+            </div>
+          ) : entries.length > 0 ? (
             <div className="flex flex-col gap-1">
               <ol className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs leading-relaxed text-foreground/85">
                 {visibleEntries.map((entry) => (

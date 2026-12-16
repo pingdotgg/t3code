@@ -419,6 +419,20 @@ interface IndexedProjectRepo {
   readonly canonicalKey: string | null;
 }
 
+const FALLBACK_ROUTE_CACHE_MAX = 256;
+type FallbackRouteMatchKind = "repositoryKey" | "sameRepository" | "host" | "bindRequestedOrigin";
+type CachedFallbackRouteProject = {
+  readonly projectId: ProjectId;
+  readonly matchKind: FallbackRouteMatchKind;
+  readonly topologyRevision: number;
+};
+const FALLBACK_ROUTE_MATCH_PRIORITY = {
+  repositoryKey: 0,
+  sameRepository: 1,
+  host: 2,
+  bindRequestedOrigin: 3,
+} as const satisfies Record<FallbackRouteMatchKind, number>;
+
 interface WorkspaceProjects {
   /** Every project read, with its repository identity resolved. */
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
@@ -1191,6 +1205,17 @@ const make = Effect.gen(function* () {
   let fullWorkspaceProjectSignatures = new Map<ProjectId, string>();
   let lastObservedTopologyRevision: number | null = null;
   let indexedReposByProjectId = new Map<ProjectId, ReadonlyArray<IndexedProjectRepo>>();
+  const fallbackRouteProjects = new Map<string, CachedFallbackRouteProject>();
+
+  const setFallbackRouteProject = (key: string, entry: CachedFallbackRouteProject) => {
+    fallbackRouteProjects.delete(key);
+    fallbackRouteProjects.set(key, entry);
+    while (fallbackRouteProjects.size > FALLBACK_ROUTE_CACHE_MAX) {
+      const oldest = fallbackRouteProjects.keys().next();
+      if (oldest.done) break;
+      fallbackRouteProjects.delete(oldest.value);
+    }
+  };
 
   const projectTopologySignature = (project: OrchestrationProjectShell) =>
     JSON.stringify([
@@ -1225,6 +1250,7 @@ const make = Effect.gen(function* () {
   const syncTopologyRevision = (currentRevision: number) => {
     if (lastObservedTopologyRevision !== null && currentRevision !== lastObservedTopologyRevision) {
       clearFullWorkspaceRepoIndex();
+      fallbackRouteProjects.clear();
     }
     lastObservedTopologyRevision = currentRevision;
   };
@@ -1431,6 +1457,17 @@ const make = Effect.gen(function* () {
     if (filter.projectId === undefined && filter.projectIds === undefined) {
       if (filter.host === undefined) {
         if (topologyStable) {
+          const indexUnchanged =
+            fullWorkspaceRepoIndexObservedAt !== null &&
+            rawShells.length === fullWorkspaceProjectSignatures.size &&
+            rawShells.every(
+              (project) =>
+                fullWorkspaceProjectSignatures.get(project.id) ===
+                  projectTopologySignature(project) && projectReposMatchIndex(project.id),
+            );
+          if (!indexUnchanged) {
+            fallbackRouteProjects.clear();
+          }
           const observedAt = yield* Clock.currentTimeMillis;
           indexedReposByProjectId = new Map(reposByProjectId);
           fullWorkspaceRepoIndexObservedAt = observedAt;
@@ -1440,6 +1477,7 @@ const make = Effect.gen(function* () {
           );
         } else {
           clearFullWorkspaceRepoIndex();
+          fallbackRouteProjects.clear();
         }
       } else if (fullWorkspaceRepoIndexObservedAt !== null) {
         const sameTopology =
@@ -1451,6 +1489,7 @@ const make = Effect.gen(function* () {
         const sameRepos = rawShells.every((project) => projectReposMatchIndex(project.id));
         if (!topologyStable || !sameTopology || !sameRepos) {
           clearFullWorkspaceRepoIndex();
+          fallbackRouteProjects.clear();
         }
       }
     } else if (fullWorkspaceRepoIndexObservedAt !== null) {
@@ -1470,6 +1509,7 @@ const make = Effect.gen(function* () {
       const reposChanged = rawShells.some((project) => !projectReposMatchIndex(project.id));
       if (topologyChanged || reposChanged) {
         clearFullWorkspaceRepoIndex();
+        fallbackRouteProjects.clear();
       }
     }
     return {
@@ -1485,88 +1525,106 @@ const make = Effect.gen(function* () {
 
   // Azure derives organization from the checkout; require the matching repository.
   const requireProject = (ref: CheckoutRef): Effect.Effect<SupportedProject, PullRequestError> =>
-    listWorkspaceProjects({ projectId: ref.projectId }, ref[checkoutRoot]).pipe(
-      Effect.flatMap(({ supported }): Effect.Effect<SupportedProject, PullRequestError> => {
-        const own = supported[0];
-        const repository = ref.repository.trim();
-        const origin = ref.target === undefined ? undefined : parseUrl(ref.target.origin);
-        if (
-          ref.target !== undefined &&
-          (origin === undefined ||
-            origin === null ||
-            (origin.protocol !== "https:" && origin.protocol !== "http:") ||
-            origin.origin !== ref.target.origin ||
-            (ref.host !== undefined &&
-              parseUrl(`${origin.protocol}//${ref.host}`)?.host !== origin.host))
-        ) {
-          return Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }));
-        }
-        const host = origin?.host ?? ref.host?.trim().toLowerCase();
-        const bindRequestedOrigin = (candidate: SupportedProject): SupportedProject => {
-          if (origin == null || candidate.inferredOrigin !== true) return candidate;
-          return {
-            ...candidate,
-            origin: origin.origin,
-            inferredOrigin: undefined,
-            api: withRateLimitBackoff(candidate.api, candidate.host, rateLimits, {
-              origin: origin.origin,
-            }),
-          };
-        };
-        const sameEndpoint = (candidate: SupportedProject) =>
-          ref.target !== undefined
-            ? !candidate.inferredOrigin &&
-              candidate.kind === ref.target.provider &&
-              candidate.origin === origin?.origin
-            : own === undefined ||
-              host !== own.host ||
-              (candidate.kind === own.kind && candidate.origin === own.origin);
-        const sameRepository = (candidate: SupportedProject) =>
-          candidate.repository.toLowerCase() === repository.toLowerCase();
-        const canBindRequestedOrigin = (candidate: SupportedProject) =>
-          candidate.inferredOrigin === true &&
-          ref.target?.provider === candidate.kind &&
-          candidate.host === host &&
-          sameRepository(candidate);
-        const matchingCheckouts = supported.filter(
-          (candidate) =>
-            sameRepository(candidate) &&
-            (host === undefined || candidate.host === host) &&
-            (ref.target === undefined || sameEndpoint(candidate)),
-        );
-        const checkoutEndpoints = new Set(
-          matchingCheckouts.map((candidate) =>
-            changeRequestSourceKey(candidate.kind, candidate.origin),
-          ),
-        );
-        if (checkoutEndpoints.size > 1) {
-          return Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }));
-        }
-        if (matchingCheckouts[0] !== undefined) {
-          return Effect.succeed(bindRequestedOrigin(matchingCheckouts[0]));
-        }
-        if (host === undefined) {
-          if (own === undefined) {
+    Effect.flatMap(projects.topologyRevision, (topologyAtStart) => {
+      syncTopologyRevision(topologyAtStart);
+      return listWorkspaceProjects({ projectId: ref.projectId }, ref[checkoutRoot]).pipe(
+        Effect.flatMap(({ supported }): Effect.Effect<SupportedProject, PullRequestError> => {
+          const own = supported[0];
+          const repository = ref.repository.trim();
+          const origin = ref.target === undefined ? undefined : parseUrl(ref.target.origin);
+          if (
+            ref.target !== undefined &&
+            (origin === undefined ||
+              origin === null ||
+              (origin.protocol !== "https:" && origin.protocol !== "http:") ||
+              origin.origin !== ref.target.origin ||
+              (ref.host !== undefined &&
+                parseUrl(`${origin.protocol}//${ref.host}`)?.host !== origin.host))
+          ) {
             return Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }));
           }
-          return Effect.fail(
-            new PullRequestOperationError({
-              operation: "resolveRepository",
-              detail: "The change request does not belong to the selected project.",
-            }),
+          const host = origin?.host ?? ref.host?.trim().toLowerCase();
+          const bindRequestedOrigin = (candidate: SupportedProject): SupportedProject => {
+            if (origin == null || candidate.inferredOrigin !== true) return candidate;
+            return {
+              ...candidate,
+              origin: origin.origin,
+              inferredOrigin: undefined,
+              api: withRateLimitBackoff(candidate.api, candidate.host, rateLimits, {
+                origin: origin.origin,
+              }),
+            };
+          };
+          const sameEndpoint = (candidate: SupportedProject) =>
+            ref.target !== undefined
+              ? !candidate.inferredOrigin &&
+                candidate.kind === ref.target.provider &&
+                candidate.origin === origin?.origin
+              : own === undefined ||
+                host !== own.host ||
+                (candidate.kind === own.kind && candidate.origin === own.origin);
+          const sameRepository = (candidate: SupportedProject) =>
+            candidate.repository.toLowerCase() === repository.toLowerCase();
+          const canBindRequestedOrigin = (candidate: SupportedProject) =>
+            candidate.inferredOrigin === true &&
+            ref.target?.provider === candidate.kind &&
+            candidate.host === host &&
+            sameRepository(candidate);
+          const matchingCheckouts = supported.filter(
+            (candidate) =>
+              sameRepository(candidate) &&
+              (host === undefined || candidate.host === host) &&
+              (ref.target === undefined || sameEndpoint(candidate)),
           );
-        }
-        const referenceKey = `${host}/${repository}`.toLowerCase();
-        const repositoryKey = sourceControlDefinitions.canonicalRepositoryKey(referenceKey);
-        // A host that spells one repository several ways (Azure's SSH and legacy clone hosts)
-        // can differ from the browser URL's host. Compare the complete repository identity
-        // before narrowing those checkouts by host.
-        return listWorkspaceProjects(
-          sourceControlDefinitions.findByRepositoryKey(referenceKey) ? {} : { host },
-        ).pipe(
-          Effect.flatMap(({ supported }) => {
+          const checkoutEndpoints = new Set(
+            matchingCheckouts.map((candidate) =>
+              changeRequestSourceKey(candidate.kind, candidate.origin),
+            ),
+          );
+          if (checkoutEndpoints.size > 1) {
+            return Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }));
+          }
+          if (matchingCheckouts[0] !== undefined) {
+            return Effect.succeed(bindRequestedOrigin(matchingCheckouts[0]));
+          }
+          if (host === undefined) {
+            if (own === undefined) {
+              return Effect.fail(
+                new PullRequestUnavailableError({ reason: "provider-unsupported" }),
+              );
+            }
+            return Effect.fail(
+              new PullRequestOperationError({
+                operation: "resolveRepository",
+                detail: "The change request does not belong to the selected project.",
+              }),
+            );
+          }
+          const referenceKey = `${host}/${repository}`.toLowerCase();
+          const repositoryKey = sourceControlDefinitions.canonicalRepositoryKey(referenceKey);
+          const formatFallbackRoute = (route: SupportedProject): SupportedProject =>
+            bindRequestedOrigin(
+              route.repositoryKey !== null || sameRepository(route)
+                ? route
+                : {
+                    ...route,
+                    repository,
+                    remote: sourceControlDefinitions.repositoryKeyFromRemote(
+                      `https://${host}/${repository}`,
+                    ),
+                  },
+            );
+          const selectFallbackRoute = (
+            workspaceSupported: ReadonlyArray<SupportedProject>,
+          ): Effect.Effect<
+            | { readonly route: SupportedProject; readonly matchKind: FallbackRouteMatchKind }
+            | undefined,
+            PullRequestUnavailableError
+          > => {
             const candidates = (
-              own !== undefined && ref[checkoutRoot] !== undefined ? [own, ...supported] : supported
+              own !== undefined && ref[checkoutRoot] !== undefined
+                ? [own, ...workspaceSupported]
+                : workspaceSupported
             ).filter(sameEndpoint);
             const onHost = candidates.filter((candidate) => candidate.host === host);
             const endpoints = new Set(
@@ -1577,29 +1635,110 @@ const make = Effect.gen(function* () {
                 new PullRequestUnavailableError({ reason: "provider-unsupported" }),
               );
             }
-            const route =
-              candidates.find(
-                (candidate) =>
-                  candidate.repositoryKey !== null && candidate.repositoryKey === repositoryKey,
-              ) ??
-              onHost.find(
-                (candidate) => candidate.repositoryKey === null && sameRepository(candidate),
-              ) ??
-              onHost.find((candidate) => candidate.repositoryKey === null) ??
+            const byRepositoryKey = candidates.find(
+              (candidate) =>
+                candidate.repositoryKey !== null && candidate.repositoryKey === repositoryKey,
+            );
+            if (byRepositoryKey !== undefined) {
+              return Effect.succeed({
+                route: formatFallbackRoute(byRepositoryKey),
+                matchKind: "repositoryKey",
+              });
+            }
+            const bySameRepository = onHost.find(
+              (candidate) => candidate.repositoryKey === null && sameRepository(candidate),
+            );
+            if (bySameRepository !== undefined) {
+              return Effect.succeed({
+                route: formatFallbackRoute(bySameRepository),
+                matchKind: "sameRepository",
+              });
+            }
+            const byHost = onHost.find((candidate) => candidate.repositoryKey === null);
+            if (byHost !== undefined) {
+              return Effect.succeed({
+                route: formatFallbackRoute(byHost),
+                matchKind: "host",
+              });
+            }
+            const byBindOrigin =
               (own !== undefined && canBindRequestedOrigin(own) ? own : undefined) ??
-              supported.find(canBindRequestedOrigin);
-            if (route === undefined) {
-              return Effect.gen(function* () {
-                const publicHost = sourceControlDefinitions.findByPublicHost(host);
-                const api = publicHost === undefined ? null : yield* registry.get(publicHost.kind);
+              workspaceSupported.find(canBindRequestedOrigin);
+            if (byBindOrigin !== undefined) {
+              return Effect.succeed({
+                route: formatFallbackRoute(byBindOrigin),
+                matchKind: "bindRequestedOrigin",
+              });
+            }
+            return Effect.undefined;
+          };
+          const fallbackRouteKey = JSON.stringify([
+            host,
+            repository.toLowerCase(),
+            ref.target?.provider ?? null,
+            ref.target?.origin ?? null,
+            ref[checkoutRoot] ?? null,
+            own === undefined ? null : [own.kind, own.host, own.origin],
+          ]);
+          return Effect.gen(function* () {
+            const topologyBefore = yield* projects.topologyRevision;
+            syncTopologyRevision(topologyBefore);
+            const cached = fallbackRouteProjects.get(fallbackRouteKey);
+            if (cached !== undefined && cached.topologyRevision === topologyBefore) {
+              const singleSupported =
+                topologyBefore === topologyAtStart &&
+                cached.projectId === ref.projectId &&
+                ref[checkoutRoot] === undefined
+                  ? supported
+                  : (yield* listWorkspaceProjects({ projectId: cached.projectId })).supported;
+              const selected = yield* selectFallbackRoute(singleSupported).pipe(
+                Effect.tapError(() =>
+                  Effect.sync(() => {
+                    fallbackRouteProjects.delete(fallbackRouteKey);
+                  }),
+                ),
+              );
+              if (
+                selected !== undefined &&
+                FALLBACK_ROUTE_MATCH_PRIORITY[selected.matchKind] <=
+                  FALLBACK_ROUTE_MATCH_PRIORITY[cached.matchKind]
+              ) {
+                // Skip re-inserting if single-project discovery cleared the cache on a concurrent change.
                 if (
-                  publicHost !== undefined &&
-                  api?.readsPublicHostWithoutCheckout &&
-                  (ref.target === undefined ||
-                    (ref.target.provider === publicHost.kind &&
-                      origin?.origin === `https://${host}`))
+                  topologyBefore === topologyAtStart &&
+                  lastObservedTopologyRevision === cached.topologyRevision &&
+                  fallbackRouteProjects.has(fallbackRouteKey)
                 ) {
-                  const selected = yield* projects.getShell(ref.projectId, ref[checkoutRoot]).pipe(
+                  setFallbackRouteProject(fallbackRouteKey, {
+                    projectId: selected.route.project.id,
+                    matchKind: selected.matchKind,
+                    topologyRevision: cached.topologyRevision,
+                  });
+                }
+                return selected.route;
+              }
+              fallbackRouteProjects.delete(fallbackRouteKey);
+            }
+
+            // A host that spells one repository several ways (Azure's SSH and legacy clone hosts)
+            // can differ from the browser URL's host. Compare the complete repository identity
+            // before narrowing those checkouts by host.
+            const { supported: workspaceSupported } = yield* listWorkspaceProjects(
+              sourceControlDefinitions.findByRepositoryKey(referenceKey) ? {} : { host },
+            );
+            const selected = yield* selectFallbackRoute(workspaceSupported);
+            if (selected === undefined) {
+              const publicHost = sourceControlDefinitions.findByPublicHost(host);
+              const api = publicHost === undefined ? null : yield* registry.get(publicHost.kind);
+              if (
+                publicHost !== undefined &&
+                api?.readsPublicHostWithoutCheckout &&
+                (ref.target === undefined ||
+                  (ref.target.provider === publicHost.kind && origin?.origin === `https://${host}`))
+              ) {
+                const selectedProject = yield* projects
+                  .getShell(ref.projectId, ref[checkoutRoot])
+                  .pipe(
                     Effect.mapError(
                       (cause) =>
                         new PullRequestOperationError({
@@ -1609,57 +1748,54 @@ const make = Effect.gen(function* () {
                         }),
                     ),
                   );
-                  if (Option.isSome(selected)) {
-                    return {
-                      cursorKey: listCursorKey(publicHost.kind, `https://${host}`, repository),
-                      project: selected.value,
-                      api: withRateLimitBackoff(api, host, rateLimits),
-                      kind: publicHost.kind,
-                      repository,
-                      host,
-                      origin: `https://${host}`,
-                      remote: sourceControlDefinitions.repositoryKeyFromRemote(
-                        `https://${host}/${repository}`,
-                      ),
-                      repositoryKey: null,
-                    };
-                  }
+                if (Option.isSome(selectedProject)) {
+                  return {
+                    cursorKey: listCursorKey(publicHost.kind, `https://${host}`, repository),
+                    project: selectedProject.value,
+                    api: withRateLimitBackoff(api, host, rateLimits),
+                    kind: publicHost.kind,
+                    repository,
+                    host,
+                    origin: `https://${host}`,
+                    remote: sourceControlDefinitions.repositoryKeyFromRemote(
+                      `https://${host}/${repository}`,
+                    ),
+                    repositoryKey: null,
+                  };
                 }
-                const owner =
-                  publicHost ?? sourceControlDefinitions.findByRepositoryKey(referenceKey);
-                const readable = owner === undefined ? null : yield* registry.get(owner.kind);
-                if (
-                  readable !== null &&
-                  !readable.readsPublicHostWithoutCheckout &&
-                  readable.servesHost?.(host) !== false
-                ) {
-                  // Without repository keys, any checkout on the host routes the read.
-                  return yield* new PullRequestUnavailableError(
-                    readable.repositoryKey === undefined
-                      ? { reason: "repository-without-project", host }
-                      : { reason: "repository-without-project", repository },
-                  );
-                }
-                return yield* new PullRequestUnavailableError({ reason: "provider-unsupported" });
+              }
+              const owner =
+                publicHost ?? sourceControlDefinitions.findByRepositoryKey(referenceKey);
+              const readable = owner === undefined ? null : yield* registry.get(owner.kind);
+              if (
+                readable !== null &&
+                !readable.readsPublicHostWithoutCheckout &&
+                readable.servesHost?.(host) !== false
+              ) {
+                // Without repository keys, any checkout on the host routes the read.
+                return yield* new PullRequestUnavailableError(
+                  readable.repositoryKey === undefined
+                    ? { reason: "repository-without-project", host }
+                    : { reason: "repository-without-project", repository },
+                );
+              }
+              return yield* new PullRequestUnavailableError({ reason: "provider-unsupported" });
+            }
+
+            const topologyAfter = yield* projects.topologyRevision;
+            syncTopologyRevision(topologyAfter);
+            if (topologyAfter === topologyAtStart && topologyAfter === topologyBefore) {
+              setFallbackRouteProject(fallbackRouteKey, {
+                projectId: selected.route.project.id,
+                matchKind: selected.matchKind,
+                topologyRevision: topologyAfter,
               });
             }
-            return Effect.succeed(
-              bindRequestedOrigin(
-                route.repositoryKey !== null || sameRepository(route)
-                  ? route
-                  : {
-                      ...route,
-                      repository,
-                      remote: sourceControlDefinitions.repositoryKeyFromRemote(
-                        `https://${host}/${repository}`,
-                      ),
-                    },
-              ),
-            );
-          }),
-        );
-      }),
-    );
+            return selected.route;
+          });
+        }),
+      );
+    });
 
   const resolveCanonicalRef = Effect.fn("PullRequestService.canonicalRef", {
     attributes: routineSpan,
@@ -5041,6 +5177,7 @@ const make = Effect.gen(function* () {
     everyRefEpoch = listingsEpoch;
     everyFileRevisionEpoch = ++epochCounter;
     clearFullWorkspaceRepoIndex();
+    fallbackRouteProjects.clear();
     viewersBySource.clear();
     yield* Cache.invalidateAll(viewerFlights);
     if (options?.notifyReaders) {

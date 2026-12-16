@@ -10,6 +10,7 @@ import {
   type IsoDateTime,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -17,7 +18,10 @@ import {
   BOT_ROUTER_INBOX_KIND_LABELS,
   BOT_SUPERVISION_LANE_ERROR_LABEL,
   BOT_SUPERVISION_VIEWS,
+  canDismissBotRouterInboxItem,
   compareBotSupervisionLanes,
+  formatBotInboxPrimaryActionLabel,
+  formatBotInboxSettledActionLabel,
   formatBotInboxSubject,
   formatBotSupervisionLaneHeadline,
   hasBotSupervisionLaneError,
@@ -31,6 +35,7 @@ import {
   reconcileBotSupervisionLanesWithShells,
   resolveBotHeaderBadgeState,
   resolveBotInboxPrimaryKind,
+  resolveBotPendingDecisionCount,
   resolveBotSupervisionLaneHeadline,
   resolveBotSupervisionLaneState,
   summarizeBotSupervisionLanes,
@@ -57,20 +62,22 @@ function item(id: string, kind: BotRouterInboxItemKind): BotRouterInboxItem {
 }
 
 describe("bot inbox", () => {
-  it("labels every kind and exposes the three shared views", () => {
-    for (const kind of [
-      "approval",
-      "user_input",
-      "milestone_ready",
-      "watchdog_circuit_open",
-      "watchdog_confirmation",
-      "lane_attention",
-      "mention",
-      "delivery_attention",
-      "issue_create_confirm",
-      "triage_proposal",
-    ] satisfies ReadonlyArray<BotRouterInboxItemKind>) {
+  it("labels every kind with product copy and exposes the three shared views", () => {
+    const expectedLabels: Readonly<Record<BotRouterInboxItemKind, string>> = {
+      approval: "Approval",
+      user_input: "Question",
+      milestone_ready: "Milestone",
+      watchdog_circuit_open: "Auto-retry paused",
+      watchdog_confirmation: "Needs confirmation",
+      lane_attention: "Supervision",
+      mention: "Mention",
+      delivery_attention: "Delivery",
+      issue_create_confirm: "Create issue",
+      triage_proposal: "New issue",
+    };
+    for (const kind of Object.keys(expectedLabels) as BotRouterInboxItemKind[]) {
       expect(BOT_ROUTER_INBOX_KIND_LABELS[kind]).toBeDefined();
+      expect(mSource(BOT_ROUTER_INBOX_KIND_LABELS[kind])).toBe(expectedLabels[kind]);
     }
     expect([...BOT_SUPERVISION_VIEWS]).toEqual(["router", "lanes", "watchdog", "ledger"]);
   });
@@ -125,7 +132,28 @@ const allPermissions = {
   canRefreshDelivery: true,
   canConfirmIssueCreate: true,
   canActOnTriage: true,
+  canRespondToRuntimeRequest: true,
 };
+
+const approvalItem = (
+  overrides: {
+    readonly responseCapability?: "live" | "not_resumable";
+    readonly requestThreadId?: ThreadId | null;
+    readonly targetThreadId?: ThreadId | null;
+  } = {},
+) =>
+  ({
+    ...item("approval-live", "approval"),
+    targetThreadId: overrides.targetThreadId ?? null,
+    ...(overrides.requestThreadId === undefined
+      ? {}
+      : { requestThreadId: overrides.requestThreadId }),
+    approval: {
+      requestId: "req:1",
+      requestKind: "command",
+      responseCapability: overrides.responseCapability ?? "live",
+    },
+  }) as unknown as BotRouterInboxItem;
 
 const triageItem = (tracker: "meituan" | "github", displayKey: string) =>
   ({
@@ -259,6 +287,43 @@ describe("bot inbox primary action", () => {
     expect(resolveBotInboxPrimaryKind(item("approval", "approval"), allPermissions)).toBeNull();
   });
 
+  it("offers allow for live approval requests when the reader can respond", () => {
+    const threadId = ThreadId.make("thread:approval");
+    expect(
+      resolveBotInboxPrimaryKind(approvalItem({ requestThreadId: threadId }), allPermissions),
+    ).toBe("approve");
+    expect(
+      resolveBotInboxPrimaryKind(approvalItem({ targetThreadId: threadId }), allPermissions),
+    ).toBe("approve");
+    expect(
+      resolveBotInboxPrimaryKind(approvalItem({ requestThreadId: threadId }), {
+        ...allPermissions,
+        canRespondToRuntimeRequest: false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveBotInboxPrimaryKind(approvalItem({ requestThreadId: threadId }), {
+        canAct: true,
+        canMutateWorkItem: true,
+        canRefreshDelivery: true,
+        canConfirmIssueCreate: true,
+        canActOnTriage: true,
+      }),
+    ).toBeNull();
+    expect(
+      resolveBotInboxPrimaryKind(
+        approvalItem({ requestThreadId: threadId, responseCapability: "not_resumable" }),
+        allPermissions,
+      ),
+    ).toBeNull();
+    expect(
+      resolveBotInboxPrimaryKind(
+        approvalItem({ requestThreadId: null, targetThreadId: null }),
+        allPermissions,
+      ),
+    ).toBeNull();
+  });
+
   it("opens a running MCM session without write permission", () => {
     const activeMcmThreadId = ThreadId.make("thread:mcm");
     expect(
@@ -307,6 +372,109 @@ describe("bot inbox primary action", () => {
         },
       ),
     ).toBeNull();
+  });
+});
+
+describe("bot inbox action labels", () => {
+  it("formats every primary action label without duplicating switches per app", () => {
+    const activeMcmItem = deliveryItem({
+      canConfirmScope: false,
+      canRefreshDelivery: true,
+      activeMcmThreadId: ThreadId.make("thread:mcm"),
+    });
+    const plainDeliveryItem = deliveryItem({ canConfirmScope: false, canRefreshDelivery: true });
+    expect(formatBotInboxPrimaryActionLabel("approve", approvalItem())).toBe("Allow");
+    expect(
+      formatBotInboxPrimaryActionLabel("reset_circuit", item("c", "watchdog_circuit_open")),
+    ).toBe("Resume & retry");
+    expect(
+      formatBotInboxPrimaryActionLabel("recover_now", item("c", "watchdog_confirmation")),
+    ).toBe("Recover now");
+    expect(formatBotInboxPrimaryActionLabel("confirm_scope", plainDeliveryItem)).toBe(
+      "Confirm scope",
+    );
+    expect(formatBotInboxPrimaryActionLabel("create_mcm", plainDeliveryItem)).toBe("Create MCM");
+    expect(formatBotInboxPrimaryActionLabel("create_mcm", activeMcmItem)).toBe("Open MCM session");
+    expect(formatBotInboxPrimaryActionLabel("refresh_delivery", plainDeliveryItem)).toBe(
+      "Refresh delivery",
+    );
+    expect(
+      formatBotInboxPrimaryActionLabel("confirm_create", item("i", "issue_create_confirm")),
+    ).toBe("Confirm create");
+    expect(formatBotInboxPrimaryActionLabel("continue_thread", triageItem("meituan", "#1"))).toBe(
+      "Continue thread",
+    );
+    expect(formatBotInboxPrimaryActionLabel("start_lane", triageItem("github", "#2"))).toBe(
+      "Start thread",
+    );
+    expect(formatBotInboxPrimaryActionLabel("clarify", item("t", "triage_proposal"))).toBe(
+      "Clarify",
+    );
+    expect(formatBotInboxPrimaryActionLabel("add_todo", item("t", "triage_proposal"))).toBe(
+      "Save to To do",
+    );
+    expect(formatBotInboxPrimaryActionLabel("ignore", item("t", "triage_proposal"))).toBe("Ignore");
+  });
+
+  it("formats clean past-tense labels for every action kind", () => {
+    const expected: Readonly<Record<BotInboxActionKind, string>> = {
+      approve: "Allowed",
+      decline: "Declined",
+      answer_user_input: "Answered",
+      mute_1h: "Muted for 1h",
+      reset_circuit: "Resumed auto-retry",
+      recover_now: "Recovery started",
+      confirm_scope: "Scope confirmed",
+      create_mcm: "MCM plan created",
+      skip_release: "Skipped release",
+      refresh_delivery: "Refreshed delivery",
+      confirm_create: "Issue created",
+      continue_thread: "Continued in thread",
+      start_lane: "Started thread",
+      clarify: "Clarification queued",
+      add_todo: "Saved to To do",
+      ignore: "Ignored",
+      dismiss: "Dismissed",
+    };
+    for (const kind of Object.keys(expected) as BotInboxActionKind[]) {
+      expect(formatBotInboxSettledActionLabel(kind)).toBe(expected[kind]);
+    }
+  });
+
+  it("only allows dismissing persisted inbox kinds, never live-derived or triage items", () => {
+    expect(canDismissBotRouterInboxItem({ kind: "approval" })).toBe(false);
+    expect(canDismissBotRouterInboxItem({ kind: "user_input" })).toBe(false);
+    expect(canDismissBotRouterInboxItem({ kind: "delivery_attention" })).toBe(false);
+    expect(canDismissBotRouterInboxItem({ kind: "triage_proposal" })).toBe(false);
+    expect(canDismissBotRouterInboxItem({ kind: "lane_attention" })).toBe(true);
+    expect(canDismissBotRouterInboxItem({ kind: "issue_create_confirm" })).toBe(true);
+    expect(canDismissBotRouterInboxItem({ kind: "watchdog_circuit_open" })).toBe(true);
+    expect(canDismissBotRouterInboxItem({ kind: "watchdog_confirmation" })).toBe(true);
+    expect(canDismissBotRouterInboxItem({ kind: "milestone_ready" })).toBe(true);
+    expect(canDismissBotRouterInboxItem({ kind: "mention" })).toBe(true);
+  });
+
+  it("counts pending decisions from the router overview for shared badges", () => {
+    expect(resolveBotPendingDecisionCount(null)).toBe(0);
+    expect(resolveBotPendingDecisionCount(undefined)).toBe(0);
+    const overview = {
+      enabled: true,
+      botThreadId: null,
+      routerContextTokens: null,
+      routerContextWindowTokens: null,
+      totalBypassedEventCount: NonNegativeInt.make(0),
+      totalEscalatedEventCount: NonNegativeInt.make(0),
+      inboxItems: [
+        { ...item("approval-live", "approval"), targetThreadId: ThreadId.make("thread:1") },
+        item("question", "user_input"),
+        item("milestone", "milestone_ready"),
+        item("mention", "mention"),
+        { ...item("resolved", "approval"), resolvedAt: CREATED_AT },
+      ],
+      lanes: [],
+      updatedAt: CREATED_AT,
+    } satisfies BotRouterOverviewSnapshot;
+    expect(resolveBotPendingDecisionCount(overview)).toBe(2);
   });
 });
 
@@ -559,7 +727,7 @@ describe("bot supervision lane state", () => {
   });
 
   it("never marks a known non-failed target as failed because its lane failed", () => {
-    expect(BOT_SUPERVISION_LANE_ERROR_LABEL).toBe("Lane error");
+    expect(mSource(BOT_SUPERVISION_LANE_ERROR_LABEL)).toBe("Supervision error");
     for (const targetStatus of ["completed", "running", "idle"] as const) {
       const lane = laneSummary({ targetStatus, laneStatus: "failed" });
       expect(hasBotSupervisionLaneError(lane)).toBe(true);
