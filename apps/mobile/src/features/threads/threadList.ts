@@ -3,7 +3,7 @@ import {
   groupRowsEqual,
   type ThreadGroupRow,
 } from "@t3tools/client-runtime/state/thread-groups";
-import { msg, plural, part as gtPart } from "gt-react-native";
+import { type M, mSource, msg, plural, part as gtPart } from "gt-react-native";
 import {
   canSnooze,
   effectiveSnoozed,
@@ -69,7 +69,7 @@ import type { ThreadMoveAvailability } from "./threadOrder";
 
 import { relativeTime } from "../../lib/time";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 import {
   applyPendingThreadOrder,
@@ -105,7 +105,7 @@ export function resolveThreadListSnoozePresets(
     readonly now: string;
     readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<SnoozePreset> {
   return input.secondary === "snooze"
     ? resolveSnoozePresets(new Date(input.now), presetOptions(input.presets), resolve)
@@ -140,12 +140,15 @@ function presetOptions(presets: ReadonlyArray<SnoozePresetSetting> | undefined) 
   return presets ? { presets } : {};
 }
 
-export function resolveThreadListSnoozeMenuSelection(input: {
-  readonly event: string;
-  readonly displayedPresets: ReadonlyArray<SnoozePreset>;
-  readonly now: Date;
-  readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
-}):
+export function resolveThreadListSnoozeMenuSelection(
+  input: {
+    readonly event: string;
+    readonly displayedPresets: ReadonlyArray<SnoozePreset>;
+    readonly now: Date;
+    readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
+  },
+  m: M,
+):
   | { readonly _tag: "selected"; readonly preset: SnoozePreset }
   | { readonly _tag: "expired" }
   | { readonly _tag: "not-snooze" } {
@@ -228,7 +231,8 @@ export function resolveThreadListWokeAt(
   // Older servers cannot persist an acknowledgement.
   if (thread.lastVisitedAt === undefined || thread.settledOverride === "settled") return null;
   const wokeAt = threadWokeAt(thread, options);
-  const wokeAtMs = Date.parse(wokeAt ?? "");
+  if (wokeAt === null) return null;
+  const wokeAtMs = Date.parse(wokeAt);
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt ?? "");
   return !Number.isNaN(wokeAtMs) && (Number.isNaN(lastVisitedAtMs) || lastVisitedAtMs < wokeAtMs)
     ? wokeAt
@@ -239,7 +243,7 @@ export { resolveThreadListStatus, resolveThreadListRowStatus };
 
 export function threadListShowMoreAccessibilityLabel(
   hiddenCount: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return resolve(
     msg`${plural(
@@ -264,7 +268,7 @@ export function threadListRowAccessibilityLabel(
     readonly hasQueuedMessages: boolean;
     readonly regeneratingTitle: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   // Mirrors the row's meta line: a card shows Woke, else its status, else the time.
   const meta =
@@ -291,8 +295,6 @@ export function getThreadListOrderedSection(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly now: string;
   readonly delegatedUnderParent?: ReadonlySet<string>;
-  readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
-  readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
 }): EnvironmentThreadShell[] {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
@@ -300,11 +302,8 @@ export function getThreadListOrderedSection(input: {
     delegatedUnderParent: input.delegatedUnderParent,
   });
   const threads = visible.filter((thread) => {
-    const snoozed =
-      (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
-      effectiveSnoozed(thread, { now: input.now });
+    const snoozed = effectiveSnoozed(thread, { now: input.now });
     const settled =
-      (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
       thread.settledOverride === "settled" &&
       queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true;
     return (
@@ -549,7 +548,7 @@ export function buildThreadListRowItems(input: {
   readonly groupHeadings?: ThreadListLayout["groupHeadings"];
   readonly resolve?: MessageResolver;
 }): ThreadListRowItem[] {
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve ?? mSource;
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const headings = input.groupHeadings ?? [];
   // A Snoozed heading that shows one wake time for its rows replaces their own labels.
@@ -695,8 +694,6 @@ export function buildThreadListItems(input: {
   readonly matchedThreadKeys?: ReadonlySet<string>;
   readonly projectTitleByKey?: ReadonlyMap<string, string>;
   readonly environmentLabelById?: ReadonlyMap<EnvironmentId, string>;
-  readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
-  readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly settledLimit?: number;
   readonly now: string;
   readonly workingShelfEnabled?: boolean;
@@ -738,8 +735,6 @@ export function buildThreadListItems(input: {
     environmentId: input.environmentId,
     scopedProjectKeys,
     delegatedUnderParent: input.delegatedUnderParent,
-    settlementEnvironmentIds: input.settlementEnvironmentIds,
-    snoozeEnvironmentIds: input.snoozeEnvironmentIds,
     queuedThreadKeys: input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined,
     workingShelfEnabled,
     sortActiveBySend: projectFolders !== null,

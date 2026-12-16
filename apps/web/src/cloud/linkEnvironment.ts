@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
-import { msg, type Msg } from "gt-react";
+import { MarkedText, translatableMessage } from "@t3tools/client-runtime/errors";
+import { type M, getMessages, msg, type Msg } from "gt-react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -27,7 +28,6 @@ import { request, runStream } from "@t3tools/client-runtime/rpc";
 import { ManagedRelay, relayRequestFailureDetail } from "@t3tools/client-runtime/relay";
 import { executeConnectedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
 
-import { m } from "../i18n/messages";
 import { resolveCloudPublicConfig } from "./publicConfig";
 import {
   finishRelayClientInstall,
@@ -43,6 +43,7 @@ export class CloudEnvironmentLinkError extends Schema.TaggedError<CloudEnvironme
   "CloudEnvironmentLinkError",
   {
     message: Schema.String,
+    i18nMessage: Schema.optionalKey(MarkedText),
     cause: Schema.optional(Schema.Defect()),
     traceId: Schema.optional(Schema.String),
   },
@@ -60,6 +61,7 @@ const ensureRelayClientAvailable = Effect.fn("linkEnvironment.ensureRelayClientA
   function* (
     environmentId: EnvironmentId,
   ): Effect.fn.Return<void, CloudEnvironmentLinkError, EnvironmentRegistry.EnvironmentRegistry> {
+    const m = yield* Effect.promise(() => getMessages());
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const status = yield* registry
       .run(environmentId, request(WS_METHODS.cloudGetRelayClientStatus, {}))
@@ -127,7 +129,7 @@ const isEnvironmentCloudApiError = Schema.is(
   ]),
 );
 
-function decodedRelayClientError(message: string) {
+function decodedRelayClientError(message: string, m: M) {
   return (cause: ManagedRelay.ManagedRelayClientError) => {
     const failed = cause._tag === "ManagedRelayRequestFailedError" ? cause : undefined;
     const traceId = "traceId" in cause ? cause.traceId : undefined;
@@ -159,9 +161,9 @@ interface EnvironmentFailureCopy {
 const environmentApiError = (copy: EnvironmentFailureCopy) => (cause: unknown) => {
   const environmentError = findEnvironmentCloudApiError(cause);
   return new CloudEnvironmentLinkError({
-    message: environmentError
-      ? m(copy.withDetail({ detail: environmentError.message }))
-      : m(copy.message),
+    ...translatableMessage(
+      environmentError ? copy.withDetail({ detail: environmentError.message }) : copy.message,
+    ),
     cause,
   });
 };
@@ -177,11 +179,14 @@ function endpointOrigin(httpBaseUrl: string) {
 const MANAGED_ENDPOINT_PROVIDER_KIND =
   "cloudflare_tunnel" satisfies RelayManagedEndpointProviderKind;
 
-function ensureLinkedEnvironmentMatches(input: {
-  readonly expectedEnvironmentId: string;
-  readonly expectedProviderKind: RelayManagedEndpointProviderKind;
-  readonly link: RelayEnvironmentLinkResponse;
-}): Effect.Effect<void, CloudEnvironmentLinkError> {
+function ensureLinkedEnvironmentMatches(
+  input: {
+    readonly expectedEnvironmentId: string;
+    readonly expectedProviderKind: RelayManagedEndpointProviderKind;
+    readonly link: RelayEnvironmentLinkResponse;
+  },
+  m: M,
+): Effect.Effect<void, CloudEnvironmentLinkError> {
   if (input.link.environmentId !== input.expectedEnvironmentId) {
     return new CloudEnvironmentLinkError({
       message: m(msg("Relay returned credentials for a different environment.")),
@@ -229,7 +234,7 @@ const connectRequest = <A, E, R>(
     ),
   ).pipe(Effect.mapError(environmentApiError(failure)));
 
-const preparedEndpoint = (target: CloudLinkTarget) =>
+const preparedEndpoint = (target: CloudLinkTarget, m: M) =>
   Effect.flatMap(EnvironmentRegistry.EnvironmentRegistry, (registry) =>
     registry.run(
       target.environmentId,
@@ -346,6 +351,7 @@ export const unlinkEnvironmentFromCloud: (input: {
   readonly target: CloudLinkTarget;
   readonly clerkToken: string | null;
 }) {
+  const m = yield* Effect.promise(() => getMessages());
   yield* connectRequest(
     input.target,
     {
@@ -376,6 +382,7 @@ export const unlinkEnvironmentFromCloud: (input: {
                 "Disconnected locally, but T3 Connect did not confirm it removed this environment",
               ),
             ),
+            m,
           ),
         ),
       );
@@ -399,6 +406,7 @@ export const linkEnvironmentToCloud: (input: {
   readonly clerkToken: string;
   readonly mode?: CloudLinkMode;
 }) {
+  const m = yield* Effect.promise(() => getMessages());
   const configuredRelayUrl = relayUrl();
   if (!configuredRelayUrl) {
     return yield* new CloudEnvironmentLinkError({
@@ -411,7 +419,7 @@ export const linkEnvironmentToCloud: (input: {
     : PUBLISH_ONLY_PROVIDER_KIND;
   const relayClient = yield* ManagedRelay.ManagedRelayClient;
   // The environment only signs a proof for the loopback origin this request reaches it on.
-  const endpoint = yield* preparedEndpoint(input.target);
+  const endpoint = yield* preparedEndpoint(input.target, m);
   if (managedTunnelsEnabled) {
     yield* ensureRelayClientAvailable(input.target.environmentId);
   }
@@ -429,6 +437,7 @@ export const linkEnvironmentToCloud: (input: {
       Effect.mapError(
         decodedRelayClientError(
           m(msg`${{ url: `${configuredRelayUrl}/v1/client/environment-link-challenges` }} failed`),
+          m,
         ),
       ),
     );
@@ -468,14 +477,18 @@ export const linkEnvironmentToCloud: (input: {
       Effect.mapError(
         decodedRelayClientError(
           m(msg`${{ url: `${configuredRelayUrl}/v1/client/environment-links` }} failed`),
+          m,
         ),
       ),
     );
-  yield* ensureLinkedEnvironmentMatches({
-    expectedEnvironmentId: input.target.environmentId,
-    expectedProviderKind: providerKind,
-    link,
-  });
+  yield* ensureLinkedEnvironmentMatches(
+    {
+      expectedEnvironmentId: input.target.environmentId,
+      expectedProviderKind: providerKind,
+      link,
+    },
+    m,
+  );
 
   yield* connectRequest(
     input.target,

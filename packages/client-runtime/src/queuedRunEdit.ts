@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 /**
  * A queued-message edit ends on save, cancel, or when its run leaves the queue.
@@ -72,7 +72,7 @@ export function queuedRunEditBlockedReason(
   input: {
     readonly openQuestionCount: number;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   return input.openQuestionCount > 0
     ? resolve(msg("Answer the question to edit queued messages"))

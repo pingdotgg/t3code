@@ -46,6 +46,7 @@ import * as LiveActivities from "../src/agentActivity/LiveActivities.ts";
 import * as MobileRegistrations from "../src/agentActivity/MobileRegistrations.ts";
 import * as CloudMintSigner from "../src/auth/CloudMintSigner.ts";
 import * as DpopProofs from "../src/auth/DpopProofs.ts";
+import * as IdentityProvider from "../src/auth/IdentityProvider.ts";
 import * as RelayTokens from "../src/auth/RelayTokens.ts";
 import * as RelayConfiguration from "../src/Config.ts";
 import * as RelayDb from "../src/db.ts";
@@ -214,6 +215,7 @@ const layerFoundation = Layer.empty.pipe(
   Layer.provideMerge(DeliveryAttempts.layer),
   Layer.provideMerge(RelayTokens.layer.pipe(Layer.provideMerge(CloudMintSigner.layer))),
   Layer.provideMerge(RelayDb.RelayTransactions.layer.pipe(Layer.provideMerge(layerDb))),
+  Layer.provideMerge(IdentityProvider.layerClerk),
   Layer.provideMerge(layerSettings),
   Layer.provideMerge(layerWebcrypto),
   Layer.provideMerge(FetchHttpClient.layer),
@@ -227,7 +229,7 @@ const layerRuntime = Layer.empty.pipe(
     HostRequests.layer.pipe(
       Layer.provideMerge(EnvironmentLinker.layer),
       Layer.provideMerge(
-        Layer.mergeAll(HostRequests.layerStore, HostRequests.layerClerkAccountAddresses),
+        Layer.mergeAll(HostRequests.layerStore, HostRequests.layerAccountAddresses),
       ),
     ),
   ),
