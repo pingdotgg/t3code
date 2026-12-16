@@ -150,31 +150,16 @@ function WrappedLaunchScreen({
           </svg>
         </div>
 
-        {/* Desktop device roster anchored cleanly above the horizon on the right */}
-        <div className="hidden max-w-sm flex-col items-end gap-3 pb-4 sm:flex">
-          <div className="font-mono text-xs font-semibold tracking-[0.12em] text-[#F4EFE6]/55 uppercase">
-            {isPulling ? (
-              <T>
-                Pulling data · <Var>{readyCount}</Var>/<Var>{Math.max(1, connectedCount)}</Var>
-              </T>
-            ) : offlineCount > 0 ? (
-              <T>
-                <Var>{readyCount}</Var> of <Var>{totalCount}</Var> ready
-              </T>
-            ) : (
-              <T>
-                <Var>{readyCount}</Var> ready
-              </T>
-            )}
-          </div>
-          <div className="flex flex-col items-end gap-1.5">
+        {/* Desktop device list anchored cleanly above the horizon on the right */}
+        {environments.length > 0 ? (
+          <div className="hidden max-w-sm flex-col items-end gap-1.5 pb-4 sm:flex">
             {environments.map((env) => {
               const isDone = env.summary !== null && !env.isPending;
               const isLoading = env.isConnected && (env.isPending || (!isDone && !env.hasError));
               return (
                 <div
                   key={env.environmentId}
-                  className="inline-flex items-center gap-2.5 font-mono text-xs font-semibold tracking-[0.08em] text-[#F4EFE6]/90 uppercase"
+                  className="inline-flex items-center gap-2 text-[clamp(14px,1.2vw,18px)] leading-none font-medium tracking-[-0.015em] text-[#F4EFE6]/85"
                 >
                   <span
                     className={cn("size-1.5 rounded-full", isLoading && "animate-pulse")}
@@ -187,19 +172,11 @@ function WrappedLaunchScreen({
                     }}
                   />
                   <span>{env.label}</span>
-                  <span
-                    className="text-[11px]"
-                    style={{
-                      color: isDone ? "#6EE7B7" : isLoading ? "#A5B4FC" : "rgba(244,239,230,0.4)",
-                    }}
-                  >
-                    {isDone ? <T>Ready</T> : isLoading ? <T>Pulling</T> : <T>Offline</T>}
-                  </span>
                 </div>
               );
             })}
           </div>
-        </div>
+        ) : null}
       </div>
 
       {/* Reflection zone below the 66.5% horizon: reflected T3 + mobile devices + Start Wrapped CTA */}
@@ -234,7 +211,7 @@ function WrappedLaunchScreen({
             return (
               <span
                 key={env.environmentId}
-                className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold tracking-[0.08em] text-[#F4EFE6]/85 uppercase"
+                className="inline-flex items-center gap-1.5 text-sm leading-none font-medium tracking-[-0.015em] text-[#F4EFE6]/85"
               >
                 <span
                   className={cn("size-1.5 rounded-full", isLoading && "animate-pulse")}

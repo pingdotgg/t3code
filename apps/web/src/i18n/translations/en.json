@@ -23423,39 +23423,6 @@
     }
   ],
   "99893256bc171fd8": "Code Wrapped",
-  "074fbcf09a7073b0": [
-    "Pulling data · ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "/",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "32d080d9293a5905": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " of ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " ready"
-  ],
-  "02cc002e8c58e593": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ready"
-  ],
-  "a697d09d9d25dd04": "Ready",
-  "19d48765ae0fe98a": "Pulling",
   "1787dd2b8d4ac56f": "Connect devices",
   "c9c21cfe629d90e3": "Pulling data…",
   "f82c97d018455f9f": "Start Wrapped",

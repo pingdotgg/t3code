@@ -200,7 +200,10 @@ const HG_CSS = `
 
 .hg-vessel{position:absolute;inset:0;border-radius:12px 12px 0 0;overflow:hidden}
 .hg-vessel-wall{position:absolute;inset:0;border-radius:12px 12px 0 0;border:2px solid ${CREAM};border-bottom:0}
-.hg-vessel-solid{position:absolute;left:0;top:0;bottom:0;border-radius:12px 0 0 0;background:${MINT}}
+.hg-vessel-lift{position:absolute;inset:0;transform:translate3d(0,100%,0);animation:hgLift 720ms cubic-bezier(.22,1,.36,1) var(--d,0ms) forwards;will-change:transform}
+.hg-vessel-solid{position:absolute;inset:0;background:${MINT};animation:hgPress 1050ms cubic-bezier(.72,0,.12,1) var(--d,0ms) forwards;will-change:transform}
+@keyframes hgLift{to{transform:translate3d(0,0,0)}}
+@keyframes hgPress{to{transform:translate3d(var(--rest,0px),0,0)}}
 
 .hg-root .hz-card{box-shadow:0 0 0 1px rgba(255,255,255,.1)}
 .hg-root .hz-ctl,.hg-root .hz-themes{background:color-mix(in srgb,var(--hg-bg) 84%,var(--hg-chrome));border:0;border-radius:10px;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
@@ -561,10 +564,9 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
   const wall = 2;
   const vw = Math.round(w - m * 2);
   const vh = Math.round(portrait ? clamp(118, h * 0.2, 176) : clamp(96, h * 0.14, 144));
-  const solid = Math.max(8, Math.round(vw * val.billedShare));
-  const step = portrait ? 2 : 1;
+  const solid = Math.max(14, Math.round(vw * val.billedShare));
   const ticks: number[] = [];
-  for (let p = 0; p <= 100; p += step) ticks.push(p);
+  for (let p = 5; p < 100; p += 5) ticks.push(p);
   const labelSize = portrait ? "clamp(10px, 2.7cqw, 12.5px)" : "clamp(14px, 1.2cqw, 18px)";
   const labelTrack = portrait ? "0.06em" : undefined;
   const fittedPortraitHero = portrait ? fit(val.heroText, hero, 700, false, -0.06, vw) : undefined;
@@ -627,7 +629,7 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
       </div>
 
       <div
-        className="hz-abs hz-fade"
+        className="hz-abs"
         style={{
           left: m,
           right: m,
@@ -635,12 +637,11 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
           display: "flex",
           justifyContent: "space-between",
           gap: 10,
-          ...d(900),
         }}
       >
         <span
-          className="hz-mono"
-          style={{ fontSize: labelSize, letterSpacing: labelTrack, color: MINT }}
+          className="hz-mono hz-fade"
+          style={{ fontSize: labelSize, letterSpacing: labelTrack, color: MINT, ...d(2380) }}
         >
           {!val.effectiveHideMoney
             ? `${val.costStr} API value`
@@ -649,12 +650,13 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
               : `${model.threads.toLocaleString("en-US")} threads`}
         </span>
         <span
-          className="hz-mono"
+          className="hz-mono hz-fade"
           style={{
             fontSize: labelSize,
             letterSpacing: labelTrack,
             color: CREAM,
             textAlign: "right",
+            ...d(960),
           }}
         >
           {!val.effectiveHideMoney
@@ -665,60 +667,42 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
         </span>
       </div>
 
-      <div className="hz-abs" style={{ left: m, top: hy - vh, width: vw, height: vh }}>
-        <div className="hg-vessel hz-in" style={d(980)}>
-          <div
-            className="hz-abs"
-            style={{
-              left: solid,
-              right: 0,
-              top: 0,
-              bottom: 0,
-              backgroundImage:
-                "repeating-linear-gradient(90deg, rgba(124,243,194,0.18) 0 1px, transparent 1px 10px), linear-gradient(90deg, rgba(124,243,194,0.16) 0%, rgba(124,243,194,0.04) 45%, rgba(124,243,194,0.08) 100%)",
-              backgroundSize: "100% 100%, 100% 100%",
-              backgroundPosition: "0 0, 0 0",
-            }}
-          />
-          <div
-            className="hz-abs"
-            style={{
-              left: solid,
-              top: 0,
-              bottom: 0,
-              width: 2,
-              background: "rgba(244,242,236,0.7)",
-            }}
-          />
-        </div>
-        <div className="hg-vessel-wall hz-growx" style={d(380)} />
-        <div className="hg-vessel-solid hz-growx" style={{ width: solid, ...d(700) }} />
-        <div className="hg-vessel hz-in" style={d(860)}>
-          <svg width={vw} height={vh} viewBox={`0 0 ${vw} ${vh}`} aria-hidden="true">
-            {ticks.map((p) => {
-              const x = Math.min(vw - wall, Math.round((p / 100) * (vw - wall)));
-              const major = p % 10 === 0;
-              const len = major ? 22 : p % 5 === 0 ? 13 : 7;
-              return (
-                <rect
-                  key={p}
-                  x={x}
-                  y={0}
-                  width={major ? 2 : 1}
-                  height={len}
-                  fill={x < solid ? "#04392C" : CREAM}
-                  opacity={x < solid ? 0.7 : major ? 1 : 0.55}
-                />
-              );
-            })}
-          </svg>
+      <div
+        className="hz-abs"
+        style={{ left: m, top: hy - vh, width: vw, height: vh, overflow: "hidden" }}
+      >
+        <div className="hg-vessel-lift" style={d(520)}>
+          <div className="hg-vessel-wall" />
+          <div className="hg-vessel">
+            <svg width={vw} height={vh} viewBox={`0 0 ${vw} ${vh}`} aria-hidden="true">
+              {ticks.map((p) => {
+                const x = Math.min(vw - wall, Math.round((p / 100) * (vw - wall)));
+                const major = p % 10 === 0;
+                return (
+                  <rect
+                    key={p}
+                    x={x}
+                    y={0}
+                    width={major ? 2 : 1}
+                    height={major ? 18 : 9}
+                    fill={CREAM}
+                    opacity={major ? 1 : 0.5}
+                  />
+                );
+              })}
+            </svg>
+            <div
+              className="hg-vessel-solid"
+              style={cssVars({ "--d": "1520ms", "--rest": `${solid - vw}px` })}
+            />
+          </div>
         </div>
       </div>
 
       <div className="hg-rule hz-growx" style={{ top: hy, height: rule, ...d(240) }} />
 
       <div
-        className="hz-abs hz-fade"
+        className="hz-abs"
         style={{
           left: m,
           right: m,
@@ -726,18 +710,22 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
           display: "flex",
           justifyContent: "space-between",
           gap: 10,
-          ...d(1040),
         }}
       >
         <span
-          className="hz-mono"
-          style={{ fontSize: labelSize, letterSpacing: labelTrack, color: MINT }}
+          className="hz-mono hz-fade"
+          style={{ fontSize: labelSize, letterSpacing: labelTrack, color: MINT, ...d(2380) }}
         >
           {val.hasMoney || val.hasTokens ? `${val.billedPctStr}%` : `${model.activeDays}d`}
         </span>
         <span
-          className="hz-mono"
-          style={{ fontSize: labelSize, letterSpacing: labelTrack, textAlign: "right" }}
+          className="hz-mono hz-fade"
+          style={{
+            fontSize: labelSize,
+            letterSpacing: labelTrack,
+            textAlign: "right",
+            ...d(1960),
+          }}
         >
           {!val.effectiveHideMoney ? (
             val.savingsUsd > 0 ? (

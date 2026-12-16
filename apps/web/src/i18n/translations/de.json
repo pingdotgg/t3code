@@ -23788,39 +23788,6 @@
     }
   ],
   "99893256bc171fd8": "Code Wrapped",
-  "074fbcf09a7073b0": [
-    "Daten werden geladen · ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "/",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "32d080d9293a5905": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " von ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " bereit"
-  ],
-  "02cc002e8c58e593": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " bereit"
-  ],
-  "a697d09d9d25dd04": "Bereit",
-  "19d48765ae0fe98a": "Lädt",
   "1787dd2b8d4ac56f": "Geräte verbinden",
   "c9c21cfe629d90e3": "Daten werden geladen…",
   "f82c97d018455f9f": "Wrapped starten",

@@ -165,28 +165,6 @@ function tileValue(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean
 
   o.push({
     k: "rect",
-    x: x + pad,
-    y: barY,
-    w: iw,
-    h: barH,
-    r: 12,
-    fill: "rgba(110,231,183,0.12)",
-  });
-  const louverStep = port ? 14 : 10;
-  for (let lx = x + pad + solid + louverStep; lx < x + pad + iw - 4; lx += louverStep) {
-    o.push({
-      k: "line",
-      x1: lx,
-      y1: barY + 2,
-      x2: lx,
-      y2: barY + barH - 2,
-      stroke: "rgba(124,243,194,0.22)",
-      sw: 1,
-    });
-  }
-  o.push({ k: "path", d: leftRounded(x + pad, barY, solid, barH, 12), fill: MINT });
-  o.push({
-    k: "rect",
     x: x + pad + 1,
     y: barY + 1,
     w: iw - 2,
@@ -196,6 +174,7 @@ function tileValue(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean
     sw: 2,
     ss: true,
   });
+  o.push({ k: "path", d: leftRounded(x + pad, barY, solid, barH, 12), fill: MINT });
 
   o.push({ k: "rect", x: x + pad, y: pillY, w: iw, h: pillH, r: 12, fill: PAPER });
   const pillText = !val.effectiveHideMoney
