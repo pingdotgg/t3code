@@ -1,7 +1,21 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { markdownTree } from "../../markdown/wordsHast";
-import { extractFenceTitle, isClosedCodeFence } from "./MarkdownCodeBlock.logic";
+import {
+  extractFenceTitle,
+  highlighterLanguageOf,
+  isClosedCodeFence,
+} from "./MarkdownCodeBlock.logic";
+
+describe("highlighterLanguageOf", () => {
+  it("highlights Mojo fences with the Python lexer", () => {
+    expect(["mojo", "Mojo", "🔥"].map(highlighterLanguageOf)).toEqual([
+      "python",
+      "python",
+      "python",
+    ]);
+  });
+});
 
 describe("isClosedCodeFence", () => {
   it.each(["\n"])("tells closed from unclosed fences with %j line endings", (eol) => {
