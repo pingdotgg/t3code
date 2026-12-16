@@ -842,7 +842,10 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
   if (cursor.dt === true) {
     if (anchorIndex < 0) throw new InvalidThreadHistoryCursorError();
     const anchorRow = input.items[anchorIndex]!;
-    const group = planDeferredWorkGroups(input.items, {
+    const window = new Set(input.items.slice(start, end));
+    // A cursor issued before system notifications split segments ends past its anchor's
+    // segment; keep the run's later segments it covers so that continuation work still loads.
+    const groups = planDeferredWorkGroups(input.items, {
       mode: "turn",
       inlineLimit: 0,
       subagentMode: deferredSubagents ? "include" : "exclude",
@@ -850,13 +853,15 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
         anchorRow.item.runId == null
           ? new Set<string>()
           : new Set([`${anchorRow.sourceThreadId}:${anchorRow.item.runId}`]),
-    }).find(
+    }).filter(
       (candidate) =>
+        window.has(candidate.anchor) &&
         candidate.anchor.sourceThreadId === anchorRow.sourceThreadId &&
-        candidate.anchor.sourceItemId === anchorRow.sourceItemId,
+        candidate.anchor.item.runId === anchorRow.item.runId &&
+        candidate.anchor.item.attemptId === anchorRow.item.attemptId,
     );
-    if (group === undefined) throw new InvalidThreadHistoryCursorError();
-    const allowed = new Set(group.rows);
+    if (groups[0]?.anchor !== anchorRow) throw new InvalidThreadHistoryCursorError();
+    const allowed = new Set(groups.flatMap((group) => group.rows));
     items = input.items.slice(start, end).filter((row) => allowed.has(row));
   } else {
     items = input.items
