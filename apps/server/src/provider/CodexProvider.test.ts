@@ -31,6 +31,7 @@ function makeFakeCodexAppServers() {
     readonly crash: Effect.Effect<void>;
     readonly syncPlugins: Effect.Effect<void>;
     readonly requests: Array<unknown>;
+    holdSkills: boolean;
     closed: boolean;
   }> = [];
   // `busy` stands in for `pgrep -g`: whether Codex's process group still runs its startup work.
@@ -78,6 +79,7 @@ function makeFakeCodexAppServers() {
           );
         }),
         requests: [] as Array<unknown>,
+        holdSkills: false,
         closed: false,
       };
       helpers.push(helper);
@@ -117,6 +119,7 @@ function makeFakeCodexAppServers() {
                   : respond(frame.id, { account: null, requiresOpenaiAuth: true });
               }
               helper.requests.push(frame.params);
+              if (frame.method === "skills/list" && helper.holdSkills) return Effect.void;
               return respond(frame.id, {
                 data: (frame.params?.cwds ?? []).map((cwd) => ({
                   cwd,
@@ -216,8 +219,16 @@ it.effect("reuses one Codex skills helper per launch until it idles out", () =>
     assert.deepStrictEqual(yield* read("/alpha", "/home-b"), ["skill-in-/alpha"]);
     assert.strictEqual(helpers.length, 4);
 
-    yield* Scope.close(providerScope, Exit.void);
+    // A hung skills/list must release the shared rescan queue and retire its helper.
+    helpers[3]!.holdSkills = true;
+    const stalled = yield* read("/alpha", "/home-b").pipe(Effect.forkChild);
+    yield* TestClock.adjust("20 seconds");
+    assert.strictEqual(stalled.pollUnsafe()?._tag, "Failure");
     assert.strictEqual(helpers[3]!.closed, true);
+    assert.deepStrictEqual(yield* read("/beta", "/home-b"), ["skill-in-/beta"]);
+
+    yield* Scope.close(providerScope, Exit.void);
+    assert.strictEqual(helpers[4]!.closed, true);
   }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
 );
 

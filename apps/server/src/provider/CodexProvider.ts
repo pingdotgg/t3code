@@ -980,9 +980,12 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
     readonly workspace?: ProviderWorkspaceScan | undefined;
   }) {
     const { cwd, ...rest } = input;
-    const skillsResponse = yield* helper.withClient(rest, (client) =>
-      client.request("skills/list", { cwds: [cwd], forceReload: true }),
-    );
+    const timeoutMs = resolveProviderProbeTimeoutMs("codex", 20_000, input.environment);
+    const skillsResponse = yield* helper
+      .withClient(rest, (client) =>
+        client.request("skills/list", { cwds: [cwd], forceReload: true }),
+      )
+      .pipe(Effect.timeout(timeoutMs));
     return parseCodexSkillsListResponse(skillsResponse, cwd);
   });
 });
