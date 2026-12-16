@@ -418,9 +418,55 @@ const MountChunkedScroller = Mount.makeStream(
     ),
 );
 
+const SelectedRows = Schema.NullOr(Schema.Tuple([Schema.Number, Schema.Number]));
+
+/**
+ * apps/web's useSelectedRowIndices: the first and last piece a native selection in the list
+ * covers, as it changes, or null without one.
+ */
+const MountSelectedRows = Mount.makeStream(
+  "ChunkedMarkdownSelectedRows",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.callback<typeof SelectedRows.Type>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const { ownerDocument } = node;
+          let reported = "";
+          const update = () => {
+            const selection = ownerDocument.getSelection();
+            const range =
+              selection && !selection.isCollapsed && selection.rangeCount > 0
+                ? selection.getRangeAt(0)
+                : null;
+            let first = Infinity;
+            let last = -Infinity;
+            if (range?.intersectsNode(node)) {
+              for (const row of node.querySelectorAll(ROW_SELECTOR)) {
+                if (!range.intersectsNode(row)) continue;
+                first = Math.min(first, rowIndexOf(row));
+                last = Math.max(last, rowIndexOf(row));
+              }
+            }
+            const span: typeof SelectedRows.Type = first > last ? null : [first, last];
+            const key = span === null ? "" : `${first}:${last}`;
+            if (key === reported) return;
+            reported = key;
+            Queue.offerUnsafe(queue, span);
+          };
+          ownerDocument.addEventListener("selectionchange", update);
+          return update;
+        }),
+        (update) =>
+          Effect.sync(() => node.ownerDocument.removeEventListener("selectionchange", update)),
+      ).pipe(Effect.andThen(Effect.never)),
+    ),
+);
+
 const ChunkedMarkdownMessage = UiSchema.TaggedEnum({
   /** Find or a footnote or heading link needs this piece drawn and scrolled to. */
   RequestedPiece: { index: Schema.Number },
+  ChangedSelectedRows: { rows: SelectedRows },
 });
 
 /** Renders a large Markdown file in pieces, as apps/web's ChunkedMarkdown. */
@@ -448,6 +494,8 @@ export const ChunkedMarkdown = Html.component({
     /** Where the file was left last time, read once as it opens. */
     restore: Schema.NullOr(Position),
     scroll: Schema.NullOr(Schema.Struct({ index: Schema.Number, id: Schema.Number })),
+    /** The pieces a selection covers, which stay drawn while it is dragged past them. */
+    selectedRows: Schema.optional(SelectedRows),
   }),
   message: ChunkedMarkdownMessage,
   reads: {
@@ -460,6 +508,7 @@ export const ChunkedMarkdown = Html.component({
   update: {
     RequestedPiece: ($, { index }) =>
       $.evolve({ scroll: (scroll) => ({ index, id: (scroll?.id ?? 0) + 1 }) }),
+    ChangedSelectedRows: ($, { rows }) => $.evolve({ selectedRows: rows }),
   },
   view: (h, model) => {
     const props = h.props;
@@ -527,7 +576,13 @@ export const ChunkedMarkdown = Html.component({
       props: {
         keys,
         itemSize: (pieces.lines / Math.max(count, 1)) * ESTIMATED_LINE_PX,
-        overscan: 2,
+        // apps/web keeps the selected pieces, and every piece between them, drawn: a selection
+        // dragged past them would otherwise lose its start. While any of them shows, an overscan
+        // as long as the selection reaches all of them.
+        overscan: Math.max(
+          2,
+          model.selectedRows ? model.selectedRows[1] - model.selectedRows[0] + 1 : 0,
+        ),
         initialCount: 3,
         dataset: props.positionKey,
         ...(scrollTo === undefined ? {} : { scrollTo }),
@@ -554,16 +609,23 @@ export const ChunkedMarkdown = Html.component({
               ),
           )
           .children(
-            h.div.class("py-5").children(
-              VirtualList.List(h, virtualList).children(
-                virtualList.items.map((index) =>
-                  VirtualList.Item(h, virtualList, { index, key: keys[index] ?? String(index) })
-                    .attr("data-markdown-find-row", String(index))
-                    .class("pb-5")
-                    .children(piece(index)),
+            h.div
+              .class("py-5")
+              .onMount(
+                MountSelectedRows({}).pipe(
+                  Mount.map((rows) => ChunkedMarkdownMessage.ChangedSelectedRows({ rows })),
+                ),
+              )
+              .children(
+                VirtualList.List(h, virtualList).children(
+                  virtualList.items.map((index) =>
+                    VirtualList.Item(h, virtualList, { index, key: keys[index] ?? String(index) })
+                      .attr("data-markdown-find-row", String(index))
+                      .class("pb-5")
+                      .children(piece(index)),
+                  ),
                 ),
               ),
-            ),
             props.loading ? spinner : null,
           ),
     });

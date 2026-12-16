@@ -331,3 +331,28 @@ it.live(
       expect(copied).toContain(`Paragraph ${PARAGRAPHS - 1} says`);
     }).pipe(Effect.provide(TestLayer)),
 );
+
+it.live(
+  "a selection dragged down a long preview keeps its first piece drawn, as apps/web (#57019)",
+  () =>
+    Effect.gen(function* () {
+      const { container, paragraph } = yield* mountPreview(text);
+      const viewport = paragraph(0)?.closest<HTMLElement>("[data-virtual-list-viewport]");
+      const start = paragraph(0)?.firstChild;
+      if (!viewport || !start) throw new Error("no drawn rows");
+      const selection = document.getSelection();
+      // Drag the selection down several screens, its focus on the lowest drawn paragraph each time.
+      for (let step = 0; step < 8; step += 1) {
+        const drawn = container.querySelectorAll("p");
+        const end = drawn[drawn.length - 1]?.lastChild;
+        if (!end) throw new Error("no drawn rows");
+        selection?.setBaseAndExtent(start, 0, end, end.textContent?.length ?? 0);
+        yield* Effect.promise(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+        viewport.scrollTop += viewport.clientHeight * 3;
+        yield* Effect.promise(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+      }
+      expect(viewport.scrollTop).toBeGreaterThan(viewport.clientHeight * 10);
+      expect(paragraph(0)).toBeDefined();
+      selection?.removeAllRanges();
+    }).pipe(Effect.provide(TestLayer)),
+);
