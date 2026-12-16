@@ -6180,6 +6180,7 @@
       }
     ]
   ],
+  "a7f46a9411d5b492": "Failed to switch the ponytail level.",
   "e45dcf348dd8213e": "이 연결로는 스레드를 변경할 수 없습니다.",
   "4cf9f622f256004d": "작업 폴더를 찾을 수 없음",
   "4a57287a5c4bd4c6": "머신 준비 중",
@@ -8859,6 +8860,26 @@
   "27462e1470f4846e": "음성 입력 준비 중",
   "3711f35d0ee40449": "첨부한 컨텍스트를 아직 이 메시지로 가져오는 중입니다.",
   "1d6c2422201ab3f4": "칩이 확인되면 다시 보내세요.",
+  "72098eda1b60a0b2": "Open the ponytail band",
+  "0629817fab80abdd": ["last ", ["cost"]],
+  "7fbf580adcdfcb9e": [["reuse"], " reuse"],
+  "c8fad5135df89f95": "cost",
+  "c7b3d403ee0da61f": ["last ", ["cost"], " · ⌀ ", ["average"]],
+  "4e10c3529d9e6b8a": "tokens",
+  "cafa73502ce09dbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn"],
+        "other": [["count"], " turns"]
+      }
+    ]
+  ],
+  "4359663da39882db": "agent time",
+  "385d50910d7bca4f": "reuse",
+  "a863aef8dd01641e": [["used"], " used, ", ["created"], " new"],
+  "972334b269bdd611": "Compact",
   "62a79f2a27bb1017": [["titles"], "에 답장하는 중"],
   "4735b9b3b4d00deb": "답장 대상",
   "10f20fe7ed18a8e2": "답장 취소",

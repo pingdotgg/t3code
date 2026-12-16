@@ -47,6 +47,18 @@
       ]
     },
     {
+      "bundles": ["desktop"],
+      "license": "MIT",
+      "name": "ponytail band reuse metric",
+      "sourceUrl": "https://github.com/DietrichGebert/ponytail/blob/main/hooks/band/metrics.ts",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2026 DietrichGebert"]
+        }
+      ]
+    },
+    {
       "bundles": ["assets", "desktop", "web"],
       "license": "CC0-1.0",
       "name": "Notification Sound 1 by deadrobotmusic",

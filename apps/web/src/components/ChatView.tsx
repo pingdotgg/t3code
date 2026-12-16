@@ -355,6 +355,7 @@ import {
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { SessionMascot } from "./chat/SessionMascot";
+import { PonytailBand } from "./chat/PonytailBand";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
 import {
@@ -4431,6 +4432,23 @@ export default function ChatView(props: ChatViewProps) {
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     <div className="relative">
+                      {isServerThread && !isDraftHeroState && selectedProvider === "claudeAgent" ? (
+                        <PonytailBand
+                          environmentId={activeThread.environmentId}
+                          threadId={activeThread.id}
+                          completedTurns={
+                            serverProjection?.providerTurns.filter(
+                              (turn) => turn.completedAt !== null,
+                            ).length ?? 0
+                          }
+                          onLevel={(level) =>
+                            void sendStandaloneCommand(
+                              `/ponytail ${level}`,
+                              gt`Failed to switch the ponytail level.`,
+                            )
+                          }
+                        />
+                      ) : null}
                       <div className="group-has-data-[chat-composer-dictation-pill]/composer-stack:hidden group-has-data-[composer-shoulder-tab]/composer-stack:hidden">
                         <SessionMascot />
                       </div>

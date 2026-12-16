@@ -7307,6 +7307,7 @@
       }
     ]
   ],
+  "a7f46a9411d5b492": "Failed to switch the ponytail level.",
   "e45dcf348dd8213e": "Это подключение не может изменять треды.",
   "4cf9f622f256004d": "Рабочая папка недоступна",
   "4a57287a5c4bd4c6": "Подготовка машины",
@@ -10361,6 +10362,26 @@
   "27462e1470f4846e": "Подготовка голосового ввода",
   "3711f35d0ee40449": "Прикреплённый контекст ещё добавляется в сообщение.",
   "1d6c2422201ab3f4": "Отправьте снова, когда чип загрузится.",
+  "72098eda1b60a0b2": "Open the ponytail band",
+  "0629817fab80abdd": ["last ", ["cost"]],
+  "7fbf580adcdfcb9e": [["reuse"], " reuse"],
+  "c8fad5135df89f95": "cost",
+  "c7b3d403ee0da61f": ["last ", ["cost"], " · ⌀ ", ["average"]],
+  "4e10c3529d9e6b8a": "tokens",
+  "cafa73502ce09dbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn"],
+        "other": [["count"], " turns"]
+      }
+    ]
+  ],
+  "4359663da39882db": "agent time",
+  "385d50910d7bca4f": "reuse",
+  "a863aef8dd01641e": [["used"], " used, ", ["created"], " new"],
+  "972334b269bdd611": "Compact",
   "62a79f2a27bb1017": ["Ответ на ", ["titles"]],
   "4735b9b3b4d00deb": "Ответ на",
   "10f20fe7ed18a8e2": "Отменить ответ",
