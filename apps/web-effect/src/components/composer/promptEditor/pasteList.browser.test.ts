@@ -69,3 +69,23 @@ it.each([
     assert.strictEqual(pasteAt(value, "8. x\n9. ".length, pasted), expected);
   },
 );
+
+it("leaves an unused Escape in the prompt to app commands such as stopping a turn, as apps/web (#56736)", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const controller = createPromptEditor(host, stateFor(""), () => undefined);
+  try {
+    controller.focusAt(0);
+    const escape = new KeyboardEvent("keydown", {
+      key: "Escape",
+      keyCode: 27,
+      bubbles: true,
+      cancelable: true,
+    });
+    host.querySelector("[contenteditable]")?.dispatchEvent(escape);
+    assert.isFalse(escape.defaultPrevented);
+  } finally {
+    controller.destroy();
+    host.remove();
+  }
+});

@@ -1045,11 +1045,19 @@ export function createPromptEditor(
           return false;
         },
         // The composer's own key handling runs first, on the document; a key it used is done.
-        keydown: (_view, event) => {
+        keydown: (view, event) => {
           if (isPasteAsTextShortcut(event, isMacPlatform(navigator.platform))) {
             pasteAsTextUntil = Date.now() + 1_000;
           }
-          return event.defaultPrevented;
+          if (event.defaultPrevented) return true;
+          // ProseMirror claims every Escape, which hid it from app commands such as stopping a turn.
+          if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
+            if (view.someProp("handleKeyDown", (handler) => handler(view, event))) {
+              event.preventDefault();
+            }
+            return true;
+          }
+          return false;
         },
         copy: (view, event) => copyOrCut(view, event, false),
         cut: (view, event) => copyOrCut(view, event, true),
