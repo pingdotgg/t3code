@@ -51,5 +51,8 @@ describe("reviewPositionInPatch", () => {
     ["a line of a file the patch lacks", "src/b.ts", 11, "new", null],
   ] as const)("places %s", (_name, path, line, side, expected) => {
     expect(reviewPositionInPatch(patch, path, line, side)).toEqual(expected);
+    expect(reviewPositionInPatch(patch.replaceAll("\n", "\r\n"), path, line, side)).toEqual(
+      expected,
+    );
   });
 });
