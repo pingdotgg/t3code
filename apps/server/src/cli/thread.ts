@@ -412,6 +412,10 @@ const listGitCheckouts = Effect.fn("cli.thread.listGitCheckouts")(function* (dir
  * A path inside a git worktree resolves as the same path in the repository's
  * other checkouts.
  */
+// Project ids are UUIDs, optionally prefixed (`mcp:<uuid>`).
+const PROJECT_ID_PATTERN =
+  /^(?:[a-z][a-z0-9-]*:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   tools: ThreadTools,
   identifier: string,
@@ -436,6 +440,10 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
       Effect.orElseSucceed(() => value),
     );
   const resolvedTarget = yield* resolveExisting(requestedPath);
+  // An unknown project id is not a path that doesn't exist yet; resolving it would pick the cwd's project.
+  if (resolvedTarget === undefined && PROJECT_ID_PATTERN.test(identifier)) {
+    return yield* new ThreadProjectNotFoundError({ identifier });
+  }
   const target = resolvedTarget ?? requestedPath;
   const roots = yield* Effect.forEach(projects, (project) =>
     Effect.map(resolveExisting(project.workspaceRoot), (resolved) => ({
