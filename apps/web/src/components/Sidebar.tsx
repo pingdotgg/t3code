@@ -117,6 +117,7 @@ import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
   buildProjectGroups,
+  isSubfolderOfRepositoryGroup,
   memberIconFallbacks,
   pickableProjectGroups,
   selectProjectGroupingSettings,
@@ -903,9 +904,16 @@ function useSidebarLookups() {
   );
   const projectDisplayNameByKey = new Map(
     projectGroups.flatMap((group) =>
-      group.memberProjectRefs.map(
-        (project) => [`${project.environmentId}:${project.projectId}`, group.displayName] as const,
-      ),
+      group.memberProjectRefs.map((ref) => {
+        const key = `${ref.environmentId}:${ref.projectId}` as const;
+        const project = projectByKey.get(key);
+        return [
+          key,
+          project && isSubfolderOfRepositoryGroup(group.projectKey, project)
+            ? project.title
+            : group.displayName,
+        ] as const;
+      }),
     ),
   );
   // Built from projects alone, not the sidebar's groups, which are rebuilt on every thread update
