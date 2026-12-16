@@ -263,6 +263,20 @@ describe("document preview contents", () => {
     }
   });
 
+  it("keeps a tab inside an RTF table cell from shifting the row's columns", () => {
+    for (const tab of [String.raw`\tab `, "\t", String.raw`\'09`, String.raw`\u9?`]) {
+      const result = openRtf(
+        bytes(
+          String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Granny${tab}Smith\cell 3\cell\row\pard Total${tab}3\par}`,
+        ),
+      );
+      if (result.type !== "document") throw new Error("Expected document");
+      expect(result.pages[0]!.html).toBe(
+        "<p data-rtf-whitespace>Stock<br>Item\tQty\t<br>Granny Smith\t3\t<br>Total\t3<br></p>",
+      );
+    }
+  });
+
   it("reads saved notebook cells and preferred outputs without executing code", () => {
     const result = openNotebook(
       bytes(
