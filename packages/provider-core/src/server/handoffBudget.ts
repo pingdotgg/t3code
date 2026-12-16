@@ -282,9 +282,12 @@ export function selectHistory(input: {
     selected.add(index);
     remaining -= cost;
   };
-  tryAdd(messages.findLastIndex((message) => message.role === "user"));
+  // A usage-limit resume is still history, but it carries no new user instruction.
+  const isInstruction = (message: OrchestrationV2HistoricalMessage) =>
+    message.role === "user" && !message.usageLimitResume;
+  tryAdd(messages.findLastIndex(isInstruction));
   tryAdd(messages.findLastIndex((message) => message.role === "assistant"));
-  tryAdd(messages.findIndex((message) => message.role === "user"));
+  tryAdd(messages.findIndex(isInstruction));
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
   const omittedItemIds = messages
     .filter((_, index) => !selected.has(index))

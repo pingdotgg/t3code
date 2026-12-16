@@ -187,6 +187,29 @@ describe("handoff budget", () => {
     assert.isAtMost(historyCost(selected.messages, selected.context), 3_000);
   });
 
+  it("reserves the latest user slot for an instruction before a usage-limit resume", () => {
+    const budget = 64_000;
+    const instruction = message(
+      "u2",
+      "user",
+      "Keep the public API unchanged.\n" + "x".repeat(1_000),
+    );
+    const resume: OrchestrationV2HistoricalMessage = {
+      ...message("u203", "user", "Continue where you left off."),
+      usageLimitResume: true,
+    };
+    const candidates = [
+      message("u1", "user", "Review the export"),
+      instruction,
+      ...Array.from({ length: 200 }, (_, i) => message(`a${i + 3}`, "assistant", "x".repeat(400))),
+      resume,
+    ];
+    const selected = selectHistory({ messages: candidates, coverage: "runs 1-203", budget });
+    assert.isAbove(selected.omittedItems, 0);
+    assert.include(selected.messages, instruction);
+    assert.include(selected.messages, resume);
+    assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+  });
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
     const omitted = message("item:omitted", "assistant", "o".repeat(4_000));
     const selected = selectHistory({
