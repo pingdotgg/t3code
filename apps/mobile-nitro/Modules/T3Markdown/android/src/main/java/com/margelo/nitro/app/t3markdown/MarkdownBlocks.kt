@@ -301,17 +301,31 @@ internal class MarkdownCallbacks {
   var onTaskClick: ((index: Int, checked: Boolean, text: String) -> Unit)? = null
 }
 
-/** The link under a point of `layout`, in the layout's own coordinates. */
-internal fun linkAt(layout: Layout, x: Int, y: Int): String? {
-  val spanned = layout.text as? Spanned ?: return null
+/** The text offset under a point of `layout`, in the layout's own coordinates. */
+private fun offsetAt(layout: Layout, x: Int, y: Int): Int? {
   if (y < 0 || y > layout.height) return null
   val line = layout.getLineForVertical(y)
   if (x < layout.getLineLeft(line) || x > layout.getLineRight(line)) return null
-  val offset = layout.getOffsetForHorizontal(line, x.toFloat())
+  return layout.getOffsetForHorizontal(line, x.toFloat())
+}
+
+/** The link under a point of `layout`, in the layout's own coordinates. */
+internal fun linkAt(layout: Layout, x: Int, y: Int): String? {
+  val spanned = layout.text as? Spanned ?: return null
+  val offset = offsetAt(layout, x, y) ?: return null
   val pill = spanned.getSpans(offset, offset, MarkdownPillLinkSpan::class.java).firstOrNull()
     ?: if (offset > 0) spanned.getSpans(offset - 1, offset, MarkdownPillLinkSpan::class.java).firstOrNull() else null
   if (pill != null) return pill.url
   return spanned.getSpans(offset, offset, MarkdownLinkSpan::class.java).firstOrNull()?.url
+}
+
+/** The image under a point of `layout`, in the layout's own coordinates. */
+internal fun imageAt(layout: Layout, x: Int, y: Int): String? {
+  val spanned = layout.text as? Spanned ?: return null
+  val offset = offsetAt(layout, x, y) ?: return null
+  val image = spanned.getSpans(offset, offset, MarkdownImageSpan::class.java).firstOrNull()
+    ?: if (offset > 0) spanned.getSpans(offset - 1, offset, MarkdownImageSpan::class.java).firstOrNull() else null
+  return image?.url
 }
 
 private fun withAlpha(color: Int, alpha: Int): Int = (color and 0x00FFFFFF) or (alpha shl 24)
@@ -551,7 +565,7 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
   }
 }
 
-/** Draws a table's shared grid and takes the taps on the links in its cells. */
+/** Draws a table's shared grid and takes the taps on the links and images in its cells. */
 private class TableGridView(context: Context) : View(context) {
   var grid: TableGrid? = null
     set(value) {
@@ -568,7 +582,7 @@ private class TableGridView(context: Context) : View(context) {
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private var downX = 0f
   private var downY = 0f
-  private var activeUrl: String? = null
+  private var activeTarget: Pair<String, Boolean>? = null
 
   // The table is drawn on one canvas. Expose one stop per nonempty row.
   private val rows = object : ExploreByTouchHelper(this) {
@@ -655,7 +669,8 @@ private class TableGridView(context: Context) : View(context) {
     canvas.drawRoundRect(box, radius, radius, stroke)
   }
 
-  private fun urlAt(x: Float, y: Float): String? {
+  /** The image or link under the point, and whether it is an image. */
+  private fun targetAt(x: Float, y: Float): Pair<String, Boolean>? {
     val shown = grid ?: return null
     var top = 0
     for (row in shown.rowHeights.indices) {
@@ -666,7 +681,10 @@ private class TableGridView(context: Context) : View(context) {
           val right = left + shown.columnWidths[column]
           if (x < right) {
             val cell = shown.cells[row][column] ?: return null
-            return linkAt(cell, (x - left - shown.padH).toInt(), (y - top - shown.padV).toInt())
+            val cx = (x - left - shown.padH).toInt()
+            val cy = (y - top - shown.padV).toInt()
+            imageAt(cell, cx, cy)?.let { return it to true }
+            return linkAt(cell, cx, cy)?.let { it to false }
           }
           left = right
         }
@@ -682,20 +700,20 @@ private class TableGridView(context: Context) : View(context) {
       MotionEvent.ACTION_DOWN -> {
         downX = event.x
         downY = event.y
-        activeUrl = urlAt(event.x, event.y)
-        return activeUrl != null
+        activeTarget = targetAt(event.x, event.y)
+        return activeTarget != null
       }
       MotionEvent.ACTION_MOVE -> {
-        if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) activeUrl = null
-        return activeUrl != null
+        if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) activeTarget = null
+        return activeTarget != null
       }
       MotionEvent.ACTION_UP -> {
-        val url = activeUrl ?: return false
-        activeUrl = null
-        callbacks?.onLinkClick?.invoke(url)
+        val (url, image) = activeTarget ?: return false
+        activeTarget = null
+        if (image) callbacks?.onImageClick?.invoke(url) else callbacks?.onLinkClick?.invoke(url)
         return true
       }
-      MotionEvent.ACTION_CANCEL -> activeUrl = null
+      MotionEvent.ACTION_CANCEL -> activeTarget = null
     }
     return false
   }
