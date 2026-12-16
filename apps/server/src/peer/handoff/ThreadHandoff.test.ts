@@ -1624,13 +1624,14 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
-      // A folder with no commit: the move is refused only once it departs.
       const laptopFolder = path.join(root, "laptop-scratch");
       const boxFolder = path.join(root, "box-scratch");
       yield* fileSystem.makeDirectory(laptopFolder);
       yield* fileSystem.makeDirectory(boxFolder);
       yield* git(laptopFolder, ["init", "--quiet", "--initial-branch=main"]);
       yield* fileSystem.writeFileString(path.join(laptopFolder, "notes.md"), "# findings\n");
+      yield* git(laptopFolder, ["add", "."]);
+      yield* git(laptopFolder, ["commit", "--quiet", "-m", "start"]);
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxFolder, path.join(root, "box-state"), turns);
       const releases = yield* Queue.unbounded<void>();
@@ -1680,7 +1681,8 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
         (yield* a.handoff.start({
           threadId,
           environmentId: box.environmentId,
-          projectId: ProjectId.make("project:box"),
+          // No such project there: the move is refused only once it departs.
+          projectId: ProjectId.make("project:gone"),
           turnItemId: (yield* card).id,
         })).state,
       ).toBe("pending");

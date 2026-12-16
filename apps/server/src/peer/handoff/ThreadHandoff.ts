@@ -146,6 +146,8 @@ const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
     ?.split(", ")
     .includes(`"${name}"`) === true;
 
+const NOT_GIT = "This thread's folder is not a Git repository with a commit, so it cannot move.";
+
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({
     reason: "failed",
@@ -831,6 +833,20 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** A move packs the thread's folder with Git, so no machine can take one outside a repository. */
+  const cannotPack = Effect.fn("ThreadHandoff.cannotPack")(function* (thread: {
+    readonly worktreePath: string | null;
+    readonly projectId: ProjectId;
+  }) {
+    const cwd =
+      thread.worktreePath ??
+      (yield* projects.getById(thread.projectId).pipe(
+        Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+        Effect.orElseSucceed(() => undefined),
+      ));
+    return cwd !== undefined && !(yield* git.canPack(cwd));
+  });
+
   /** Background subagents outlive their turn and still change the checkout a move would pack. */
   const subagentsStillWork = (threadId: ThreadId) =>
     threads.getThreadShell(threadId).pipe(
@@ -857,14 +873,8 @@ const make = Effect.gen(function* () {
           (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
         ),
       );
-      const cwd =
-        records.thread.worktreePath ??
-        (yield* projects.getById(records.thread.projectId).pipe(
-          Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
-          Effect.orElseSucceed(() => undefined),
-        ));
       // The move would refuse it once accepted, so no destination is offered.
-      const notGit = cwd !== undefined && !(yield* git.canPack(cwd));
+      const notGit = yield* cannotPack(records.thread);
       return yield* Effect.forEach(
         listed,
         (link) =>
@@ -882,14 +892,7 @@ const make = Effect.gen(function* () {
                       : "This link is read-only, so nothing can be moved over it.",
               };
             }
-            if (notGit) {
-              return {
-                ...destination,
-                projectId: null,
-                reason:
-                  "This thread's folder is not a Git repository with a commit, so it cannot move.",
-              };
-            }
+            if (notGit) return { ...destination, projectId: null, reason: NOT_GIT };
             return yield* inspectRemoteProject(
               scopeFor(records.thread),
               link.environmentId,
@@ -1011,6 +1014,17 @@ const make = Effect.gen(function* () {
           message: "Asking to move a thread requires an active run of that thread's own agent.",
         });
       }
+      if (yield* cannotPack(thread)) {
+        return yield* new ThreadHandoffError({ reason: "refused", message: NOT_GIT });
+      }
+      // Agents see their own machine's project ids; the destination's is matched by repository.
+      const projectHint =
+        input.projectId === undefined ||
+        Option.isSome(
+          yield* projects.getById(input.projectId).pipe(Effect.orElseSucceed(Option.none)),
+        )
+          ? undefined
+          : input.projectId;
       const suggested =
         input.environmentId === undefined
           ? undefined
@@ -1024,7 +1038,7 @@ const make = Effect.gen(function* () {
           : {
               environmentId: input.environmentId,
               ...(suggested === undefined ? {} : { label: suggested.label }),
-              ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+              ...(projectHint === undefined ? {} : { projectId: projectHint }),
             };
       yield* closeOpenRequests(threadId);
       yield* recordRequest(
