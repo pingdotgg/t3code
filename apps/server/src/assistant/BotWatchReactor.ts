@@ -97,8 +97,6 @@ interface PendingWakeItem {
   readonly thread: OrchestrationV2ThreadShell;
   readonly escalation: boolean;
   readonly laneCycleLimit?: boolean | undefined;
-  /** Thread that actually owns a `thread.needs_input` request (the lane when it is a lane wake). */
-  readonly requestThreadId?: ThreadId | undefined;
 }
 
 interface PendingLaneItem {
@@ -224,17 +222,8 @@ function formatWakeItem(item: PendingWakeItem, threadLink: string, autoRemediate
         return `- ${threadLink} (${thread.id}): Run failed (runId: ${event.runId}). ${guidance}`;
       }
       return `- ${threadLink} (${thread.id}): Run completed (runId: ${event.runId}). Read the outcome with \`t3_thread_read\` and report concise results or follow up as needed.`;
-    case "thread.needs_input": {
-      const requestThreadId = item.requestThreadId ?? thread.id;
-      const requestThreadHint =
-        requestThreadId !== thread.id
-          ? ` The supervision lane ${String(requestThreadId)} owns this request; pass threadId \`${String(requestThreadId)}\` to \`t3_pending_request\` (the link above is the supervised target thread).`
-          : "";
-      if (event.kind === "approval") {
-        return `- ${threadLink} (${thread.id}): Waiting for human approval (requestId: ${event.requestId}). Surface this approval request immediately to the user with the thread link.${requestThreadHint}`;
-      }
-      return `- ${threadLink} (${thread.id}): Asked a question (requestId: ${event.requestId}). Read it with \`t3_pending_request\` (action \`read\`).${requestThreadHint} Answer via \`respond\` if unambiguous from instructions/context; otherwise ask the user.`;
-    }
+    case "thread.needs_input":
+      return `- ${threadLink} (${thread.id}): Waiting for human input (requestId: ${event.requestId}).`;
     case "pr.watch_wake": {
       const prs = event.pullRequests.map((pr) => `${pr.repository}#${pr.number}`).join(", ");
       const guidance = autoRemediate
@@ -1286,9 +1275,9 @@ const make = Effect.gen(function* () {
       yield* watchdog.value.handleThreadMilestone(event).pipe(Effect.ignore);
     }
 
-    // A supervision lane is observed by the watchdog above and never re-enters a lane. Only a
-    // decision it cannot make itself (a question/approval) or a finished watched PR reaches
-    // the router, and it is reported against the thread the lane supervises.
+    // A supervision lane is observed by the watchdog above and never re-enters a lane. Its
+    // questions/approvals surface live in the Router inbox, and a finished watched PR records a
+    // silent milestone card; neither wakes the Router LLM.
     if (isBotLaneThreadId(event.threadId)) {
       if (event.type === "thread.run_settled" && Option.isSome(laneService)) {
         const targetThreadId = botLaneTargetThreadId(event.threadId);
@@ -1353,15 +1342,6 @@ const make = Effect.gen(function* () {
                     : `${String(targetThreadId)}\0milestone_ready\0${event.id}`,
               })
               .pipe(Effect.ignore);
-            yield* queueRouterWake(
-              {
-                event,
-                thread: { ...laneShell, id: targetThreadId, title: targetShell.title },
-                escalation: false,
-                requestThreadId: laneShell.id,
-              },
-              scope,
-            );
           }
         }
       }
@@ -1378,8 +1358,7 @@ const make = Effect.gen(function* () {
         (event.outcome === "completed" || event.outcome === "failed")) ||
       (event.type === "thread.needs_input" &&
         (event.kind === "user_input" || event.kind === "approval")) ||
-      (event.type === "pr.watch_wake" &&
-        (laneEnabled || event.watchEnded || event.outcome === "completed"));
+      (event.type === "pr.watch_wake" && event.watchEnded);
     if (!actionable) return;
 
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -1404,6 +1383,27 @@ const make = Effect.gen(function* () {
     const supervised =
       settings.botGlobalSupervision || settings.botWatchedThreadIds.includes(thread.id);
     if (!supervised) return;
+
+    // Approvals and questions are surfaced live in the Router inbox for the human; the Router LLM
+    // cannot approve permission requests, so needs_input never wakes it.
+    if (event.type === "thread.needs_input") {
+      if (laneEnabled && (event.kind === "user_input" || event.kind === "approval")) {
+        yield* laneService.value
+          .recordEscalation({
+            kind: event.kind,
+            targetThreadId: thread.id,
+            targetTitle: thread.title,
+            summary:
+              event.kind === "approval"
+                ? `Waiting for human approval on "${thread.title}"`
+                : `Asked a question on "${thread.title}"`,
+            requestId: event.requestId,
+            dedupeKey: `${String(thread.id)}\0${event.kind}\0${String(event.requestId)}`,
+          })
+          .pipe(Effect.ignore);
+      }
+      return;
+    }
 
     if (event.type === "thread.run_settled" && event.outcome === "completed") {
       if (isRunCompletionSupersededOrHeld(thread, event.runId)) {
@@ -1442,8 +1442,10 @@ const make = Effect.gen(function* () {
       // Ordinary failures, CI/review churn, and mid-run completions stay inside the thread's
       // own lane; only decisions and finished milestones reach the global router.
       if (event.type === "pr.watch_wake") {
+        // Mid-watch PR updates wake the coding thread itself; only a finished watch surfaces here.
+        if (!event.watchEnded) return;
         const prs = event.pullRequests.map((pr) => `${pr.repository}#${pr.number}`).join(", ");
-        if (event.watchEnded && event.outcome === "completed") {
+        if (event.outcome === "completed") {
           yield* lane
             .recordEscalation({
               kind: "milestone_ready",
@@ -1469,27 +1471,7 @@ const make = Effect.gen(function* () {
             .pipe(Effect.ignore);
           return;
         }
-        if (event.outcome !== "completed" || (yield* hasActiveLane(thread.id))) {
-          yield* scheduleLaneWake({ event, thread }, scope);
-        }
-        return;
-      }
-
-      if (event.type === "thread.needs_input") {
-        yield* lane
-          .recordEscalation({
-            kind: event.kind,
-            targetThreadId: thread.id,
-            targetTitle: thread.title,
-            summary:
-              event.kind === "approval"
-                ? `Waiting for human approval on "${thread.title}"`
-                : `Asked a question on "${thread.title}"`,
-            requestId: event.requestId,
-            dedupeKey: `${String(thread.id)}\0${event.kind}\0${String(event.requestId)}`,
-          })
-          .pipe(Effect.ignore);
-        yield* queueRouterWake({ event, thread, escalation: false }, scope);
+        yield* scheduleLaneWake({ event, thread }, scope);
         return;
       }
 
@@ -1509,6 +1491,10 @@ const make = Effect.gen(function* () {
               dedupeKey: `${String(thread.id)}\0failed_run\0${String(event.runId)}`,
             })
             .pipe(Effect.ignore);
+          return;
+        }
+        if (Option.isSome(watchdog)) {
+          yield* scheduleLaneWake({ event, thread }, scope);
           return;
         }
         const nextCount = (failureWakeCounts.get(thread.id) ?? 0) + 1;
@@ -1537,19 +1523,21 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    if (event.type === "pr.watch_wake" && event.outcome === "completed") return;
     let escalation = false;
     if (event.type === "thread.run_settled" && event.outcome === "failed") {
       if (Option.isSome(watchdog)) {
         if (yield* watchdog.value.isCircuitOpen(thread.id)) return;
         if (yield* watchdog.value.isMuted(thread.id)) return;
-      }
-      const nextCount = (failureWakeCounts.get(thread.id) ?? 0) + 1;
-      failureWakeCounts.set(thread.id, nextCount);
-      if (nextCount > ESCALATION_FAILURE_WAKE) {
-        return;
-      }
-      if (nextCount === ESCALATION_FAILURE_WAKE) {
-        escalation = true;
+      } else {
+        const nextCount = (failureWakeCounts.get(thread.id) ?? 0) + 1;
+        failureWakeCounts.set(thread.id, nextCount);
+        if (nextCount > ESCALATION_FAILURE_WAKE) {
+          return;
+        }
+        if (nextCount === ESCALATION_FAILURE_WAKE) {
+          escalation = true;
+        }
       }
     }
 

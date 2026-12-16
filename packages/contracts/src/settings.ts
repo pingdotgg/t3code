@@ -2092,6 +2092,9 @@ export const ServerSettings = Schema.Struct({
   botModelSelection: Schema.NullOr(PhysicalModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  botLaneModelSelection: Schema.NullOr(PhysicalModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   botGlobalSupervision: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   botAutoRemediate: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Tier-2 semantic stagnation inspection; on by default, runs when a watched thread stalls and a lightweight model is configured. */
@@ -2923,6 +2926,7 @@ export const ServerSettingsPatch = Schema.Struct({
   botActivityWindow: Schema.optionalKey(BotActivityWindow),
   botWechatEnabled: Schema.optionalKey(Schema.Boolean),
   botModelSelection: Schema.optionalKey(Schema.NullOr(PhysicalModelSelection)),
+  botLaneModelSelection: Schema.optionalKey(Schema.NullOr(PhysicalModelSelection)),
   botGlobalSupervision: Schema.optionalKey(Schema.Boolean),
   botAutoRemediate: Schema.optionalKey(Schema.Boolean),
   botWatchdogSemanticInspection: Schema.optionalKey(Schema.Boolean),
