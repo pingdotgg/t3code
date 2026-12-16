@@ -1,5 +1,5 @@
 import { resolveSavedUiLocale } from "../../i18n/locales";
-import { Alert } from "react-native";
+import { Alert, type AlertButton } from "react-native";
 import { translateUi } from "@t3tools/shared/uiLocale";
 import { AsyncResult } from "effect/reactivity";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -18,6 +18,13 @@ function defaultButtonText(message: "Cancel") {
 
 export function alert(...args: Parameters<typeof Alert.alert>): void {
   Alert.alert(...args);
+}
+
+export function choose(title: string, choices: readonly AlertButton[]): void {
+  Alert.alert(title, undefined, [
+    ...choices,
+    { text: defaultButtonText("Cancel"), style: "cancel" },
+  ]);
 }
 
 export function confirm(request: ConfirmDialogRequest): void {

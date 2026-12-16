@@ -15,7 +15,6 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useAuth } from "@clerk/expo";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as Notifications from "expo-notifications";
-import { useNavigation } from "@react-navigation/native";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -69,6 +68,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { resolveAgentAwarenessPlatformPresentation } from "./SettingsRouteScreen.logic";
+import { openAccount } from "../layout/account-presentation";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 
 const updateLiveActivityPreference = createEnvironmentCommand(connectionAtomRuntime, {
@@ -226,7 +226,6 @@ function ConfiguredSettingsNotificationsRouteScreen() {
       ? gt`Install a newer app build to enable notifications`
       : agentAwarenessPlatform.subtitle;
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation();
   const { getToken, isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const { savedConnectionsById } = useSavedRemoteConnections();
   const notificationStatus = useAtomValue(notificationStatusAtom);
@@ -348,7 +347,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         { text: t("Cancel"), style: "cancel" },
         {
           text: t("Continue"),
-          onPress: () => navigation.navigate("SettingsAuth"),
+          onPress: openAccount,
         },
       ],
     );

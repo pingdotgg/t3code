@@ -3,7 +3,6 @@ import {
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
-  type VoiceRecordingHandler,
   type VoiceInputPhase,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
@@ -26,7 +25,6 @@ export type VoiceInputTarget = {
   /** Editable drafts can change text during dictation, but a reset still invalidates the recording. */
   readonly readResetGeneration?: (() => number) | undefined;
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
-  readonly recordingHandler?: VoiceRecordingHandler | null;
 };
 
 export type VoiceInputSnapshot = {
@@ -35,11 +33,10 @@ export type VoiceInputSnapshot = {
   readonly label: string | null;
   readonly elapsedSeconds: number;
   readonly focusedOwners: ReadonlySet<string>;
-  /** The owner waiting for a transcript or recording before sending. */
+  /** The owner whose send is waiting for this dictation's transcript. */
   readonly pendingSendOwnerKey: string | null;
   /** The draft already held text when this recording began, so its meter must not cover it. */
   readonly draftHadText: boolean;
-  readonly rawAudio: boolean;
 };
 
 export type VoiceRecordingSample = {
@@ -49,15 +46,9 @@ export type VoiceRecordingSample = {
 
 export type VoiceInputSessionDependencies = Omit<
   VoiceInputControllerDependencies,
-  | "readDraft"
-  | "waitForDraft"
-  | "commitDraft"
-  | "onDraftCommitted"
-  | "onStateChange"
-  | "getRecordingHandler"
-  | "canStart"
+  "readDraft" | "waitForDraft" | "commitDraft" | "onDraftCommitted" | "onStateChange" | "canStart"
 > & {
-  readonly canStart: (rawAudio: boolean) => boolean;
+  readonly canStart: () => boolean;
   /** Reads the live recorder, or null when it is not capturing. */
   readonly sampleRecording: () => VoiceRecordingSample | null;
   /** Levels change every metering tick, so they bypass React state. */
@@ -115,7 +106,6 @@ export class VoiceInputSession {
     focusedOwners: new Set(),
     pendingSendOwnerKey: null,
     draftHadText: false,
-    rawAudio: false,
   };
   private readonly listeners = new Set<() => void>();
   private audioLevels = SILENT_LEVELS;
@@ -127,8 +117,7 @@ export class VoiceInputSession {
     this.dependencies = dependencies;
     this.controller = new VoiceInputController({
       ...dependencies,
-      canStart: () => dependencies.canStart(this.snapshot.rawAudio),
-      getRecordingHandler: () => this.target?.recordingHandler ?? null,
+      canStart: () => dependencies.canStart(),
       onStateChange: (state) => this.handleStateChange(state),
       waitForDraft: (signal) => this.target?.waitForDraft?.(signal),
       readDraft: () => {
@@ -237,13 +226,10 @@ export class VoiceInputSession {
   }
 
   retry(): Promise<void> {
-    // A fresh recording needs the composer's current model and attachment limits.
-    if (!this.target || this.target.recordingHandler || this.snapshot.state.phase !== "error")
-      return Promise.resolve();
-    return this.start(this.target);
+    return this.target ? this.start(this.target) : Promise.resolve();
   }
 
-  /** Finish recording and send once the audio or transcript is in the owner's draft. */
+  /** Finishes the owner's dictation and calls `send` once its transcript is in the draft. */
   queueSend(ownerKey: string, send: () => void): boolean {
     const phase = this.controller.currentState.phase;
     if (
@@ -260,8 +246,7 @@ export class VoiceInputSession {
   }
 
   start(target: VoiceInputTarget): Promise<void> {
-    const rawAudio = Boolean(target.recordingHandler);
-    if (!this.dependencies.canStart(rawAudio)) return Promise.resolve();
+    if (!this.dependencies.canStart()) return Promise.resolve();
     if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
     this.pendingSend = null;
     this.transcript = null;
@@ -270,7 +255,6 @@ export class VoiceInputSession {
     this.startRevision = target.readResetGeneration?.() ?? draft?.text ?? null;
     this.publish({
       ...this.snapshot,
-      rawAudio,
       draftHadText: (draft?.text.trim().length ?? 0) > 0,
     });
     return this.controller.start();
@@ -307,11 +291,9 @@ export class VoiceInputSession {
         })
       : null;
     if (sendStep === "send" || sendStep === "clear") this.pendingSend = null;
-    if (state.phase === "idle" && this.target?.recordingHandler) this.target = null;
     this.publish({
       ...this.snapshot,
       state,
-      rawAudio: Boolean(this.target?.recordingHandler),
       ownerKey: this.ownerKey,
       label: this.label,
       elapsedSeconds,

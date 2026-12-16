@@ -15,11 +15,10 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
-import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
 import {
+  useDestinationThreadShells,
   useEnvironmentServerConfig,
   useProjects,
-  useVisibleThreadShells,
 } from "../../state/entities";
 import { useDebouncedValue, usePaginatedBranches, useThreadSearch } from "../../state/queries";
 import { BranchPickerScreen } from "../threads/NewTaskContextPickerScreens";
@@ -40,7 +39,6 @@ function MissingTaskDraft() {
 }
 
 export function ScheduledTaskModelPickerRouteScreen() {
-  const m = useMessages();
   const navigation = useNavigation();
   const { editor, setEditor } = useScheduledTaskEditor();
   const config = useEnvironmentServerConfig(editor?.environmentId ?? null);
@@ -51,22 +49,6 @@ export function ScheduledTaskModelPickerRouteScreen() {
     [config, selectedModel, projectId],
   );
   const providerGroups = useMemo(() => groupByProvider(models), [models]);
-  const selectedOption = models.find(
-    (option) =>
-      option.selection.instanceId === selectedModel?.instanceId &&
-      option.selection.model === selectedModel.model,
-  );
-  const optionDescriptors = useMemo(
-    () =>
-      resolveProviderOptionDescriptors(
-        {
-          capabilities: selectedOption?.capabilities,
-          selections: selectedModel?.options,
-        },
-        m,
-      ),
-    [selectedOption?.capabilities, selectedModel?.options, m],
-  );
 
   if (!editor) return <MissingTaskDraft />;
 
@@ -97,7 +79,6 @@ export function ScheduledTaskModelPickerRouteScreen() {
             : current,
         )
       }
-      optionDescriptors={optionDescriptors}
       onUpdateOptionSelections={(options) =>
         setEditor((current) =>
           current?.draft.modelSelection
@@ -207,7 +188,7 @@ export function ScheduledTaskThreadPickerRouteScreen() {
   const projectId = editor?.draft.projectId ?? null;
   const threadId = editor?.draft.threadId ?? null;
   const currentLabel = useScheduledTaskDestinationLabel(environmentId, threadId);
-  const shells = useVisibleThreadShells();
+  const shells = useDestinationThreadShells();
   const [query, setQuery] = useState("");
   const search = {
     value: query,

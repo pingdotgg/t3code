@@ -134,6 +134,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
+import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import {
   contextCompactionTokenCounts,
   resolveViewedImageAsset,
@@ -221,7 +222,8 @@ import {
   notifyClipboardWriteStart,
   subscribeClipboardWriteStart,
 } from "../../lib/clipboardWriteObserver";
-import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { useDeadlinePassed } from "../../lib/clock";
+import { copyTextWithHaptic, tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { splitMarkdownDetails } from "../../lib/markdownDetails";
@@ -310,7 +312,6 @@ import {
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import {
   resolveThreadFeedReflowAnchor,
-  resolveThreadWorkGroupInitialScroll,
   type ThreadFeedReflowAnchor,
   type ThreadWorkGroupScrollPosition,
 } from "./thread-feed-scroll-position";
@@ -321,6 +322,7 @@ import {
   ThreadWorkGroupToggle,
   ThreadThinkingRow,
   ThreadWorkLog,
+  type RenderReasoning,
   type ThreadWorkLogProps,
   WORK_GROUP_TOGGLE_HEIGHT,
 } from "./thread-work-log";
@@ -445,6 +447,10 @@ function nowTimestampMs(): number {
   return performance.now();
 }
 
+function createFeedToast(message: string): { message: string; until: number } {
+  return { message, until: Date.now() + 2_000 };
+}
+
 export interface ThreadFeedHistoryControls {
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
@@ -512,8 +518,8 @@ export interface ThreadFeedProps {
   /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
   readonly jumpToMessageId?: MessageId | null;
   readonly onJumpedToMessage?: () => void;
-  /** Opens the feed at this row instead of its end, when the first render holds the row. */
-  readonly resumePosition?: ThreadWorkGroupScrollPosition;
+  /** Open at the last user message instead of the end. */
+  readonly openAtLastUserMessage?: boolean;
   readonly contentInsetEndAdjustment: SharedValue<number>;
   readonly keyboardOffset: number;
   readonly sendingWithKeyboard?: boolean;
@@ -1516,6 +1522,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
   readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
+  readonly onCopyThought?: (() => void) | undefined;
   readonly onCiteAssistantText?: ((citation: AssistantCitation) => void) | undefined;
   readonly markdownStyles: MarkdownStyleSet;
   readonly linkHandlers: MarkdownLinkHandlers;
@@ -1574,6 +1581,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
     <>
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
+        onCopyThought={props.onCopyThought}
         onCiteText={
           props.onCiteAssistantText && props.citationSource
             ? (text, path) => {
@@ -1636,6 +1644,7 @@ function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
   readonly citationPath?: string;
   readonly onCiteText?: ((text: string, path: string) => void) | undefined;
+  readonly onCopyThought?: (() => void) | undefined;
   /** The reply's reference definitions, passed down by the enclosing fold. */
   readonly definitions?: ReadonlyArray<string> | undefined;
   readonly markdownStyles: MarkdownStyleSet;
@@ -1703,6 +1712,7 @@ function AssistantMarkdownBlocks(props: {
           skills={props.skills}
           models={props.models}
           textStyle={props.markdownStyles.nativeTextStyle}
+          onCopyThought={props.onCopyThought}
           onCiteText={onCiteText}
           {...props.linkHandlers}
           renderImage={props.renderImage}
@@ -2036,6 +2046,7 @@ function compactionLabel(
   title: string | undefined,
   item: OrchestrationV2ProjectedTurnItem["item"],
   m: ReturnType<typeof useMessages>,
+  locale: string,
 ) {
   const compacted =
     item.type === "compaction" &&
@@ -2043,7 +2054,7 @@ function compactionLabel(
     item.status !== "cancelled" &&
     item.status !== "interrupted" &&
     !isOrchestrationV2WorkActive(item.status);
-  const tokens = compacted ? contextCompactionTokenCounts(item) : null;
+  const tokens = compacted ? contextCompactionTokenCounts(item, locale) : null;
   const text =
     title === undefined || !compacted
       ? label
@@ -2239,6 +2250,7 @@ function renderFeedEntry(
     readonly terminalAssistantMessageIds: ReadonlySet<string>;
     readonly unsettledTurnId: RunId | null;
     readonly compactionLabelsByEntryId: ReadonlyMap<string, { title: string; compacting: string }>;
+    readonly locale: string;
     readonly failedRunIds: ReadonlySet<RunId>;
     readonly onCancelPendingWorkRowCopy: () => void;
     readonly onCopyWorkRow: (request: WorkRowCopyRequest) => void;
@@ -2252,7 +2264,7 @@ function renderFeedEntry(
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
     readonly renderMarkdownImage: MarkdownImageRenderer;
     readonly renderViewedImage: MarkdownImageRenderer;
-    readonly renderReasoning: (text: string, sourceId?: MessageId) => ReactNode;
+    readonly renderReasoning: RenderReasoning;
     readonly iconSubtleColor: string | import("react-native").ColorValue;
     readonly replyActionSize: { readonly button: number; readonly icon: number };
     readonly screenColor: string;
@@ -2553,7 +2565,7 @@ function renderFeedEntry(
             ? `${label} · ${failure}`
             : active && labels
               ? labels.compacting
-              : compactionLabel(label, labels?.title, item, m)
+              : compactionLabel(label, labels?.title, item, m, props.locale)
         }
         icon={
           item.status === "failed" ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"
@@ -3716,22 +3728,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setPreview((current) => (current === null ? null : { ...current, file: null }));
   const closeVideoPreview = () =>
     setPreview((current) => (current === null ? null : { ...current, video: null }));
-  const [savedToPhotos, setSavedToPhotos] = useState(false);
-  const savedToPhotosTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the temporary save toast timer on unmount
-  useEffect(
-    () => () => {
-      if (savedToPhotosTimerRef.current !== null) clearTimeout(savedToPhotosTimerRef.current);
-    },
-    [],
-  );
-  const showSavedToPhotos = () => {
-    if (savedToPhotosTimerRef.current !== null) clearTimeout(savedToPhotosTimerRef.current);
-    setSavedToPhotos(true);
-    savedToPhotosTimerRef.current = setTimeout(() => {
-      savedToPhotosTimerRef.current = null;
-      setSavedToPhotos(false);
-    }, 2_000);
+  const [toast, setToast] = useState<{ message: string; until: number } | null>(null);
+  const toastExpired = useDeadlinePassed(toast?.until ?? null);
+  const showToast = (message: string) => setToast(createFeedToast(message));
+  const copyThought = async (text: string) => {
+    if (await tryCopyTextWithHaptic(text)) showToast(gt`Copied`);
+    else Dialog.alert(gt`Could not copy`, gt`Try again.`);
   };
   const fileShareSourceIdentifier = useId();
   const prepared = usePreparedConnection(props.environmentId);
@@ -3742,7 +3744,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     props.threadId,
     fileShareSourceIdentifier,
     noise,
-    showSavedToPhotos,
+    () => showToast(gt`Saved to Photos`),
   );
   const horizontalPadding = splitLayout ? 20 : 16;
   const contentLeftInset = props.contentSideInsets?.left ?? 0;
@@ -3810,6 +3812,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     return scopeThreadRef(props.environmentId, link.threadId);
   };
   // Prefer the thread workspace before looking across projects or in agent directories.
+  const readHomeDirectory = () =>
+    appAtomRegistry.get(serverEnvironment.configValueAtom(props.environmentId))?.homeDirectory;
   const findFileLinkTarget = async (
     linkPath: string,
     path: string,
@@ -3889,6 +3893,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             ),
           )?.projection.visibleTurnItems ?? [],
           reply,
+          workspaceRoot,
         ).filter((root) => root !== workspaceRoot);
         const agentPaths = agentRoots.map((root) => resolveWorkspaceFilePath(root, relativePath));
         if (agentPaths.length === 0) return relativePath;
@@ -4001,7 +4006,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
     const presentation = resolveMarkdownLinkPresentation(href);
     if (presentation.kind === "file") {
-      const path = resolveFileLinkPath(props.workspaceRoot, presentation.path);
+      const path = resolveFileLinkPath(props.workspaceRoot, presentation.path, readHomeDirectory());
       if (path === null) return;
       void findFileLinkTarget(presentation.path, path, request.signal, reply).then((target) => {
         if (request.signal.aborted) return;
@@ -4089,7 +4094,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ],
         };
       }
-      const target = resolveFileChipTarget(href, props.workspaceRoot);
+      const target = resolveFileChipTarget(href, props.workspaceRoot, readHomeDirectory());
       return target ? fileChipMenu(target, noise, m, mediaLibraryKind) : undefined;
     },
     onFileContextMenuAction: (href, actionId, reply) => {
@@ -4126,7 +4131,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         }
         return;
       }
-      const target = resolveFileChipTarget(href, props.workspaceRoot);
+      const target = resolveFileChipTarget(href, props.workspaceRoot, readHomeDirectory());
       if (!target) return;
       switch (actionId) {
         case "copy-full-path":
@@ -4134,7 +4139,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           const presentation = resolveMarkdownLinkPresentation(href);
           const path =
             presentation.kind === "file"
-              ? resolveFileLinkPath(props.workspaceRoot, presentation.path)
+              ? resolveFileLinkPath(props.workspaceRoot, presentation.path, readHomeDirectory())
               : null;
           if (presentation.kind !== "file" || path === null) return;
           cancelPendingWorkRowCopy();
@@ -4177,6 +4182,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
     },
   };
+  // The image renderer is shared by every row; a size key names one host file, so merge them.
+  const storedMediaSizes = useMemo(() => {
+    const sizes: Record<string, { readonly width: number; readonly height: number }> = {};
+    for (const entry of props.feed) {
+      if (entry.type === "message" && entry.message.mediaSizes) {
+        Object.assign(sizes, entry.message.mediaSizes);
+      }
+    }
+    return sizes;
+  }, [props.feed]);
   const renderMarkdownImage: MarkdownImageRenderer = (image) => {
     const media = resolveMarkdownMediaPreview(image.href, {
       environmentId: props.environmentId,
@@ -4256,6 +4271,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         environmentId={media.source.environmentId}
         resource={media.source.resource}
         alt={image.alt}
+        storedSize={storedMediaSizes[markdownImageSizeKey(image.href)]}
         srcFragment={media.source.srcFragment}
         actionsSource={media.source.actionsSource}
         onPressPreview={onPressPreview}
@@ -4294,13 +4310,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     ) : null;
   };
   const markdownStyles = useMarkdownStyles();
-  const renderReasoning = (text: string, sourceId?: MessageId) => (
+  const renderReasoning: RenderReasoning = (text, options) => (
     <AssistantMarkdownContent
       markdown={text}
       environmentId={props.environmentId}
-      {...(sourceId
+      onCopyThought={options?.copyThought ? () => void copyThought(text) : undefined}
+      {...(options?.sourceId
         ? {
-            citationSource: { threadId: props.threadId, messageId: sourceId },
+            citationSource: { threadId: props.threadId, messageId: options.sourceId },
             onCiteAssistantText: props.onCiteAssistantText,
           }
         : {})}
@@ -4341,10 +4358,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
+    // Opening at the last user message lands when that scroll does, not at the end it starts from.
     if (
       settling &&
       ready &&
-      (state.distanceFromEnd <= 2 || !state.isFollowingEnd || props.jumpToMessageId)
+      !jumpsToOpenAnchor &&
+      (state.distanceFromEnd <= 2 || !state.isFollowingEnd || jumpToMessageId)
     ) {
       setLandedListKey(feedThreadKey);
     }
@@ -4386,7 +4405,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Opening at a message: once the filled list has loaded, the render that sees
   // the jump unfolds a run hiding the message and stops following the end, so
   // the committed list holds the target row with end maintenance off.
-  const { jumpToMessageId } = props;
+  // Opening at the last user message rides the same path once, from the first rows the feed shows.
+  const [openAnchorMessageId, setOpenAnchorMessageId] = useState<MessageId | null | undefined>();
+  if (openAnchorMessageId === undefined && props.feed.length > 0) {
+    const lastUserMessage =
+      props.openAtLastUserMessage && !props.jumpToMessageId
+        ? props.feed.findLast((entry) => entry.type === "message" && entry.message.role === "user")
+        : undefined;
+    setOpenAnchorMessageId(lastUserMessage?.type === "message" ? lastUserMessage.message.id : null);
+  }
+  // An explicit jump owns the opening; the feed must not return to the anchor after it lands.
+  if (props.jumpToMessageId && openAnchorMessageId) setOpenAnchorMessageId(null);
+  const jumpToMessageId = props.jumpToMessageId ?? openAnchorMessageId ?? null;
+  const jumpsToOpenAnchor = !props.jumpToMessageId && jumpToMessageId !== null;
   const jumpReady = !!jumpToMessageId && loadedListKey === feedThreadKey;
   if (jumpReady && revealedMessageId !== jumpToMessageId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
@@ -4443,17 +4474,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     workflowOpeningMessageId: workflowOpening?.messageId,
     setupAnchorIndex: props.worktreeSetup || props.preparingWorktree ? setupAnchorIndex : undefined,
   });
-  // The list reads its initial scroll once, so later rows cannot move a feed that opened at its end.
-  const [resumeScroll] = useState(() =>
-    resolveThreadWorkGroupInitialScroll(groupedFeed, props.resumePosition),
-  );
   const listData: ReadonlyArray<ThreadFeedListRow> = props.botFooter
     ? [...groupedFeed, BOT_FEED_FOOTER_ROW]
     : groupedFeed;
-  const gapSeamsByRow = historyGapSeamsByRow(props.historyControls?.gaps, groupedFeed, (row) =>
-    row.type === "guest-pending" || row.type === "pending-fold"
-      ? undefined
-      : feedEntryHistoryEndOrdinal(row),
+  const gapSeamsByRow = historyGapSeamsByRow(
+    props.historyControls?.gaps,
+    groupedFeed,
+    (row) =>
+      row.type === "guest-pending" || row.type === "pending-fold"
+        ? undefined
+        : feedEntryHistoryEndOrdinal(row),
+    (row) => (row.type === "run-fold" && !row.expanded ? row.runId : undefined),
   );
   // Build the key a piece at a time: spreading the map into an array makes the React Compiler
   // fold this into the surrounding scope, which would leave listAppearanceData unmemoized.
@@ -4538,9 +4569,26 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (!list) return;
     let cancelled = false;
     const positioning =
-      index === -1 ? undefined : list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
+      index === -1
+        ? undefined
+        : list.scrollToIndex(
+            jumpsToOpenAnchor
+              ? {
+                  index,
+                  viewPosition: 0,
+                  // A native content inset already clears the bars.
+                  viewOffset:
+                    (usesNativeAutomaticInsets ? 0 : anchorTopInset) + CHAT_LIST_ANCHOR_OFFSET,
+                  animated: false,
+                }
+              : { index, viewPosition: 0.2, animated: false },
+          );
     void Promise.resolve(positioning).then(() => {
-      if (!cancelled && listRef.current === list) props.onJumpedToMessage?.();
+      if (cancelled || listRef.current !== list) return;
+      if (jumpsToOpenAnchor) {
+        setOpenAnchorMessageId(null);
+        setLandedListKey(feedThreadKey);
+      } else props.onJumpedToMessage?.();
     });
     return () => {
       cancelled = true;
@@ -4573,7 +4621,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const historyAutoLoadSuppressed =
     settling ||
     loadedListKey !== feedThreadKey ||
-    props.jumpToMessageId != null ||
+    jumpToMessageId !== null ||
     anchoredEndSpace !== undefined;
   const dispatchHistoryAutoLoad = (
     type: "scroll" | "intent-up" | "sync" | "layout-settled",
@@ -5219,6 +5267,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 terminalAssistantMessageIds,
                 unsettledTurnId,
                 compactionLabelsByEntryId,
+                locale,
                 failedRunIds,
                 onCancelPendingWorkRowCopy: cancelPendingWorkRowCopy,
                 onCopyWorkRow,
@@ -5355,19 +5404,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             scrollToOverflowEnabled
             estimatedItemSize={180}
             alignItemsAtEnd
-            {...(resumeScroll
-              ? {
-                  // The position was read from the viewport's top, which the content inset covers.
-                  initialScrollIndex: {
-                    index: resumeScroll.index,
-                    viewOffset: resumeScroll.viewOffset - contentTopInsetOffset,
-                  },
-                }
-              : { initialScrollAtEnd: true })}
+            initialScrollAtEnd
             onReady={() => {
               setLoadedListKey(feedThreadKey);
-              // A feed that opens at a row has no way to travel to its end, so it has landed.
-              if (resumeScroll) setLandedListKey(feedThreadKey);
               reportMetrics(true);
               // Never leave the feed hidden if end following stalls short of the end.
               landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
@@ -5493,7 +5532,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           onRequestClose={closeFilePreview}
           onAttachFile={props.onAttachPreviewFile}
         />
-        {Platform.OS === "ios" && savedToPhotos ? (
+        {toast && !toastExpired ? (
           <View
             pointerEvents="none"
             className="absolute z-[100]"
@@ -5503,7 +5542,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               right: contentRightInset + 12,
             }}
           >
-            <Toast message={gt`Saved to Photos`} singleLine />
+            <Toast message={toast.message} singleLine />
           </View>
         ) : null}
       </View>

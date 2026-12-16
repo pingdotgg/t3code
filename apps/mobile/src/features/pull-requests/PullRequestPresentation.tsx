@@ -27,6 +27,7 @@ export function PullRequestReadStatus(props: {
   readonly provider?: SourceControlProviderKind | undefined;
   readonly sourceUrl?: string | undefined;
   readonly onRetry?: (() => void) | undefined;
+  readonly onOpenSettings?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -58,6 +59,9 @@ export function PullRequestReadStatus(props: {
         <View className="flex-row flex-wrap justify-center gap-3">
           {props.onRetry ? (
             <Button label={t("Try again")} icon="arrow.clockwise" onPress={props.onRetry} />
+          ) : null}
+          {props.onOpenSettings ? (
+            <Button label={t("Open settings")} onPress={props.onOpenSettings} />
           ) : null}
           {url && (protocol === "https:" || protocol === "http:") ? (
             <Button

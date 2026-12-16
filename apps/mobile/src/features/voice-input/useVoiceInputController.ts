@@ -27,7 +27,6 @@ export function useVoiceInputController(input: {
   readonly readSelection?: () => ComposerEditorSelection;
   readonly disabled?: boolean;
   readonly hidden?: boolean;
-  readonly recordingHandler?: VoiceInputTarget["recordingHandler"];
   readonly onChangeDraftMessage: (value: string, selection: ComposerEditorSelection) => void;
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
 }) {
@@ -84,7 +83,6 @@ export function useVoiceInputController(input: {
       readResetGeneration: captured.readResetGeneration,
       waitForDraft: captured.waitForDraft,
       label: captured.label,
-      recordingHandler: captured.recordingHandler ?? null,
       open: () => {
         // The inspector's private stack can still report its thread after the pane closes.
         const root = rootNavigationRef.getRootState();
@@ -128,10 +126,8 @@ export function useVoiceInputController(input: {
   const isBusy = voiceInputBlocksSubmission(state);
   const sendPending =
     global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey;
-  const isAvailable =
-    isBusy || ((global.isAvailable || !!input.recordingHandler) && !global.isBusy);
-  const micVisible =
-    isAvailable && !isBusy && input.ownerKey !== null && !input.hidden && !input.recordingHandler;
+  const isAvailable = isBusy || (global.isAvailable && !global.isBusy);
+  const micVisible = isAvailable && !isBusy && input.ownerKey !== null && !input.hidden;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
   useFocusEffect(
     useCallback(() => {
@@ -149,7 +145,6 @@ export function useVoiceInputController(input: {
     audioLevels: global.audioLevels,
     elapsedSeconds: global.elapsedSeconds,
     draftHadText: owns && global.draftHadText,
-    rawAudio: owns && global.rawAudio,
     isBusy,
     freezesEditor: isBusy && (!input.readResetGeneration || sendPending),
     canApplySuggestion: () =>

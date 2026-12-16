@@ -458,7 +458,7 @@ function LayoutChip(props: {
             {content.title}
           </Text>
         ) : (
-          threadRowItemNode(token, content, { alignToTitleLine: false })
+          threadRowItemNode(token, content)
         )}
         {token.form ? (
           <SymbolView

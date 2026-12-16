@@ -1,4 +1,3 @@
-import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
 
@@ -45,7 +44,6 @@ import {
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { imageMimeType } from "@t3tools/shared/image";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
 import {
@@ -742,22 +740,20 @@ function restoreMissingComposerFileReferences(
   draft: ComposerDraft,
   attachments = draft.attachments,
 ): ComposerDraft {
-  let text = withoutVoiceReferences(draft.text, draft.context, draft.attachments);
-  let changed = text !== draft.text;
-  const context = changed ? referencedComposerContext(text, draft.context) : draft.context;
-  const records = [...(context?.records ?? [])];
+  const records = [...(draft.context?.records ?? [])];
   const usedIds = new Set<string>(records.map((record) => record.contextId));
   const referenced = new Set(
-    collectComposerContextReferences(text).map(
+    collectComposerContextReferences(draft.text).map(
       (reference) => `${reference.kind}:${reference.contextId}`,
     ),
   );
+  let text = draft.text;
+  let changed = false;
   for (const attachment of attachments) {
     if (
       attachment.type === "image" ||
       imageMimeType(attachment) !== null ||
-      videoMimeType(attachment) !== null ||
-      voiceMessageDuration(attachment) !== null
+      videoMimeType(attachment) !== null
     )
       continue;
     let record = records.find(
@@ -781,9 +777,7 @@ function restoreMissingComposerFileReferences(
     referenced.add(key);
     changed = true;
   }
-  return changed
-    ? { ...draft, text, context: records.length ? { version: 1, records } : undefined }
-    : draft;
+  return changed ? { ...draft, text, context: { version: 1, records } } : draft;
 }
 
 function normalizeDraft(draft: ComposerDraft | undefined): ComposerDraft {
@@ -1581,7 +1575,6 @@ export function appendComposerDraftAttachments(
       replaceComposerContextReferences(existing.text, () => "").trim().length === 0;
     const needsReference = (attachment: DraftComposerAttachment) =>
       options?.appendReference === true &&
-      voiceMessageDuration(attachment) === null &&
       !(skipImageReferences && isImageDraftAttachment(attachment));
     const plan = (retained: ComposerDraft, allowReferences: boolean) => {
       const seen = [...retained.attachments];

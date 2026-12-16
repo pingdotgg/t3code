@@ -455,11 +455,10 @@ function CloudEnvironmentRowShell(props: {
             size={15}
             tintColorClassName={props.pinned ? "accent-foreground" : "accent-icon-muted"}
             type="monochrome"
-            style={{ opacity: props.pinned ? 1 : 0.8 }}
           />
         </Pressable>
       ) : null}
-      {props.opensDetails ? <View className="h-6 w-px bg-border-subtle" /> : null}
+      {props.opensDetails ? <View className="h-6 w-px bg-icon-muted opacity-60" /> : null}
       <ThemedSwitch
         accessibilityLabel={t("Enable {environment}", { environment: props.label })}
         style={{ alignSelf: "center" }}

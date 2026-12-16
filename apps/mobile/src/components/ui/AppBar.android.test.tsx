@@ -53,6 +53,11 @@ vi.mock("./WorkspaceAppBar.android", () => ({
   useHasWorkspaceAppBar: () => false,
   WorkspaceAppBar: () => null,
 }));
+vi.mock("./AndroidAnchoredMenu.android", () => ({
+  AndroidAnchoredMenu: (props: {
+    readonly children?: ReactNode | ((open: () => void) => ReactNode);
+  }) => (typeof props.children === "function" ? props.children(() => {}) : props.children),
+}));
 vi.mock("./ScreenHeaderButton.android", () => ({ ScreenHeaderButton: () => null }));
 vi.mock("./SearchField", () => ({ SearchField: () => null }));
 vi.mock("./AppSymbol", () => ({ SymbolView: () => null }));

@@ -529,7 +529,10 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
     if (!fileEmbedLabel) {
       return {
-        markdown: markdownWithTextDirection(markdownForNativeRendering(markdownSource, fileLink)),
+        markdown: markdownWithTextDirection(
+          markdownForNativeRendering(markdownSource, fileLink),
+          mathEnabled,
+        ),
         fileHrefs: new Set<string>(),
       };
     }
@@ -537,9 +540,9 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
     return {
       ...files,
-      markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown)),
+      markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), mathEnabled),
     };
-  }, [markdownSource, fileEmbedLabel, windowsDrivePaths]);
+  }, [markdownSource, fileEmbedLabel, mathEnabled, windowsDrivePaths]);
   const textLinkRegex = useMemo(
     () => enrichedTextLinkRegex(props.skills, props.models),
     [props.skills, props.models],
@@ -680,15 +683,23 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       accessibilityLabels,
       selectionMenuConfig,
       copyLinksAs: contextClipboardFragment ? "markdown" : undefined,
-      contextMenuItems: props.onCiteText
-        ? [
-            {
-              text: gt({ context: "verb, quote selected text" })`Cite`,
-              icon: "quote.bubble",
-              onPress: ({ text }) => props.onCiteText?.(text),
-            },
-          ]
-        : undefined,
+      contextMenuItems:
+        props.onCopyThought || props.onCiteText
+          ? [
+              ...(props.onCopyThought
+                ? [{ text: gt`Copy thought`, icon: "doc.on.doc", onPress: props.onCopyThought }]
+                : []),
+              ...(props.onCiteText
+                ? [
+                    {
+                      text: gt({ context: "verb, quote selected text" })`Cite`,
+                      icon: "quote.bubble",
+                      onPress: ({ text }: { text: string }) => props.onCiteText?.(text),
+                    },
+                  ]
+                : []),
+            ]
+          : undefined,
       onSelectionCopy,
       onLinkPress,
       onLinkLongPress,

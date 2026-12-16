@@ -4,7 +4,7 @@ import { isMainOrMasterBranch } from "@t3tools/shared/git";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, useMessages, mSource } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { trimMessageText } from "@t3tools/shared/model";
+import { trimMessageText, normalizeSelectionOptions } from "@t3tools/shared/model";
 import { resolveVirtualModel, virtualModelName } from "@t3tools/shared/virtualModels";
 import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
@@ -572,9 +572,11 @@ export function NewTaskFlowProvider(
     if (!option) {
       return;
     }
-    const selection = options
-      ? { ...option.selection, options }
-      : withRememberedModelOptions(option.selection);
+    const selection = normalizeSelectionOptions(
+      options ? { ...option.selection, options } : withRememberedModelOptions(option.selection),
+      option.providerDriver,
+      option.capabilities,
+    );
     rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
     updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
     setStickyComposerModelSelection(selection);

@@ -633,10 +633,10 @@ function ItemFormSheet(props: {
                   >
                     {props.token.id === "title" ? (
                       <View className="flex-1">
-                        {threadRowItemNode({ ...props.token, form }, props.content, m)}
+                        {threadRowItemNode({ ...props.token, form }, props.content)}
                       </View>
                     ) : (
-                      threadRowItemNode({ ...props.token, form }, props.content, m)
+                      threadRowItemNode({ ...props.token, form }, props.content)
                     )}
                   </View>
                 </View>

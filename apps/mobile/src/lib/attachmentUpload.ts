@@ -1,3 +1,4 @@
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
   isAssetAttachmentNotFoundFailure,
@@ -22,6 +23,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { appAtomRegistry } from "../state/atom-registry";
 import { assetEnvironment } from "../state/assets";
@@ -212,6 +214,7 @@ async function composerImageAttachmentDataUrl(
 }
 
 const UPLOAD_STALL_CHECK_MS = 10_000;
+const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
 const uploadSource = Effect.fn("ComposerAttachments.uploadSource")(function* (
   attachment: DraftComposerAttachment,
@@ -250,6 +253,8 @@ const uploadSource = Effect.fn("ComposerAttachments.uploadSource")(function* (
   }).pipe(Effect.uninterruptible);
   return file;
 });
+
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
 const uploadFileBytes = Effect.fn("ComposerAttachments.uploadFileBytes")(function* (
   environmentId: EnvironmentId,
@@ -296,25 +301,38 @@ const uploadFileBytes = Effect.fn("ComposerAttachments.uploadFileBytes")(functio
           },
         });
       } catch (cause) {
-        if (!signal.aborted && file.exists) {
-          onTransportFailure?.();
+        if (signal.aborted || !file.exists) throw cause;
+        // A file that exists but cannot be read fails the same way on every attempt.
+        try {
+          file.open(fs.FileMode.ReadOnly).close();
+        } catch {
+          throw cause;
         }
-        throw cause;
+        onTransportFailure?.();
+        // Expo reports network failures in localized text. Keep the send at the head of the outbox.
+        throw new ConnectionTransientError({
+          reason: "transport",
+          detail: cause instanceof Error ? cause.message : String(cause),
+        });
       } finally {
         clearTimeout(stallTimer);
       }
       return result;
     },
-    catch: attachmentUploadError,
+    catch: (cause) => (isConnectionTransientError(cause) ? cause : attachmentUploadError(cause)),
   });
   if (result.status < 200 || result.status >= 300) {
-    return yield* attachmentUploadError(
-      new Error(
-        m(
-          msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`,
-        ),
-      ),
+    const detail = m(
+      msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`,
     );
+    if (RETRYABLE_UPLOAD_STATUSES.has(result.status)) {
+      return yield* new ConnectionTransientError({
+        reason: "remote-unavailable",
+        httpStatus: result.status,
+        detail,
+      });
+    }
+    return yield* attachmentUploadError(new Error(detail));
   }
 }, Effect.scoped);
 

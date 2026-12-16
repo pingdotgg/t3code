@@ -835,7 +835,9 @@ function ProviderAccount({
       }),
     );
   }
+  const callbackIsCode = interaction?.type === "browser" && interaction.callbackKind === "code";
   function field(name: string, label: string, secret: boolean) {
+    const oneTimeCode = name === "callback" && callbackIsCode;
     return (
       <TextInput
         accessibilityLabel={label}
@@ -843,6 +845,9 @@ function ProviderAccount({
         placeholderTextColorClassName="accent-foreground-muted"
         placeholder={label}
         secureTextEntry={secret}
+        autoComplete={oneTimeCode ? "off" : undefined}
+        textContentType={oneTimeCode ? "none" : undefined}
+        importantForAutofill={oneTimeCode ? "no" : undefined}
         autoCapitalize="none"
         autoCorrect={false}
         editable={!disabled}
@@ -1140,7 +1145,9 @@ function ProviderAccount({
             ) : null}
             {showCallback ? (
               <>
-                {field("callback", t("Final localhost URL"), false)}
+                {callbackIsCode
+                  ? field("callback", gt`Paste the code`, true)
+                  : field("callback", t("Final localhost URL"), false)}
                 <SettingsActionRow
                   icon="arrow.right"
                   label={t("Continue")}

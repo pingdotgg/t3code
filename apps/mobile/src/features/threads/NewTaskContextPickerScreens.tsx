@@ -125,7 +125,6 @@ function EnvironmentPickerRow(props: {
             name="pin"
             size={14}
             tintColorClassName={props.pinned ? "accent-foreground" : "accent-icon-muted"}
-            style={{ opacity: props.pinned ? 1 : 0.45 }}
           />
         </Pressable>
         <Pressable

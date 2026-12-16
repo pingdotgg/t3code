@@ -65,6 +65,7 @@ export function activateAudioSession(
   options: {
     readonly nativePlayback?: boolean;
     readonly allowBluetoothRecording?: boolean;
+    readonly mixWithOthers?: boolean;
   } = {},
 ): Promise<boolean> {
   return enqueue(async () => {
@@ -76,7 +77,7 @@ export function activateAudioSession(
       ...(token.kind === "recording" && options.allowBluetoothRecording === false
         ? { allowBluetoothRecording: false }
         : {}),
-      interruptionMode: "doNotMix",
+      interruptionMode: options.mixWithOthers ? "mixWithOthers" : "doNotMix",
       playsInSilentMode: true,
       shouldPlayInBackground: false,
     });

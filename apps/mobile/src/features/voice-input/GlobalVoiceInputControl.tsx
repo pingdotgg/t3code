@@ -45,11 +45,7 @@ function EdgeDictationPill() {
   const { fabClearance } = useAndroidControlSizing();
   const gt = useGT();
   const resolveMessage = useMessages();
-  const presentation = resolveVoiceComposerPresentation(
-    voice.state,
-    resolveMessage,
-    voice.rawAudio,
-  );
+  const presentation = resolveVoiceComposerPresentation(voice.state, resolveMessage);
   const phase = voice.state.phase;
   const isError = phase === "error";
   const openSettings = isError && voice.state.errorAction === "settings";
@@ -112,14 +108,10 @@ function EdgeDictationPill() {
                 {presentation.statusLabel}
               </Text>
             </Pressable>
-            {voice.canRetry || openSettings ? (
+            {voice.isAvailable || openSettings ? (
               <Pressable
                 accessibilityLabel={
-                  openSettings
-                    ? gt`Open microphone settings`
-                    : voice.rawAudio
-                      ? gt`Retry`
-                      : gt`Retry dictation`
+                  openSettings ? gt`Open microphone settings` : gt`Retry dictation`
                 }
                 accessibilityRole="button"
                 className="size-[30px] items-center justify-center active:opacity-70"
