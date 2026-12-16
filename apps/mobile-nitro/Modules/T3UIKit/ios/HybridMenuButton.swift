@@ -3,7 +3,7 @@ internal import NitroUIRenderer
 internal import UIKit
 
 final class HybridMenuButton: HybridMenuButtonSpec {
-  typealias AllowedChildrenType = any View
+  typealias AllowedChildrenType = Never
 
   let view = MenuButtonView()
   let layoutNode = LayoutNode()
@@ -35,10 +35,6 @@ final class MenuButtonView: UIButton {
   var items: [NavigationFilter] = []
   var onSelect: (any Callback<(String), Void>)?
   var onPress: (any Callback<(), Void>)?
-
-  override var isHighlighted: Bool {
-    didSet { alpha = isHighlighted ? 0.6 : 1 }
-  }
 
   override init(frame: CGRect) {
     super.init(frame: frame)

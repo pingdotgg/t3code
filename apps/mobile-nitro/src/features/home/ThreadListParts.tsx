@@ -13,6 +13,7 @@ import { useMemo } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -94,7 +95,7 @@ const GROUP_OVERFLOW_LAYOUT = {
   alignItems: "center" as const,
   justifyContent: "center" as const,
 };
-const GROUP_CONTENT_LAYOUT = {
+const GROUP_PRESSABLE_LAYOUT = {
   minHeight: GROUP_HEADER_MIN_HEIGHT,
   flexDirection: "row" as const,
   alignItems: "center" as const,
@@ -120,42 +121,32 @@ export function ThreadGroupHeader(props: {
   const inactiveNameColor = flattenThemeColor(themeColorWithAlpha(titleColor, 0.25), mutedColor);
   const countLabel = `${heading.count}${heading.partial ? "+" : ""}`;
   const pullRequestLabel = `${heading.pullRequestCount}${heading.partial ? "+" : ""}`;
-  const menuItems: ReadonlyArray<MenuItem> = [
+  const renameTitle = m(msg("Rename group"));
+  const ungroupTitle = m(msg("Ungroup threads"));
+  const contextMenuItems: ReadonlyArray<MenuEntry> = [
     {
       id: GROUP_MENU_ACTION_IDS.rename,
-      title: m(msg("Rename group")),
-      group: "",
-      on: false,
+      title: renameTitle,
       systemImage: "pencil",
       disabled: !props.canEdit,
     },
     {
       id: GROUP_MENU_ACTION_IDS.ungroup,
-      title: m(msg("Ungroup threads")),
-      group: "",
-      on: false,
+      title: ungroupTitle,
       systemImage: "list.bullet.indent",
       disabled: !props.canEdit,
       destructive: true,
     },
   ];
-  const accessibilityTitle = [
-    heading.group.name,
-    m(
-      msg`${plural(
-        { count: heading.count },
-        {
-          one: part`${{ shown: countLabel }} thread`,
-          other: part`${{ shown: countLabel }} threads`,
-        },
-      )}`,
-    ),
-    ...(props.sharedWakeLabelText ? [props.sharedWakeLabelText] : []),
-    ...(heading.pullRequestCount > 0
-      ? [m(msg`Pull requests: ${{ count: pullRequestLabel }}`)]
-      : []),
-    heading.collapsed ? m(msg("Shows the group's threads.")) : m(msg("Hides the group's threads.")),
-  ].join(", ");
+  const overflowMenuItems: ReadonlyArray<MenuItem> = contextMenuItems.map((entry) => ({
+    id: entry.id,
+    title: entry.title,
+    group: "",
+    on: false,
+    ...(entry.systemImage === undefined ? {} : { systemImage: entry.systemImage }),
+    ...(entry.disabled === undefined ? {} : { disabled: entry.disabled }),
+    ...(entry.destructive === undefined ? {} : { destructive: entry.destructive }),
+  }));
   const handleMenuAction = (id: string) => {
     if (id === GROUP_MENU_ACTION_IDS.rename) void renameThreadGroup(heading.group);
     if (id === GROUP_MENU_ACTION_IDS.ungroup) void ungroupThreadGroup(heading.group);
@@ -176,14 +167,8 @@ export function ThreadGroupHeader(props: {
         paddingRight: sidebarPane ? 12 : 4,
       }}
     >
-      <MenuOverlay
-        layout={GROUP_TITLE_LAYOUT}
-        items={menuItems}
-        onPress={props.onToggle}
-        onSelect={handleMenuAction}
-        accessibilityTitle={accessibilityTitle}
-      >
-        <View isUserInteractionEnabled={false} layout={GROUP_CONTENT_LAYOUT}>
+      <ContextMenu items={contextMenuItems} onSelect={handleMenuAction} layout={GROUP_TITLE_LAYOUT}>
+        <Pressable onPress={props.onToggle} layout={GROUP_PRESSABLE_LAYOUT}>
           {/* As wide as a row's project icon, so the name starts where row titles do. */}
           <View layout={GROUP_CHEVRON_LAYOUT}>
             <Icon
@@ -234,12 +219,12 @@ export function ThreadGroupHeader(props: {
           >
             {countLabel}
           </Text>
-        </View>
-      </MenuOverlay>
+        </Pressable>
+      </ContextMenu>
       <View layout={GROUP_OVERFLOW_LAYOUT}>
         <Icon name="ellipsis" size={14} color={mutedColor} />
         <MenuOverlay
-          items={menuItems}
+          items={overflowMenuItems}
           onSelect={handleMenuAction}
           accessibilityTitle={m(msg`Group actions for ${{ name: heading.group.name }}`)}
         />

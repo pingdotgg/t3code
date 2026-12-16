@@ -32,12 +32,10 @@ const NativeMenuButton = registerView("MenuButton", () => new MenuButton(), {
 export type MenuItem = NavigationFilter;
 
 /**
- * A native menu covering its parent by default. Give it a layout and non-interactive children
- * to highlight the content while pressed. With `onPress`, a tap calls it and a long press opens the menu.
+ * A native menu over its parent's frame: lay it last inside a view drawn in JS. It opens on tap,
+ * or with `onPress` set, on long press while a tap calls `onPress`.
  */
 export function MenuOverlay(props: {
-  readonly layout?: SharedViewProps["layout"];
-  readonly children?: SharedViewProps["children"];
   readonly items: ReadonlyArray<MenuItem>;
   readonly onSelect: (id: string) => void;
   readonly onPress?: () => void;
@@ -61,10 +59,8 @@ export function MenuOverlay(props: {
       items={props.items}
       accessibilityTitle={props.accessibilityTitle ?? ""}
       opensOnLongPress={props.onPress !== undefined}
-      layout={props.layout ?? OVERLAY_LAYOUT}
+      layout={OVERLAY_LAYOUT}
       ref={ref}
-    >
-      {props.children}
-    </NativeMenuButton>
+    />
   );
 }
