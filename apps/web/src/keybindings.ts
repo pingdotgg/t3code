@@ -623,6 +623,20 @@ export function isTerminalFindShortcut(
     : event.ctrlKey && event.shiftKey && !event.metaKey;
 }
 
+export function isUseSelectionForFindShortcut(
+  event: ShortcutEventLike,
+  platform = navigator.platform,
+): boolean {
+  return (
+    event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    isMacPlatform(platform) &&
+    resolveEventKeys(event).has("e")
+  );
+}
+
 /** Mod+G steps an open find bar to the next match and Mod+Shift+G to the previous one. */
 export function findStepFromShortcut(
   event: ShortcutEventLike,
