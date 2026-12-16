@@ -516,8 +516,24 @@ export function hasAnyThreadSubagents(input: {
   readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
 }): boolean {
-  const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(input.projection);
-  if (eligible.length > 0) return true;
+  const projection = input.projection;
+  let rolledBackRunIds: Set<RunId> | null = null;
+  if (projection != null && projection.subagents.length > 0) {
+    for (const run of projection.runs) {
+      if (run.status === "rolled_back") {
+        rolledBackRunIds ??= new Set();
+        rolledBackRunIds.add(run.id);
+      }
+    }
+    for (const subagent of projection.subagents) {
+      if (subagent.runId !== null && rolledBackRunIds?.has(subagent.runId) === true) continue;
+      return true;
+    }
+  }
+  const { rolledBackOnlyChildThreadIds } =
+    rolledBackRunIds === null
+      ? { rolledBackOnlyChildThreadIds: new Set<ThreadId>() }
+      : partitionProjectionSubagents(projection);
   return input.shells.some(
     (shell) =>
       shell.id !== input.currentThreadId &&
@@ -600,12 +616,15 @@ export function deriveThreadSubagentsOverview(input: {
     ...latestByRemoteKey.values(),
     ...threadlessNative,
   ];
-  const runtimeSubagents = projectedSubagentsToRuntime(renderedProjected).filter(
-    (agent) => agent.childThreadId === null || !isHidden(agent.childThreadId as ThreadId),
-  );
-  const workflowGroupsById = new Map<string, SubagentWorkflowGroup>(
-    deriveWorkflowGroups(runtimeSubagents, resolve).map((group) => [group.workflow.id, group]),
-  );
+  const workflowGroupsById = new Map<string, SubagentWorkflowGroup>();
+  if (renderedProjected.some((subagent) => subagent.workflow !== undefined)) {
+    const runtimeSubagents = projectedSubagentsToRuntime(renderedProjected).filter(
+      (agent) => agent.childThreadId === null || !isHidden(agent.childThreadId as ThreadId),
+    );
+    for (const group of deriveWorkflowGroups(runtimeSubagents, resolve)) {
+      workflowGroupsById.set(group.workflow.id, group);
+    }
+  }
 
   const workflowMemberThreadIds = new Set<ThreadId>();
   for (const group of workflowGroupsById.values()) {
