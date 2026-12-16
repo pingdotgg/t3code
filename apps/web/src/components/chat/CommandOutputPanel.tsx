@@ -154,7 +154,7 @@ function OutputResizeHandle({
       aria-valuemax={Math.max(height, maxHeight)}
       aria-valuenow={height}
       tabIndex={0}
-      className="group -mx-3 -mb-1.5 flex h-3 cursor-row-resize touch-none items-center justify-center outline-none select-none any-pointer-coarse:h-5"
+      className="group -mx-3 -mb-1.5 flex h-3 cursor-ns-resize touch-none items-center justify-center outline-none select-none any-pointer-coarse:h-5"
       onPointerDown={(event) => {
         if (event.button !== 0 || drag.current || !output.current) return;
         event.currentTarget.setPointerCapture(event.pointerId);
