@@ -54,13 +54,28 @@ export type CodeBlockLanguage = { readonly id: string; readonly label: string };
 
 const LANGUAGE_ALIASES: Record<string, string> = {
   assembly: "asm",
+  cc: "cpp",
+  cjs: "javascript",
   cs: "csharp",
   "c#": "csharp",
   "c++": "cpp",
+  cxx: "cpp",
+  docker: "dockerfile",
+  ex: "elixir",
+  exs: "elixir",
+  golang: "go",
+  gql: "graphql",
+  hpp: "cpp",
+  hs: "haskell",
   js: "javascript",
+  kt: "kotlin",
   md: "markdown",
+  mjs: "javascript",
   plaintext: "",
+  ps1: "powershell",
+  pwsh: "powershell",
   py: "python",
+  py3: "python",
   rb: "ruby",
   rs: "rust",
   s: "asm",
@@ -72,6 +87,7 @@ const LANGUAGE_ALIASES: Record<string, string> = {
   ts: "typescript",
   txt: "",
   yml: "yaml",
+  zsh: "bash",
 };
 
 export function languageOfInfoString(info: string): string {
