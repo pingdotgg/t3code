@@ -1048,48 +1048,50 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       }),
   );
 
-  it.effect("runs 36 simultaneous turn starts concurrently without wave serialization", () =>
-    Effect.gen(function* () {
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const key = "outbox-swarm-batch";
-      const batchSize = 36;
-      const threadIds = Array.from({ length: batchSize }, (_, index) =>
-        ThreadId.make(`thread:${key}:${index}`),
-      );
-      const startedCount = yield* Ref.make(0);
-      const allStarted = yield* Deferred.make<void>();
-      const releaseAll = yield* Deferred.make<void>();
+  it.effect(
+    "runs a large parallel swarm of turn starts concurrently without wave serialization",
+    () =>
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const key = "outbox-swarm-batch";
+        const batchSize = 64;
+        const threadIds = Array.from({ length: batchSize }, (_, index) =>
+          ThreadId.make(`thread:${key}:${index}`),
+        );
+        const startedCount = yield* Ref.make(0);
+        const allStarted = yield* Deferred.make<void>();
+        const releaseAll = yield* Deferred.make<void>();
 
-      const layerWorker = makeWorkerLayer("swarm-batch-worker", outbox, () =>
-        Ref.updateAndGet(startedCount, (count) => count + 1).pipe(
-          Effect.flatMap((count) =>
-            count === batchSize ? Deferred.succeed(allStarted, undefined) : Effect.void,
+        const layerWorker = makeWorkerLayer("swarm-batch-worker", outbox, () =>
+          Ref.updateAndGet(startedCount, (count) => count + 1).pipe(
+            Effect.flatMap((count) =>
+              count === batchSize ? Deferred.succeed(allStarted, undefined) : Effect.void,
+            ),
+            Effect.andThen(Deferred.await(releaseAll)),
           ),
-          Effect.andThen(Deferred.await(releaseAll)),
-        ),
-      );
+        );
 
-      yield* Effect.gen(function* () {
-        yield* EffectWorker.runDaemonWithOptions().pipe(Effect.forkScoped);
-        const effects = threadIds.map((threadId, index) => ({
-          id: `effect:${key}:${index}`,
-          commandId: CommandId.make(`command:${key}:${index}`),
-          threadId,
-          request: {
-            type: "provider-turn.start" as const,
-            runId: RunId.make(`run:${key}:${index}`),
-          },
-        }));
-        yield* outbox.enqueue(effects);
-        yield* outbox.notifyAvailable(["turns"], effects.length);
+        yield* Effect.gen(function* () {
+          yield* EffectWorker.runDaemonWithOptions().pipe(Effect.forkScoped);
+          const effects = threadIds.map((threadId, index) => ({
+            id: `effect:${key}:${index}`,
+            commandId: CommandId.make(`command:${key}:${index}`),
+            threadId,
+            request: {
+              type: "provider-turn.start" as const,
+              runId: RunId.make(`run:${key}:${index}`),
+            },
+          }));
+          yield* outbox.enqueue(effects);
+          yield* outbox.notifyAvailable(["turns"], effects.length);
 
-        yield* Deferred.await(allStarted);
-        yield* Deferred.succeed(releaseAll, undefined);
-        yield* Effect.forEach(effects, (effect) => outbox.awaitSettled(effect.id), {
-          discard: true,
-        });
-      }).pipe(Effect.provide(layerWorker), Effect.scoped);
-    }),
+          yield* Deferred.await(allStarted);
+          yield* Deferred.succeed(releaseAll, undefined);
+          yield* Effect.forEach(effects, (effect) => outbox.awaitSettled(effect.id), {
+            discard: true,
+          });
+        }).pipe(Effect.provide(layerWorker), Effect.scoped);
+      }),
   );
 
   it.effect(

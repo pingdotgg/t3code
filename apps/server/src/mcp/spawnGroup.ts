@@ -145,9 +145,9 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
   });
 
 /**
- * Revalidates the parent's group right before thread creation and tracks it inside any pending
- * batch for `parent`, so an undo started or finished during preflight cannot strand a child in a
- * removed group, and an interrupted launch conservatively keeps the parent's group.
+ * Refreshes the parent's shell right before thread creation, revalidates its group, and tracks it
+ * inside any pending batch for `parent`, so a group move, snooze, or batch undo during preflight
+ * cannot strand a child in a stale group, and an interrupted launch conservatively keeps it.
  */
 export const withInlineSpawnGroup = <A, E, R>(
   scope: Pick<McpInvocationScope, "threadGroups">,
@@ -159,30 +159,36 @@ export const withInlineSpawnGroup = <A, E, R>(
   const runWith = (inlineGroup: ThreadGroup | undefined) =>
     run(inlineGroup).pipe(Effect.map((result) => ({ result, inlineGroup })));
   return Effect.suspend(() => {
-    const candidate = existingSpawnGroup(scope, parent);
-    if (candidate === undefined || parent === undefined) return runWith(undefined);
-    if (!batches.has(parent.id)) return runWith(candidate);
-    return Effect.acquireUseRelease(
-      enterBatch(parent.id),
-      (batch) =>
-        Effect.suspend(() => {
-          if (batch.undoing !== undefined || undoneGroupIds.has(candidate.id)) {
-            return runWith(undefined);
-          }
-          return runWith(candidate).pipe(
-            Effect.onExit((exit) =>
-              Effect.sync(() => {
-                if (
-                  (Exit.isSuccess(exit) && applied(exit.value.result, candidate)) ||
-                  Exit.hasInterrupts(exit)
-                ) {
-                  batch.joined.add(candidate.id);
-                }
-              }),
-            ),
-          );
-        }),
-      (batch) => leaveBatch(threads, parent.id, batch),
+    if (scope.threadGroups !== true || parent === undefined) return runWith(undefined);
+    return threads.getThreadShell(parent.id).pipe(
+      Effect.orElseSucceed(() => null),
+      Effect.flatMap((currentParent) => {
+        const candidate = existingSpawnGroup(scope, currentParent ?? undefined);
+        if (candidate === undefined) return runWith(undefined);
+        if (!batches.has(parent.id)) return runWith(candidate);
+        return Effect.acquireUseRelease(
+          enterBatch(parent.id),
+          (batch) =>
+            Effect.suspend(() => {
+              if (batch.undoing !== undefined || undoneGroupIds.has(candidate.id)) {
+                return runWith(undefined);
+              }
+              return runWith(candidate).pipe(
+                Effect.onExit((exit) =>
+                  Effect.sync(() => {
+                    if (
+                      (Exit.isSuccess(exit) && applied(exit.value.result, candidate)) ||
+                      Exit.hasInterrupts(exit)
+                    ) {
+                      batch.joined.add(candidate.id);
+                    }
+                  }),
+                ),
+              );
+            }),
+          (batch) => leaveBatch(threads, parent.id, batch),
+        );
+      }),
     );
   });
 };
