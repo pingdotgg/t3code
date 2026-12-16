@@ -169,9 +169,9 @@ const bindingSize = (value: unknown): number => {
 };
 
 const hasLargeBinding = (params: ReadonlyArray<unknown>): boolean => {
-  const length = params.length;
-  if (length === 0) return false;
   try {
+    const length = params.length;
+    if (length === 0) return false;
     let size = 0;
     for (let i = 0; i < length; i++) {
       const param = params[i];
@@ -524,7 +524,7 @@ const failedWith = (
 // Read-transaction cleanup succeeds after worker exit because it can no longer change anything.
 const endsTransactionSql = (sql: string, readOnly: boolean): boolean => {
   const c = sql.charCodeAt(0);
-  if (c !== 82 && c !== 114 && c !== 67 && c !== 99 && c > 32) return false;
+  if (c > 32 && c < 128 && c !== 82 && c !== 114 && c !== 67 && c !== 99) return false;
   return readOnly ? /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test(sql) : /^\s*ROLLBACK\b/i.test(sql);
 };
 
@@ -582,6 +582,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     let nextSlot = 0;
     let lastSql: string | undefined;
     let lastSlot = -1;
+    let postingDepth = 0;
 
     let announce: (startup: WorkerStartup) => void = () => {};
     const started = new Promise<WorkerStartup>((resolve) => {
@@ -723,7 +724,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
           let undoSql: string | undefined;
           let undoEvicted: string | undefined;
           let undoSlot = -1;
-          if (allowCache && !hasLargeBinding(params)) {
+          if (postingDepth === 0 && allowCache && !hasLargeBinding(params)) {
             if (sql === lastSql) {
               stmtId = lastSlot;
             } else {
@@ -770,9 +771,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
               : cancelBuf === undefined
                 ? { id, stmtId, sql: sendSql, params, flags, savepoints, cancelSlot }
                 : { id, stmtId, sql: sendSql, params, flags, savepoints, cancelSlot, cancelBuf };
+          postingDepth++;
           try {
-            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-            worker.postMessage(message);
+            worker.postMessage(message, undefined);
           } catch (error) {
             pending.delete(id);
             entry.settled = true;
@@ -791,6 +792,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             }
             if (pending.size === 0) worker.unref();
             throw error;
+          } finally {
+            postingDepth--;
           }
           // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
           pendingSavepoints.length = 0;
@@ -837,7 +840,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             | undefined;
           for (let i = 0; i < statements.length; i++) {
             const item = statements[i]!;
-            if (!item.cached) {
+            if (postingDepth > 0 || !item.cached) {
               batch[i] = { stmtId: -1, sql: item.sql, params: item.params };
               continue;
             }
@@ -875,6 +878,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
           const flags = safeIntegers ? FLAG_SAFE_INTEGERS : 0;
           const savepoints =
             pendingSavepoints.length === 0 ? EMPTY_SAVEPOINTS : pendingSavepoints.slice();
+          postingDepth++;
           try {
             worker.postMessage({ id, batch, atomic, flags, savepoints, cancelSlot: -1 }, undefined);
           } catch (error) {
@@ -895,6 +899,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             }
             if (pending.size === 0) worker.unref();
             throw error;
+          } finally {
+            postingDepth--;
           }
           // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
           pendingSavepoints.length = 0;

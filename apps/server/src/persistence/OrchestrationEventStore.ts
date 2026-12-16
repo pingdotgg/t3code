@@ -257,23 +257,17 @@ const decodeV2EventJsonFast = (
 
 // The event JSON codec already validated the event; decoding it again is the hot cost in replay
 // and append.
-const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(
-  OrchestrationV2StoredEvent.mapFields(({ event: _event, ...fields }) => fields),
+const V2StoredEventHeaderSchema = OrchestrationV2StoredEvent.mapFields(
+  ({ event: _event, ...fields }) => fields,
 );
+const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(V2StoredEventHeaderSchema);
+const decodeV2StoredEventHeaderExit = Schema.decodeUnknownExit(V2StoredEventHeaderSchema);
 const decodeV2StoredEventHeaderFast = (
   sequence: unknown,
   commandId: unknown,
-): { readonly sequence: number; readonly commandId: CommandId | null } | undefined => {
-  if (typeof sequence !== "number" || !Number.isSafeInteger(sequence) || sequence < 0) {
-    return undefined;
-  }
-  if (commandId === null) {
-    return { sequence, commandId: null };
-  }
-  if (typeof commandId === "string" && commandId.length > 0 && commandId.trim() === commandId) {
-    return { sequence, commandId: commandId as CommandId };
-  }
-  return undefined;
+): typeof V2StoredEventHeaderSchema.Type | undefined => {
+  const exit = decodeV2StoredEventHeaderExit({ sequence, commandId });
+  return Exit.isSuccess(exit) ? exit.value : undefined;
 };
 
 // Avoid re-encoding the same domain event payload when ProjectionStore projects it right after append.
