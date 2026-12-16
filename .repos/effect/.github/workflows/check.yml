@@ -39,31 +39,36 @@ jobs:
             exit 1
           fi
 
-  # Each type check takes several minutes on a slow runner, so they run in
-  # parallel instead of sharing one job's timeout.
+  # Separate timeout budgets leave headroom for runners that are 2-3x slower than usual.
   types-matrix:
     name: Types (${{ matrix.name }})
     runs-on: namespace-profile-linux-small
     permissions:
       contents: read
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
           # CI type checks with the official compiler; `pnpm check` runs tsrs locally.
+          # Check and Alchemy build one project at a time with two checkers. In
+          # parallel, the larger projects together exceed this runner's memory.
           - name: Check
             deno: ""
-            command: pnpm check-tsc
+            command: pnpm check-tsc --builders 1 --checkers 2
           - name: Deno
             deno: v2.9.6
             command: deno check .
-          - name: Tests
+          # Keep these versions in sync with the `test-types` target in package.json.
+          - name: Tests TS 5.9
             deno: ""
-            command: pnpm test-types --target '>=5.9'
+            command: pnpm test-types --target 5.9
+          - name: Tests TS 6.0
+            deno: ""
+            command: pnpm test-types --target 6.0
           - name: Alchemy
             deno: ""
-            command: pnpm exec tsc -b packages/platform/cloudflare/tsconfig.alchemy.json
+            command: pnpm exec tsc -b packages/platform/cloudflare/tsconfig.alchemy.json --builders 1 --checkers 2
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install dependencies
@@ -123,7 +128,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: base
-          ref: ${{ github.event.pull_request.base.ref }}
+          ref: ${{ github.event.pull_request.base.sha }}
       - name: Set strip internals config
         run: |
           sed -i 's/"stripInternal": false/"stripInternal": true/' tsconfig.base.json
@@ -136,12 +141,24 @@ jobs:
           pnpm build
       - name: Compare bundle size
         run: node ./packages/tools/bundle/src/bin.ts compare --base-dir base/packages/tools/bundle/fixtures
+      - name: Compare UI bundle size
+        run: |
+          ui_base_dir="$(mktemp -d "${{ runner.temp }}/ui-base.XXXXXX")"
+          trap 'rm -rf "${ui_base_dir}"' EXIT
+          ui_base="${ui_base_dir}/base.json"
+          if ! GITHUB_STEP_SUMMARY="" node ./packages/effect/benchmark/ui/bundle-size/run.mjs --package base/packages/effect --json "${ui_base}"; then
+            rm -f "${ui_base}"
+            echo "::warning::Base UI bundle size measurement was unavailable; reporting HEAD measurements without base deltas."
+          fi
+          node ./packages/effect/benchmark/ui/bundle-size/run.mjs --base "${ui_base}" --output ui-stats.txt
       - name: Upload stats artifact
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: bundle-stats
-          path: stats.txt
+          path: |
+            stats.txt
+            ui-stats.txt
           if-no-files-found: error
 
   test:
@@ -164,22 +181,60 @@ jobs:
             node: ""
             deno: ""
             bun: ""
-            # The full suite exceeds Node's default ~2 GiB heap on this runner.
-            command: NODE_OPTIONS=--max-old-space-size=4096 pnpm test --max-concurrency=10
+            # The effect/ui suites run in jobs of their own below, as one run of
+            # everything exceeds this runner's memory.
+            command: EFFECT_UI_TESTS=0 pnpm test --max-concurrency=10
           # Node 25 and older handle upgrade request bodies differently.
           - runtime: Node 24 (platform-node)
             node: 24
             deno: ""
             bun: ""
             command: pnpm vitest run --project @effect/platform-node --max-concurrency=10
+          # The effect/ui tests under each render flush policy (see `TestHost.layer`).
+          - runtime: Node (effect/ui, flush queued)
+            node: ""
+            deno: ""
+            bun: ""
+            flush: queued
+            command: pnpm test-ui
+          - runtime: Node (effect/ui, flush first)
+            node: ""
+            deno: ""
+            bun: ""
+            flush: first
+            command: pnpm test-ui
+          - runtime: Node (effect/ui, flush last)
+            node: ""
+            deno: ""
+            bun: ""
+            flush: last
+            command: pnpm test-ui
+          - runtime: Node (effect/ui, flush 1)
+            node: ""
+            deno: ""
+            bun: ""
+            flush: "1"
+            command: pnpm test-ui
+          # One Deno or Bun run of everything exceeds the runner's memory, so the
+          # effect/ui tests get their own job. The host packages are Node-only.
           - runtime: Deno
             deno: v2.9.6
             bun: ""
-            command: deno task test --max-concurrency=10
+            pg-lifecycle: true
+            command: EFFECT_UI_TESTS=0 deno task test --max-concurrency=10
+          - runtime: Deno (effect/ui)
+            deno: v2.9.6
+            bun: ""
+            command: deno task test --project effect --project effect-isolated test/ui/ --max-concurrency=10
           - runtime: Bun
             deno: ""
-            bun: 1.4.0
-            command: bun run --bun vitest run --max-concurrency=10
+            bun: 1.4.5
+            pg-lifecycle: true
+            command: EFFECT_UI_TESTS=0 bun run --bun vitest run --max-concurrency=10
+          - runtime: Bun (effect/ui)
+            deno: ""
+            bun: 1.4.5
+            command: bun run --bun vitest run --project effect --project effect-isolated test/ui/ --max-concurrency=10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -200,10 +255,12 @@ jobs:
           deno-version: ${{ matrix.deno }}
           bun-version: ${{ matrix.bun }}
       - name: Test
-        if: matrix.runtime != 'Deno'
+        if: ${{ !matrix.pg-lifecycle }}
         run: ${{ matrix.command }}
+        env:
+          EFFECT_UI_TEST_FLUSH: ${{ matrix.flush }}
       - name: Test with PostgreSQL lifecycle capture
-        if: matrix.runtime == 'Deno'
+        if: matrix.pg-lifecycle
         shell: bash
         env:
           PG_LIFECYCLE_DIAGNOSTICS: "1"
@@ -227,10 +284,10 @@ jobs:
           trap 'exit 143' TERM
           ${{ matrix.command }} 2>&1 | tee "$capture_dir/tests.log"
       - name: Upload PostgreSQL lifecycle diagnostics
-        if: always() && matrix.runtime == 'Deno' && (failure() || cancelled())
+        if: always() && matrix.pg-lifecycle && (failure() || cancelled())
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: deno-pg-lifecycle-${{ github.run_attempt }}
+          name: ${{ matrix.runtime }}-pg-lifecycle-${{ github.run_attempt }}
           path: ${{ runner.temp }}/pg-lifecycle
           if-no-files-found: warn
 
@@ -261,3 +318,18 @@ jobs:
         uses: ./.github/actions/setup
       - name: Test Documentation
         run: pnpm doctest
+
+  browser:
+    name: Test (Browser)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install dependencies
+        uses: ./.github/actions/setup
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Run browser checks
+        run: pnpm check-browser

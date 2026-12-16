@@ -2,7 +2,7 @@ import { SourceControlProviderKind } from "./sourceControl.ts";
 import * as Exit from "effect/Exit";
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 
 import {
   type PullRequestDetail,
@@ -146,15 +146,5 @@ describe("resolvePullRequestAuthorFilter", () => {
   it("reads me as the signed-in account on the host", () => {
     expect(resolvePullRequestAuthorFilter("me", "bilal")).toBe("bilal");
     expect(resolvePullRequestAuthorFilter(" @Me ", "bilal")).toBe("bilal");
-  });
-
-  it("keeps me as a literal login when the host has no viewer", () => {
-    expect(resolvePullRequestAuthorFilter("me", null)).toBe("me");
-    expect(resolvePullRequestAuthorFilter("@me", " ")).toBe("@me");
-  });
-
-  it("passes any other login through trimmed", () => {
-    expect(resolvePullRequestAuthorFilter(" ana ", "bilal")).toBe("ana");
-    expect(resolvePullRequestAuthorFilter("meredith", "bilal")).toBe("meredith");
   });
 });

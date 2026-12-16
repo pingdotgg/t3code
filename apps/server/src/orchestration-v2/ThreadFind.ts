@@ -8,16 +8,24 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import { searchableMessageSegments, searchablePlanSegments } from "@t3tools/shared/threadFindText";
-import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
+import {
+  countThreadSearchOccurrences,
+  findThreadSearchOccurrences,
+} from "@t3tools/shared/threadSearch";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
+import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import {
   ProjectionStoreReadError,
   ProjectionStoreThreadNotFoundError,
@@ -98,9 +106,13 @@ function textKey(
   });
 }
 
-function parseText(key: TextKey): readonly string[] {
+function parseText(
+  key: TextKey,
+  windowsDrivePaths: boolean,
+  homeDirectory: string,
+): readonly string[] {
   return key.role === "plan"
-    ? searchablePlanSegments(key.text, key.cwd, key.theme)
+    ? searchablePlanSegments(key.text, key.cwd, key.theme, windowsDrivePaths, homeDirectory)
     : (searchableMessageSegments(
         {
           role: key.role,
@@ -111,6 +123,8 @@ function parseText(key: TextKey): readonly string[] {
         key.cwd,
         key.skills,
         key.theme,
+        windowsDrivePaths,
+        homeDirectory,
       ) ?? []);
 }
 
@@ -131,6 +145,55 @@ function documentFor(row: OrchestrationV2ProjectedTurnItem, count: number): Find
 
 function countSegments(segments: readonly string[], query: string) {
   return segments.reduce((sum, text) => sum + countThreadSearchOccurrences(text, query), 0);
+}
+
+const WORD_CHARACTER = /[\p{L}\p{N}]/u;
+
+/** How many letters and digits `a` and `b` share walking from `aAt` and `bAt`, skipping the rest. */
+function sharedRun(a: string, aAt: number, b: string, bAt: number, step: 1 | -1): number {
+  let shared = 0;
+  for (;;) {
+    while (a[aAt] !== undefined && !WORD_CHARACTER.test(a[aAt]!)) aAt += step;
+    while (b[bAt] !== undefined && !WORD_CHARACTER.test(b[bAt]!)) bAt += step;
+    if (a[aAt] === undefined || a[aAt] !== b[bAt]) return shared;
+    shared++;
+    aAt += step;
+    bAt += step;
+  }
+}
+
+/**
+ * Where find starts in the start's entry. A search snippet is cut from the
+ * message's source, which the rendered text differs from (markdown marks,
+ * collapsed whitespace, paths shown as labels), so its hit is the rendered one
+ * sharing the most letters and digits on both sides.
+ */
+function startOccurrence(
+  segments: readonly string[],
+  query: string,
+  start: NonNullable<OrchestrationV2SearchThreadInput["start"]>,
+): number {
+  const { near } = start;
+  if (!near) return start.occurrence;
+  // Hits are numbered per segment, but a snippet reads on past a paragraph or heading.
+  const whole = segments.join("\n");
+  let best = { occurrence: 0, shared: 0 };
+  let occurrence = 0;
+  let base = 0;
+  for (const text of segments) {
+    const lengths: number[] = [];
+    const offsets = findThreadSearchOccurrences(text, query, lengths);
+    for (const [index, offset] of offsets.entries()) {
+      const at = base + offset;
+      const shared =
+        sharedRun(near.before, near.before.length - 1, whole, at - 1, -1) +
+        sharedRun(near.after, 0, whole, at + lengths[index]!, 1);
+      if (shared > best.shared) best = { occurrence, shared };
+      occurrence++;
+    }
+    base += text.length + 1;
+  }
+  return best.occurrence;
 }
 
 function selectMatch(
@@ -204,6 +267,20 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   >,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  // Chat shows inline `C:\x` as code where this host cannot open drive paths; find matches that.
+  // Without a spawner the capability is unknown, and chat links drive paths when it is unknown.
+  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  const windowsDrivePaths = yield* Effect.cached(
+    Option.match(spawner, {
+      onNone: () => Effect.succeed(true),
+      onSome: (service) =>
+        opensWindowsDrivePaths().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, service),
+        ),
+    }),
+  );
+  // Chat expands `~/` against this home, so find's chip labels do too.
+  const homeDirectory = yield* HostProcess.HomeDirectory;
   const encodeCacheKey = Schema.encodeEffect(
     Schema.fromJsonString(
       Schema.Struct({
@@ -244,7 +321,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         COALESCE(json_extract(item.payload_json, '$.messageId'), item.turn_item_id) AS entry_id,
         json_extract(item.payload_json, '$.runId') AS run_id,
         json_extract(item.payload_json, '$.type') AS item_type,
-        json_extract(item.payload_json, '$.text') = '' AS empty_text
+        trim(json_extract(item.payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE}) = '' AS empty_text
       FROM orchestration_v2_projection_turn_items AS item
       JOIN json_each(${sources}) AS wanted
         ON item.thread_id = json_extract(wanted.value, '$.threadId')
@@ -271,7 +348,11 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     });
   });
   const makeTextCache = (capacity: number) =>
-    Cache.make({ capacity, lookup: (key: TextKey) => Effect.sync(() => parseText(key)) });
+    Cache.make({
+      capacity,
+      lookup: (key: TextKey) =>
+        Effect.map(windowsDrivePaths, (drivePaths) => parseText(key, drivePaths, homeDirectory)),
+    });
   // Text keys are message content, so entries never go stale. Cache TTL only expires on access
   // and would keep the last searched threads forever. Each search borrows this for its whole
   // stream, and all of it is dropped once Find is idle.
@@ -329,7 +410,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
       });
-      const cached = scans.get(cacheKey);
+      // Completed scans keep counts only; a snippet's hit is found in the rendered text.
+      const cached = input.start?.near ? undefined : scans.get(cacheKey);
       if (cached && cached.sequence === (yield* readRevision(cached.sourceThreadIds))) {
         const selected = selectMatch(cached.documents, input);
         scans.delete(cacheKey);
@@ -459,7 +541,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
             const segments =
               decoded.item.type === "assistant_message" &&
-              decoded.item.text === "" &&
+              row.emptyText &&
               embeddedResultRunIds.has(decoded.item.runId)
                 ? []
                 : yield* Cache.get(
@@ -500,7 +582,18 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             const oldest = scans.keys().next().value;
             if (oldest !== undefined) scans.delete(oldest);
           }
-          return resultForSelection(selectMatch(ordered, input), ordered, sequence);
+          const { start } = input;
+          const startDocument = start?.near && ordered.find((doc) => doc.entryId === start.entryId);
+          const from = startDocument
+            ? {
+                ...input,
+                start: {
+                  entryId: start.entryId,
+                  occurrence: startOccurrence(startDocument.segments, input.query, start),
+                },
+              }
+            : input;
+          return resultForSelection(selectMatch(ordered, from), ordered, sequence);
         });
         if (input.index !== undefined || (input.offset ?? 0) !== 0)
           return Stream.fromEffect(finish);
@@ -515,7 +608,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           const document = yield* count(row);
           const occurrence =
             step === 0 && row.entryId === input.start?.entryId
-              ? Math.min(input.start.occurrence, document.count)
+              ? Math.min(
+                  startOccurrence(document.segments, input.query, input.start),
+                  document.count,
+                )
               : 0;
           if (occurrence >= document.count) continue;
           const first: OrchestrationV2SearchThreadResult = {

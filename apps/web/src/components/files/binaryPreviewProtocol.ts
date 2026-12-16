@@ -1,3 +1,4 @@
+import type { PreviewPassword, PreviewUnlock } from "./previewUnlock";
 import type { PreviewFailure } from "./previewFailure";
 import { ARCHIVE_MAX_BYTES } from "@t3tools/client-runtime/zip/bounded-zip";
 
@@ -9,21 +10,52 @@ export {
 export const BINARY_PREVIEW_MAX_BYTES = ARCHIVE_MAX_BYTES;
 export const SQLITE_PAGE_SIZE = 50;
 
+export function createArchiveModifiedDateFormatter(locales?: Intl.LocalesArgument) {
+  let zipFormat: Intl.DateTimeFormat | undefined;
+  return (modified: string | null) => {
+    if (!modified) return "-";
+    // ZIP times have no zone. UTC preserves the calendar date even when the viewer's
+    // time zone skips that hour for daylight saving time.
+    const wallClock = !modified.endsWith("Z");
+    const date = new Date(wallClock ? `${modified}Z` : modified);
+    if (Number.isNaN(date.getTime())) return "-";
+    if (!wallClock) return date.toLocaleDateString(locales);
+    zipFormat ??= new Intl.DateTimeFormat(locales, { timeZone: "UTC" });
+    return zipFormat.format(date);
+  };
+}
+
 export interface ArchiveEntry {
   path: string;
   size: number;
   modified: string | null;
   directory: boolean;
+  /** Where a symbolic link points, when the format records it. */
+  link?: string;
+}
+
+type ArchiveRowOrder = Pick<ArchiveEntry, "path" | "directory">;
+let archiveNameCollator: Intl.Collator | undefined;
+
+export function compareArchiveRows(a: ArchiveRowOrder, b: ArchiveRowOrder): number {
+  if (a.directory !== b.directory) return a.directory ? -1 : 1;
+  archiveNameCollator ??= new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  return archiveNameCollator.compare(a.path, b.path);
 }
 
 export type BinaryWorkerRequest =
+  | PreviewUnlock
   | { type: "open"; kind: "archive" | "sqlite"; name: string; bytes: ArrayBuffer }
-  | { type: "entry"; path: string }
+  /** Disk images run to gigabytes, so the worker reads only the ranges it needs. */
+  | { type: "open"; kind: "archive"; name: string; src: string; fullDownloadLimit?: number }
+  | { type: "entry"; id: number; path: string }
+  | { type: "cancel-entry"; id: number }
   | { type: "rows"; table: string; page: number };
 
 export type BinaryWorkerResult =
-  | ({ type: "error" } & PreviewFailure)
-  | { type: "archive"; entries: ArchiveEntry[] }
-  | { type: "entry"; path: string; bytes: Uint8Array<ArrayBuffer> }
+  | PreviewPassword
+  | ({ type: "error"; id?: number } & PreviewFailure)
+  | { type: "archive"; entries: ArchiveEntry[]; volume?: string; sizeBytes?: number }
+  | { type: "entry"; id: number; path: string; bytes: Uint8Array<ArrayBuffer> }
   | { type: "sqlite"; tables: { name: string; count: number }[] }
   | { type: "rows"; table: string; page: number; columns: string[]; rows: string[][] };

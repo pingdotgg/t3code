@@ -30,9 +30,10 @@ export function ThemeCssEditor({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     const editor = event.currentTarget;
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && (tabIndents || event.repeat)) {
       event.preventDefault();
       event.stopPropagation();
       setTabIndents(false);
@@ -79,7 +80,7 @@ export function ThemeCssEditor({
     <div className="space-y-2">
       <div className="overflow-hidden rounded-lg border border-input bg-code text-foreground focus-within:border-ring focus-within:ring-3 focus-within:ring-inset focus-within:ring-ring/24">
         <textarea
-          aria-label={gt("Custom CSS")}
+          aria-label={gt`Custom CSS`}
           aria-describedby={hintId}
           autoCapitalize="off"
           autoComplete="off"
@@ -108,8 +109,8 @@ export function ThemeCssEditor({
       <div className="flex items-start justify-between gap-2">
         <p id={hintId} className="text-xs text-muted-foreground">
           {tabIndents
-            ? gt("Tab indents. Shift+Tab unindents. Press Escape, then Tab to leave.")
-            : gt("Tab moves to the next control.")}
+            ? gt`Tab indents. Shift+Tab unindents. Press Escape, then Tab to leave.`
+            : gt`Tab moves to the next control.`}
         </p>
         <Button
           size="xs"

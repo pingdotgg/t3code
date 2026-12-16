@@ -4,6 +4,7 @@ import {
   type ProviderDriverKind,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { graphemeCutIndex } from "@t3tools/shared/String";
 
 function humanizeSlug(slug: string): string {
   return slug
@@ -26,6 +27,18 @@ export function resolveProviderInstanceDisplayName(
   return trimmedSnapshotName || kindLabel;
 }
 
+/** Whole user-perceived characters: a flag, a joined or skin-toned emoji, or a letter with its marks. */
+export function providerInstanceGlyphs(text: string): string[] {
+  const characters = Array.from(text);
+  const ends = [...characters.keys(), characters.length].filter(
+    (end) => end > 0 && (end === characters.length || graphemeCutIndex(characters, end) === end),
+  );
+  // Marks left behind by stripped punctuation, as in "#️⃣ Work", have no letter to show.
+  return ends
+    .map((end, index) => characters.slice(ends[index - 1] ?? 0, end).join(""))
+    .filter((glyph) => !/^[\p{M}\u200d]+$/u.test(glyph));
+}
+
 export function providerInstanceInitials(label: string): string {
   // Punctuation separates words so "Codex (hub)" reads CH, not C(. An apostrophe
   // inside a word stays ("Theo's Codex" is TC); a quoting one does not
@@ -36,13 +49,14 @@ export function providerInstanceInitials(label: string): string {
       .split(/\s+/u)
       .map((word) => word.replace(/^['’]+|['’]+$/gu, ""))
       .filter(Boolean);
-  let words = toWords(label.replace(/[^\P{P}'’]+/gu, " "));
+  let words = toWords(label.normalize("NFC").replace(/[^\P{P}'’]+/gu, " "));
   if (words.length === 1) words = toWords(words[0]!.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"));
   if (words.length === 0) return "";
-  if (words.length === 1) return Array.from(words[0]!).slice(0, 2).join("").toUpperCase();
+  if (words.length === 1)
+    return providerInstanceGlyphs(words[0]!).slice(0, 2).join("").toUpperCase();
   return words
     .slice(0, 2)
-    .map((word) => Array.from(word)[0]?.toUpperCase() ?? "")
+    .map((word) => providerInstanceGlyphs(word)[0]?.toUpperCase() ?? "")
     .join("");
 }
 
@@ -62,6 +76,28 @@ export function providerAccentForegroundColor(accentColor: string) {
   const blackContrast = (luminance + 0.05) / 0.05;
   const whiteContrast = 1.05 / (luminance + 0.05);
   return blackContrast >= whiteContrast ? "#000000" : "#ffffff";
+}
+
+/**
+ * Size of the initials tab beside a provider logo, in px. Web and mobile both read it so the
+ * tab looks the same. The letters stay at 9px or more; smaller text is not readable.
+ */
+export function providerInstanceTabMetrics(iconSize: number) {
+  const large = iconSize >= 18;
+  return {
+    height: large ? 13 : 12,
+    fontSize: large ? 10 : 9,
+    paddingHorizontal: 3,
+    /** Fixed width in a "corner" slot, so the space kept beside the slot fits any initials. */
+    cornerWidth: 22,
+    borderRadius: 4,
+    /** How far the tab sits over the logo's right edge. */
+    overlap: 4,
+    /** How far the tab hangs below the logo. */
+    drop: 3,
+    /** Width of the surface-colored ring that separates the tab from the logo. */
+    ring: 1.5,
+  } as const;
 }
 
 export function shouldShowInstanceBadge(
