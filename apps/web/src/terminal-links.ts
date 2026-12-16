@@ -309,8 +309,12 @@ function collectMatches(
 
   for (const rawMatch of candidates) {
     const quotedPath = rawMatch.groups?.path;
-    const raw =
+    let raw =
       quotedPath === undefined ? rawMatch[0] : quotedPath + (rawMatch.groups?.position ?? "");
+    if (kind === "path" && quotedPath === undefined && raw.includes(".py::")) {
+      const nodeId = raw.search(/(?<=\.py)::[\p{L}_]/u);
+      if (nodeId !== -1) raw = raw.slice(0, nodeId);
+    }
     const start = rawMatch.index + (quotedPath === undefined ? 0 : 1);
     if (start < 0 || raw.length === 0) continue;
 
