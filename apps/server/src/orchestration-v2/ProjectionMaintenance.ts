@@ -193,6 +193,33 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       return referenced;
     });
 
+    const measureMarkedPayloadBytes = Effect.fnUntraced(function* (
+      afterSequence: number,
+      throughSequence: number,
+      betweenPages: Effect.Effect<void>,
+    ) {
+      let markedPayloadBytes = 0;
+      for (let cursor = afterSequence; cursor < throughSequence;) {
+        const windowEnd = Math.min(cursor + REFERENCE_SCAN_WINDOW, throughSequence);
+        const volume = yield* sql<{ readonly payload_bytes: number }>`
+          SELECT COALESCE(SUM(octet_length(payload_json)), 0) AS payload_bytes
+          FROM orchestration_events
+          WHERE sequence > ${cursor}
+            AND sequence <= ${windowEnd}
+        `.pipe(NodeSqliteClient.readOnly);
+        markedPayloadBytes += volume[0]?.payload_bytes ?? 0;
+        if (markedPayloadBytes >= EVENT_LOG_PRESSURE_BYTES) {
+          return markedPayloadBytes;
+        }
+        cursor = windowEnd;
+        if (cursor < throughSequence) {
+          yield* Effect.yieldNow;
+          yield* betweenPages;
+        }
+      }
+      return markedPayloadBytes;
+    });
+
     const pruneEvents = Effect.fnUntraced(function* (
       throughSequence: number,
       head: number,
@@ -715,12 +742,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 thread.updated_at > ${prevColdCutoff}
                 AND thread.updated_at <= ${coldCutoff}
               )
-              OR thread.thread_id IN (
-                SELECT stream_id
-                FROM orchestration_events
-                WHERE sequence > ${previousWatermark.last_sequence}
-                  AND application_event_version = 2
-                  AND aggregate_kind = 'thread'
+              OR EXISTS (
+                SELECT 1
+                FROM orchestration_events AS event
+                WHERE event.stream_id = thread.thread_id
+                  AND event.sequence > ${previousWatermark.last_sequence}
+                  AND event.application_event_version = 2
+                  AND event.aggregate_kind = 'thread'
               )
               OR EXISTS (
                 SELECT 1
@@ -1005,15 +1033,14 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             markAgeMs >= Duration.toMillis(PRESSURE_RETAINED_EVENT_HISTORY) &&
             mark.last_sequence > prunedThrough
           ) {
-            const volume = yield* sql<{ readonly payload_bytes: number }>`
-              SELECT COALESCE(SUM(octet_length(payload_json)), 0) AS payload_bytes
-              FROM orchestration_events
-              WHERE sequence > ${prunedThrough}
-                AND sequence <= ${mark.last_sequence}
-            `.pipe(NodeSqliteClient.readOnly);
+            const markedPayloadBytes = yield* measureMarkedPayloadBytes(
+              prunedThrough,
+              mark.last_sequence,
+              betweenPages,
+            );
             markIsDue = isEventLogMarkDue({
               markAgeMs,
-              markedPayloadBytes: volume[0]?.payload_bytes ?? 0,
+              markedPayloadBytes,
             });
           }
         }

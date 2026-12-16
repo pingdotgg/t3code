@@ -631,6 +631,82 @@ it("triggers early event-log pruning under volume pressure after 2 hours while k
   );
 });
 
+it.effect("scans pressure bytes in bounded windows and stops once the threshold is reached", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const now = yield* DateTime.now;
+    const markUpdatedAt = DateTime.formatIso(DateTime.subtract(now, { hours: 3 }));
+
+    for (const [index, sequence] of [1, 1500, 2600].entries()) {
+      yield* sql`
+        INSERT INTO orchestration_events (
+          sequence, event_id, aggregate_kind, stream_id, stream_version, event_type,
+          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+        ) VALUES (
+          ${sequence}, ${`event:pressure:${sequence}`}, 'thread', 'thread:pressure', ${index + 1},
+          'thread.visited', ${markUpdatedAt}, 'server', '{}', '{}', 2
+        )
+      `;
+    }
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_metadata (
+        projection_name, schema_version, last_sequence, updated_at
+      ) VALUES
+        ('event-log-prune-mark', 2, 2600, ${markUpdatedAt}),
+        ('thread-projections', 2, 2600, ${markUpdatedAt})
+      ON CONFLICT(projection_name) DO UPDATE SET
+        last_sequence = excluded.last_sequence,
+        updated_at = excluded.updated_at
+    `;
+
+    const runObservedPass = Effect.gen(function* () {
+      const timeline: Array<string> = [];
+      let trackingPressureScan = false;
+      let pressureScanFinished = false;
+      const observer: Statement.Transformer = (statement) => {
+        const [query, params] = statement.compile();
+        if (query.includes("SUM(octet_length(payload_json))")) {
+          trackingPressureScan = true;
+          timeline.push(`sum:${String(params[0])}:${String(params[1])}`);
+        } else if (trackingPressureScan) {
+          pressureScanFinished = true;
+        }
+        return Effect.succeed(statement);
+      };
+      const betweenPages = Effect.sync(() => {
+        if (trackingPressureScan && !pressureScanFinished) {
+          timeline.push("page");
+        }
+      });
+      const result = yield* maintenance
+        .pruneEventStore(betweenPages)
+        .pipe(Effect.provideService(Statement.CurrentTransformer, observer));
+      return { result, timeline };
+    });
+
+    const belowThreshold = yield* runObservedPass;
+    assert.equal(belowThreshold.result.deletedEventCount, 0);
+    assert.deepEqual(belowThreshold.timeline, [
+      "sum:0:1000",
+      "page",
+      "sum:1000:2000",
+      "page",
+      "sum:2000:2600",
+    ]);
+
+    yield* sql`
+      UPDATE orchestration_events
+      SET payload_json = '{"pad":"' || hex(zeroblob(34000000)) || '"}'
+      WHERE sequence IN (1, 1500)
+    `;
+
+    const aboveThreshold = yield* runObservedPass;
+    assert.equal(aboveThreshold.result.deletedEventCount, 2);
+    assert.deepEqual(aboveThreshold.timeline, ["sum:0:1000", "page", "sum:1000:2000"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "compacts oversized turn items on cold and archived threads while leaving recent active threads intact",
   () =>
@@ -1372,9 +1448,41 @@ it.effect(
       assert.equal(pages, 4);
 
       pages = 0;
-      const pass2 = yield* maintenance.pruneEventStore(countPages);
+      const incrementalStatements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
+      const observeIncremental: Statement.Transformer = (statement) => {
+        incrementalStatements.push(statement.compile());
+        return Effect.succeed(statement);
+      };
+      const pass2 = yield* maintenance
+        .pruneEventStore(countPages)
+        .pipe(Effect.provideService(Statement.CurrentTransformer, observeIncremental));
       assert.equal(pass2.compactedTurnItemCount, 0);
       assert.equal(pages, 2);
+
+      const sql = yield* SqlClient.SqlClient;
+      const coldDiscovery = incrementalStatements.find(([query]) =>
+        query.includes("FROM orchestration_v2_projection_threads AS thread"),
+      );
+      assert.isDefined(coldDiscovery);
+      const [coldQuery, coldParams] = coldDiscovery!;
+      const coldPlan = yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${coldQuery}`,
+        coldParams,
+      );
+      assert.isTrue(
+        coldPlan.some((row) =>
+          row.detail.includes(
+            "USING COVERING INDEX idx_orchestration_events_agent_stream_sequence",
+          ),
+        ),
+        `Expected covering index idx_orchestration_events_agent_stream_sequence. Plan was ${JSON.stringify(coldPlan)}`,
+      );
+      assert.isFalse(
+        coldPlan.some((row) =>
+          row.detail.includes("idx_orchestration_events_application_sequence"),
+        ),
+        `Did not expect non-covering index idx_orchestration_events_application_sequence. Plan was ${JSON.stringify(coldPlan)}`,
+      );
 
       yield* TestClock.adjust("6 hours");
       pages = 0;
