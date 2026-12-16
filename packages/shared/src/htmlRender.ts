@@ -122,12 +122,7 @@ export function htmlRenderFrameHeight(
   width: number,
   contentHeight?: number,
 ) {
-  if (contentHeight !== undefined) {
-    return Math.min(
-      HTML_RENDER_MAX_FIT_HEIGHT,
-      Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(contentHeight)),
-    );
-  }
+  if (contentHeight !== undefined) return fitHtmlRenderHeight(contentHeight);
   const heights = reference.heights;
   if (heights === undefined || heights.length === 0) {
     return clampHtmlRenderHeight(reference.height);
@@ -138,6 +133,9 @@ export function htmlRenderFrameHeight(
       : HTML_RENDER_MAX_HEIGHT;
   return clampHtmlRenderHeight(Math.min(cap, measuredHeight(heights, width)));
 }
+
+const fitHtmlRenderHeight = (contentHeight: number) =>
+  Math.min(HTML_RENDER_MAX_FIT_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(contentHeight)));
 
 export function htmlRenderFileName(title: string) {
   const name = title
@@ -309,6 +307,31 @@ export function readHtmlRenderContentHeight(data: unknown): number | undefined {
       ? (params as { height?: unknown }).height
       : undefined;
   return typeof height === "number" && Number.isFinite(height) && height > 0 ? height : undefined;
+}
+
+/**
+ * A page that sizes itself from its frame's height can chase the frame forever and shake the
+ * thread. Once reported heights change direction several times within a second, the frame holds
+ * the taller of the last two for the rest of the page's life.
+ */
+export function htmlRenderHeightFollower() {
+  let previous: number | undefined;
+  let direction = 0;
+  let flips: number[] = [];
+  let held: number | undefined;
+  return (reported: number, now: number): number => {
+    if (held !== undefined) return held;
+    // Flips count as the frame shows them, so a page past the fit cap is never held.
+    const height = fitHtmlRenderHeight(reported);
+    const next = previous === undefined ? 0 : Math.sign(height - previous);
+    if (next !== 0 && next === -direction) {
+      flips = [...flips.filter((at) => now - at < 1000), now];
+      if (flips.length >= 4) held = Math.max(height, previous ?? height);
+    }
+    if (next !== 0) direction = next;
+    previous = height;
+    return held ?? height;
+  };
 }
 
 export function readHtmlRenderLinkRequest(data: unknown):
