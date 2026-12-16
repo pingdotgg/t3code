@@ -791,7 +791,12 @@ function withRateLimitBackoff(
 }
 
 const FILTER_OPTIONS_LIMIT = 100;
-const compareFilterOptionKeys = new Intl.Collator(undefined, { sensitivity: "base" }).compare;
+let filterOptionKeyComparator: ((left: string, right: string) => number) | undefined;
+const compareFilterOptionKeys = (left: string, right: string) =>
+  (filterOptionKeyComparator ??= new Intl.Collator(undefined, { sensitivity: "base" }).compare)(
+    left,
+    right,
+  );
 
 /**
  * Exact matches first, then names that begin with the query, then the rest, so a short query

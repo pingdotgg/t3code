@@ -108,7 +108,7 @@ export interface ProjectCommandState {
   readonly workspaceOwner: ProjectRow | undefined;
 }
 
-const monogramSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+let monogramSegmenter: Intl.Segmenter | undefined;
 const isScriptRunCommand = Schema.is(SCRIPT_RUN_COMMAND_PATTERN);
 
 /** Read state and commit the planned event under the project lock. */
@@ -198,7 +198,10 @@ export function planProjectCommand(input: {
       if (project === undefined) return missingProject();
       if (
         command.projectIcon?.kind === "monogram" &&
-        countProjectMonogramGraphemes(command.projectIcon.text, monogramSegmenter) > 2
+        countProjectMonogramGraphemes(
+          command.projectIcon.text,
+          (monogramSegmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" })),
+        ) > 2
       ) {
         return invariant("Project monograms must contain at most two characters.");
       }

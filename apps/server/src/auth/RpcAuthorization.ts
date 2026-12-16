@@ -292,7 +292,9 @@ const SettingsUpdate = Schema.Struct({
   providerInstanceMutation: Schema.optionalKey(ProviderInstanceMutation),
 });
 // Middleware receives the payload already decoded, so it is checked against the decoded shape.
-const decodeSettingsUpdate = Schema.decodeUnknownSync(Schema.toType(SettingsUpdate));
+let cachedDecodeSettingsUpdate: ((input: unknown) => typeof SettingsUpdate.Type) | undefined;
+const decodeSettingsUpdate = (input: unknown) =>
+  (cachedDecodeSettingsUpdate ??= Schema.decodeUnknownSync(Schema.toType(SettingsUpdate)))(input);
 
 const requiredScopesForSettingsUpdate = (payload: unknown) => {
   const input = decodeSettingsUpdate(payload);
@@ -303,9 +305,16 @@ const requiredScopesForSettingsUpdate = (payload: unknown) => {
     : [...new Set([...scopes, AuthProvidersManageScope])];
 };
 
-const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
-const decodeAssetCreateUrlInput = Schema.decodeUnknownSync(AssetCreateUrlInput);
-const decodeSecretRequestAnswer = Schema.decodeUnknownSync(SecretRequestAnswerInput);
+let cachedDecodeProjectMutation: ((input: unknown) => ProjectMutation) | undefined;
+let cachedDecodeAssetCreateUrlInput: ((input: unknown) => AssetCreateUrlInput) | undefined;
+let cachedDecodeSecretRequestAnswer: ((input: unknown) => SecretRequestAnswerInput) | undefined;
+
+const decodeProjectMutation = (input: unknown) =>
+  (cachedDecodeProjectMutation ??= Schema.decodeUnknownSync(ProjectMutation))(input);
+const decodeAssetCreateUrlInput = (input: unknown) =>
+  (cachedDecodeAssetCreateUrlInput ??= Schema.decodeUnknownSync(AssetCreateUrlInput))(input);
+const decodeSecretRequestAnswer = (input: unknown) =>
+  (cachedDecodeSecretRequestAnswer ??= Schema.decodeUnknownSync(SecretRequestAnswerInput))(input);
 
 /**
  * A queued edit that omits `attachments` keeps the queued ones, which a payload cannot show;

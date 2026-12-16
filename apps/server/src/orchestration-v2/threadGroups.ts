@@ -9,7 +9,7 @@ import {
 
 const NAME_MAX_LENGTH = 80;
 
-const nameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+let nameGraphemes: Intl.Segmenter | undefined;
 
 /** A thread title as a group name: one line, within the length limit, never empty. */
 const groupName = (title: string) => {
@@ -17,7 +17,9 @@ const groupName = (title: string) => {
   let length = 0;
   let next = "";
   // Cut between grapheme clusters so a flag, joined emoji, or accented letter stays whole.
-  for (const { segment } of nameGraphemes.segment(title.replace(/[\p{Cc}\s]+/gu, " ").trim())) {
+  for (const { segment } of (nameGraphemes ??= new Intl.Segmenter(undefined, {
+    granularity: "grapheme",
+  })).segment(title.replace(/[\p{Cc}\s]+/gu, " ").trim())) {
     if (length + segment.length > NAME_MAX_LENGTH) {
       next = segment;
       break;

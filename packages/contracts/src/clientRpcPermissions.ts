@@ -118,9 +118,16 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
-const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
-const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
-const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
+let cachedDecodePrepareThread: ((input: unknown) => GitPreparePullRequestThreadInput) | undefined;
+let cachedDecodeStackedAction: ((input: unknown) => GitRunStackedActionInput) | undefined;
+let cachedDecodeLinkPairing: ((input: unknown) => PeerLinkLinkPairingInput) | undefined;
+
+const decodePrepareThread = (input: unknown) =>
+  (cachedDecodePrepareThread ??= Schema.decodeUnknownSync(GitPreparePullRequestThreadInput))(input);
+const decodeStackedAction = (input: unknown) =>
+  (cachedDecodeStackedAction ??= Schema.decodeUnknownSync(GitRunStackedActionInput))(input);
+const decodeLinkPairing = (input: unknown) =>
+  (cachedDecodeLinkPairing ??= Schema.decodeUnknownSync(PeerLinkLinkPairingInput))(input);
 
 export function clientRpcRequiredScopes(
   method: string,

@@ -1886,7 +1886,7 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
       isOrchestrationV2WorkActive(task.status),
   );
 
-const monogramSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+let monogramSegmenter: Intl.Segmenter | undefined;
 
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
   const checkpointService = yield* CheckpointServiceV2;
@@ -5079,7 +5079,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       if (
         command.group?.icon?.kind === "monogram" &&
-        countProjectMonogramGraphemes(command.group.icon.text, monogramSegmenter) > 2
+        countProjectMonogramGraphemes(
+          command.group.icon.text,
+          (monogramSegmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" })),
+        ) > 2
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,

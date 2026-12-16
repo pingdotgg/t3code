@@ -26,7 +26,7 @@ import * as Struct from "effect/Struct";
 import { derive } from "./IdAllocator.ts";
 import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
 
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+let titleGraphemes: Intl.Segmenter | undefined;
 
 function trimmed(value: string | null | undefined): string | undefined {
   const result = value?.trim();
@@ -45,7 +45,9 @@ export function subagentThreadTitle(input: {
   }
   if (detail.length <= 72) return detail;
   let prefix = "";
-  for (const { segment } of titleGraphemes.segment(detail)) {
+  for (const { segment } of (titleGraphemes ??= new Intl.Segmenter(undefined, {
+    granularity: "grapheme",
+  })).segment(detail)) {
     if (prefix.length + segment.length > 69) break;
     prefix += segment;
   }

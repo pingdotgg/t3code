@@ -549,7 +549,7 @@ const CLAUDE_TITLE_PREAMBLE =
 const PI_SKILL_BLOCK =
   /^<skill name="([^"]+)" location="[^"]+">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]+))?$/;
 
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+let titleGraphemes: Intl.Segmenter | undefined;
 
 function piRequestText(text: string): string {
   const skill = PI_SKILL_BLOCK.exec(text);
@@ -573,7 +573,9 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
   if (line.length <= 100) return line.trim() || undefined;
   // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
   let title = "";
-  for (const { segment } of titleGraphemes.segment(line)) {
+  for (const { segment } of (titleGraphemes ??= new Intl.Segmenter(undefined, {
+    granularity: "grapheme",
+  })).segment(line)) {
     if (title.length + segment.length > 100) break;
     title += segment;
   }

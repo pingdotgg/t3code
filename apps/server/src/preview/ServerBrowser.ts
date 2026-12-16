@@ -625,14 +625,16 @@ const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const PAGE_CLOSE_GRACE_MS = 5_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+let graphemes: Intl.Segmenter | undefined;
 
 // Cut between grapheme clusters: half an emoji serializes to a lone surrogate escape, which
 // provider JSON parsers reject, and half a flag or joined emoji draws as a different character.
 const cutText = (text: string, limit: number) => {
   if (text.length <= limit) return text;
   let kept = "";
-  for (const { segment } of graphemes.segment(text)) {
+  for (const { segment } of (graphemes ??= new Intl.Segmenter(undefined, {
+    granularity: "grapheme",
+  })).segment(text)) {
     if (kept.length + segment.length > limit) break;
     kept += segment;
   }

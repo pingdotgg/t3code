@@ -25,11 +25,13 @@ export function limitSection(value: string, maxChars: number): string {
   return `${truncated}\n\n[truncated]`;
 }
 
-const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+let graphemeSegmenter: Intl.Segmenter | undefined;
 
 function sliceWholeGraphemes(value: string, maxUnits: number): string {
   let result = "";
-  for (const { segment } of graphemeSegmenter.segment(value)) {
+  for (const { segment } of (graphemeSegmenter ??= new Intl.Segmenter(undefined, {
+    granularity: "grapheme",
+  })).segment(value)) {
     if (result.length + segment.length > maxUnits) break;
     result += segment;
   }
