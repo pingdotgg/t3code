@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, type ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId, ScheduledTaskId, type ThreadId } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -222,6 +222,36 @@ describe("Spec: Provider turn startup", () => {
       ...Story.turnStarts(side, /NEW_PROMPT[\s\S]*What is the parent doing\?$/),
       Story.succeed(Provider.ensureThread),
       ...Story.turnStarts(parent, "NEW_PROMPT"),
+    );
+  });
+
+  it.effect("[#55369] forks the parent's conversation, not a schedule's fresh session", () => {
+    const parent = Thread.ref("scheduled-head-parent");
+    const side = Thread.ref("scheduled-head-side");
+    let ordinaryProviderThreadId: string | null | undefined;
+    return story(
+      Story.when(Thread.create(parent), Thread.send(parent, "ORDINARY_PROMPT")),
+      ...Story.turnStarts(parent, "ORDINARY_PROMPT"),
+      Story.emit(Provider.turnInterrupted(parent)),
+      Story.when(
+        Thread.send(parent, "SCHEDULED_PROMPT", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("schedule:fresh"),
+        }),
+      ),
+      ...Story.turnStarts(parent, /SCHEDULED_PROMPT/),
+      Story.projection(parent, ({ runs }) => {
+        ordinaryProviderThreadId = runs[0]?.providerThreadId;
+        assert.notEqual(runs[1]?.providerThreadId, ordinaryProviderThreadId);
+      }),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "What did the parent find?")),
+      Story.call(Provider.forkThread, { threadId: side }),
+      Story.succeed(Provider.forkThread),
+      ...Story.turnStarts(side, /What did the parent find\?$/),
+      Story.projection(side, ({ providerThreads }) => {
+        assert.equal(providerThreads[0]?.forkedFrom?.providerThreadId, ordinaryProviderThreadId);
+      }),
     );
   });
 
