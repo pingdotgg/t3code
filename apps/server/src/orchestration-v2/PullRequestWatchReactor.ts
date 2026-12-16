@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
@@ -11,6 +12,10 @@ import {
   type ThreadId,
   type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
+import {
+  pendingPullRequestRelease,
+  pullRequestWatchHoldsCompletion,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { commandIndicatesFailure, compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import {
@@ -52,6 +57,7 @@ import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
   combinePullRequestWatchWakes,
   evaluatePullRequestWatch,
+  pullRequestSnapshotEndsWatch,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
@@ -407,6 +413,41 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         ? {}
         : { wake: { ...wake, messageId: MessageId.make(`message:pr-watch:${uuid}`) } }),
     });
+  });
+
+  let retryFailures = new Set<MessageId>();
+  let recoverReleases = true;
+  let changedReleaseThreads = new Set<ThreadId>();
+  const retryPendingReleases = Effect.fn("PullRequestWatchReactor.retryPendingReleases")(function* (
+    thread: Pick<ProjectionStore.ProjectionThreadPullRequests, "id" | "pullRequests">,
+    failedOnly?: ReadonlySet<MessageId>,
+  ) {
+    for (const link of visibleThreadPullRequests(thread.pullRequests ?? [])) {
+      const pending = pendingPullRequestRelease(link);
+      const id = pending?.pendingGoalReleaseId;
+      if (!pending || !id || (failedOnly && !failedOnly.has(id))) continue;
+      const uuid = yield* random.uuidV4();
+      yield* engine
+        .dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make(`server:retry-pr-release:${uuid}`),
+          threadId: thread.id,
+          ...identityOf(link),
+          startedAt: pending.startedAt,
+          watch: null,
+          retryGoalRelease: true,
+        })
+        .pipe(
+          Effect.tap(() => Effect.sync(() => void retryFailures.delete(id))),
+          Effect.catchCause((cause) =>
+            Effect.sync(() => void retryFailures.add(id)).pipe(
+              Effect.andThen(
+                logFailure("pull request release retry failed", { threadId: thread.id })(cause),
+              ),
+            ),
+          ),
+        );
+    }
   });
 
   const giveUp = (target: WatchTarget, cause: Cause.Cause<PullRequestService.PullRequestError>) => {
@@ -866,6 +907,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     });
     yield* eachTarget({ ...group, targets }, (target) => {
       const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+      const next = {
+        ...report.next,
+        openObservedAt: DateTime.formatIso(DateTime.makeUnsafe(detail.observedAt ?? now)),
+      };
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({
@@ -884,14 +929,24 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
                 groupKey: group.key,
                 target,
                 next: null,
-                endedWatch: report.next,
+                endedWatch: next,
                 wake,
                 reason: "comment-limit",
               }
-            : { groupKey: group.key, target, next: report.next, wake },
+            : { groupKey: group.key, target, next, wake },
         );
       }
-      return watchesEqual(report.next, target.watch) ? Effect.void : record(target, report.next);
+      // An unchanged open read can settle a deferred release whose previous read predates a close.
+      const recheckRelease =
+        target.watch.pendingGoalReleaseId &&
+        pullRequestSnapshotEndsWatch(
+          target.link.snapshot,
+          target.watch.startedAt,
+          target.watch.openObservedAt,
+        );
+      return watchesEqual(next, target.watch) && !recheckRelease
+        ? Effect.void
+        : record(target, next);
     });
   });
 
@@ -899,7 +954,29 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   // The sweep and change reads each name their own span.
   const pass = Effect.fnUntraced(function* (changed: string | undefined) {
     held = [];
-    const threads = yield* projections.getThreadsWithPullRequests();
+    // Snapshot the pending event keys first. Changes during the projection read belong to the next sweep.
+    const changedThreads = changed === undefined ? changedReleaseThreads : undefined;
+    if (changedThreads) changedReleaseThreads = new Set();
+    const threads = yield* projections.getThreadsWithPullRequests().pipe(
+      Effect.tapError(() =>
+        Effect.sync(() => {
+          recoverReleases = true;
+        }),
+      ),
+    );
+    if (changedThreads && (recoverReleases || retryFailures.size || changedThreads.size)) {
+      const failedOnly = recoverReleases ? undefined : retryFailures;
+      recoverReleases = false;
+      retryFailures = new Set();
+      yield* Effect.forEach(
+        threads,
+        (thread) =>
+          retryPendingReleases(thread, changedThreads.has(thread.id) ? undefined : failedOnly),
+        {
+          discard: true,
+        },
+      );
+    }
     const targets = threads.flatMap((thread) =>
       visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) =>
         link.watch === undefined ||
@@ -1121,7 +1198,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     // clears a watch's checks answer, and its queued wakes wait for the read that sets it again.
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) => {
+        if (event.type === "thread.runtime-mode-updated")
+          return retryPendingReleases(event.payload);
+        // A sibling settling or being removed can unblock an older release. The sweep
+        // already reads these registrations and retries only markers that still exist.
+        if (
+          event.type === "thread.pull-request-link-updated" &&
+          (event.payload.watch || event.payload.endedWatch) &&
+          !pullRequestWatchHoldsCompletion(event.payload)
+        )
+          changedReleaseThreads.add(event.threadId);
         if (event.type !== "thread.pull-request-synced") return Effect.void;
+        if (event.payload.pullRequests?.some(pendingPullRequestRelease))
+          changedReleaseThreads.add(event.threadId);
         const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
           link.watch === undefined ||
           (lives.has(lifeKeyOf(event.threadId, link, link.watch)) &&

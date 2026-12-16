@@ -10,12 +10,14 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import { TestClock } from "effect/testing";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { hasPendingPullRequestWake } from "./pendingGoalWake.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -143,6 +145,7 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
 });
 
 const layerPolicyDatabase = SqlitePersistence.layerMemory;
+const unavailableGoalReads = new Set<ThreadId>();
 const layerWithCeiling = Layer.mergeAll(
   layerPolicyDatabase,
   ProjectionStore.layer.pipe(
@@ -154,6 +157,20 @@ const layerWithCeiling = Layer.mergeAll(
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
     {
       databaseLayer: layerPolicyDatabase,
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getThreadRecords: (threadId, fields, filter) =>
+          unavailableGoalReads.has(threadId) &&
+          fields.length === 1 &&
+          fields[0] === "providerThreads"
+            ? Effect.fail(
+                new ProjectionStore.ProjectionStoreReadError({
+                  threadId,
+                  cause: "transient goal read",
+                }),
+              )
+            : store.getThreadRecords(threadId, fields, filter),
+      }),
       runEffectWorker: false,
       managedPolicy: {
         schemaVersion: 1,
@@ -272,6 +289,362 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
       assert.equal(rename._tag, "OrchestratorThreadAboveModeLimitError");
       assert.equal((yield* projections.getThreadShell(raisedThreadId))?.title, "Before");
     }),
+  );
+
+  const releaseScenarios = [
+    "policy",
+    "reopened",
+    "cleared",
+    "own-merge",
+    "queued-unwatch",
+    "queued-stop",
+    "retry-read",
+    "reopened-pr",
+    "merged-notice",
+    "policy-ended",
+    "sibling-deferred",
+    "sibling-queued",
+    "sibling-settled",
+    "sibling-unlinked",
+    "unwatch",
+    "stop-ended",
+  ] as const;
+  it.effect.each(releaseScenarios)(
+    "retains only an eligible quiet PR release across policy and watch changes (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const engine = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make(`quiet-release-${scenario}`);
+        yield* createThread(threadId);
+        yield* engine.dispatch(sendMessage(threadId, `${threadId}:goal`));
+        const cancel = scenario === "unwatch" || scenario === "stop-ended";
+        const blocked =
+          scenario === "policy" ||
+          scenario === "policy-ended" ||
+          scenario === "sibling-deferred" ||
+          cancel;
+        const ended =
+          scenario === "own-merge" ||
+          scenario === "policy-ended" ||
+          scenario === "stop-ended" ||
+          scenario === "queued-unwatch" ||
+          scenario === "queued-stop" ||
+          scenario === "merged-notice";
+        const key = { threadId, host: "github.com", repository: "test/repo", number: 1 };
+        yield* engine.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${threadId}:watch`),
+          ...key,
+          watching: true,
+          checksPending: true,
+          link: { source: "agent", url: "https://github.com/test/repo/pull/1" },
+        });
+        const { thread, runs, providerThreads } = yield* engine.getThreadRecords(threadId, [
+          "runs",
+          "providerThreads",
+        ]);
+        const root = runs[0]!;
+        const watch = thread.pullRequests![0]!.watch!;
+        const now = yield* DateTime.now;
+        const updateRun = (status: "running" | "completed") =>
+          sink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:run:${status}`),
+                type: "run.updated",
+                threadId,
+                runId: root.id,
+                occurredAt: now,
+                payload: {
+                  ...root,
+                  status,
+                  startedAt: now,
+                  completedAt: status === "completed" ? now : null,
+                },
+              },
+            ],
+          });
+        yield* updateRun(blocked ? "completed" : "running");
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:goal-state`),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...providerThreads[0]!,
+                goal: { objective: "Wait for checks", status: "paused", resumeOnWake: true },
+                updatedAt: now,
+              },
+            },
+            ...(blocked
+              ? [
+                  {
+                    id: EventId.make(`${threadId}:old-mode`),
+                    type: "thread.runtime-mode-updated" as const,
+                    threadId,
+                    occurredAt: now,
+                    payload: { ...thread, runtimeMode: "full-access" as const },
+                  },
+                ]
+              : []),
+          ],
+        });
+        const sync = (id: string, checksPending: boolean) =>
+          engine.dispatch({
+            type: "thread.pull-request-watch.sync",
+            commandId: CommandId.make(`${threadId}:${id}`),
+            ...key,
+            startedAt: watch.startedAt,
+            watch: { ...watch, headSha: "same-head", checksPending },
+          });
+        if (scenario === "reopened-pr") {
+          const close = DateTime.add(now, { seconds: 1 });
+          yield* engine.dispatch({
+            type: "thread.pull-request-link.sync",
+            commandId: CommandId.make(`${threadId}:close`),
+            ...key,
+            snapshot: {
+              state: "closed",
+              title: "PR",
+              headBranch: "feature",
+              baseBranch: "main",
+              isDraft: false,
+              updatedAt: null,
+              syncedAt: DateTime.formatIso(DateTime.subtract(now, { seconds: 1 })),
+              closedObservedAt: DateTime.formatIso(close),
+            },
+            stack: null,
+          });
+          const answer = (id: string, openObservedAt: string) =>
+            engine.dispatch({
+              type: "thread.pull-request-watch.sync",
+              commandId: CommandId.make(`${threadId}:${id}`),
+              ...key,
+              startedAt: watch.startedAt,
+              watch: { ...watch, headSha: "same-head", checksPending: false, openObservedAt },
+            });
+          yield* answer("older-open", DateTime.formatIso(now)).pipe(Effect.flip);
+          assert.isTrue(
+            (yield* engine.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.checksPending,
+          );
+          yield* answer("newer-open", DateTime.formatIso(DateTime.add(close, { seconds: 1 })));
+        } else if (ended) {
+          yield* engine.dispatch({
+            type: "thread.pull-request-watch.sync",
+            commandId: CommandId.make(`${threadId}:own-end`),
+            ...key,
+            startedAt: watch.startedAt,
+            watch: null,
+            ...(scenario === "merged-notice" && {
+              wake: {
+                text: "The PR was merged.",
+                messageId: MessageId.make("message:pr-watch:merged"),
+                notification: {
+                  source: { kind: "monitor" as const },
+                  outcome: "completed" as const,
+                  summary: "PR merged",
+                },
+              },
+            }),
+          });
+        } else yield* sync("release", false);
+        const shell = yield* engine.getThreadShell(threadId);
+        const link = shell?.pullRequests?.[0];
+        if (ended) assert.isUndefined(link?.watch);
+        else assert.equal(link?.watch?.checksPending, false);
+        const marker = (link?.watch ?? link?.endedWatch)?.pendingGoalReleaseId;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const pending = store
+          .getThreadRecords(threadId, ["runs"])
+          .pipe(Effect.flatMap((records) => hasPendingPullRequestWake(records, store)));
+        assert.isTrue(yield* pending, "the queued or deferred notice must keep the goal resumable");
+
+        const sibling = { ...key, number: 2 };
+        const toggleSibling = (watching: boolean) =>
+          engine.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${threadId}:sibling:${watching}`),
+            ...sibling,
+            watching,
+            checksPending: true,
+            link: { source: "agent", url: "https://github.com/test/repo/pull/2" },
+          });
+        if (scenario === "sibling-deferred" || scenario === "sibling-queued")
+          yield* toggleSibling(true);
+        const releaseRuns = engine
+          .getThreadRecords(threadId, ["runs"])
+          .pipe(Effect.map(({ runs }) => runs.filter((run) => run.id !== root.id)));
+        if (scenario === "sibling-settled" || scenario === "sibling-unlinked") {
+          yield* toggleSibling(true);
+          const second = (yield* engine.getThreadShell(threadId))!.pullRequests!.find(
+            (p) => p.number === 2,
+          )!.watch!;
+          yield* engine.dispatch({
+            type: "thread.pull-request-watch.sync",
+            commandId: CommandId.make(`${threadId}:end-sibling`),
+            ...sibling,
+            startedAt: second.startedAt,
+            watch: null,
+          });
+          if (scenario === "sibling-unlinked")
+            yield* engine.dispatch({
+              type: "thread.pull-request.unlink",
+              commandId: CommandId.make(`${threadId}:unlink`),
+              ...key,
+            });
+          yield* updateRun("completed");
+          yield* engine.resumeQueuedRuns;
+          const delivered = (yield* releaseRuns).filter((r) => r.status === "starting");
+          assert.lengthOf(delivered, 1);
+          assert.isFalse((yield* releaseRuns).some((r) => r.status === "queued"));
+          const notice = (yield* store.getMessagesById(threadId, [
+            delivered[0]!.userMessageId,
+          ])).get(delivered[0]!.userMessageId)?.notification?.source;
+          assert.equal(
+            notice?.kind === "monitor" && notice.pullRequest?.number,
+            scenario === "sibling-unlinked" ? 2 : 1,
+          );
+          assert.isFalse(yield* pending);
+          return;
+        }
+        if (blocked) {
+          assert.lengthOf(yield* releaseRuns, 0);
+          assert.isDefined(marker);
+          assert.isTrue(
+            shell?.pendingBackgroundTasks?.some((task) => task.kind === "monitor" && task.awaited),
+            "the thread stays unsettled until its deferred wake is handled",
+          );
+          if (!ended) yield* sync("repeat-blocked", false);
+          if (cancel) {
+            yield* engine.dispatch(
+              scenario === "unwatch"
+                ? {
+                    type: "thread.pull-request.watch",
+                    commandId: CommandId.make(`${threadId}:unwatch`),
+                    ...key,
+                    watching: false,
+                  }
+                : { type: "thread.stop", commandId: CommandId.make(`${threadId}:stop`), threadId },
+            );
+            const ended = (yield* engine.getThreadShell(threadId))?.pullRequests?.[0]?.endedWatch;
+            assert.equal(ended?.startedAt, watch.startedAt);
+            assert.isUndefined(ended?.pendingGoalReleaseId);
+            assert.isFalse(yield* pending);
+          }
+          yield* engine.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make(`${threadId}:lower`),
+            threadId,
+            runtimeMode: "approval-required",
+          });
+          const retry = (id: string) =>
+            engine.dispatch({
+              type: "thread.pull-request-watch.sync",
+              commandId: CommandId.make(`${threadId}:${id}`),
+              ...key,
+              startedAt: watch.startedAt,
+              watch: null,
+              retryGoalRelease: true,
+            });
+          yield* retry("mode-change");
+          if (scenario === "sibling-deferred") {
+            assert.equal(
+              (yield* engine.getThreadShell(threadId))?.pullRequests?.[0]?.watch
+                ?.pendingGoalReleaseId,
+              marker,
+            );
+            assert.lengthOf(yield* releaseRuns, 0);
+            yield* toggleSibling(false);
+          }
+          yield* retry("recovery");
+          assert.isFalse(yield* pending, "a started release cannot wait for itself");
+          assert.deepEqual(
+            (yield* releaseRuns).map((r) => [r.status, r.userMessageId]),
+            cancel ? [] : [["starting", marker]],
+          );
+        } else {
+          assert.deepEqual(
+            (yield* releaseRuns).map((r) => r.status),
+            ["queued"],
+          );
+          if (scenario === "queued-stop") {
+            yield* engine.dispatch({
+              type: "thread.stop",
+              threadId,
+              commandId: CommandId.make(`${threadId}:stop`),
+            });
+            assert.deepEqual(
+              (yield* releaseRuns).map((r) => r.status),
+              ["cancelled"],
+            );
+            assert.equal(
+              (yield* engine.getThreadShell(threadId))?.pullRequests?.[0]?.endedWatch?.startedAt,
+              watch.startedAt,
+            );
+            assert.isFalse(yield* pending);
+            return;
+          }
+          if (scenario === "queued-unwatch") {
+            yield* engine.dispatch({
+              type: "thread.pull-request.watch",
+              commandId: CommandId.make(`${threadId}:unwatch`),
+              ...key,
+              watching: false,
+            });
+            assert.isFalse(yield* pending);
+          }
+          if (scenario === "reopened") yield* sync("reopen", true);
+          if (scenario === "cleared")
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make(`${threadId}:clear`),
+                  type: "provider-thread.updated",
+                  threadId,
+                  occurredAt: now,
+                  payload: { ...providerThreads[0]!, goal: null, updatedAt: now },
+                },
+              ],
+            });
+          if (scenario === "retry-read") unavailableGoalReads.add(threadId);
+          yield* updateRun("completed");
+          yield* engine.resumeQueuedRuns;
+          if (scenario === "sibling-queued") {
+            assert.deepEqual(
+              (yield* releaseRuns).map((r) => r.status),
+              ["queued"],
+            );
+            yield* toggleSibling(false);
+            yield* TestClock.adjust("1 second");
+          }
+          if (scenario === "retry-read") {
+            assert.deepEqual(
+              (yield* releaseRuns).map((r) => r.status),
+              ["queued"],
+            );
+            unavailableGoalReads.delete(threadId);
+            yield* TestClock.adjust("1 second");
+          }
+          assert.deepEqual(
+            (yield* releaseRuns).map((r) => r.status),
+            [
+              [
+                "own-merge",
+                "merged-notice",
+                "retry-read",
+                "reopened-pr",
+                "sibling-queued",
+              ].includes(scenario)
+                ? "starting"
+                : "cancelled",
+            ],
+          );
+          assert.equal(yield* pending, scenario === "reopened");
+        }
+      }),
   );
 
   it.effect("refuses turns on a thread above the ceiling until its mode is lowered", () =>

@@ -129,8 +129,15 @@ function backgroundWorkKindHoldsCompletion(kind: PendingBackgroundWorkTask["kind
 
 const PULL_REQUEST_WATCH_TASK_ID = "pull-request-watch:";
 
+// A release left by an ended watch keeps the watch prefix, so settlement still waits for it.
+const PULL_REQUEST_RELEASE_TASK_ID = `${PULL_REQUEST_WATCH_TASK_ID}release:`;
+
 export const isPullRequestWatchTask = (task: Pick<PendingBackgroundWorkTask, "taskId">) =>
   task.taskId.startsWith(PULL_REQUEST_WATCH_TASK_ID);
+
+/** A deferred goal release whose watch already ended, not an active watch. */
+export const isPullRequestReleaseTask = (task: Pick<PendingBackgroundWorkTask, "taskId">) =>
+  task.taskId.startsWith(PULL_REQUEST_RELEASE_TASK_ID);
 
 /**
  * A monitor wakes the agent once per line, so a progress wake run's completion waits for the
@@ -151,7 +158,7 @@ type PendingBackgroundWorkRun = Pick<OrchestrationV2Run, "id" | "ordinal" | "sta
 
 type PendingBackgroundWorkPullRequest = Pick<
   ThreadPullRequestLink,
-  "host" | "repository" | "number" | "url" | "source" | "watch"
+  "host" | "repository" | "number" | "url" | "source" | "watch" | "endedWatch"
 > & {
   readonly snapshot: Pick<NonNullable<ThreadPullRequestLink["snapshot"]>, "state"> | null;
 };
@@ -408,33 +415,53 @@ export function deriveRunningSubagentCount(input: {
   return count;
 }
 
-export function pullRequestWatchTaskId(
-  link: Pick<ThreadPullRequestLink, "host" | "repository" | "number">,
+/** A deferred goal release may outlive the watch that requested it. */
+export function pendingPullRequestRelease(
+  link: Pick<ThreadPullRequestLink, "watch" | "endedWatch">,
 ) {
-  return `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`;
+  const watch = link.watch ?? link.endedWatch;
+  return watch?.pendingGoalReleaseId ? watch : undefined;
+}
+
+/** Only a visible, awaited watch owns the thread's next action. */
+export function pullRequestWatchHoldsCompletion(link: PendingBackgroundWorkPullRequest): boolean {
+  return (
+    link.watch !== undefined &&
+    link.source !== "stack-dismissed" &&
+    (link.watch.checksPending !== false ||
+      link.watch.until === "merged" ||
+      link.snapshot?.state === "merged")
+  );
+}
+
+/** A link without a live watch can still hold a deferred goal release under its own task. */
+export function pullRequestWatchTaskId(
+  link: Pick<ThreadPullRequestLink, "host" | "repository" | "number" | "watch">,
+) {
+  return `${link.watch ? PULL_REQUEST_WATCH_TASK_ID : PULL_REQUEST_RELEASE_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`;
 }
 
 function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
 ): Array<PendingBackgroundWorkTask> {
   return (pullRequests ?? []).flatMap((link) =>
-    link.watch === undefined || link.source === "stack-dismissed"
+    (!link.watch && !pendingPullRequestRelease(link)) || link.source === "stack-dismissed"
       ? []
       : [
           {
             // Links store their normalized identity, and this id only has to be unique within the
             // thread, so it reads those fields instead of parsing the URL.
             taskId: pullRequestWatchTaskId(link),
-            description: `Watching pull request #${link.number}`,
+            description: link.watch
+              ? `Watching pull request #${link.number}`
+              : `Waiting to resume after pull request #${link.number}`,
             kind: "monitor" as const,
             // Once every check finished, a person moves the PR next: the watch stays on but holds
             // nothing, unless the agent said it acts on the PR itself. A merged PR's watch holds
             // until its read wakes the agent, so settling on merge waits.
-            ...(link.watch.checksPending === false &&
-            link.watch.until !== "merged" &&
-            link.snapshot?.state !== "merged"
-              ? {}
-              : { awaited: true as const }),
+            ...(pendingPullRequestRelease(link) || pullRequestWatchHoldsCompletion(link)
+              ? { awaited: true as const }
+              : {}),
           },
         ],
   );

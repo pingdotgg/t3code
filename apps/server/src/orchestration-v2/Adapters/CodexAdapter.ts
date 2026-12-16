@@ -2758,7 +2758,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         >();
         const goalActivations = new Map<
           string,
-          { stopped: boolean; wakeObjective: string | undefined }
+          {
+            stopped: boolean;
+            objective: string | undefined;
+            runId: ProviderAdapter.ProviderAdapterTurnInput["runId"];
+            settled: Deferred.Deferred<void>;
+          }
         >();
         // Held runs must not complete while Stop resolves its target.
         const goalStops = new Map<string, number>();
@@ -2805,11 +2810,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (
             activation !== undefined &&
             (goal === null ||
-              goal.objective !== activation.wakeObjective ||
+              goal.objective !== activation.objective ||
               goal.status === "active" ||
               goal.status === "complete")
           ) {
-            activation.wakeObjective = undefined;
+            activation.objective = undefined;
           }
           if (goal?.status !== "paused") {
             goalsPausedForWake.delete(nativeThreadId);
@@ -6683,6 +6688,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                             exitCode: item.exitCode ?? undefined,
                           },
                         ]),
+                        sourceRunId: context.input.runId,
                         detail: item.command,
                       },
                     });
@@ -6891,10 +6897,30 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const completedTextsBefore =
               (yield* Ref.get(completedFinalAnswerTextsByTurn)).get(payload.turnId) ??
               new Set<string>();
+            const goal = goalsByNativeThread.get(payload.threadId);
+            const activation = goalActivations.get(payload.threadId);
+            const images = imageTurns.get(payload.turnId);
+            const blankGoalFinal =
+              finalAnswer &&
+              payload.item.text.trim().length === 0 &&
+              !(images && (images.running.size || images.saved.size)) &&
+              context.subagent === null &&
+              (goal?.status === "active" ||
+                (goal?.status === "paused" &&
+                  (goalsPausedForWake.has(payload.threadId) ||
+                    (activation &&
+                      !activation.stopped &&
+                      activation.runId === context.input.runId &&
+                      activation.objective === goal.objective))));
+            const pendingWake = blankGoalFinal
+              ? (yield* mcpSessions.read(context.input.threadId))?.hasPendingWake
+              : undefined;
+            const suppressEmpty = pendingWake !== undefined && (yield* pendingWake);
             const text = yield* agentMessageDeltas.complete({
               turnId: payload.turnId,
               itemId: payload.item.id,
-              finalText: payload.item.text,
+              // Keep any text already streamed if the final frame itself is empty.
+              ...(suppressEmpty ? { discardBlank: true } : { finalText: payload.item.text }),
             });
             yield* Ref.update(finalAnswerItemIdsByTurn, (current) => {
               const itemIds = current.get(payload.turnId);
@@ -7769,27 +7795,61 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 completedTurn: input.goalHoldTurn,
                 next: yield* Deferred.make<ActiveCodexTurnContext | undefined>(),
               });
-              // A continuation turn would only report that the delegated task is still running.
+              // The watch or delegated task will wake the thread when there is work to do.
               const claimed = waitsForWake ? claimGoalHold(nativeThreadId, event) : undefined;
               if (claimed !== undefined) {
                 yield* pauseClaimedGoal(nativeThreadId, claimed, true).pipe(Effect.forkIn(scope));
                 return;
               }
-              yield* Effect.sleep(CODEX_GOAL_CONTINUATION_GRACE).pipe(
-                Effect.andThen(
-                  Effect.suspend(() => {
-                    const hold = claimGoalHold(nativeThreadId, event);
-                    return hold === undefined
-                      ? Effect.void
-                      : pauseClaimedGoal(nativeThreadId, hold, false);
+              const activation = goalActivations.get(nativeThreadId);
+              const heldObjective = goalsByNativeThread.get(nativeThreadId)?.objective;
+              const activatingThisTurn = () =>
+                activation !== undefined &&
+                !activation.stopped &&
+                activation.runId === input.context.input.runId &&
+                goalActivations.get(nativeThreadId) === activation &&
+                activation.objective !== undefined &&
+                goalsByNativeThread.get(nativeThreadId)?.status === "paused" &&
+                goalsByNativeThread.get(nativeThreadId)?.objective === activation.objective;
+              const claimAfterLookup = (graceExpired: boolean) =>
+                turnTerminalizationPermit.withPermits(1)(
+                  Effect.gen(function* () {
+                    if (
+                      goalHolds.get(nativeThreadId)?.event !== event ||
+                      goalStops.has(nativeThreadId)
+                    )
+                      return;
+                    if (goalsByNativeThread.get(nativeThreadId)?.objective !== heldObjective)
+                      return { hold: undefined, waits: false };
+                    const pending = (yield* mcpSessions.read(input.context.input.threadId))
+                      ?.hasPendingWake;
+                    const waits = pending === undefined ? false : yield* pending;
+                    const hold =
+                      waits || graceExpired ? claimGoalHold(nativeThreadId, event) : undefined;
+                    return { hold, waits };
                   }),
-                ),
-                Effect.andThen(
-                  turnTerminalizationPermit.withPermits(1)(releaseGoalHold(nativeThreadId, event)),
-                ),
-                // The grace window starts when the turn completes, not when the fiber is scheduled.
-                Effect.forkIn(scope, { startImmediately: true }),
-              );
+                );
+              yield* Effect.gen(function* () {
+                // A fast turn can finish before goal/set answers. Await activation outside the permit.
+                if (waitsForWake && activation && activatingThisTurn()) {
+                  yield* Deferred.await(activation.settled);
+                  const result = yield* claimAfterLookup(false);
+                  if (!result) return;
+                  if (result.hold)
+                    return yield* pauseClaimedGoal(nativeThreadId, result.hold, true);
+                }
+                yield* Effect.sleep(CODEX_GOAL_CONTINUATION_GRACE);
+                let result = yield* claimAfterLookup(true);
+                if (result?.waits && !result.hold && activation && activatingThisTurn()) {
+                  yield* Deferred.await(activation.settled);
+                  result = yield* claimAfterLookup(true);
+                }
+                if (result?.hold)
+                  return yield* pauseClaimedGoal(nativeThreadId, result.hold, result.waits);
+                yield* turnTerminalizationPermit.withPermits(1)(
+                  releaseGoalHold(nativeThreadId, event),
+                );
+              }).pipe(Effect.forkIn(scope, { startImmediately: true }));
               return;
             }
             yield* emitRootTerminal(input.context, event);
@@ -8212,14 +8272,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     detail: codexNativeSubagentDetail(task),
                     // The detail is the whole wake; Codex buffers no output for it.
                     delivery: "message_text",
-                    notification: backgroundWorkNotification([
-                      {
-                        kind: "subagent",
-                        label: codexNativeSubagentLabel(task),
-                        outcome: input.status,
-                        childThreadId: input.context.subagent.childThreadId,
-                      },
-                    ]),
+                    notification: {
+                      ...backgroundWorkNotification([
+                        {
+                          kind: "subagent",
+                          label: codexNativeSubagentLabel(task),
+                          outcome: input.status,
+                          childThreadId: input.context.subagent.childThreadId,
+                        },
+                      ]),
+                      sourceRunId: parent.input.runId,
+                    },
                   });
                 }
               }
@@ -9109,10 +9172,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         ) {
           // Hold fast first turns until activation.
           const activation = {
+            settled: yield* Deferred.make<void>(),
             stopped: false,
-            wakeObjective: goalsPausedForWake.delete(threadId)
-              ? goalsByNativeThread.get(threadId)?.objective
-              : undefined,
+            objective: goalsByNativeThread.get(threadId)?.objective,
+            runId: turnInput.runId,
+            restoreWake: goalsPausedForWake.delete(threadId),
           };
           goalActivations.set(threadId, activation);
           yield* Effect.gen(function* () {
@@ -9124,16 +9188,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // A goal already blocked before `/goal resume` is the one the user asked to reactivate.
             const goalAfterStart = goalsByNativeThread.get(threadId);
             if (goalAfterStart !== goalBeforeStart && goalAfterStart?.status === "blocked") return;
-            const { goal } = yield* client.request("thread/goal/set", {
-              threadId,
-              status: "active",
-            });
+            const { goal } = yield* client
+              .request("thread/goal/set", {
+                threadId,
+                status: "active",
+              })
+              .pipe(withAppServerDeadline("thread/goal/set"));
             goalsByNativeThread.set(threadId, providerGoalFromCodex(goal));
             if (activation.stopped) {
-              const paused = yield* client.request("thread/goal/set", {
-                threadId,
-                status: "paused",
-              });
+              const paused = yield* client
+                .request("thread/goal/set", {
+                  threadId,
+                  status: "paused",
+                })
+                .pipe(withAppServerDeadline("thread/goal/set"));
               goalsByNativeThread.set(threadId, providerGoalFromCodex(paused.goal));
             }
           }).pipe(
@@ -9141,10 +9209,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               Effect.gen(function* () {
                 const goal = goalsByNativeThread.get(threadId);
                 if (
+                  activation.restoreWake &&
                   !activation.stopped &&
                   goalActivations.get(threadId) === activation &&
                   goal?.status === "paused" &&
-                  goal.objective === activation.wakeObjective
+                  goal.objective === activation.objective
                 ) {
                   goalsPausedForWake.add(threadId);
                   yield* emitGoalUpdate(threadId);
@@ -9160,7 +9229,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   if (goalsByNativeThread.get(threadId)?.status !== "active") {
                     yield* releaseGoalHold(threadId);
                   }
-                }),
+                }).pipe(Effect.ensuring(Deferred.succeed(activation.settled, undefined))),
               ),
             ),
           );
@@ -9303,7 +9372,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 current === null ? "No goal is set." : describeCodexGoal(current),
               );
             }
-            goalsPausedForWake.delete(threadId);
+            // activateGoal consumes the wait marker when it starts a resume.
+            if (command.type !== "resume") goalsPausedForWake.delete(threadId);
             restartLoads.delete(threadId);
             if (command.type === "clear") {
               const { cleared } = yield* client.request("thread/goal/clear", { threadId });

@@ -40,7 +40,6 @@ import {
   OrchestrationV2Command,
   type OrchestrationV2InternalCommand,
   type OrchestrationV2LimitRecoveryUpdate,
-  type OrchestrationV2Notification,
   type OrchestrationV2ServerCommand,
   type ThreadPullRequestLink,
   type ThreadPullRequestWatch,
@@ -107,7 +106,22 @@ import {
   turnItemsSinceContextBoundary,
 } from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
-import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
+import {
+  combinePullRequestWatchWakes,
+  monitorPullRequestStamps,
+  pullRequestSnapshotEndsWatch,
+  type MonitorPullRequestStamp,
+  currentLinkForWatchStamp,
+  type PullRequestWatchWake,
+} from "./pullRequestWatch.ts";
+import {
+  classifyGoalWaitInput,
+  pullRequestWaitRunId,
+  releasesGoalWait,
+  quietReleaseMessagePrefix,
+  type QuietReleaseSiblings,
+  quietReleaseWatch,
+} from "./pendingGoalWake.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -120,6 +134,8 @@ import {
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
   pendingBackgroundTurnItems,
+  pullRequestWatchHoldsCompletion,
+  pendingPullRequestRelease,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -1018,6 +1034,14 @@ function withPullRequestWatch(
   return ended === undefined ? rest : { ...rest, endedWatch: ended };
 }
 
+/** An operator stop keeps the registration history and cancels any outstanding release. */
+function stopPullRequestWatch(link: ThreadPullRequestLink): ThreadPullRequestLink {
+  const ended = withPullRequestWatch(link, undefined);
+  if (!ended.endedWatch?.pendingGoalReleaseId) return ended;
+  const { pendingGoalReleaseId: _release, ...registration } = ended.endedWatch;
+  return { ...ended, endedWatch: registration };
+}
+
 function syncedPullRequestWatch(
   existing: ThreadPullRequestWatch | undefined,
   command: {
@@ -1026,8 +1050,12 @@ function syncedPullRequestWatch(
   },
 ): ThreadPullRequestWatch | undefined {
   if (command.watch === null) return undefined;
-  // Only the agent sets `until`, so a read in flight keeps what the watch has now.
-  const watch = withUntil(command.watch, existing?.until ?? "checks");
+  // A host read can predate an explicit renewal of the same watch.
+  const watch = withWatchSettings(
+    command.watch,
+    existing?.until ?? "checks",
+    existing?.adoptedByRunId,
+  );
   // A push cleared the answer while this read was in flight, so its answer is the old head's.
   if (command.checksPendingBefore === undefined || existing?.checksPending !== undefined) {
     return watch;
@@ -1035,10 +1063,12 @@ function syncedPullRequestWatch(
   return withoutChecksAnswer(watch);
 }
 
-function withUntil(
-  watch: ThreadPullRequestWatch,
+function withWatchSettings(
+  read: ThreadPullRequestWatch,
   until: PullRequestWatchUntil | undefined,
+  adoptedByRunId: RunId | undefined,
 ): ThreadPullRequestWatch {
+  const watch = adoptedByRunId === read.adoptedByRunId ? read : { ...read, adoptedByRunId };
   if (until === undefined || until === (watch.until ?? "checks")) return watch;
   if (until === "merged") return { ...watch, until };
   const { until: _checks, ...rest } = watch;
@@ -1046,7 +1076,11 @@ function withUntil(
 }
 
 const withoutChecksAnswer = (
-  { checksPending: _answer, ...watch }: ThreadPullRequestWatch,
+  {
+    checksPending: _answer,
+    pendingGoalReleaseId: _pendingRelease,
+    ...watch
+  }: ThreadPullRequestWatch,
   pushedAt?: string,
 ): ThreadPullRequestWatch => (pushedAt === undefined ? watch : { ...watch, pushedAt });
 
@@ -1187,9 +1221,13 @@ function worktreeSetupPending(
 
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
+  skipped?: ReadonlySet<RunId>,
 ): OrchestrationV2Run | undefined {
   return queuedRunsInDeliveryOrder(projection).find(
-    (run) => run.queueHeld !== true && !pullRequestWatchWakeAwaitsRead(projection, run),
+    (run) =>
+      run.queueHeld !== true &&
+      !skipped?.has(run.id) &&
+      !pullRequestWatchWakeAwaitsRead(projection, run),
   );
 }
 
@@ -1284,69 +1322,6 @@ function usageLimitHoldsQueue(
   return resetAt != null && Date.parse(resetAt) > DateTime.toEpochMillis(now);
 }
 
-function pullRequestSnapshotEndsWatch(
-  snapshot: ThreadPullRequestLink["snapshot"],
-  watchStartedAt: ThreadPullRequestWatch["startedAt"],
-): boolean {
-  return (
-    snapshot?.state === "merged" ||
-    // A restarted watch can see a closed snapshot from before the PR reopened.
-    (snapshot?.state === "closed" &&
-      DateTime.isGreaterThanOrEqualTo(
-        DateTime.makeUnsafe(snapshot.syncedAt),
-        DateTime.makeUnsafe(watchStartedAt),
-      ))
-  );
-}
-
-type MonitorPullRequestStamp = NonNullable<
-  Extract<OrchestrationV2Notification["source"], { readonly kind: "monitor" }>["pullRequest"]
->;
-
-function monitorPullRequestStamps(
-  source: OrchestrationV2Notification["source"] | undefined,
-): ReadonlyArray<MonitorPullRequestStamp> {
-  if (source?.kind !== "monitor" || source.pullRequest === undefined) return [];
-  return [source.pullRequest, ...(source.otherPullRequests ?? [])];
-}
-
-function isStalePullRequestWatchStamp(
-  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
-  stamp: MonitorPullRequestStamp,
-): boolean {
-  const link = threadPullRequestsOf(projection.thread).find(
-    (candidate) =>
-      candidate.source !== "stack-dismissed" && threadPullRequestKeysEqual(candidate, stamp),
-  );
-  if (link === undefined) return true;
-  if (stamp.watchEnded === true) {
-    // The final notice outlives its watch, but a replacement watch supersedes it.
-    const latestWatch = link.watch ?? link.endedWatch;
-    return latestWatch?.startedAt !== stamp.watchStartedAt;
-  }
-  if (link.watch === undefined) {
-    // A watch the server ended with a final notice still owes the wakes it queued before it.
-    const endedWithNotice = projection.messages.some((message) =>
-      monitorPullRequestStamps(message.notification?.source).some(
-        (ending) =>
-          ending.watchEnded === true &&
-          ending.watchStartedAt === stamp.watchStartedAt &&
-          threadPullRequestKeysEqual(ending, stamp),
-      ),
-    );
-    return (
-      !endedWithNotice ||
-      link.endedWatch?.startedAt !== stamp.watchStartedAt ||
-      pullRequestSnapshotEndsWatch(link.snapshot, stamp.watchStartedAt)
-    );
-  }
-  return (
-    link.watch.startedAt !== stamp.watchStartedAt ||
-    (stamp.headSha !== null && link.watch.headSha !== stamp.headSha) ||
-    pullRequestSnapshotEndsWatch(link.snapshot, link.watch.startedAt)
-  );
-}
-
 /**
  * A push cleared the answer of every watch this wake names, and none has read its new head yet. The
  * wake waits for those reads, which start the queue again; later queued work goes ahead of it. A
@@ -1359,7 +1334,7 @@ function pullRequestWatchWakeAwaitsRead(
   // Sections already stale are dropped when the wake starts, so only the others decide.
   const stamps = monitorPullRequestStamps(
     projection.messages.find((message) => message.id === run.userMessageId)?.notification?.source,
-  ).filter((stamp) => !isStalePullRequestWatchStamp(projection, stamp));
+  ).filter((stamp) => currentLinkForWatchStamp(projection, stamp) !== undefined);
   return (
     stamps.length > 0 &&
     stamps.every(
@@ -1378,18 +1353,6 @@ function pullRequestWatchWakeAwaitsRead(
   );
 }
 
-function isStalePullRequestWatchWake(
-  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
-  run: OrchestrationV2Run,
-): boolean {
-  const stamps = monitorPullRequestStamps(
-    projection.messages.find((message) => message.id === run.userMessageId)?.notification?.source,
-  );
-  return (
-    stamps.length > 0 && stamps.every((stamp) => isStalePullRequestWatchStamp(projection, stamp))
-  );
-}
-
 /**
  * A queued wake covering several pull requests, rebuilt from the ones still current, or
  * undefined when it needs no change.
@@ -1401,9 +1364,12 @@ function currentPullRequestWatchWake(
   const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
   const stamps = monitorPullRequestStamps(message?.notification?.source);
   if (message === undefined || stamps.length < 2) return undefined;
-  const current = stamps.filter((stamp) => !isStalePullRequestWatchStamp(projection, stamp));
+  const current = stamps.filter(
+    (stamp) => currentLinkForWatchStamp(projection, stamp) !== undefined,
+  );
   const [first, ...rest] = current;
   if (first === undefined || rest.length === stamps.length - 1) return undefined;
+  const retainedSource = current.find((stamp) => stamp.sourceRunId)?.sourceRunId;
   const sections = current.flatMap(({ section }) => (section === undefined ? [] : [section]));
   if (sections.length !== current.length) return undefined;
   const wake = combinePullRequestWatchWakes(
@@ -1417,6 +1383,7 @@ function currentPullRequestWatchWake(
     text: wake.text,
     notification: {
       ...wake.notification,
+      ...(retainedSource !== undefined && { sourceRunId: retainedSource }),
       source: {
         kind: "monitor",
         pullRequest: rest.length === 0 ? withoutSection(first) : first,
@@ -1468,6 +1435,31 @@ function queuedRunCancellationEvents(
       providerInstanceId: run.providerInstanceId,
       occurredAt: now,
       payload: { ...rootNode, status: "cancelled", completedAt: now },
+    });
+  }
+  return events;
+}
+
+/** These events commit with the starting run. Enqueuing a wake leaves its alternatives intact. */
+function satisfyQuietReleaseSiblings(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "nodes" | "attempts">,
+  siblings: QuietReleaseSiblings | undefined,
+  now: DateTime.Utc,
+): ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> {
+  if (!siblings) return [];
+  const events = siblings.queued.flatMap((run) =>
+    queuedRunCancellationEvents(projection, run, now),
+  );
+  for (const link of siblings.deferred) {
+    const { pendingGoalReleaseId: _satisfied, ...registration } = pendingPullRequestRelease(link)!;
+    events.push({
+      type: "thread.pull-request-link-updated",
+      threadId: projection.thread.id,
+      providerInstanceId: projection.thread.providerInstanceId,
+      occurredAt: now,
+      payload: link.watch
+        ? { ...link, watch: registration }
+        : { ...link, endedWatch: registration },
     });
   }
   return events;
@@ -2848,16 +2840,57 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
-      while (
-        storedQueuedRun !== undefined &&
-        isStalePullRequestWatchWake(projection, storedQueuedRun)
-      ) {
+      let satisfiedReleases: QuietReleaseSiblings | undefined;
+      const queuedWatchDisposition = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+        const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+        if (!message) return "ready" as const;
+        if (
+          message.creationSource === "server" &&
+          message.createdBy === "agent" &&
+          message.id.startsWith(quietReleaseMessagePrefix)
+        ) {
+          const release = quietReleaseWatch(projection.thread, message);
+          if (!release) return "stale" as const;
+          return yield* releasesGoalWait(projectionStore, projection.thread, release).pipe(
+            Effect.map((result): "stale" | "ready" | "wait-sibling" => {
+              if (!result) return "stale";
+              if (result.blocked) return "wait-sibling";
+              satisfiedReleases = result.siblings;
+              return "ready";
+            }),
+            Effect.catch((cause) =>
+              Effect.logWarning("Retrying queued PR release eligibility", {
+                threadId,
+                runId: run.id,
+                cause,
+              }).pipe(Effect.as("retry-release" as const)),
+            ),
+          );
+        }
+        const stamps = monitorPullRequestStamps(message.notification?.source);
+        return stamps.length > 0 &&
+          stamps.every((stamp) => currentLinkForWatchStamp(projection, stamp) === undefined)
+          ? ("stale" as const)
+          : ("ready" as const);
+      });
+      const blockedReleases = new Set<RunId>();
+      while (storedQueuedRun !== undefined) {
+        const disposition = yield* queuedWatchDisposition(storedQueuedRun);
+        if (disposition === "wait-sibling") {
+          if (options?.queuedRunId) return "retry-release" as const;
+          blockedReleases.add(storedQueuedRun.id);
+          storedQueuedRun = nextQueuedRun(projection, blockedReleases);
+          continue;
+        }
+        if (disposition === "retry-release") return disposition;
+        if (disposition === "ready") break;
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
         projection = yield* readCommandProjection(threadId, recentRuns);
-        storedQueuedRun = nextQueuedRun(projection);
+        storedQueuedRun = nextQueuedRun(projection, blockedReleases);
       }
+      if (!storedQueuedRun && blockedReleases.size) return "retry-release" as const;
       // A wake that outlived some of its pull requests tells only the current ones.
       const currentWake =
         storedQueuedRun === undefined
@@ -3438,6 +3471,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : "automatic-queue";
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
+        goalWaitInputKind: classifyGoalWaitInput(queuedMessage),
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
@@ -3593,6 +3627,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : "Provider or model selection changed.";
       yield* writeSystemEvents(
         [
+          ...satisfyQuietReleaseSiblings(projection, satisfiedReleases, now),
           ...(selectionChanged
             ? [
                 {
@@ -3769,12 +3804,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   // A provider failure hold leaves buffered wakes unheld, so a second pass starts the first one.
-  const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
+  const advanceQueue = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
     startNextQueuedRunOnce(...args).pipe(
-      Effect.flatMap((wakeLeftUnheld) =>
-        wakeLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
+      Effect.filterOrElse(
+        (result) => result !== true,
+        () => startNextQueuedRunOnce(args[0]),
       ),
     );
+  const releaseRetries = yield* FiberMap.make<ThreadId>();
+  const startNextQueuedRun = Effect.fnUntraced(function* (
+    ...args: Parameters<typeof startNextQueuedRunOnce>
+  ) {
+    if ((yield* advanceQueue(...args)) !== "retry-release") return;
+    const [threadId] = args;
+    // Leave the run queued and release the dispatch lock between attempts.
+    yield* Effect.gen(function* () {
+      for (let delay = 1; ; delay = Math.min(delay * 2, 30)) {
+        yield* Effect.sleep(Duration.seconds(delay));
+        if ((yield* threadDispatch.withLock(threadId, advanceQueue(...args))) !== "retry-release")
+          return;
+      }
+    }).pipe(FiberMap.run(releaseRetries, threadId, { onlyIfMissing: true }));
+  });
 
   const readContinuationStartRetry = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -4752,7 +4803,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
           ),
         );
-      const { others = [], wake, ...primary } = command;
+      const modeBlocked = isRuntimeModeAbove(
+        thread.runtimeMode,
+        runtimeModeCeiling?.maxRuntimeMode,
+      );
+      let retryEnded = false;
+      const retryingRelease = command.retryGoalRelease;
+      if (retryingRelease) {
+        const key = normalizeThreadPullRequestKey(command);
+        const link = threadPullRequestsOf(thread).find((candidate) =>
+          threadPullRequestKeysEqual(candidate, key),
+        );
+        const pending = link && pendingPullRequestRelease(link);
+        if (modeBlocked || !pending || pending.startedAt !== command.startedAt) return;
+        retryEnded = !link?.watch;
+        command = {
+          type: command.type,
+          commandId: command.commandId,
+          threadId: thread.id,
+          ...key,
+          startedAt: pending.startedAt,
+          watch: link?.watch ?? null,
+          ...(retryEnded && { endedWatch: pending }),
+        };
+      }
+      const { others = [], wake: requestedWake, ...primary } = command;
+      let wake = requestedWake;
       const entries = [
         { ...primary, includesRemarks: wake?.includesRemarks },
         ...others.map((other) => ({
@@ -4776,12 +4852,68 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.handoff?.state === "departing" ||
         thread.handoff?.state === "departed" ||
         isProviderNativeSubagentThread(thread);
+      const link = entries[0]!.link;
+      const registration = retryEnded ? link?.endedWatch : link?.watch;
+      let deferredRelease: MessageId | undefined;
+      let satisfiedReleases: QuietReleaseSiblings | undefined;
+      let quietOwner: RunId | undefined;
+      // The watch update and its last-wait notification commit together, including a silent end.
+      if (
+        !inactive &&
+        !wake &&
+        others.length === 0 &&
+        link &&
+        registration?.startedAt === command.startedAt
+      ) {
+        const release = { ...link, watch: registration };
+        const next = syncedPullRequestWatch(registration, command);
+        if (
+          (pullRequestWatchHoldsCompletion(release) ||
+            (registration.pendingGoalReleaseId &&
+              (!next || registration.headSha === next.headSha))) &&
+          !pullRequestWatchHoldsCompletion({ ...link, watch: next })
+        ) {
+          const eligibility = yield* releasesGoalWait(projectionStore, thread, release).pipe(
+            mapDispatchError(command),
+          );
+          if (eligibility?.blocked) {
+            if (retryingRelease) return;
+            // Keep the claim so this release can still resume the goal once its sibling goes.
+            deferredRelease =
+              registration.pendingGoalReleaseId ??
+              MessageId.make(`${quietReleaseMessagePrefix}${command.commandId}`);
+          } else if (eligibility) {
+            quietOwner = eligibility.owner;
+            satisfiedReleases = eligibility.siblings;
+            const messageId =
+              registration.pendingGoalReleaseId ??
+              MessageId.make(`${quietReleaseMessagePrefix}${command.commandId}`);
+            if (modeBlocked) deferredRelease = messageId;
+            else
+              wake = {
+                messageId,
+                text: next
+                  ? `The wait for checks on pull request #${link.number} (${link.url}) has ended. The pull request is still watched.`
+                  : `The watch on pull request #${link.number} (${link.url}) has ended.`,
+                notification: {
+                  source: { kind: "monitor" },
+                  outcome: "updated",
+                  summary: `#${link.number}: PR wait ended`,
+                },
+              };
+          }
+        }
+      }
       // An idle thread dispatches immediately, bypassing queued-wake validation.
       const outdated = entries.map(
         ({ entry, link }) =>
-          wake?.notification.source.kind === "monitor" &&
+          (quietOwner !== undefined || wake?.notification.source.kind === "monitor") &&
           entry.watch !== null &&
-          pullRequestSnapshotEndsWatch(link?.snapshot ?? null, entry.startedAt),
+          pullRequestSnapshotEndsWatch(
+            link?.snapshot ?? null,
+            entry.startedAt,
+            entry.watch.openObservedAt,
+          ),
       );
       // A push or rerun during the read makes its news on checks and conflicts the replaced head's,
       // and an idle thread would start it at once. The read after the push reports it instead.
@@ -4793,12 +4925,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           link?.watch?.checksPending === undefined,
       );
       if (
-        entries.some(
-          ({ entry, link }) =>
-            link?.watch?.startedAt !== entry.startedAt ||
-            (entry.watch !== null && entry.pushedAtBefore !== link.watch.pushedAt),
-        ) ||
+        entries.some(({ entry, link }) => {
+          const current = retryEnded ? link?.endedWatch : link?.watch;
+          return (
+            current?.startedAt !== entry.startedAt ||
+            (entry.watch !== null && entry.pushedAtBefore !== current.pushedAt)
+          );
+        }) ||
         (wake && (inactive || raced)) ||
+        // Retry the host read without consuming the last wait when a later close wins.
+        (quietOwner !== undefined && outdated[0]) ||
         // One wake cannot drop the news of just some of its pull requests; the sender splits it.
         (entries.length > 1 && outdated.some(Boolean))
       ) {
@@ -4809,15 +4945,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             "The pull request watch ended, its thread settled or a push replaced its head while it was read.",
         });
       }
-      for (const { entry } of entries) {
+      for (const { entry, link: previous } of entries) {
         const { includesRemarks: _, ...mutation } = entry;
-        yield* dispatchThreadMutation(mutation, events, effects);
+        const state = mutation.watch ?? mutation.endedWatch ?? previous?.watch;
+        if (state && state.pendingGoalReleaseId !== deferredRelease) {
+          const updated = { ...state, pendingGoalReleaseId: deferredRelease };
+          yield* dispatchThreadMutation(
+            mutation.watch ? { ...mutation, watch: updated } : { ...mutation, endedWatch: updated },
+            events,
+            effects,
+          );
+        } else yield* dispatchThreadMutation(mutation, events, effects);
       }
       if (wake === undefined || outdated[0]) return;
       const { sections, ...wakeMessage } = wake;
+      // Keep causal attribution on each reported registration so pruning a queued batch
+      // cannot attribute the surviving PR to a run that only watched a removed one.
+      const owners = quietOwner
+        ? [quietOwner]
+        : wake.notification.source.kind === "monitor"
+          ? yield* projectionStore.getThreadRecords(thread.id, ["runs"]).pipe(
+              Effect.flatMap(({ runs }) =>
+                Effect.forEach(entries, ({ link }) =>
+                  link?.watch
+                    ? pullRequestWaitRunId(runs, thread, [link], projectionStore)
+                    : Effect.undefined,
+                ),
+              ),
+              mapDispatchError(command),
+            )
+          : [];
+      const sourceRunId = owners.find((owner) => owner !== undefined);
       const stamps = entries.map(({ entry, key }, index) => ({
         ...key,
+        ...(entries.length > 1 && owners[index] !== undefined && { sourceRunId: owners[index] }),
         watchStartedAt: entry.startedAt,
+        ...(entry.watch?.openObservedAt && { openObservedAt: entry.watch.openObservedAt }),
         headSha: entry.includesRemarks === true ? null : (entry.watch?.headSha ?? null),
         ...(entry.watch === null ? { watchEnded: true } : {}),
         ...(entries.length > 1 && sections?.[index] !== undefined
@@ -4833,6 +4996,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           text: wakeMessage.text,
           notification: {
             ...wakeMessage.notification,
+            ...(wake.notification.source.kind === "monitor" && { sourceRunId }),
             source:
               wake.notification.source.kind === "monitor"
                 ? {
@@ -4849,6 +5013,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
         events,
         effects,
+        satisfiedReleases,
       );
     },
   );
@@ -5040,6 +5205,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is a subagent; its parent thread watches pull requests.`,
       });
     }
+    if (command.type === "thread.pull-request.watch" && !command.watching) {
+      const link = threadPullRequestsOf(thread).find((candidate) =>
+        threadPullRequestKeysEqual(candidate, command),
+      );
+      // Active releases are invalidated by ending the watch. An already-ended watch
+      // keeps the same stamp, so cancel any quiet release still queued for it.
+      if (link?.endedWatch && !link.watch) {
+        const { runs } = yield* projectionStore
+          .getThreadRecords(thread.id, ["runs"], {
+            runStatuses: ["queued"],
+          })
+          .pipe(mapDispatchError(command));
+        const releases = runs.filter((run) =>
+          run.userMessageId.startsWith(quietReleaseMessagePrefix),
+        );
+        const messages = yield* projectionStore
+          .getMessagesById(
+            thread.id,
+            releases.map((run) => run.userMessageId),
+          )
+          .pipe(mapDispatchError(command));
+        for (const run of releases) {
+          const message = messages.get(run.userMessageId);
+          const released = message && quietReleaseWatch(thread, message);
+          if (released && threadPullRequestKeysEqual(released, link)) {
+            yield* dispatchQueuedRunCancel(
+              {
+                type: "queued-run.cancel",
+                commandId: command.commandId,
+                threadId: thread.id,
+                runId: run.id,
+              },
+              events,
+            );
+          }
+        }
+      }
+    }
+    let watchRunId: RunId | undefined;
     // Agent watches use the latest executed run to catch calls racing Stop; users can still watch.
     if (
       command.type === "thread.pull-request.watch" &&
@@ -5050,6 +5254,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getThreadRecords(command.threadId, ["runs"])
         .pipe(mapDispatchError(command));
       const latest = latestExecutedRun(runs);
+      if (latest && isLiveRun(latest)) watchRunId = latest.id;
       if (latest !== null && (yield* stopReachedRun(command, command.threadId, latest.id))) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -5695,7 +5900,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             archivedAt: now,
             titleRegeneration: null,
             guestShare: null,
-            pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
+            pullRequests: thread.pullRequests?.map(stopPullRequestWatch),
             updatedAt: now,
           };
         case "thread.unarchive":
@@ -5712,7 +5917,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             limitRecovery: thread.limitRecovery
               ? { ...thread.limitRecovery, autoResume: false, snooze: false }
               : thread.limitRecovery,
-            pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
+            pullRequests: thread.pullRequests?.map(stopPullRequestWatch),
             // A settled group origin keeps anchoring its group by its reopen time, unless a later
             // drag placed it instead: then the reopen time would lift the group above that drop.
             unsettledAt: thread.activeOrderKey == null ? (thread.unsettledAt ?? null) : null,
@@ -6039,7 +6244,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : keepsTombstone
                   ? [
                       {
-                        ...withPullRequestWatch(link, undefined),
+                        ...stopPullRequestWatch(link),
                         source: "stack-dismissed" as const,
                       },
                     ]
@@ -6168,14 +6373,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : linked;
           const existing = links.find(visible);
           if (existing === undefined) return thread;
+          const userStopped = command.type === "thread.pull-request.watch" && !command.watching;
           const watch =
             command.type === "thread.pull-request-watch.sync"
               ? existing.watch?.startedAt === command.startedAt
                 ? syncedPullRequestWatch(existing.watch, command)
                 : existing.watch
-              : !command.watching
+              : userStopped
                 ? undefined
-                : withUntil(
+                : withWatchSettings(
                     existing.watch ?? {
                       startedAt,
                       headSha: null,
@@ -6220,19 +6426,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       wakes: 0,
                     },
                     command.until,
+                    watchRunId ?? existing.watch?.adoptedByRunId,
                   );
-          if (watch === existing.watch && links === linked) return thread;
           const final =
             command.type === "thread.pull-request-watch.sync" && watch === undefined
               ? command.endedWatch
               : undefined;
+          if (
+            watch === existing.watch &&
+            links === linked &&
+            !(userStopped && pendingPullRequestRelease(existing)) &&
+            final?.pendingGoalReleaseId === existing.endedWatch?.pendingGoalReleaseId
+          )
+            return thread;
+          const next = userStopped
+            ? stopPullRequestWatch(existing)
+            : withPullRequestWatch(final ? { ...existing, watch: final } : existing, watch);
           return {
             ...thread,
-            pullRequests: links.map((link) =>
-              link === existing
-                ? withPullRequestWatch(final ? { ...link, watch: final } : link, watch)
-                : link,
-            ),
+            pullRequests: links.map((link) => (link === existing ? next : link)),
             updatedAt: command.type === "thread.pull-request.watch" ? now : thread.updatedAt,
           };
         }
@@ -7894,6 +8106,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       rootNodeId: nextRootNodeId,
       activeAttemptId: nextAttemptId,
       userMessageId: input.messageId,
+      goalWaitInputKind: classifyGoalWaitInput({ ...input, role: "user" }),
       status: "starting",
       contextHandoffId: restartHandoff?.id ?? targetRun.contextHandoffId,
     };
@@ -8176,6 +8389,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    satisfiedReleases?: QuietReleaseSiblings,
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
     const keepRunIds = [
@@ -8824,8 +9038,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Deliver background results to a running goal under the thread lock so it
     // can act on them before it ends. Never interrupt or restart a turn for one.
     const noticeKind = command.notification?.source.kind;
+    // A quiet PR release waits for its own run: a failed steer leaves no follow-up to carry it,
+    // and starting a run is what retires its sibling releases.
     const goalNotice =
       command.creationSource === "server" &&
+      !command.messageId.startsWith(quietReleaseMessagePrefix) &&
       (noticeKind === "command" ||
         (command.notification?.source.kind === "monitor" &&
           command.notification.source.pullRequest !== undefined));
@@ -8886,6 +9103,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : delegatedCompletion === undefined
           ? command.text
           : delegatedCompletionWakeDetail(delegatedCompletion.taskIds, projection.subagents);
+    const inputKind = classifyGoalWaitInput({
+      role: "user",
+      text: dispatchText,
+      attachments: command.attachments,
+      creationSource: command.creationSource,
+      notification,
+      delegatedCompletion,
+    });
     const sourcePlanProjection =
       command.sourcePlanRef === undefined
         ? null
@@ -9683,6 +9908,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         userMessageId: command.messageId,
         rootNodeId,
         activeAttemptId: attemptId,
+        goalWaitInputKind: inputKind,
         status: dispatchMode.type === "defer_start" ? "preparing" : "starting",
         queuePosition: null,
         requestedAt: now,
@@ -9819,6 +10045,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }
           : null;
       const emitEvent = emit(events, command);
+      for (const event of satisfyQuietReleaseSiblings(projection, satisfiedReleases, now)) {
+        yield* emitEvent(event);
+      }
       yield* emitEvent({
         type: "provider-thread.updated",
         threadId: command.threadId,
@@ -10546,6 +10775,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       userMessageId: command.messageId,
       rootNodeId,
       activeAttemptId: attemptId,
+      goalWaitInputKind: inputKind,
       status: "starting",
       queuePosition: null,
       requestedAt: now,
@@ -15335,8 +15565,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: thread.id, cause }),
               ),
             )).messages;
-    const bufferedMessageIds = new Set(
-      queuedMessages.filter(isBufferedProviderNotification).map((message) => message.id),
+    const cancelledMessageIds = new Set(
+      queuedMessages
+        .filter(
+          (message) =>
+            isBufferedProviderNotification(message) ||
+            (message.creationSource === "server" &&
+              message.createdBy === "agent" &&
+              message.id.startsWith(quietReleaseMessagePrefix)),
+        )
+        .map((message) => message.id),
     );
     for (const run of runs) {
       // A resumed queue can have a lower ordinal than a pending continuation source.
@@ -15349,7 +15587,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* markStoppedRun({ ...input, thread, run });
       }
       if (run.status !== "queued") continue;
-      if (bufferedMessageIds.has(run.userMessageId)) {
+      if (cancelledMessageIds.has(run.userMessageId)) {
         yield* dispatchQueuedRunCancel(
           {
             type: "queued-run.cancel",
@@ -15372,7 +15610,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const pullRequests = thread.pullRequests ?? [];
-    if (pullRequests.some((link) => link.watch !== undefined)) {
+    if (pullRequests.some((link) => link.watch !== undefined || pendingPullRequestRelease(link))) {
       yield* emitEvent({
         type: "thread.pull-request-synced",
         threadId: thread.id,
@@ -15380,7 +15618,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: input.now,
         payload: {
           ...thread,
-          pullRequests: pullRequests.map((link) => withPullRequestWatch(link, undefined)),
+          pullRequests: pullRequests.map(stopPullRequestWatch),
         },
       });
     }
@@ -18827,6 +19065,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
+          (command.type === "thread.pull-request-watch.sync" &&
+            command.retryGoalRelease === true) ||
           command.type === "thread.pull-request-watch.checks-reopen" ||
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||

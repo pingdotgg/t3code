@@ -942,6 +942,8 @@ export const OrchestrationV2Run = Schema.Struct({
   modelSelection: ModelSelection,
   providerThreadId: Schema.NullOr(ProviderThreadId),
   userMessageId: MessageId,
+  /** Classification of the input that started this run, for PR waits spanning multiple turns. */
+  goalWaitInputKind: Schema.optional(Schema.Literals(["task", "control", "wake"])),
   rootNodeId: Schema.NullOr(NodeId),
   activeAttemptId: Schema.NullOr(RunAttemptId),
   status: OrchestrationV2RunStatus,
@@ -1627,9 +1629,13 @@ const PullRequestWakeSection = Schema.Struct({
 const MonitorPullRequestStamp = Schema.Struct({
   ...ThreadPullRequestKey.fields,
   watchStartedAt: IsoDateTime,
+  /** Open observation that produced a quiet check release, before it entered the queue. */
+  openObservedAt: Schema.optional(IsoDateTime),
   /** Null when the wake is not about one head, so a newer push does not outdate it. */
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   watchEnded: Schema.optional(Schema.Boolean),
+  /** The run responsible for this part of a batched notice, in case other parts go stale. */
+  sourceRunId: Schema.optional(RunId),
   /** Set on a wake covering several pull requests. */
   section: Schema.optional(PullRequestWakeSection),
 });
@@ -4146,6 +4152,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     ...ThreadPullRequestKey.fields,
     startedAt: IsoDateTime,
+    /** Retry only a stored release intent, using the current watch under the thread lock. */
+    retryGoalRelease: Schema.optional(Schema.Literal(true)),
     watch: Schema.NullOr(ThreadPullRequestWatch),
     /**
      * The watch's `checksPending` when this read started. A push that clears it during the read

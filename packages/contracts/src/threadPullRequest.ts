@@ -4,9 +4,11 @@ import * as Schema from "effect/Schema";
 import {
   GitRefName,
   IsoDateTime,
+  MessageId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  RunId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import {
@@ -46,6 +48,8 @@ export const ThreadPullRequestSnapshot = Schema.Struct({
   isDraft: Schema.Boolean,
   updatedAt: Schema.NullOr(IsoDateTime),
   syncedAt: IsoDateTime,
+  /** When the host summary read observed this PR closed. */
+  closedObservedAt: Schema.optional(IsoDateTime),
   closedAt: Schema.optional(Schema.NullOr(Schema.String)),
   mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
   author: Schema.optional(Schema.NullOr(PullRequestActor)),
@@ -86,6 +90,12 @@ export type ThreadPullRequestKey = typeof ThreadPullRequestKey.Type;
 
 export const ThreadPullRequestWatch = Schema.Struct({
   startedAt: IsoDateTime,
+  /** The run that explicitly requested this watch. Its start time still identifies the registration. */
+  adoptedByRunId: Schema.optional(RunId),
+  /** Start of the host read that observed this registration open. */
+  openObservedAt: Schema.optional(IsoDateTime),
+  /** Quiet release owed once runtime policy permits its turn. */
+  pendingGoalReleaseId: Schema.optional(MessageId),
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   failedChecks: Schema.Array(TrimmedNonEmptyString),
   passed: Schema.Boolean,

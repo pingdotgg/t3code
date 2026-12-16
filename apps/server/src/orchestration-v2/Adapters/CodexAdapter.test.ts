@@ -895,7 +895,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
   );
 
   // regression: #24300 a stopped shared app-server left a loaded thread's next turn pending forever
-  it.effect.each(["config/read", "turn/start"] as const)(
+  it.effect.each(["config/read", "turn/start", "thread/goal/set"] as const)(
     "fails a turn whose %s the shared app-server never answers",
     (hungMethod) =>
       Effect.gen(function* () {
@@ -904,7 +904,24 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         const { thread } = yield* openCodexHarness({
           scenario: `turn-start-unanswered-${hungMethod}`,
           client: {
-            onRequest: (method, _params, _ctrl, fallback) => {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "thread/goal/set" && hungMethod === method) {
+                const { status, threadId } = params as { status: string; threadId: string };
+                if (status === "active")
+                  return Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never));
+                return Effect.succeed({
+                  goal: {
+                    threadId,
+                    objective: "Wait for a PR",
+                    status,
+                    tokenBudget: null,
+                    tokensUsed: 0,
+                    timeUsedSeconds: 0,
+                    createdAt: 1,
+                    updatedAt: 1,
+                  },
+                });
+              }
               if (method === "config/read") {
                 configReadCount += 1;
                 if (hungMethod === "config/read" && configReadCount >= 2) {
@@ -919,7 +936,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
           },
         });
         const outcome = yield* thread
-          .startTurn("Hello")
+          .startTurn(hungMethod === "thread/goal/set" ? "/goal Wait for a PR" : "Hello")
           .pipe(
             Effect.exit,
             Effect.timeoutOption("5 minutes"),
@@ -4639,7 +4656,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
           },
         },
       );
-      yield* thread.turn("Start bg.");
+      const { turn } = yield* thread.turn("Start bg.");
       yield* Deferred.succeed(releaseCmd, undefined);
       yield* Queue.take(continuationSignal);
       yield* harness.awaitEventOf(
@@ -4658,6 +4675,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
         ["completed", "always"],
       ]);
       assert.lengthOf(continuationRequests, 1);
+      assert.equal(continuationRequests[0]?.notification?.sourceRunId, turn.runId);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -5465,12 +5483,13 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
                 }),
             },
           });
-        yield* thread.turn("Spawn child.");
+        const { turn } = yield* thread.turn("Spawn child.");
         assert.isEmpty(continuationRequests);
         yield* Deferred.succeed(finishChild, undefined);
         yield* Queue.take(continuationSignal);
         assert.equal(harness.subagents().at(-1)?.result, "NATIVE_CHILD_DONE");
         assert.include(continuationRequests[0]?.detail, "NATIVE_CHILD_DONE");
+        assert.equal(continuationRequests[0]?.notification?.sourceRunId, turn.runId);
         assert.equal(continuationRequests[0]?.delivery, "message_text");
         const pending = harness.session.hasPendingBackgroundWork!;
         assert.isTrue(yield* pending);
@@ -6357,7 +6376,7 @@ describe("CodexAdapter native goals", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("pauses a goal Codex does not continue before its run settles", () =>
+  it.effect.each([false, true])("pauses a goal after grace (wake arrived: %s)", (lateWake) =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({
         scenario: "goal-continuation-expired",
@@ -6387,37 +6406,66 @@ describe("CodexAdapter native goals", () => {
         (e) => e.providerThread.goal?.tokensUsed === 11,
       );
       assert.isEmpty(harness.terminals());
+      if (lateWake)
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("test"),
+          threadId: thread.threadId,
+          providerSessionId: "late-watch",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+          hasPendingWake: Effect.succeed(true),
+        });
       yield* TestClock.adjust("5 seconds");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.equal(
+        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.resumeOnWake ===
+          true,
+        lateWake,
+      );
       assert.deepEqual(providerGoals(harness), ["active", "active", "paused"]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect(
-    "pauses a goal at once while a delegated task will wake the thread and resumes on wake",
-    () =>
+  it.effect.each(["automatic", "explicit", "fresh"] as const)(
+    "suppresses a blank final while a goal activates with a pending wake (%s)",
+    (resume) =>
       Effect.gen(function* () {
         const lookupStarted = yield* Deferred.make<void>();
         const lookupAnswered = yield* Deferred.make<void>();
-        let turnNum = 0;
+        const wakeTurnCompleted = yield* Deferred.make<void>();
+        let turnNum = resume === "fresh" ? 1 : 0;
+        let wakeReads = 0;
+        const emptyFinal = {
+          type: "agentMessage",
+          id: "empty-wait-final",
+          text: "",
+          phase: "final_answer",
+          memoryCitation: null,
+        };
         const { harness, thread } = yield* openCodexHarness({
           scenario: "goal-paused-for-wake",
           client: {
             onRequest: (method, params, ctrl, fallback) => {
               const p = params as { readonly threadId?: string; readonly status?: string };
               if (method === "thread/goal/get") {
-                return Effect.succeed({ goal: codexGoal(p.threadId!, "paused", 10) });
+                return Effect.succeed({
+                  goal: resume === "fresh" ? null : codexGoal(p.threadId!, "paused", 10),
+                });
               }
               if (method === "thread/goal/set") {
                 const goal = codexGoal(p.threadId!, p.status!, 10);
                 return (
                   p.status === "active"
-                    ? ctrl.schedule(
-                        ctrl.emitGoalUpdated({
-                          threadId: p.threadId!,
-                          status: "active",
-                          tokensUsed: 10,
-                        }),
+                    ? Deferred.await(wakeTurnCompleted).pipe(
+                        Effect.andThen(
+                          ctrl.emitGoalUpdated({
+                            threadId: p.threadId!,
+                            status: "active",
+                            tokensUsed: 11,
+                          }),
+                        ),
                       )
                     : Effect.void
                 ).pipe(Effect.as({ goal }));
@@ -6433,11 +6481,42 @@ describe("CodexAdapter native goals", () => {
                     status: "active",
                     tokensUsed: 10,
                   });
+                  yield* controller.emitItem({
+                    threadId,
+                    turnId,
+                    phase: "completed",
+                    item: emptyFinal,
+                  });
                   yield* controller.completeTurn({ threadId, turnId, status: "completed" });
                   yield* controller.emitTurnStarted({ threadId, turnId: "goal-turn-2" });
                   return;
                 }
+                if (resume === "explicit") {
+                  yield* controller.emitItem({
+                    threadId,
+                    turnId,
+                    phase: "completed",
+                    item: {
+                      type: "imageGeneration",
+                      id: "failed-image",
+                      status: "failed",
+                      result: "",
+                      savedPath: null,
+                    },
+                  });
+                }
+                yield* controller.emitItem({
+                  threadId,
+                  turnId,
+                  phase: "completed",
+                  item: {
+                    ...emptyFinal,
+                    id: "empty-wake-final",
+                    text: resume === "explicit" ? "" : "\n",
+                  },
+                });
                 yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                yield* Deferred.succeed(wakeTurnCompleted, undefined);
               }),
             onTurnInterrupt: ({ threadId, turnId, controller }) =>
               controller.completeTurn({ threadId, turnId, status: "interrupted" }),
@@ -6451,24 +6530,52 @@ describe("CodexAdapter native goals", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer test",
           browserToolsAvailable: true,
-          hasPendingWake: Deferred.succeed(lookupStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(lookupAnswered)),
-            Effect.as(true),
-          ),
+          hasPendingWake: Effect.suspend(() => {
+            wakeReads++;
+            return resume !== "fresh" && wakeReads === 2
+              ? Deferred.succeed(lookupStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(lookupAnswered)),
+                  Effect.as(true),
+                )
+              : Effect.succeed(true);
+          }),
         });
-        const turn = yield* thread.startTurn("Delegate and wait");
-        yield* Deferred.await(lookupStarted);
-        yield* Deferred.succeed(lookupAnswered, undefined);
-        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        if (resume !== "fresh") {
+          const turn = yield* thread.startTurn("Delegate and wait");
+          yield* Deferred.await(lookupStarted);
+          assert.isEmpty(harness.terminals());
+          yield* Deferred.succeed(lookupAnswered, undefined);
+          assert.equal((yield* turn.awaitTerminal()).status, "completed");
+          assert.isTrue(
+            harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.resumeOnWake,
+          );
+          assert.isFalse(
+            assistantMessages(harness).some((event) => event.message.text.trim() === ""),
+          );
+          if (resume === "automatic") yield* thread.turn("/goal");
+        }
+        const wake = yield* thread.startTurn(
+          resume === "fresh"
+            ? `/goal ${objective}`
+            : resume === "explicit"
+              ? "/goal resume"
+              : "Child finished",
+        );
+        if (resume !== "fresh")
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            (e) =>
+              e.providerThread.goal?.status === "active" && e.providerThread.goal.tokensUsed === 11,
+          );
+        assert.isFalse(
+          assistantMessages(harness).some((event) => event.message.text.trim() === ""),
+        );
+        yield* TestClock.adjust("5 seconds");
+        assert.equal((yield* wake.awaitTerminal()).status, "completed");
         assert.isTrue(
           harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.resumeOnWake,
         );
-        yield* thread.turn("/goal");
-        yield* thread.turn("Child finished");
-        yield* harness.awaitEventOf(
-          "provider_thread.updated",
-          (e) => e.providerThread.goal?.status === "active",
-        );
+        assert.isAtLeast(wakeReads, 3, "the blank wake final checks while activation is pending");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

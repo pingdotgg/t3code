@@ -12,6 +12,7 @@ import {
   ProviderInstanceId,
   type PullRequestComment,
   type PullRequestDetail,
+  type RunId,
   PullRequestOperationError,
   SourceControlProviderKind,
   ThreadId,
@@ -272,6 +273,23 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
+  const startWatchRun = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        threadId,
+        commandId: CommandId.make(`${threadId}:wait`),
+        messageId: MessageId.make(`${threadId}:wait`),
+        text: "Wait for the pull request",
+        createdBy: "user",
+        creationSource: "web",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+    });
+
   it.effect("starts, records, and stops a pull request watch", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -388,6 +406,273 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         watching: true,
       });
       assert.isTrue((yield* watchOf)?.checksPending);
+
+      // A host read begun before the new run renewed the watch may arrive afterward.
+      const beforeRenewal = (yield* watchOf)!;
+      yield* seedProject({
+        projectId: ProjectId.make("pr-watch-project"),
+        title: "PR watch",
+        workspaceRoot: "/workspace/watch",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* TestClock.adjust("1 second");
+      yield* startWatchRun(threadId);
+      const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("pr-watch-renew"),
+        threadId,
+        ...key,
+        watching: true,
+        until: "merged",
+        link: { url, source: "agent" },
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.sync",
+        commandId: CommandId.make("pr-watch-renew-stale-read"),
+        threadId,
+        ...key,
+        startedAt: beforeRenewal.startedAt,
+        watch: { ...beforeRenewal, headSha: "abc123", checksPending: false },
+      });
+      const renewed = yield* watchOf;
+      assert.equal(renewed?.startedAt, beforeRenewal.startedAt);
+      assert.equal(renewed?.adoptedByRunId, runs[0]!.id);
+      assert.equal(renewed?.until, "merged");
+      assert.isTrue((yield* maintenance.rebuild).valid);
+      assert.deepEqual(yield* watchOf, renewed);
+    }),
+  );
+
+  const missingCheckCases = ["guaranteed", "quiet", "deferred"] as const;
+  it.effect.each(missingCheckCases)("wakes once for missing checks (%s)", (scenario) =>
+    Effect.gen(function* () {
+      const alwaysReports = scenario === "guaranteed";
+      const marker = MessageId.make("message:pr-watch-release:deferred-checks");
+      const following = yield* Deferred.make<void>();
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make(`runtime-pull-request-watch-no-checks-${scenario}`);
+      const projectId = ProjectId.make(`pr-watch-no-checks-project-${scenario}`);
+      yield* seedProject({
+        projectId,
+        title: "Watch no checks",
+        workspaceRoot: "/workspace/watch-no-checks",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`pr-watch-no-checks-create-${scenario}`),
+        threadId,
+        projectId,
+        title: "Watch no checks",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      if (!alwaysReports) yield* startWatchRun(threadId);
+      const key = { host: "github.com", repository: "pingdotgg/t3code", number: 14 };
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`pr-watch-no-checks-start-${scenario}`),
+        threadId,
+        ...key,
+        watching: true,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/14", source: "agent" },
+      });
+
+      const sibling = { ...key, number: 15 };
+      if (scenario === "deferred") {
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          threadId,
+          ...sibling,
+          commandId: CommandId.make("deferred-checks-sibling"),
+          watching: true,
+          checksPending: true,
+          link: { url: "https://github.com/pingdotgg/t3code/pull/15", source: "agent" },
+        });
+      }
+      let watchOwner: RunId | undefined;
+      if (!alwaysReports) {
+        const { runs, providerThreads } = yield* orchestrator.getThreadRecords(threadId, [
+          "runs",
+          "providerThreads",
+        ]);
+        const now = yield* DateTime.now;
+        const run = runs[0]!;
+        watchOwner = run.id;
+        const eventSink = yield* EventSink.EventSinkV2;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`wait-for-pr-goal-${scenario}`),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...providerThreads[0]!,
+                goal: { objective: "Wait for checks", status: "paused", resumeOnWake: true },
+                updatedAt: now,
+              },
+            },
+            {
+              id: EventId.make(`wait-for-pr-complete-${scenario}`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+      }
+      if (scenario === "deferred") {
+        // The quiet end of #14 is blocked by #15's live wait, so it persists its release.
+        const watch = (yield* orchestrator.getThreadShell(threadId))!.pullRequests!.find(
+          (p) => p.number === key.number,
+        )!.watch!;
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make("deferred-checks"),
+          threadId,
+          ...key,
+          startedAt: watch.startedAt,
+          watch: null,
+        });
+        const ended = (yield* orchestrator.getThreadShell(threadId))!.pullRequests!.find(
+          (p) => p.number === key.number,
+        )!;
+        assert.isUndefined(ended.watch);
+        assert.equal(ended.endedWatch?.pendingGoalReleaseId, marker);
+      }
+
+      if (scenario === "quiet") {
+        // The link saw a close after registration. The host now reports the PR reopened.
+        yield* TestClock.adjust("1 second");
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-link.sync",
+          commandId: CommandId.make("no-checks-old-close"),
+          threadId,
+          ...key,
+          snapshot: {
+            state: "closed",
+            title: "Reopened PR",
+            headBranch: "feature",
+            baseBranch: "main",
+            isDraft: false,
+            updatedAt: null,
+            syncedAt: DateTime.formatIso(yield* DateTime.now),
+          },
+          stack: null,
+        });
+      }
+      // A docs-only push that path filters keep every workflow off.
+      const headSha = "6074dd48ff";
+      const checks: PullRequestDetail["checks"] = [];
+      const host = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        layerWatchSource({
+          changes: () =>
+            Stream.fromEffect(Deferred.succeed(following, undefined)).pipe(
+              Stream.drain,
+              Stream.concat(Stream.never),
+            ),
+          detail: (input) =>
+            Effect.sync(() => {
+              const result = watchedPullRequestDetail({
+                projectId,
+                number: input.number,
+                at: "2026-10-02T12:00:00.000Z",
+              });
+              return {
+                ...result,
+                capabilities: { ...result.capabilities, checksAlwaysReport: alwaysReports },
+                headSha,
+                checks:
+                  scenario === "deferred"
+                    ? [{ name: "CI", status: "pending", description: null, url: null }]
+                    : checks,
+              };
+            }),
+        }),
+      );
+      const wakes = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["messages"]),
+        ({ messages }) =>
+          messages.filter(
+            (message) => message.notification !== undefined && message.notification !== null,
+          ),
+      );
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(Effect.provide(host));
+      if (scenario === "deferred") {
+        yield* reactor.start();
+        // The change feed opens after startup recovery has examined the marker.
+        yield* Deferred.await(following);
+        assert.isEmpty(yield* wakes);
+        const result = yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          threadId,
+          ...sibling,
+          commandId: CommandId.make("deferred-checks-unwatch"),
+          watching: false,
+        });
+        assert.isTrue(
+          result.storedEvents.some(
+            ({ event }) =>
+              event.type === "thread.pull-request-synced" &&
+              event.payload.pullRequests?.some((p) => p.number === sibling.number && !p.watch),
+          ),
+        );
+        yield* TestClock.adjust("2 minutes");
+        assert.deepEqual(
+          (yield* wakes).map((msg) => msg.id),
+          [marker],
+        );
+        yield* reactor.sweep;
+        assert.deepEqual(
+          (yield* wakes).map((msg) => msg.id),
+          [marker],
+        );
+        return;
+      }
+      const anHourOfSweeps = Effect.gen(function* () {
+        for (let pass = 0; pass < 6; pass++) {
+          yield* reactor.sweep;
+          yield* TestClock.adjust("10 minutes");
+        }
+        yield* reactor.sweep;
+      });
+
+      yield* anHourOfSweeps;
+      const told = yield* wakes;
+      assert.equal(told.length, 1, "one wake for a head with no checks");
+      assert.equal(told[0]!.notification?.sourceRunId, watchOwner);
+      const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      assert.equal(
+        runs.find((run) => run.userMessageId === told[0]!.id)?.goalWaitInputKind,
+        "wake",
+      );
+      assert.match(
+        told[0]!.text,
+        alwaysReports ? /No checks have reported/ : /wait for checks.*ended/i,
+      );
+      assert.notMatch(told[0]!.text, /\bpass/i);
+      assert.notEqual(told[0]!.notification?.outcome, "completed");
+
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`pr-watch-no-checks-end-${scenario}`),
+        threadId,
+        ...key,
+        watching: false,
+      });
     }),
   );
 
