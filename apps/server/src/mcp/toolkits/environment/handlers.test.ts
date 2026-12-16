@@ -328,3 +328,36 @@ it("preferences cuts writing-style instructions at a whole grapheme", () => {
     truncated: true,
   });
 });
+
+it.effect("t3_mcp_server_update refuses OAuth fields it would not save", () => {
+  const existing = {
+    enabled: true,
+    transport: {
+      type: "http" as const,
+      url: "https://gmailmcp.googleapis.com/mcp/v1",
+      headers: [],
+      oauth: {
+        clientId: "gmail-client",
+        clientSecret: { value: "gmail-secret", sensitive: true },
+      },
+    },
+  };
+  const oauth = {
+    clientId: "gmail-client",
+    clientSecret: { stored: true as const },
+    issuer: "https://accounts.google.com",
+    tokenEndpoint: "https://oauth2.googleapis.com/token",
+  };
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const settings = yield* Settings.ServerSettingsService;
+    const result = yield* toolkit
+      .handle("t3_mcp_server_update", {
+        name: "gmail",
+        server: { enabled: true, url: "https://gmailmcp.googleapis.com/mcp/v1", oauth },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(result.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+    expect((yield* settings.getSettings).mcpServers.gmail).toEqual(existing);
+  }).pipe(Effect.provide(layerEnvironment({ settings: { mcpServers: { gmail: existing } } })));
+});
