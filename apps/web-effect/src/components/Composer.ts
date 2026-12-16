@@ -2244,6 +2244,7 @@ export const promptEditorRecords = (
     | "attachments"
     | "replacing"
     | "previews"
+    | "unavailablePreviews"
     | "pending"
     | "reattach"
     | "annotations"
@@ -2261,6 +2262,7 @@ export const promptEditorRecords = (
       model.previews[record.attachmentId] ??
       model.replacing?.existingPreviews[record.attachmentId] ??
       null,
+    previewUnavailable: model.unavailablePreviews?.includes(record.attachmentId) === true,
     size: formatAttachmentSize(record.sizeBytes, messagesFor(locale), locale),
     video: videoMimeType(record) !== null,
     ...voiceRecord(record, locale),
@@ -9232,6 +9234,10 @@ export const ComposerNoDeps = ComposerDef.make({
     HoveredThreadChip: ($, { contextId, anchorId }) =>
       $.evolve({ threadCard: { contextId, anchorId } }),
     LeftThreadChip: ($) => $.evolve({ threadCard: null }),
+    FailedVoicePreview: ($, { id }) =>
+      $.model.unavailablePreviews?.includes(id) === true
+        ? $.model
+        : $.evolve({ unavailablePreviews: (ids) => [...(ids ?? []), id] }),
     RequestedVoiceChipSource: ($, { contextId }) => {
       const attachment = [...$.model.attachments, ...($.model.replacing?.existing ?? [])].find(
         (candidate) => attachmentContextId(candidate) === contextId,
@@ -9281,7 +9287,10 @@ export const ComposerNoDeps = ComposerDef.make({
             pending: (list) =>
               list.map((entry) => (entry.id === id ? { ...entry, previewUrl: url } : entry)),
           })
-        : $.evolve({ previews: (map) => ({ ...map, [id]: url }) });
+        : $.evolve({
+            previews: (map) => ({ ...map, [id]: url }),
+            unavailablePreviews: (ids) => ids?.filter((candidate) => candidate !== id),
+          });
       if (!open) return step;
       const entry = $.model.pending.find((candidate) => candidate.id === id);
       const name = entry?.file.name ?? $.model.attachments.find((a) => a.id === id)?.name ?? "";

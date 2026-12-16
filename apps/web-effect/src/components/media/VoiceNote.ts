@@ -22,7 +22,10 @@ import { ObserveInView } from "./MarkdownAudio.ts";
 
 export const VOICE_NOTE_TAG = "t3-voice-note";
 
-/** apps/web streams longer notes instead of reading them whole for their waveform. */
+/**
+ * apps/web streams longer notes from the server instead of reading them whole for their waveform;
+ * a staged file is already here, so it is read at any length.
+ */
 const PEAKS_MAX_SECONDS = 60;
 const PEAKS_MAX_BYTES = 44 + PEAKS_MAX_SECONDS * 32_000;
 
@@ -69,12 +72,13 @@ export const DriveVoiceNote = Mount.makeStream(
         ["error", () => report({ _tag: "error" })],
       ];
       const cached = cachedVoicePeaks(initial.name);
+      const local = audio.src.startsWith("blob:") || audio.src.startsWith("data:");
       const peaks =
         cached !== undefined
           ? Effect.sync(() => report({ _tag: "peaks", peaks: cached }))
-          : initial.seconds > PEAKS_MAX_SECONDS
+          : !local && initial.seconds > PEAKS_MAX_SECONDS
             ? Effect.void
-            : readPreviewBytes(audio.src, PEAKS_MAX_BYTES).pipe(
+            : readPreviewBytes(audio.src, local ? Number.MAX_SAFE_INTEGER : PEAKS_MAX_BYTES).pipe(
                 Effect.map((bytes) => voicePeaks(new Uint8Array(bytes))),
                 Effect.orElseSucceed((): ReadonlyArray<number> => []),
                 Effect.flatMap((peaks) => Effect.sync(() => report({ _tag: "peaks", peaks }))),

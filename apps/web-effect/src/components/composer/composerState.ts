@@ -528,6 +528,8 @@ export const ComposerModel = Schema.Struct({
   unsavedEdits: Schema.Number,
   attachments: Schema.Array(UploadedAttachment),
   previews: Schema.Record(Schema.String, Schema.String),
+  /** Draft voice notes whose URL could not be minted, which read Unavailable. */
+  unavailablePreviews: Schema.optional(Schema.Array(Schema.String)),
   /**
    * The prepared image behind a draft attachment's thumbnail, by id, as an object URL the
    * lightbox opens, as apps/web's tiles. This session only: a reload opens the thumbnail.
@@ -1039,6 +1041,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   RequestedVoiceChipSource: { contextId: Schema.String },
   /** A staged file's object URL, made to preview or play it. */
   ReceivedLocalPreview: { id: Schema.String, url: Schema.String, open: Schema.Boolean },
+  /** A draft voice note's URL could not be minted. */
+  FailedVoicePreview: { id: Schema.String },
   ClosedAttachmentPreview: {},
   PressedContextDetails: { contextId: Schema.String, anchorId: Schema.String },
   PressedPullRequestChip: { url: Schema.String },

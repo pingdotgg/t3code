@@ -47,7 +47,11 @@ import { CodexFeedbackSubmissions } from "./composer/codexFeedback.ts";
 import { HeldSendFailures } from "./composer/heldSends.ts";
 import { DraftUploads } from "../services/AttachmentUploads.ts";
 import { MEMORY_COMPOSER_CATALOG } from "../services/ComposerApi.test-fixtures.ts";
-import { CheckStashThreadMentions, ResolveLocalFilePaths } from "./composer/attachmentCommands.ts";
+import {
+  CheckStashThreadMentions,
+  PlayUploadedVideo,
+  ResolveLocalFilePaths,
+} from "./composer/attachmentCommands.ts";
 import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../lib/imageCompression.ts";
 import { permissionItems } from "./composer/ComposerControls.ts";
 import type { ProviderStatusNotice, StoredDraft } from "../domain/composer/composerSchemas.ts";
@@ -434,6 +438,44 @@ it.effect(
       assert.deepStrictEqual(s.current.model.attachments, [local]);
       assert.include(s.current.model.draft, attachmentContextId(local));
       assert.notInclude(s.current.model.draft, attachmentContextId(again));
+    }),
+);
+
+it.effect(
+  "a draft voice note whose URL can't be minted reads Unavailable at once, as apps/web (#55091)",
+  () =>
+    Effect.sync(() => {
+      const voice = {
+        type: "file" as const,
+        id: ChatAttachmentId.make("upload-voice"),
+        name: "recording-1765000000000.wav",
+        mimeType: "audio/wav",
+        sizeBytes: 44 + 32_000 * 3,
+        environmentId: memoryEnvironmentId,
+      };
+      const s = Story.start(ComposerNoDeps, props)
+        .shared(DraftReviewComments, [])
+        .shared(CodexFeedbackSubmissions, [])
+        .shared(HeldSendFailures, [])
+        .shared(DraftUploads, {});
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      s.keepPending("settings").keepPending("catalog").keepPending("notices");
+      s.send(
+        ComposerMessage.CompletedLoadComposerState({
+          draft: { text: attachmentReference(voice), attachments: [voice] },
+          stash: [],
+        }),
+      );
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      const contextId = attachmentContextId(voice);
+      const chip = () =>
+        promptEditorRecords(s.current.model, undefined).find(
+          (record) => record.contextId === contextId,
+        );
+      assert.deepInclude(chip(), { voiceSeconds: 3, previewUnavailable: false });
+      s.send(ComposerMessage.RequestedVoiceChipSource({ contextId }));
+      s.resolve(PlayUploadedVideo, ComposerMessage.FailedVoicePreview({ id: voice.id }));
+      assert.deepInclude(chip(), { previewUrl: null, previewUnavailable: true });
     }),
 );
 

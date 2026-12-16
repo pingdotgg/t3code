@@ -230,12 +230,20 @@ it("a recording's chip is apps/web's voice note, which discards itself and keeps
   const events: Array<ChipEvent> = [];
   const removed: Array<number> = [];
   let previewUrl: string | null = null;
+  let previewUnavailable = false;
   const context: ChipContext = {
     state: () => ({
       skills: [],
       models: [],
       records: [
-        { contextId: "file-1", title: "Voice", previewUrl, size: "56 KB", voiceSeconds: 1.75 },
+        {
+          contextId: "file-1",
+          title: "Voice",
+          previewUrl,
+          previewUnavailable,
+          size: "56 KB",
+          voiceSeconds: 1.75,
+        },
       ],
       locale: undefined,
     }),
@@ -260,6 +268,11 @@ it("a recording's chip is apps/web's voice note, which discards itself and keeps
   // An upload without a local copy asks for its URL once in view.
   note.dispatchEvent(new CustomEvent("requestedvoicesource"));
   assert.deepStrictEqual(events, [{ _tag: "RequestedVoiceSource", contextId: "file-1" }]);
+  // A URL that can't be minted reads Unavailable at once, as apps/web's.
+  previewUnavailable = true;
+  for (const view of context.views) view.refresh();
+  assert.strictEqual(note.getAttribute("unavailable"), "true");
+  previewUnavailable = false;
   previewUrl = "blob:http://localhost/voice";
   for (const view of context.views) view.refresh();
   assert.strictEqual(dom.querySelector("t3-voice-note"), note);

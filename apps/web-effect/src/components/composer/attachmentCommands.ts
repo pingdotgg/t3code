@@ -144,7 +144,9 @@ export class PlayUploadedVideo extends Command.Service<PlayUploadedVideo>()(
               Effect.match({
                 onSuccess: (url) =>
                   ComposerMessage.ReceivedLocalPreview({ id: attachmentId, url, open }),
-                onFailure: () => Component.noop,
+                // apps/web's voice chip reads Unavailable as soon as its URL can't be minted.
+                onFailure: () =>
+                  open ? Component.noop : ComposerMessage.FailedVoicePreview({ id: attachmentId }),
               }),
             );
     }),

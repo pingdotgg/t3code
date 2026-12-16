@@ -60,6 +60,8 @@ export interface PromptEditorRecord {
   readonly contextId: string;
   readonly title: string | null;
   readonly previewUrl: string | null;
+  /** Its preview URL could not be minted. */
+  readonly previewUnavailable?: boolean | undefined;
   /** An attachment's formatted size; its chip opens it. */
   readonly size?: string | null | undefined;
   /** A recorded voice note's length: its chip is apps/web's voice note player. */
@@ -546,6 +548,7 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
       seconds: String(seconds),
       variant: "draft",
       openable: "true",
+      unavailable: record.previewUnavailable === true ? "true" : "false",
       locale: context.state().locale ?? "",
     };
     for (const [name, value] of Object.entries(attributes)) {
