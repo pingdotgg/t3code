@@ -348,6 +348,26 @@ describe("decodePolicyChecksJson", () => {
     expect(check?.description).not.toBeNull();
   });
 
+  // Azure refuses to complete while a blocking reviewer policy waits, so checks must not read as passed.
+  it("keeps a passing build from reading as all passed while a required reviewer policy waits", () => {
+    const passingBuild = evaluation("approved", { buildId: 21959 });
+    const waitingReviewers = evaluation(
+      "queued",
+      null,
+      {},
+      {
+        type: {
+          id: "fa4e907d-c16b-4a4c-9dfa-4906e5d171dd",
+          displayName: "Minimum number of reviewers",
+        },
+      },
+    );
+    const { checks } = expectSuccess(
+      decodePolicyChecksJson(asJson([passingBuild, waitingReviewers]), { isDraft: false }),
+    );
+    expect(checks.filter((check) => check.required && check.status !== "success")).not.toEqual([]);
+  });
+
   it.each([
     {
       name: "a review gate, which waits on people",
