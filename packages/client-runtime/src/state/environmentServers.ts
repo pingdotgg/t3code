@@ -631,6 +631,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const sessions = yield* EnvironmentSessions.EnvironmentSessions;
   const registrationTokens = new Map<EnvironmentId, number>();
+  const activeConfigs = new Set<EnvironmentId>();
   const activeFetched = new Map<
     EnvironmentId,
     {
@@ -672,13 +673,27 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
           yield* SubscriptionRef.set(lists.machineCatalogs, []);
           yield* SubscriptionRef.set(lists.workspaceSnapshots, []);
         }
-        yield* RcMap.invalidate(fetched, environmentId);
+        // Keep the cleared refs shared while a cached config entry still references them;
+        // once that config entry leaves, its finalizer evicts `fetched` if still unregistered.
+        if (!activeConfigs.has(environmentId)) {
+          yield* RcMap.invalidate(fetched, environmentId);
+        }
       }),
     ),
     Effect.forkScoped,
   );
   const configs = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentServers.syncConfig")(function* (environmentId: EnvironmentId) {
+      activeConfigs.add(environmentId);
+      yield* Effect.addFinalizer(() =>
+        Effect.gen(function* () {
+          activeConfigs.delete(environmentId);
+          const entries = yield* SubscriptionRef.get(registry.entries);
+          if (!entries.has(environmentId)) {
+            yield* RcMap.invalidate(fetched, environmentId);
+          }
+        }),
+      );
       const lists = yield* RcMap.get(fetched, environmentId);
       const projection = yield* SubscriptionRef.make(Option.none<ServerConfigProjection>());
       yield* followStreamInEnvironment(
