@@ -115,3 +115,18 @@ it.effect("still starts triage when the source lookup fails", () =>
     assert.include(yield* readContext, "Could not resolve host: github.com");
   }).pipe(Effect.provide(TestLayer)),
 );
+
+it.effect("removes clean clones of earlier builds from the source cache", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const config = yield* ServerConfig.ServerConfig;
+    const source = `${config.baseDir}/source`;
+    yield* fs.makeDirectory(`${source}/${RELEASE_COMMIT}/.git`, { recursive: true });
+    yield* fs.makeDirectory(`${source}/24a5119/.git`, { recursive: true });
+    const { triage } = yield* makeTriage();
+
+    yield* triage.prepare({ client: {} });
+
+    assert.deepEqual((yield* fs.readDirectory(source)).toSorted(), [RELEASE_COMMIT]);
+  }).pipe(Effect.provide(TestLayer)),
+);
