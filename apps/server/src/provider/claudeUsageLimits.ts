@@ -39,8 +39,28 @@ const decodeSpendBudget = Schema.decodeUnknownOption(
   Schema.Struct({ enabled: Schema.Boolean, used: SpendMoney, limit: SpendMoney }),
 );
 
+// The SDK does not yet type the per-window `unifiedWindows` the CLI streams on every change.
+const UnifiedWindow = Schema.Struct({
+  utilization: Schema.Finite,
+  resetsAt: Schema.optionalKey(Schema.Finite),
+});
+const decodeUnifiedWindows = Schema.decodeUnknownOption(
+  Schema.Struct({
+    five_hour: Schema.optionalKey(UnifiedWindow),
+    seven_day: Schema.optionalKey(UnifiedWindow),
+    [OVERAGE_INCLUDED_EVENT_TYPE]: Schema.optionalKey(UnifiedWindow),
+  }),
+);
+
 export interface ClaudeScopedLimitNames {
   readonly overageIncluded: string | undefined;
+  /** The account the names came from, so a failed probe on another account cannot inherit them. */
+  readonly account?: {
+    readonly email: string | undefined;
+    readonly workspaceId: string | undefined;
+    readonly accountCheckedAt?: string | undefined;
+    readonly workspaceCheckedAt?: string | undefined;
+  };
 }
 
 export const makeClaudeScopedLimitNames = Ref.make<ClaudeScopedLimitNames>({
@@ -54,22 +74,14 @@ function scopedWindowId(displayName: string): string {
   return `${SCOPED_WINDOW_PREFIX}${scopeToken(displayName)}`;
 }
 
-/** A model-scoped weekly allowance blocks only its own model; an unknown model is not blocked. */
-export function windowLimitsModel(
-  window: Pick<ServerProviderUsageWindow, "id">,
-  model: string | null,
-): boolean {
-  if (!window.id.startsWith(SCOPED_WINDOW_PREFIX)) return true;
-  return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
-}
-
 function scopedWindow(
   displayName: string,
   usedPercent: number,
   resetsAt: string | undefined,
+  id = scopedWindowId(displayName),
 ): ServerProviderUsageWindow {
   return {
-    id: scopedWindowId(displayName),
+    id,
     kind: "weekly",
     label: displayName,
     windowDurationMins: WEEK_MINS,
@@ -163,29 +175,56 @@ function makeWindow(
   };
 }
 
-/** Stream utilization is 0-1. Drop unnamed overage buckets until probed to avoid unreconcilable rows. */
+function streamedWindow(
+  type: string,
+  utilization: number,
+  resetsAtSeconds: number | undefined,
+  names: ClaudeScopedLimitNames,
+): ServerProviderUsageWindow | undefined {
+  const usedPercent = utilization * 100;
+  const resetsAt = isoFromEpochSeconds(resetsAtSeconds);
+  if (type in WINDOWS) return makeWindow(type, usedPercent, resetsAt);
+  if (type !== OVERAGE_INCLUDED_EVENT_TYPE) return undefined;
+  // Accounts whose probe never succeeds never learn the model name; the row keeps its ID either way.
+  return scopedWindow(
+    names.overageIncluded ?? "Model-scoped",
+    usedPercent,
+    resetsAt,
+    OVERAGE_INCLUDED_EVENT_TYPE,
+  );
+}
+
+/** Stream utilization is 0-1. */
 export function claudeRateLimitEventToUpdate(
   info: SDKRateLimitInfo,
   names: ClaudeScopedLimitNames,
 ): ProviderUsageLimitsUpdate | undefined {
+  const unified = Option.getOrUndefined(
+    decodeUnifiedWindows((info as { readonly unifiedWindows?: unknown }).unifiedWindows),
+  );
+  const windows: ServerProviderUsageWindow[] = [];
+  for (const [type, entry] of Object.entries(unified ?? {})) {
+    const window = streamedWindow(
+      type,
+      entry.utilization,
+      entry.resetsAt ?? (type === info.rateLimitType ? info.resetsAt : undefined),
+      names,
+    );
+    if (window) windows.push(window);
+  }
+  // Older CLIs stream only the top-level bucket, and only past a warning threshold.
   const type: string | undefined = info.rateLimitType;
-  if (!type || typeof info.utilization !== "number") {
-    return undefined;
+  if (type && typeof info.utilization === "number") {
+    const window = streamedWindow(type, info.utilization, info.resetsAt, names);
+    if (window && !windows.some((existing) => existing.id === window.id)) windows.push(window);
   }
-  const usedPercent = info.utilization * 100;
-  const resetsAt = isoFromEpochSeconds(info.resetsAt);
-  if (type in WINDOWS) {
-    return { windows: [makeWindow(type, usedPercent, resetsAt)] };
-  }
-  if (type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded) {
-    return { windows: [scopedWindow(names.overageIncluded, usedPercent, resetsAt)] };
-  }
-  return undefined;
+  return windows.length > 0 ? { windows } : undefined;
 }
 
 /** get_usage percentages are already 0-100. */
 export function claudeUsageResponseToLimits(input: {
-  readonly response: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits">;
+  readonly response: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits"> &
+    Partial<Pick<SDKControlGetUsageResponse, "subscription_type">>;
   readonly checkedAt: string;
 }): { readonly limits: ServerProviderUsageLimits; readonly names: ClaudeScopedLimitNames } {
   const { response, checkedAt } = input;
@@ -193,7 +232,11 @@ export function claudeUsageResponseToLimits(input: {
     return {
       limits: makeUnavailableUsageLimits({
         checkedAt,
-        reason: response.rate_limits_available ? "probeFailed" : "unsupported",
+        // A plan token without the profile scope (setup-token) cannot read limits it still streams.
+        reason:
+          response.rate_limits_available || response.subscription_type
+            ? "probeFailed"
+            : "unsupported",
       }),
       names: { overageIncluded: undefined },
     };
@@ -209,7 +252,13 @@ export function claudeUsageResponseToLimits(input: {
   for (const entry of readModelScoped(response.rate_limits)) {
     if (typeof entry.utilization !== "number") continue;
     windows.push(
-      scopedWindow(entry.display_name, entry.utilization, isoFromString(entry.resets_at)),
+      scopedWindow(
+        entry.display_name,
+        entry.utilization,
+        isoFromString(entry.resets_at),
+        // Streamed and probed readings of this bucket share one row; the name is only its label.
+        overageIncluded === undefined ? OVERAGE_INCLUDED_EVENT_TYPE : undefined,
+      ),
     );
     overageIncluded ??= entry.display_name;
   }
@@ -232,10 +281,81 @@ export function claudeUsageResponseToLimits(input: {
   };
 }
 
+type ClaudeAccountIdentity = {
+  readonly email?: string | undefined;
+  readonly workspaceId?: string | undefined;
+  /** When the probe read the account, so a probe that finishes late cannot take over a newer one's names. */
+  readonly accountCheckedAt?: string | undefined;
+  /** The workspace is read separately from the account, so it carries its own read time. */
+  readonly workspaceCheckedAt?: string | undefined;
+};
+
+const readEarlier = (a: string | undefined, b: string | undefined) =>
+  a !== undefined && b !== undefined && Date.parse(a) < Date.parse(b);
+const readLater = (a: string | undefined, b: string | undefined) =>
+  readEarlier(a, b) ? b : (a ?? b);
+
+function ownsNames(names: ClaudeScopedLimitNames, identity: ClaudeAccountIdentity): boolean {
+  const owner = names.account;
+  // Not every path can read the workspace; an unknown one is not another account.
+  return (
+    owner !== undefined &&
+    owner.email === identity.email?.toLowerCase() &&
+    (owner.workspaceId === undefined ||
+      identity.workspaceId === undefined ||
+      owner.workspaceId === identity.workspaceId)
+  );
+}
+
+/** Names learned on another account are dropped before this account's probe is recorded. */
+export const claimClaudeScopedLimitNames = (
+  namesRef: Ref.Ref<ClaudeScopedLimitNames>,
+  identity: ClaudeAccountIdentity,
+): Effect.Effect<void> =>
+  Ref.update(namesRef, (names) => {
+    const email = identity.email?.toLowerCase();
+    const owner = names.account;
+    if (ownsNames(names, identity)) {
+      const workspaceRead = identity.workspaceId !== undefined;
+      return {
+        ...names,
+        account: {
+          email,
+          workspaceId: workspaceRead ? identity.workspaceId : owner?.workspaceId,
+          accountCheckedAt: readLater(identity.accountCheckedAt, owner?.accountCheckedAt),
+          workspaceCheckedAt: workspaceRead
+            ? readLater(identity.workspaceCheckedAt, owner?.workspaceCheckedAt)
+            : owner?.workspaceCheckedAt,
+        },
+      };
+    }
+    // A late probe must not take over names from a newer read of what differs: the account or the workspace.
+    const stale =
+      owner?.email === email
+        ? readEarlier(identity.workspaceCheckedAt, owner?.workspaceCheckedAt)
+        : readEarlier(identity.accountCheckedAt, owner?.accountCheckedAt);
+    if (stale) return names;
+    return {
+      overageIncluded: undefined,
+      account: {
+        email,
+        workspaceId: identity.workspaceId,
+        accountCheckedAt: identity.accountCheckedAt,
+        workspaceCheckedAt: identity.workspaceCheckedAt,
+      },
+    };
+  });
+
 export const recordClaudeUsageResponse = (
   namesRef: Ref.Ref<ClaudeScopedLimitNames>,
   input: Parameters<typeof claudeUsageResponseToLimits>[0],
+  identity: ClaudeAccountIdentity,
 ): Effect.Effect<ServerProviderUsageLimits> => {
   const { limits, names } = claudeUsageResponseToLimits(input);
-  return Ref.set(namesRef, names).pipe(Effect.as(limits));
+  // A failed probe keeps the last known names so streamed buckets keep their label.
+  if (limits.unavailable) return Effect.succeed(limits);
+  // An overlapping probe for another account may have claimed the names since this one did.
+  return Ref.update(namesRef, (current) =>
+    ownsNames(current, identity) ? { ...current, ...names } : current,
+  ).pipe(Effect.as(limits));
 };

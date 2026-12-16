@@ -182,6 +182,7 @@ interface ClaudeHarnessOptions {
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly routeModelCatalog?: ClaudeAdapter.ClaudeAdapterOptions["routeModelCatalog"];
   readonly onSessionInit?: ClaudeAdapter.ClaudeAdapterOptions["onSessionInit"];
+  readonly onUsageLimits?: ClaudeAdapter.ClaudeAdapterOptions["onUsageLimits"];
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
   readonly resolveSettings?: typeof ClaudeSdk.resolveSettings;
   readonly fileSystem?: FileSystem.FileSystem;
@@ -243,6 +244,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       ? {}
       : { routeModelCatalog: options.routeModelCatalog }),
     ...(options.onSessionInit === undefined ? {} : { onSessionInit: options.onSessionInit }),
+    ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     ...(options.installationGate === undefined
       ? {}
       : { installationGate: options.installationGate }),
@@ -8346,7 +8348,10 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     "carries a rejected wake rate limit into the continuation failure and ignores empty 0-turn lifecycle result",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
+        const usageReports: Array<unknown> = [];
+        const h = yield* makeClaudeHarness({
+          onUsageLimits: (report) => Effect.sync(() => void usageReports.push(report)),
+        });
         const resetsAt = 1790298600;
         yield* h.startTurn("Run the build in the background.");
         yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
@@ -8359,6 +8364,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             rateLimitType: "five_hour",
             resetsAt,
             overageStatus: "rejected",
+            unifiedWindows: { five_hour: { utilization: 1, resetsAt, status: "rejected" } },
           }),
         );
         assert.lengthOf(h.continuationRequests, 0);
@@ -8400,6 +8406,8 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         if (terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, "usage_limit");
         assert.equal(terminal.failure.resetAt, "2026-09-25T01:10:00.000Z");
+        // The buffered wake event replays into the continuation; its limits apply once.
+        assert.lengthOf(usageReports, 1);
         const pause = yield* h.harness.awaitEventOf(
           "turn_item.updated",
           (e) =>
