@@ -1,4 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProviderUsageLimits,
+} from "@t3tools/contracts";
+import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -74,7 +82,7 @@ describe("Cursor usage limits", () => {
         ],
       ]);
       expect(limits.windows[0]?.usedPercent).toBe(37);
-    }),
+    }).pipe(Effect.provide(Digest.layerWebCrypto)),
   );
 
   it.effect("does not send an API key to a custom endpoint", () =>
@@ -94,6 +102,81 @@ describe("Cursor usage limits", () => {
         expect(limits.unavailable?.reason).toBe("unsupported");
         expect(limits.unavailable?.message).toContain("default Cursor endpoint");
       }
-    }),
+    }).pipe(Effect.provide(Digest.layerWebCrypto)),
+  );
+
+  it.effect("merges one Cursor login across linked environments without an email", () =>
+    Effect.gen(function* () {
+      const users: Record<string, string> = {
+        "duke-key": "auth0|user_shared",
+        "miniplex-key": "auth0|user_shared",
+        "other-key": "auth0|user_other",
+      };
+      const read = (apiKey: string) =>
+        readCursorUsageLimits({ apiEndpoint: "" }, { CURSOR_API_KEY: apiKey }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => {
+              const key = request.headers.authorization?.replace("Bearer ", "") ?? "";
+              const claims = Buffer.from(JSON.stringify({ sub: users[key], key })).toString(
+                "base64url",
+              );
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json(
+                    request.url.endsWith("/auth/exchange_user_api_key")
+                      ? { accessToken: `header.${claims}.signature` }
+                      : { planUsage: { totalPercentUsed: 96 } },
+                  ),
+                ),
+              );
+            }),
+          ),
+        );
+      const [duke, miniplex, other] = yield* Effect.all([
+        read("duke-key"),
+        read("miniplex-key"),
+        read("other-key"),
+      ]);
+      expect(duke.credentialFingerprint).toMatch(/^account:[0-9a-f]{64}$/);
+      expect(JSON.stringify([duke, other])).not.toContain("user_");
+
+      const provider = (usageLimits: ServerProviderUsageLimits) => ({
+        instanceId: ProviderInstanceId.make("grok_build_2"),
+        driver: ProviderDriverKind.make("cursor"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready" as const,
+        auth: { status: "authenticated" as const },
+        checkedAt,
+        models: [],
+        slashCommands: [],
+        skills: [],
+        usageLimits,
+      });
+      const accounts = (second: ServerProviderUsageLimits) =>
+        collectLimitAccounts(
+          new Map([
+            [
+              EnvironmentId.make("duke"),
+              {
+                entry: { target: { label: "Duke" } },
+                serverConfig: { providers: [provider(duke)] },
+              },
+            ],
+            [
+              EnvironmentId.make("miniplex"),
+              {
+                entry: { target: { label: "Miniplex" } },
+                serverConfig: { providers: [provider(second)] },
+              },
+            ],
+          ]),
+        );
+      expect(accounts(miniplex)).toHaveLength(1);
+      expect(accounts(other)).toHaveLength(2);
+    }).pipe(Effect.provide(Digest.layerWebCrypto)),
   );
 });
