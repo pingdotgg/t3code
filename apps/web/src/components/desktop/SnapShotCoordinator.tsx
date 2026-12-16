@@ -23,7 +23,7 @@ import {
   useHandleNewThread,
 } from "../../hooks/useHandleNewThread";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
-import { useLocalStorage, writeLocalStorageValue } from "../../hooks/useLocalStorage";
+import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
@@ -253,25 +253,6 @@ function Active() {
     routeDraftId,
     routeThreadRef,
   } = useHandleNewThread();
-  const [lastUsedProjectKey, setLastUsedProjectKey] = useLocalStorage(
-    LAST_USED_PROJECT_STORAGE_KEY,
-    null,
-    lastUsedProjectKeySchema,
-  );
-  const currentProject = activeThread ?? activeDraftThread;
-  const currentProjectKey = currentProject
-    ? scopedProjectKey({
-        environmentId: currentProject.environmentId,
-        projectId: currentProject.projectId,
-      })
-    : null;
-  const rememberProject = useEffectEvent((projectKey: string) => {
-    if (projectKey !== lastUsedProjectKey) setLastUsedProjectKey(projectKey);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist route changes without overwriting project choices from other tabs.
-  useEffect(() => {
-    if (currentProjectKey) rememberProject(currentProjectKey);
-  }, [currentProjectKey]);
   const captureSound = useClientSettings((settings) =>
     settings.snapShotPlaySound ? settings.snapShotSound : null,
   );
@@ -553,20 +534,42 @@ function Active() {
   return null;
 }
 
-export function SnapShotCoordinator() {
-  const enabled = useClientSettings((s) => s.snapShotEnabled);
-  const [activated, setActivated] = useState(() => enabled && Boolean(getDesktopSnapShotBridge()));
-  if (!activated && enabled && getDesktopSnapShotBridge()) setActivated(true);
+function useRememberLastUsedProject() {
   const route = useThreadRouteTarget();
-  const target = route ? (route.kind === "server" ? route.threadRef : route.draftId) : "";
-  const workspace = useThreadWorkspace(typeof target === "string" ? null : target);
-  const draft = useComposerDraftStore((s) => (target ? s.getDraftThread(target) : null));
-  const project = workspace && typeof target !== "string" ? { ...target, ...workspace } : draft;
-  const key = project && scopedProjectKey(project);
+  const routeThreadRef = route?.kind === "server" ? route.threadRef : null;
+  const workspace = useThreadWorkspace(routeThreadRef);
+  const draftProjectKey = useComposerDraftStore((store) => {
+    const draft = route
+      ? store.getDraftThread(route.kind === "server" ? route.threadRef : route.draftId)
+      : null;
+    return draft ? scopedProjectKey(draft) : null;
+  });
+  const projectKey =
+    routeThreadRef && workspace
+      ? scopedProjectKey({
+          environmentId: routeThreadRef.environmentId,
+          projectId: workspace.projectId,
+        })
+      : draftProjectKey;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist route changes without overwriting project choices from other tabs.
   useEffect(() => {
-    if (key && key !== readLastUsedProjectKey())
-      writeLocalStorageValue(LAST_USED_PROJECT_STORAGE_KEY, key, null, lastUsedProjectKeySchema);
-  }, [key]);
+    if (projectKey && projectKey !== readLastUsedProjectKey()) {
+      writeLocalStorageValue(
+        LAST_USED_PROJECT_STORAGE_KEY,
+        projectKey,
+        null,
+        lastUsedProjectKeySchema,
+      );
+    }
+  }, [projectKey]);
+}
+
+export function SnapShotCoordinator() {
+  useRememberLastUsedProject();
+  const enabled = useClientSettings((settings) => settings.snapShotEnabled);
+  const available = enabled && getDesktopSnapShotBridge() !== undefined;
+  // Stays mounted once used so pending captures keep their route target across a toggle.
+  const [activated, setActivated] = useState(available);
+  if (available && !activated) setActivated(true);
   return activated ? <Active /> : null;
 }

@@ -18,7 +18,8 @@ import {
   hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import { useHandleNewThread } from "../../hooks/useHandleNewThread";
+import { LAST_USED_PROJECT_STORAGE_KEY, useHandleNewThread } from "../../hooks/useHandleNewThread";
+import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import {
   __resetClientSettingsPersistenceForTests,
   __setClientSettingsForTests,
@@ -42,6 +43,7 @@ import {
 
 vi.mock(import("../../hooks/useSettings"), { spy: true });
 vi.mock(import("../../hooks/useHandleNewThread"), { spy: true });
+vi.mock(import("../../hooks/useThreadRouteTarget"), { spy: true });
 vi.mock(import("../../lib/snapShotSound"), { spy: true });
 vi.mock(import("../../lib/imageCompression"), { spy: true });
 
@@ -328,5 +330,22 @@ describe("snapshot destination ownership", () => {
         "window.png",
       ]),
     );
+  });
+
+  it("remembers the route's project without starting SnapShot while it is off", async () => {
+    using _env = setup();
+    using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, snapShotEnabled: false });
+    const projectRef = scopeProjectRef(environmentId, ProjectId.make("remembered-project"));
+    const draftId = DraftId.make("remembered-draft");
+    useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, draftId);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "draft", draftId });
+
+    await using _screen = await render(createElement(SnapShotCoordinator));
+
+    expect(JSON.parse(localStorage.getItem(LAST_USED_PROJECT_STORAGE_KEY) ?? "null")).toBe(
+      `${environmentId}:remembered-project`,
+    );
+    expect(useHandleNewThread).not.toHaveBeenCalled();
   });
 });
