@@ -1080,6 +1080,8 @@ export function ProviderInstanceCard({
           : (readConfigString(instance.config, "registryIconUrl") ?? undefined)
       }
       showBadge={Boolean(accentColor)}
+      // Keeps provider names lined up in the settings list.
+      badgePlacement="overlap"
       className="size-5"
       size="compact"
       iconClassName="size-4 text-foreground/80"
