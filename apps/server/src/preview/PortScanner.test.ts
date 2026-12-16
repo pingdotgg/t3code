@@ -1075,6 +1075,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
     const cliThread = ThreadId.make("thread-cli");
     const terminalThread = ThreadId.make("thread-terminal");
     let reused = false;
+    let markerQueryFails = false;
     // Ports: 43130 = A87A (shared by threadA, threadB, and unowned PID 4500),
     // 43131 = A87B (agent CLI), 43132 = A87C (terminal).
     const procTcp = [
@@ -1170,6 +1171,12 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
               if (input.command.endsWith("powershell.exe")) {
                 const script = Buffer.from(input.args.at(-1) ?? "", "base64").toString("utf16le");
                 if (script.includes(PortScanner.AGENT_MCP_SERVER_ENV)) {
+                  if (markerQueryFails) {
+                    return Effect.succeed({
+                      ...processOutput(""),
+                      code: ChildProcessSpawner.ExitCode(1),
+                    });
+                  }
                   const requested = (input.stdin ?? "").split(",");
                   return Effect.succeed(
                     processOutput(requested.map((pid) => `${pid}\t1\t0\t\tnode`).join("\r\n")),
@@ -1226,6 +1233,11 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
         terminalId: "term-1",
         processIds: [4400],
       });
+
+      // A failed read of the MCP server marker keeps the servers it could not rule out.
+      markerQueryFails = true;
+      expect(yield* scanner.hasAgentServerForThreads(new Set([threadA]))).toBe(true);
+      markerQueryFails = false;
 
       // Both threads sharing port 43130 with an unowned listener are still detected.
       expect(yield* scanner.hasAgentServerForThreads(new Set([threadA]))).toBe(true);

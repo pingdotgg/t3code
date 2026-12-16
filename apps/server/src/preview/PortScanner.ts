@@ -754,16 +754,20 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
               candidates,
               AGENT_MCP_SERVER_ENV,
             ).pipe(
-              Effect.map((servers) =>
-                servers === null
-                  ? null
-                  : new Map(
-                      [...listeners].map(([pid, listener]) => [
-                        pid,
-                        servers.get(pid)?.value ? null : listener,
-                      ]),
-                    ),
-              ),
+              Effect.orElseSucceed(() => null),
+              Effect.map((servers) => {
+                // Unmarked is main's attribution, so a failed read keeps the listeners and retries.
+                if (servers === null) {
+                  requestedAgentScan += 1;
+                  return listeners;
+                }
+                return new Map(
+                  [...listeners].map(([pid, listener]) => [
+                    pid,
+                    servers.get(pid)?.value ? null : listener,
+                  ]),
+                );
+              }),
             );
       }),
       Effect.orElseSucceed(() => null),
