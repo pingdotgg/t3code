@@ -42,6 +42,7 @@ export const linkedThreadState = (view: LinkedThreadView | null): LinkedThreadSt
 /** A view that has read nothing yet. */
 export const emptyLinkedThreadView: LinkedThreadView = {
   thread: initialThreadStreamState,
+  snapshot: null,
   error: null,
   history: { loading: false, failed: false },
   loadedHistory: null,
@@ -111,10 +112,11 @@ const make = Effect.gen(function* () {
         const input = { environmentId: linkedEnvironmentId, threadId };
         let last = previous ?? emptyLinkedThreadView;
         return followLinkedThread({
-          items: ({ acceptTextDeltas }) =>
+          items: ({ acceptTextDeltas, ifSnapshotMatches }) =>
             rpc.follow((client) =>
               client[WS_METHODS.peerLinksSubscribeThread]({
                 ...input,
+                ifSnapshotMatches,
                 acceptCompactTurnItems: true,
                 acceptDedupedBodies: true,
                 ...(acceptTextDeltas ? { acceptTextDeltas: true } : {}),

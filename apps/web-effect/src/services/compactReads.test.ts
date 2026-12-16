@@ -52,6 +52,8 @@ it.effect(
         {
           environmentId: "linked",
           threadId: "thread-1",
+          // A first read retains no snapshot, so the environment sends one.
+          ifSnapshotMatches: null,
           acceptCompactTurnItems: true,
           acceptDedupedBodies: true,
           acceptTextDeltas: true,
