@@ -386,6 +386,18 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
   discardAttachmentFiles(attachments);
 }
 
+/** Moves one draft's attachments after another's, keeping their files and uploads. */
+export function moveDraftAttachments(from: string, to: string, environmentId: EnvironmentId): void {
+  const moving = readDraftAttachments(from);
+  if (moving.length === 0) return;
+  // One write, so the upload sync never sees them missing and cancels their uploads.
+  const { [from]: _moved, ...rest } = appAtomRegistry.get(draftsAtom);
+  appAtomRegistry.set(draftsAtom, {
+    ...rest,
+    [to]: { environmentId, attachments: [...readDraftAttachments(to), ...moving] },
+  });
+}
+
 /** Puts attachments back in the draft ahead of any picked since, e.g. after a failed send. */
 export function restoreDraftAttachments(
   key: string,

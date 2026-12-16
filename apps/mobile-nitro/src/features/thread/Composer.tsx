@@ -96,7 +96,6 @@ import {
   addPastedTextAttachment,
   addVoiceRecording,
   attachmentSendBlockReason,
-  clearDraftAttachments,
   type DraftAttachment,
   discardAttachmentFiles,
   draftImportsPending,
@@ -133,6 +132,7 @@ import { declineForSend } from "../../state/threadRequests.ts";
 import {
   armLiveActivityForThread,
   endQueuedRunEdit,
+  queuedRunEditDraftKey,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
   type ThreadRunControls,
@@ -529,11 +529,9 @@ export function useComposerQuoteLocked(ref: ScopedThreadRef) {
   return useSyncExternalStore(globalVoiceSession.subscribe, () => hasQueuedDictationSend(key));
 }
 
-/** Puts `text` in the thread's composer, if it is on screen. */
-export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
-  const key = draftKeyOf(ref);
-  globalVoiceSession.cancel(key);
-  draftLoaders.get(key)?.replace(text);
+/** Stops dictation into the thread's composer, so it cannot land in a draft opened meanwhile. */
+export function cancelComposerDictation(ref: ScopedThreadRef): void {
+  globalVoiceSession.cancel(draftKeyOf(ref));
 }
 
 /** Puts `text` in the thread's composer now if it is on screen, else its saved draft. */
@@ -626,7 +624,12 @@ export const Composer = memo(function Composer(props: {
       : props.bottomInset + 8;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const editor = useRef<ComposerEditorHandle | null>(null);
-  const composerKey = draftKeyOf(props.threadRef);
+  const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
+  // Which thread composer is on screen; while a queued message is edited, its text, mentions and
+  // attachments live under `composerKey` so the thread's own unsent draft is left alone.
+  const threadDraftKey = draftKeyOf(props.threadRef);
+  const composerKey =
+    queuedEdit === null ? threadDraftKey : queuedRunEditDraftKey(props.threadRef, queuedEdit.runId);
   const [draft, setDraft] = useState(() => readComposerDraft(composerKey).text);
   const draftRef = useRef(draft);
   const selection = useRef<Selection | null>(null);
@@ -651,7 +654,6 @@ export const Composer = memo(function Composer(props: {
     expanded: false,
     inlineWidth: 0,
   });
-  const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
   // Resolved once and shared, so the command menu and its hooks don't each subscribe again.
   const picks = useThreadPicks(props.threadRef);
@@ -776,8 +778,15 @@ export const Composer = memo(function Composer(props: {
     const saved = readComposerDraft(composerKey).text;
     if (saved !== "") latestReplaceDraft.current(saved);
   }, [draftsReady, composerKey]);
+  // Opening or closing a queued edit swaps the editor between the edit's draft and the thread's.
+  const shownKey = useRef(composerKey);
+  useLayoutEffect(() => {
+    if (shownKey.current === composerKey) return;
+    shownKey.current = composerKey;
+    latestReplaceDraft.current(readComposerDraft(composerKey).text);
+  }, [composerKey]);
   const environmentId = props.threadRef.environmentId;
-  const freshSession = useAtomValue(freshSessionAtom(composerKey));
+  const freshSession = useAtomValue(freshSessionAtom(threadDraftKey));
   const connected = useAtomValue(
     environmentPresentations.presentationAtom(environmentId),
     (presentation) => presentation?.connection.phase === "connected",
@@ -816,7 +825,7 @@ export const Composer = memo(function Composer(props: {
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
     disabled: !canEdit,
-    ownerKey: composerKey,
+    ownerKey: threadDraftKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
         ? async (path, { signal }) =>
@@ -831,11 +840,11 @@ export const Composer = memo(function Composer(props: {
         : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     readDraft: () => {
-      const loader = draftLoaders.get(composerKey);
+      const loader = draftLoaders.get(threadDraftKey);
       const live = loader?.editor.current?.readDocument();
       const text = live?.text ?? readComposerDraft(composerKey).text;
       return {
-        ownerKey: composerKey,
+        ownerKey: threadDraftKey,
         text,
         selection: live
           ? { start: live.selectionStart, end: live.selectionEnd }
@@ -846,7 +855,7 @@ export const Composer = memo(function Composer(props: {
       };
     },
     commitDraft: (text, nextSelection) => {
-      const loader = draftLoaders.get(composerKey);
+      const loader = draftLoaders.get(threadDraftKey);
       if (loader) {
         loader.replace(text, nextSelection.start, nextSelection.end);
       } else {
@@ -894,7 +903,7 @@ export const Composer = memo(function Composer(props: {
       const range = selection.current;
       if (
         !editable ||
-        draftLoaders.get(composerKey)?.selection !== selection ||
+        draftLoaders.get(threadDraftKey)?.selection !== selection ||
         input.key !== composerKey ||
         input.cwd !== cwd ||
         draftRef.current !== input.text ||
@@ -1018,7 +1027,7 @@ export const Composer = memo(function Composer(props: {
   const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
   const showResume =
     empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
-  const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
+  const compaction = useCompactBeforeSend(props.threadRef, threadDraftKey, {
     enabled:
       props.run !== undefined &&
       props.onSend === undefined &&
@@ -1076,7 +1085,7 @@ export const Composer = memo(function Composer(props: {
       records.length === 0 &&
       isClearComposerCommand(text)
     ) {
-      setFreshSessionPending(composerKey, true);
+      setFreshSessionPending(threadDraftKey, true);
       clearDraft();
       return;
     }
@@ -1123,8 +1132,8 @@ export const Composer = memo(function Composer(props: {
       restoreDraftAttachments(composerKey, environmentId, sending);
     };
     if (queuedEdit !== null) {
+      // A saved edit's draft is cleared with the edit, and the editor goes back to the thread's.
       const failure = await saveQueuedRunEdit(props.threadRef, text, references, records);
-      if (failure === null) clearDraft();
       settle(failure, false);
       return;
     }
@@ -1223,8 +1232,8 @@ export const Composer = memo(function Composer(props: {
       reviewComments.restore();
       setSentOverSuggestionRunId(null);
     } else {
-      if (freshContext) setFreshSessionPending(composerKey, false);
-      setKeepFullHistory(composerKey, false);
+      if (freshContext) setFreshSessionPending(threadDraftKey, false);
+      setKeepFullHistory(threadDraftKey, false);
       armLiveActivityForThread(
         props.threadRef,
         reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
@@ -1366,8 +1375,8 @@ export const Composer = memo(function Composer(props: {
       const liveRange = () => {
         if (
           !editable ||
-          hasQueuedDictationSend(composerKey) ||
-          draftLoaders.get(composerKey)?.selection !== selection
+          hasQueuedDictationSend(threadDraftKey) ||
+          draftLoaders.get(threadDraftKey)?.selection !== selection
         )
           return null;
         return resolveComposerChipRange(original, draftRef.current, { source, start, end });
@@ -1449,7 +1458,7 @@ export const Composer = memo(function Composer(props: {
   const compactControl =
     compaction.tokens === null ? null : (
       <CompactBeforeSendControl
-        composerKey={composerKey}
+        composerKey={threadDraftKey}
         tokens={compaction.tokens}
         keepFullHistory={compaction.keepFullHistory}
         enabled={canOperate}
@@ -1546,11 +1555,11 @@ export const Composer = memo(function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, { replace: replaceDraft, selection, editor });
-        citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
+        draftLoaders.set(threadDraftKey, { replace: replaceDraft, selection, editor });
+        citationInserters.set(threadDraftKey, (citation) => latestInsertCitation.current(citation));
         return () => {
-          draftLoaders.delete(composerKey);
-          citationInserters.delete(composerKey);
+          draftLoaders.delete(threadDraftKey);
+          citationInserters.delete(threadDraftKey);
         };
       }}
       layout={outerLayout}
@@ -1606,8 +1615,6 @@ export const Composer = memo(function Composer(props: {
               if (savingEdit) return;
               dictation.cancel();
               endQueuedRunEdit(props.threadRef);
-              replaceDraft("");
-              clearDraftAttachments(composerKey, environmentId);
             }}
             layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
           >
@@ -1648,7 +1655,7 @@ export const Composer = memo(function Composer(props: {
               "Your next message starts a fresh session. The agent won't see earlier messages in this thread.",
             ),
           )}
-          onDismiss={() => setFreshSessionPending(composerKey, false)}
+          onDismiss={() => setFreshSessionPending(threadDraftKey, false)}
         />
       ) : null}
       {usageOpenedAt === null ? null : (
@@ -1659,7 +1666,7 @@ export const Composer = memo(function Composer(props: {
           onClose={() => setUsageOpenedAt(null)}
         />
       )}
-      <ComposerFeedback composerKey={composerKey} />
+      <ComposerFeedback composerKey={threadDraftKey} />
       {dictation.state.error !== null ? (
         dictation.state.errorCode === "no-speech" ? (
           <ComposerNotice icon="mic" text={dictation.state.error} />
@@ -1780,7 +1787,7 @@ export const Composer = memo(function Composer(props: {
                       environmentId,
                       fileURLs,
                       providerFailed,
-                      onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
+                      onFailure: () => globalVoiceSession.cancelPendingSend(threadDraftKey),
                     });
                   }
                   loadingPasteRef.current = loading;

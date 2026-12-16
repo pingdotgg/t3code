@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
+  resolveQueuedEditExit,
 } from "@t3tools/client-runtime/queued-run-edit";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -32,6 +33,17 @@ import { msg } from "gt-i18n";
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
+import {
+  clearDraftAttachments,
+  moveDraftAttachments,
+  readDraftAttachments,
+} from "./composerAttachments.ts";
+import {
+  clearComposerDraft,
+  readComposerDraft,
+  restoreComposerDraft,
+  setComposerDraftText,
+} from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   environmentProjects,
@@ -234,8 +246,46 @@ export function useQueuedRunEditSaving(ref: ThreadRef): boolean {
   return useAtomValue(savingAtomFamily(threadKey(ref)));
 }
 
+/** The draft a queued message is edited in, so the thread's own unsent draft stays as it was. */
+export function queuedRunEditDraftKey(ref: ThreadRef, runId: RunId): string {
+  return `${threadKey(ref)}~queued-edit~${runId}`;
+}
+
+function clearQueuedRunEditDraft(ref: ThreadRef, runId: RunId) {
+  const key = queuedRunEditDraftKey(ref, runId);
+  clearComposerDraft(key);
+  clearDraftAttachments(key, ref.environmentId);
+}
+
+/**
+ * The run started or was cancelled while being edited: a changed edit becomes the thread's draft
+ * when that is empty, as in apps/mobile; otherwise it is dropped.
+ */
+function exitQueuedRunEditDraft(ref: ThreadRef, edit: QueuedRunEdit) {
+  const editKey = queuedRunEditDraftKey(ref, edit.runId);
+  const threadDraftKey = threadKey(ref);
+  const edited = readComposerDraft(editKey);
+  const added = readDraftAttachments(editKey);
+  const recovery = resolveQueuedEditExit({
+    editChanged: edited.text !== edit.originalText || added.length > 0,
+    threadDraftEmpty:
+      (edited.text.trim() !== "" || added.length > 0) &&
+      readComposerDraft(threadDraftKey).text.trim() === "" &&
+      readDraftAttachments(threadDraftKey).length === 0,
+  });
+  if (recovery === "kept") {
+    restoreComposerDraft(threadDraftKey, edited.text, edited.records);
+    moveDraftAttachments(editKey, threadDraftKey, ref.environmentId);
+  }
+  clearQueuedRunEditDraft(ref, edit.runId);
+}
+
 /** Opens a queued message in the composer; the edit ends by itself if the run starts. */
 export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
+  const previous = queuedRunEdits.get(threadKey(ref));
+  if (previous !== null) clearQueuedRunEditDraft(ref, previous.runId);
+  clearQueuedRunEditDraft(ref, edit.runId);
+  setComposerDraftText(queuedRunEditDraftKey(ref, edit.runId), edit.originalText);
   queuedRunEdits.begin(threadKey(ref), edit, {
     runs: makeQueuedRunsAtom({
       threadId: ref.threadId,
@@ -245,12 +295,14 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
         (get) => get(environmentThreadDetails.quietThreadAtom(ref))?.projection.runs ?? null,
       ),
     }),
-    onRunLeftQueue: () => {},
+    onRunLeftQueue: (_, left) => exitQueuedRunEditDraft(ref, left),
   });
 }
 
 export function endQueuedRunEdit(ref: ThreadRef) {
+  const edit = queuedRunEdits.get(threadKey(ref));
   queuedRunEdits.end(threadKey(ref));
+  if (edit !== null) clearQueuedRunEditDraft(ref, edit.runId);
 }
 
 /** Drops one of the queued message's attachments from the edit; saving sends the rest. */
@@ -321,7 +373,7 @@ export async function saveQueuedRunEdit(
     },
   });
   if (result._tag === "Success") {
-    finish(true);
+    if (finish(true)) clearQueuedRunEditDraft(ref, edit.runId);
     return null;
   }
   return finish(false)
