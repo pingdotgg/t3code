@@ -178,6 +178,8 @@ describe("attachment preview classification", () => {
     ["Module.pod", "", "text"],
     ["guide.rdoc", "", "text"],
     ["setup.ps1", "application/x-powershell", "text"],
+    ["Deploy.psm1", "", "text"],
+    ["Deploy.psd1", "application/octet-stream", "text"],
     ["Thread-0123456789abcdef.jsonl", "application/x-ndjson", "text"],
     ["build.bat", "application/x-bat", "text"],
     ["episode.srt", "application/x-subrip", "text"],
