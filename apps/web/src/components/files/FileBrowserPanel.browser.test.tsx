@@ -198,7 +198,7 @@ describe("FileBrowserPanel", () => {
     const expandLookups = getItem.mock.calls.length;
     const expandWrites = setStorageItem.mock.calls.length;
     expect(expandLookups).toBeGreaterThanOrEqual(folders * 2);
-    expect(expandLookups).toBeLessThan(folders * 2 * 10);
+    expect(expandLookups).toBeLessThan(folders * 2 * 4);
     expect(expandWrites).toBe(1);
     expect(readExpandedDirectories("env-files:/repo-expand-all-coalesce")).toHaveLength(100);
 
@@ -209,7 +209,7 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect(setStorageItem).toHaveBeenCalled());
 
     expect(getItem.mock.calls.length).toBeGreaterThanOrEqual(folders * 2);
-    expect(getItem.mock.calls.length).toBeLessThan(folders * 2 * 10);
+    expect(getItem.mock.calls.length).toBeLessThan(folders * 2 * 4);
     expect(setStorageItem.mock.calls.length).toBe(1);
     expect(readExpandedDirectories("env-files:/repo-expand-all-coalesce")).toEqual([]);
   });

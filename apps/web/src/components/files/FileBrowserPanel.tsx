@@ -387,11 +387,11 @@ export default function FileBrowserPanel({
   const search = useFileTreeSearch(model);
   // Pierre restores the unfiltered tree when a search has no matches.
   const hasNoSearchMatches = search.value.trim().length > 0 && search.matchingPaths.length === 0;
-  const allDirectoriesExpanded = useSyncExternalStore(
+  const collapsesAll = useSyncExternalStore(
     (listener) => subscribeOncePerTask(model, listener),
-    () => areAllDirectoriesExpanded(model, expandableDirectoryPaths),
+    // Expand all re-renders once per folder listing as they arrive; skip the scan it makes moot.
+    () => expandAll || areAllDirectoriesExpanded(model, expandableDirectoryPaths),
   );
-  const collapsesAll = expandAll || allDirectoriesExpanded;
   const toggleAllDirectories = () => {
     const expanded = !collapsesAll;
     setExpandAll(expanded);
