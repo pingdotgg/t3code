@@ -186,19 +186,24 @@ const restoredThreadIds = new Set<ThreadId>();
 const deliveredThreadIds = new Set<ThreadId>();
 const settledThreadIds = new Set<ThreadId>();
 const persistedThreadIds = new Set<ThreadId>();
-const settledListeners = new Set<(threadId: ThreadId) => void>();
+const settledListeners = new Set<(threadId: ThreadId) => void | Promise<void>>();
 const persistedListeners = new Set<(threadIds: ReadonlySet<ThreadId>) => void>();
 
 function notifySettled(threadId: ThreadId) {
-  for (const listener of settledListeners) listener(threadId);
+  return Promise.all([...settledListeners].map((listener) => listener(threadId)));
 }
 
 function notifyPersisted(threadIds: ReadonlySet<ThreadId>) {
   for (const listener of persistedListeners) listener(threadIds);
 }
 
-/** Subscribes to outbox threads finishing delivery or being removed. */
-export function onOutboxThreadSettled(listener: (threadId: ThreadId) => void): () => void {
+/**
+ * Subscribes to outbox threads finishing delivery or being removed. The outbox drops the chat from
+ * disk only after the listener settles, so a listener can first remove its own copy.
+ */
+export function onOutboxThreadSettled(
+  listener: (threadId: ThreadId) => void | Promise<void>,
+): () => void {
   settledListeners.add(listener);
   return () => settledListeners.delete(listener);
 }
@@ -324,8 +329,7 @@ function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] =
   pruneDelivered();
   deliveredThreadIds.add(chat.threadId);
   settledThreadIds.add(chat.threadId);
-  notifySettled(chat.threadId);
-  return replaceChat(chat.messageId, () => null);
+  return notifySettled(chat.threadId).then(() => replaceChat(chat.messageId, () => null));
 }
 
 function scheduleRetry(chat: QueuedNewChat) {
@@ -574,7 +578,7 @@ export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
   if (chat === undefined) return true;
   attempts.delete(messageId);
   settledThreadIds.add(chat.threadId);
-  notifySettled(chat.threadId);
+  await notifySettled(chat.threadId);
   await replaceChat(messageId, () => null);
   discardAttachmentFiles(chat.attachments);
   return true;

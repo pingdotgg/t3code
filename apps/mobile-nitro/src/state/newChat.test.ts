@@ -18,7 +18,7 @@ const {
 } = vi.hoisted(() => ({
   startThreadOutbox: vi.fn(async () => true),
   durableOutboxIds: new Set<string>(),
-  settledListeners: new Set<(threadId: string) => void>(),
+  settledListeners: new Set<(threadId: string) => void | Promise<void>>(),
   persistedListeners: new Set<(threadIds: ReadonlySet<string>) => void>(),
   files: new Map<string, string>(),
   onWrite: vi.fn((_path: string) => {}),
@@ -86,7 +86,7 @@ vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom
 vi.mock("./threadOutbox.ts", () => ({
   enqueueNewChat,
   hasDurableOutboxThread: (threadId: string) => durableOutboxIds.has(threadId),
-  onOutboxThreadSettled: (listener: (threadId: string) => void) => {
+  onOutboxThreadSettled: (listener: (threadId: string) => void | Promise<void>) => {
     settledListeners.add(listener);
     return () => settledListeners.delete(listener);
   },
@@ -241,10 +241,19 @@ it("keeps the draft until the outbox persists or settles it, and preserves concu
   expect(appAtomRegistry.get(pendingTasksAtom(m))).toMatchObject([
     { kind: "draft", title: "hello" },
   ]);
-  // Once the outbox settles or persists the chat, the recovery copy is released.
-  for (const listener of settledListeners) listener(ref.threadId);
+  await Promise.all([...listeners].map((listener) => listener("background")));
+  expect(JSON.parse(files.get("new-chat-drafts.json")!)).toMatchObject([{ draft: ref }]);
+  // Once the outbox settles the chat, the recovery copy leaves disk before the outbox drops it.
+  await Promise.all([...settledListeners].map((listener) => listener(ref.threadId)));
   expect(readComposerDraft(key).text).toBe("");
   expect(appAtomRegistry.get(pendingTasksAtom(m))).toEqual([]);
+  {
+    vi.resetModules();
+    const chats = await import("./newChat.ts");
+    const { appAtomRegistry: registry } = await import("./registry.ts");
+    expect(await chats.startNewChatDrafts()).toBe(true);
+    expect(registry.get(chats.pendingTasksAtom(m))).toEqual([]);
+  }
 
   // A chat that finishes delivery before a failed disk write still succeeds and clears its draft.
   const deliveredDraft = currentDraft();
@@ -288,6 +297,19 @@ it("writes the drafts file as soon as the outbox takes the chat", async () => {
   expect((await send()).failure).toBeNull();
   await written;
   expect(JSON.parse(files.get("new-chat-drafts.json")!)).toEqual([]);
+});
+
+it("does not carry a permission pick to another environment", async () => {
+  const from = { environmentId: EnvironmentId.make("env"), threadId: currentDraft().threadId };
+  appAtomRegistry.set(composerSettingsAtom(from), { runtimeMode: "approval-required" });
+  setComposerDraftText(`env:${from.threadId}`, "hello");
+  updateNewChat({ environmentId: EnvironmentId.make("other") });
+
+  expect((await send()).failure).toBeNull();
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({
+    environmentId: "other",
+    runtimeMode: "full-access",
+  });
 });
 
 it("reopens a previous new chat and moves its text and mentions with the environment", () => {
@@ -347,8 +369,9 @@ it("reopens a previous new chat and moves its text and mentions with the environ
   expect(resolveNewChatProject(ProjectId.make("deleted"), [fallback], fallback)).toBeNull();
   updateNewChat({ environmentId: to.environmentId, projectId: null });
   beginNewChat();
-  expect(appAtomRegistry.get(composerSettingsAtom(from))).toEqual({});
-  expect(appAtomRegistry.get(composerSettingsAtom(to))).toEqual(settings);
+  // Permission picks stay with the environment they were made on.
+  expect(appAtomRegistry.get(composerSettingsAtom(from))).toEqual(settings);
+  expect(appAtomRegistry.get(composerSettingsAtom(to))).not.toMatchObject(settings);
   expect(appAtomRegistry.get(pendingReviewCommentsAtom(from))).toEqual([]);
   expect(appAtomRegistry.get(pendingReviewCommentsAtom(to))).toMatchObject([{ record: chip }]);
   expect(readComposerDraft(`other:${draft.threadId}`)).toEqual({

@@ -247,6 +247,7 @@ function releaseRecoveryDraft(threadId: ThreadId) {
   if (entry === undefined) return;
   recoveryDrafts.delete(threadId);
   releaseDraft(entry.ref, entry.attachments);
+  return draftSaver.flush();
 }
 
 function ensureOutboxListeners() {
@@ -254,7 +255,7 @@ function ensureOutboxListeners() {
   outboxSubscribed = true;
   onOutboxThreadSettled(releaseRecoveryDraft);
   onOutboxThreadsPersisted((threadIds) => {
-    for (const threadId of threadIds) releaseRecoveryDraft(threadId);
+    for (const threadId of threadIds) void releaseRecoveryDraft(threadId);
   });
 }
 
@@ -466,8 +467,11 @@ function moveNewChatContent(from: ScopedThreadRef, to: ScopedThreadRef) {
   cancelDraftInput(key);
   if (appAtomRegistry.get(composerDraftHasContentAtom(key))) moveComposerDraft(key, draftKey(to));
   moveDraftAttachments(key, draftKey(to), to.environmentId);
-  appAtomRegistry.set(composerSettingsAtom(to), appAtomRegistry.get(composerSettingsAtom(from)));
-  appAtomRegistry.set(composerSettingsAtom(from), {});
+  // Model and permission picks belong to the environment they were made on.
+  if (from.environmentId === to.environmentId) {
+    appAtomRegistry.set(composerSettingsAtom(to), appAtomRegistry.get(composerSettingsAtom(from)));
+    appAtomRegistry.set(composerSettingsAtom(from), {});
+  }
   appAtomRegistry.set(
     pendingReviewCommentsAtom(to),
     appAtomRegistry.get(pendingReviewCommentsAtom(from)),
