@@ -41,7 +41,7 @@ import {
   ServerSettingsWirePatch,
   SparseServerSettings,
   decodeSparseServerSettings,
-} from "./settings.ts";
+} from "./settingsCore.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({

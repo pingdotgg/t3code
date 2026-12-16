@@ -221,8 +221,16 @@ function Root() {
   const loaded = useSyncExternalStore(subscribeAppLoad, readAppLoad);
   const hasLoaded = loaded !== null;
   useLayoutEffect(() => {
+    if (!hasLoaded) return;
     // The launch screen's color gives way to the app here; there is no splash to hide.
-    if (hasLoaded) markPerf("splash-hidden");
+    markPerf("splash-hidden");
+    // Compile the WebSocket RPC schemas after frame 1 commits, while the socket is still opening.
+    const timer = setTimeout(() => {
+      void import("@t3tools/client-runtime/rpc")
+        .then(({ preloadWsRpcClientGroup }) => preloadWsRpcClientGroup())
+        .catch(() => undefined);
+    }, 0);
+    return () => clearTimeout(timer);
   }, [hasLoaded]);
   useEffect(
     () => () => {

@@ -1,0 +1,29 @@
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+export const ORCHESTRATION_CACHE_SCHEMA_VERSION = 3 as const;
+// Older caches may contain human turns that bypassed server history budgets.
+// 7 can hold deferred-turn folds, which a client that reads only 5 would open as work-only folds.
+export const ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION = 7 as const;
+
+/**
+ * The server snapshot the cached rows descend from. Written only for rows that have one, so a
+ * cache from before it existed decodes and never resumes.
+ */
+export const ShellCacheOrigin = Schema.Struct({
+  serverVersion: Schema.String,
+  databaseMigration: Schema.NullOr(Schema.Int),
+  omitIdleSubagents: Schema.Boolean,
+  omitOlderSettled: Schema.Boolean,
+  /** Epoch milliseconds of that snapshot; replay does not renew it. */
+  snapshotAt: Schema.Number,
+});
+export type ShellCacheOrigin = typeof ShellCacheOrigin.Type;
+
+export function decodeOrDiscardOrchestrationCache<A, E, R, E2, R2>(
+  decode: Effect.Effect<Option.Option<A>, E, R>,
+  discard: Effect.Effect<void, E2, R2>,
+) {
+  return decode.pipe(Effect.catch(() => discard.pipe(Effect.as(Option.none<A>()))));
+}

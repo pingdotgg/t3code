@@ -11,7 +11,7 @@ import {
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ServerConfig, ServerProviders } from "@t3tools/contracts";
-import { ServerSettingsFullWire } from "@t3tools/contracts/settings";
+import { ServerSettingsFullWire } from "@t3tools/contracts/settingsCore";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -48,15 +48,24 @@ const persistenceError = (operation: Operation) => (cause: unknown) =>
     message: `Could not ${operation.replaceAll("-", " ")}: ${String(cause)}`,
   });
 
-const StoredServerConfig = Schema.Struct({
-  schemaVersion: Schema.Literal(1),
-  environmentId: EnvironmentId,
-  config: ServerConfig,
-});
-const decodeStoredServerConfig = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(StoredServerConfig),
+// Server config codecs compile the full settings and provider schemas; build each on first use.
+const lazy = <A>(make: () => A) => {
+  let made: { readonly value: A } | undefined;
+  return () => (made ??= { value: make() }).value;
+};
+
+const storedServerConfig = lazy(() =>
+  Schema.Struct({
+    schemaVersion: Schema.Literal(1),
+    environmentId: EnvironmentId,
+    config: ServerConfig,
+  }),
 );
-const decodeServerSettings = Schema.decodeUnknownSync(ServerSettingsFullWire);
+type StoredServerConfig = ReturnType<typeof storedServerConfig>["Type"];
+const decodeStoredServerConfig = lazy(() =>
+  Schema.decodeUnknownEffect(Schema.fromJsonString(storedServerConfig())),
+);
+const decodeServerSettings = lazy(() => Schema.decodeUnknownSync(ServerSettingsFullWire));
 
 type CachedShellSnapshot = Persistence.CachedShellSnapshot;
 
@@ -218,42 +227,44 @@ function tryFastDecodeStoredServerConfig(
     ) {
       return null;
     }
-    config.settings = decodeServerSettings(config.settings);
+    config.settings = decodeServerSettings()(config.settings);
     return Option.some(config as unknown as ServerConfig);
   } catch {
     return null;
   }
 }
-const encodeProvider = Schema.encodeEffect(ServerProviders);
+const encodeProvider = lazy(() => Schema.encodeEffect(ServerProviders));
 type EncodedProviders = typeof ServerProviders.Encoded;
-const encodeServerConfigEnvelope = Schema.encodeEffect(
-  Schema.fromJsonString(
-    StoredServerConfig.mapFields((fields) => ({
-      ...fields,
-      config: fields.config.mapFields((config) => ({
-        ...config,
-        providers: Schema.Array(Schema.Unknown),
+const encodeServerConfigEnvelope = lazy(() =>
+  Schema.encodeEffect(
+    Schema.fromJsonString(
+      storedServerConfig().mapFields((fields) => ({
+        ...fields,
+        config: fields.config.mapFields((config) => ({
+          ...config,
+          providers: Schema.Array(Schema.Unknown),
+        })),
       })),
-    })),
+    ),
   ),
 );
 
 function makeStoredServerConfigEncoder() {
   const encodedProviders = new WeakMap<ServerProviders[number], EncodedProviders>();
-  return Effect.fnUntraced(function* (stored: typeof StoredServerConfig.Type) {
+  return Effect.fnUntraced(function* (stored: StoredServerConfig) {
     const providers: Array<EncodedProviders[number]> = [];
     // Config projections preserve unchanged provider references. Yield before encoding each miss.
     for (const provider of stored.config.providers) {
       let encoded = encodedProviders.get(provider);
       if (encoded === undefined) {
         yield* yieldToScrollIdle;
-        encoded = yield* encodeProvider([provider]);
+        encoded = yield* encodeProvider()([provider]);
         encodedProviders.set(provider, encoded);
       }
       providers.push(...encoded);
     }
     yield* yieldToScrollIdle;
-    return yield* encodeServerConfigEnvelope({
+    return yield* encodeServerConfigEnvelope()({
       ...stored,
       config: { ...stored.config, providers },
     });
@@ -412,7 +423,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
           const fast = tryFastDecodeStoredServerConfig(raw, environmentId);
           if (fast !== null) return Effect.succeed(fast);
           return decodeOrDiscardOrchestrationCache(
-            decodeStoredServerConfig(raw).pipe(
+            decodeStoredServerConfig()(raw).pipe(
               Effect.map((stored) =>
                 stored.environmentId === environmentId ? Option.some(stored.config) : Option.none(),
               ),

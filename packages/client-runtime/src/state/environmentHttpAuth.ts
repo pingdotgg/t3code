@@ -19,7 +19,8 @@ import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   executeEnvironmentHttpRequest,
   makeEnvironmentHttpApiGroupClient,
-  makeEnvironmentHttpApiUrlBuilder,
+  makeEnvironmentHttpApiGroupUrlBuilder,
+  type EnvironmentHttpApiUrlBuilder,
   RemoteEnvironmentAuthFetchError,
   RemoteEnvironmentAuthTimeoutError,
   type RemoteEnvironmentRequestError,
@@ -177,7 +178,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
    * params exactly like the request client, so the DPoP proof matches the
    * URL actually sent.
    */
-  readonly url: (urls: ReturnType<typeof makeEnvironmentHttpApiUrlBuilder>[Group]) => string;
+  readonly url: (urls: EnvironmentHttpApiUrlBuilder[Group]) => string;
   readonly timeoutMs: number;
   /** Extra fetch options, such as refusing redirects for credentialed audio uploads. */
   readonly requestInit?: RequestInit;
@@ -230,9 +231,10 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
   };
 
   let httpBaseUrl = input.prepared.httpBaseUrl;
+  let lastRequestUrl: string | undefined;
   let requestInFlight = false;
   const requestUrlFor = (baseUrl: string) =>
-    input.url(makeEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]);
+    makeEnvironmentHttpApiGroupUrlBuilder(baseUrl, input.group).pipe(Effect.map(input.url));
   return yield* Effect.gen(function* () {
     let rejectedAccessToken: string | undefined;
     for (;;) {
@@ -266,13 +268,17 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
             .pipe(Effect.mapError(authFetchError));
           // A learned direct route keeps its own origin; only the token renews.
           if (input.prepared.target._tag === "RelayConnectionTarget") {
-            httpBaseUrl = current.httpBaseUrl;
+            if (current.httpBaseUrl !== httpBaseUrl) {
+              httpBaseUrl = current.httpBaseUrl;
+              lastRequestUrl = undefined;
+            }
           }
           authorization = current.httpAuthorization;
         }
       }
 
-      const requestUrl = requestUrlFor(httpBaseUrl);
+      const requestUrl = yield* requestUrlFor(httpBaseUrl);
+      lastRequestUrl = requestUrl;
       const client = yield* makeEnvironmentHttpApiGroupClient(httpBaseUrl, input.group);
       const headers = yield* buildEnvironmentAuthHeaders(
         authorization,
@@ -336,7 +342,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
           Effect.andThen(
             Effect.fail(
               new RemoteEnvironmentAuthTimeoutError({
-                requestUrl: requestUrlFor(httpBaseUrl),
+                requestUrl: lastRequestUrl ?? httpBaseUrl,
                 timeoutMs: input.timeoutMs,
               }),
             ),

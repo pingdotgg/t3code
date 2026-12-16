@@ -1,26 +1,37 @@
-import { OrchestrationV2ThreadShellJson } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadShellJson } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { lazyLoad } from "../lazyLoad.ts";
 import { yieldToHostTimer } from "./hostYield.ts";
-import { StoredOrchestrationShellSnapshot } from "./orchestrationCache.ts";
+import type { StoredOrchestrationShellSnapshot } from "./orchestrationCache.ts";
 
 const ROWS_PER_CHUNK = 32;
 
-const encodeThreadChunk = Schema.encodeEffect(Schema.Array(OrchestrationV2ThreadShellJson));
-const EncodedRows = Schema.Array(Schema.Unknown);
-const encodeEnvelope = Schema.encodeEffect(
-  Schema.fromJsonString(
-    StoredOrchestrationShellSnapshot.mapFields((fields) => ({
-      ...fields,
-      snapshot: fields.snapshot.mapFields((snapshotFields) => ({
-        ...snapshotFields,
-        threads: EncodedRows,
-        archivedThreads: EncodedRows,
-      })),
-    })),
-  ),
-);
+// Shell cache codecs compile the shell schema; build them on the first save.
+const shellCacheCodecs = lazyLoad(async () => {
+  const [{ OrchestrationV2ThreadShellJson }, { StoredOrchestrationShellSnapshot }] =
+    await Promise.all([
+      import("@t3tools/contracts/orchestrationV2"),
+      import("./orchestrationCache.ts"),
+    ]);
+  const EncodedRows = Schema.Array(Schema.Unknown);
+  return {
+    encodeThreadChunk: Schema.encodeEffect(Schema.Array(OrchestrationV2ThreadShellJson)),
+    encodeEnvelope: Schema.encodeEffect(
+      Schema.fromJsonString(
+        StoredOrchestrationShellSnapshot.mapFields((fields) => ({
+          ...fields,
+          snapshot: fields.snapshot.mapFields((snapshotFields) => ({
+            ...snapshotFields,
+            threads: EncodedRows,
+            archivedThreads: EncodedRows,
+          })),
+        })),
+      ),
+    ),
+  };
+});
 
 /**
  * Shell rows are immutable and the shell reducer keeps unchanged rows by
@@ -40,6 +51,7 @@ export function makeStoredShellSnapshotEncoder(
   const encodedRows = new WeakMap<OrchestrationV2ThreadShellJson, unknown>();
 
   return Effect.fnUntraced(function* (stored: typeof StoredOrchestrationShellSnapshot.Type) {
+    const { encodeThreadChunk, encodeEnvelope } = yield* shellCacheCodecs;
     let hasWorked = false;
     const yieldBetweenChunks = Effect.suspend(() => {
       if (hasWorked) return yieldToHost;
