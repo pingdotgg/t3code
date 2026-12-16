@@ -59,7 +59,7 @@ const htmlPreviewThemeEnabledAtom = Atom.family((environmentId: EnvironmentId) =
     (get) =>
       get(environmentPresentations.serverConfigsAtom).get(environmentId)?.environment.capabilities
         .htmlPreviewTheme === true,
-  ),
+  ).pipe(Atom.withLabel(`html-preview-theme:enabled:${environmentId}`)),
 );
 
 export function useThreadHtmlPreviewTheme(threadRef: ScopedThreadRef) {
