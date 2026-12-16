@@ -153,14 +153,17 @@ export function useSelectedQuietVisibleTurnItems(): ReadonlyArray<ThreadStructur
   return useQuietVisibleTurnItems(selectedThreadDetailRef);
 }
 
-/** Keeps its value through streamed assistant text; each streaming row reads `assistantMessageTextAtom`. */
+/**
+ * Keeps its value through streamed assistant and reasoning text; each streaming row reads
+ * `assistantMessageTextAtom` or `reasoningTextAtom` directly.
+ */
 export function useTimelineVisibleTurnItems(
   ref: ScopedThreadRef | null,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   return useAtomValue(
     ref === null
       ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
-      : environmentThreadDetails.timelineVisibleTurnItemsAtom(ref),
+      : environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(ref),
   );
 }
 

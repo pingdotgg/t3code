@@ -458,9 +458,10 @@ const EMPTY_TIMELINE_SEQUENCE_ATOM = Atom.make(0).pipe(
 );
 
 /**
- * Isolated sibling that owns `timelineVisibleTurnItemsAtom` and `buildThreadFeed` so
- * reasoning and tool updates stay inside the timeline instead of cascading through
- * `ThreadDetailScreen`, its header, or `ThreadComposer`.
+ * Isolated sibling that owns `isolatedTimelineVisibleTurnItemsAtom` and `buildThreadFeed` so
+ * tool updates stay inside the timeline instead of cascading through `ThreadDetailScreen`,
+ * its header, or `ThreadComposer`, while streamed assistant and reasoning deltas stay inside
+ * their individual rows.
  */
 function ThreadTimelineFeed(
   props: Omit<ComponentProps<typeof ThreadFeed>, "feed"> & {

@@ -1482,8 +1482,10 @@ interface ThreadTimelinePaneProps {
 }
 
 /**
- * Isolated timeline sibling so reasoning deltas, tool updates, and fold/row toggles never
- * re-render ThreadScreen's NavigationBar, inspector pane closures, or Composer.
+ * Isolated timeline sibling so tool updates and fold/row toggles never re-render
+ * ThreadScreen's NavigationBar, inspector pane closures, or Composer. Streamed assistant
+ * and reasoning deltas stay inside their individual rows via assistantMessageTextAtom
+ * and reasoningTextAtom.
  */
 const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelinePaneProps) {
   const {
@@ -1510,7 +1512,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const embedWidth = useTimelineEmbedWidth();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
 
-  const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
+  const items = useAtomValue(
+    environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(threadRef),
+  );
   const windowsHost =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
     "windows";
