@@ -195,13 +195,14 @@ type InlineTokenRanges = Array<{ start: number; end: number }>;
 
 // Only a chip that spans lines matters here: a quoted mention, or a file link whose name holds
 // an encoded line break. Edits write spaces and digits, so they cannot bring one into a draft.
-// A draft that may hold one is tokenized after every edit, because moving a line can turn the
-// Markdown around the chip into math or out of it, and math hides the chips inside it.
+// A draft that may hold one is tokenized by every line's edit, because moving a line can turn
+// the Markdown around the chip into math or out of it, and math hides the chips inside it.
 const MAY_HOLD_MULTILINE_CHIP = /@"(?:\\.|[^"\\\n])*\n|%0a/i;
 
 /** State one selection edit carries from line to line, in the offsets of the text so far. */
 interface SelectionPass {
-  tokens: InlineTokenRanges;
+  /** Absent when each line's edit has to tokenize the text it is given. */
+  tokens?: InlineTokenRanges;
   /**
    * Where the last indented line's search for a sibling above began and ended. A later line of
    * the same width that climbs to that line would repeat the search and end at the same place.
@@ -353,7 +354,8 @@ function editSelectedLines(
   editLine: (value: string, cursor: number, pass: SelectionPass) => ComposerListEdit | null,
 ): ComposerListEdit | null {
   const rereadChips = MAY_HOLD_MULTILINE_CHIP.test(value);
-  const pass: SelectionPass = { tokens: rereadChips ? inlineTokenRanges(value) : [] };
+  const tokens = rereadChips ? inlineTokenRanges(value) : [];
+  const pass: SelectionPass = rereadChips ? {} : { tokens };
   const roots: Array<{ index: number; width: number }> = [];
   const children: Array<{ index: number; width: number; parent: number; root: number }> = [];
   const open: Array<{ index: number; width: number; root: number }> = [];
@@ -371,7 +373,7 @@ function editSelectedLines(
     // A selection ending at the start of a line does not select that line.
     if (lineEnd >= start && lineStart < end) {
       const parsed = parseListMarker(value.slice(lineStart, lineEnd));
-      if (!parsed || isInsideInlineToken(pass.tokens, lineStart)) {
+      if (!parsed || isInsideInlineToken(tokens, lineStart)) {
         open.length = 0;
       } else {
         const width = indentWidth(parsed.marker.indent);
@@ -394,7 +396,6 @@ function editSelectedLines(
   // `start` lies on line `index`, and no edit adds or removes a line.
   const replace = (index: number, start: number, end: number, replacement: string) => {
     next = next.slice(0, start) + replacement + next.slice(end);
-    if (rereadChips) pass.tokens = inlineTokenRanges(next);
     if (rereadChips || (pass.indented && start < pass.indented.lineStart)) delete pass.indented;
     let line = index + 1;
     for (let lineBreak = replacement.indexOf("\n"); lineBreak !== -1; line += 1) {
