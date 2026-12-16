@@ -41,6 +41,11 @@ const ERROR_BODY_READ_TIMEOUT = Duration.seconds(2);
 // some networks intercept port 53.
 const PUBLIC_DNS_OVER_HTTPS = "https://1.1.1.1/dns-query";
 const PUBLIC_DNS_TIMEOUT = Duration.seconds(5);
+// The relay publishes a new connector's address a few seconds after it connects. A local
+// lookup before that leaves "not found" in this network's resolver for the zone's negative
+// TTL (30 minutes). The wait ends because 1.1.1.1 can hold that stale answer too.
+export const PUBLICATION_WAIT = Duration.seconds(10);
+const PUBLICATION_POLL = Duration.seconds(1);
 // cloudflared registers several connections within a few seconds; they are one change.
 const READINESS_CHANGE_DEBOUNCE = Duration.seconds(3);
 // Readiness changes miss failures and recoveries past cloudflared (DNS, origin, edge errors).
@@ -311,6 +316,9 @@ const make = Effect.gen(function* () {
     }>(),
   );
   const checkCounter = yield* Ref.make(0);
+  const publicationRef = yield* Ref.make<{ readonly pid: number; readonly until: number } | null>(
+    null,
+  );
   // Checks update this as they finish, even when a newer check already did. A dead streak
   // or a restart backoff that began before a healthy check no longer counts.
   const lastHealthyOrder = yield* Ref.make(0);
@@ -368,8 +376,30 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
+  // Every check of one connector waits for the same deadline, then looks the address up.
+  const awaitPublication = Effect.fn("ConnectReachability.awaitPublication")(function* (
+    pid: number,
+    hostname: string,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const until = yield* Ref.modify(publicationRef, (current) => {
+      const next =
+        current?.pid === pid ? current : { pid, until: now + Duration.toMillis(PUBLICATION_WAIT) };
+      return [next.until, next];
+    });
+    if (now >= until) return;
+    const published = Effect.gen(function* () {
+      while ((yield* existsInPublicDns(hostname)) === false) {
+        yield* Effect.sleep(PUBLICATION_POLL);
+      }
+    });
+    // The deadline also cuts off a slow answer, so a check never waits past it.
+    yield* Effect.timeoutOption(published, Duration.millis(until - now));
+  });
+
   const probeEndpoint = Effect.fn("ConnectReachability.probeEndpoint")(
-    function* (hostname: string) {
+    function* (hostname: string, pid: number) {
+      yield* awaitPublication(pid, hostname);
       // Like the relay's health check, a redirect is the endpoint's answer, never followed.
       const response = yield* httpClient
         .get(`https://${hostname}/.well-known/t3/environment`, { acceptJson: true })
@@ -421,7 +451,7 @@ const make = Effect.gen(function* () {
     const connector = managedTunnelConfigured ? yield* runtime.inspectConnector : null;
     const endpoint =
       connector?.hostname && connector.readyConnections !== 0
-        ? yield* probeEndpoint(connector.hostname)
+        ? yield* probeEndpoint(connector.hostname, connector.pid)
         : null;
     const facts: ReachabilityFacts = {
       managedTunnelConfigured,

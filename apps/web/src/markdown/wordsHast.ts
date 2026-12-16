@@ -121,6 +121,8 @@ const isRuby = (node: Root | Element) => node.type === "element" && node.tagName
 // Where implicit cell and row closing stops, so a table inside a cell keeps its own.
 const TABLE_SCOPE = new Set(["table", "tbody", "thead", "tfoot", "tr"]);
 const TABLE_SECTIONS = new Set(["thead", "tbody", "tfoot"]);
+// A caption or column group left open closes at the next row, cell or table part, as in HTML.
+const CAPTION_AND_COLGROUP = new Set(["caption", "colgroup"]);
 const TABLE_PARTS = new Set("caption col colgroup tbody td tfoot th thead tr".split(" "));
 
 type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
@@ -151,6 +153,7 @@ function properties(source: string | undefined, inSvg: boolean): Element["proper
   for (const match of source.matchAll(ATTRIBUTE)) {
     const name = match[1]!;
     const info = find(inSvg ? svgSchema : htmlSchema, inSvg ? name : name.toLowerCase());
+    if (Object.hasOwn(result, info.property)) continue;
     const raw = match[2] ?? match[3] ?? match[4];
     if (raw === undefined) {
       result[info.property] = info.boolean || info.overloadedBoolean ? true : "";
@@ -297,11 +300,12 @@ function tokenize(
           stack.length = index;
           break;
         }
-        if (TABLE_SCOPE.has(openTag)) break;
+        if (CAPTION_AND_COLGROUP.has(openTag)) stack.length = index;
+        if (TABLE_SCOPE.has(openTag) || CAPTION_AND_COLGROUP.has(openTag)) break;
       }
     }
-    // A new table section closes the open one with its row and cell, inside the same table.
-    if (!inSvg && TABLE_SECTIONS.has(tagName)) {
+    // A new section, caption or column group closes the open section, row and cell in its table.
+    if (!inSvg && (TABLE_SECTIONS.has(tagName) || CAPTION_AND_COLGROUP.has(tagName))) {
       for (let index = stack.length - 1; index > 0; index--) {
         const openTag = (stack[index] as Element).tagName;
         if (TABLE_SECTIONS.has(openTag)) stack.length = index;
