@@ -78,3 +78,21 @@ it("shows quotes, file mentions, context references and skills as chips", async 
   // The row is one tap target that expands the composer, so chips stay inert.
   expect(container.querySelector("button, a, [tabindex]")).toBeNull();
 });
+
+it("shows dictation placeholders as inert cards with a short transcription preview", async () => {
+  const liveText = "Hello world, this is a long transcript";
+  const liveSource = `<🔴=B>${liveText}</🔴>`;
+  await using screen = await render(
+    <CollapsedComposerPromptPreview
+      prompt={`waiting <🔴=A/> live ${liveSource}`}
+      skills={[]}
+      contextRecords={new Map()}
+      theme="light"
+    />,
+    { router: false },
+  );
+
+  const chips = [...screen.container.querySelectorAll('[data-slot="context-chip"]')];
+  expect(chips.map((chip) => chip.textContent)).toEqual(["🔴 …", "🔴 Hello world, this is…"]);
+  expect(screen.container.querySelector("button, a, [tabindex]")).toBeNull();
+});

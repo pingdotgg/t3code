@@ -90,6 +90,24 @@ describe("splitPromptIntoComposerSegments", () => {
     ]);
   });
 
+  it("splits dictation placeholders and keeps their contents out of other chips", () => {
+    const waiting = "<🔴=A/>";
+    const live = "<🔴=B>Hello @AGENTS.md and $review **world**</🔴>";
+    expect(splitPromptIntoComposerSegments(`before ${waiting} between ${live} after`)).toEqual([
+      { type: "text", text: "before " },
+      { type: "dictation-placeholder", id: "A", text: "", live: false, source: waiting },
+      { type: "text", text: " between " },
+      {
+        type: "dictation-placeholder",
+        id: "B",
+        text: "Hello @AGENTS.md and $review **world**",
+        live: true,
+        source: live,
+      },
+      { type: "text", text: " after" },
+    ]);
+  });
+
   it("splits skill tokens followed by whitespace into skill segments", () => {
     expect(splitPromptIntoComposerSegments("Use $review-follow-up please")).toEqual([
       { type: "text", text: "Use " },

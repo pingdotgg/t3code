@@ -435,6 +435,31 @@ describe("composer rich text document model", () => {
     expect(roundTrip(stored).value).toBe(stored);
   });
 
+  it.each(["<🔴=A/>", "<🔴=B>Hello **world** @README.md $review</🔴>", "before <🔴=A/> after"])(
+    "keeps dictation placeholder source as editable literal text: %s",
+    (value) => {
+      const map = roundTrip(value);
+      expect(map.value).toBe(value);
+      expect(map.runs.filter((run) => run.kind === "token")).toEqual([]);
+      const doc = ProseMirrorNode.fromJSON(
+        schema,
+        buildDocJson(value, (name) => ({ label: name, description: null })),
+      );
+      expect(doc.textContent).toBe(value);
+    },
+  );
+
+  it("keeps placeholder live text as one literal run even when it looks like math or a chip", () => {
+    const value = "<🔴=B>cost $x^2$ and $review @README.md</🔴>";
+    const doc = ProseMirrorNode.fromJSON(
+      schema,
+      buildDocJson(value, (name) => ({ label: name, description: null })),
+    );
+    expect(serializeEditorDoc(doc).value).toBe(value);
+    expect(doc.firstChild?.childCount).toBe(1);
+    expect(doc.firstChild?.firstChild?.isText).toBe(true);
+  });
+
   it("keeps a chip's source in a fence as literal text", () => {
     const value = "```\nsee @b.md and $babysit now model:codex/gpt-6.1 ok\n```\nafter";
     const known = () => ({ label: "Babysit", description: null });

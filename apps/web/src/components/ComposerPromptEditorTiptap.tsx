@@ -80,6 +80,7 @@ import {
   ComposerMarkdownSourceExtension,
 } from "~/composer-markdown-source";
 import { inlineMarkdownUnitMarks, MARKDOWN_SOURCE_MARK } from "~/composer-rich-text";
+import { ComposerDictationPlaceholderExtension } from "~/composer-dictation-placeholder";
 import {
   collectComposerPromptInlineTokens,
   selectionTouchesMentionBoundary,
@@ -1234,6 +1235,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerModelExtension,
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
+    ComposerDictationPlaceholderExtension,
     ComposerChipSelectionExtension,
     ComposerImeSelectAll,
     ...(richText

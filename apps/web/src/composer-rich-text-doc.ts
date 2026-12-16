@@ -43,6 +43,7 @@ import {
 } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 
+import { collectDictationPlaceholders } from "~/composer-dictation-placeholder";
 import { splitPromptIntoComposerSegments } from "~/composer-editor-mentions";
 import { contentColumn, indentWidth, nextOrderedMarkerText } from "~/composer-list-continuation";
 import {
@@ -851,6 +852,7 @@ function atomJsonForSegment(
       attrs: { citation: segment.citation, source: segment.source, citeKey: randomNodeKey() },
     };
   }
+  if (segment.type === "dictation-placeholder") return null;
   return {
     type: "composer-context-reference",
     attrs: {
@@ -948,8 +950,16 @@ export function buildTiptapContent(
   const atomSources: string[] = [];
   const literal = value.slice(0, options?.literalLength ?? 0);
   const remainder = value.slice(literal.length);
+  const placeholders = collectDictationPlaceholders(remainder);
   // A ```math fence is a code block when block syntax is on; leave it to the fence loop.
   const formulas = composerMathRanges(remainder, markdownMathRanges).filter((formula) => {
+    if (
+      placeholders.some(
+        (placeholder) => formula.start < placeholder.end && placeholder.start < formula.end,
+      )
+    ) {
+      return false;
+    }
     const start = literal.length + formula.start;
     if (!blockSyntax || (start > 0 && value[start - 1] !== "\n")) return true;
     const lineEnd = remainder.indexOf("\n", formula.start);
@@ -974,6 +984,11 @@ export function buildTiptapContent(
       return splitPromptIntoComposerSegments(chunk.text)
         .map((segment) => {
           if (segment.type === "text") return segment.text;
+          if (segment.type === "dictation-placeholder") {
+            atoms.push(textJsonForSpan(segment.source, []));
+            atomSources.push(segment.source);
+            return sentinel;
+          }
           const atom = atomJsonForSegment(segment, chips);
           if (!atom) return segment.source;
           atoms.push(atom);
