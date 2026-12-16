@@ -14049,6 +14049,17 @@
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
   "20102b1884591f73": "Inga agenter än",
+  "af6000719e009287": "Dölj tidigare agenter",
+  "5936354821638c52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tidigare agenter (", ["count"], ")"],
+        "other": ["Tidigare agenter (", ["count"], ")"]
+      }
+    ]
+  ],
   "c3a48b9bbe9004ae": "Visa förbrukad användning",
   "9fb5b0ab2b41bf4d": "Fyll gränsstaplarna från 0 % till 100 % använt i stället för att tömma den återstående kvoten.",
   "e888395725d21116": [

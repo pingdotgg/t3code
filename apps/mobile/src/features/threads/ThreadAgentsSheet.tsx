@@ -33,8 +33,10 @@ import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SheetPane } from "../../components/ui/SheetPane";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { TreeBranch, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps, TreeRowStop } from "../../components/ui/TreeRow.types";
@@ -64,6 +66,7 @@ import { useLinkedThreadReach } from "../../state/linkedThread";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
+const EARLIER_AGENTS_PAGE_SIZE = 30;
 const CARD_RADIUS = LIST_SECTION_RADIUS;
 
 type AgentNode = {
@@ -94,6 +97,17 @@ type AgentsListItem =
       readonly group: SubagentWorkflowGroup;
       readonly subagent: OrchestrationV2Subagent;
       readonly gapBefore: boolean;
+    }
+  | {
+      readonly kind: "earlier-toggle";
+      readonly key: "earlier-toggle";
+      readonly count: number;
+      readonly expanded: boolean;
+      readonly gapBefore: boolean;
+    }
+  | {
+      readonly kind: "show-more";
+      readonly key: "earlier-show-more";
     };
 
 /** Rebuilds the tree from rows flattened parent-first with their depth. */
@@ -288,6 +302,9 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const gt = useGT();
   const messages = useMessages();
 
+  const [showEarlier, setShowEarlier] = useState(false);
+  const [earlierLimit, setEarlierLimit] = useState(EARLIER_AGENTS_PAGE_SIZE);
+
   useMountThreadFamily(target, "sheet");
   const familyReadState = threadFamilyRead(
     useAtomValue(threadFamilies.familyAtom(target.environmentId, target.threadId)),
@@ -317,6 +334,8 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     projection: subagentsSource,
     shells: descendantShells,
     childShellsComplete: familyReadState === "settled",
+    includeEarlier: showEarlier,
+    earlierLimit,
     resolve: messages,
   });
   const reachSubagents = [
@@ -394,7 +413,25 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     onOpen: openChildThread,
   };
 
-  const listItems: AgentsListItem[] = flattenOverviewToListItems(overview.rows, false);
+  const listItems: AgentsListItem[] = flattenOverviewToListItems(overview.primaryRows, false);
+  if (overview.earlierCount > 0) {
+    listItems.push({
+      kind: "earlier-toggle",
+      key: "earlier-toggle",
+      count: overview.earlierCount,
+      expanded: showEarlier,
+      gapBefore: listItems.length > 0,
+    });
+    if (showEarlier && overview.earlierRows.length > 0) {
+      listItems.push(...flattenOverviewToListItems(overview.earlierRows, true));
+      if (overview.remainingEarlierCount > 0) {
+        listItems.push({
+          kind: "show-more",
+          key: "earlier-show-more",
+        });
+      }
+    }
+  }
 
   const content = (
     <LegendList
@@ -438,6 +475,66 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
                   openChildThread({ environmentId: target.environmentId, threadId })
                 }
               />
+            </View>
+          );
+        }
+        if (item.kind === "earlier-toggle") {
+          const earlierCount = item.count;
+          return (
+            <View
+              className="overflow-hidden border-continuous bg-grouped-card"
+              style={{
+                borderRadius: CARD_RADIUS,
+                marginTop: item.gapBefore ? 16 : 0,
+              }}
+            >
+              <RowPressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: item.expanded }}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setShowEarlier((current) => !current);
+                }}
+                className="min-h-11 flex-row items-center justify-between px-4 py-3 active:opacity-70"
+              >
+                <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+                  {item.expanded
+                    ? gt`Hide earlier agents`
+                    : gt`${plural(
+                        { count: earlierCount },
+                        {
+                          one: part`Earlier agents (${{ count: earlierCount }})`,
+                          other: part`Earlier agents (${{ count: earlierCount }})`,
+                        },
+                      )}`}
+                </Text>
+                <SymbolView
+                  name={item.expanded ? "chevron.up" : "chevron.down"}
+                  size={13}
+                  tintColorClassName="accent-icon-subtle"
+                />
+              </RowPressable>
+            </View>
+          );
+        }
+        if (item.kind === "show-more") {
+          return (
+            <View
+              className="mt-3 overflow-hidden border-continuous bg-grouped-card"
+              style={{ borderRadius: CARD_RADIUS }}
+            >
+              <RowPressable
+                accessibilityRole="button"
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setEarlierLimit((current) => current + EARLIER_AGENTS_PAGE_SIZE);
+                }}
+                className="min-h-11 items-center justify-center px-4 py-3 active:opacity-70"
+              >
+                <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+                  {gt`Show more`}
+                </Text>
+              </RowPressable>
             </View>
           );
         }

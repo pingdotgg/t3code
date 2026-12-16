@@ -14233,6 +14233,17 @@
   "d26940b4c84bc412": "Impossible d’associer directement",
   "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
   "20102b1884591f73": "Pas encore d’agent",
+  "af6000719e009287": "Masquer les agents précédents",
+  "5936354821638c52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Agents précédents (", ["count"], ")"],
+        "other": ["Agents précédents (", ["count"], ")"]
+      }
+    ]
+  ],
   "c3a48b9bbe9004ae": "Afficher la consommation",
   "9fb5b0ab2b41bf4d": "Remplir les barres de limites de 0 % à 100 % utilisés au lieu de vider le quota restant.",
   "e888395725d21116": [
