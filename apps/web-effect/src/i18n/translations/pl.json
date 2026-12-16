@@ -7300,6 +7300,7 @@
     ["shortcut"],
     ", aby zostawić duże wklejenie w treści."
   ],
+  "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "41fe38af8bdc565f": "Podlinkowany prompt gotowy",
   "714402c8d99aa6d8": "Ten wątek ma już wersję roboczą. Zastąpić ją podlinkowanym promptem?",
   "19abc2b1ac4dbf6e": "Prompt dodany z linku",
@@ -7339,6 +7340,8 @@
   "3711f35d0ee40449": "Nadal trwa dołączanie załączonego kontekstu do tej wiadomości.",
   "1d6c2422201ab3f4": "Wyślij ponownie, gdy jego kafelek będzie gotowy.",
   "b345a9b725d6628f": "Odłóż ponownie, gdy jego kafelek się rozwiąże.",
+  "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
+  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
   "02da35530eecabd3": "Trwa jeszcze wysyłanie Twojej poprzedniej wiadomości.",
   "3c5a55eb59f37122": "Wyślij ponownie, gdy się powiedzie albo nie powiedzie.",
   "6a9c2e98a1163321": "Ponów albo usuń nieudane przesyłania przed wysłaniem.",

@@ -6595,6 +6595,7 @@
     ["shortcut"],
     " para mantener en línea un texto pegado grande."
   ],
+  "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "41fe38af8bdc565f": "Prompt enlazado listo",
   "714402c8d99aa6d8": "Este hilo ya tiene un borrador. ¿Reemplazarlo por el prompt enlazado?",
   "19abc2b1ac4dbf6e": "Prompt añadido desde un enlace",
@@ -6628,6 +6629,8 @@
   "3711f35d0ee40449": "Aún se está incorporando el contexto adjunto a este mensaje.",
   "1d6c2422201ab3f4": "Vuelve a enviar cuando se resuelva su chip.",
   "b345a9b725d6628f": "Vuelve a guardarlo en el stash cuando se resuelva su chip.",
+  "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
+  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador.",
   "02da35530eecabd3": "Aún se está enviando tu mensaje anterior.",
   "3c5a55eb59f37122": "Vuelve a enviar cuando se complete o falle.",
   "6a9c2e98a1163321": "Reintenta o quita las subidas fallidas antes de enviar.",

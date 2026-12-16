@@ -6587,6 +6587,7 @@
     ["shortcut"],
     " para manter uma colagem grande no texto."
   ],
+  "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "41fe38af8bdc565f": "Prompt do link pronto",
   "714402c8d99aa6d8": "Esta thread já tem um rascunho. Substituí-lo pelo prompt do link?",
   "19abc2b1ac4dbf6e": "Prompt adicionado a partir de um link",
@@ -6624,6 +6625,8 @@
   "3711f35d0ee40449": "Ainda trazendo o contexto anexado para esta mensagem.",
   "1d6c2422201ab3f4": "Envie novamente quando o chip carregar.",
   "b345a9b725d6628f": "Guarde novamente quando o chip carregar.",
+  "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
+  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho.",
   "02da35530eecabd3": "Ainda enviando sua mensagem anterior.",
   "3c5a55eb59f37122": "Envie novamente quando ela for enviada ou falhar.",
   "6a9c2e98a1163321": "Tente novamente ou remova os uploads com falha antes de enviar.",

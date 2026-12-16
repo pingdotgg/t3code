@@ -6653,6 +6653,7 @@
     ["shortcut"],
     " bleibt großer eingefügter Text im Text."
   ],
+  "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "41fe38af8bdc565f": "Verlinkter Prompt bereit",
   "714402c8d99aa6d8": "Dieser Thread hat bereits einen Entwurf. Durch den verlinkten Prompt ersetzen?",
   "19abc2b1ac4dbf6e": "Prompt aus einem Link hinzugefügt",
@@ -6690,6 +6691,8 @@
   "3711f35d0ee40449": "Angehängter Kontext wird noch in diese Nachricht übernommen.",
   "1d6c2422201ab3f4": "Sende erneut, sobald der Chip aufgelöst ist.",
   "b345a9b725d6628f": "Lege erneut ab, sobald der Chip aufgelöst ist.",
+  "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
+  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
   "02da35530eecabd3": "Deine vorherige Nachricht wird noch gesendet.",
   "3c5a55eb59f37122": "Sende erneut, sobald sie durch ist oder fehlschlägt.",
   "6a9c2e98a1163321": "Wiederhole oder entferne fehlgeschlagene Uploads vor dem Senden.",

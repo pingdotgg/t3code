@@ -6538,6 +6538,7 @@
     ["shortcut"],
     " för att behålla en stor inklistring i texten."
   ],
+  "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "41fe38af8bdc565f": "Den länkade prompten är redo",
   "714402c8d99aa6d8": "Den här tråden har redan ett utkast. Ersätta det med den länkade prompten?",
   "19abc2b1ac4dbf6e": "Prompt tillagd från en länk",
@@ -6571,6 +6572,8 @@
   "3711f35d0ee40449": "Hämtar fortfarande bifogad kontext till det här meddelandet.",
   "1d6c2422201ab3f4": "Skicka igen när dess etikett har lästs in.",
   "b345a9b725d6628f": "Lägg undan igen när dess etikett har lästs in.",
+  "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
+  "3f03e263cdc77407": "Skicka igen när de visas i utkastet.",
   "02da35530eecabd3": "Skickar fortfarande ditt förra meddelande.",
   "3c5a55eb59f37122": "Skicka igen när det har gått igenom eller misslyckats.",
   "6a9c2e98a1163321": "Försök igen eller ta bort misslyckade uppladdningar innan du skickar.",
