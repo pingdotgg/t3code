@@ -148,7 +148,7 @@ export function ThreadPurposeCard({
           <TargetIcon className="size-3.5" />
           <T>Current focus</T>
         </h4>
-        <p className="mt-1 min-h-10">{card.focus.text}</p>
+        <p className="mt-1">{card.focus.text}</p>
       </div>
       {card.paused ? (
         <div className="p-3">
