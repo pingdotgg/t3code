@@ -7,6 +7,13 @@ function pathsForQuery(entries: Parameters<typeof getProjectFilePickerMatches>[0
 }
 
 describe("getProjectFilePickerMatches", () => {
+  it("highlights whole graphemes, not part of an emoji or syllable", () => {
+    const nameIndices = (path: string, query: string) =>
+      getProjectFilePickerMatches([{ kind: "file", path }], query)[0]?.nameMatchIndices;
+    assert.deepEqual(nameIndices("a/👍🏽-notes.md", "👍"), [0, 1, 2, 3]);
+    assert.deepEqual(nameIndices("a/किताबें-notes.md", "किताबे"), [0, 1, 2, 3, 4, 5, 6]);
+  });
+
   it("matches ordered characters while allowing skipped characters", () => {
     const fuzzyEntries = [
       { kind: "file", path: "src/TestFlags.tsx" },
