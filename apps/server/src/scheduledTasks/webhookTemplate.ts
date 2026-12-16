@@ -102,10 +102,9 @@ export function hasWebhookWildcard(expression: string): boolean {
 }
 
 /**
- * Walks `segments` from `root`; a `[]` segment applies the rest of the path to
- * each array element, dropping elements that lack it. A wildcard on null is an
- * empty list, as Go senders such as Forgejo encode one, and on any other
- * non-array it is undefined.
+ * Walks `segments`; a `[]` segment maps the rest of the path over an array,
+ * dropping elements that lack it. Bare `[]` on an array fans out that array, on
+ * an object it names the `""` key. Null fans out to [], as Forgejo sends it.
  */
 function lookup(root: unknown, segments: ReadonlyArray<string>): unknown {
   let current = root;
@@ -114,8 +113,10 @@ function lookup(root: unknown, segments: ReadonlyArray<string>): unknown {
       return undefined;
     const wildcard = WILDCARD.exec(segment);
     const key = wildcard ? wildcard[1]! : segment;
-    if (!Object.hasOwn(current, key)) return undefined;
-    current = (current as Record<string, unknown>)[key];
+    if (!(wildcard && key === "" && Array.isArray(current))) {
+      if (!Object.hasOwn(current, key)) return undefined;
+      current = (current as Record<string, unknown>)[key];
+    }
     if (!wildcard) continue;
     if (current === null) return [];
     if (!Array.isArray(current)) return undefined;
