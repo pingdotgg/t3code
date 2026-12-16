@@ -361,6 +361,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       let taskListGeneration = 0;
       // Muse starts a wake turn to report work ended by Stop; mute those wakes until the next user turn.
       let muteWakes = false;
+      // A Stop whose `task/stopAll` failed; the cancelled turn no longer lists the work it left running.
+      let backgroundStopOwed = false;
       const childrenByItemId = new Map<string, ChildContext>();
       const agentTitles = new Map<string, string>();
       const finishedBackground: Array<BackgroundWorkReport> = [];
@@ -843,6 +845,21 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             existing?.description ?? (observedItem ? backgroundLabel(observedItem) : undefined);
           liveTasks.set(task.taskId, liveBackgroundTask(task, label));
         }
+        // A monitor's tool call already completed, so its watch ending shows only as a vanished row.
+        const awaitsFollowUpWake =
+          options.continuationRequests !== undefined &&
+          !muteWakes &&
+          (active === undefined || active.foregroundCompleted);
+        if (awaitsFollowUpWake)
+          for (const [taskId, task] of previousLabels) {
+            if (liveTasks.has(taskId) || observedChildren.has(taskId)) continue;
+            finishedBackground.push({
+              kind: task.kind === "command" ? "command" : "background_task",
+              label: task.description,
+              outcome: "completed",
+            });
+            owedWakes.set(taskId, task.description ? { description: task.description } : {});
+          }
         if (previousSize > 0 || liveTasks.size > 0) yield* syncBackground();
       });
       const publishItem = Effect.fnUntraced(function* (
@@ -1100,6 +1117,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         observedChildren.clear();
         liveTasks.clear();
         owedWakes.clear();
+        backgroundStopOwed = false;
         finishedBackground.length = 0;
         if (thread?.pendingBackgroundTasks?.length) yield* syncBackground();
         for (const entry of pending.values()) yield* resolvePending(entry, "cancelled");
@@ -2565,14 +2583,18 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               args.requestRuntimeRestart === true &&
               validateThread(args.providerThread)
             ) {
-              const hasBackgroundTools = liveTasks.size > 0 || hasObservedBackgroundTools();
+              const hasBackgroundTools =
+                backgroundStopOwed || liveTasks.size > 0 || hasObservedBackgroundTools();
               if (!hasBackgroundTools && owedWakes.size === 0) {
                 if (observedChildren.size === 0 && wake === undefined) return;
               } else {
                 // Mute Muse's stop-report wakes before stopping; restore on failure so retry works.
                 muteWakes = true;
                 yield* Effect.gen(function* () {
-                  if (hasBackgroundTools) yield* request("task/stopAll", {});
+                  if (hasBackgroundTools) {
+                    yield* request("task/stopAll", {});
+                    backgroundStopOwed = false;
+                  }
                   if (wake) yield* request("turn/interrupt", { turnId: wake.nativeId });
                 }).pipe(
                   Effect.tapError(() =>
@@ -2622,7 +2644,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             yield* request("turn/interrupt", { turnId: turn.nativeId });
             const shouldStopBackground =
               args.requestRuntimeRestart === true &&
-              (liveTasks.size > 0 || hasObservedBackgroundTools() || turn.sawBackgroundCandidate);
+              (backgroundStopOwed ||
+                liveTasks.size > 0 ||
+                hasObservedBackgroundTools() ||
+                turn.sawBackgroundCandidate);
             let stoppedBackground = false;
             if (shouldStopBackground) {
               muteWakes = true;
@@ -2630,6 +2655,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 Effect.as(true),
                 Effect.orElseSucceed(() => false),
               );
+              backgroundStopOwed = !stoppedBackground;
               if (stoppedBackground) {
                 // Invalidate any in-flight `task/list` read immediately, even while it holds `eventPermit`.
                 taskListGeneration++;

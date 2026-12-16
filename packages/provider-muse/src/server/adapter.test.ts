@@ -1402,6 +1402,33 @@ describe("MuseAdapter", () => {
         });
         assert.strictEqual((yield* continuation.awaitTerminal()).status, "completed");
         assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+
+        // A monitor's watch has no terminal item: it ends as a row missing from `task/list`.
+        const monitorTurn = yield* startTurn(thread, fake, "Watch CI");
+        yield* fake.emit("item/completed", {
+          turnId: monitorTurn.nativeId,
+          item: {
+            itemId: "mon-fg",
+            turnId: monitorTurn.nativeId,
+            kind: "toolCall",
+            tool: "monitor",
+            revision: 1,
+            status: "completed",
+            background: true,
+          },
+        });
+        yield* fake.emit("turn/foregroundCompleted", {
+          turnId: monitorTurn.nativeId,
+          blockingAgents: ["goal-reminder"],
+        });
+        fake.queueResponse("task/list", { tasks: [] });
+        yield* fake.emit("turn/completed", { turnId: monitorTurn.nativeId, terminal: "completed" });
+        assert.strictEqual((yield* monitorTurn.turn.awaitTerminal()).status, "completed");
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+        assert.deepStrictEqual(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+          [{ taskId: "mon-fg", kind: "background_task", awaited: true, description: "monitor" }],
+        );
       }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
@@ -1572,7 +1599,7 @@ describe("MuseAdapter", () => {
     Effect.gen(function* () {
       const fake = yield* makeMuse();
       const { harness, thread } = yield* openMuse(fake);
-      const { turn, nativeId } = yield* startTurn(thread, fake);
+      const { turn, nativeId, providerTurn } = yield* startTurn(thread, fake);
       yield* fake.emit("item/updated", {
         turnId: nativeId,
         item: {
@@ -1599,6 +1626,20 @@ describe("MuseAdapter", () => {
       yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
       yield* assertFails(Fiber.join(interrupt));
       assert.strictEqual((yield* turn.awaitTerminal()).status, "interrupted");
+
+      // The cancelled turn no longer lists the command, so a retried Stop must still stop it.
+      const retry = harness.session.interruptTurn({
+        providerThread: thread.currentProviderThread(),
+        providerTurnId: providerTurn.id,
+        requestRuntimeRestart: true,
+      });
+      fake.queueResponse("task/stopAll", new Error("host busy"));
+      yield* assertFails(retry);
+      yield* retry;
+      assert.lengthOf(
+        fake.calls.filter((call) => call.method === "task/stopAll"),
+        3,
+      );
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
