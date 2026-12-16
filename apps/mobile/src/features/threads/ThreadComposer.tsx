@@ -29,7 +29,15 @@ import {
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
-import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import {
+  createContext,
+  use,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { Keyboard, Platform, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
@@ -131,6 +139,9 @@ export const COMPOSER_COLLAPSED_CHROME = 60;
 export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
 
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
+
+/** A host that opens a thread to write in, like the bot shade, raises the keyboard on mount. */
+export const ComposerAutoFocusContext = createContext(false);
 
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
@@ -568,7 +579,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the pending settings sheet presentation and focus restore on unmount
   useEffect(() => () => disposeSettingsSheetPresentation(), []);
 
-  const { autoFocus } = props;
+  const hostFocusesComposer = use(ComposerAutoFocusContext);
+  const autoFocus = props.autoFocus === true || hostFocusesComposer;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- iOS applies autoFocus only when the native editor enters the window; a draft shown in place reuses the editor, so it asks for focus itself
   useEffect(() => {
     if (autoFocus) inputRef.current?.focus();
@@ -1006,7 +1018,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     chipsInert={!isExpanded}
                     onInertChipPress={() => inputRef.current?.focus()}
                     ref={inputRef}
-                    autoFocus={props.autoFocus}
+                    autoFocus={autoFocus}
                     multiline
                     value={draftMessage}
                     // The save uses a draft snapshot; further typing would be discarded on success.

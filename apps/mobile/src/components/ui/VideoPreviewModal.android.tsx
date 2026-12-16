@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { videoMimeType } from "@t3tools/shared/video";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Modal, Pressable, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { useLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
@@ -116,7 +116,6 @@ function OpenVideoPreviewModal(props: {
 }) {
   const gt = useGT();
   const { playback } = props;
-  const insets = useSafeAreaInsets();
   const mediaActions = useMediaActions(playback.actionsSource, props.onRequestClose, {
     onAttachFile: props.onAttachFile,
   });
@@ -131,65 +130,69 @@ function OpenVideoPreviewModal(props: {
       statusBarTranslucent
       navigationBarTranslucent
     >
-      <View
-        className="flex-1 bg-black"
-        style={{ paddingTop: insets.top, paddingBottom: insets.bottom }}
-      >
-        <MediaPreviewHeader
-          title={props.name}
-          media={mediaActions}
-          closeAccessibilityLabel={gt`Close video`}
-          onClose={props.onRequestClose}
-        />
-        {playback.uri === null && !playback.unavailable ? (
-          <View className="flex-1 items-center justify-center gap-3 px-6">
-            <AppActivityIndicator color="#ffffff" />
-            <AppText className="text-sm text-white/80">
-              <T>Loading video...</T>
-            </AppText>
-          </View>
-        ) : (
-          <MediaVideoPlayer
-            uri={playback.uri}
-            resolvePlaybackUri={playback.resolvePlaybackUri}
-            name={props.name}
-            thumbnailKey={props.thumbnailKey}
-            unavailable={playback.unavailable}
-            unavailableDetail={playback.unavailableDetail}
-            paused={mediaActions.sharing}
-            expanded
-            autoPlay
-          />
-        )}
-        {playback.error ? (
-          <AppText accessibilityRole="alert" className="px-4 pb-3 text-sm text-white/80">
-            {playback.error}
-          </AppText>
-        ) : null}
-        {saveToLibrary ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={saveToLibrary.title}
-            disabled={playback.uri === null || saveToLibrary.disabled}
-            onPress={saveToLibrary.run}
-            className="mx-4 my-3 min-h-12 items-center justify-center rounded-xl bg-white/15 px-4"
-          >
-            <AppText className="font-t3-medium text-base text-white">{saveToLibrary.title}</AppText>
-          </Pressable>
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Save or share video`}
-            disabled={playback.uri === null || mediaActions.sharing}
-            onPress={mediaActions.share}
-            className="mx-4 my-3 min-h-12 items-center justify-center rounded-xl bg-white/15 px-4"
-          >
-            <AppText className="font-t3-medium text-base text-white">
-              {mediaActions.sharing ? gt`Opening share sheet...` : gt`Save or share video`}
-            </AppText>
-          </Pressable>
-        )}
-      </View>
+      {/* The modal is its own window; the screen it opens from may sit below the bot band. */}
+      <SafeAreaProvider style={{ flex: 1 }}>
+        <View className="flex-1 bg-black">
+          <SafeAreaView edges={["top", "bottom"]} style={{ flex: 1 }}>
+            <MediaPreviewHeader
+              title={props.name}
+              media={mediaActions}
+              closeAccessibilityLabel={gt`Close video`}
+              onClose={props.onRequestClose}
+            />
+            {playback.uri === null && !playback.unavailable ? (
+              <View className="flex-1 items-center justify-center gap-3 px-6">
+                <AppActivityIndicator color="#ffffff" />
+                <AppText className="text-sm text-white/80">
+                  <T>Loading video...</T>
+                </AppText>
+              </View>
+            ) : (
+              <MediaVideoPlayer
+                uri={playback.uri}
+                resolvePlaybackUri={playback.resolvePlaybackUri}
+                name={props.name}
+                thumbnailKey={props.thumbnailKey}
+                unavailable={playback.unavailable}
+                unavailableDetail={playback.unavailableDetail}
+                paused={mediaActions.sharing}
+                expanded
+                autoPlay
+              />
+            )}
+            {playback.error ? (
+              <AppText accessibilityRole="alert" className="px-4 pb-3 text-sm text-white/80">
+                {playback.error}
+              </AppText>
+            ) : null}
+            {saveToLibrary ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={saveToLibrary.title}
+                disabled={playback.uri === null || saveToLibrary.disabled}
+                onPress={saveToLibrary.run}
+                className="mx-4 my-3 min-h-12 items-center justify-center rounded-xl bg-white/15 px-4"
+              >
+                <AppText className="font-t3-medium text-base text-white">
+                  {saveToLibrary.title}
+                </AppText>
+              </Pressable>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Save or share video`}
+                disabled={playback.uri === null || mediaActions.sharing}
+                onPress={mediaActions.share}
+                className="mx-4 my-3 min-h-12 items-center justify-center rounded-xl bg-white/15 px-4"
+              >
+                <AppText className="font-t3-medium text-base text-white">
+                  {mediaActions.sharing ? gt`Opening share sheet...` : gt`Save or share video`}
+                </AppText>
+              </Pressable>
+            )}
+          </SafeAreaView>
+        </View>
+      </SafeAreaProvider>
     </Modal>
   );
 }
