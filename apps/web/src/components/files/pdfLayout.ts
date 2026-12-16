@@ -1,5 +1,3 @@
-import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
-
 const PDF_PAGE_GAP = 16;
 export const PDF_MIN_ZOOM = 0.25;
 export const PDF_MAX_ZOOM = 3;
@@ -108,31 +106,42 @@ function foldPdfFindCharacters(text: string) {
 const CJK = /[\p{Ideographic}\u3005\u303b\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f]/u;
 const CJK_WRAP = new RegExp(`(${CJK.source})\n(?=${CJK.source})`, "gu");
 
+// Marks, and Hangul vowel and final jamo, compose with the character before them.
+const COMPOSES_BACKWARD = /[\p{M}\u1160-\u11ff]/u;
+
 /**
  * Lowercased search text with each whitespace run, line ends included, read as one space, except a
  * line end between ideographs or kana, which is dropped, as is a hyphen that ends a line between
- * letters, as pdf.js's own find does. `owner` maps each UTF-16 code unit back to the run it came
+ * letters, as pdf.js's own find does. `owner` maps each UTF-16 code unit back to the runs it came
  * from.
  */
 function pdfFindText(runs: readonly string[]) {
-  // A PDF can split some accents from their letters and keep others together in the same word.
-  const chars = runs.flatMap((run, index) =>
-    Array.from(foldPdfFindCharacters(run).normalize("NFD"), (char) => ({ char, run: index })),
+  const folded = runs.flatMap((run, index) =>
+    Array.from(foldPdfFindCharacters(run), (char) => ({ char, run: index })),
   );
-  // Marks split across runs keep the PDF's order; put them in canonical order, as the page check's NFC does.
-  for (let index = 1; index < chars.length; index++) {
-    if (!/\p{M}/u.test(chars[index]!.char)) continue;
-    for (let at = index; at > 0; at--) {
-      const [before, after] = [chars[at - 1]!, chars[at]!];
-      if ((before.char + after.char).normalize("NFD") !== after.char + before.char) break;
-      [chars[at - 1], chars[at]] = [after, before];
-    }
+  // A PDF can store an accent in another run than its letter. Compose them as the page check's NFC
+  // does, owned by every run they came from.
+  const chars: { char: string; runs: readonly number[] }[] = [];
+  for (let start = 0, end = 1; start < folded.length; start = end++) {
+    while (end < folded.length && COMPOSES_BACKWARD.test(folded[end]!.char)) end++;
+    const group = folded.slice(start, end);
+    const owners = [...new Set(group.map(({ run }) => run))];
+    const composed =
+      owners.length === 1
+        ? group.map(({ char }) => char)
+        : Array.from(
+            group
+              .map(({ char }) => char)
+              .join("")
+              .normalize("NFC"),
+          );
+    for (const char of composed) chars.push({ char, runs: owners });
   }
   let text = "";
   let last = "";
-  const owner: number[] = [];
+  const owner: (readonly number[])[] = [];
   for (let index = 0; index < chars.length; index++) {
-    const { char, run } = chars[index]!;
+    const { char, runs: owners } = chars[index]!;
     if (char === "\n" && CJK.test(last) && CJK.test(chars[index + 1]?.char ?? "")) continue;
     // Any other line-end hyphen after a non-space keeps its hyphen and drops the line end.
     if (char === "\n" && chars[index - 1]?.char === "-" && /\S/.test(text.at(-2) ?? " ")) continue;
@@ -140,7 +149,7 @@ function pdfFindText(runs: readonly string[]) {
       if (!text.endsWith(" ")) {
         text += " ";
         last = " ";
-        owner.push(run);
+        owner.push(owners);
       }
     } else if (
       char === "-" &&
@@ -154,9 +163,8 @@ function pdfFindText(runs: readonly string[]) {
       continue;
     } else {
       text += char;
-      // Line joining needs the base letter even when a mark follows it.
-      if (!/\p{M}/u.test(char)) last = char;
-      for (let unit = 0; unit < char.length; unit++) owner.push(run);
+      last = char;
+      for (let unit = 0; unit < char.length; unit++) owner.push(owners);
     }
   }
   return { text, owner };
@@ -184,10 +192,12 @@ export function pdfFindMatchRuns(runs: readonly string[], query: string) {
   const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
   const hits = runs.map(() => false);
   if (!needle.trim()) return hits;
-  const lengths: number[] = [];
-  const offsets = findThreadSearchOccurrences(text, needle, lengths);
-  for (const [i, start] of offsets.entries()) {
-    for (let index = start; index < start + lengths[i]!; index++) hits[owner[index]!] = true;
-  }
+  for (
+    let match = text.indexOf(needle);
+    match !== -1;
+    match = text.indexOf(needle, match + needle.length)
+  )
+    for (let index = match; index < match + needle.length; index++)
+      for (const run of owner[index]!) hits[run] = true;
   return hits;
 }

@@ -76,13 +76,21 @@ describe("pdfFindMatchRuns", () => {
   });
 
   it("finds and highlights an accent stored apart from its letter", () => {
-    expect(pdfFindIncludes("Café au lait", "café")).toBe(true);
-    expect(pdfFindMatchRuns(["Cafe", "́ au lait"], "café")).toEqual([true, true]);
-    expect(pdfFindMatchRuns(["résume", "́"], "résumé")).toEqual([true, true]);
-    expect(pdfFindMatchRuns(["Cafe", "́"], "cafe")).toEqual([false, false]);
-    // Two marks split across runs in non-canonical order: ệ is e + dot below + circumflex.
-    expect(pdfFindIncludes("Việt", "việt")).toBe(true);
-    expect(pdfFindMatchRuns(["Viê", "̣t"], "việt")).toEqual([true, true]);
+    expect(pdfFindIncludes("Cafe\u0301 au lait", "caf\u00e9")).toBe(true);
+    expect(pdfFindMatchRuns(["Cafe", "\u0301 au lait"], "caf\u00e9")).toEqual([true, true]);
+    expect(pdfFindMatchRuns(["r\u00e9sume", "\u0301"], "r\u00e9sum\u00e9")).toEqual([true, true]);
+    expect(pdfFindMatchRuns(["Cafe", "\u0301"], "cafe")).toEqual([false, false]);
+    // Two marks split across runs out of canonical order: e, circumflex, then dot below.
+    expect(pdfFindIncludes("Vie\u0302\u0323t", "vi\u1ec7t")).toBe(true);
+    expect(pdfFindMatchRuns(["Vie\u0302", "\u0323t"], "vi\u1ec7t")).toEqual([true, true]);
+    // NFC composes only the dot below of e with dot below and acute, so the page check finds the dotted e.
+    expect(pdfFindIncludes("\u1eb9\u0301", "\u1eb9")).toBe(true);
+    expect(pdfFindMatchRuns(["\u1eb9\u0301"], "\u1eb9")).toEqual([true]);
+    // Lithuanian i with ogonek keeps its dot above: only a bare i drops it.
+    expect(pdfFindMatchRuns(["\u012f", "\u0307\u0301"], "\u012f\u0307\u0301")).toEqual([
+      true,
+      true,
+    ]);
   });
 
   it("joins Chinese and Japanese words wrapped across lines without a space", () => {
@@ -104,6 +112,8 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes(page, "2020-2021")).toBe(true);
     expect(pdfFindIncludes(page, "COVID- 19")).toBe(false);
     expect(pdfFindMatchRuns(["see GPT-", "\n", "4 here"], "gpt-4")).toEqual([true, false, true]);
+    // A Devanagari vowel sign is not a letter, so its line-end hyphen stays.
+    expect(pdfFindMatchRuns(["हिंदी-", "\n", "भाषा"], "हिंदी-भाषा")).toEqual([true, false, true]);
     expect(pdfFindIncludes("a list -\nitem", "list - item")).toBe(true);
     expect(pdfFindIncludes("COVID-\n\n19", "COVID-19")).toBe(false);
     expect(pdfFindMatchRuns(["COVID-", "\n", "\n", "19"], "covid-19")).toEqual([
