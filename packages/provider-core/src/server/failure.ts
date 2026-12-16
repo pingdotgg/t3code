@@ -46,6 +46,7 @@ const PROVIDER_STORAGE_FULL_MESSAGE =
   "The provider's disk or database is full. Free space on the machine running the T3 Code server, then retry the turn. If disk space is available, check the provider's database size limit.";
 const STORAGE_FULL_OUTPUT =
   /\b(?:ENOSPC|SQLITE_FULL|no space left on device|database (?:or disk )?is full|disk is full)\b/iu;
+const DATABASE_FULL_OUTPUT = /\b(?:SQLITE_FULL|database (?:or disk )?is full|disk is full)\b/iu;
 // inotify also reports ENOSPC when its watch limit is exhausted.
 const WATCH_LIMIT_OUTPUT =
   /\b(?:System limit for number of file watchers reached|ENOSPC:\s*(?:watch|inotify_add_watch)\b)/iu;
@@ -57,7 +58,7 @@ function isStorageFullOutput(output: unknown): boolean {
       .split(/\r?\n/u)
       .some(
         (line) =>
-          /\bSQLITE_FULL\b/iu.test(line) ||
+          DATABASE_FULL_OUTPUT.test(line) ||
           (STORAGE_FULL_OUTPUT.test(line) && !WATCH_LIMIT_OUTPUT.test(line)),
       )
   );
@@ -79,9 +80,9 @@ function hasStorageFullCause(cause: unknown): boolean {
       const syscall = stringField(cause, "syscall");
       const watcher = syscall === "watch" || syscall === "inotify_add_watch";
       if (
-        (!watcher && isStorageFullOutput(message)) ||
-        ((code === "SQLITE_FULL" || (code === "ENOSPC" && !watcher)) &&
-          !WATCH_LIMIT_OUTPUT.test(message ?? "")) ||
+        (watcher ? DATABASE_FULL_OUTPUT.test(message ?? "") : isStorageFullOutput(message)) ||
+        code === "SQLITE_FULL" ||
+        (code === "ENOSPC" && !watcher && !WATCH_LIMIT_OUTPUT.test(message ?? "")) ||
         (error._tag === "AcpRequestError" &&
           isStorageFullOutput(stringField(cause, "errorMessage"))) ||
         ((error._tag === "AcpProcessExitedError" ||

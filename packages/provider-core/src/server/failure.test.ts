@@ -211,6 +211,21 @@ it("reports disk-full evidence without exposing provider output or retrying auto
     { class: "provider_error", message, code: "provider_storage_full", retryable: false },
   );
   assert.equal(providerProcessExitGuidance(mixedStderr), message);
+  for (const input of [
+    {
+      message: "ENOSPC: System limit for number of file watchers reached; database or disk is full",
+    },
+    {
+      cause: { code: "SQLITE_FULL", message: "System limit for number of file watchers reached" },
+    },
+  ]) {
+    assert.deepEqual(makeProviderFailure({ ...input, retryable: true }), {
+      class: "provider_error",
+      message,
+      code: "provider_storage_full",
+      retryable: false,
+    });
+  }
   assert.deepEqual(
     makeProviderFailure({
       cause: {
