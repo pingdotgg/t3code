@@ -569,6 +569,27 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
     }),
   );
 
+  it.effect("runs Windows script entries through node", () =>
+    Effect.gen(function* () {
+      const script = "C:\\npm\\node_modules\\wrapper\\bin\\wrapper.js";
+      const command = yield* resolveSpawnCommand(script, ["--version"], {
+        env: { PATH: "C:\\node", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(CommandResolutionCache, new Map()),
+        Effect.provideService(SpawnExecutableResolution, (candidate) =>
+          candidate === "node" ? "C:\\node\\node.exe" : candidate,
+        ),
+      );
+
+      expect(command).toEqual({
+        command: "C:\\node\\node.exe",
+        args: [script, "--version"],
+        shell: false,
+      });
+    }),
+  );
+
   it.effect("builds one escaped cmd.exe line for Windows command shims", () =>
     Effect.gen(function* () {
       const command = yield* resolveSpawnCommand(

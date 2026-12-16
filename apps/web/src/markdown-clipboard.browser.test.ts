@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  chatMarkdownClipboardPayload,
   restorePastedMarkdownLinks,
   serializeRenderedMarkdownFragment,
 } from "./markdown-clipboard";
@@ -24,6 +25,12 @@ describe("restoring pasted Markdown links", () => {
       plain: "pub fn new(v: Vec<u8>) -> Self",
       html: '<pre><code>pub fn new(v: <a href="https://doc.rust-lang.org/std/vec/struct.Vec.html">Vec</a>&lt;<a href="https://doc.rust-lang.org/std/primitive.u8.html">u8</a>&gt;) -&gt; Self</code></pre>',
       expected: "pub fn new(v: Vec<u8>) -> Self",
+    },
+    {
+      case: "mailto links whose address has spaces",
+      plain: "Email Jane today",
+      html: '<p><a href="mailto:Jane Doe &lt;jane@example.com&gt;">Email Jane</a> today</p>',
+      expected: "[Email Jane](mailto:Jane%20Doe%20<jane@example.com>) today",
     },
     {
       case: "query-like text outside a pasted link",
@@ -62,5 +69,32 @@ describe("copying rendered links", () => {
     const container = document.createElement("div");
     container.innerHTML = `<p><a href="${url}">${url}</a>${html}</p>`;
     expect(serializeRenderedMarkdownFragment(container)).toBe(`[${url}](${url})${markdown}`);
+  });
+});
+
+describe("copying a selection with a diagram at its edge", () => {
+  const diagramSource = "```mermaid\ngraph TD\n```";
+  it.each([
+    ["ends after", "Intro\n\n" + diagramSource],
+    ["starts at", diagramSource + "\n\nAfter"],
+  ])("keeps the source of a diagram it %s", (edge, expected) => {
+    const root = document.createElement("div");
+    root.innerHTML = `<p>Intro</p><div data-language="mermaid"><div class="select-none"><button type="button">Copy</button></div><div data-markdown-mermaid="" data-markdown-copy="${diagramSource}"><button type="button"><span><svg></svg></span></button></div></div><p>After</p>`;
+    document.body.append(root);
+    const diagram = root.querySelector("[data-markdown-mermaid]")!;
+    const [intro, after] = root.querySelectorAll("p");
+    const range = document.createRange();
+    if (edge === "ends after") {
+      range.setStart(intro!.firstChild!, 0);
+      range.setEnd(diagram, diagram.childNodes.length);
+    } else {
+      range.setStart(diagram, 0);
+      range.setEnd(after!.firstChild!, 5);
+    }
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(expected);
+    root.remove();
   });
 });

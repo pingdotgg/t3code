@@ -28,7 +28,7 @@ const INITIAL_SHARE_CHECK_DELAY_MS = 350;
 let installed = false;
 let running = false;
 let pendingRerun = false;
-let lastIngestedFingerprint: string | null = null;
+let pendingClearFingerprint: string | null = null;
 let waitingForTarget: ParsedIncomingShare | null = null;
 
 function resolveNewChatEnvironmentId(): EnvironmentId | null {
@@ -107,42 +107,28 @@ async function ingestOnce(): Promise<void> {
   } catch {
     return;
   }
-  if (payloads.length === 0) return;
+  if (payloads.length === 0) {
+    pendingClearFingerprint = null;
+    return;
+  }
 
   const parsed = parseIncomingSharePayloads(payloads);
-  if (parsed === null) {
-    try {
-      platform.clearIncomingSharePayloads();
-    } catch {}
-    return;
-  }
-  if (parsed.fingerprint === lastIngestedFingerprint) {
-    await cleanupShareFiles(parsed.allFileURIs);
-    try {
-      platform.clearIncomingSharePayloads();
-    } catch {}
-    return;
+  if (parsed !== null && parsed.fingerprint !== pendingClearFingerprint) {
+    const applied = await presentShare(parsed);
+    if (!applied && resolveNewChatEnvironmentId() === null) {
+      waitingForTarget = parsed;
+      return;
+    }
+    pendingClearFingerprint = parsed.fingerprint;
   }
 
-  // Acknowledge native handoff after copying/applying so a crash leaves the share recoverable.
-  const applied = await presentShare(parsed);
-  if (applied) {
-    lastIngestedFingerprint = parsed.fingerprint;
-    waitingForTarget = null;
-    await cleanupShareFiles(parsed.allFileURIs);
-    try {
-      platform.clearIncomingSharePayloads();
-    } catch {}
-  } else if (resolveNewChatEnvironmentId() === null) {
-    waitingForTarget = parsed;
-  } else {
-    // User explicitly dismissed the destination prompt.
-    lastIngestedFingerprint = parsed.fingerprint;
-    await cleanupShareFiles(parsed.allFileURIs);
-    try {
-      platform.clearIncomingSharePayloads();
-    } catch {}
-  }
+  // Retry a failed clear without importing twice. A later share can have identical content.
+  waitingForTarget = null;
+  if (parsed !== null) await cleanupShareFiles(parsed.allFileURIs);
+  try {
+    platform.clearIncomingSharePayloads();
+    pendingClearFingerprint = null;
+  } catch {}
 }
 
 function triggerIngest(): void {
