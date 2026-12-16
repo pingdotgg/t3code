@@ -273,6 +273,7 @@ import {
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
+import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
@@ -1757,6 +1758,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return;
     }
     navigateToThread(threadRef);
+    if (routeThreadKey === threadKey) {
+      restoreFocusOnThreadReenter(threadRef, event.currentTarget.ownerDocument);
+    }
   };
   const handleThreadClickStable = useStableCallback(handleThreadClick);
 
