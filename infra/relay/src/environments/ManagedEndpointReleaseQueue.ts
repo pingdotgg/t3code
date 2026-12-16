@@ -1,0 +1,114 @@
+import type * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
+
+/** One expired tunnel the reaper found; the consumer re-checks it with Cloudflare before deleting. */
+export const ReleaseJob = Schema.Struct({
+  userId: Schema.String,
+  environmentId: Schema.String,
+  tunnelId: Schema.String,
+  status: Schema.Literals(["down", "inactive"]),
+  inactiveBefore: Schema.String,
+  legacy: Schema.Boolean,
+});
+export type ReleaseJob = typeof ReleaseJob.Type;
+
+export class ManagedEndpointReleaseQueueSender extends Context.Service<
+  ManagedEndpointReleaseQueueSender,
+  {
+    readonly sendBatch: (
+      jobs: ReadonlyArray<ReleaseJob>,
+    ) => Effect.Effect<void, Cloudflare.Queues.SendError>;
+  }
+>()("t3code-relay/environments/ManagedEndpointReleaseQueue/ManagedEndpointReleaseQueueSender") {}
+
+// A Worker invocation holds at most six connections, shared by Cloudflare API calls and Hyperdrive.
+const RELEASE_CONCURRENCY = 4;
+// Cloudflare's account-wide limit resets over minutes, so a rate-limited batch backs off this long.
+const RATE_LIMITED_RETRY_DELAY_SECONDS = 60;
+
+const decodeJob = Schema.decodeUnknownOption(ReleaseJob);
+
+export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_batch")(function* (
+  stream: Stream.Stream<Cloudflare.Queues.Message<unknown>>,
+) {
+  const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+  const messages = yield* Stream.runCollect(stream);
+  let deleted = 0;
+  let deletedLegacy = 0;
+  let skipped = 0;
+  let failed = 0;
+  let rateLimited = false;
+
+  // Cloudflare keeps the first ack/retry decision; decide before Alchemy acknowledges the batch.
+  yield* Effect.forEach(
+    messages,
+    Effect.fnUntraced(function* (message) {
+      const job = decodeJob(message.body);
+      if (Option.isNone(job)) {
+        message.retry();
+        yield* Effect.logWarning("Tunnel release message is not a release job; retrying message", {
+          messageId: message.id,
+        });
+        return;
+      }
+      const { userId, environmentId, tunnelId, status, inactiveBefore, legacy } = job.value;
+      // One 429 pauses every Cloudflare call, so the rest of the batch would only fail too.
+      if (rateLimited) {
+        message.retry({ delaySeconds: RATE_LIMITED_RETRY_DELAY_SECONDS });
+        return;
+      }
+      const result = yield* provider
+        .release({
+          userId,
+          environmentId,
+          expectedTunnelId: tunnelId,
+          expectedInactiveBefore: inactiveBefore,
+          expectedStatus: status,
+          ...(legacy ? { markReleased: true } : {}),
+        })
+        .pipe(Effect.result);
+      if (result._tag === "Failure") {
+        failed += 1;
+        const limited = ManagedEndpointProvider.isCloudflareRateLimited(result.failure);
+        if (limited) rateLimited = true;
+        message.retry(limited ? { delaySeconds: RATE_LIMITED_RETRY_DELAY_SECONDS } : undefined);
+        yield* Effect.logWarning("Failed to delete an inactive managed tunnel", {
+          tunnelId,
+          legacy,
+          cause: result.failure,
+        });
+        return;
+      }
+      message.ack();
+      if (!result.success) {
+        skipped += 1;
+        return;
+      }
+      deleted += 1;
+      if (legacy) deletedLegacy += 1;
+      yield* Effect.logInfo("Deleted an inactive managed tunnel", { tunnelId, status, legacy });
+    }),
+    { concurrency: RELEASE_CONCURRENCY, discard: true },
+  );
+
+  const result = {
+    received: messages.length,
+    deleted,
+    deletedLegacy,
+    skipped,
+    failed,
+    rateLimited,
+  };
+  yield* Effect.annotateCurrentSpan(
+    Object.fromEntries(
+      Object.entries(result).map(([key, value]) => [`relay.managed_endpoint_reaper.${key}`, value]),
+    ),
+  );
+  return result;
+});
