@@ -390,14 +390,16 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
     if (environment === null) return;
     setPaths((current) => new Map(current).set(environment.environmentId, next));
   };
-  /** A folder picked in the browser, written into the field too. */
+  /** The native field reads defaultValue only on mount. */
   const browseTo = (next: string) => {
     commit(next);
     inputRef.current?.setText(next);
   };
   const onTextChanged = (text: string) => {
-    // The field echoes browseTo's own setText.
-    if (text !== path) commit(resolvePastedPath(path, text));
+    if (text === path) return;
+    const next = resolvePastedPath(path, text);
+    if (next === text) commit(next);
+    else browseTo(next);
   };
   // Registered roots are absolute and `~` expands on the host, so ask the host for its home.
   const resolveHomePath = async (value: string): Promise<string> => {
