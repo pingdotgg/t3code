@@ -3724,7 +3724,7 @@
   "8d28dd7db37deb81": "Konuk bağlantısı oluşturulamadı.",
   "28c84c847635a0eb": "Tek bir kişiye gönderin. Bir kez çalışır ve 24 saat içinde süresi dolar.",
   "54346cbaeca965aa": "Kopyala",
-  "f44720e2f763e775": "Konuk, komut çıktıları ve ajanın akıl yürütmesi dahil olmak üzere konuşmayı sizin gördüğünüz gibi görür. Gönderdiği her mesaj sizi bekler.",
+  "f44720e2f763e775": "Konuk, komut çıktıları ve ajanın akıl yürütmesi dahil olmak üzere sohbeti sizin gördüğünüz gibi görür. Gönderdiği her mesaj onayınızı bekler.",
   "4ed77e52e0fef492": "Bu konuşma silindi.",
   "1074b03709914a69": "Etkin bağlantı kontrol ediliyor…",
   "900d7be28ea35e56": [
@@ -12800,7 +12800,7 @@
   "fc276e57fc0e5c99": "Bağlantı paylaşılamadı",
   "3e1fb0fa426dd629": "Bunun yerine kopyalayın.",
   "c0a91279ab9b7a3e": "Tek bir kişiye gönderin. Bir kez çalışır ve 24 saat içinde geçerliliğini yitirir.",
-  "356ec2ce33231586": "Konuk, komut çıktıları ve ajanın akıl yürütmesi dahil olmak üzere diziyi sizin gördüğünüz gibi görür. Gönderdiği her mesaj sizi bekler.",
+  "356ec2ce33231586": "Konuk, komut çıktıları ve ajanın akıl yürütmesi dahil olmak üzere sohbeti sizin gördüğünüz gibi görür. Gönderdiği her mesaj onayınızı bekler.",
   "11bb30071c8d00e4": "Bağlantı bir kez çalışır ve 24 saat içinde geçerliliğini yitirir.",
   "f174b5d3c91658f9": "İleti dizisi; gönderilmemiş commit'ler ve işlenmemiş değişiklikler dahil olmak üzere konuşması ve koduyla birlikte taşınır. Bu kopya salt okunur hale gelir.",
   "a87c05459518cd4a": "Bu cihazdan gönderilmeyi bekleyen bir mesaj hâlâ var. Önce gönderin veya silin.",

@@ -9906,7 +9906,7 @@
   "ff14af278ec777a8": [["guestName"], " kişisinden gelen mesajı kapat"],
   "8f08cbfce09b2162": [["guestName"], " kişisinden gelen mesajı gönder"],
   "1b8e5125412bfefb": "Konukla paylaş",
-  "356ec2ce33231586": "Konuk, komut çıktıları ve ajanın akıl yürütmesi dahil olmak üzere diziyi sizin gördüğünüz gibi görür. Gönderdiği her mesaj sizi bekler.",
+  "356ec2ce33231586": "Konuk, komut çıktıları ve ajanın akıl yürütmesi dahil olmak üzere sohbeti sizin gördüğünüz gibi görür. Gönderdiği her mesaj onayınızı bekler.",
   "abd89e9eefedf11b": "Bitti",
   "18d166056c1ab6ff": "Paylaşımı durdur",
   "7a2d510eac9e4587": "Konuk bağlantısının süresi doldu",
@@ -17558,7 +17558,7 @@
   "c883c4e2a030429c": "Seçili makineler farklı ajan geri bildirim modları kullanıyor.",
   "81db114dcfa23e26": "Ajan geri bildirimi",
   "ec7623deed751c05": [
-    "Bir diziyi tarayıcıda canlı izleyen ve onayladığınız mesajları gönderebilen bir konukla paylaşın. T3 Connect gerektirir: oturum açın ve bu makineyi",
+    "Bir sohbeti, tarayıcıda canlı takip edebilen ve mesajlarını onayınıza gönderebilen bir konukla paylaşın. T3 Connect gerektirir: oturum açın ve bu makineyi",
     " ",
     {
       "t": "Link",
