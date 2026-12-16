@@ -55,6 +55,22 @@ describe("shared agent activity policy", () => {
     },
   );
 
+  it.each(["completed", "failed"] as const)(
+    "alerts on a thread that %s while five other threads keep running",
+    (phase) => {
+      const others = Array.from({ length: 5 }, (_, i) => ({
+        ...state,
+        threadId: ThreadId.make(`running-${i}`),
+      }));
+      const previousAggregate = aggregate([state, ...others]);
+      expect(previousAggregate.activities.map((row) => row.threadId)).toContain(state.threadId);
+      const nextAggregate = aggregate([...others, { ...state, phase }]);
+      expect(
+        terminalTransitionRows({ previousAggregate, nextAggregate, preferences, nowMs: 0 }),
+      ).toMatchObject([{ threadId: state.threadId, phase }]);
+    },
+  );
+
   it("allows fresh unobserved completions for events, but not reconciliation or repeats", () => {
     const previousAggregate = aggregate([
       { ...state, threadId: ThreadId.make("old"), phase: "completed" },
