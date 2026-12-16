@@ -43,14 +43,14 @@ export const respondingRequestsAtom = Atom.make<Readonly<Record<string, true>>>(
 
 // Another device, an interrupt or the turn ending can resolve a request; its drafts go with it.
 onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds }) => {
+  const drafts = appAtomRegistry.get(userInputDraftsAtom);
+  const pruned = pruneResolvedUserInputDrafts(drafts, environmentId, threadId, pendingRequestIds);
+  if (pruned !== drafts) appAtomRegistry.set(userInputDraftsAtom, pruned);
   const deferred = deferredUserInputAtom(scopedThreadKey({ environmentId, threadId }));
   const id = appAtomRegistry.get(deferred);
   if (id !== null && !pendingRequestIds.some((pending) => pending === id)) {
     appAtomRegistry.set(deferred, null);
   }
-  const drafts = appAtomRegistry.get(userInputDraftsAtom);
-  const pruned = pruneResolvedUserInputDrafts(drafts, environmentId, threadId, pendingRequestIds);
-  if (pruned !== drafts) appAtomRegistry.set(userInputDraftsAtom, pruned);
 });
 
 /** The question drafts the card shows: edits over the provider's suggested answers. */
