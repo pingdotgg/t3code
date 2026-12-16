@@ -3933,6 +3933,17 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       expectedCode: "invalid_encrypted_content",
       expectedMessage: "encrypted conversation history",
     },
+    {
+      name: "image-count-limit",
+      error: {
+        message:
+          '{"error":{"message":"Exceeded maximum number of images (50) allowed in the request.","type":"invalid_request_error","param":"input","code":null}}',
+        codexErrorInfo: "other",
+      },
+      expectedClass: "provider_error" as const,
+      expectedCode: "image_count_exceeded",
+      expectedMessage: "fresh session",
+    },
   ])("classifies terminal Codex failure ($name)", (testCase) =>
     Effect.gen(function* () {
       const { thread } = yield* openCodexHarness({
