@@ -653,7 +653,12 @@ export function deriveThreadSubagentsOverview(input: {
       activeSubtreeThreadIds.add(current.id);
       const parentId: ThreadId | null = current.lineage.parentThreadId;
       if (parentId === null || parentId === input.currentThreadId) break;
-      current = shellsById.get(parentId);
+      const parentShell = shellsById.get(parentId);
+      if (parentShell === undefined) {
+        activeSubtreeThreadIds.add(parentId);
+        break;
+      }
+      current = parentShell;
     }
   }
 
