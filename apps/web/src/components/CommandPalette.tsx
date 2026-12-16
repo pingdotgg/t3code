@@ -423,23 +423,15 @@ function CommandPaletteDialog(props: {
   const gt = useGT();
   const composerHandleRef = useComposerHandleContext();
   // Latched per session: closing clears the intent, and the popup stays mounted while it exits.
-  const [newThreadPicker, setNewThreadPicker] = useState<{
-    readonly session: number;
-    /** Set once the full palette takes over; null `change` returns to the root list. */
-    readonly handoff: { readonly change: HandedOffQueryChange | null } | null;
-  } | null>(null);
+  const [newThreadSession, setNewThreadSession] = useState<number | null>(null);
   if (
     props.mode === "command" &&
     props.openIntent?.kind === "new-thread-in" &&
     props.initialContext === undefined &&
-    newThreadPicker?.session !== props.session
+    newThreadSession !== props.session
   ) {
-    setNewThreadPicker({ session: props.session, handoff: null });
+    setNewThreadSession(props.session);
   }
-  const picker =
-    props.initialContext === undefined && newThreadPicker?.session === props.session
-      ? newThreadPicker
-      : null;
 
   return (
     <CommandDialogPopup
@@ -473,31 +465,64 @@ function CommandPaletteDialog(props: {
         <ProjectFilePicker setOpen={props.setOpen} />
       ) : props.mode === "content" ? (
         <ProjectContentSearchDialog onOpenChange={props.setOpen} />
-      ) : picker !== null && picker.handoff === null ? (
-        <NewThreadInCommandPalette
+      ) : props.initialContext === undefined && newThreadSession === props.session ? (
+        <NewThreadInSession
           key={props.session}
           setOpen={props.setOpen}
-          onHandOff={(change) =>
-            setNewThreadPicker({ session: props.session, handoff: { change } })
-          }
+          openChildSearch={props.openChildSearch}
         />
       ) : (
         <OpenCommandPaletteDialog
           key={props.session}
-          openIntent={
-            picker === null
-              ? props.openIntent
-              : picker.handoff?.change === null
-                ? null
-                : NEW_THREAD_IN_INTENT
-          }
+          openIntent={props.openIntent}
           setOpen={props.setOpen}
           openChildSearch={props.openChildSearch}
           initialContext={props.initialContext}
-          {...(picker?.handoff?.change ? { handedOffChange: picker.handoff.change } : {})}
         />
       )}
     </CommandDialogPopup>
+  );
+}
+
+/**
+ * Owns a "New thread" session's project rows, so their opening order and jump numbers hold
+ * when the picker hands off to the full palette, as they do within one palette on main.
+ */
+function NewThreadInSession(props: {
+  readonly setOpen: (open: boolean) => void;
+  readonly openChildSearch: (
+    mode: "files" | "content",
+    context: CommandPaletteReturnContext,
+  ) => void;
+}) {
+  const projects = useNewThreadInProjectItems();
+  const [handoff, setHandoff] = useState<{
+    /** Back to the root list rather than the full palette's "New thread in" view. */
+    readonly toRoot: boolean;
+    readonly change?: HandedOffQueryChange;
+  } | null>(null);
+  // With no rows to pick, the full submenu's Add project keeps Back inside this view.
+  if (handoff === null && projects.newThreadInItems.length === 0) {
+    setHandoff({ toRoot: false });
+  }
+  if (handoff === null) {
+    return (
+      <NewThreadInCommandPalette
+        projects={projects}
+        setOpen={props.setOpen}
+        onHandOff={(change) => setHandoff(change ? { toRoot: false, change } : { toRoot: true })}
+      />
+    );
+  }
+  return (
+    <OpenCommandPaletteDialog
+      openIntent={handoff.toRoot ? null : NEW_THREAD_IN_INTENT}
+      newThreadInItems={projects.newThreadInItems}
+      setOpen={props.setOpen}
+      openChildSearch={props.openChildSearch}
+      initialContext={undefined}
+      {...(handoff.change ? { handedOffChange: handoff.change } : {})}
+    />
   );
 }
 
@@ -506,6 +531,7 @@ function CommandPaletteDialog(props: {
  * command and theme row. Anything it cannot answer hands off to the full palette.
  */
 function NewThreadInCommandPalette(props: {
+  readonly projects: ReturnType<typeof useNewThreadInProjectItems>;
   readonly setOpen: (open: boolean) => void;
   /** `null` steps back to the root list; a change keeps editing the query in the full palette. */
   readonly onHandOff: (change: HandedOffQueryChange | null) => void;
@@ -519,30 +545,18 @@ function NewThreadInCommandPalette(props: {
   const highlightClearedRef = useRef(true);
 
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { activeThread, activeDraftThread, newThreadInItems } = useNewThreadInProjectItems();
+  const { activeThread, activeDraftThread, newThreadInItems } = props.projects;
   const { runThreadShortcut } = useActiveThreadShortcuts({
     activeThread,
     activeDraftThread,
     setOpen,
   });
 
-  const addProjectAction: CommandPaletteActionItem = {
-    kind: "action",
-    value: "action:add-project",
-    searchTerms: ["add project", "open folder", "repository", "repo"],
-    title: gt`Add project`,
-    icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
-    keepOpen: true,
-    run: async () => {
-      dispatchCommandPalette({ _tag: "OpenAddProject" });
-    },
-  };
-
   const activeGroups: ReadonlyArray<CommandPaletteGroup> = [
     {
       value: NEW_THREAD_IN_GROUP,
       label: gt`Projects`,
-      items: newThreadInItems.length > 0 ? newThreadInItems : [addProjectAction],
+      items: newThreadInItems,
     },
   ];
   const searchProjects = (search: string) =>
@@ -564,9 +578,7 @@ function NewThreadInCommandPalette(props: {
       enumerateCommandPaletteItems(
         group.items.filter(
           (item): item is CommandPaletteActionItem =>
-            item.kind === "action" &&
-            item.value !== NEW_THREAD_NO_PROJECT_VALUE &&
-            item.value !== addProjectAction.value,
+            item.kind === "action" && item.value !== NEW_THREAD_NO_PROJECT_VALUE,
         ),
       ).map((item) => [item.value, item] as const),
     );
@@ -1010,6 +1022,8 @@ function OpenCommandPaletteDialog(props: {
   readonly initialContext: CommandPaletteReturnContext | undefined;
   /** An edit the "New thread" picker handed off, applied in the intent's view. */
   readonly handedOffChange?: HandedOffQueryChange;
+  /** The session's "New thread in" rows, in the order the picker opened with. */
+  readonly newThreadInItems?: ReadonlyArray<CommandPaletteActionItem>;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -1109,8 +1123,9 @@ function OpenCommandPaletteDialog(props: {
     currentProjectEnvironmentId,
     currentProjectId,
     scratchTargetEnvironmentId,
-    newThreadInItems: openingOrderThreadItems,
+    newThreadInItems: ownNewThreadInItems,
   } = useNewThreadInProjectItems();
+  const openingOrderThreadItems = props.newThreadInItems ?? ownNewThreadInItems;
   const startTriage = useStartTriage();
   const lookupRepository = useAtomQueryRunner(sourceControlEnvironment.repository, {
     reportFailure: false,

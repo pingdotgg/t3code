@@ -294,3 +294,15 @@ it("unquotes a folder path pasted into New thread in...", async () => {
 
   await expect.element(page.getByRole("combobox")).toHaveValue("/workspace/My Code");
 });
+
+it("returns to New thread in... from its Add project when there are no projects", async () => {
+  setup();
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in" }));
+  await page.getByRole("option", { name: /Add project/ }).click();
+  await expect.element(page.getByText("Local folder", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Backspace}");
+
+  await expect.element(page.getByRole("option", { name: /Add project/ })).toBeVisible();
+  await expect.element(page.getByPlaceholder("Search...", { exact: true })).toBeVisible();
+});
