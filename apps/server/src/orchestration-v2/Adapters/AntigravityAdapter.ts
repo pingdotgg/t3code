@@ -51,6 +51,7 @@ import {
   antigravityToolMayChangeOutlivingSubagents,
   antigravityToolOutlivesPrompt,
   antigravityCommandOutlivesPrompt,
+  isAntigravityScheduleTool,
   antigravitySubagentOutput,
   classifyAntigravitySubagentToolCall,
   createAntigravityPromptSteerBoundary,
@@ -316,6 +317,7 @@ export function makeAntigravityAcpAdapterFlavor(
     postSettleCommandHold: {
       timeout: "30 minutes",
       isCommand: antigravityCommandOutlivesPrompt,
+      isTimer: isAntigravityScheduleTool,
     },
     // session/cancel ends the agent's running commands, so only Stop sends it once the prompt
     // has ended. A message sent while a command runs leaves the command alone.

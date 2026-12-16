@@ -821,6 +821,11 @@ export interface AcpAdapterFlavor {
   readonly postSettleCommandHold?: {
     readonly timeout: Duration.Input;
     readonly isCommand: (toolCall: AcpToolCallState) => boolean;
+    /**
+     * A timer detaches from an open prompt like a command, but is silent until it fires, so
+     * `timeout` never releases it.
+     */
+    readonly isTimer?: (toolCall: AcpToolCallState) => boolean;
   };
   readonly isProviderWakeNotification?: (
     notification: EffectAcpSchema.SessionNotification,
@@ -3436,9 +3441,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Detached outliving commands that were still awaited when the turn settled post-reply,
         // each with the clock millis of its latest progress.
         const detachedAwaitedToolIds = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+        const isAgentTimer = (tool: AcpToolCallState) =>
+          flavor.postSettleCommandHold?.isTimer?.(tool) === true;
         const isDetachableOpenPromptCommand = (tool: AcpToolCallState) =>
           toolStatus(tool.status) === "running" &&
-          flavor.postSettleCommandHold?.isCommand(tool) === true;
+          (flavor.postSettleCommandHold?.isCommand(tool) === true || isAgentTimer(tool));
         const hasRunningDetachedOutlivingCommands = Effect.fnUntraced(function* (
           sessionId: string | null,
         ) {
@@ -3467,7 +3474,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const description = tool.command?.trim() || tool.title?.trim() || undefined;
             tasks.push({
               taskId: toolCallId,
-              kind: "command",
+              kind: isAgentTimer(tool) ? "background_task" : "command",
               ...(description === undefined ? {} : { description }),
               awaited: true,
             });
@@ -11720,9 +11727,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         for (const toolCallId of newlyAwaited) next.set(toolCallId, awaitedAt);
                         return next;
                       });
-                      yield* releaseSilentDetachedAwaitedCommands(newlyAwaited).pipe(
-                        Effect.forkIn(sessionScope),
-                      );
+                      yield* releaseSilentDetachedAwaitedCommands(
+                        detachableCommands.flatMap((tool) =>
+                          isAgentTimer(tool) ? [] : [tool.toolCallId],
+                        ),
+                      ).pipe(Effect.forkIn(sessionScope));
                     }
                   }
                   // Keep agy and its running commands alive; releasing foregroundIdle lets
