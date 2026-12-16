@@ -57,6 +57,38 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
     }),
   );
 
+  it.effect("keeps new speech providers locked by a policy written before they existed", () =>
+    Effect.gen(function* () {
+      const policy = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          settings: {
+            cloudSpeechCredentials: {
+              value: { openai: "", xai: "", openrouter: "" },
+              locked: true,
+            },
+          },
+        }),
+      );
+      const saved = {
+        ...DEFAULT_SERVER_SETTINGS,
+        cloudSpeechCredentials: {
+          ...DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials,
+          elevenlabs: "saved",
+        },
+      };
+      const effective = policy.settings.applyLocks(saved);
+      assert.equal(effective.cloudSpeechCredentials.elevenlabs, "");
+      assert.deepEqual(
+        policy.settings.vetWrite(effective, saved, {
+          cloudSpeechCredentials: { elevenlabs: "saved" },
+        }),
+        { _tag: "Locked", path: "cloudSpeechCredentials" },
+      );
+    }),
+  );
+
   it.effect("tells clients which capabilities the policy switches off", () =>
     Effect.gen(function* () {
       const policy = yield* loadFrom(

@@ -307,7 +307,12 @@ export function makeManagedSettings(
         reason: `"${head}" follows "${source}"; manage "${source}" instead`,
       };
     }
-    (setting.locked ? locks : defaults).push({ path, segments, value: setting.value });
+    // A whole-object policy predating a speech provider must still cover its empty credential.
+    const value =
+      path === "cloudSpeechCredentials"
+        ? fillMissing(setting.value, DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials)
+        : setting.value;
+    (setting.locked ? locks : defaults).push({ path, segments, value });
   }
 
   for (const lock of locks) {
