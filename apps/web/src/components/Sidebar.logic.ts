@@ -102,14 +102,26 @@ export function resolveSidebarRowAccessibility(input: {
 
 // Each prewarm retains growing thread detail and a live subscription, multiplying heap and server load.
 const SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX = 160;
+const NOOP_LEASE_ROW_REF = () => undefined;
+
+/** True inside a virtualized sidebar list, where the mounted window already bounds live subscriptions. */
+export const SidebarVirtualizedContext = React.createContext(false);
 
 export function useSidebarRowSubscriptionLease(isActive: boolean): {
   readonly leaseLiveStatus: boolean;
   readonly rowRef: (row: HTMLElement | null) => (() => void) | undefined;
 } {
+  const isVirtualized = React.useContext(SidebarVirtualizedContext);
   const [isNearViewport, setIsNearViewport] = React.useState(isActive);
   if (isActive && !isNearViewport) setIsNearViewport(true);
   const canObserve = typeof IntersectionObserver !== "undefined";
+
+  if (isVirtualized) {
+    return {
+      leaseLiveStatus: true,
+      rowRef: NOOP_LEASE_ROW_REF,
+    };
+  }
 
   return {
     leaseLiveStatus: isActive || isNearViewport || !canObserve,

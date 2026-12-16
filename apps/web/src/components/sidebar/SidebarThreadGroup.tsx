@@ -273,12 +273,14 @@ export function SidebarThreadGroup(props: {
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
   const { environmentId } = members[0]!;
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuOpenedAt, setMenuOpenedAt] = useState<string | null>(null);
   // Right click opens the menu at the pointer; the ⋯ button opens it under the button.
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
   const prepareMenu = () => {
+    const now = new Date();
+    setMenuOpenedAt(now.toISOString());
     setDestinations(props.newThreadDestinations());
-    if (!snoozed)
-      setPresets(resolveSnoozePresets(new Date(), props.timestampFormat, environmentId, m));
+    if (!snoozed) setPresets(resolveSnoozePresets(now, props.timestampFormat, environmentId, m));
   };
   const sharedWake = props.outline.sharedWakeAt
     ? snoozeWakeLabel(props.outline.sharedWakeAt, { now: props.snoozeNow }, m)
@@ -522,7 +524,8 @@ export function SidebarThreadGroup(props: {
             <MenuSub>
               <MenuSubTrigger
                 disabled={
-                  !props.canSettle || !members.every((t) => canSnooze(t, { now: props.snoozeNow }))
+                  !props.canSettle ||
+                  !members.every((t) => canSnooze(t, { now: menuOpenedAt ?? props.snoozeNow }))
                 }
               >
                 <ClockIcon />

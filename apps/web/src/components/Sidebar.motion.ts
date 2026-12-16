@@ -173,7 +173,12 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       trimReleasePadding();
       const next = new Map(
         Array.from(parent.children)
-          .filter((node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node))
+          .filter(
+            (node): node is HTMLElement =>
+              node instanceof HTMLElement &&
+              !exiting.has(node) &&
+              node.dataset.virtualSpacer === undefined,
+          )
           .map((node) => [
             node,
             {
@@ -314,7 +319,10 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         tops: new Map(
           Array.from(parent.children)
             .filter(
-              (node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node),
+              (node): node is HTMLElement =>
+                node instanceof HTMLElement &&
+                !exiting.has(node) &&
+                node.dataset.virtualSpacer === undefined,
             )
             .map((node) => [node, node.getBoundingClientRect().top - origin]),
         ),
