@@ -261,9 +261,18 @@ fragment PullRequestMergeRules on RepositoryRuleConnection {
   }
 }
 
-query PullRequestBaseMergeRules($owner: String!, $name: String!, $ref: String!, $after: String) {
+query PullRequestBaseMergeRules(
+  $owner: String!
+  $name: String!
+  $ref: String!
+  $branch: String!
+  $after: String
+) {
   repository(owner: $owner, name: $name) {
     ...RepositoryMergeMethods
+    mergeQueue(branch: $branch) {
+      id
+    }
     ref(qualifiedName: $ref) {
       ...PullRequestLinearHistory
       rules(first: 100, after: $after) {

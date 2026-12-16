@@ -67,13 +67,17 @@ const graphQlHttp = (send: Send) =>
 
 const runGitHubStackAction = (
   send: Send,
-  input: Omit<Parameters<typeof runStackAction>[0], "resolveMergeMethod"> & {
+  input: Omit<Parameters<typeof runStackAction>[0], "resolveMerge"> & {
     mergeMethod?: "squash";
   },
 ) =>
   runStackAction({
     ...input,
-    resolveMergeMethod: () => Effect.succeed(input.mergeMethod ?? "merge"),
+    resolveMerge: () =>
+      Effect.succeed({
+        merge_action: "default",
+        merge_method: input.mergeMethod ?? "merge",
+      } as const),
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -188,15 +192,26 @@ function fake(responses: readonly unknown[]) {
   return { execute, calls };
 }
 
-it.effect("submits one atomic merge with the reviewed head and respects the merge queue", () =>
+it.effect("submits one atomic merge with the reviewed head and selected method", () =>
   Effect.gen(function* () {
-    const api = fake([stack, { status: "enqueued", details: {} }]);
+    const api = fake([stack, { status: "merged", details: {} }]);
     yield* runGitHubStackAction(api.execute, { ...input, mergeMethod: "squash" });
     expect(api.calls).toHaveLength(2);
     expect(api.calls[1]).toContain("repos/acme/web/pulls/3/merge-async");
     expect(api.calls[1]).toContain("sha=ccc");
     expect(api.calls[1]).toContain("merge_action=default");
     expect(api.calls[1]).toContain("merge_method=squash");
+  }),
+);
+
+it.effect("reports GitHub's rejection without retrying the stack merge", () =>
+  Effect.gen(function* () {
+    const message = "Custom merge params are not supported when merging via a merge queue";
+    const api = fake([stack, { status: "failed", details: { message } }]);
+    const error = yield* Effect.flip(runGitHubStackAction(api.execute, input));
+    expect(error._tag).toBe("GitHubStackMergeRejectedError");
+    expect(error.message).toContain(message);
+    expect(api.calls).toHaveLength(2);
   }),
 );
 

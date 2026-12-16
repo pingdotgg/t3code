@@ -793,6 +793,13 @@ export declare namespace PullRequestCoreEnterprise {
   export type Result = typeof PullRequestCoreEnterprise.result.Type
 }
 
+/** The queue of pull request entries to be merged into a protected branch in a repository. */
+export const MergeQueue = Schema.Struct({
+  /** The Node ID of the MergeQueue object */
+  id: Shared.ID
+})
+export interface MergeQueue extends Schema.Struct.Type<typeof MergeQueue.fields> {}
+
 /** Represents a Git reference. */
 export const RepositoryRefRef = Schema.Struct({
   ...PullRequestLinearHistory.fields,
@@ -804,6 +811,8 @@ export interface RepositoryRefRef extends Schema.Struct.Type<typeof RepositoryRe
 /** A repository contains the content for a project. */
 export const PullRequestBaseMergeRulesRepositoryRepository = Schema.Struct({
   ...RepositoryMergeMethods.fields,
+  /** The merge queue for a specified branch, otherwise the default branch if not provided. */
+  mergeQueue: Schema.NullOr(MergeQueue),
   /** Fetch a given ref from the repository */
   ref: Schema.NullOr(RepositoryRefRef)
 })
@@ -816,10 +825,11 @@ export const PullRequestBaseMergeRules = GraphQL.query("PullRequestBaseMergeRule
       { name: "owner", body: "String!" },
       { name: "name", body: "String!" },
       { name: "ref", body: "String!" },
+      { name: "branch", body: "String!" },
       { name: "after", body: "String" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){...RepositoryMergeMethods ref(qualifiedName:$", "ref", "){...PullRequestLinearHistory rules(first:100 after:$", "after", "){...PullRequestMergeRules}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){...RepositoryMergeMethods mergeQueue(branch:$", "branch", "){id}ref(qualifiedName:$", "ref", "){...PullRequestLinearHistory rules(first:100 after:$", "after", "){...PullRequestMergeRules}}}"] }
     ],
     fragments: [
       { name: "RepositoryMergeMethods", body: ["on Repository{mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed}"] },
@@ -831,6 +841,7 @@ export const PullRequestBaseMergeRules = GraphQL.query("PullRequestBaseMergeRule
     owner: Schema.String,
     name: Schema.String,
     ref: Schema.String,
+    branch: Schema.String,
     after: Schema.optional(Schema.NullOr(Schema.String))
   },
   result: Schema.Struct({

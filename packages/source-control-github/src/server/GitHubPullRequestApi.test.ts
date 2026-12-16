@@ -61,8 +61,11 @@ const branchRules = (nodes: ReadonlyArray<unknown>) => ({
   nodes,
   pageInfo: { hasNextPage: false, endCursor: null },
 });
-const branchMergeRules = (rules: ReturnType<typeof branchRules>) => ({
-  data: { repository: { ...mergeMethods, ref: { rules, refUpdateRule: null } } },
+const branchMergeRules = (
+  rules: ReturnType<typeof branchRules>,
+  mergeQueue: { id: string } | null = null,
+) => ({
+  data: { repository: { ...mergeMethods, mergeQueue, ref: { rules, refUpdateRule: null } } },
 });
 const refusedReviewerResponse = () =>
   Effect.succeed(output(encodeJson({ ...coreResponse(), errors: [refusedReviewer] })));
@@ -2261,39 +2264,78 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  const stackRoute = [
+    "stacks?pull_request=7",
+    [
+      {
+        number: 3,
+        url: "https://api.github.com/repos/acme/web/stacks/3",
+        base: { ref: "main" },
+        pull_requests: [
+          { number: 6, head: { ref: "one", sha: "aaa" }, state: "open", draft: false },
+          { number: 7, head: { ref: "two", sha: "bbb" }, state: "open", draft: false },
+        ],
+      },
+    ],
+  ] as const;
+  const stackTarget = {
+    ...pullRequestInput,
+    stackNumber: 3,
+    expectedStackHeads: [
+      { number: 6, headSha: "aaa" },
+      { number: 7, headSha: "bbb" },
+    ],
+  };
+
+  it.effect.each([
+    {
+      source: "branch",
+      queue: { id: "Q" },
+      rules: [pullRequestRule("REBASE")],
+      options: { mergeMethod: "squash" },
+    },
+    {
+      source: "ruleset",
+      queue: null,
+      rules: [{ type: "MERGE_QUEUE", parameters: null }],
+      options: {},
+    },
+  ] as const)(
+    "lets the stack base's $source queue choose the merge method",
+    ({ queue, rules, options }) =>
+      Effect.gen(function* () {
+        route(
+          stackRoute,
+          ["PullRequestBaseMergeRules", branchMergeRules(branchRules(rules), queue)],
+          ["merge-async", { status: "enqueued", details: {} }],
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        yield* cli.runPullRequestAction({ ...stackTarget, action: "merge", ...options });
+        expect(restCallsTo("merge-async").map((call) => call.body)).toEqual([
+          { merge_action: "merge_queue", sha: "bbb" },
+        ]);
+        expect(variablesOf("PullRequestBaseMergeRules")[0]).toMatchObject({
+          branch: "main",
+          ref: "refs/heads/main",
+        });
+      }),
+  );
+
   it.effect("arms and cancels auto-merge for a stack through the pinned layer", () =>
     Effect.gen(function* () {
       route(
-        [
-          "stacks?pull_request=7",
-          [
-            {
-              number: 3,
-              url: "https://api.github.com/repos/acme/web/stacks/3",
-              base: { ref: "main" },
-              pull_requests: [
-                { number: 6, head: { ref: "one", sha: "aaa" }, state: "open", draft: false },
-                { number: 7, head: { ref: "two", sha: "bbb" }, state: "open", draft: false },
-              ],
-            },
-          ],
-        ],
+        stackRoute,
         ["PullRequestBaseMergeRules", branchMergeRules(branchRules([pullRequestRule("SQUASH")]))],
         ["merge-async", { status: "merged", details: {} }],
         ["PullRequestNodeId", { data: { repository: { pullRequest: { id: "PR_7" } } } }],
       );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const target = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
-      const stackTarget = {
-        ...target,
-        stackNumber: 3,
-        expectedStackHeads: [
-          { number: 6, headSha: "aaa" },
-          { number: 7, headSha: "bbb" },
-        ],
-      };
       yield* cli.runPullRequestAction({ ...stackTarget, action: "enable-auto-merge" });
-      yield* cli.runPullRequestAction({ ...target, action: "disable-auto-merge", stackNumber: 3 });
+      yield* cli.runPullRequestAction({
+        ...pullRequestInput,
+        action: "disable-auto-merge",
+        stackNumber: 3,
+      });
       expect(variablesOf("enablePullRequestAutoMerge(")).toEqual([
         {
           input: {
