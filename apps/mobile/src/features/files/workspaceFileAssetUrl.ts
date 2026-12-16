@@ -96,17 +96,17 @@ export function useWorkspaceFileAssetUrlState(props: {
   if (resolved.shown !== shown) setShown(resolved.shown);
 
   if (resourceKey === null) {
-    return { ...state, resource, refresh };
+    return { ...state, contentKey: null, resource, refresh };
   }
   if (resolved.url !== null) {
     const base =
       state._tag === "Success"
         ? state
         : { _tag: "Success" as const, expiresAt: resolved.expiresAt ?? 0 };
-    return { ...base, url: resolved.url, resource, refresh };
+    return { ...base, url: resolved.url, contentKey: resolved.contentKey, resource, refresh };
   }
   if (state._tag === "Failure" && !waiting) {
-    return { ...state, resource, refresh };
+    return { ...state, contentKey: null, resource, refresh };
   }
-  return { _tag: "Loading" as const, resource, refresh };
+  return { _tag: "Loading" as const, contentKey: null, resource, refresh };
 }
