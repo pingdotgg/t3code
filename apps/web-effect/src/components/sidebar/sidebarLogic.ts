@@ -128,6 +128,8 @@ export const SidebarThread = Schema.Struct({
       workspaceRoot: Schema.String,
       faviconPath: Schema.optional(Schema.NullOr(Schema.String)),
       icon: Schema.optional(Schema.NullOr(SidebarProjectIcon)),
+      /** A subfolder of the group's repository: the row names it rather than the group. */
+      subfolder: Schema.optional(Schema.Boolean),
     }),
   ),
 });
@@ -146,6 +148,7 @@ export const joinableThreadGroups = (threads: ReadonlyArray<SidebarThread>) =>
 type GroupedRow = ThreadItem & {
   readonly groupProject?: ScopedProjectRef;
   readonly memberProject?: ProjectItem;
+  readonly memberIsSubfolder?: boolean;
 };
 
 // Unchanged shell rows keep their identity, so the sidebar's rows do too.
@@ -169,7 +172,7 @@ export const sidebarProjectOf = (project: ProjectItem): SidebarProject => {
 };
 
 const toSidebarThread = (thread: GroupedRow): SidebarThread => {
-  const { groupProject, memberProject, ...row } = thread;
+  const { groupProject, memberProject, memberIsSubfolder, ...row } = thread;
   return {
     ...row,
     ref: threadRefOf(thread),
@@ -186,6 +189,7 @@ const toSidebarThread = (thread: GroupedRow): SidebarThread => {
             workspaceRoot: memberProject.workspaceRoot,
             ...(memberProject.faviconPath ? { faviconPath: memberProject.faviconPath } : {}),
             ...(memberProject.icon !== undefined ? { icon: memberProject.icon } : {}),
+            ...(memberIsSubfolder === true ? { subfolder: true } : {}),
           },
         }),
   };

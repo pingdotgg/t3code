@@ -555,11 +555,15 @@ interface RowState {
 
 function rowState(view: RowView, thread: SidebarThread): RowState {
   const top = topStatusOf(view, thread);
-  const project =
+  const shown =
     view.favicon && view.project ? { ...view.project, faviconUrl: view.favicon } : view.project;
+  // apps/web's projectDisplayName: a subfolder project is named, not its repository's group.
+  const own = thread.memberProject;
+  const project =
+    shown !== undefined && own?.subfolder === true ? { ...shown, title: own.title } : shown;
   return {
     project,
-    avatar: avatarProject(thread, project, view.memberFavicon),
+    avatar: avatarProject(thread, shown, view.memberFavicon),
     statusLabel: top?.label ?? null,
   };
 }

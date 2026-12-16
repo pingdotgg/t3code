@@ -4,6 +4,7 @@ import {
   groupIconFallbacks,
   deriveProjectGroupLabel,
   isRepositoryRootProject,
+  isSubfolderOfRepositoryGroup,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -22,6 +23,8 @@ export type GroupedThread<T> = T & {
   readonly groupProject?: ScopedProjectRef;
   /** The thread's own project when grouping folded it under another one. */
   readonly memberProject?: ProjectItem;
+  /** Its own project is a subfolder of the repository its group is, so the row names it. */
+  readonly memberIsSubfolder?: boolean;
 };
 
 interface Grouped<P, T> {
@@ -110,6 +113,7 @@ function computeGroups<P extends ProjectItem, T extends ThreadItem>(
   const keyOf = (project: ProjectItem) => projectKey(projectRefOf(project));
   const projectByKey = new Map(projects.map((project) => [keyOf(project), project]));
   const representativeOf = new Map<string, ScopedProjectRef>();
+  const subfolders = new Set<string>();
   const membersOf = new Map<string, ReadonlyArray<ScopedProjectRef>>();
   const grouped = Array.from(groups, ([key, members]) => {
     if (members.length === 1) return withKeys(members[0]!, key, members);
@@ -127,7 +131,10 @@ function computeGroups<P extends ProjectItem, T extends ThreadItem>(
           .map(asGroupable),
       ) ?? selectGroupDefaultProject(candidates.map(asGroupable))!;
     const representativeRef = projectRefOf(representative);
-    for (const member of members) representativeOf.set(keyOf(member), representativeRef);
+    for (const member of members) {
+      representativeOf.set(keyOf(member), representativeRef);
+      if (isSubfolderOfRepositoryGroup(key, asGroupable(member))) subfolders.add(keyOf(member));
+    }
     membersOf.set(projectKey(representativeRef), members.map(projectRefOf));
     return {
       ...(members.find((member) => keyOf(member) === projectKey(representativeRef)) ?? members[0]!),
@@ -160,10 +167,17 @@ function computeGroups<P extends ProjectItem, T extends ThreadItem>(
         projectId: thread.projectId,
       });
       const target = representativeOf.get(ownKey);
-      if (target === undefined || projectKey(target) === ownKey) return thread;
-      // The row keeps its own project's icon under the group's name, as apps/web draws it.
+      const subfolder = subfolders.has(ownKey);
+      if (target === undefined || (projectKey(target) === ownKey && !subfolder)) return thread;
+      // The row keeps its own project's icon under the group's name, as apps/web draws it, and
+      // a subfolder project's own name.
       const own = projectByKey.get(ownKey);
-      return { ...thread, groupProject: target, ...(own ? { memberProject: own } : {}) };
+      return {
+        ...thread,
+        groupProject: target,
+        ...(own ? { memberProject: own } : {}),
+        ...(subfolder ? { memberIsSubfolder: true } : {}),
+      };
     }),
   };
 }

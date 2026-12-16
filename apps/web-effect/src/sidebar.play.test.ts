@@ -1021,3 +1021,57 @@ it.effect("a woken thread's snooze menu leads with Dismiss Woke notification, as
     ),
   ),
 );
+
+const demoRepository = {
+  canonicalKey: "github.com/example-org/demo-repo",
+  locator: {
+    source: "git-remote" as const,
+    remoteName: "origin",
+    remoteUrl: "https://github.com/example-org/demo-repo.git",
+  },
+  displayName: "example-org/demo-repo",
+  owner: "example-org",
+  name: "demo-repo",
+  rootPath: "/projects/demo-repo",
+};
+
+it.effect("a thread row names its subfolder project, not its repository group, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(HtmlLocator.role("button", { name: "Thread 0, storefront" })).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          server: {
+            shell: {
+              projects: [
+                {
+                  ...shell.projects[0]!,
+                  title: "demo-repo",
+                  workspaceRoot: "/projects/demo-repo",
+                  repositoryIdentity: demoRepository,
+                },
+                {
+                  ...shell.projects[0]!,
+                  id: ProjectId.make("proj-storefront"),
+                  title: "storefront",
+                  workspaceRoot: "/projects/demo-repo/apps/storefront",
+                  repositoryIdentity: demoRepository,
+                },
+              ],
+              threads: [
+                {
+                  ...thread("thread-0", "Thread 0", "2026-11-26T03:00:00.000Z"),
+                  projectId: ProjectId.make("proj-storefront"),
+                },
+              ],
+            },
+          },
+          url: "/",
+        },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);
