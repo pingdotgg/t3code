@@ -1270,7 +1270,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
-  it.effect("keeps PR artifact previews bounded and leaves interactive reports on GitHub", () =>
+  it.effect("keeps complete HTML previews separate from bounded agent output", () =>
     Effect.gen(function* () {
       const base = {
         name: "Report",
@@ -1280,8 +1280,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
       };
       const rows = [
         { ...base, number: 1, type: "generic", body: "**Passed**" },
-        { ...base, number: 2, type: "embedded_html", body: "<script>demo()</script>" },
+        { ...base, number: 2, type: "embedded_html", body: " ".repeat(65_536) + "<canvas/>" },
         { ...base, number: 3, type: "generic", body: "x".repeat(100_000) },
+        { ...base, number: 4, type: "embedded_html", body: "é".repeat(1_048_576) + "x" },
       ];
       mockedExecute.mockReturnValueOnce(
         Effect.succeed(output(encodeJson(rows), false, false, { link: '<url>; rel="next"' })),
@@ -1293,12 +1294,15 @@ layer("GitHubPullRequestApi.layer", (it) => {
         `repos/acme/web/pulls/7/artifacts?per_page=5&page=2&commit_oid=${headSha}`,
       );
       expect(result.hasNextPage).toBe(true);
-      expect(result.items.map((item) => item.markdown)).toEqual(["**Passed**", null, null]);
+      expect(result.items.map((item) => item.markdown)).toEqual(["**Passed**", null, null, null]);
+      expect(result.items.filter((item) => item.html).map((item) => item.number)).toEqual([2]);
       expect(result.items[1]).toMatchObject({
         type: "embedded_html",
         updatedAt: base.updated_at,
-        body: rows[1]!.body,
+        html: rows[1]!.body,
+        truncated: true,
       });
+      expect(result.items[1]?.body).toHaveLength(32_000);
       expect(result.items[2]?.truncated).toBe(true);
       expect(result.items[2]?.body).toHaveLength(32_000);
     }),

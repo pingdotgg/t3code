@@ -469,6 +469,7 @@ export const PullRequestArtifactsInput = Schema.Struct({
   ...PullRequestRef.fields,
   page: PositiveInt,
   headSha: Schema.optional(TrimmedNonEmptyString),
+  html: Schema.optional(Schema.Struct({ number: PositiveInt, updatedAt: Schema.String })),
 });
 export type PullRequestArtifactsInput = typeof PullRequestArtifactsInput.Type;
 
@@ -480,9 +481,11 @@ export const PullRequestArtifacts = Schema.Struct({
       author: Schema.NullOr(Schema.String),
       commitSha: Schema.NullOr(Schema.String),
       markdown: Schema.NullOr(Schema.String),
+      htmlUpdatedAt: Schema.optional(Schema.String),
     }),
   ),
   hasNextPage: Schema.Boolean,
+  html: Schema.optional(Schema.String),
 });
 export type PullRequestArtifacts = typeof PullRequestArtifacts.Type;
 

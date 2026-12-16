@@ -1016,6 +1016,7 @@ interface LocatedCheckJob {
 }
 
 const ARTIFACT_BODY_CHARS = 32_000;
+const ARTIFACT_HTML_BYTES = 2 * 1024 * 1024;
 const decodeArtifacts = decodeJsonResult(
   Schema.Array(
     Schema.Struct({
@@ -2526,6 +2527,9 @@ export const make = Effect.gen(function* () {
                 : row.body,
             truncated: row.body.length > ARTIFACT_BODY_CHARS,
             markdown: row.type === "generic" && row.body.length <= 65_536 ? row.body : null,
+            ...(row.type === "embedded_html" && Buffer.byteLength(row.body) <= ARTIFACT_HTML_BYTES
+              ? { html: row.body }
+              : {}),
           })),
           hasNextPage: response.headers.link?.includes('rel="next"') ?? false,
         };

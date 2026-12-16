@@ -369,6 +369,7 @@ export interface ProviderArtifacts {
       readonly updatedAt: string;
       readonly body: string;
       readonly truncated: boolean;
+      readonly html?: string;
     }
   >;
   readonly hasNextPage: boolean;

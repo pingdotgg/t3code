@@ -24,6 +24,7 @@ import {
   type PullRequestArtifactSelection,
 } from "@t3tools/client-runtime/state/pull-requests";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { pullRequestArtifactDocument } from "@t3tools/shared/pullRequestArtifact";
 import type {
   EnvironmentId,
   PullRequestActivity,
@@ -63,6 +64,8 @@ import {
 import { msg, plural, part, select } from "gt-i18n";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
+import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
+import { WebView } from "../../ui/WebView.tsx";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -314,6 +317,61 @@ function FilesHeading(props: Rows["filesHeading"]) {
   );
 }
 
+function HtmlArtifact({
+  target,
+  number,
+  updatedAt,
+}: {
+  target: PullRequestArtifactPage["target"];
+  number: number;
+  updatedAt: string;
+}) {
+  const m = useMessages();
+  const [approved, setApproved] = useState<string | null>(null);
+  const result = useAtomValue(
+    pullRequests.artifacts({
+      ...target,
+      input: { ...target.input, html: { number, updatedAt } },
+    }),
+  );
+  const html = AsyncResult.getOrElse(result, () => null)?.html;
+  const preview = approved === html;
+  const source = useMemo(
+    () => (html === undefined ? null : { html: pullRequestArtifactDocument(html, preview) }),
+    [html, preview],
+  );
+  return (
+    <View layout={{ padding: 16, gap: 12 }}>
+      {html === undefined || source === null ? (
+        <Text>{result.waiting ? m(msg("Loading…")) : m(msg("Could not load artifacts"))}</Text>
+      ) : (
+        <>
+          <SegmentedControl
+            options={[
+              {
+                value: "source",
+                label: m(msg({ context: "file view mode, raw source text" })`Source`),
+              },
+              { value: "preview", label: m(msg({ context: "file view mode" })`Preview`) },
+            ]}
+            selected={preview ? "preview" : "source"}
+            onSelect={(mode) => setApproved(mode === "preview" ? html : null)}
+          />
+          <WebView
+            key={preview ? "preview" : "source"}
+            source={source}
+            allowedURLs={["about:blank", "about:srcdoc"]}
+            javaScriptEnabled={preview}
+            ephemeral
+            nested
+            layout={{ height: 384 }}
+          />
+        </>
+      )}
+    </View>
+  );
+}
+
 function Artifacts({ url, provider, revision, expanded, target }: PullRequestArtifactPage) {
   const { selectArtifact } = useScreenActions();
   const { page } = target.input;
@@ -346,25 +404,31 @@ function Artifacts({ url, provider, revision, expanded, target }: PullRequestArt
         </Text>
       ) : null}
       {data?.items.map((item) => {
-        const open = expanded === item.number && markdown != null;
+        const expandable = item.markdown !== null || item.htmlUpdatedAt !== undefined;
+        const open = expandable && expanded === item.number;
         const artifactUrl = `${url}/${item.number}`;
         const openLink = () => openUrl(artifactUrl);
         return (
           <CardGroup key={item.number}>
             <CardRow
               title={item.name}
-              icon={item.markdown === null ? "arrow.up.right" : "doc.text"}
+              icon={expandable ? "doc.text" : "arrow.up.right"}
               detail={
                 [item.author && `@${item.author}`, item.commitSha?.slice(0, 7)]
                   .filter(Boolean)
                   .join(" · ") || undefined
               }
-              expanded={item.markdown === null ? undefined : open}
-              onPress={
-                item.markdown === null ? openLink : () => select(page, open ? null : item.number)
-              }
+              expanded={expandable ? open : undefined}
+              onPress={expandable ? () => select(page, open ? null : item.number) : openLink}
             />
-            {open ? (
+            {open && item.htmlUpdatedAt !== undefined ? (
+              <HtmlArtifact
+                key={item.htmlUpdatedAt}
+                target={target}
+                number={item.number}
+                updatedAt={item.htmlUpdatedAt}
+              />
+            ) : open && markdown != null ? (
               <View layout={{ padding: 16 }}>
                 <ForgeMarkdown text={markdown} artifactUrl={artifactUrl} />
               </View>
