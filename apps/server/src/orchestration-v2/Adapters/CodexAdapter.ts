@@ -936,6 +936,23 @@ function codexReasoningEffort(
   );
 }
 
+// Retries and resumes can reuse the original message without a new submission.
+function codexTurnTrigger(
+  turn: ProviderAdapter.ProviderAdapterTurnInput,
+): "user" | "automation" | "agent" | undefined {
+  if (turn.resume === true || turn.restartContinuationOfRunId !== undefined) return undefined;
+  const { createdBy, creationSource, scheduledTaskId, senderThreadId } = turn.message;
+  // A task inherits its author's identity, including on manual and webhook runs.
+  if (scheduledTaskId !== undefined) return "automation";
+  if (createdBy === "agent" && (senderThreadId !== undefined || creationSource === "mcp")) {
+    return "agent";
+  }
+  if (createdBy === "user" && (creationSource === "web" || creationSource === "mobile")) {
+    return "user";
+  }
+  return undefined;
+}
+
 export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnStartParams")(
   function* (input: {
     readonly nativeThreadId: string;
@@ -2917,6 +2934,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const response = yield* client.raw.request("thread/sample", {
               threadId: nativeThreadId,
               expectedTurnId: nativeTurnId,
+              turnTrigger: "automation",
               prompt: PROMPT_SUGGESTION_INSTRUCTION,
               effort: "low",
             });
@@ -9046,10 +9064,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             pendingTurn.hasPrompt = input.length > 0;
             pendingTurn.startSent = true;
+            const turnTrigger = pendingTurn.hasPrompt ? codexTurnTrigger(turnInput) : undefined;
             const started = yield* client
               .request("turn/start", {
                 ...turnStartParams,
                 input,
+                ...(turnTrigger === undefined ? {} : { turnTrigger }),
                 // Retries and continuations resend no prompt, so they carry no steers to confirm.
                 ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
                   ? {}
@@ -9875,7 +9895,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
               yield* startNativeTurn(
                 turnInput,
-                !continuation
+                turnInput.resume !== true
                   ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
                   : [],
                 continuesRestartGoal,
