@@ -4846,13 +4846,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 summary: wakeMessage.notification.summary,
               }
             : sections?.[index];
-        const settled = section !== undefined && entry.watch?.checksPending === false;
+        const synced = syncedPullRequestWatch(link?.watch, entry);
+        const settled = section !== undefined && synced?.checksPending === false;
         return {
           ...key,
           watchStartedAt: entry.startedAt,
           headSha: entry.includesRemarks === true ? null : (entry.watch?.headSha ?? null),
           ...(entry.watch === null ? { watchEnded: true } : {}),
-          ...(settled && { mergeWait: link?.watch?.until === "merged" }),
+          ...(settled && { mergeWait: synced.until === "merged" }),
           ...((entries.length > 1 || settled) && section && { section }),
         };
       });
@@ -5090,13 +5091,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         watch.mergeWaitRunId === id
       )
         return;
-      const { runs, messages } = yield* projectionStore
-        .getThreadRecords(thread.id, ["runs", "messages"], {
+      // Live provider sessions share one credential across turns. The shell hides background
+      // tasks during a run, so check both native task sources under the thread lock.
+      const { runs, messages, providerThreads, turnItems } = yield* projectionStore
+        .getThreadRecords(thread.id, ["runs", "messages", "providerThreads", "turnItems"], {
           runIds: [id],
           messageRunIds: [id],
           messageRoles: ["user"],
+          providerThreadsWithPendingBackgroundTasksOnly: true,
+          turnItemTypes: ["subagent"],
+          turnItemStatuses: ["pending", "running", "waiting"],
         })
         .pipe(mapDispatchError(command));
+      if (
+        providerThreads.some((provider) =>
+          provider.pendingBackgroundTasks?.some(
+            (task) => task.kind === "subagent" && task.runId !== id,
+          ),
+        ) ||
+        turnItems.some(
+          (item) => item.type === "subagent" && item.origin !== "app_owned" && item.runId !== id,
+        )
+      )
+        return;
       const run = runs[0];
       const message = messages.find((item) => item.id === run?.userMessageId);
       if (

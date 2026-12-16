@@ -949,16 +949,7 @@ const make = Effect.gen(function* () {
   ) {
     if (link.watch?.until !== "merged" || thread.activeRunId === null) return;
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
-    // Provider sessions reuse the same MCP credential across turns. An older native
-    // subagent can share it, so do not ascribe an ambiguous call to the foreground run.
-    if (
-      scope.thread?.threadId !== thread.id ||
-      scope.thread.subagent ||
-      thread.pendingBackgroundTasks?.some(
-        (task) => task.kind === "subagent" && task.runId !== thread.activeRunId,
-      )
-    )
-      return;
+    if (scope.thread?.threadId !== thread.id || scope.thread.subagent) return;
     yield* engine
       .dispatch({
         type: "thread.pull-request.watch",

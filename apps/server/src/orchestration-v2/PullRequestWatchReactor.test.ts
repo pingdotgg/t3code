@@ -1267,10 +1267,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           threadId,
         });
         if (mode === "renew") yield* own(8, "renew");
-        for (const { number } of original) {
-          yield* orchestrator.dispatch({
+        const relink = (number: number, tag: string) =>
+          orchestrator.dispatch({
             type: "thread.pull-request.watch",
-            commandId: CommandId.make(`${threadId}-link-${number}`),
+            commandId: CommandId.make(`${threadId}-${tag}-${number}`),
             threadId,
             ...key,
             number,
@@ -1278,7 +1278,44 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             until: "checks",
             relinkRunId: run.id,
           });
+        if (mode === "handoff") {
+          const [provider] = (yield* orchestrator.getThreadRecords(threadId, ["providerThreads"]))
+            .providerThreads;
+          const setBackground = Effect.fnUntraced(function* (pending: boolean) {
+            const now = yield* DateTime.now;
+            const key = `${threadId}-background-${pending}`;
+            yield* eventSink.commitCommand({
+              commandId: CommandId.make(key),
+              threadId,
+              commandType: "provider-runtime.reconcile",
+              acceptedAt: now,
+              effects: [],
+              events: [
+                {
+                  id: EventId.make(key),
+                  type: "provider-thread.updated",
+                  threadId,
+                  occurredAt: now,
+                  payload: {
+                    ...provider!,
+                    pendingBackgroundTasks: pending
+                      ? [{ kind: "subagent", taskId: "older-agent" }]
+                      : [],
+                  },
+                },
+              ],
+            });
+          });
+          yield* setBackground(true);
+          assert.isEmpty((yield* shell)!.pendingBackgroundTasks ?? []);
+          yield* relink(7, "ambiguous");
+          assert.equal(
+            (yield* shell)!.pullRequests!.find((link) => link.number === 7)?.watch?.until,
+            "merged",
+          );
+          yield* setBackground(false);
         }
+        for (const { number } of original) yield* relink(number, "link");
         const now = yield* DateTime.now;
         yield* eventSink.commitCommand({
           commandId: CommandId.make(`${threadId}-end`),

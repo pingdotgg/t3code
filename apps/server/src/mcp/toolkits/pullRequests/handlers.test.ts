@@ -155,7 +155,6 @@ function makeLink(
 
 interface HarnessOptions {
   readonly activeRunId?: RunId;
-  readonly backgroundRunId?: RunId;
   readonly thread?: PullRequestTestThread;
   readonly project?: OrchestrationProjectShell;
   readonly reject?: (command: OrchestrationCommand) => string | null;
@@ -246,19 +245,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
         getThreadShell: (id) =>
           Effect.succeed(
             id === thread.id
-              ? {
-                  ...v2PullRequestThread(thread),
-                  activeRunId: options.activeRunId ?? null,
-                  ...(options.backgroundRunId && {
-                    pendingBackgroundTasks: [
-                      {
-                        kind: "subagent" as const,
-                        taskId: "older",
-                        runId: options.backgroundRunId,
-                      },
-                    ],
-                  }),
-                }
+              ? { ...v2PullRequestThread(thread), activeRunId: options.activeRunId ?? null }
               : null,
           ),
         dispatch,
@@ -567,16 +554,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           const a = makeLink(1, { watch: { ...watch, until: "merged" } });
           const b = makeLink(2, { watch: { ...watch, until: "merged" } });
           const c = makeLink(3, { watch });
-          const thread = makeThread([a, b, c]);
-          const shared = yield* makeHarness({
-            thread,
-            activeRunId,
-            backgroundRunId: RunId.make("previous"),
-          });
-          yield* shared.call("link_pull_request", { url: a.url });
-          yield* shared.call("link_pull_requests", { urls: [b.url, c.url] });
-          expect(yield* Ref.get(shared.commands)).toEqual([]);
-          const harness = yield* makeHarness({ thread, activeRunId });
+          const harness = yield* makeHarness({ thread: makeThread([a, b, c]), activeRunId });
           yield* harness.call("link_pull_request", { url: a.url });
           yield* harness.call("link_pull_requests", { urls: [b.url, c.url] });
           expect(yield* Ref.get(harness.commands)).toMatchObject(
