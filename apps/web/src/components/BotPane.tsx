@@ -3,7 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EditorId, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, FolderCogIcon, SettingsIcon, XIcon } from "lucide-react";
@@ -22,15 +22,24 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import type { SideChatParentPanel } from "../lib/sideChatPane";
 import { cn } from "../lib/utils";
 import { requestWorkspaceFocus } from "../lib/workspaceFocus";
+import { useRemoteOpenState } from "../remoteOpen";
 import { botEnvironmentIdsAtom, botTargetAtom, botWorkspaceRootAtom } from "../state/bot";
 import { useQuietThreadShell } from "../state/entities";
-import { useEnvironmentIdentities, useEnvironmentMachines } from "../state/environments";
+import {
+  useEnvironmentIdentities,
+  useEnvironmentMachines,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
+import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { useThreadPopout } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import ChatView from "./ChatView";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
+import { OpenInPicker } from "./chat/OpenInPicker";
+import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { useBotPaneJoined } from "./sidebar/SidebarBotBand";
 import { Button } from "./ui/button";
@@ -146,6 +155,8 @@ function BotPaneBody({ target }: { readonly target: BotTarget }) {
   );
 }
 
+const EMPTY_EDITORS: ReadonlyArray<EditorId> = [];
+
 function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -153,6 +164,20 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
   const machines = useEnvironmentMachines();
   const botEnvironmentIds = useAtomValue(botEnvironmentIdsAtom);
   const workspaceRoot = useAtomValue(botWorkspaceRootAtom(environmentId));
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const availableEditors =
+    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.availableEditors ??
+    EMPTY_EDITORS;
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
+  const remoteOpenState = useRemoteOpenState(environmentId);
+  const showOpenInPicker = shouldShowOpenInPicker({
+    activeProjectName: workspaceRoot ?? undefined,
+    activeThreadEnvironmentId: environmentId,
+    primaryEnvironmentId,
+    hostEnvironmentId,
+    remoteOpenMode: remoteOpenState.mode,
+  });
   const labelOf = (id: EnvironmentId) =>
     identities.find((identity) => identity.environmentId === id)?.label ?? id;
   const machine = labelOf(environmentId);
@@ -162,7 +187,7 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
       electron={isElectron}
       // Wider than a phone the sheet starts below the title bar and its window buttons, and its
       // header has the height of the sidebar's bot tab.
-      className="@container gap-1 sm:gap-2 md:pl-(--workspace-gutter-start)! md:[--workspace-topbar-height:var(--bot-tab-height)]"
+      className="@container gap-1 sm:gap-2 md:pl-(--workspace-gutter-start)! md:pr-(--workspace-gutter-end)! md:[--workspace-topbar-height:var(--bot-tab-height)]"
     >
       <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
       <Menu>
@@ -226,12 +251,28 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
         <FolderCogIcon aria-hidden className="@max-xs:hidden" />
         <span className="text-sm">{gt`Bot folder`}</span>
       </SharedTooltipTrigger>
-      <DialogPrimitive.Close
-        aria-label={gt`Close bot`}
-        render={<Button size="icon-sm" variant="ghost" className="ml-auto md:hidden" />}
+      <div
+        className={cn(
+          "ml-auto flex shrink-0 items-center gap-1 sm:gap-2",
+          !showOpenInPicker && "md:hidden",
+        )}
       >
-        <XIcon />
-      </DialogPrimitive.Close>
+        {showOpenInPicker ? (
+          <OpenInPicker
+            environmentId={environmentId}
+            keybindings={keybindings}
+            availableEditors={availableEditors}
+            openInCwd={workspaceRoot}
+            displayMode="header"
+          />
+        ) : null}
+        <DialogPrimitive.Close
+          aria-label={gt`Close bot`}
+          render={<Button size="icon-sm" variant="ghost" className="md:hidden" />}
+        >
+          <XIcon />
+        </DialogPrimitive.Close>
+      </div>
     </WorkspacePageHeader>
   );
 }
