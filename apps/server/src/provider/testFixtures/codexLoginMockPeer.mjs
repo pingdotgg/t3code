@@ -1,7 +1,9 @@
 // Mock `codex app-server` for Codex CLI sign-in tests. It ignores its arguments, appends each
 // request to $T3_CODEX_LOGIN_LOG, writes its PID to $T3_CODEX_LOGIN_LOG.pid, and follows
-// $T3_CODEX_LOGIN_SCENARIO: "complete" (default), "hang", "deviceCodeDisabled", "rejectApiKey".
+// $T3_CODEX_LOGIN_SCENARIO: "complete" (default), "hang", "deviceCodeDisabled", "rejectApiKey",
+// "redirect".
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodeReadline from "node:readline";
 
 const log = process.env.T3_CODEX_LOGIN_LOG;
@@ -46,14 +48,31 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
       });
     case "account/login/start":
       if (params.type === "chatgpt") {
-        write({
-          id,
-          result: {
-            type: "chatgpt",
-            loginId: "login-browser",
-            authUrl: "https://auth.openai.com/oauth/authorize?state=s",
-          },
-        });
+        const start = (port) => {
+          const authUrl = `https://auth.openai.com/oauth/authorize?state=s&redirect_uri=http://localhost:${port}/auth/callback`;
+          write({ id, result: { type: "chatgpt", loginId: "login-browser", authUrl } });
+        };
+        if (scenario === "redirect") {
+          const other = NodeHttp.createServer((_, res) => res.end("unexpected"))
+            .listen(0, "127.0.0.1")
+            .unref();
+          const server = NodeHttp.createServer((req, res) => {
+            const url = new URL(req.url, "http://localhost");
+            if (url.pathname === "/success") {
+              res.end("ok");
+              server.close();
+              return complete(null);
+            }
+            if (url.pathname !== "/auth/callback") return res.writeHead(404).end();
+            const location =
+              url.searchParams.get("code") === "external"
+                ? `http://127.0.0.1:${other.address().port}/success`
+                : "/success";
+            res.writeHead(302, { location }).end();
+          });
+          return server.listen(0, "127.0.0.1", () => start(server.address().port)).unref();
+        }
+        start(1455);
         if (scenario === "complete") complete("login-browser");
         return;
       }

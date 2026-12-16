@@ -61,6 +61,7 @@ describe("Antigravity process environment", () => {
       GEMINI_HOME: "/shared-gemini-home",
       gemini_home: "/alias-shared-home",
       AGY_ACP_FORCE_FILE_STORAGE: "0",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0",
       agy_cli_disable_auto_update: "0",
       BROWSER: "open-real-browser",
       browser: "another-real-browser",
@@ -72,7 +73,7 @@ describe("Antigravity process environment", () => {
     };
     const original = { ...baseEnv };
     const spawn = buildAntigravityAcpSpawnInput({
-      installation: { executablePath: "/usr/bin/agy" },
+      installation: { executablePath: "/usr/bin/agy", version: "1.5.16" },
       profile,
       cwd: "/project",
       baseEnv,
@@ -89,9 +90,8 @@ describe("Antigravity process environment", () => {
         PATH: "/usr/bin",
         TMPDIR: "/var/folders/xy/T/",
         CUSTOM_SETTING: "keep-this",
-        SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
         GEMINI_HOME: profile.geminiHome,
-        AGY_ACP_FORCE_FILE_STORAGE: "1",
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
         AGY_CLI_DISABLE_AUTO_UPDATE: "true",
         BROWSER: profile.browserCommand,
         PYTHONUNBUFFERED: "1",
@@ -102,9 +102,9 @@ describe("Antigravity process environment", () => {
 
   it("passes only the configured method's credential and keeps the GCP pair out of the environment", () => {
     const baseEnv = { PATH: "/usr/bin", GOOGLE_API_KEY: "ambient-key" };
-    const spawnFor = (auth: AntigravityAuthConfig) =>
+    const spawnFor = (auth: AntigravityAuthConfig, version: string | null = "1.5.16") =>
       buildAntigravityAcpSpawnInput({
-        installation: { executablePath: "/usr/bin/agy" },
+        installation: { executablePath: "/usr/bin/agy", version },
         profile,
         cwd: "/project",
         baseEnv,
@@ -121,12 +121,18 @@ describe("Antigravity process environment", () => {
     expect(geminiKey.GOOGLE_API_KEY).toBeUndefined();
     expect(geminiKey.GOOGLE_CLOUD_PROJECT).toBeUndefined();
 
-    const vertexKey = spawnFor({
+    const platform = {
       authMethod: "agent-platform",
-      apiKey: "vertex-secret",
-      gcpProject: "",
-      gcpLocation: "",
-    });
+      apiKey: "",
+      gcpProject: "proj",
+      gcpLocation: "us-central1",
+      googleApplicationCredentials: "/instance/service-account.json",
+    } as const;
+    expect(spawnFor(platform).GOOGLE_APPLICATION_CREDENTIALS).toBe(
+      platform.googleApplicationCredentials,
+    );
+    const vertexKey = spawnFor({ ...platform, apiKey: "vertex-secret" });
+    expect(vertexKey.GOOGLE_APPLICATION_CREDENTIALS).toBeUndefined();
     expect(vertexKey.GOOGLE_API_KEY).toBe("vertex-secret");
     expect(vertexKey.GEMINI_API_KEY).toBeUndefined();
 
@@ -139,12 +145,17 @@ describe("Antigravity process environment", () => {
     expect(business.GEMINI_API_KEY).toBeUndefined();
     expect(business.GOOGLE_API_KEY).toBeUndefined();
 
-    // Only the Google account method has the `--login` sign-in that works without the keyring.
     for (const env of [geminiKey, vertexKey, business]) expect(env.SSH_CONNECTION).toBeUndefined();
-    expect(
-      spawnFor({ authMethod: "oauth-personal", apiKey: "", gcpProject: "", gcpLocation: "" })
-        .SSH_CONNECTION,
-    ).toBe("127.0.0.1 0 127.0.0.1 0");
+    const personal = {
+      authMethod: "oauth-personal",
+      apiKey: "",
+      gcpProject: "",
+      gcpLocation: "",
+    } as const;
+    expect(spawnFor(personal, "1.5.16").SSH_CONNECTION).toBeUndefined();
+    for (const version of ["1.5.15", null]) {
+      expect(spawnFor(personal, version).SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
+    }
   });
 });
 
@@ -336,7 +347,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }),
     );
     return buildAntigravityAcpSpawnInput({
-      installation: { executablePath: "/usr/bin/agy" },
+      installation: { executablePath: "/usr/bin/agy", version: "1.5.16" },
       profile,
       cwd: directory,
       baseEnv,
