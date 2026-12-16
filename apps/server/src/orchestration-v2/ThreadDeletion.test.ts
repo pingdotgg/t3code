@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   RuntimeRequestId,
@@ -304,4 +305,38 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
       ],
     );
   }).pipe(Effect.provide(IdAllocator.layer)),
+);
+
+it.effect("ends the running provider turn of a run it cancels", () =>
+  Effect.gen(function* () {
+    const base = makeProjection();
+    const runningRun = base.runs.find((run) => run.status === "running")!;
+    const projection: OrchestrationV2ThreadProjection = {
+      ...base,
+      providerTurns: [
+        {
+          id: ProviderTurnId.make("provider-turn:delete-plan:running"),
+          providerThreadId,
+          nodeId: runningRun.rootNodeId!,
+          runAttemptId: runningRun.activeAttemptId,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "running",
+          startedAt: createdAt,
+          completedAt: null,
+        },
+      ],
+    };
+    const plan = yield* planThreadDeletion({
+      command,
+      projection,
+      attachmentIds: [],
+      now: deletedAt,
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+    });
+    const deleted = plan.events.reduce(applyToProjection, projection);
+    const providerTurn = deleted.providerTurns[0]!;
+    assert.notEqual(providerTurn.status, "running");
+    assert.deepEqual(providerTurn.completedAt, deletedAt);
+  }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
 );
