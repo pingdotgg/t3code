@@ -142,6 +142,18 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it("skips commented-out sources inside a video tag", () => {
+    const hidden = '<source src="https://example.org/before.mp4">';
+    const url = "https://example.org/after.mp4";
+    expect(split(`<video controls><!-- ${hidden} --><source src="${url}"></video>`)).toEqual([
+      { id: "attachment:0", kind: "attachment", url, media: "video" },
+    ]);
+    const body = `<video><!--\n${hidden}\n--></video>`;
+    expect(split(body)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
+    ]);
+  });
+
   it("leaves the img tag GitHub writes for a dropped image as markdown", () => {
     const body =
       '<img width="1414" alt="image" src="https://github.com/user-attachments/assets/7195f963-51a9-4331-be74-3e06be760422" />';
