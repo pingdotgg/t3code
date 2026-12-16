@@ -17,12 +17,27 @@ export const DesktopObserveInput = Schema.Struct({
 });
 export type DesktopObserveInput = typeof DesktopObserveInput.Type;
 
+/** A mark the agent drew, in the pixels of the display it is on. */
+export const DesktopInk = Schema.Struct({
+  id: Schema.String,
+  shape: Schema.String,
+  display: Schema.Int,
+  points: Schema.Array(Schema.Struct({ x: Schema.Int, y: Schema.Int })),
+  radius: Schema.optional(Schema.Int),
+  width: Schema.optional(Schema.Int),
+  height: Schema.optional(Schema.Int),
+  text: Schema.optional(Schema.String),
+});
+export type DesktopInk = typeof DesktopInk.Type;
+
 export const DesktopObserveResult = Schema.Struct({
   display: Schema.Int,
   displays: Schema.Array(DesktopDisplay),
   frontApp: Schema.NullOr(Schema.String),
   /** In this screenshot's pixels; null when the pointer is on another display. */
   pointer: Schema.NullOr(Schema.Struct({ x: Schema.Int, y: Schema.Int })),
+  /** Every mark still on screen, on any display. */
+  ink: Schema.Array(DesktopInk),
   screenshot: Schema.Struct({
     mimeType: Schema.Literal("image/png"),
     data: Schema.String,
@@ -36,14 +51,14 @@ export const DesktopActInput = Schema.Struct({
   display: Schema.optional(DisplayIndex),
   commands: Schema.String.annotate({
     description:
-      'One command per line, run in order. Coordinates are pixels of the last desktop_observe screenshot of this display. click X Y | double-click X Y | right-click X Y | move X Y | drag X1 Y1 X2 Y2 | scroll up|down|left|right [N] [X Y] | type "text" (JSON string; \\n presses Return) | press cmd+shift+t (keys: a-z 0-9 return tab space escape delete forward-delete up down left right home end pageup pagedown f1-f12; modifiers cmd shift ctrl alt fn) | open "App Name" | wait SECONDS (max 10)',
+      'One command per line, run in order. Coordinates are pixels of the last desktop_observe screenshot of this display. Input: click X Y | double-click X Y | right-click X Y | move X Y | drag X1 Y1 X2 Y2 | scroll up|down|left|right [N] [X Y] | type "text" (JSON string; \\n presses Return) | press cmd+shift+t (keys: a-z 0-9 return tab space escape delete forward-delete up down left right home end pageup pagedown f1-f12; modifiers cmd shift ctrl alt fn) | open "App Name" | wait SECONDS. Ink, drawn on screen for the user until cleared: point X Y ["label"] | text X Y "words" | circle X Y R | arrow X1 Y1 X2 Y2 | highlight X Y W H | clear [#id]. Clicks bring their window to the front.',
   }),
 });
 export type DesktopActInput = typeof DesktopActInput.Type;
 
 export const DesktopActLineResult = Schema.Struct({
   line: Schema.String,
-  status: Schema.Literals(["done", "refused", "failed", "skipped"]),
+  status: Schema.Literals(["done", "failed", "skipped"]),
   detail: Schema.optional(Schema.String),
 });
 export type DesktopActLineResult = typeof DesktopActLineResult.Type;

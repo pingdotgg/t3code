@@ -6,33 +6,33 @@ import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import type { DesktopCommand } from "./Commands.ts";
 import * as DesktopControl from "./DesktopControl.ts";
 
 const info: DesktopControl.HelperInfo = {
   displays: [
-    { x: 0, y: 0, width: 1728, height: 1117, main: true },
-    { x: -3440, y: -407, width: 3440, height: 1440, main: false },
+    { id: 1, x: 0, y: 0, width: 1728, height: 1117, main: true },
+    { id: 2, x: -3440, y: -407, width: 3440, height: 1440, main: false },
   ],
   front: { pid: 7, name: "TextEdit" },
   pointer: { x: -1720, y: 313 },
   accessibility: true,
+  screenRecording: true,
+  ink: [{ id: 4, shape: "circle", points: [{ x: -1720, y: 313 }], radius: 43 }],
 };
 
 const setup = (options: {
   readonly enabled?: boolean;
   readonly act?: DesktopControl.HelperActOutput;
 }) => {
-  const sent: Array<ReadonlyArray<DesktopCommand>> = [];
+  const sent: Array<ReadonlyArray<DesktopControl.HelperStep>> = [];
   const helper = DesktopControl.MacHelper.of({
     info: Effect.succeed(info),
     capture: () => Effect.succeed("cG5n"),
+    stop: Effect.void,
     act: (steps) =>
       Effect.sync(() => {
         sent.push(steps);
-        return (
-          options.act ?? { accessibility: true, results: steps.map(() => ({ status: "done" })) }
-        );
+        return options.act ?? { results: steps.map(() => ({ status: "done" as const })) };
       }),
   });
   const layer = Layer.effect(DesktopControl.DesktopControl, DesktopControl.make()).pipe(
@@ -53,8 +53,7 @@ describe("DesktopControl", () => {
   it.effect("maps screenshot pixels to the display's global points and reports every line", () => {
     const { sent, layer } = setup({
       act: {
-        accessibility: true,
-        results: [{ status: "done" }, { status: "refused", detail: "on-truhub-window" }],
+        results: [{ status: "done" }, { status: "failed", detail: "no-such-app" }],
       },
     });
     return Effect.gen(function* () {
@@ -63,6 +62,9 @@ describe("DesktopControl", () => {
       // 3440 points wide is scaled to 1568 pixels.
       expect(observed.screenshot).toMatchObject({ width: 1568, height: 656 });
       expect(observed.pointer).toEqual({ x: 784, y: 328 });
+      expect(observed.ink).toEqual([
+        { id: "#4", shape: "circle", display: 1, points: [{ x: 784, y: 328 }], radius: 20 },
+      ]);
       expect(observed.displays.map((d) => [d.width, d.height])).toEqual([
         [1568, 1014],
         [1568, 656],
@@ -70,12 +72,13 @@ describe("DesktopControl", () => {
 
       const result = yield* desktop.act({
         display: 1,
-        commands: 'click 0 0\nclick 10 10\ntype "x"',
+        commands: 'click 0 0\nopen "Nope"\ncircle 784 328 20',
       });
-      const click = sent[0]![0]!;
-      expect(click.kind === "click" && click.at.x).toBeCloseTo(-3440 + 0.5 / (1568 / 3440));
-      expect(result.results.map((r) => r.status)).toEqual(["done", "refused", "skipped"]);
-      expect(result.results[1]!.detail).toContain("TruHub window");
+      const [click, , circle] = sent[0]!;
+      expect(click!.kind === "click" && click!.at.x).toBeCloseTo(-3440 + 0.5 / (1568 / 3440));
+      expect(circle).toMatchObject({ kind: "ink", shape: "circle", radius: 20 / (1568 / 3440) });
+      expect(result.results.map((r) => r.status)).toEqual(["done", "failed", "skipped"]);
+      expect(result.results[1]!.detail).toContain("No app by that name");
     }).pipe(Effect.provide(layer));
   });
 

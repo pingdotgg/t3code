@@ -26,7 +26,22 @@ export type DesktopCommand =
   | { readonly kind: "type"; readonly text: string }
   | { readonly kind: "press"; readonly keyCode: number; readonly flags: number }
   | { readonly kind: "open"; readonly app: string }
-  | { readonly kind: "wait"; readonly seconds: number };
+  | { readonly kind: "wait"; readonly seconds: number }
+  | { readonly kind: "ink"; readonly ink: Ink }
+  | { readonly kind: "clear"; readonly id: number | undefined };
+
+/** A mark drawn on the overlay, in screenshot pixels until the service maps it to points. */
+export type Ink =
+  | { readonly shape: "point"; readonly at: Point; readonly text: string | undefined }
+  | { readonly shape: "text"; readonly at: Point; readonly text: string }
+  | { readonly shape: "circle"; readonly at: Point; readonly radius: number }
+  | { readonly shape: "arrow"; readonly from: Point; readonly to: Point }
+  | {
+      readonly shape: "highlight";
+      readonly at: Point;
+      readonly width: number;
+      readonly height: number;
+    };
 
 export interface ParsedLine {
   readonly line: string;
@@ -37,10 +52,6 @@ export type ParseResult =
   | { readonly ok: true; readonly lines: ReadonlyArray<ParsedLine> }
   | { readonly ok: false; readonly line: number; readonly reason: string };
 
-const MAX_LINES = 50;
-const MAX_TEXT = 2000;
-const MAX_WAIT_SECONDS = 10;
-const MAX_SCROLL = 50;
 const DEFAULT_SCROLL = 5;
 
 // macOS virtual key codes for the ANSI layout; CoreGraphics names keys by position, not by letter.
@@ -257,7 +268,7 @@ function parseLine(line: string, bounds: Bounds): DesktopCommand | string {
         return `scroll amount must be a whole number, got ${amountToken}.`;
       }
       const amount = amountToken === undefined ? DEFAULT_SCROLL : Number(amountToken);
-      if (amount < 1 || amount > MAX_SCROLL) return `scroll amount must be 1 to ${MAX_SCROLL}.`;
+      if (amount < 1) return "scroll amount must be at least 1.";
       let at: Point | undefined;
       if (numbers.length >= 2) {
         const found = point(numbers, hasAmount ? 1 : 0, bounds);
@@ -270,7 +281,6 @@ function parseLine(line: string, bounds: Bounds): DesktopCommand | string {
       const text = quoted(rest);
       if (text === undefined) return 'type takes one JSON string, such as type "hello\\n".';
       if (text.length === 0) return "type needs some text.";
-      if (text.length > MAX_TEXT) return `type takes at most ${MAX_TEXT} characters per line.`;
       return { kind: "type", text };
     }
     case "press": {
@@ -284,15 +294,58 @@ function parseLine(line: string, bounds: Bounds): DesktopCommand | string {
     }
     case "wait": {
       const seconds = Number(tokens[0]);
-      if (
-        tokens.length !== 1 ||
-        !Number.isFinite(seconds) ||
-        seconds < 0 ||
-        seconds > MAX_WAIT_SECONDS
-      ) {
-        return `wait takes seconds from 0 to ${MAX_WAIT_SECONDS}.`;
+      if (tokens.length !== 1 || !Number.isFinite(seconds) || seconds < 0) {
+        return "wait takes a number of seconds, such as wait 1.5.";
       }
       return { kind: "wait", seconds };
+    }
+    case "point":
+    case "text": {
+      const match = /^(\S+)\s+(\S+)(?:\s+(.+))?$/.exec(rest);
+      const at = match ? point([match[1]!, match[2]!], 0, bounds) : `${verb} takes X Y first.`;
+      if (typeof at === "string") return at;
+      const label = match?.[3] === undefined ? undefined : quoted(match[3]);
+      if (match?.[3] !== undefined && label === undefined) {
+        return `${verb}'s words must be one JSON string, such as ${verb} 10 20 "Save".`;
+      }
+      if (verb === "point") return { kind: "ink", ink: { shape: "point", at, text: label } };
+      if (!label) return 'text takes X Y and a JSON string, such as text 10 20 "Click here".';
+      return { kind: "ink", ink: { shape: "text", at, text: label } };
+    }
+    case "circle": {
+      const wrong = exactly(3);
+      if (wrong) return wrong;
+      const at = point(tokens, 0, bounds);
+      if (typeof at === "string") return at;
+      const radius = Number(tokens[2]);
+      if (!Number.isFinite(radius) || radius <= 0) return "circle radius must be above 0.";
+      return { kind: "ink", ink: { shape: "circle", at, radius } };
+    }
+    case "arrow": {
+      const wrong = exactly(4);
+      if (wrong) return wrong;
+      const from = point(tokens, 0, bounds);
+      if (typeof from === "string") return from;
+      const to = point(tokens, 2, bounds);
+      if (typeof to === "string") return to;
+      return { kind: "ink", ink: { shape: "arrow", from, to } };
+    }
+    case "highlight": {
+      const wrong = exactly(4);
+      if (wrong) return wrong;
+      const at = point(tokens, 0, bounds);
+      if (typeof at === "string") return at;
+      const width = Number(tokens[2]);
+      const height = Number(tokens[3]);
+      if (!(width > 0) || !(height > 0)) return "highlight width and height must be above 0.";
+      return { kind: "ink", ink: { shape: "highlight", at, width, height } };
+    }
+    case "clear": {
+      if (tokens.length === 0) return { kind: "clear", id: undefined };
+      const id = /^#?(\d+)$/.exec(tokens[0] ?? "")?.[1];
+      if (tokens.length !== 1 || id === undefined)
+        return "clear takes nothing, or one mark id such as clear #3.";
+      return { kind: "clear", id: Number(id) };
     }
     default:
       return `unknown command "${verb}".`;
@@ -306,9 +359,6 @@ export function parseCommands(source: string, bounds: Bounds): ParseResult {
   for (let index = 0; index < raw.length; index++) {
     const line = raw[index]!.trim();
     if (line === "") continue;
-    if (lines.length === MAX_LINES) {
-      return { ok: false, line: index + 1, reason: `at most ${MAX_LINES} commands per call.` };
-    }
     const command = parseLine(line, bounds);
     if (typeof command === "string") return { ok: false, line: index + 1, reason: command };
     lines.push({ line, command });
