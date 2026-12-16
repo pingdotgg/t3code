@@ -76,3 +76,24 @@ it.live(
       );
     }),
 );
+
+it.live("a copied middle-truncated value has no line break in it, as apps/web (#56942)", () =>
+  Effect.gen(function* () {
+    const { container } = yield* mountHost("1000px");
+    const box = container.querySelector(`[title="${LABEL}"]`);
+    if (box === null) throw new Error("no label");
+    const range = document.createRange();
+    range.selectNodeContents(box);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    const event = new ClipboardEvent("copy", {
+      bubbles: true,
+      cancelable: true,
+      clipboardData: new DataTransfer(),
+    });
+    container.querySelector(".peer")?.dispatchEvent(event);
+    selection?.removeAllRanges();
+    expect(event.clipboardData?.getData("text/plain")).toBe(LABEL);
+  }),
+);

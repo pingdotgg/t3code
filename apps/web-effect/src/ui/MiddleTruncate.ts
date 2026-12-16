@@ -18,30 +18,58 @@ export function MiddleTruncate<Msg>(
   // A head/tail split lays out left to right, so right-to-left text keeps one end-cut span.
   const raw = direction === "rtl" ? null : splitForMiddleTruncate(value, options.tail);
   const split = raw && collapseSegments(raw);
-  return h.span
+  const box = h.span
     .attr("title", value)
     .class(
       "inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap",
       options.className ?? "",
-    )
-    .children(
-      split
-        ? [
-            // The tail carries the ellipsis so it sits flush; a CSS ellipsis leaves a ragged gap.
-            h.span
-              .key("head")
-              .class("peer min-w-0 overflow-hidden whitespace-pre")
-              .onMount(FitMiddleTruncateHead({ head: split.head }))
-              .children(split.head),
-            h.span
-              .key("tail")
-              .class("shrink-0 whitespace-pre peer-data-overflow:before:content-['…']")
-              .children(split.tail),
-          ]
-        : // Keyed so the head's imperative clip is not reused.
-          h.span.key("whole").class("min-w-0 truncate").attr("dir", direction).children(value),
     );
+  return (split ? box.onMount(CopyWithoutSegmentBreak()) : box).children(
+    split
+      ? [
+          // The tail carries the ellipsis so it sits flush; a CSS ellipsis leaves a ragged gap.
+          h.span
+            .key("head")
+            .class("peer min-w-0 overflow-hidden whitespace-pre")
+            .onMount(FitMiddleTruncateHead({ head: split.head }))
+            .children(split.head),
+          h.span
+            .key("tail")
+            .class("shrink-0 whitespace-pre peer-data-overflow:before:content-['…']")
+            .children(split.tail),
+        ]
+      : // Keyed so the head's imperative clip is not reused.
+        h.span.key("whole").class("min-w-0 truncate").attr("dir", direction).children(value),
+  );
 }
+
+/**
+ * The head and tail are flex items, so Chromium copies a line break between them. A selection
+ * wholly inside the value has no other text to keep, so it copies as one run.
+ */
+export const CopyWithoutSegmentBreak = Mount.makeStream(
+  "CopyWithoutSegmentBreak",
+  {},
+  (node: HTMLElement) =>
+    Stream.callback<never>(
+      Effect.fnUntraced(function* () {
+        const onCopy = (event: ClipboardEvent) => {
+          const selection = node.ownerDocument.getSelection();
+          if (selection?.rangeCount !== 1) return;
+          const range = selection.getRangeAt(0);
+          if (!node.contains(range.commonAncestorContainer)) return;
+          const text = range.toString();
+          if (!text || event.clipboardData === null) return;
+          event.clipboardData.setData("text/plain", text);
+          event.preventDefault();
+        };
+        yield* Effect.acquireRelease(
+          Effect.sync(() => node.addEventListener("copy", onCopy)),
+          () => Effect.sync(() => node.removeEventListener("copy", onCopy)),
+        );
+      }),
+    ),
+);
 
 /**
  * Fits the head to its box, now and whenever the box resizes: an overflowing head is cut after
