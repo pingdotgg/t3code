@@ -14,7 +14,7 @@ import { normalizePublicUrl } from "@t3tools/shared/publicUrl";
 import { Atom } from "effect/reactivity";
 
 export const PUBLIC_ACCESS_FUNNEL_PORTS = [443, 8443, 10000] as const;
-export const PUBLIC_ACCESS_DEFAULT_FUNNEL_PORT = 8443;
+const PUBLIC_ACCESS_DEFAULT_FUNNEL_PORT = 8443;
 
 interface PublicAccessProviderInfo {
   readonly provider: PublicAccessTunnelProvider;
@@ -158,7 +158,7 @@ export function publicAccessAdvertisedEndpoint(
 }
 
 /** Read-only projection of a server config's public access, `off` when the host reports none. */
-export function readPublicAccess(
+function readPublicAccess(
   config: Pick<ServerConfig, "publicAccess"> | null | undefined,
 ): ServerPublicAccess {
   return config?.publicAccess ?? { tunnel: { state: "off" } };

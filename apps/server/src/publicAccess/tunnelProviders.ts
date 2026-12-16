@@ -5,7 +5,7 @@
  */
 import type { PublicAccessTunnelProvider, PublicAccessTunnelSettings } from "@t3tools/contracts";
 
-export const DEFAULT_FUNNEL_PORT = 8443;
+const DEFAULT_FUNNEL_PORT = 8443;
 export const FUNNEL_PORTS: ReadonlyArray<number> = [443, 8443, 10000];
 
 // Checked by hand: cloudflared 2026.12.0 prints the trycloudflare.com URL in a banner.
