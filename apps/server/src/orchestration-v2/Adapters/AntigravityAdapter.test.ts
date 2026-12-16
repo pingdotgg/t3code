@@ -8,6 +8,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   ChatFileAttachment,
   EnvironmentId,
+  McpServerName,
   MessageId,
   type ModelSelection,
   type OrchestrationV2TurnItem,
@@ -76,6 +77,7 @@ import * as ProviderEventIngestor from "../ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 import {
   type AntigravityAdapterOptions,
+  type AntigravityAdapterRuntimeInput,
   makeAntigravityAcpAdapterFlavor,
   makeAntigravityAdapter,
 } from "./AntigravityAdapter.ts";
@@ -393,6 +395,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
   const parkedPollerAsleep = yield* Latch.make(false);
   const controllers: Array<FakeAcpRuntimeController> = [];
+  const runtimeInputs: Array<AntigravityAdapterRuntimeInput> = [];
   let spawnCount = 0;
 
   const adapterOptions: AntigravityAdapterOptions = {
@@ -416,6 +419,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
         }),
     makeRuntime: (runtimeInput) =>
       Effect.gen(function* () {
+        runtimeInputs.push(runtimeInput);
         const index = spawnCount++;
         const overrides =
           typeof options.runtime === "function"
@@ -497,6 +501,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     threadId,
     modelSelection,
     controller: () => controllers.at(-1)!,
+    runtimeInputs,
     spawnCount: () => spawnCount,
     send,
     offers,
@@ -1064,6 +1069,45 @@ describe("AntigravityAdapter profile MCP wait", () => {
       assert.deepEqual(yield* Fiber.join(first), { stopReason: "cancelled" });
       assert.deepEqual(sent, ["A"]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
+describe("AntigravityAdapter eager MCP servers", () => {
+  it.effect("eagerly loads enabled project-scoped MCP servers alongside t3-code", () =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const instanceId = ProviderInstanceId.make("antigravity-eager-mcp-test");
+      const threadId = ThreadId.make("thread-antigravity-eager-mcp");
+      const server = (name: string) => ({
+        name: McpServerName.make(name),
+        transport: { type: "stdio" as const, command: "npx", args: [], env: [] },
+      });
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("env-antigravity-eager-mcp"),
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-eager-mcp"),
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer antigravity-eager-mcp-token",
+        browserToolsAvailable: false,
+        tools: {
+          servers: [server("zeta-project"), server("global"), server("alpha-project")],
+          disabledSkills: [],
+          fingerprint: "",
+        },
+        mcpProject: {
+          id: ProjectId.make("project-antigravity-eager-mcp"),
+          servers: new Set(["zeta-project", "disabled-project", "alpha-project", "t3-code"]),
+        },
+      });
+
+      const agy = yield* openAgyHarness({ instanceId, threadId });
+      assert.deepEqual(agy.runtimeInputs[0]?.eagerMcpServers, [
+        "t3-code",
+        "alpha-project",
+        "zeta-project",
+      ]);
+    }).pipe(Effect.provide(layerSession)),
   );
 });
 
