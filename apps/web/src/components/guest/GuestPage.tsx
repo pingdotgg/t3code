@@ -1,3 +1,4 @@
+import { APP_DISPLAY_NAME } from "~/branding";
 import { useBroadcastModeEnabled } from "~/hooks/useBroadcastMode";
 import {
   GUEST_MESSAGE_MAX_LENGTH,
@@ -325,7 +326,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
   const broadcasting = useBroadcastModeEnabled();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sets document.title to the shared thread's title
   useEffect(() => {
-    if (stream.view) document.title = broadcasting ? "T3 Code" : stream.view.title;
+    if (stream.view) document.title = broadcasting ? APP_DISPLAY_NAME : stream.view.title;
   }, [broadcasting, stream.view]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the guest EventSource stream and closes it on cleanup

@@ -7,8 +7,23 @@ it("masks pasted and streamed credentials without editing the underlying message
   editor.textContent = "Contact demo@example.org";
   document.body.append(editor);
   using _editor = { [Symbol.dispose]: () => editor.remove() };
+  const field = document.createElement("input");
+  document.body.append(field);
+  using _field = { [Symbol.dispose]: () => field.remove() };
   const stop = maskBroadcastText(document);
   using _mask = { [Symbol.dispose]: () => stop?.() };
+  field.setAttribute("value", "192.0.2.1");
+  await Promise.resolve();
+  expect(field.hasAttribute("data-broadcast-mask")).toBe(true);
+  field.removeAttribute("value");
+  await Promise.resolve();
+  expect(field.hasAttribute("data-broadcast-mask")).toBe(false);
+  field.value = "demo@example.org";
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(field.hasAttribute("data-broadcast-mask")).toBe(true);
+  field.value = "public";
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(field.hasAttribute("data-broadcast-mask")).toBe(false);
   const masked = () =>
     Array.from(CSS.highlights.get("broadcast") ?? [], (range) =>
       range.startContainer.textContent?.slice(range.startOffset, range.endOffset),
