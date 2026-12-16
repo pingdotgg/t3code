@@ -968,6 +968,7 @@ export const SidebarNoDeps = SidebarDef.make({
       shortcutContext: {},
       search: "",
       searchHighlight: null,
+      searchKeyboardHighlight: false,
       messageOrder: null,
       searchFileDrop: null,
       leasedRows: [],
@@ -1026,7 +1027,8 @@ export const SidebarNoDeps = SidebarDef.make({
   update: {
     ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
     // The message search follows `search` through the `messageSearch` query.
-    UpdatedSearch: ($, { value }) => $.evolve({ search: value, searchHighlight: null }),
+    UpdatedSearch: ($, { value }) =>
+      $.evolve({ search: value, searchHighlight: null, searchKeyboardHighlight: false }),
     ChangedRowLeases: ($, { rows }) => $.evolve({ leasedRows: rows }),
     HighlightedSearchResult: ($, { thread }) => $.combine(hoveredSearchResult(thread)),
     PressedClearSearch: ($) => $.combine(clearSearch),
@@ -1929,13 +1931,16 @@ export const SidebarNoDeps = SidebarDef.make({
     const searchRow = (
       thread: SidebarThread,
       match?: { readonly snippet: string; readonly source: "user" | "assistant" | undefined },
-    ) =>
-      SearchResultRow(h, rows, thread, {
-        highlighted: highlighted !== undefined && sameThreadRef(highlighted, thread.ref),
+    ) => {
+      const isHighlighted = highlighted !== undefined && sameThreadRef(highlighted, thread.ref);
+      return SearchResultRow(h, rows, thread, {
+        highlighted: isHighlighted,
+        keyboardHighlighted: isHighlighted && model.searchKeyboardHighlight,
         fileDragOver: model.searchFileDrop === threadKey(thread.ref),
         query: model.search,
         ...(match === undefined ? {} : { match: { ...match, query: model.search.trim() } }),
       });
+    };
     const listChildren = derived.searching
       ? [
           derived.searchResults.length + derived.messageResults.length === 0

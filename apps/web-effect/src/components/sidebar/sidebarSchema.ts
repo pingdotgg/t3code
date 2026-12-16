@@ -216,6 +216,8 @@ export const SidebarModel = Schema.Struct({
   search: Schema.String,
   /** The search result Enter opens, by `threadKey`; it follows its thread as rows arrive. */
   searchHighlight: Schema.NullOr(Schema.String),
+  /** The arrow keys moved the highlight, which then shows a focus ring (not for the pointer). */
+  searchKeyboardHighlight: Schema.Boolean,
   /** The order message results show in, held once the arrow keys move or every machine answered. */
   messageOrder: Schema.NullOr(MessageOrder),
   /**

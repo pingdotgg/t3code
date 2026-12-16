@@ -2110,6 +2110,8 @@ export function SearchResultRow(
   thread: SidebarThread,
   options: {
     readonly highlighted: boolean;
+    /** The arrow keys moved the highlight here. */
+    readonly keyboardHighlighted: boolean;
     /** A file drag is over the row. */
     readonly fileDragOver: boolean;
     /** The search as typed, which a pull request number shows for. */
@@ -2173,6 +2175,10 @@ export function SearchResultRow(
       lit
         ? "bg-sidebar-row-active text-sidebar-foreground"
         : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+      options.keyboardHighlighted ? "ring-2 ring-inset ring-ring" : "",
+      options.highlighted
+        ? "forced-colors:outline-solid forced-colors:outline-2 forced-colors:-outline-offset-2"
+        : "",
       options.fileDragOver ? "ring-1 ring-inset ring-primary/70" : "",
       options.fileDragOver && !view.isActive ? "bg-sidebar-row-hover" : "",
     )

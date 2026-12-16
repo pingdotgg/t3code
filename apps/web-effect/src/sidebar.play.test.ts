@@ -737,6 +737,14 @@ it.effect("search results are apps/web's result rows: options with the PR, age a
     // Moving the pointer over a row takes the highlight, and focus stays in the search box.
     yield* play.fire(sidebarRow, "pointermove", { ...pointer, button: 0 });
     yield* play.expect(sidebarRow).toHaveAttribute("aria-selected", "true");
+    // Only the arrow keys' highlight shows a focus ring, as apps/web.
+    const noRing = /^(?!.*\bring-2\b)/;
+    yield* play.expect(sidebarRow).toHaveAttribute("class", noRing);
+    yield* play.keydown(search, "ArrowUp");
+    const paletteRow = option(/^Port the palette, codething-mvp$/);
+    yield* play.expect(paletteRow).toHaveAttribute("class", /\bring-2 ring-inset ring-ring\b/);
+    yield* play.fire(sidebarRow, "pointermove", { ...pointer, button: 0 });
+    yield* play.expect(sidebarRow).toHaveAttribute("class", noRing);
     yield* play.expect(search).toHaveAttribute(
       "aria-activedescendant",
       threadPreviewTriggerId({

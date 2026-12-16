@@ -1760,7 +1760,11 @@ export const rememberSearch = SidebarDef.update(($) => {
 });
 
 export const clearSearch = SidebarDef.update(($) =>
-  $.combine(rememberSearch).evolve({ search: "", searchHighlight: null }),
+  $.combine(rememberSearch).evolve({
+    search: "",
+    searchHighlight: null,
+    searchKeyboardHighlight: false,
+  }),
 );
 
 export const pickedSearchHistory = (value: string) =>
@@ -1768,13 +1772,13 @@ export const pickedSearchHistory = (value: string) =>
     const closed = $.evolve({ searchHistoryOpen: false });
     if (value === "clear") {
       return closed
-        .evolve({ search: "", searchHighlight: null })
+        .evolve({ search: "", searchHighlight: null, searchKeyboardHighlight: false })
         .run(StoredSearchHistory.set(searchHistoryFile([])));
     }
     const query = searchQueriesOf($.reads.searchHistory)[Number(value.replace("search:", ""))];
     if (query === undefined) return closed;
     return closed
-      .evolve({ search: query, searchHighlight: null })
+      .evolve({ search: query, searchHighlight: null, searchKeyboardHighlight: false })
       .run(HtmlCommand.focus(SearchInputRef, silent));
   });
 
@@ -1793,6 +1797,7 @@ const highlightSearchResult = (ref: ScopedThreadRef, scroll: boolean) =>
     const key = threadKey(ref);
     const moved = $.evolve({
       searchHighlight: key,
+      searchKeyboardHighlight: scroll,
       messageOrder: lockedMessageOrder(ctxFor($).derived.messageOrder),
     });
     return scroll
