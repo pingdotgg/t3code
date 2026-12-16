@@ -435,6 +435,8 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    // Replaced whole: deepMerge would keep a tunnel or URL the client cleared.
+    publicAccess: publicAccessPatch,
     removeProjectMcpServer,
     setAgentMcpServerOff,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
@@ -699,6 +701,9 @@ export function applyServerSettingsPatch(
       ? { mcpServers: mergeSettingsEntries(current.mcpServers, mcpServersPatch) }
       : {}),
     ...(patch.disabledSkills !== undefined ? { disabledSkills: patch.disabledSkills } : {}),
+    ...(publicAccessPatch !== undefined && publicAccessPatch !== null
+      ? { publicAccess: publicAccessPatch }
+      : {}),
     ...(patch.sourceControlWriterModelSelection !== undefined
       ? { sourceControlWriterModelSelection: patch.sourceControlWriterModelSelection }
       : {}),
@@ -722,9 +727,14 @@ export function applyServerSettingsPatch(
     providerHealthRefreshInterval: resolvedBackgroundActivity.providerHealthRefreshInterval,
     backgroundActivityProfile: resolvedBackgroundActivity.profile,
   };
+  const { publicAccess: clearablePublicAccess, ...updatedWithoutPublicAccess } = updated;
+  const withPublicAccess =
+    publicAccessPatch === null || clearablePublicAccess === undefined
+      ? updatedWithoutPublicAccess
+      : { ...updatedWithoutPublicAccess, publicAccess: clearablePublicAccess };
   const nextWithReplacements = removeProjectMcpServer
     ? setProjectMcpServer(
-        updated,
+        withPublicAccess,
         removeProjectMcpServer.projectId,
         removeProjectMcpServer.name,
         null,

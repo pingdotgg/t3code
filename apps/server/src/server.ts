@@ -204,14 +204,11 @@ import * as HeldHooksWaker from "./relay/HeldHooksWaker.ts";
 import * as McpOAuth from "./auth/McpOAuth.ts";
 import * as McpOAuthHttp from "./auth/mcpOAuthHttp.ts";
 import {
-  relayHookBaseUrl,
   ScheduledTaskWebhookOrigin,
+  ScheduledTaskWebhookOriginChanges,
+  WEBHOOK_ROUTE_PREFIX,
 } from "./scheduledTasks/ScheduledTaskService.ts";
-import {
-  CLOUD_ENDPOINT_RUNTIME_CONFIG,
-  decodeRuntimeConfig,
-  RELAY_URL_SECRET,
-} from "./cloud/config.ts";
+import * as PublicAccess from "./publicAccess/PublicAccess.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import * as CloudHttp from "./cloud/http.ts";
@@ -650,28 +647,39 @@ const layerCloudManagedEndpointRuntime = Layer.mergeAll(
   ),
 );
 
+// One memoized instance: the webhook origin, the config stream and the tunnel supervisor share it.
+const layerPublicAccess = PublicAccess.layer.pipe(Layer.provide(layerServerSettings));
+
+// Webhook URLs follow the public URL, which a tunnel changes while the server runs.
 const layerScheduledTaskWebhookOrigin = Layer.effect(
   ScheduledTaskWebhookOrigin,
   Effect.gen(function* () {
-    const secrets = yield* ServerSecretStore.ServerSecretStore;
-    return Effect.gen(function* () {
-      const [relayUrl, tunnelConfig] = yield* Effect.all([
-        secrets.get(RELAY_URL_SECRET),
-        secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-      ]).pipe(Effect.orElseSucceed(() => [Option.none(), Option.none()] as const));
-      if (Option.isNone(relayUrl) || Option.isNone(tunnelConfig)) {
-        return { relayHookBaseUrl: null };
-      }
-      const config = decodeRuntimeConfig(new TextDecoder().decode(tunnelConfig.value));
-      return {
-        relayHookBaseUrl: relayHookBaseUrl({
-          relayUrl: new TextDecoder().decode(relayUrl.value),
-          tunnelName: Option.isSome(config) ? config.value.tunnelName : undefined,
+    const publicAccess = yield* PublicAccess.PublicAccess;
+    return publicAccess.resolveUrl.pipe(
+      Effect.map((url) => ({
+        // The field keeps upstream's name; it is the base every webhook URL hangs off.
+        relayHookBaseUrl: Option.match(url, {
+          onNone: () => null,
+          onSome: (origin) => `${origin}${WEBHOOK_ROUTE_PREFIX}`,
         }),
-      };
-    });
+      })),
+    );
   }),
-);
+).pipe(Layer.provide(layerPublicAccess));
+
+const layerScheduledTaskWebhookOriginChanges = Layer.effect(
+  ScheduledTaskWebhookOriginChanges,
+  Effect.gen(function* () {
+    const publicAccess = yield* PublicAccess.PublicAccess;
+    // Only the URL shapes webhook URLs. The first value is the current one; a subscriber lists on its own.
+    return publicAccess.changes.pipe(
+      Stream.map((status) => status.effectiveUrl),
+      Stream.changes,
+      Stream.drop(1),
+      Stream.map(() => undefined),
+    );
+  }),
+).pipe(Layer.provide(layerPublicAccess));
 
 const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(
@@ -698,6 +706,7 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(UsageLimitSources.layerResetFallback),
   Layer.provide(layerTaskFolders),
   Layer.provide(layerScheduledTaskWebhookOrigin),
+  Layer.provide(layerScheduledTaskWebhookOriginChanges),
   Layer.provide(ProviderUsageAnalytics.layer),
   Layer.provide(layerCheckpointStore),
   Layer.provide(layerGitWorkflow),
@@ -960,6 +969,8 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerExternalLauncher),
   Layer.provideMerge(RemoteOpenTargets.layer),
   Layer.provideMerge(DirectEndpoints.layer.pipe(Layer.provide(layerServerEnvironment))),
+  Layer.provideMerge(PublicAccess.layerFeed),
+  Layer.provideMerge(layerPublicAccess),
   Layer.provideMerge(ServerLifecycleEvents.layer),
   // GitVcsDriver.layer is memoized and some of its build sites live outside this file, so the
   // fetch interval goes in context here, before the first build captures it.
@@ -1183,6 +1194,22 @@ const layerMakeServer = Layer.unwrap(
           }),
         ).pipe(Layer.provide(NetService.layer))
       : Layer.empty;
+    const layerPublicAccessTunnel = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const publicAccess = yield* PublicAccess.PublicAccess;
+        yield* ServerActivation.forkParked(
+          Effect.gen(function* () {
+            const server = yield* HttpServer.HttpServer;
+            const address = server.address;
+            if (typeof address === "string" || !("port" in address)) return;
+            yield* publicAccess.supervise({
+              host: loopbackUrlHostForAddress(address),
+              port: address.port,
+            });
+          }),
+        );
+      }),
+    );
     const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
       Effect.gen(function* () {
         const cloudLink = yield* CloudLink.CloudLink;
@@ -1434,6 +1461,7 @@ const layerMakeServer = Layer.unwrap(
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
       layerTailscaleServe,
       layerCloudDesiredLinkReconcile,
+      layerPublicAccessTunnel,
       HeapSnapshot.layer,
     );
 

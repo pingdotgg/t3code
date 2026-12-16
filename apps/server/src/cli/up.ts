@@ -36,6 +36,7 @@ import {
 import { resolveHostCliCommand } from "./invocation.ts";
 import * as CliService from "./service.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
+import { publicAccessJson, publicAccessRows, readCliPublicAccess } from "./publicAccess.ts";
 
 type Route = "connect" | "lan";
 type Routes = Readonly<Record<Route, boolean>>;
@@ -145,6 +146,7 @@ const resolveHints = Effect.fn("cli.up.resolve_hints")(function* (baseDir: Optio
     up: yield* command("up"),
     upNoLan: yield* command("up", ["--no-lan"]),
     connect: yield* command("connect"),
+    publicUrl: yield* command("environment public-url"),
   };
 });
 type Hints = Effect.Success<ReturnType<typeof resolveHints>>;
@@ -283,7 +285,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       cause: "routes",
       userMessage: `No terminal. Choose access with ${
         before.connect === null ? "--lan" : "--connect or --lan"
-      }, or use --yes for the default. See \`t3 up --help\`.`,
+      }, or use --yes to keep the current settings. See \`t3 up --help\`.`,
     });
   }
   if (routes.connect && !current.connect) yield* requireConnectAllowed;
@@ -465,12 +467,6 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
 
 export const upCommand = Command.make("up", {
   ...projectLocationFlags,
-  connect: Flag.Boolean("connect").pipe(
-    Flag.withDescription(
-      "Allow access through T3 Connect with your T3 account. Turn off with --no-connect.",
-    ),
-    Flag.optional,
-  ),
   lan: Flag.Boolean("lan").pipe(
     Flag.withDescription(
       "Allow LAN and tailnet connections. Anyone there can reach the port; a pairing code is the only lock. Turn off with --no-lan.",
@@ -479,7 +475,7 @@ export const upCommand = Command.make("up", {
   ),
   yes: Flag.Boolean("yes").pipe(
     Flag.withDescription(
-      "Ask nothing. Keep the access settings; a new machine gets T3 Connect. A restart stops running agent turns.",
+      "Ask nothing. Keep the access settings; a new machine stays local-only (add --lan for LAN access). A restart stops running agent turns.",
     ),
     Flag.withDefault(false),
   ),
@@ -491,13 +487,15 @@ export const upCommand = Command.make("up", {
   ),
   Command.withExamples([
     { command: "t3 up", description: "Choose remote access." },
-    { command: "t3 up --connect", description: "Turn on T3 Connect. Keep other settings." },
     { command: "t3 up --lan", description: "Allow LAN access with pairing codes." },
     { command: "t3 up --no-lan", description: "Stop LAN access." },
     { command: "t3 up --yes", description: "Take the defaults with no questions." },
     { command: "t3 status --json", description: "Read the settings from a script." },
   ]),
-  Command.withHandler((flags) => runCloudCommand(flags, setUp(flags), { quietLogs: true })),
+  Command.withHandler((flags) => {
+    const upFlags = { ...flags, connect: Option.none<boolean>() };
+    return runCloudCommand(upFlags, setUp(upFlags), { quietLogs: true });
+  }),
 );
 
 export const connectCommand = Command.make("connect", {
@@ -547,9 +545,10 @@ export const connectCommand = Command.make("connect", {
 );
 
 /** `t3 status --json`, for scripts and agents. */
-const setupJson = (setup: Setup) =>
+const setupJson = (setup: Setup, publicAccess?: ReturnType<typeof publicAccessJson>) =>
   JSON.stringify(
     {
+      ...(publicAccess === undefined ? {} : { publicAccess }),
       service: {
         supported: setup.service.supported,
         installed: setup.service.installed,
@@ -593,12 +592,37 @@ export const statusCommand = Command.make("status", {
           ),
         ),
       );
-      if (flags.json) return yield* Console.log(setupJson(setup));
+      const publicAccess = yield* readCliPublicAccess(flags.baseDir).pipe(
+        Effect.asSome,
+        Effect.orElseSucceed(() => Option.none()),
+      );
+      if (flags.json) {
+        return yield* Console.log(
+          setupJson(
+            setup,
+            Option.match(publicAccess, { onNone: () => undefined, onSome: publicAccessJson }),
+          ),
+        );
+      }
       const hints = yield* resolveHints(flags.baseDir);
+      const publicRows = Option.match(publicAccess, {
+        onNone: () => "",
+        onSome: (info) =>
+          `\n${publicAccessRows(info)
+            .map(([label, value]) => `  ${label.padEnd(15)}${value}`)
+            .join("\n")}`,
+      });
       yield* Console.log(
         setup.service.otherBaseDir !== undefined
           ? `This machine\n${formatSetup(setup, hints)}`
-          : `This machine\n${formatSetup(setup, hints)}\n\nChange access: \`${hints.up}\`.`,
+          : `This machine\n${formatSetup(setup, hints)}${publicRows}\n\nChange access: \`${hints.up}\`.${
+              Option.exists(
+                publicAccess,
+                (info) => info.effectiveUrl !== null || info.refusedBy !== undefined,
+              )
+                ? ""
+                : ` Set a public URL: \`${hints.publicUrl} <url>\`.`
+            }`,
       );
     }),
   ),

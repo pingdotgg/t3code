@@ -7227,9 +7227,6 @@
   "01072a167f10eb08": "Compactage…",
   "cd7b04b6cf312a8e": "Compacté automatiquement avant l’expiration du cache",
   "29996e99c60908c9": "Contexte compacté avant l’envoi",
-  "b4dc01021faf4127": "Associez cet environnement à T3 Connect pour obtenir une URL publique.",
-  "c197c95f5ed66584": "Seul cet ordinateur peut appeler cette adresse. Associez T3 Connect pour obtenir une URL publique.",
-  "656bc2938fa43ab7": "Fonctionne partout où l’adresse de cet environnement est joignable, par exemple via Tailscale ou votre propre proxy. Associez T3 Connect pour obtenir une URL publique.",
   "50bf2c8a1914d74d": "N’est plus enregistré sur ce serveur",
   "ff740b9a85183f7a": "S’exécute dans le cadre d’autres workflows",
   "3a22d6e521b377c5": "Démarré à la main",
@@ -12175,7 +12172,6 @@
   "99d18c196f32dd0e": ["Masquer ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Monter ", ["tab"]],
   "4f64e3b547e31a00": ["Descendre ", ["tab"]],
-  "2e6a07a7d9171845": ["Les notifications nécessitent ", ["product"], " dans ce build de l’app."],
   "ef321515d35aa916": "Installez un build plus récent de l’app pour activer les notifications",
   "a4003c18149ab034": "Les notifications des agents ne sont pas disponibles sur cette plateforme.",
   "5446e5374cd0f737": "Rechercher dans les licences open source",
@@ -15023,5 +15019,10 @@
   "7974314a8f53c841": "Fil parent",
   "027aed91f4bf7e21": "Sous-issues",
   "9a6712f830b49d1e": "Bloque",
-  "a4627c1533e29c7d": "Priorité"
+  "a4627c1533e29c7d": "Priorité",
+  "07ea34ffce6bb928": "Définissez une URL publique ou démarrez un tunnel dans Réglages → Partage et accès pour que les services externes puissent joindre cette adresse.",
+  "921e77439f856dd0": "Seul cet ordinateur peut appeler cette adresse. Définissez une URL publique dans Réglages → Partage et accès.",
+  "1a523045037ebfc0": "Fonctionne partout où l'adresse de cet environnement est joignable, par exemple via Tailscale. Définissez une URL publique pour les services externes.",
+  "883286eb9834b768": "L’activité des agents n’est pas disponible dans cette version.",
+  "4778e1abfad31490": "Les notifications, les Live Activities et les widgets ne sont pas disponibles dans cette version de l’app."
 }

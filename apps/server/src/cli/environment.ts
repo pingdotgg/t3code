@@ -38,6 +38,7 @@ import {
   type CliAuthLocationFlags,
   resolveCliAuthConfig,
 } from "./config.ts";
+import { publicAccessSubcommands } from "./publicAccess.ts";
 import { readSettingsObject, resolveSettingsPaths, updateSettingsFile } from "./theme.ts";
 
 /**
@@ -211,7 +212,7 @@ const environmentLinkCommand = Command.make("link", {
   ...authLocationFlags,
   url: Argument.String("url").pipe(
     Argument.withDescription(
-      "Where the other environment answers: its T3 Connect, Tailscale, LAN or loopback address.",
+      "Where the other environment answers: its public, Tailscale, LAN or loopback address.",
     ),
     Argument.optional,
   ),
@@ -388,10 +389,11 @@ const environmentNameCommand = Command.make("name", {
 
 export const environmentCommand = Command.make("environment").pipe(
   Command.withDescription(
-    "Name this environment, or link other T3 Code environments so agents here can work there.",
+    "Name this environment, set how outside services reach it, or link other T3 Code environments so agents here can work there.",
   ),
   Command.withSubcommands([
     environmentNameCommand,
+    ...publicAccessSubcommands,
     environmentLinkCommand,
     environmentListCommand,
     environmentUnlinkCommand,

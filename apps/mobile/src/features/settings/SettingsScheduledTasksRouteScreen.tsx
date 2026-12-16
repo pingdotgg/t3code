@@ -1371,20 +1371,6 @@ function TaskForm({
                 signatureConfigured={draft.schedule.signature !== null}
                 disabled={!canOperate || saving || environmentUnavailable}
               />
-              <FormField
-                label={gt`Skip requests older than (minutes)`}
-                value={draft.schedule.maxDeliveryAgeMinutes}
-                placeholder={gt`Run every request`}
-                keyboardType="number-pad"
-                disabled={saving}
-                borderTop
-                onChange={(maxDeliveryAgeMinutes) =>
-                  setDraft((current) => ({
-                    ...current,
-                    schedule: { ...current.schedule, maxDeliveryAgeMinutes },
-                  }))
-                }
-              />
               <WebhookFilterRows
                 filters={draft.schedule.filters}
                 disabled={saving}

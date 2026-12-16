@@ -391,6 +391,10 @@
       "types": "./src/state/orchestrationV2Projection.ts",
       "default": "./src/state/orchestrationV2Projection.ts"
     },
+    "./state/public-access": {
+      "types": "./src/state/publicAccess.ts",
+      "default": "./src/state/publicAccess.ts"
+    },
     "./state/presentation": {
       "types": "./src/state/presentation.ts",
       "default": "./src/state/presentation.ts"

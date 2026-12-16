@@ -81,7 +81,7 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
                 title={
                   environment === null
                     ? gt`Connect to an environment first.`
-                    : gt`T3 Connect is not available in this build.`
+                    : gt`Give the other app this environment's MCP URL from Settings → Sharing & access. For a hosted app, set a public URL first.`
                 }
               />
             </WizardPanel>

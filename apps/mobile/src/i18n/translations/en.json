@@ -7094,9 +7094,6 @@
   "01072a167f10eb08": "Compacting…",
   "cd7b04b6cf312a8e": "Auto-compacted before cache expiry",
   "29996e99c60908c9": "Context compacted before sending",
-  "b4dc01021faf4127": "Link this environment to T3 Connect for a public URL.",
-  "c197c95f5ed66584": "Only this computer can call this address. Link T3 Connect for a public URL.",
-  "656bc2938fa43ab7": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link T3 Connect for a public URL.",
   "50bf2c8a1914d74d": "No longer registered on this server",
   "ff740b9a85183f7a": "Runs as part of other workflows",
   "3a22d6e521b377c5": "Started by hand",
@@ -11929,7 +11926,6 @@
   "99d18c196f32dd0e": ["Hide ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Move ", ["tab"], " up"],
   "4f64e3b547e31a00": ["Move ", ["tab"], " down"],
-  "2e6a07a7d9171845": ["Notifications require ", ["product"], " in this app build."],
   "ef321515d35aa916": "Install a newer app build to enable notifications",
   "a4003c18149ab034": "Agent notifications are unavailable on this platform.",
   "5446e5374cd0f737": "Search open-source licenses",
@@ -14731,5 +14727,10 @@
   "7974314a8f53c841": "Parent",
   "027aed91f4bf7e21": "Sub-issues",
   "9a6712f830b49d1e": "Blocking",
-  "a4627c1533e29c7d": "Priority"
+  "a4627c1533e29c7d": "Priority",
+  "07ea34ffce6bb928": "Set a public URL or start a tunnel in Settings → Sharing & access so outside services can reach this address.",
+  "921e77439f856dd0": "Only this computer can call this address. Set a public URL in Settings → Sharing & access.",
+  "1a523045037ebfc0": "Works wherever this environment's address is reachable, for example over Tailscale. Set a public URL for outside services.",
+  "883286eb9834b768": "Agent activity is not available in this build.",
+  "4778e1abfad31490": "Notifications, Live Activities and widgets are not available in this app build."
 }

@@ -63,6 +63,8 @@ import {
 } from "@t3tools/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import * as ManagedLimits from "./policy/managedLimits.ts";
+import { normalizePublicAccess } from "./publicAccess/tunnelProviders.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
@@ -933,6 +935,7 @@ const make = Effect.gen(function* () {
     providers: managedProviders,
     summary: managedPolicy,
   } = yield* ManagedPolicy.ManagedPolicy;
+  const allowsPublicAccess = ManagedLimits.allowsPublicAccess(yield* ManagedPolicy.ManagedPolicy);
   // Locks are laid over every settings value that leaves this service, never persisted.
   const toEffective = (settings: ServerSettings) =>
     resolveTextGenerationProvider(
@@ -1509,8 +1512,32 @@ const make = Effect.gen(function* () {
             withEchoedSecretReferences(current, yield* update(current)),
           ),
         );
+        // Every way to set public access ends here; clearing it stays allowed under any policy.
+        const publicAccess =
+          patch.publicAccess == null ? undefined : normalizePublicAccess(patch.publicAccess);
+        if (publicAccess !== undefined && !allowsPublicAccess) {
+          return yield* new ServerSettingsError({
+            settingsPath,
+            operation: "write-managed-setting",
+            managedSetting: "publicAccess",
+            managedBy: managedPolicy?.organization,
+          });
+        }
+        if (publicAccess?.ok === false) {
+          return yield* new ServerSettingsError({
+            settingsPath,
+            operation: "normalize",
+            cause: new Error(publicAccess.reason),
+          });
+        }
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
-        const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
+        const vetted = managed.vetWrite(
+          current,
+          yield* normalizeServerSettings(
+            publicAccess === undefined ? updated : { ...updated, publicAccess: publicAccess.value },
+          ),
+          patch,
+        );
         if (vetted._tag === "Locked") {
           return yield* new ServerSettingsError({
             settingsPath,

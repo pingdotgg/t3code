@@ -7188,9 +7188,6 @@
   "01072a167f10eb08": "Compactando…",
   "cd7b04b6cf312a8e": "Compactado automaticamente antes de o cache expirar",
   "29996e99c60908c9": "Contexto compactado antes do envio",
-  "b4dc01021faf4127": "Vincule este ambiente ao T3 Connect para ter uma URL pública.",
-  "c197c95f5ed66584": "Só este computador pode acessar este endereço. Vincule o T3 Connect para ter uma URL pública.",
-  "656bc2938fa43ab7": "Funciona onde o endereço deste ambiente for acessível, por exemplo pelo Tailscale ou pelo seu próprio proxy. Vincule o T3 Connect para ter uma URL pública.",
   "50bf2c8a1914d74d": "Não está mais registrado neste servidor",
   "ff740b9a85183f7a": "Executa como parte de outros workflows",
   "3a22d6e521b377c5": "Iniciado manualmente",
@@ -12112,7 +12109,6 @@
   "99d18c196f32dd0e": ["Ocultar ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Mover ", ["tab"], " para cima"],
   "4f64e3b547e31a00": ["Mover ", ["tab"], " para baixo"],
-  "2e6a07a7d9171845": ["As notificações exigem ", ["product"], " nesta build do app."],
   "ef321515d35aa916": "Instale uma build mais nova do app para ativar as notificações",
   "a4003c18149ab034": "As notificações de agentes não estão disponíveis nesta plataforma.",
   "5446e5374cd0f737": "Pesquisar licenças de código aberto",
@@ -14946,5 +14942,10 @@
   "7974314a8f53c841": "Pai",
   "027aed91f4bf7e21": "Sub-issues",
   "9a6712f830b49d1e": "Bloqueia",
-  "a4627c1533e29c7d": "Prioridade"
+  "a4627c1533e29c7d": "Prioridade",
+  "07ea34ffce6bb928": "Defina uma URL pública ou inicie um túnel em Ajustes → Compartilhamento e acesso para que serviços externos possam alcançar este endereço.",
+  "921e77439f856dd0": "Somente este computador pode chamar este endereço. Defina uma URL pública em Ajustes → Compartilhamento e acesso.",
+  "1a523045037ebfc0": "Funciona onde quer que o endereço deste ambiente seja acessível, por exemplo pelo Tailscale. Defina uma URL pública para serviços externos.",
+  "883286eb9834b768": "A atividade dos agentes não está disponível nesta versão.",
+  "4778e1abfad31490": "Notificações, Atividades ao Vivo e widgets não estão disponíveis nesta versão do app."
 }

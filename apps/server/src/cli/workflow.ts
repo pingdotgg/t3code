@@ -9,6 +9,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import * as Workflows from "../workflows/Workflows.ts";
 import { WorkflowRun, WorkflowStep } from "../workflows/WorkflowStore.ts";
 import { projectLocationFlags } from "./config.ts";
+import { readCliPublicAccess } from "./publicAccess.ts";
 import {
   jsonFlag,
   printJson,
@@ -409,16 +410,24 @@ const hooksCommand = Command.make("hooks", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "List the URL paths that start runs. Each holds its hook's secret; add the server's origin.",
+    "List the URLs that start runs. Each holds its hook's secret. Without a public URL (`t3 environment public-url`) only the path is shown; add the server's origin.",
   ),
   Command.withHandler((flags) =>
     withThreadTools(
       flags,
       Effect.fn("cli.workflow.hooks")(function* (tools) {
         const { hooks } = yield* tools.call("t3_workflow", { action: "hooks" }, HooksResult);
-        if (flags.json) return yield* printJson(hooks);
+        const publicUrl = (yield* readCliPublicAccess(flags.baseDir).pipe(
+          Effect.orElseSucceed(() => undefined),
+        ))?.effectiveUrl;
+        const address = (path: string) => (publicUrl ? `${publicUrl}${path}` : path);
+        if (flags.json) {
+          return yield* printJson(
+            hooks.map((hook) => (publicUrl ? { ...hook, url: address(hook.path) } : hook)),
+          );
+        }
         for (const hook of hooks) {
-          yield* Console.log(`${hook.workflow}  ${hook.name}  ${hook.path}`);
+          yield* Console.log(`${hook.workflow}  ${hook.name}  ${address(hook.path)}`);
         }
       }),
     ).pipe(reportThreadErrors),

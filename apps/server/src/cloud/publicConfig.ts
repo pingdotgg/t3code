@@ -3,6 +3,7 @@ import {
   CONNECT_OAUTH_SCOPES,
   DEFAULT_HOSTED_APP_URL,
 } from "@t3tools/shared/connectAuth";
+import { connectAvailability } from "./connectAvailability.ts";
 import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
@@ -108,7 +109,25 @@ function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
   );
 }
 
-export const relayUrlConfig = makeRelayUrlConfig();
+// J4 Code ships without T3 Connect: no environment variable or stored value can turn it on.
+const onlyWhenConnectAvailable = <A>(config: Config.Config<A>): Config.Config<A> =>
+  config.pipe(
+    Config.mapEffect((value) =>
+      connectAvailability.available
+        ? Effect.succeed(value)
+        : Effect.fail(
+            new Config.ConfigError(
+              new Schema.SchemaError(
+                new SchemaIssue.InvalidValue({
+                  message: "T3 Connect is not available in J4 Code.",
+                }),
+              ),
+            ),
+          ),
+    ),
+  );
+
+export const relayUrlConfig = onlyWhenConnectAvailable(makeRelayUrlConfig());
 
 export const hostedAppUrlConfig = makePublicValueConfig(
   "T3CODE_HOSTED_APP_URL",
@@ -216,10 +235,7 @@ export function makeCloudCliOAuthConfig({
   );
 }
 
-export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
+export const cloudCliOAuthConfig = onlyWhenConnectAvailable(makeCloudCliOAuthConfig());
 
-export const hasCloudPublicConfig = Boolean(
-  (normalizeSecureRelayUrl(process.env.T3CODE_RELAY_URL ?? "") ?? buildTimeRelayUrl) &&
-  (process.env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
-  (process.env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId),
-);
+/** Never true in J4 Code, whatever the environment or the build holds. */
+export const hasCloudPublicConfig = false;

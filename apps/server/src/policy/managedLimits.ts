@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as NetService from "@t3tools/shared/Net";
 
 import { loopbackBindAddress } from "../auth/utils.ts";
+import { connectAvailability } from "../cloud/connectAvailability.ts";
 
 type PolicyDocument = { readonly document: ManagedPolicyDocument | undefined };
 
@@ -72,8 +73,20 @@ export function allowsAuthPolicy(policy: PolicyDocument, authPolicy: ServerAuthP
 export const allowsRemoteClients = (policy: PolicyDocument) =>
   allowsAuthPolicy(policy, "remote-reachable");
 
-/** T3 Connect is a way for remote clients in, so a policy without `remote` turns it off too. */
+/**
+ * J4 Code ships without T3 Connect, so this is false in every build. It is the chokepoint that
+ * keeps CloudLink, the managed endpoint runtime and the relay client switched off at every layer.
+ */
 export const allowsConnect = (policy: PolicyDocument) =>
+  connectAvailability.available &&
+  policy.document?.limits?.connect !== false &&
+  allowsRemoteClients(policy);
+
+/**
+ * A public URL or tunnel helper is a way for remote clients in, so a policy without `remote`
+ * refuses it too. `limits.connect: false` keeps its meaning: no public access.
+ */
+export const allowsPublicAccess = (policy: PolicyDocument) =>
   policy.document?.limits?.connect !== false && allowsRemoteClients(policy);
 
 const refuse = (policy: PolicyDocument, action: string, detail?: string) =>
@@ -84,6 +97,8 @@ const refuse = (policy: PolicyDocument, action: string, detail?: string) =>
   });
 
 export const refuseConnect = (policy: PolicyDocument) => refuse(policy, "T3 Connect");
+
+export const refusePublicAccess = (policy: PolicyDocument) => refuse(policy, "public access");
 
 const isEnotdir = (cause: unknown) =>
   cause instanceof Error && "code" in cause && cause.code === "ENOTDIR";

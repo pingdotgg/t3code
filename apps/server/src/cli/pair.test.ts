@@ -326,6 +326,48 @@ describe("t3 pair", () => {
     ),
   );
 
+  it.effect("links through the public URL by default and the direct address with --local", () =>
+    withDescriptorServer((origin) =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-public-test-"));
+        const statePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
+        yield* persistServerRuntimeState({
+          path: statePath,
+          state: yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port: Number(new URL(origin).port),
+          }),
+        });
+        NodeFS.writeFileSync(
+          NodePath.join(baseDir, "userdata", "settings.json"),
+          JSON.stringify({ publicAccess: { url: "https://hooks.example.com/" } }),
+        );
+
+        const publicOutput = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
+        assert.include(publicOutput, "Pairing URL: https://hooks.example.com/pair#token=");
+        const localOutput = yield* captureStdout(
+          runCli(["pair", "--base-dir", baseDir, "--local"]),
+        );
+        assert.include(localOutput, `Pairing URL: ${origin}/pair#token=`);
+      }),
+    ).pipe(
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Effect.provideService(HostProcess.Environment, {
+        ...process.env,
+        [SERVICE_LAUNCHER_CONTEXT_ENV]: JSON.stringify({
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          childVersion: packageJson.version,
+        }),
+      }),
+      Effect.provideService(ServiceLauncherClient.ServiceLauncherHostProcess, {
+        connected: false,
+        send: () => false,
+        on: () => undefined,
+        off: () => undefined,
+      }),
+    ),
+  );
+
   it.effect("refuses --tailscale before turning on Serve when the policy keeps clients local", () =>
     withDescriptorServer((origin) =>
       Effect.gen(function* () {
@@ -392,7 +434,7 @@ describe("t3 pair", () => {
           typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
         );
         assert.include(rendered, "No running T3 Code server found.");
-        for (const subcommand of ["serve", "connect"]) {
+        for (const subcommand of ["serve", "up"]) {
           const { command } = yield* resolveHostCliCommand(subcommand, ["--base-dir", baseDir]);
           assert.include(rendered, `\`${command}\``);
         }

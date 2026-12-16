@@ -49,6 +49,7 @@ import {
 import { authScopesFlag } from "./authScopes.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand } from "./invocation.ts";
+import { readCliPublicAccess } from "./publicAccess.ts";
 
 const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t3/environment";
 const PAIR_PROBE_TIMEOUT = Duration.millis(2_500);
@@ -77,7 +78,7 @@ export class NoRunningServerError extends Schema.TaggedError<NoRunningServerErro
       ...(this.inLinkedWorktree
         ? ["In a linked worktree, pass --base-dir to pair with a server outside it."]
         : []),
-      `Start one with \`${this.serveCommand}\`, or connect this machine with T3 Connect: \`${this.connectCommand}\`.`,
+      `Start one with \`${this.serveCommand}\`, or run \`${this.connectCommand}\` to set up access to this machine.`,
     ].join("\n");
   }
 }
@@ -327,7 +328,7 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
     checkedStatePaths,
     inLinkedWorktree,
     serveCommand: (yield* resolveHostCliCommand("serve", baseDirArgs)).command,
-    connectCommand: (yield* resolveHostCliCommand("connect", baseDirArgs)).command,
+    connectCommand: (yield* resolveHostCliCommand("up", baseDirArgs)).command,
   });
 });
 
@@ -528,8 +529,16 @@ const tailscaleServePortFlag = Flag.Int("tailscale-serve-port").pipe(
   Flag.withDefault(DEFAULT_TAILSCALE_SERVE_PORT),
 );
 
+const localFlag = Flag.Boolean("local").pipe(
+  Flag.withDescription(
+    "Pair through the direct LAN or loopback address even when a public URL is set.",
+  ),
+  Flag.withDefault(false),
+);
+
 export const pairCommand = Command.make("pair", {
   baseDir: baseDirFlag,
+  local: localFlag,
   scopes: authScopesFlag(AuthStandardClientScopes),
   ttl: ttlFlag,
   label: labelFlag,
@@ -565,6 +574,14 @@ export const pairCommand = Command.make("pair", {
 
       const notes: Array<string> = [];
       let pairingBaseUrl: string;
+      // An unreadable settings.json leaves pairing on the direct address, as `t3 status` shows it.
+      const publicUrl =
+        flags.tailscale || flags.local
+          ? null
+          : yield* readCliPublicAccess(flags.baseDir).pipe(
+              Effect.map((info) => info.effectiveUrl),
+              Effect.orElseSucceed(() => null),
+            );
       if (flags.tailscale) {
         // Serve stays on after this command exits, so refuse before turning it on.
         const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
@@ -580,15 +597,28 @@ export const pairCommand = Command.make("pair", {
         });
         pairingBaseUrl = resolved.baseUrl;
         notes.push(...resolved.notes);
+      } else if (publicUrl !== null) {
+        pairingBaseUrl = publicUrl;
+        notes.push(
+          `This link uses the public URL ${pairingBaseUrl}. Re-run with --local for the direct address.`,
+        );
+        if (pairingBaseUrl.startsWith("http://")) {
+          notes.push("The public URL is http://, so the pairing code travels unencrypted.");
+        }
       } else {
         pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
+        if (flags.local) notes.push("This link uses the direct address (--local).");
         if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
           notes.push(
             "This URL is only reachable from this machine. To reach it from your other devices, run `t3 up`, or re-run with --tailscale.",
           );
         } else if (target.state.privateNetworkOnly) {
+          const { command } = yield* resolveHostCliCommand(
+            "environment public-url",
+            Option.match(flags.baseDir, { onNone: () => [], onSome: (dir) => ["--base-dir", dir] }),
+          );
           notes.push(
-            "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale or use T3 Connect.",
+            `This URL works only from this machine's local network. From elsewhere, re-run with --tailscale or set a public URL (\`${command}\`).`,
           );
         }
         if (target.variant === "dev" && target.state.devUrl === undefined) {

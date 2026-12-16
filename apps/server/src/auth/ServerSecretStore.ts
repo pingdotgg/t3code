@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import { isDormantConnectSecret } from "../cloud/dormantConnectSecrets.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 const secretStoreErrorContext = {
@@ -366,11 +367,15 @@ export const make = Effect.gen(function* () {
 
   return ServerSecretStore.of({
     directory: serverConfig.secretsDir,
-    get,
+    get: Effect.fnUntraced(function* (name) {
+      return isDormantConnectSecret(name) ? Option.none() : yield* get(name);
+    }),
     set,
     create,
     getOrCreateRandom,
-    remove,
+    remove: Effect.fnUntraced(function* (name) {
+      if (!isDormantConnectSecret(name)) yield* remove(name);
+    }),
   });
 });
 

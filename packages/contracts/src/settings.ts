@@ -62,6 +62,7 @@ import {
   ProviderInstanceId,
   ProviderDriverKind,
 } from "./providerInstance.ts";
+import { PublicAccessSettings } from "./publicAccess.ts";
 import { PullRequestMergeMethod } from "./pullRequest.ts";
 import {
   CloudSpeechModelId,
@@ -1767,6 +1768,8 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** The public base URL or tunnel for this host; edit in Settings, `t3 environment`, or settings.json. */
+  publicAccess: ForwardCompatibleOptional(PublicAccessSettings),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2439,6 +2442,8 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({ projectId: ProjectId, name: McpServerName }),
   ),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  /** Replaces the whole setting; `null` clears it. */
+  publicAccess: Schema.optional(Schema.NullOr(PublicAccessSettings)),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
@@ -2466,7 +2471,12 @@ export function requiredScopesForServerSettingsPatch(
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    // A public URL or tunnel changes who can reach the host, and a tunnel runs the user's CLI.
+    if (
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel" ||
+      key === "publicAccess"
+    ) {
       changesAccess = true;
     } else if (
       key === "providers" ||
