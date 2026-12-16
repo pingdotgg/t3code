@@ -645,6 +645,8 @@ export const layer = Layer.effect(
     const workspaceRescans = yield* Queue.unbounded<{
       readonly instance: ProviderInstance;
       readonly cwd: string;
+      readonly scanCwd?: string;
+      readonly scannedAt?: string;
     }>();
     const maintenanceActionStatesRef = yield* Ref.make<
       ReadonlyMap<
@@ -1348,6 +1350,7 @@ export const layer = Layer.effect(
       readonly fresh?: boolean;
       // Set by an instance's own report that its workspace skills changed.
       readonly rescan?: ProviderInstance;
+      readonly scannedAt?: string;
     }) {
       const workspaceSnapshotOf = (candidate: ServerProvider | undefined) =>
         candidate?.workspaceSnapshots?.find((s) => s.cwd === input.cwd);
@@ -1377,6 +1380,9 @@ export const layer = Layer.effect(
       const providers = yield* Ref.get(providersRef);
       const provider = providers.find((candidate) => candidate.instanceId === input.instanceId);
       const scannedFrom = workspaceSnapshotOf(provider);
+      // A newer scan may already have switched from the project root to the worktree.
+      if (input.scannedAt !== undefined && scannedFrom?.checkedAt !== input.scannedAt)
+        return providers;
       const now = yield* DateTime.now;
       if (
         !provider ||
@@ -1411,8 +1417,15 @@ export const layer = Layer.effect(
             ),
           )
         : Effect.succeed(scannedFrom);
+      const { cwd, scanCwd = cwd } = input;
+      const workspace = {
+        cwd,
+        rescan: Queue.offer(workspaceRescans, { instance, cwd, scanCwd, scannedAt }).pipe(
+          Effect.asVoid,
+        ),
+      };
       const runScan = refreshMachineSnapshot.pipe(
-        Effect.zipWith(snapshotForCwd(input.scanCwd ?? input.cwd), (scanBase, scopedSnapshot) => ({
+        Effect.zipWith(snapshotForCwd(scanCwd, workspace), (scanBase, scopedSnapshot) => ({
           scanBase,
           scopedSnapshot,
         })),
@@ -1494,10 +1507,12 @@ export const layer = Layer.effect(
       }
       return yield* Fiber.join(claim.scan);
     });
-    yield* Stream.runForEach(Stream.fromQueue(workspaceRescans), ({ instance, cwd }) =>
-      refreshWorkspaceSnapshot({ instanceId: instance.instanceId, cwd, rescan: instance }).pipe(
-        Effect.ignoreCause({ log: true }),
-      ),
+    yield* Stream.runForEach(Stream.fromQueue(workspaceRescans), ({ instance, ...workspace }) =>
+      refreshWorkspaceSnapshot({
+        instanceId: instance.instanceId,
+        ...workspace,
+        rescan: instance,
+      }).pipe(Effect.ignoreCause({ log: true })),
     ).pipe(Effect.forkScoped);
 
     const preloadAdapter = Effect.fn("ProviderRegistry.preloadAdapter")(function* (

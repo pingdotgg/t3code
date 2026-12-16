@@ -1,4 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
+import type { ProviderWorkspaceScan } from "@t3tools/provider-core/server/driver";
 import { pipe } from "effect/Function";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -911,15 +912,23 @@ const CODEX_SKILLS_HELPER_IDLE_TTL = "30 seconds";
 /** Reuses one app-server per launch identity; each read runs on the warm process. */
 export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(function* () {
   const helpers = yield* RcMap.make({
-    lookup: (launch: {
+    lookup: Effect.fn("CodexAppServerHelper.open")(function* (launch: {
       readonly binaryPath: string;
       readonly homePath?: string | undefined;
       readonly launchArgs?: string | undefined;
       readonly environment: NodeJS.ProcessEnv;
-    }) =>
-      withCodexAppServerClient({ ...launch, cwd: process.cwd() }).pipe(
-        Effect.map(({ client }) => client),
-      ),
+    }) {
+      const { client } = yield* withCodexAppServerClient({ ...launch, cwd: process.cwd() });
+      // Plugin sync can finish after skills/list. Codex reports no cwd, so invalidate each
+      // workspace read on this process once, even if several notifications arrive together.
+      const rescans = new Map<string, Effect.Effect<void>>();
+      yield* client.handleServerNotification("skills/changed", () => {
+        const pending = Array.from(rescans.values());
+        rescans.clear();
+        return Effect.all(pending, { discard: true });
+      });
+      return { client, rescans };
+    }),
     idleTimeToLive: CODEX_SKILLS_HELPER_IDLE_TTL,
   });
   const invalidateAll = Effect.gen(function* () {
@@ -932,6 +941,7 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
       readonly homePath?: string | undefined;
       readonly launchArgs?: string | undefined;
       readonly environment?: NodeJS.ProcessEnv | undefined;
+      readonly workspace?: ProviderWorkspaceScan | undefined;
     },
     use: (client: CodexClient.CodexAppServerClient["Service"]) => Effect.Effect<A, E>,
   ) {
@@ -947,7 +957,10 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
     );
     yield* Effect.forEach(stale, (key) => RcMap.invalidate(helpers, key), { discard: true });
     return yield* RcMap.get(helpers, launch).pipe(
-      Effect.flatMap(use),
+      Effect.flatMap(({ client, rescans }) => {
+        if (input.workspace) rescans.set(input.workspace.cwd, input.workspace.rescan);
+        return use(client);
+      }),
       Effect.scoped,
       // RcMap keeps a failed spawn, and a dead helper keeps failing; drop it so the retry respawns.
       Effect.onError(() => RcMap.invalidate(helpers, launch)),
@@ -968,6 +981,7 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
     readonly launchArgs?: string;
     readonly cwd: string;
     readonly environment?: NodeJS.ProcessEnv;
+    readonly workspace?: ProviderWorkspaceScan | undefined;
   }) {
     const { cwd, ...rest } = input;
     const skillsResponse = yield* helper.withClient(rest, (client) =>

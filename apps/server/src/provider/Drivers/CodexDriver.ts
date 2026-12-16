@@ -408,7 +408,7 @@ export const CodexDriver: ProviderDriver<
     const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
-    const snapshotForCwd = (cwd: string) =>
+    const snapshotForCwd: ProviderInstance["snapshotForCwd"] = (cwd, workspace) =>
       !effectiveConfig.enabled
         ? snapshot.getSnapshot
         : Effect.all([
@@ -419,6 +419,7 @@ export const CodexDriver: ProviderDriver<
               launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
               cwd,
               environment: processEnv,
+              workspace,
             }).pipe(Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv))),
           ]).pipe(
             Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills })),

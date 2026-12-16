@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import {
   EnvironmentId,
   ClaudeSettings,
@@ -182,6 +183,7 @@ const makeWorkspaceRescanHarness = Effect.gen(function* () {
   } as const satisfies ServerProvider;
   const scans = yield* Queue.unbounded<{
     readonly cwd: string;
+    readonly rescan: Effect.Effect<void>;
     readonly result: Deferred.Deferred<ProviderWorkspaceSnapshot>;
   }>();
   const makeInstance = Effect.gen(function* () {
@@ -210,10 +212,10 @@ const makeWorkspaceRescanHarness = Effect.gen(function* () {
       workspaceRescans: Stream.fromQueue(rescans).pipe(
         Stream.tap((cwd) => Queue.offer(reports, cwd)),
       ),
-      snapshotForCwd: (cwd) =>
+      snapshotForCwd: (cwd, workspace) =>
         Effect.gen(function* () {
           const result = yield* Deferred.make<ProviderWorkspaceSnapshot>();
-          yield* Queue.offer(scans, { cwd, result });
+          yield* Queue.offer(scans, { cwd, result, rescan: workspace!.rescan });
           return yield* Deferred.await(result);
         }),
       orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
@@ -2497,6 +2499,41 @@ it.layer(
         assert.isString(scannedAt);
         assert.equal(yield* h.rescannedAtOf, scannedAt);
       }),
+    );
+
+    it.effect(
+      "a change during a worktree scan rescans its project root under the worktree key",
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeWorkspaceRescanHarness;
+          yield* h.seed("/barrier");
+          const initial = yield* h.registry
+            .refreshWorkspaceSnapshot({
+              instanceId: h.first.instance.instanceId,
+              cwd: "/worktree",
+              scanCwd: "/project",
+            })
+            .pipe(Effect.forkChild);
+          const scan = yield* Queue.take(h.scans);
+          assert.equal(scan.cwd, "/project");
+          yield* scan.rescan;
+          yield* Deferred.succeed(scan.result, yield* h.first.instance.snapshot.getSnapshot);
+          yield* Fiber.join(initial);
+          yield* (yield* h.nextScan("/project"))("plugin:review");
+          yield* h.drainRescans;
+          assert.deepEqual(yield* h.skillsOf("/worktree"), ["plugin:review"]);
+          assert.isUndefined(yield* h.skillsOf("/project"));
+          assert.isString(yield* h.rescannedAtOf);
+
+          // A late report from the project must not overwrite a scan of the new worktree.
+          yield* TestClock.adjust("1 second");
+          const fresh = yield* h.refresh("/worktree", true).pipe(Effect.forkChild);
+          yield* (yield* h.nextScan("/worktree"))("branch");
+          yield* Fiber.join(fresh);
+          yield* scan.rescan;
+          yield* h.drainRescans;
+          assert.deepEqual(yield* h.skillsOf("/worktree"), ["branch"]);
+        }),
     );
 
     it.effect("scans scanCwd and keys the workspace snapshot by cwd", () =>

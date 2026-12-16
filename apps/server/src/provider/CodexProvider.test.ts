@@ -29,6 +29,7 @@ function makeFakeCodexAppServers() {
   const helpers: Array<{
     readonly codexHome: unknown;
     readonly crash: Effect.Effect<void>;
+    readonly syncPlugins: Effect.Effect<void>;
     readonly requests: Array<unknown>;
     closed: boolean;
   }> = [];
@@ -65,9 +66,17 @@ function makeFakeCodexAppServers() {
         Effect.andThen(Queue.end(output)),
         Effect.asVoid,
       );
+      let pluginsReady = false;
       const helper = {
         codexHome: command._tag === "StandardCommand" ? command.options.env?.CODEX_HOME : undefined,
         crash,
+        syncPlugins: Effect.gen(function* () {
+          pluginsReady = true;
+          yield* Queue.offer(
+            output,
+            new TextEncoder().encode('{"method":"skills/changed","params":{}}\n'),
+          );
+        }),
         requests: [] as Array<unknown>,
         closed: false,
       };
@@ -120,6 +129,17 @@ function makeFakeCodexAppServers() {
                       description: "",
                       scope: "repo",
                     },
+                    ...(pluginsReady
+                      ? [
+                          {
+                            name: "plugin:review",
+                            path: "/plugin/SKILL.md",
+                            enabled: true,
+                            description: "",
+                            scope: "user",
+                          },
+                        ]
+                      : []),
                   ],
                 })),
               });
@@ -146,10 +166,18 @@ it.effect("reuses one Codex skills helper per launch until it idles out", () =>
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Scope.provide(providerScope),
     );
-    const read = (cwd: string, homePath = "/home-a") =>
-      probe({ binaryPath: "codex", homePath, cwd, environment: {} }).pipe(
-        Effect.map((skills) => skills.map((skill) => skill.name)),
-      );
+    const changed: string[] = [];
+    const read = (cwd: string, homePath = "/home-a", workspaceCwd = cwd) =>
+      probe({
+        binaryPath: "codex",
+        homePath,
+        cwd,
+        environment: {},
+        workspace: {
+          cwd: workspaceCwd,
+          rescan: Effect.sync(() => void changed.push(workspaceCwd)),
+        },
+      }).pipe(Effect.map((skills) => skills.map((skill) => skill.name)));
 
     assert.deepStrictEqual(yield* read("/alpha"), ["skill-in-/alpha"]);
     assert.deepStrictEqual(yield* read("/beta"), ["skill-in-/beta"]);
@@ -159,11 +187,22 @@ it.effect("reuses one Codex skills helper per launch until it idles out", () =>
       { cwds: ["/beta"], forceReload: true },
     ]);
 
+    // The worktree and its project share a scan directory until the worktree exists.
+    yield* read("/alpha", "/home-a", "/worktree");
+    yield* helpers[0]!.syncPlugins;
+    // The next response on the same transport drains the preceding change notification.
+    assert.deepStrictEqual(yield* read("/alpha"), ["skill-in-/alpha", "plugin:review"]);
+    assert.deepStrictEqual(changed.splice(0), ["/alpha", "/beta", "/worktree"]);
+    assert.deepStrictEqual(yield* read("/beta"), ["skill-in-/beta", "plugin:review"]);
+
     // Another home is another launch identity; the previous helper retires at once.
     assert.deepStrictEqual(yield* read("/alpha", "/home-b"), ["skill-in-/alpha"]);
     assert.strictEqual(helpers.length, 2);
     assert.strictEqual(helpers[0]!.closed, true);
     assert.strictEqual(helpers[1]!.codexHome, "/home-b");
+    yield* helpers[1]!.syncPlugins;
+    yield* read("/alpha", "/home-b");
+    assert.deepStrictEqual(changed, ["/alpha"]);
 
     // A helper that exits is replaced within the same read.
     yield* helpers[1]!.crash;
