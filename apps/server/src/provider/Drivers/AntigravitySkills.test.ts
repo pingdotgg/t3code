@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { discoverAntigravitySkills } from "./AntigravitySkills.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 const writeSkill = Effect.fn("writeSkill")(function* (directory: string, contents: string) {
@@ -26,6 +27,7 @@ const makeWorkspace = Effect.fn("makeWorkspace")(function* () {
     cwd: path.join(temporaryDirectory, "workspace"),
     userHome: path.join(temporaryDirectory, "home"),
     profileDirectory: path.join(temporaryDirectory, "profile"),
+    expandsHome: true,
   };
 });
 
@@ -183,106 +185,112 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       }),
   );
 
-  it.effect(
-    "reads user skills kept in the instance profile, prefers them over ~/.gemini duplicates, and marks disable-model-invocation skills as user-only",
-    () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const input = yield* makeWorkspace();
-        const otterPath = yield* writeSkill(
-          path.join(input.profileDirectory, "config", "skills", "otter"),
-          "---\nname: otter\ndisable-model-invocation: false\n---\n",
-        );
-        const profileShipPath = yield* writeSkill(
-          path.join(input.profileDirectory, "config", "skills", "ship"),
-          "---\nname: ship\ndescription: Profile ship.\ndisable-model-invocation: true\n---\n",
-        );
-        yield* writeSkill(
-          path.join(input.userHome, ".gemini", "config", "skills", "ship"),
-          "---\nname: ship\ndescription: Global ship.\n---\n",
-        );
-        const globalOnlyPath = yield* writeSkill(
-          path.join(input.userHome, ".gemini", "config", "skills", "triage"),
-          "---\nname: triage\ndisable-model-invocation: TRUE\n---\n",
-        );
+  it.effect("marks disable-model-invocation skills as user-only", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const root = path.join(input.userHome, ".gemini", "config", "skills");
+      const otterPath = yield* writeSkill(
+        path.join(root, "otter"),
+        "---\nname: otter\ndisable-model-invocation: false\n---\n",
+      );
+      const shipPath = yield* writeSkill(
+        path.join(root, "ship"),
+        "---\nname: ship\ndescription: Ship it.\ndisable-model-invocation: true\n---\n",
+      );
+      const triagePath = yield* writeSkill(
+        path.join(root, "triage"),
+        "---\nname: triage\ndisable-model-invocation: TRUE\n---\n",
+      );
 
-        assert.deepEqual(yield* discoverAntigravitySkills(input), [
-          { name: "otter", path: otterPath, scope: "user", enabled: true },
-          {
-            name: "ship",
-            description: "Profile ship.",
-            path: profileShipPath,
-            scope: "user",
-            enabled: true,
-            userInvocationOnly: true,
-          },
-          {
-            name: "triage",
-            path: globalOnlyPath,
-            scope: "user",
-            enabled: true,
-            userInvocationOnly: true,
-          },
-        ]);
-      }),
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        { name: "otter", path: otterPath, scope: "user", enabled: true },
+        {
+          name: "ship",
+          description: "Ship it.",
+          path: shipPath,
+          scope: "user",
+          enabled: true,
+          userInvocationOnly: true,
+        },
+        {
+          name: "triage",
+          path: triagePath,
+          scope: "user",
+          enabled: true,
+          userInvocationOnly: true,
+        },
+      ]);
+    }),
   );
 
-  it.effect.skipIf(!symlinksSupported)(
-    "scans a symlinked profile skill root once while keeping distinct scan modes on symlinked project roots",
+  it.effect("reads the built-in skills agy bundles in the instance's profile", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      // agy 1.5.30 ships these here and advertises them in available_commands_update.
+      yield* writeSkill(
+        path.join(
+          input.profileDirectory,
+          "antigravity-acp",
+          "builtin",
+          "skills",
+          "antigravity_guide",
+        ),
+        "---\nname: antigravity-guide\ndescription: Guide to Antigravity.\n---\n",
+      );
+
+      const skills = yield* discoverAntigravitySkills(input);
+      assert.deepEqual(
+        skills.map((skill) => skill.name),
+        ["antigravity-guide"],
+      );
+    }),
+  );
+
+  it.effect("keeps the other skills when the built-in skills do not fit the scan budget", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const reviewDirectory = path.join(input.cwd, ".agents", "skills", "review");
+      const reviewPath = yield* writeSkill(reviewDirectory, "---\nname: review\n---\n");
+      // The skills root and the review folder together list exactly the 10,000 entries allowed.
+      for (let index = 0; index < 9_998; index += 1) {
+        yield* fileSystem.writeFileString(path.join(reviewDirectory, `asset-${index}`), "");
+      }
+      yield* writeSkill(
+        path.join(input.profileDirectory, "antigravity-acp", "builtin", "skills", "guide"),
+        "---\nname: guide\n---\n",
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        { name: "review", path: reviewPath, scope: "project", enabled: true },
+      ]);
+    }),
+  );
+
+  // Root reads any file, and Windows ignores the mode, so neither can make a skill unreadable.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+    "keeps the other skills when a built-in skill cannot be read",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const input = yield* makeWorkspace();
-        const sharedRoot = path.join(input.userHome, ".gemini", "config", "skills");
-        const skillPath = yield* writeSkill(
-          path.join(sharedRoot, "ship"),
-          "---\nname: ship\n---\n",
-        );
-        const profileSkillsLink = path.join(input.profileDirectory, "config", "skills");
-        yield* fileSystem.makeDirectory(path.dirname(profileSkillsLink), { recursive: true });
-        yield* fileSystem.symlink(sharedRoot, profileSkillsLink);
-
-        const agentsRoot = path.join(input.cwd, ".agents", "skills");
-        const rootSkillPath = yield* writeSkill(agentsRoot, "---\nname: root-skill\n---\n");
-        const nestedSkillPath = yield* writeSkill(
-          path.join(agentsRoot, "review"),
+        const reviewPath = yield* writeSkill(
+          path.join(input.cwd, ".agents", "skills", "review"),
           "---\nname: review\n---\n",
         );
-        const geminiProjectLink = path.join(input.cwd, ".gemini", "skills");
-        yield* fileSystem.makeDirectory(path.dirname(geminiProjectLink), { recursive: true });
-        yield* fileSystem.symlink(agentsRoot, geminiProjectLink);
-
-        const realSharedRoot = yield* fileSystem.realPath(sharedRoot);
-        let sharedRootReads = 0;
-        const countingFileSystem = FileSystem.makeNoop({
-          ...fileSystem,
-          readDirectory: (directory, options) =>
-            fileSystem.realPath(directory).pipe(
-              Effect.tap((resolved) =>
-                Effect.sync(() => {
-                  if (resolved === realSharedRoot) sharedRootReads += 1;
-                }),
-              ),
-              Effect.ignore,
-              Effect.andThen(fileSystem.readDirectory(directory, options)),
-            ),
-        });
-
-        const skills = yield* discoverAntigravitySkills(input).pipe(
-          Effect.provideService(FileSystem.FileSystem, countingFileSystem),
+        const guidePath = yield* writeSkill(
+          path.join(input.profileDirectory, "antigravity-acp", "builtin", "skills", "guide"),
+          "---\nname: guide\n---\n",
         );
-        assert.deepEqual(skills, [
-          { name: "review", path: nestedSkillPath, scope: "project", enabled: true },
-          {
-            name: "root-skill",
-            path: path.join(geminiProjectLink, path.basename(rootSkillPath)),
-            scope: "project",
-            enabled: true,
-          },
-          { name: "ship", path: skillPath, scope: "user", enabled: true },
+        yield* fileSystem.chmod(guidePath, 0o000);
+
+        assert.deepEqual(yield* discoverAntigravitySkills(input), [
+          { name: "review", path: reviewPath, scope: "project", enabled: true },
         ]);
-        assert.equal(sharedRootReads, 1);
       }),
   );
 
@@ -374,7 +382,8 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         yield* writeSkill(path.join(explicitRoot, "child"), "---\nname: not-discovered\n---\n");
         yield* fileSystem.writeFileString(path.join(explicitRoot, "SKILL.MD"), "---\n---\n");
 
-        // agy does not expand ~, so a ~/ entry loads nothing.
+        // agy loads nothing outside the workspace from a workspace skills.json, so its ~/ entry
+        // does not reach the home folder.
         yield* writeSkill(
           path.join(input.userHome, "tilde-skills", "tilde"),
           "---\nname: tilde\n---\n",
@@ -395,10 +404,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           path.join(globalConfigDir, "skills.json"),
           JSON.stringify({
             inherits: [{ path: inheritedConfigPath, include_only: ["linter", "lint-.*"] }],
-            entries: [
-              { path: sharedSkills, exclude: ["experimental-.*"] },
-              { path: "~/tilde-skills" },
-            ],
+            entries: [{ path: sharedSkills, exclude: ["experimental-.*"] }],
           }),
         );
         yield* fileSystem.writeFileString(
@@ -419,6 +425,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
               { path: "tools/skills/excluded", exclude: ["excluded"] },
               { path: "tools/skills/excluded", include_only: ["public"] },
               { path: "tools/skills/explicit" },
+              { path: "~/tilde-skills" },
             ],
           }),
         );
@@ -442,5 +449,28 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           },
         ]);
       }),
+  );
+  it.effect("expands ~/ paths in skills.json against the user's home, as agy 1.5.30+ does", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const skillPath = yield* writeSkill(
+        path.join(input.userHome, ".agents", "skills", "yagni"),
+        "---\nname: yagni\n---\n",
+      );
+      const globalConfigDir = path.join(input.userHome, ".gemini", "config");
+      yield* fileSystem.makeDirectory(globalConfigDir, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(globalConfigDir, "skills.json"),
+        JSON.stringify({ entries: [{ path: "~/.agents/skills" }] }),
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        { name: "yagni", path: skillPath, scope: "user", enabled: true },
+      ]);
+      // An older agy reads the entry relative to the config folder, where nothing exists.
+      assert.deepEqual(yield* discoverAntigravitySkills({ ...input, expandsHome: false }), []);
+    }),
   );
 });

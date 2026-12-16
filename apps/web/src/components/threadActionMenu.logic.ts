@@ -1,8 +1,8 @@
 import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
   | "find"
@@ -53,7 +53,7 @@ export function buildDraftActionMenuItems(
     readonly hasBranch: boolean;
     readonly hasProject: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<DraftActionMenuId>> {
   return [
     {
@@ -206,7 +206,7 @@ export function buildGroupMenuItems(
     readonly groups: ReadonlyArray<ThreadGroup>;
     readonly disabled?: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<GroupMenuId>> {
   const { grouped, groups } = state;
   const lock = state.disabled ? { disabled: true } : {};
@@ -292,11 +292,6 @@ function copyChildren(
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   return [
     { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
-    {
-      id: "copy-thread",
-      label: resolve(msg({ context: "copy a link to the thread" })`Thread link`),
-      icon: "message-square",
-    },
     ...(branch
       ? [
           {
@@ -370,7 +365,7 @@ function lockForReadOnly(
  */
 export function buildSidebarThreadMenuItems(
   state: SidebarThreadMenuState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   const status: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.supports.pinning
@@ -506,9 +501,10 @@ export function buildSidebarThreadMenuItems(
         },
         handOff,
       ),
+      { id: "copy-thread", label: resolve(msg("Copy link")) },
       {
         id: "copy",
-        label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
+        label: resolve(msg({ context: "submenu of other things to copy" })`Copy other`),
         children: copyChildren(state.branch, resolve).map(({ icon: _icon, ...child }) => child),
       },
     ],
@@ -533,7 +529,7 @@ export function buildSidebarThreadMenuItems(
 
 export function buildThreadActionMenuItems(
   state: ThreadActionMenuState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   const menuItems: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     // The way back leads a popped-out thread's menu.
@@ -679,10 +675,15 @@ export function buildThreadActionMenuItems(
         ]
       : []),
     {
-      id: "copy",
-      label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
-      icon: "copy",
+      id: "copy-thread",
+      label: resolve(msg("Copy link")),
+      icon: "message-square",
       separatorBefore: true,
+    },
+    {
+      id: "copy",
+      label: resolve(msg({ context: "submenu of other things to copy" })`Copy other`),
+      icon: "copy",
       children: copyChildren(state.branch, resolve),
     },
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },

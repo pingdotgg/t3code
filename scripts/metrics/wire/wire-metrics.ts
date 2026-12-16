@@ -28,8 +28,8 @@ import {
 } from "./report.ts";
 
 const REPO_ROOT_URL = new URL("../../..", import.meta.url);
-const SERVER_BENCHMARK_TEST = "apps/server/integration/wireTransferBenchmark.integration.test.ts";
-const CLIENT_BENCHMARK_TEST = "packages/client-runtime/src/state/wireEfficiency.test.ts";
+const SERVER_BENCHMARK_TEST = "apps/server/benchmarks/wireTransferBenchmark.integration.test.ts";
+const CLIENT_BENCHMARK_TEST = "packages/client-runtime/benchmarks/wireEfficiency.test.ts";
 
 const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeServerJson = Schema.decodeUnknownEffect(

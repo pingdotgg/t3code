@@ -299,6 +299,30 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(surface.hasSelection()).toBe(false);
   });
 
+  it("shows IME preedit at the cursor and sends only the committed text", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.focus();
+    surface.write("ab");
+    harness.flushFrame();
+    const input = surface.input as unknown as { value: string; style: Record<string, string> };
+
+    surface.input.dispatchEvent(new Event("compositionstart"));
+    input.value = "にほ";
+    surface.input.dispatchEvent(new Event("input"));
+    harness.flushFrame();
+    expect(input.style.opacity).toBe("1");
+    expect(input.style.left).toBe(`${4 + 2 * 8}px`);
+    expect(input.style.width).toBe("17px");
+    expect(harness.onData).not.toHaveBeenCalled();
+
+    input.value = "日本";
+    surface.input.dispatchEvent(Object.assign(new Event("compositionend"), { data: "日本" }));
+    expect(input.style.opacity).toBe("0");
+    expect(harness.onData.mock.calls.map(([data]) => data)).toEqual(["日本"]);
+  });
+
   it("copies on Ctrl+Shift+C when a non-Latin layout reports another letter on KeyC", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
@@ -384,21 +408,41 @@ describe("GhosttyTerminalSurface visibility", () => {
     );
   }
 
-  it.each(["native", "clipboard"])("pastes once when %s arrives first", async (first) => {
+  it.each([
+    { first: "native", platform: "MacIntel", chord: { metaKey: true } },
+    { first: "clipboard", platform: "MacIntel", chord: { metaKey: true } },
+    { first: "native", platform: "Win32", chord: { ctrlKey: true } },
+  ])("pastes once when $first arrives first on $platform", async ({ first, platform, chord }) => {
     const harness = createHarness();
     const read = Promise.resolve("echo hi");
     vi.stubGlobal("navigator", {
-      platform: "MacIntel",
+      platform,
       clipboard: { readText: () => read },
     });
     const surface = await harness.create({ beforeKey: () => true });
 
-    key(surface, "v", "KeyV", { metaKey: true });
+    key(surface, "v", "KeyV", chord);
     if (first === "native") paste(surface, "echo hi");
     await read;
     if (first === "clipboard") paste(surface, "echo hi");
 
     expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
+  });
+
+  it("leaves Ctrl+Alt+V on Windows and Ctrl+V on Linux to the terminal program", async () => {
+    const harness = createHarness();
+    const readText = vi.fn(() => Promise.resolve("echo hi"));
+    vi.stubGlobal("navigator", { platform: "Win32", clipboard: { readText } });
+    const windows = await harness.create({ beforeKey: () => true });
+    // Agent CLIs such as Codex paste clipboard images on Ctrl+Alt+V on Windows.
+    key(windows, "v", "KeyV", { ctrlKey: true, altKey: true });
+
+    vi.stubGlobal("navigator", { platform: "Linux x86_64", clipboard: { readText } });
+    const linux = await harness.create({ beforeKey: () => true });
+    key(linux, "v", "KeyV", { ctrlKey: true });
+
+    expect(harness.onData.mock.calls).toEqual([["\x1b\x16"], ["\x16"]]);
+    expect(readText).not.toHaveBeenCalled();
   });
 
   it.each(["V keyup", "Meta keyup without V keyup"])(
@@ -595,6 +639,7 @@ describe("terminalLinkAtPositionWithRange", () => {
       row("PS C:\\repo\\dir 1", false, true),
       row("\\test> ", true),
       row("'Q&A no/f.md'", false),
+      row("./a.log: 3: x: not found", false, true),
     ];
 
     expect(terminalLinkAtPositionWithRange(rows, 0, 8)?.text).toBe("https://example.com/reference");
@@ -613,6 +658,10 @@ describe("terminalLinkAtPositionWithRange", () => {
       fallback: { text: "no/f.md", range: { start: { x: 5, y: 6 }, end: { x: 11, y: 6 } } },
     });
     expect(terminalLinkAtPositionWithRange(rows, 6, 2)?.fallback).toBeUndefined();
+    // The rest of the last row is below the viewport, so it cannot be told from a dash error yet.
+    expect(terminalLinkAtPositionWithRange(rows, 7, 2)?.text).toBe("./a.log");
+    const scrolled = [...rows, row(" in cache", true)];
+    expect(terminalLinkAtPositionWithRange(scrolled, 7, 2)?.text).toBe("./a.log");
     expect(terminalLinkAtPositionWithRange(rows, 1, 4)).toEqual({
       text: "https://example.com/reference",
       range: {
