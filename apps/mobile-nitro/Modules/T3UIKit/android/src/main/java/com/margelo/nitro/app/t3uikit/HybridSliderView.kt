@@ -73,6 +73,7 @@ private constructor(
     val next = (min + ((slider.value - min) / step).roundToInt() * step).coerceIn(min, max)
     if (slider.value != next.toFloat()) slider.value = next.toFloat()
     if (next == value) return
+    value = next
     slider.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
     onChange?.callAndForget(next)
   }
