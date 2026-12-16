@@ -1,5 +1,10 @@
 import { useSandboxConnectionActions } from "../settings/SandboxConnectionActions.tsx";
-import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
+import {
+  isCachedDetailStaleWorkingBehindShell,
+  isThreadRunActive,
+  resolveAsleepThreadActivity,
+  resolveThreadRequest,
+} from "@t3tools/client-runtime/state/thread-status";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   resolveThreadWorkingStartedAt,
@@ -23,12 +28,14 @@ import {
   SYNCING_SHOW_DELAY_MS,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  deriveLatestThreadRun,
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadRuntime,
   deriveThreadStructureRuntime,
   formatModelSelectionEffort,
+  reconcileSuppressedProviderSubagentStatus,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -109,6 +116,7 @@ import {
   visitThread,
 } from "../../state/threads.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { sandboxSleepInfoByEnvironmentIdAtom } from "../../state/sandbox.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -408,6 +416,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
+  const projection = thread?.projection ?? null;
+  const detailStatus = useAtomValue(
+    threadStateAtom(environmentId, threadId),
+    (result) => AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE).status,
+  );
+  const connectionPhase = useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId));
+  const sandboxSleepState = useAtomValue(
+    sandboxSleepInfoByEnvironmentIdAtom,
+    (info) => info.stateByEnvironmentId.get(environmentId) ?? null,
+  );
+  const sandboxSleepThread = useAtomValue(
+    sandboxSleepInfoByEnvironmentIdAtom,
+    (info) => info.threadsByEnvironmentId.get(environmentId)?.get(threadId) ?? null,
+  );
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
@@ -424,6 +446,89 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const approval = requests?.approvals[0] ?? null;
   const userInput = requests?.userInputs[0] ?? null;
   const runControls = useThreadRunControls(threadRef);
+  const activity = useMemo(() => {
+    const raw =
+      projection === null
+        ? {
+            latestRun: null,
+            tailLatestRun: null,
+            runtime: null,
+            runlessWorkStartedAt: null,
+            activeWorkStartedAt: null,
+            providerSubagentStatus: null,
+          }
+        : (() => {
+            const latestRun = deriveThreadActivityRun(projection, providers ?? undefined);
+            const runtime = deriveThreadStructureRuntime(projection);
+            const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
+            return {
+              latestRun,
+              tailLatestRun: deriveLatestThreadRun(projection),
+              runtime,
+              runlessWorkStartedAt,
+              activeWorkStartedAt:
+                resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt,
+              providerSubagentStatus: deriveProviderSubagentStatus(projection),
+            };
+          })();
+    const asleepThreadActivity = resolveAsleepThreadActivity({
+      sandboxSleepState,
+      sandboxSleepThread: sandboxSleepState === "asleep" ? sandboxSleepThread : null,
+      connectionPhase,
+    });
+    const cachedDetailBehindSettledShell = isCachedDetailStaleWorkingBehindShell({
+      detailStatus,
+      detailRuntime: raw.runtime,
+      detailLatestRun: raw.tailLatestRun,
+      detailRunlessWorkActive: raw.runlessWorkStartedAt !== null,
+      shell,
+    });
+    const suppressStaleActivity = asleepThreadActivity !== null || cachedDetailBehindSettledShell;
+    const latestRun =
+      suppressStaleActivity &&
+      raw.latestRun !== null &&
+      (isThreadRunActive(raw.latestRun) || raw.latestRun.completedAt === null)
+        ? cachedDetailBehindSettledShell && shell?.latestRun
+          ? shell.latestRun
+          : null
+        : raw.latestRun;
+    return {
+      suppressStaleActivity,
+      latestRun,
+      runlessWorkStartedAt: suppressStaleActivity ? null : raw.runlessWorkStartedAt,
+      activeWorkStartedAt: suppressStaleActivity ? null : raw.activeWorkStartedAt,
+      providerSubagentStatus: suppressStaleActivity
+        ? reconcileSuppressedProviderSubagentStatus(raw.providerSubagentStatus, {
+            completed:
+              asleepThreadActivity === "completed" ||
+              (cachedDetailBehindSettledShell && shell?.latestRun?.status === "completed"),
+            completedAt: shell?.latestRun?.completedAt ?? null,
+          })
+        : raw.providerSubagentStatus,
+    };
+  }, [
+    projection,
+    providers,
+    sandboxSleepState,
+    sandboxSleepThread,
+    connectionPhase,
+    detailStatus,
+    shell,
+  ]);
+  const {
+    suppressStaleActivity,
+    latestRun,
+    runlessWorkStartedAt,
+    activeWorkStartedAt,
+    providerSubagentStatus,
+  } = activity;
+  const effectiveRunControls = useMemo(
+    () =>
+      suppressStaleActivity
+        ? { ...runControls, busy: false, interruptibleRunId: null, canSteer: false }
+        : runControls,
+    [runControls, suppressStaleActivity],
+  );
   const [feedCache] = useState(createThreadFeedCache);
   const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
   const [foldExpansion] = useState(() =>
@@ -467,7 +572,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   // This screen shows one thread of one environment for its lifetime, so the run names the target.
   const confirmedStopRunIds = useRef(new Set<RunId>());
   const stop = async () => {
-    const runId = runControls.interruptibleRunId;
+    const runId = effectiveRunControls.interruptibleRunId;
     if (runId === null) return;
     if (!confirmedStopRunIds.current.has(runId)) {
       const confirmed = await confirm({
@@ -539,7 +644,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     void savePreferences({ lastThreadProject: { environmentId, projectId } });
   }, [environmentId, projectId]);
 
-  const projection = thread?.projection ?? null;
   const promptSuggestion = usePromptSuggestion(environmentId, shell, projection?.runs ?? []);
   const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
   const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
@@ -1144,28 +1248,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : []),
   ];
 
-  const { latestRun, runlessWorkStartedAt, activeWorkStartedAt, providerSubagentStatus } =
-    useMemo(() => {
-      if (projection === null) {
-        return {
-          latestRun: null,
-          runlessWorkStartedAt: null,
-          activeWorkStartedAt: null,
-          providerSubagentStatus: null,
-        };
-      }
-      const latestRun = deriveThreadActivityRun(projection, providers ?? undefined);
-      const runtime = deriveThreadStructureRuntime(projection);
-      const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
-      return {
-        latestRun,
-        runlessWorkStartedAt,
-        activeWorkStartedAt:
-          resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt,
-        providerSubagentStatus: deriveProviderSubagentStatus(projection),
-      };
-    }, [projection, providers]);
-
   const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
   const outboxEntry = useMemo(
     () => (pendingMessage === null ? null : pendingMessageEntry(pendingMessage)),
@@ -1202,7 +1284,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const { visible: worktreeSetupSnapshot } = useWorktreeSetup({
     environmentId,
     threadId,
-    preparing: latestRun?.status === "preparing" || shell?.runtime?.status === "preparing",
+    preparing:
+      !suppressStaleActivity &&
+      (latestRun?.status === "preparing" || shell?.runtime?.status === "preparing"),
     hasWorktree: shell?.worktreePath != null,
     retryablePreparation,
     runs: projection?.runs ?? [],
@@ -1211,7 +1295,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const setupTurnStarted = latestRun?.startedAt != null;
   const worktreeSetupProps = useMemo<WorktreeSetupCardProps | null>(
     () =>
-      worktreeSetupSnapshot === null
+      suppressStaleActivity || worktreeSetupSnapshot === null
         ? null
         : {
             snapshot: worktreeSetupSnapshot,
@@ -1225,9 +1309,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               ),
             onWorkLocally: null,
           },
-    [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId],
+    [suppressStaleActivity, worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId],
   );
   const preparingWorktree =
+    !suppressStaleActivity &&
     worktreeSetupProps === null &&
     (latestRun?.status === "preparing" || shell?.runtime?.status === "preparing");
 
@@ -1704,7 +1789,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               bottomInset={insets.bottom}
               workspaceMissing={missingWorkspace !== null}
               run={{
-                controls: runControls,
+                controls: effectiveRunControls,
                 userInput: approval === null ? userInput : null,
                 approvals: userInput === null ? (requests?.approvals ?? []) : [],
                 promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
@@ -1737,7 +1822,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     onClose={accessory === "background" ? hideAccessory : null}
                   />
                   <ThreadInlineWorkflowCards threadRef={threadRef} />
-                  <QueuedPill target={threadRef} count={runControls.queuedCount} />
+                  <QueuedPill target={threadRef} count={effectiveRunControls.queuedCount} />
                   <PendingReviewComments
                     threadRef={threadRef}
                     onOpenReview={() =>

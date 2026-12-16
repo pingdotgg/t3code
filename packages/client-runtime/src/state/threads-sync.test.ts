@@ -2216,6 +2216,83 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("flushes a settled snapshot queued inside the 2-minute window when disconnecting", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* Queue.offer(harness.inputs, snapshot(BASE_PROJECTION));
+      yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      yield* TestClock.adjust("500 millis");
+      expect(yield* Ref.get(harness.savedThreads)).toHaveLength(1);
+
+      yield* Queue.offer(harness.inputs, titleUpdated("Updated before sleep", 2));
+      yield* awaitThreadState(
+        harness.observed,
+        (value) =>
+          Option.isSome(value.data) && value.data.value.thread.title === "Updated before sleep",
+      );
+      expect(yield* Ref.get(harness.savedThreads)).toHaveLength(1);
+
+      yield* SubscriptionRef.set(harness.supervisorState, {
+        ...AVAILABLE_CONNECTION_STATE,
+        phase: "offline" as const,
+      });
+      yield* awaitThreadState(harness.observed, (value) => value.status === "cached");
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("50 millis");
+
+      const afterDisconnect = yield* Ref.get(harness.savedThreads);
+      expect(afterDisconnect).toHaveLength(2);
+      expect(afterDisconnect[1]?.projection.thread.title).toBe("Updated before sleep");
+
+      yield* TestClock.adjust("2 minutes");
+      expect(yield* Ref.get(harness.savedThreads)).toHaveLength(2);
+    }),
+  );
+
+  it.effect("does not flush an actively running snapshot on disconnect", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const running: OrchestrationV2ThreadProjection = {
+        ...BASE_PROJECTION,
+        runs: [
+          {
+            id: RunId.make("run-running-disconnect"),
+            threadId: THREAD_ID,
+            ordinal: 1,
+            providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
+            modelSelection: BASE_PROJECTION.thread.modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make("message-running-disconnect"),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "running",
+            requestedAt: v2Now,
+            startedAt: v2Now,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        ],
+      };
+      yield* Queue.offer(harness.inputs, snapshot(running, 4));
+      yield* Queue.offer(harness.inputs, titleUpdated("Streaming update", 5));
+      yield* awaitThreadState(
+        harness.observed,
+        (value) =>
+          Option.isSome(value.data) && value.data.value.thread.title === "Streaming update",
+      );
+
+      yield* SubscriptionRef.set(harness.supervisorState, {
+        ...AVAILABLE_CONNECTION_STATE,
+        phase: "offline" as const,
+      });
+      yield* awaitThreadState(harness.observed, (value) => value.status === "cached");
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("50 millis");
+      expect(yield* Ref.get(harness.savedThreads)).toHaveLength(0);
+    }),
+  );
+
   it.effect("preserves data after a domain failure and resumes on a replacement session", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ cached: BASE_PROJECTION });

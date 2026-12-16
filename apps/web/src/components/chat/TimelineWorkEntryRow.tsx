@@ -439,9 +439,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
+  const reasoningInProgress =
+    workEntry.toolLifecycleStatus === "inProgress" && !ctx.staleActivitySuppressed;
   const previewText =
     isReasoning && expanded
-      ? workEntry.toolLifecycleStatus === "inProgress"
+      ? reasoningInProgress
         ? gt`Thinking`
         : gt`Thought`
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
@@ -759,7 +761,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   cwd={ctx.markdownCwd}
                   parseRawHtml={false}
                   extensions={
-                    workEntry.toolLifecycleStatus === "inProgress"
+                    reasoningInProgress
                       ? thoughtPreviewMarkdown(gt`Thinking`)
                       : thoughtPreviewMarkdown(gt`Thought`)
                   }

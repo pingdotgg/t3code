@@ -1,7 +1,15 @@
 import type { SandboxSleepThreadSnapshot } from "@t3tools/contracts";
-import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+import {
+  resolveThreadConnectionStatus,
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+  type ThreadRunSummary,
+  type ThreadStructureRuntime,
+} from "./models.ts";
 import type { SandboxSleepState } from "./sandboxLogic.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
+import type { EnvironmentThreadStatus } from "./threadState.ts";
 
 export type ThreadListStatus =
   | "connecting"
@@ -25,10 +33,10 @@ export type ThreadListStatusInput = Pick<
   | "pendingSubagentRequest"
   | "pendingGuestMessageCount"
   | "runtime"
-  | "blockedOnThreadWait"
   | "connectionPhase"
   | "remoteWorking"
 > & {
+  readonly blockedOnThreadWait?: boolean | undefined;
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   readonly sandboxSleepState?: SandboxSleepState | null | undefined;
   readonly sandboxSleepThread?: SandboxSleepThreadSnapshot | null | undefined;
@@ -81,8 +89,80 @@ export function resolveThreadRequest(thread: ThreadListStatusInput) {
   return null;
 }
 
+export function isSandboxSleepStateSuppressingLiveWork(
+  sandboxSleepState: SandboxSleepState | null | undefined,
+  connectionPhase?: EnvironmentConnectionPhase | null | undefined,
+): boolean {
+  return (
+    connectionPhase !== "connected" &&
+    (sandboxSleepState === "asleep" || sandboxSleepState === "waking")
+  );
+}
+
+export function isThreadRunActive(
+  run: Pick<ThreadRunSummary, "status"> | null | undefined,
+): boolean {
+  return (
+    run !== null &&
+    run !== undefined &&
+    (run.status === "preparing" ||
+      run.status === "queued" ||
+      run.status === "starting" ||
+      run.status === "running" ||
+      run.status === "waiting")
+  );
+}
+
+/**
+ * True when an unlive/cached thread detail snapshot still reports active work while the thread's
+ * shell already knows the run settled (or finished without pending background work).
+ */
+export function isCachedDetailStaleWorkingBehindShell(input: {
+  readonly detailStatus: EnvironmentThreadStatus;
+  readonly detailRuntime: ThreadStructureRuntime | null;
+  readonly detailLatestRun?:
+    | Pick<ThreadRunSummary, "runId" | "requestedAt" | "status">
+    | null
+    | undefined;
+  readonly detailRunlessWorkActive?: boolean | undefined;
+  readonly shell: Pick<EnvironmentThreadShell, "runtime" | "latestRun"> | null;
+}): boolean {
+  if (input.detailStatus === "live" || input.shell === null) {
+    return false;
+  }
+  const detailActive =
+    threadRuntimeIsActive(input.detailRuntime) || input.detailRunlessWorkActive === true;
+  if (!detailActive) {
+    return false;
+  }
+  const shellSettled =
+    !threadRuntimeIsActive(input.shell.runtime) && input.shell.runtime?.status !== "idle";
+  if (!shellSettled) {
+    return false;
+  }
+  const detailRun = input.detailLatestRun ?? null;
+  const shellRun = input.shell.latestRun;
+  if (detailRun !== null) {
+    if (shellRun === null) {
+      return false;
+    }
+    if (detailRun.runId !== shellRun.runId) {
+      const detailRequestedMs = Date.parse(detailRun.requestedAt ?? "");
+      const shellTimestampMs = Date.parse(shellRun.completedAt ?? shellRun.requestedAt ?? "");
+      if (
+        !Number.isNaN(detailRequestedMs) &&
+        !Number.isNaN(shellTimestampMs) &&
+        detailRequestedMs > shellTimestampMs
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadListStatus {
-  if (thread.sandboxSleepState === "asleep") {
+  if (thread.sandboxSleepState === "asleep" && thread.connectionPhase !== "connected") {
     if (thread.sandboxSleepThread != null) {
       switch (thread.sandboxSleepThread.status) {
         case "approval":
@@ -100,6 +180,14 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
           return "ready";
       }
     }
+    const request = resolveThreadRequest(thread);
+    if (request) return request;
+    if (thread.runtime?.status === "failed") {
+      return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
+    }
+    return "ready";
+  }
+  if (thread.sandboxSleepState === "waking" && thread.connectionPhase !== "connected") {
     const request = resolveThreadRequest(thread);
     if (request) return request;
     if (thread.runtime?.status === "failed") {
@@ -160,12 +248,19 @@ export type AsleepThreadActivity = "paused" | "completed" | "idle" | null;
 export function resolveAsleepThreadActivity(input: {
   readonly sandboxSleepState: SandboxSleepState | null | undefined;
   readonly sandboxSleepThread: SandboxSleepThreadSnapshot | null | undefined;
+  readonly connectionPhase?: EnvironmentConnectionPhase | null | undefined;
   readonly isSendBusy?: boolean | undefined;
 }): AsleepThreadActivity {
-  if (input.sandboxSleepState !== "asleep" || input.isSendBusy === true) return null;
-  if (input.sandboxSleepThread?.status === "paused") return "paused";
-  if (input.sandboxSleepThread?.status === "completed") return "completed";
-  return "idle";
+  if (input.isSendBusy === true || input.connectionPhase === "connected") return null;
+  if (input.sandboxSleepState === "asleep") {
+    if (input.sandboxSleepThread?.status === "paused") return "paused";
+    if (input.sandboxSleepThread?.status === "completed") return "completed";
+    return "idle";
+  }
+  if (input.sandboxSleepState === "waking") {
+    return "idle";
+  }
+  return null;
 }
 
 /** Whether a row steps back visually: it is busy, or it is read and has nothing new. */

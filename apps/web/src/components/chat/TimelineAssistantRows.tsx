@@ -35,15 +35,16 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
+  const isStreaming = Boolean(row.message.streaming) && !ctx.staleActivitySuppressed;
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
-    row.message.streaming ? ctx.threadRef : null,
+    isStreaming ? ctx.threadRef : null,
     row.projectedItem?.item.id,
   );
   const text = liveText ?? row.message.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
   const messageText =
-    !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
+    !isStreaming && !row.suppressEmptyResponse && text.trim().length === 0
       ? gt`(empty response)`
       : text;
 
@@ -80,7 +81,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                   : []
               }
               threadRef={ctx.threadRef ?? undefined}
-              isStreaming={Boolean(row.message.streaming)}
+              isStreaming={isStreaming}
               streamingId={row.message.id}
               lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
               skills={ctx.skills}
@@ -234,6 +235,8 @@ function AssistantMessageMeta({
 }) {
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
+  const streaming = Boolean(message.streaming) && !ctx.staleActivitySuppressed;
+  const effectiveCopyStreaming = copyStreaming && !ctx.staleActivitySuppressed;
 
   return (
     <div
@@ -245,24 +248,26 @@ function AssistantMessageMeta({
         className,
       )}
     >
-      {projectedItem && projectedItem.item.status !== "completed" ? (
+      {projectedItem &&
+      projectedItem.item.status !== "completed" &&
+      !(ctx.staleActivitySuppressed && projectedItem.item.status === "running") ? (
         <AssistantStatusBadge status={projectedItem.item.status} />
       ) : null}
       <AssistantCopyButton
         message={message}
         showCopyButton={showCopyButton}
-        streaming={copyStreaming}
+        streaming={effectiveCopyStreaming}
       />
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
       ) : null}
-      {!message.streaming && projectedItem ? (
+      {!streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
-      {!copyStreaming && message.text?.trim() && (
+      {!effectiveCopyStreaming && message.text?.trim() && (
         <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
       )}
-      {!message.streaming && (
+      {!streaming && (
         <SharedTooltipTrigger
           render={<p className="text-muted-foreground text-xs tabular-nums" />}
           label={formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, m)}

@@ -386,6 +386,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
   });
   const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
+  const persistenceLock = yield* Semaphore.make(1);
   let queuedSnapshot = Option.getOrUndefined(cached);
   let savedSnapshot = queuedSnapshot;
   const queuePersist = (snapshot: OrchestrationV2ThreadDetailSnapshot) =>
@@ -400,6 +401,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     if (!(yield* isEnvironmentRegistered)) return;
     if (committed.state.status === "deleted") return;
+    if (savedSnapshot === snapshot) return;
+    if (
+      savedSnapshot !== undefined &&
+      savedSnapshot === queuedSnapshot &&
+      !matchesThreadSnapshot(
+        committed,
+        snapshot.projection,
+        snapshot.snapshotSequence,
+        historyMetaFromSnapshot(snapshot),
+      )
+    ) {
+      return;
+    }
     if (
       committed.persisted &&
       matchesThreadSnapshot(
@@ -441,6 +455,40 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         ),
       ),
     );
+  }, persistenceLock.withPermit);
+
+  const flushSettledCache = Effect.fn("EnvironmentThreadState.flushSettledCache")(function* () {
+    if (resumeCache !== undefined && resumeCache.owner !== owner) return;
+    if (!(yield* isEnvironmentRegistered)) return;
+    const { state: current, sequence: snapshotSequence } = committed;
+    if (current.status === "deleted" || Option.isNone(current.data)) return;
+    if (!current.history.expanded && shouldPersistThread(current.data.value, current.history)) {
+      if (
+        queuedSnapshot !== undefined &&
+        matchesThreadSnapshot(
+          committed,
+          queuedSnapshot.projection,
+          queuedSnapshot.snapshotSequence,
+          historyMetaFromSnapshot(queuedSnapshot),
+        )
+      ) {
+        if (queuedSnapshot === savedSnapshot) return;
+        yield* persist(queuedSnapshot);
+        return;
+      }
+      const snapshot = snapshotToPersist(
+        snapshotSequence,
+        current.data.value,
+        current.history,
+        committed.acceptsBoundedSnapshots === true,
+      );
+      queuedSnapshot = snapshot;
+      yield* persist(snapshot);
+      return;
+    }
+    if (queuedSnapshot !== undefined && queuedSnapshot !== savedSnapshot) {
+      yield* persist(queuedSnapshot);
+    }
   });
 
   yield* Effect.addFinalizer(() =>
@@ -499,6 +547,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ...current,
       status: current.status === "deleted" ? current.status : statusWithoutLiveData(current.data),
     }));
+    yield* flushSettledCache().pipe(Effect.forkScoped);
   });
   const setStreamError = (message: string) =>
     Ref.set(awaitingCompletion, false).pipe(

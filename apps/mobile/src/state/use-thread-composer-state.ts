@@ -20,8 +20,14 @@ import {
 import { orchestrationEnvironment } from "./orchestration";
 import { useEnvironmentQuery } from "./query";
 import {
+  isCachedDetailStaleWorkingBehindShell,
+  isThreadRunActive,
+  resolveAsleepThreadActivity,
+} from "@t3tools/client-runtime/state/thread-status";
+import {
   canResumeThread,
   deriveProviderSubagentStatus,
+  reconcileSuppressedProviderSubagentStatus,
   deriveProviderExtensionStatuses,
   deriveResumableRunId,
   deriveLatestThreadRun,
@@ -144,9 +150,14 @@ import { m } from "../i18n/messages";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
 import {
+  useSelectedThreadDetailState,
   useSelectedThreadProjection,
   useSelectedThreadVisibleTurnItems,
 } from "./use-thread-detail";
+import {
+  liveSandboxSleepStatusByEnvironmentIdAtom,
+  liveSandboxSleepThreadsByEnvironmentIdAtom,
+} from "./sandbox";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
@@ -255,6 +266,7 @@ export function useThreadComposerState(input: {
   const resolve = useMessages();
   const locale = useLocale();
   const selectedThreadProjection = useSelectedThreadProjection();
+  const selectedThreadDetailState = useSelectedThreadDetailState();
   const selectedThreadVisibleTurnItems = useSelectedThreadVisibleTurnItems();
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
@@ -387,15 +399,14 @@ export function useThreadComposerState(input: {
   const selectedThreadRuntime = selectedThreadProjection
     ? deriveThreadRuntime(selectedThreadProjection.projection)
     : (selectedThreadShell?.runtime ?? null);
-  const selectedThreadActivityRun = selectedThreadProjection
+  const selectedThreadLatestRun = selectedThreadProjection
+    ? deriveLatestThreadRun(selectedThreadProjection.projection)
+    : null;
+  const rawSelectedThreadActivityRun = selectedThreadProjection
     ? deriveThreadActivityRun(selectedThreadProjection.projection, serverConfig?.providers)
     : (selectedThreadShell?.latestRun ?? null);
-  const selectedThreadAnnouncedRun = announcedRun(
-    selectedThreadActivityRun,
-    selectedThreadProjection?.projection.runs ?? [],
-  );
   const selectedThreadDetailBehindShell = isDetailBehindShell(
-    selectedThreadProjection ? deriveLatestThreadRun(selectedThreadProjection.projection) : null,
+    selectedThreadLatestRun,
     selectedThreadShell?.latestRun ?? null,
   );
 
@@ -436,7 +447,7 @@ export function useThreadComposerState(input: {
       ({ item }) =>
         item.runId === activeRunId && item.type === "compaction" && item.status === "running",
     );
-  const isCompacting = compactCommandIsActive || compactionRunning;
+  const rawIsCompacting = compactCommandIsActive || compactionRunning;
   const compactionBlocksSteer = compactionBlocksSteering({
     compactCommandIsActive,
     compactionRunning,
@@ -444,7 +455,7 @@ export function useThreadComposerState(input: {
     run: selectedThreadProjection?.projection.runs.find((run) => run.id === activeRunId),
     messages: selectedThreadMessages,
   });
-  const canSteerActiveTurn =
+  const rawCanSteerActiveTurn =
     queueWorkflow?.canPromoteToSteer === true &&
     !compactionBlocksSteer &&
     !runStopRequested(selectedThreadProjection?.projection, activeRunId);
@@ -458,27 +469,88 @@ export function useThreadComposerState(input: {
     ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
     : queueHeld;
 
-  const runlessWorkStartedAt = selectedThreadProjection
+  const rawRunlessWorkStartedAt = selectedThreadProjection
     ? deriveRunlessWorkStartedAt(selectedThreadProjection.projection)
     : null;
-  const activeWorkStartedAt = (() => {
+  const rawActiveWorkStartedAt = (() => {
     if (!selectedThreadShell) {
       return null;
     }
     return (
       resolveThreadWorkingStartedAt({
-        latestRun: selectedThreadActivityRun,
+        latestRun: rawSelectedThreadActivityRun,
         runtime: selectedThreadRuntime,
-      }) ?? runlessWorkStartedAt
+      }) ?? rawRunlessWorkStartedAt
     );
   })();
-  const runlessWorkActive = runlessWorkStartedAt !== null;
-
-  const providerSubagentStatus = selectedThreadProjection
+  const rawProviderSubagentStatus = selectedThreadProjection
     ? deriveProviderSubagentStatus(selectedThreadProjection.projection)
     : null;
+  const rawActiveThreadBusy = threadRuntimeIsActive(selectedThreadRuntime);
+  const rawInterruptibleRunId = threadRuntimeHasInterruptibleRun(selectedThreadRuntime)
+    ? (selectedThreadRuntime?.activeRunId ?? null)
+    : null;
 
-  const activeThreadBusy = threadRuntimeIsActive(selectedThreadRuntime);
+  const selectedSandboxSleepStatus = useAtomValue(
+    liveSandboxSleepStatusByEnvironmentIdAtom,
+    (statuses) =>
+      selectedThreadShell ? (statuses.get(selectedThreadShell.environmentId) ?? null) : null,
+  );
+  const selectedSandboxSleepThread = useAtomValue(
+    liveSandboxSleepThreadsByEnvironmentIdAtom,
+    (byEnv) =>
+      selectedThreadShell
+        ? (byEnv.get(selectedThreadShell.environmentId)?.get(selectedThreadShell.id) ?? null)
+        : null,
+  );
+  const selectedConnectionPhase =
+    selectedEnvironmentRuntime?.connectionState === "connected" ? "connected" : null;
+  const effectiveSelectedSandboxSleepStatus =
+    selectedSandboxSleepStatus === "asleep" && selectedConnectionPhase !== "connected"
+      ? ("asleep" as const)
+      : null;
+  const asleepThreadActivity = resolveAsleepThreadActivity({
+    sandboxSleepState: effectiveSelectedSandboxSleepStatus,
+    sandboxSleepThread:
+      effectiveSelectedSandboxSleepStatus === "asleep" ? selectedSandboxSleepThread : null,
+    connectionPhase: selectedConnectionPhase,
+  });
+  const cachedDetailBehindSettledShell = isCachedDetailStaleWorkingBehindShell({
+    detailStatus: selectedThreadDetailState.status,
+    detailRuntime: selectedThreadProjection ? selectedThreadRuntime : null,
+    detailLatestRun: selectedThreadLatestRun,
+    detailRunlessWorkActive: rawRunlessWorkStartedAt !== null,
+    shell: selectedThreadShell,
+  });
+  const suppressStaleActivity = asleepThreadActivity !== null || cachedDetailBehindSettledShell;
+  const selectedThreadActivityRun =
+    suppressStaleActivity &&
+    rawSelectedThreadActivityRun !== null &&
+    (isThreadRunActive(rawSelectedThreadActivityRun) ||
+      rawSelectedThreadActivityRun.completedAt === null)
+      ? cachedDetailBehindSettledShell && selectedThreadShell?.latestRun
+        ? selectedThreadShell.latestRun
+        : null
+      : rawSelectedThreadActivityRun;
+  const selectedThreadAnnouncedRun = announcedRun(
+    selectedThreadActivityRun,
+    selectedThreadProjection?.projection.runs ?? [],
+  );
+  const isCompacting = !suppressStaleActivity && rawIsCompacting;
+  const canSteerActiveTurn = !suppressStaleActivity && rawCanSteerActiveTurn;
+  const runlessWorkActive = !suppressStaleActivity && rawRunlessWorkStartedAt !== null;
+  const activeWorkStartedAt = suppressStaleActivity ? null : rawActiveWorkStartedAt;
+  const providerSubagentStatus = suppressStaleActivity
+    ? reconcileSuppressedProviderSubagentStatus(rawProviderSubagentStatus, {
+        completed:
+          asleepThreadActivity === "completed" ||
+          (cachedDetailBehindSettledShell &&
+            selectedThreadShell?.latestRun?.status === "completed"),
+        completedAt: selectedThreadShell?.latestRun?.completedAt ?? null,
+      })
+    : rawProviderSubagentStatus;
+  const activeThreadBusy = !suppressStaleActivity && rawActiveThreadBusy;
+  const interruptibleRunId = suppressStaleActivity ? null : rawInterruptibleRunId;
   const resumeCompactionTokens = (selection: ModelSelection | null, text: string, now: string) =>
     selectedEnvironmentRuntime?.connectionState === "connected" &&
     selectedThreadProjection !== null &&
@@ -529,9 +601,6 @@ export function useThreadComposerState(input: {
   const fullHistoryThreadKeys = useAtomValue(fullHistoryThreadKeysAtom);
   const keepFullHistory =
     selectedThreadKey !== null && fullHistoryThreadKeys[selectedThreadKey] === true;
-  const interruptibleRunId = threadRuntimeHasInterruptibleRun(selectedThreadRuntime)
-    ? (selectedThreadRuntime?.activeRunId ?? null)
-    : null;
 
   const cancelQueuedRunEdit = () => {
     if (selectedThreadKey === null || savingQueuedEditRef.current) return;
@@ -1151,6 +1220,7 @@ export function useThreadComposerState(input: {
     interactionMode,
     activeThreadBusy,
     interruptibleRunId,
+    suppressStaleActivity,
     onChangeDraftMessage,
     onPickDraftMedia,
     onPickDraftFiles,

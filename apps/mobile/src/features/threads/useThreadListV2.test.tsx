@@ -20,6 +20,13 @@ vi.mock("../../state/threads", () => ({
   olderSettledThreads: { shelfAtom: vi.fn() },
   threadFamilies: { mountRows: () => () => {} },
 }));
+vi.mock("../../state/sandbox", async () => {
+  const { Atom: ReactivityAtom } = await import("effect/reactivity");
+  return {
+    liveSandboxSleepStatusByEnvironmentIdAtom: ReactivityAtom.make(new Map()),
+    liveSandboxSleepThreadsByEnvironmentIdAtom: ReactivityAtom.make(new Map()),
+  };
+});
 vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: undefined }));
 
 it("reuses a large thread list across tab renders and updates when its inputs change", async () => {

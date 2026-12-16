@@ -9,13 +9,18 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
+  MessageId,
   ORCHESTRATION_V2_WS_METHODS,
+  ProviderInstanceId,
+  RunId,
   ThreadId,
+  TurnItemId,
   WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -31,6 +36,7 @@ import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/compo
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
+import { invalidateSandboxStatus } from "~/state/sandbox";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
@@ -43,6 +49,7 @@ import {
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { act, render, stubGlobal } from "../../test/render";
 
@@ -228,6 +235,199 @@ it("wakes a switched-off sandbox from an uncached chat through the connected hos
     setup.resolve();
     await act(async () => {
       await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
+    });
+  }
+});
+
+it("suppresses stale cached running state on an asleep sandbox whose shell settled", async () => {
+  const sandboxEnvId = EnvironmentId.make("asleep-stale-box");
+  const staleThreadId = ThreadId.make("thread-asleep-stale");
+  const runId = RunId.make("run-stale-running");
+  const providerInstanceId = ProviderInstanceId.make("codex");
+  const modelSelection = { instanceId: providerInstanceId, model: "gpt-5.4" };
+  const startedAt = DateTime.makeUnsafe("2026-03-17T19:10:00.000Z");
+
+  const staleThread: FakeThread = {
+    id: staleThreadId,
+    title: "Stale cached thread",
+    modelSelection,
+    runs: [
+      {
+        id: runId,
+        threadId: staleThreadId,
+        ordinal: 1,
+        providerInstanceId,
+        modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make("msg-user"),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "running",
+        requestedAt: startedAt,
+        startedAt,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    ],
+    items: [
+      {
+        id: TurnItemId.make("item-user"),
+        threadId: staleThreadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: null,
+        startedAt,
+        completedAt: startedAt,
+        updatedAt: startedAt,
+        type: "user_message",
+        messageId: MessageId.make("msg-user"),
+        text: "Check status",
+        attachments: [],
+        inputIntent: "turn_start",
+        createdBy: "user",
+        creationSource: "web",
+      },
+      {
+        id: TurnItemId.make("item-reasoning"),
+        threadId: staleThreadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "running",
+        title: null,
+        startedAt,
+        completedAt: null,
+        updatedAt: startedAt,
+        type: "reasoning",
+        text: "Checking repository files",
+        streaming: true,
+      },
+      {
+        id: TurnItemId.make("item-assistant"),
+        threadId: staleThreadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "running",
+        title: null,
+        startedAt,
+        completedAt: null,
+        updatedAt: startedAt,
+        type: "assistant_message",
+        messageId: MessageId.make("msg-assistant"),
+        text: "Finished checking.",
+        streaming: true,
+      },
+    ],
+  };
+
+  using _environment = installFakeEnvironment([staleThread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  using _sandboxStatus = answerRpc(WS_METHODS.sandboxStatus, () =>
+    Effect.succeed({
+      available: true,
+      sbxPath: "/usr/local/bin/sbx",
+      defaultProfile: null,
+      profiles: [],
+      sandboxes: [
+        {
+          name: "stale-sleep-box",
+          profile: "default",
+          status: "asleep" as const,
+          since: null,
+          owner: null,
+          repo: null,
+          branch: null,
+          kind: null,
+          sshHost: "sbx-stale-sleep-box",
+          hasT3Plugin: false,
+          hasSshPlugin: false,
+          hasS3Plugin: true,
+          s3EnvironmentId: sandboxEnvId,
+          sleepThreads: [
+            {
+              threadId: staleThreadId,
+              status: "completed" as const,
+              updatedAt: "2026-03-17T19:15:00.000Z",
+            },
+          ],
+        },
+      ],
+      error: null,
+    }),
+  );
+
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  await router.load();
+  // AppRoot owns the router.
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await vi.waitFor(() =>
+    expect(
+      appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.has(ENVIRONMENT_ID),
+    ).toBe(true),
+  );
+
+  try {
+    await act(async () => {
+      await runAtomCommand(
+        appAtomRegistry,
+        environmentCatalog.register,
+        new RelayConnectionRegistration({
+          target: new RelayConnectionTarget({
+            environmentId: sandboxEnvId,
+            label: "sbx stale-sleep-box",
+          }),
+        }),
+      );
+    });
+    await act(async () => {
+      await router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: sandboxEnvId, threadId: staleThreadId },
+      });
+    });
+
+    await expect.element(page.getByText("Finished checking.")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
+
+    await act(async () => {
+      await runAtomCommand(appAtomRegistry, environmentCatalog.setEnabled, {
+        environmentId: sandboxEnvId,
+        enabled: false,
+      });
+    });
+    invalidateSandboxStatus(ENVIRONMENT_ID, true);
+
+    await expect
+      .element(page.getByRole("button", { name: "Wake sandbox", exact: true }))
+      .toBeVisible();
+    await expect.element(page.getByText("Finished checking.")).toBeVisible();
+    await expect.element(page.getByText("Finished before sandbox slept")).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Stop generation" }))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByText("Thinking")).not.toBeInTheDocument();
+  } finally {
+    await act(async () => {
+      await runAtomCommand(appAtomRegistry, environmentCatalog.remove, sandboxEnvId);
     });
   }
 });

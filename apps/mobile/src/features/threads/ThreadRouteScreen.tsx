@@ -755,14 +755,10 @@ function ThreadRouteContent(
     selectedThreadDetailRef,
     selectedThreadProject,
     selectedEnvironmentConnection,
-    selectedEnvironmentRuntime,
   } = useThreadSelection();
   const routeSandboxSleepStatus = useAtomValue(liveSandboxSleepStatusByEnvironmentIdAtom, (map) =>
     selectedThread ? (map.get(selectedThread.environmentId) ?? null) : null,
   );
-  const selectedSandboxAsleepBeforeConnect =
-    routeSandboxSleepStatus === "asleep" &&
-    selectedEnvironmentRuntime?.connectionState !== "connected";
   const selectedEnvironmentLabel = useEnvironmentDisplayLabel(
     selectedEnvironmentConnection?.environmentId ?? null,
     selectedEnvironmentConnection?.environmentLabel ?? null,
@@ -807,7 +803,7 @@ function ThreadRouteContent(
     shellRequestId: selectedThread?.source.pendingRuntimeRequest?.id ?? null,
     shellPendingUserInput: selectedThread?.hasPendingUserInput === true,
     working:
-      !selectedSandboxAsleepBeforeConnect &&
+      !composer.suppressStaleActivity &&
       (composer.activeWorkStartedAt !== null || composer.isCompacting),
     run: composer.selectedThreadAnnouncedRun,
     detailBehind: composer.selectedThreadDetailBehindShell,
@@ -1329,10 +1325,11 @@ function ThreadRouteContent(
     environmentId: selectedThread?.environmentId ?? null,
     threadId: selectedThread?.id ?? null,
     preparing:
-      composer.selectedThreadActivityRun?.status === "preparing" ||
-      selectedThread?.runtime?.status === "preparing" ||
-      (selectedThreadCreation?.message.creation?.workspaceMode === "worktree" &&
-        selectedThreadCreation.outcome == null),
+      !composer.suppressStaleActivity &&
+      (composer.selectedThreadActivityRun?.status === "preparing" ||
+        selectedThread?.runtime?.status === "preparing" ||
+        (selectedThreadCreation?.message.creation?.workspaceMode === "worktree" &&
+          selectedThreadCreation.outcome == null)),
     hasWorktree: selectedThread?.worktreePath != null,
     retryablePreparation:
       selectedThreadDetail !== null &&
@@ -1349,10 +1346,13 @@ function ThreadRouteContent(
       })),
     ],
   });
+  const effectiveWorktreeSetup = composer.suppressStaleActivity ? null : worktreeSetup;
   const awaitingBootstrapTurn =
-    worktreeSetup !== null
-      ? worktreeSetup.phase === "running" && !worktreeSetupAgentStarted(worktreeSetup)
-      : (selectedThreadDetail?.runs.some((run) => run.status === "preparing") ?? false);
+    !composer.suppressStaleActivity &&
+    (effectiveWorktreeSetup !== null
+      ? effectiveWorktreeSetup.phase === "running" &&
+        !worktreeSetupAgentStarted(effectiveWorktreeSetup)
+      : (selectedThreadDetail?.runs.some((run) => run.status === "preparing") ?? false));
   const cancelWorktreeSetup = useAtomCommand(vcsEnvironment.cancelWorktreeSetup);
   const handleCancelWorktreeSetup = () => {
     if (!selectedThread) return;
@@ -1366,7 +1366,7 @@ function ThreadRouteContent(
       ? JSON.stringify([
           selectedThread.environmentId,
           selectedThread.id,
-          composer.interruptibleRunId ?? worktreeSetup?.startedAt,
+          composer.interruptibleRunId ?? effectiveWorktreeSetup?.startedAt,
         ])
       : null;
   const stopConfirmedRun = useStableCallback(async (target: string) => {
@@ -1647,9 +1647,10 @@ function ThreadRouteContent(
         pendingHandoff={composer.pendingHandoff}
         activityRun={composer.selectedThreadActivityRun}
         activeWorkStartedAt={
+          composer.suppressStaleActivity ||
           (routeSandboxSleepStatus === "asleep" && routeConnectionState !== "connected") ||
           creationState?.kind === "preparing" ||
-          (worktreeSetup !== null && setupTurnStartedAt === null)
+          (effectiveWorktreeSetup !== null && setupTurnStartedAt === null)
             ? null
             : composer.activeWorkStartedAt
         }
@@ -1660,9 +1661,9 @@ function ThreadRouteContent(
         providerSubagentStatus={composer.providerSubagentStatus}
         creationState={creationState}
         worktreeSetup={
-          worktreeSetup
+          effectiveWorktreeSetup
             ? {
-                snapshot: worktreeSetup,
+                snapshot: effectiveWorktreeSetup,
                 turnStarted: setupTurnStartedAt !== null,
                 onCancel: () => void handleCancelWorktreeSetup(),
                 onWorkLocally: setupMessage && selectedThreadProject ? handleWorkLocally : null,

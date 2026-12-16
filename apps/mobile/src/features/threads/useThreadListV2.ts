@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   buildBoringProjectFolderScopes,
   resolveProjectFolderNewThreadProject,
@@ -10,8 +11,10 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import {
   resolveOlderSettledScopes,
+  type ThreadListSandboxSleepLookup,
   type ThreadListV2ProjectFolders,
 } from "@t3tools/client-runtime/state/thread-list";
+import type { SandboxSleepState } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { useLocale, useMessages } from "gt-react-native";
@@ -19,6 +22,10 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
+import {
+  liveSandboxSleepStatusByEnvironmentIdAtom,
+  liveSandboxSleepThreadsByEnvironmentIdAtom,
+} from "../../state/sandbox";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import {
   buildThreadListV2Items,
@@ -156,8 +163,11 @@ function visibleReorderEnvironmentIdsForMask(
 function observeInbox(
   threads: Parameters<typeof threadListInboxReturns.observe>[0],
   _expiredGraceVersion: number,
+  sandboxSleepState: (thread: {
+    readonly environmentId: EnvironmentId;
+  }) => SandboxSleepState | null | undefined,
 ) {
-  return threadListInboxReturns.observe(threads);
+  return threadListInboxReturns.observe(threads, { sandboxSleepState });
 }
 
 /**
@@ -202,6 +212,12 @@ export function useThreadListV2(input: {
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
   );
+  const sleepStatusMap = useAtomValue(liveSandboxSleepStatusByEnvironmentIdAtom);
+  const sleepThreadsMap = useAtomValue(liveSandboxSleepThreadsByEnvironmentIdAtom);
+  const sandboxSleep = useMemo<ThreadListSandboxSleepLookup>(
+    () => ({ stateByEnvironmentId: sleepStatusMap, threadsByEnvironmentId: sleepThreadsMap }),
+    [sleepStatusMap, sleepThreadsMap],
+  );
   // A thread can stop working when the threads change, or when its exit grace expires.
   const inboxVersion = useSyncExternalStore(
     threadListInboxReturns.subscribe,
@@ -209,8 +225,12 @@ export function useThreadListV2(input: {
   );
   const inbox = useMemo(
     () =>
-      observeInbox(workingShelfEnabled && projectFolders === null ? threads : null, inboxVersion),
-    [threads, workingShelfEnabled, projectFolders, inboxVersion],
+      observeInbox(
+        workingShelfEnabled && projectFolders === null ? threads : null,
+        inboxVersion,
+        (thread) => sleepStatusMap.get(thread.environmentId) ?? null,
+      ),
+    [threads, workingShelfEnabled, projectFolders, inboxVersion, sleepStatusMap],
   );
   // Section order does not depend on reorder permissions, so host readiness updates skip re-sorting.
   const orderedReorderSections = useMemo(
@@ -329,6 +349,7 @@ export function useThreadListV2(input: {
         projectSortKeys,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
+        sandboxSleep,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
         settledShelfExpanded: input.settledShelfExpanded,
         selectedThreadKey: input.selectedThreadKey,
@@ -366,6 +387,7 @@ export function useThreadListV2(input: {
       projectSortKeys,
       inbox.returnedAt,
       inbox.isWorking,
+      sandboxSleep,
       input.snoozedShelfExpanded,
       input.settledShelfExpanded,
       input.selectedThreadKey,
@@ -428,6 +450,7 @@ export function useThreadListV2(input: {
       moveAvailability,
       shelfPreferencesLoading: !input.shelfPreferencesLoaded,
       groupHeadings: layout.groupHeadings,
+      sandboxSleep,
       resolve: messages,
     });
   }, [
@@ -443,6 +466,7 @@ export function useThreadListV2(input: {
     input.queuedThreadKeys,
     moveAvailability,
     input.shelfPreferencesLoaded,
+    sandboxSleep,
     messages,
   ]);
   return { layout, items, contentOnlyThreadKeys, olderSettledShelf };

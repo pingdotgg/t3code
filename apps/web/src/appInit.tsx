@@ -72,6 +72,7 @@ import { startI18n } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
+import { sandboxSleepStatesAtom } from "./state/sandbox";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { registerThreadMoveRouter } from "./state/threadMove";
 import {
@@ -181,6 +182,26 @@ function startDocumentTitle(router: AppRouter): void {
               scopeProjectRef(thread.environmentId, thread.projectId),
             ),
           );
+    const screenReaderWindowTitle = getClientSettings().screenReaderWindowTitle;
+    const sleepStates =
+      screenReaderWindowTitle && thread !== null
+        ? appAtomRegistry.get(sandboxSleepStatesAtom)
+        : null;
+    const sandboxSleepState =
+      thread !== null &&
+      sleepStates !== null &&
+      sleepStates.byEnvironmentId.has(thread.environmentId)
+        ? (sleepStates.byEnvironmentId.get(thread.environmentId) ?? null)
+        : null;
+    const sandboxSleepThread =
+      thread !== null && sleepStates !== null && sandboxSleepState === "asleep"
+        ? (sleepStates.sleepThreadsByEnvironmentId.get(thread.environmentId)?.get(thread.id) ??
+          null)
+        : null;
+    const statusThread =
+      thread === null || sandboxSleepState === null
+        ? thread
+        : { ...thread, sandboxSleepState, sandboxSleepThread };
     const title = resolveWindowTitle({
       appDisplayName: resolveServerBackedAppDisplayName({
         baseName: APP_BASE_NAME,
@@ -191,9 +212,9 @@ function startDocumentTitle(router: AppRouter): void {
       }),
       projectTitle: project?.isScratch ? m(msg("No project")) : (project?.title ?? null),
       threadTitle: thread?.title ?? null,
-      ...(getClientSettings().screenReaderWindowTitle && {
+      ...(screenReaderWindowTitle && {
         screenReader: {
-          threadStatus: windowTitleThreadStatus(thread),
+          threadStatus: windowTitleThreadStatus(statusThread),
         },
       }),
       desktop: isElectron,
@@ -203,6 +224,14 @@ function startDocumentTitle(router: AppRouter): void {
   };
   // The open thread's own shell, since the shell lists skip threads hidden by a tag filter.
   let unsubscribeOpenThread = () => {};
+  let unsubscribeSleepStates = () => {};
+  const watchSleepStates = () => {
+    unsubscribeSleepStates();
+    unsubscribeSleepStates =
+      openThreadRef !== null && !onGuestPage && getClientSettings().screenReaderWindowTitle
+        ? appAtomRegistry.subscribe(sandboxSleepStatesAtom, write)
+        : () => {};
+  };
   const watchOpenThread = () => {
     unsubscribeOpenThread();
     unsubscribeOpenThread =
@@ -212,6 +241,7 @@ function startDocumentTitle(router: AppRouter): void {
             environmentThreadShells.quietThreadShellAtom(openThreadRef),
             write,
           );
+    watchSleepStates();
   };
   // The draft store changes on every keystroke; only a new open thread matters here.
   const updateOpenThread = () => {
@@ -231,7 +261,10 @@ function startDocumentTitle(router: AppRouter): void {
   watchOpenThread();
   appAtomRegistry.subscribe(primaryServerConfigAtom, write, { immediate: true });
   appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
-  subscribeClientSettings(write);
+  subscribeClientSettings(() => {
+    watchSleepStates();
+    write();
+  });
   onCurrentMessagesChange(write);
   router.subscribe("onResolved", updateOpenThread);
   useComposerDraftStore.subscribe(updateOpenThread);

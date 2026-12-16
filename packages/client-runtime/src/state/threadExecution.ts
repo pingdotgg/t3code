@@ -320,6 +320,34 @@ export function deriveProviderSubagentStatus(
   };
 }
 
+export function reconcileSuppressedProviderSubagentStatus(
+  status: ProviderSubagentStatus | null,
+  options?: {
+    readonly completed?: boolean | undefined;
+    readonly completedAt?: string | null | undefined;
+  },
+): ProviderSubagentStatus {
+  if (status !== null && !isOrchestrationV2WorkActive(status.status)) {
+    return status;
+  }
+  const base: ProviderSubagentStatus = status ?? {
+    status: "idle",
+    startedAt: null,
+    completedAt: null,
+  };
+  if (options?.completed === true) {
+    return {
+      ...base,
+      status: "completed",
+      completedAt: options.completedAt ?? base.completedAt,
+    };
+  }
+  return {
+    ...base,
+    status: "idle",
+  };
+}
+
 export function deriveReportedModelSelection(projection: ThreadStructure): ModelSelection | null {
   const providerThread = projection.providerThreads.find(
     (candidate) =>

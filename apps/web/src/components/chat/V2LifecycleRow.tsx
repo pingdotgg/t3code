@@ -498,7 +498,7 @@ function SubagentTimelineLink(props: {
   const panel = threadId !== null || remoteOpener?.mode === "linked";
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
-  const requests = use(TimelineRowCtx).subagentRequests;
+  const { subagentRequests: requests, staleActivitySuppressed } = use(TimelineRowCtx);
   const request = !props.event && threadId ? requests?.get(threadId) : undefined;
   const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
   const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
@@ -567,12 +567,12 @@ function SubagentTimelineLink(props: {
           </>
         ) : (
           <>
-            <AgentElapsed agent={timing} />
+            {settled || !staleActivitySuppressed ? <AgentElapsed agent={timing} /> : null}
             {failed ? (
               <XIcon aria-hidden className="size-3.5 text-destructive" />
             ) : liveStatus === "completed" ? (
               <CheckIcon aria-hidden className="size-3.5 text-success" />
-            ) : settled || liveStatus === "idle" ? (
+            ) : settled || liveStatus === "idle" || staleActivitySuppressed ? (
               <CircleStopIcon aria-hidden className="size-3.5" />
             ) : (
               <Spinner size="sm" tone="muted" aria-label={statusLabel} />

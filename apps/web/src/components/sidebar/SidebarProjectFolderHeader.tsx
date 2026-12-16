@@ -1,7 +1,8 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
-import type { ContextMenuSource } from "@t3tools/contracts";
+import type { ContextMenuSource, EnvironmentId } from "@t3tools/contracts";
+import type { SandboxSleepStateSnapshot } from "../../state/sandbox";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo } from "react";
@@ -44,6 +45,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  sandboxEnvironmentIds?: ReadonlySet<EnvironmentId> | undefined;
+  sandboxSleepStates?: SandboxSleepStateSnapshot | undefined;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
   onContextMenu: (
@@ -60,15 +63,28 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const hasHiddenThreads = hiddenThreads.length > 0;
   const dot = hasHiddenThreads
     ? resolveSidebarFolderDot(
-        hiddenThreads.map((thread) => ({
-          ...thread,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-            ],
-          ),
-        })),
+        hiddenThreads.map((thread) => {
+          const sandboxSleepState =
+            props.sandboxEnvironmentIds?.has(thread.environmentId) === true
+              ? (props.sandboxSleepStates?.byEnvironmentId.get(thread.environmentId) ?? null)
+              : null;
+          const sandboxSleepThread =
+            sandboxSleepState === "asleep"
+              ? (props.sandboxSleepStates?.sleepThreadsByEnvironmentId
+                  .get(thread.environmentId)
+                  ?.get(thread.id) ?? null)
+              : null;
+          return {
+            ...thread,
+            lastVisitedAt: resolveThreadLastVisitedAt(
+              thread.lastVisitedAt,
+              localLastVisitedAtById[
+                scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
+              ],
+            ),
+            ...(sandboxSleepState !== null ? { sandboxSleepState, sandboxSleepThread } : {}),
+          };
+        }),
       )
     : null;
   const hasCount = collapsed && hiddenThreads.length > 0;

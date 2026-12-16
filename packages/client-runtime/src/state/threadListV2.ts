@@ -8,7 +8,14 @@ import {
   threadGroups,
   threadHasVisiblePullRequest,
 } from "./threadGroups.ts";
-import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  SandboxSleepThreadSnapshot,
+  ScopedProjectRef,
+  ThreadGroup,
+} from "@t3tools/contracts";
+import type { SandboxSleepState } from "./sandboxLogic.ts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import * as Schema from "effect/Schema";
@@ -479,13 +486,60 @@ export interface ThreadListV2ProjectFolder {
   readonly canShowLess: boolean;
 }
 
+export interface ThreadListSandboxSleepLookup {
+  readonly stateByEnvironmentId?: ReadonlyMap<EnvironmentId, SandboxSleepState> | undefined;
+  readonly threadsByEnvironmentId?:
+    | ReadonlyMap<EnvironmentId, ReadonlyMap<string, SandboxSleepThreadSnapshot>>
+    | undefined;
+}
+
+export function withThreadSandboxSleep<
+  T extends ThreadListRowStatusInput & {
+    readonly environmentId?: EnvironmentId | undefined;
+    readonly id?: string | undefined;
+  },
+>(
+  thread: T,
+  sandboxSleep: ThreadListSandboxSleepLookup | undefined,
+): T & Pick<ThreadListRowStatusInput, "sandboxSleepState" | "sandboxSleepThread"> {
+  if (thread.environmentId === undefined || sandboxSleep === undefined) return thread;
+  const rawSleepState = sandboxSleep.stateByEnvironmentId?.get(thread.environmentId);
+  const sandboxSleepState =
+    rawSleepState === "asleep" && thread.connectionPhase === "connected"
+      ? ("awake" as const)
+      : rawSleepState;
+  if (sandboxSleepState === undefined) return thread;
+  const sandboxSleepThread =
+    sandboxSleepState === "asleep" && thread.id !== undefined
+      ? (sandboxSleep.threadsByEnvironmentId?.get(thread.environmentId)?.get(thread.id) ?? null)
+      : null;
+  if (
+    thread.sandboxSleepState === sandboxSleepState &&
+    thread.sandboxSleepThread === sandboxSleepThread
+  ) {
+    return thread;
+  }
+  return {
+    ...thread,
+    sandboxSleepState,
+    sandboxSleepThread,
+  };
+}
+
 export function resolveProjectFolderDot(
-  threads: ReadonlyArray<ThreadListRowStatusInput>,
+  threads: ReadonlyArray<
+    ThreadListRowStatusInput & {
+      readonly environmentId?: EnvironmentId | undefined;
+      readonly id?: string | undefined;
+    }
+  >,
+  sandboxSleep?: ThreadListSandboxSleepLookup,
 ): ProjectFolderDot | null {
   let hasFailed = false;
   let hasUnread = false;
   let hasWorking = false;
-  for (const thread of threads) {
+  for (const rawThread of threads) {
+    const thread = withThreadSandboxSleep(rawThread, sandboxSleep);
     const status = resolveThreadListRowStatus(thread);
     if (
       status === "input" ||
@@ -508,6 +562,7 @@ export function buildProjectFolderSections(input: {
   readonly activeThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly startIndex: number;
   readonly selectedThreadKey: string | null;
+  readonly sandboxSleep?: ThreadListSandboxSleepLookup | undefined;
 }): {
   readonly folders: ThreadListV2ProjectFolder[];
   readonly visibleThreads: EnvironmentThreadShell[];
@@ -548,7 +603,7 @@ export function buildProjectFolderSections(input: {
       startIndex: input.startIndex + visibleThreads.length,
       rowCount: shown.length,
       hiddenCount: hiddenThreads.length,
-      dot: resolveProjectFolderDot(hiddenThreads),
+      dot: resolveProjectFolderDot(hiddenThreads, input.sandboxSleep),
       canShowLess: showAll && hidden.length > 0,
     });
     visibleThreads.push(...shown);
@@ -610,6 +665,7 @@ export function layoutThreadGroupSection(input: {
   readonly startIndex: number;
   readonly toggledGroupKeys: ReadonlySet<string> | undefined;
   readonly selectedThreadKey: string | null;
+  readonly sandboxSleep?: ThreadListSandboxSleepLookup | undefined;
 }) {
   const { threads, section } = input;
   const groups = threadGroups(threads);
@@ -651,7 +707,7 @@ export function layoutThreadGroupSection(input: {
           partial: (loadedGroups?.get(group.id)?.length ?? 0) > members.length,
           collapsed,
           active: selected !== undefined,
-          dot: collapsed ? resolveProjectFolderDot(members) : null,
+          dot: collapsed ? resolveProjectFolderDot(members, input.sandboxSleep) : null,
           pullRequestCount: members.filter(threadHasVisiblePullRequest).length,
           sharedWakeAt:
             section === "snoozed" && members.every((member) => member.snoozedUntil === wake)
@@ -920,14 +976,16 @@ function resolveThreadListV2ItemTimeLabel(
   item: ThreadListV2Item,
   showSnoozeWakeLabel: boolean,
   resolve: M,
+  sandboxSleep?: ThreadListSandboxSleepLookup,
 ): string {
   const { thread, variant, snoozed } = item;
   if (showSnoozeWakeLabel) return "";
+  const sleepThread = withThreadSandboxSleep(thread, sandboxSleep);
   if (
     variant !== "slim" &&
-    (resolveThreadListV2RowStatus(thread) !== "ready" ||
+    (resolveThreadListV2RowStatus(sleepThread) !== "ready" ||
       item.wokeAt !== null ||
-      hasUnseenCompletion(thread))
+      hasUnseenCompletion(sleepThread))
   )
     return "";
   const settledTimestamp =
@@ -957,6 +1015,7 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
   readonly queuedThreadKeys?: ReadonlySet<string>;
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
   readonly shelfPreferencesLoading?: boolean;
+  readonly sandboxSleep?: ThreadListSandboxSleepLookup | undefined;
   readonly resolve?: M;
 }): ThreadListV2ListItem<P>[] {
   const resolve = input.resolve ?? mFallback;
@@ -983,7 +1042,12 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
       key: `v2-thread:${item.thread.environmentId}:${item.thread.id}`,
       item,
       snoozeWakeLabelText,
-      timeLabel: resolveThreadListV2ItemTimeLabel(item, snoozeWakeLabelText !== undefined, resolve),
+      timeLabel: resolveThreadListV2ItemTimeLabel(
+        item,
+        snoozeWakeLabelText !== undefined,
+        resolve,
+        input.sandboxSleep,
+      ),
       snoozePresetMinute,
       showTrailingDivider: false,
       hasQueuedMessages:
@@ -1097,6 +1161,7 @@ export function buildThreadListV2Items(input: {
   readonly isListedSettled?: (thread: EnvironmentThreadShell) => boolean;
   /** Settled threads in scope that are not local (older settled threads not loaded). */
   readonly unloadedSettledCount?: number;
+  readonly sandboxSleep?: ThreadListSandboxSleepLookup | undefined;
 }): ThreadListV2Layout {
   const now = input.now;
   const pending =
@@ -1246,6 +1311,7 @@ export function buildThreadListV2Items(input: {
       activeThreads: orderedActive,
       startIndex: items.length,
       selectedThreadKey,
+      ...(input.sandboxSleep ? { sandboxSleep: input.sandboxSleep } : {}),
     });
     folders = built.folders;
     push(built.visibleThreads, { variant: "folder", snoozed: false, pinned: false });

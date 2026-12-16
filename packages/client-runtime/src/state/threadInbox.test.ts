@@ -8,11 +8,14 @@ import {
 } from "./threadInbox.ts";
 import {
   hasUnseenCompletion,
+  isCachedDetailStaleWorkingBehindShell,
+  isSandboxSleepStateSuppressingLiveWork,
   resolveAsleepThreadActivity,
   resolveThreadListRowStatus,
   resolveThreadListStatus,
   shouldRecedeThreadListRow,
 } from "./threadStatus.ts";
+import { resolveProjectFolderDot } from "./threadListV2.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -402,5 +405,188 @@ describe("resolveThreadListStatus", () => {
         sandboxSleepThread: { threadId: "t-1", status: "paused" },
       }),
     ).toBeNull();
+  });
+
+  it("suppresses stale waking state until connected and restores live state once connected", () => {
+    const staleWorking = {
+      ...idle,
+      connectionPhase: "reconnecting" as const,
+      runtime: { ...runtime, status: "running" as const },
+    };
+
+    expect(isSandboxSleepStateSuppressingLiveWork("waking", "reconnecting")).toBe(true);
+    expect(isSandboxSleepStateSuppressingLiveWork("waking", "connected")).toBe(false);
+    expect(isSandboxSleepStateSuppressingLiveWork("asleep", "connected")).toBe(false);
+
+    expect(
+      resolveThreadListStatus({
+        ...staleWorking,
+        sandboxSleepState: "waking",
+        sandboxSleepThread: null,
+      }),
+    ).toBe("ready");
+    expect(
+      resolveAsleepThreadActivity({
+        sandboxSleepState: "waking",
+        sandboxSleepThread: null,
+        connectionPhase: "reconnecting",
+      }),
+    ).toBe("idle");
+
+    expect(
+      resolveThreadListStatus({
+        ...staleWorking,
+        connectionPhase: "connected",
+        sandboxSleepState: "waking",
+        sandboxSleepThread: null,
+      }),
+    ).toBe("working");
+    expect(
+      resolveAsleepThreadActivity({
+        sandboxSleepState: "waking",
+        sandboxSleepThread: null,
+        connectionPhase: "connected",
+      }),
+    ).toBeNull();
+    // Stale "asleep" entry right after reconnect must not override connected live state.
+    expect(
+      resolveThreadListStatus({
+        ...staleWorking,
+        connectionPhase: "connected",
+        sandboxSleepState: "asleep",
+        sandboxSleepThread: { threadId: "t-1", status: "paused" },
+      }),
+    ).toBe("working");
+    expect(
+      resolveAsleepThreadActivity({
+        sandboxSleepState: "asleep",
+        sandboxSleepThread: { threadId: "t-1", status: "paused" },
+        connectionPhase: "connected",
+      }),
+    ).toBeNull();
+  });
+
+  it("detects cached running detail behind a settled thread shell", () => {
+    const runId = RunId.make("run-1");
+    const runningRuntime = { ...runtime, status: "running" as const, activeRunId: runId };
+    const completedShell = {
+      runtime: { ...runtime, status: "completed" as const, activeRunId: null },
+      latestRun: {
+        runId,
+        status: "completed" as const,
+        assistantMessageId: null,
+        requestedAt: "2026-06-01T00:00:00.000Z",
+        startedAt: "2026-06-01T00:00:01.000Z",
+        completedAt: "2026-06-01T00:05:00.000Z",
+      },
+    };
+    const runningDetailRun = {
+      runId,
+      status: "running" as const,
+      requestedAt: "2026-06-01T00:00:00.000Z",
+    };
+
+    expect(
+      isCachedDetailStaleWorkingBehindShell({
+        detailStatus: "cached",
+        detailRuntime: runningRuntime,
+        detailLatestRun: runningDetailRun,
+        shell: completedShell,
+      }),
+    ).toBe(true);
+
+    expect(
+      isCachedDetailStaleWorkingBehindShell({
+        detailStatus: "cached",
+        detailRuntime: null,
+        detailLatestRun: runningDetailRun,
+        detailRunlessWorkActive: true,
+        shell: completedShell,
+      }),
+    ).toBe(true);
+
+    expect(
+      isCachedDetailStaleWorkingBehindShell({
+        detailStatus: "live",
+        detailRuntime: runningRuntime,
+        detailLatestRun: runningDetailRun,
+        shell: completedShell,
+      }),
+    ).toBe(false);
+
+    expect(
+      isCachedDetailStaleWorkingBehindShell({
+        detailStatus: "cached",
+        detailRuntime: runningRuntime,
+        detailLatestRun: runningDetailRun,
+        shell: {
+          ...completedShell,
+          runtime: { ...runtime, status: "idle" as const, activeRunId: null },
+        },
+      }),
+    ).toBe(false);
+
+    expect(
+      isCachedDetailStaleWorkingBehindShell({
+        detailStatus: "cached",
+        detailRuntime: runningRuntime,
+        detailLatestRun: {
+          runId: RunId.make("run-2"),
+          status: "running",
+          requestedAt: "2026-06-01T00:06:00.000Z",
+        },
+        shell: completedShell,
+      }),
+    ).toBe(false);
+  });
+
+  it("suppresses Working shelf placement, grace timer, and folder working dot when sandbox is asleep or waking", () => {
+    const t = { ...thread("a", true), connectionPhase: "reconnecting" as const };
+    expect(isThreadWorking({ ...t, sandboxSleepState: "asleep" })).toBe(false);
+    expect(isThreadWorking({ ...t, sandboxSleepState: "waking" })).toBe(false);
+    expect(
+      isThreadWorking({ ...t, connectionPhase: "connected", sandboxSleepState: "waking" }),
+    ).toBe(true);
+
+    const tracker = createInboxReturnTracker();
+    const first = tracker.observe([thread("a", true)], { sandboxSleepState: () => "awake" });
+    expect(first.isWorking(thread("a", true))).toBe(true);
+
+    const asleep = tracker.observe([t], { sandboxSleepState: () => "asleep" });
+    expect(asleep.isWorking(t)).toBe(false);
+
+    expect(
+      resolveProjectFolderDot([t], {
+        stateByEnvironmentId: new Map([[environmentId, "asleep"]]),
+      }),
+    ).toBeNull();
+    expect(
+      resolveProjectFolderDot([t], {
+        stateByEnvironmentId: new Map([[environmentId, "asleep"]]),
+        threadsByEnvironmentId: new Map([
+          [environmentId, new Map([[t.id, { threadId: t.id, status: "paused" }]])],
+        ]),
+      }),
+    ).toBe("attention");
+    expect(
+      resolveProjectFolderDot([{ ...t, lastVisitedAt: "2026-06-01T00:00:00.000Z" }], {
+        stateByEnvironmentId: new Map([[environmentId, "asleep"]]),
+        threadsByEnvironmentId: new Map([
+          [
+            environmentId,
+            new Map([
+              [
+                t.id,
+                {
+                  threadId: t.id,
+                  status: "completed",
+                  updatedAt: "2026-06-01T00:05:00.000Z",
+                },
+              ],
+            ]),
+          ],
+        ]),
+      }),
+    ).toBe("unread");
   });
 });

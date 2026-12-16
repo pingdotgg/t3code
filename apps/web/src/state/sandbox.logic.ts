@@ -884,7 +884,9 @@ function summarizeDraftChatTitle(
 
 /** Collects live threads and drafts targeting a sandbox, ordered by activity and recency. */
 export function collectConnectedChatsForSandbox(input: {
-  readonly sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">;
+  readonly sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId"> & {
+    readonly status?: SandboxEntry["status"] | undefined;
+  };
   readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
   readonly hostEnvironmentId?: EnvironmentId | null;
   readonly threads: ReadonlyArray<SandboxConnectedChatThreadLike>;
@@ -892,6 +894,7 @@ export function collectConnectedChatsForSandbox(input: {
   readonly activeDispatches?: ReadonlyMap<string, SandboxConnectedChatDispatchLike>;
   readonly pendingSignIns?: ReadonlyMap<string, SandboxConnectedChatPendingSignInLike>;
 }): ReadonlyArray<SandboxConnectedChat> {
+  const sandboxAsleep = input.sandbox.status === "asleep";
   const matchedEnvIds = new Set(
     findMatchingSandboxEnvironmentIds({
       sandboxName: input.sandbox.name,
@@ -914,13 +917,14 @@ export function collectConnectedChatsForSandbox(input: {
     const pendingSignIn = input.pendingSignIns?.get(threadKey);
     const isWaitingAuth =
       dispatch?.phase === "waiting_auth" || pendingSignIn?.queuedPrompt === true;
-    const status: SandboxConnectedChatStatus = isConnectedChatThreadRunning(thread)
-      ? "running"
-      : isWaitingAuth
-        ? "waiting_auth"
-        : thread.settledOverride === "settled"
-          ? "settled"
-          : "active";
+    const status: SandboxConnectedChatStatus =
+      !sandboxAsleep && isConnectedChatThreadRunning(thread)
+        ? "running"
+        : isWaitingAuth
+          ? "waiting_auth"
+          : thread.settledOverride === "settled"
+            ? "settled"
+            : "active";
     chats.push({
       kind: "thread",
       key: threadKey,

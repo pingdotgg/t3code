@@ -1501,6 +1501,39 @@ describe("formatSandboxDisplayLabel", () => {
       threads: [makeThread("relay-thread", relayBoxEnv)],
     });
     expect(relayChats.map((chat) => chat.key)).toEqual([`${relayBoxEnv}:relay-thread`]);
+
+    const asleepChats = collectConnectedChatsForSandbox({
+      sandbox: { name: "dev-box", sshHost: "sbx-dev-box", status: "asleep" },
+      catalogEntries,
+      hostEnvironmentId: macEnv,
+      threads: [
+        makeThread("stale-running", devBoxEnv, {
+          runtime: {
+            status: "running",
+            activeRunId: null,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerName: "codex",
+            lastError: null,
+            updatedAt: "2026-12-07T11:00:00.000Z",
+          },
+        }),
+        makeThread("stale-settled-running", devBoxEnv, {
+          settledOverride: "settled",
+          runtime: {
+            status: "running",
+            activeRunId: null,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerName: "codex",
+            lastError: null,
+            updatedAt: "2026-12-07T11:00:00.000Z",
+          },
+        }),
+      ],
+    });
+    expect(asleepChats.map((chat) => ({ threadId: chat.threadId, status: chat.status }))).toEqual([
+      { threadId: ThreadId.make("stale-running"), status: "active" },
+      { threadId: ThreadId.make("stale-settled-running"), status: "settled" },
+    ]);
   });
 
   it("selects local/primary host first and falls back to connected non-sandbox relay hosts", () => {

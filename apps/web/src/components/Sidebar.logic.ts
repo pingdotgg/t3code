@@ -11,13 +11,16 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
+  isSandboxSleepStateSuppressingLiveWork,
+  resolveThreadListRowStatus,
   resolveThreadListStatus,
   type ThreadListStatusInput,
 } from "@t3tools/client-runtime/state/thread-status";
+import type { SandboxSleepState } from "@t3tools/client-runtime/state/sandbox-logic";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   isAtomCommandInterrupted,
@@ -29,6 +32,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ResolvedKeybindingsConfig,
+  type SandboxSleepThreadSnapshot,
   type ScopedProjectRef,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -877,7 +881,7 @@ export function buildBulkUnpinContextMenuItem(input: {
 
 export interface ThreadStatusPill {
   /** A `msg()` string; render it through `useMessages()`. */
-  label: string;
+  label: string | Msg;
   colorClass: string;
   dotClass: string;
   pulse: boolean;
@@ -899,6 +903,8 @@ type ThreadStatusInput = Pick<
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   blockedOnThreadWait?: boolean | undefined;
+  sandboxSleepState?: SandboxSleepState | null | undefined;
+  sandboxSleepThread?: SandboxSleepThreadSnapshot | null | undefined;
 };
 
 // Read at event time: subscribing Sidebar to terminal or modifier state re-renders every row.
@@ -1273,6 +1279,74 @@ export function resolveThreadStatusPill(input: {
   thread: ThreadStatusInput;
 }): ThreadStatusPill | null {
   const { thread } = input;
+
+  if (isSandboxSleepStateSuppressingLiveWork(thread.sandboxSleepState, thread.connectionPhase)) {
+    const status = resolveThreadListRowStatus(thread);
+    switch (status) {
+      case "approval":
+        return {
+          label: msg("Pending Approval"),
+          colorClass: "text-amber-600 dark:text-amber-300/90",
+          dotClass: "bg-amber-500 dark:bg-amber-300/90",
+          pulse: false,
+        };
+      case "input":
+        return {
+          label: msg("Awaiting Input"),
+          colorClass: "text-indigo-600 dark:text-indigo-300/90",
+          dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
+          pulse: false,
+        };
+      case "request":
+        return {
+          label: msg("Guest Request"),
+          colorClass: "text-guest-foreground",
+          dotClass: "bg-guest",
+          pulse: false,
+        };
+      case "paused":
+        return {
+          label: msg({ context: "thread status: paused when sandbox slept" })`Paused`,
+          colorClass: "text-amber-600 dark:text-amber-300/90",
+          dotClass: "bg-amber-500 dark:bg-amber-300/90",
+          pulse: false,
+        };
+      case "failed":
+      case "limited":
+        return {
+          label: msg("Failed"),
+          colorClass: "text-red-600 dark:text-red-300/90",
+          dotClass: "bg-red-500 dark:bg-red-300/90",
+          pulse: false,
+        };
+      case "ready": {
+        const hasPlanReadyPrompt =
+          !thread.hasPendingUserInput &&
+          thread.interactionMode === "plan" &&
+          isLatestRunSettled(thread.latestRun, thread.runtime) &&
+          thread.hasActionableProposedPlan;
+        if (hasPlanReadyPrompt) {
+          return {
+            label: msg("Plan Ready"),
+            colorClass: "text-violet-600 dark:text-violet-300/90",
+            dotClass: "bg-violet-500 dark:bg-violet-300/90",
+            pulse: false,
+          };
+        }
+        if (hasUnseenCompletion(thread)) {
+          return {
+            label: msg("Completed"),
+            colorClass: "text-emerald-600 dark:text-emerald-300/90",
+            dotClass: "bg-emerald-500 dark:bg-emerald-300/90",
+            pulse: false,
+          };
+        }
+        return null;
+      }
+      default:
+        return null;
+    }
+  }
 
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return {

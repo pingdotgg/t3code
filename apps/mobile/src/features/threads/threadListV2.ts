@@ -32,7 +32,9 @@ import {
   layoutThreadListV2RowMenuActions,
   partitionThreadList,
   threadGroupHeadingsEqual,
+  type ThreadListSandboxSleepLookup,
   withThreadGroupHeadings,
+  withThreadSandboxSleep,
   type ThreadListSection,
   type ThreadListV2GroupHeading,
   type ThreadListV2GroupHeadingPlacement,
@@ -511,14 +513,16 @@ function resolveThreadListV2ItemTimeLabel(
   item: ThreadListV2Item,
   showSnoozeWakeLabel: boolean,
   resolve: MessageResolver,
+  sandboxSleep?: ThreadListSandboxSleepLookup,
 ): string {
   const { thread, variant, snoozed } = item;
   if (showSnoozeWakeLabel) return "";
+  const sleepThread = withThreadSandboxSleep(thread, sandboxSleep);
   if (
     variant !== "slim" &&
-    (resolveThreadListV2RowStatus(thread) !== "ready" ||
+    (resolveThreadListV2RowStatus(sleepThread) !== "ready" ||
       item.wokeAt !== null ||
-      hasUnseenCompletion(thread))
+      hasUnseenCompletion(sleepThread))
   )
     return "";
   const settledTimestamp =
@@ -552,6 +556,7 @@ export function buildThreadListV2ListItems(input: {
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
   readonly shelfPreferencesLoading?: boolean;
   readonly groupHeadings?: ThreadListV2Layout["groupHeadings"];
+  readonly sandboxSleep?: ThreadListSandboxSleepLookup | undefined;
   readonly resolve?: MessageResolver;
 }): ThreadListV2ListItem[] {
   const resolve = input.resolve ?? m;
@@ -592,7 +597,12 @@ export function buildThreadListV2ListItems(input: {
       key: `v2-thread:${item.thread.environmentId}:${item.thread.id}`,
       item,
       snoozeWakeLabelText,
-      timeLabel: resolveThreadListV2ItemTimeLabel(item, snoozeWakeLabelText !== undefined, resolve),
+      timeLabel: resolveThreadListV2ItemTimeLabel(
+        item,
+        snoozeWakeLabelText !== undefined,
+        resolve,
+        input.sandboxSleep,
+      ),
       snoozePresetMinute,
       showTrailingDivider: false,
       hasQueuedMessages:
@@ -721,6 +731,7 @@ export function buildThreadListV2Items(input: {
   readonly unloadedSettledCount?: number;
   /** Groups toggled away from how their section starts (see threadGroupCollapseKey). */
   readonly toggledGroupKeys?: ReadonlySet<string>;
+  readonly sandboxSleep?: ThreadListSandboxSleepLookup | undefined;
 }): ThreadListV2Layout {
   const now = input.now;
   const pending =
@@ -860,6 +871,7 @@ export function buildThreadListV2Items(input: {
             startIndex: items.length,
             toggledGroupKeys: input.toggledGroupKeys,
             selectedThreadKey,
+            ...(input.sandboxSleep ? { sandboxSleep: input.sandboxSleep } : {}),
           });
     groupHeadings.push(...grouped.headings);
     for (const thread of grouped.threads) {
@@ -885,6 +897,7 @@ export function buildThreadListV2Items(input: {
           activeThreads: orderedActive,
           startIndex: items.length,
           selectedThreadKey,
+          ...(input.sandboxSleep ? { sandboxSleep: input.sandboxSleep } : {}),
         });
   if (builtFolders) {
     push("active", builtFolders.visibleThreads, {

@@ -5,6 +5,7 @@ import {
   RelayConnectionTarget,
   type ConnectionCatalogEntry,
   type EnvironmentConnectionPresentation,
+  type EnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -79,7 +80,6 @@ import { readEnvironmentProviders } from "./environments";
 import { environmentPresentations } from "./presentation";
 import { localEnvironmentIdAtom, primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { projectEnvironment } from "./projects";
-import { useEnvironmentQuerySelector } from "./query";
 import {
   collectMatchedSandboxEnvironmentIds,
   collectSandboxEnvironmentIds,
@@ -1181,7 +1181,131 @@ async function linkSandboxProjectToSourceProject(input: {
 
 const EMPTY_SANDBOX_STATUS_INPUT: SandboxStatusInput = {};
 const SANDBOX_ASLEEP_STATUS_REFRESH_COOLDOWN_MS = 15_000;
-const sandboxAsleepStatusRefreshTimestamps = new Map<string, number>();
+const SANDBOX_DISCONNECT_REFRESH_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000] as const;
+const sandboxDisconnectLastRefreshAt = new Map<EnvironmentId, number>();
+
+interface DisconnectRefreshHostState {
+  readonly registrations: Set<{ readonly key: string }>;
+  lastObservedNames: Set<string>;
+  retryIndex: number;
+  initialFired: boolean;
+  lastTriggeredAt: number;
+  timer: ReturnType<typeof globalThis.setTimeout> | null;
+}
+
+const disconnectRefreshHosts = new Map<EnvironmentId, DisconnectRefreshHostState>();
+
+function scheduleDisconnectRefresh(
+  hostEnvironmentId: EnvironmentId,
+  state: DisconnectRefreshHostState,
+  delayMs: number,
+): void {
+  if (state.timer !== null) {
+    globalThis.clearTimeout(state.timer);
+    state.timer = null;
+  }
+  if (state.registrations.size === 0) return;
+  state.timer = globalThis.setTimeout(() => {
+    state.timer = null;
+    if (state.registrations.size === 0) return;
+    const now = Date.now();
+    state.lastTriggeredAt = now;
+    sandboxDisconnectLastRefreshAt.set(hostEnvironmentId, now);
+    invalidateSandboxStatus(hostEnvironmentId, true);
+    if (!state.initialFired) {
+      state.initialFired = true;
+      scheduleDisconnectRefresh(
+        hostEnvironmentId,
+        state,
+        SANDBOX_DISCONNECT_REFRESH_RETRY_DELAYS_MS[0]!,
+      );
+      return;
+    }
+    state.retryIndex += 1;
+    if (state.retryIndex < SANDBOX_DISCONNECT_REFRESH_RETRY_DELAYS_MS.length) {
+      scheduleDisconnectRefresh(
+        hostEnvironmentId,
+        state,
+        SANDBOX_DISCONNECT_REFRESH_RETRY_DELAYS_MS[state.retryIndex]!,
+      );
+    }
+  }, delayMs);
+}
+
+function registerSandboxDisconnectRefresh(
+  hostEnvironmentId: EnvironmentId,
+  key: string,
+): () => void {
+  const names = key.split("\n");
+  let state = disconnectRefreshHosts.get(hostEnvironmentId);
+  if (!state) {
+    state = {
+      registrations: new Set(),
+      lastObservedNames: new Set(),
+      retryIndex: 0,
+      initialFired: false,
+      lastTriggeredAt: sandboxDisconnectLastRefreshAt.get(hostEnvironmentId) ?? 0,
+      timer: null,
+    };
+    disconnectRefreshHosts.set(hostEnvironmentId, state);
+  }
+  const registration = { key };
+  state.registrations.add(registration);
+  const hasNewTarget = names.some((name) => !state.lastObservedNames.has(name));
+  state.lastObservedNames = new Set(names);
+
+  if (hasNewTarget) {
+    state.retryIndex = 0;
+    const now = Date.now();
+    const elapsed = now - state.lastTriggeredAt;
+    if (elapsed >= SANDBOX_ASLEEP_STATUS_REFRESH_COOLDOWN_MS) {
+      state.initialFired = true;
+      state.lastTriggeredAt = now;
+      sandboxDisconnectLastRefreshAt.set(hostEnvironmentId, now);
+      invalidateSandboxStatus(hostEnvironmentId, true);
+      scheduleDisconnectRefresh(
+        hostEnvironmentId,
+        state,
+        SANDBOX_DISCONNECT_REFRESH_RETRY_DELAYS_MS[0]!,
+      );
+    } else {
+      state.initialFired = false;
+      scheduleDisconnectRefresh(
+        hostEnvironmentId,
+        state,
+        SANDBOX_ASLEEP_STATUS_REFRESH_COOLDOWN_MS - elapsed,
+      );
+    }
+  } else if (
+    state.timer === null &&
+    (!state.initialFired || state.retryIndex < SANDBOX_DISCONNECT_REFRESH_RETRY_DELAYS_MS.length)
+  ) {
+    const now = Date.now();
+    const elapsed = now - state.lastTriggeredAt;
+    const targetDelay = !state.initialFired
+      ? SANDBOX_ASLEEP_STATUS_REFRESH_COOLDOWN_MS
+      : SANDBOX_DISCONNECT_REFRESH_RETRY_DELAYS_MS[state.retryIndex]!;
+    scheduleDisconnectRefresh(hostEnvironmentId, state, Math.max(0, targetDelay - elapsed));
+  }
+
+  return () => {
+    const current = disconnectRefreshHosts.get(hostEnvironmentId);
+    if (!current) return;
+    current.registrations.delete(registration);
+    if (current.registrations.size === 0) {
+      if (current.timer !== null) {
+        globalThis.clearTimeout(current.timer);
+        current.timer = null;
+      }
+      queueMicrotask(() => {
+        const latest = disconnectRefreshHosts.get(hostEnvironmentId);
+        if (latest && latest.registrations.size === 0) {
+          disconnectRefreshHosts.delete(hostEnvironmentId);
+        }
+      });
+    }
+  };
+}
 
 const wakingSandboxNamesAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
   Atom.keepAlive,
@@ -1392,28 +1516,29 @@ export interface SandboxSleepStateSnapshot {
   >;
 }
 
-/**
- * Combines live connection presentations, local waking overrides, and cached `sbx status` results
- * into uniform per-environment and per-sandbox sleep states (`awake`, `asleep`, `waking`, `deleted`).
- */
-export function useSandboxSleepStates(
-  hostEnvironmentId: EnvironmentId | null,
-): SandboxSleepStateSnapshot {
-  const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const wakingNames = useWakingSandboxNames();
-  const persistedSandboxIds = useAtomValue(persistedSandboxIdsAtom);
-  const persistedSandboxNames = useAtomValue(persistedSandboxNamesAtom);
-  const persistedDeletedSandboxIds = useAtomValue(persistedDeletedSandboxIdsAtom);
-  const statusData: SandboxStatusResult | null = useEnvironmentQuerySelector(
-    hostEnvironmentId === null
-      ? null
-      : sandboxEnvironment.status({
-          environmentId: hostEnvironmentId,
-          input: EMPTY_SANDBOX_STATUS_INPUT,
-        }),
-    selectEnvironmentQueryData,
-  );
+function computeSandboxSleepStateSnapshot(input: {
+  readonly hostEnvironmentId: EnvironmentId | null;
+  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>;
+  readonly wakingNames: ReadonlySet<string>;
+  readonly persistedSandboxIds: ReadonlySet<EnvironmentId>;
+  readonly persistedSandboxNames: ReadonlyMap<EnvironmentId, string>;
+  readonly persistedDeletedSandboxIds: ReadonlySet<EnvironmentId>;
+  readonly statusData: SandboxStatusResult | null;
+}): {
+  readonly snapshot: SandboxSleepStateSnapshot;
+  readonly statusRefreshKey: string | null;
+} {
+  const {
+    hostEnvironmentId,
+    catalogEntries,
+    presentations,
+    wakingNames,
+    persistedSandboxIds,
+    persistedSandboxNames,
+    persistedDeletedSandboxIds,
+    statusData,
+  } = input;
   const statusAuthoritative = statusData?.available === true && statusData.error === null;
 
   const sandboxEntryByName = new Map<string, SandboxEntry>();
@@ -1430,9 +1555,7 @@ export function useSandboxSleepStates(
     string,
     {
       readonly environmentId: EnvironmentId;
-      readonly presentation: ReturnType<typeof presentations.get> extends infer V
-        ? NonNullable<V>
-        : never;
+      readonly presentation: EnvironmentPresentation;
     }
   >();
   const recordPresentation = (name: string, envId: EnvironmentId) => {
@@ -1486,7 +1609,7 @@ export function useSandboxSleepStates(
     name: string,
     envId: EnvironmentId | null,
     sandboxStatus: SandboxEntry["status"] | null,
-    presentation: ReturnType<typeof presentations.get> | undefined,
+    presentation: EnvironmentPresentation | undefined,
   ) =>
     !wakingNames.has(name) &&
     presentation?.connection.phase !== "connected" &&
@@ -1530,7 +1653,7 @@ export function useSandboxSleepStates(
     EnvironmentId,
     ReadonlyMap<string, SandboxSleepThreadSnapshot>
   >();
-  let statusRefreshTarget: string | null = null;
+  const refreshTargets = new Set<string>();
   for (const [envId, name] of sandboxNameByEnvironmentId) {
     const presentation = presentations.get(envId);
     const sandbox = sandboxEntryByEnvironmentId.get(envId) ?? sandboxEntryByName.get(name);
@@ -1546,7 +1669,6 @@ export function useSandboxSleepStates(
       }
     }
     if (
-      statusRefreshTarget === null &&
       presentation?.entry.enabled &&
       shouldRefreshSandboxStatusOnDisconnect({
         sandboxStatus,
@@ -1554,27 +1676,78 @@ export function useSandboxSleepStates(
         connectionError: presentation.connection.error,
       })
     ) {
-      statusRefreshTarget = name;
+      refreshTargets.add(name);
     }
   }
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes cached sbx status when a sandbox disconnects or reports asleep/deleted
-  useEffect(() => {
-    if (hostEnvironmentId === null || statusRefreshTarget === null) return;
-    const key = `${hostEnvironmentId}:${statusRefreshTarget}`;
-    const now = Date.now();
-    const lastRefreshAt = sandboxAsleepStatusRefreshTimestamps.get(key) ?? 0;
-    if (now - lastRefreshAt < SANDBOX_ASLEEP_STATUS_REFRESH_COOLDOWN_MS) return;
-    sandboxAsleepStatusRefreshTimestamps.set(key, now);
-    invalidateSandboxStatus(hostEnvironmentId, true);
-  }, [hostEnvironmentId, statusRefreshTarget]);
+  const statusRefreshKey = refreshTargets.size > 0 ? [...refreshTargets].sort().join("\n") : null;
 
   return {
-    byEnvironmentId,
-    bySandboxName,
-    sandboxNameByEnvironmentId,
-    sleepThreadsByEnvironmentId,
+    snapshot: {
+      byEnvironmentId,
+      bySandboxName,
+      sandboxNameByEnvironmentId,
+      sleepThreadsByEnvironmentId,
+    },
+    statusRefreshKey,
   };
+}
+
+const sandboxSleepStateSnapshotAtomFamily = Atom.family((hostEnvironmentId: EnvironmentId | null) =>
+  Atom.make((get) => {
+    const catalogEntries = get(environmentCatalog.catalogValueAtom).entries;
+    const presentations = get(environmentPresentations.presentationsAtom);
+    const wakingNames = get(wakingSandboxNamesAtom);
+    const persistedSandboxIds = get(persistedSandboxIdsAtom);
+    const persistedSandboxNames = get(persistedSandboxNamesAtom);
+    const persistedDeletedSandboxIds = get(persistedDeletedSandboxIdsAtom);
+    const statusData: SandboxStatusResult | null =
+      hostEnvironmentId === null
+        ? null
+        : selectEnvironmentQueryData(
+            get(
+              sandboxEnvironment.status({
+                environmentId: hostEnvironmentId,
+                input: EMPTY_SANDBOX_STATUS_INPUT,
+              }),
+            ),
+          );
+    return computeSandboxSleepStateSnapshot({
+      hostEnvironmentId,
+      catalogEntries,
+      presentations,
+      wakingNames,
+      persistedSandboxIds,
+      persistedSandboxNames,
+      persistedDeletedSandboxIds,
+      statusData,
+    });
+  }).pipe(Atom.withLabel(`sandbox:sleep-state-snapshot:${String(hostEnvironmentId ?? "")}`)),
+);
+
+export const sandboxSleepStatesAtom = Atom.make((get) => {
+  const hostEnvironmentId = get(sandboxHostEnvironmentIdAtom);
+  return get(sandboxSleepStateSnapshotAtomFamily(hostEnvironmentId)).snapshot;
+}).pipe(Atom.withLabel("sandbox:sleep-states"));
+
+/**
+ * Combines live connection presentations, local waking overrides, and cached `sbx status` results
+ * into uniform per-environment and per-sandbox sleep states (`awake`, `asleep`, `waking`, `deleted`).
+ */
+export function useSandboxSleepStates(
+  hostEnvironmentId: EnvironmentId | null,
+): SandboxSleepStateSnapshot {
+  const { snapshot, statusRefreshKey } = useAtomValue(
+    sandboxSleepStateSnapshotAtomFamily(hostEnvironmentId),
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes cached sbx status (with bounded retries) when a sandbox disconnects or reports asleep/deleted
+  useEffect(() => {
+    if (hostEnvironmentId === null || statusRefreshKey === null) return;
+    return registerSandboxDisconnectRefresh(hostEnvironmentId, statusRefreshKey);
+  }, [hostEnvironmentId, statusRefreshKey]);
+
+  return snapshot;
 }
 
 export interface WakeableSandboxTarget {

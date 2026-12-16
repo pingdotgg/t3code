@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -63,6 +64,7 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
+import { sandboxSleepInfoByEnvironmentIdAtom } from "../../state/sandbox.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -1167,7 +1169,26 @@ function ThreadListRowView(props: ThreadRowData) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const { item, context } = props;
-  const { thread, variant } = item.item;
+  const { thread: rawThread, variant } = item.item;
+  const sandboxSleepState = useAtomValue(sandboxSleepInfoByEnvironmentIdAtom, (info) =>
+    info.stateByEnvironmentId.get(rawThread.environmentId),
+  );
+  const sandboxSleepThread = useAtomValue(
+    sandboxSleepInfoByEnvironmentIdAtom,
+    (info) => info.threadsByEnvironmentId.get(rawThread.environmentId)?.get(rawThread.id) ?? null,
+  );
+  const normalizedSleepState =
+    sandboxSleepState === "asleep" && rawThread.connectionPhase === "connected"
+      ? ("awake" as const)
+      : sandboxSleepState;
+  const thread =
+    normalizedSleepState === undefined
+      ? rawThread
+      : {
+          ...rawThread,
+          sandboxSleepState: normalizedSleepState,
+          sandboxSleepThread: normalizedSleepState === "asleep" ? sandboxSleepThread : null,
+        };
   const snoozedRow = item.item.snoozed;
   const project = context.project;
   const canOperate = context.canOperate;

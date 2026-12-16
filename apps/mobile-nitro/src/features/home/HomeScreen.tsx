@@ -3,6 +3,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import type { SandboxSleepState } from "@t3tools/client-runtime/state/sandbox-logic";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
@@ -102,6 +103,7 @@ import {
 } from "../../platform/startupTrace.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentDisplayLabelsAtom } from "../../state/environments.ts";
+import { sandboxSleepInfoByEnvironmentIdAtom } from "../../state/sandbox.ts";
 import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
@@ -472,8 +474,11 @@ function useThreadListSearchMatches(input: {
 function observeInbox(
   threads: Parameters<typeof threadListInboxReturns.observe>[0],
   _expiredGraceVersion: number,
+  sandboxSleepState: (thread: {
+    readonly environmentId: EnvironmentId;
+  }) => SandboxSleepState | null | undefined,
 ) {
-  return threadListInboxReturns.observe(threads);
+  return threadListInboxReturns.observe(threads, { sandboxSleepState });
 }
 
 const STATUS_SHOW_DELAY_MS = 800;
@@ -810,14 +815,26 @@ function ChatsContent() {
     preferences.threadListCollapsedProjectFolders,
     showAllFolderKeys,
   ]);
+  const sandboxSleepInfo = useAtomValue(sandboxSleepInfoByEnvironmentIdAtom);
   // A thread can stop working when the threads change, or when its exit grace expires.
   const inboxVersion = useSyncExternalStore(
     threadListInboxReturns.subscribe,
     threadListInboxReturns.getSnapshot,
   );
   const inbox = useMemo(
-    () => observeInbox(workingShelfEnabled && !boringSidebarEnabled ? threads : null, inboxVersion),
-    [threads, workingShelfEnabled, boringSidebarEnabled, inboxVersion],
+    () =>
+      observeInbox(
+        workingShelfEnabled && !boringSidebarEnabled ? threads : null,
+        inboxVersion,
+        (thread) => sandboxSleepInfo.stateByEnvironmentId.get(thread.environmentId) ?? null,
+      ),
+    [
+      threads,
+      workingShelfEnabled,
+      boringSidebarEnabled,
+      inboxVersion,
+      sandboxSleepInfo.stateByEnvironmentId,
+    ],
   );
   const {
     settlementEnvironmentIds,
@@ -886,6 +903,7 @@ function ChatsContent() {
         projectSortKeys,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
+        sandboxSleep: sandboxSleepInfo,
         snoozedShelfExpanded,
         settledShelfExpanded,
         selectedThreadKey,
@@ -909,6 +927,7 @@ function ChatsContent() {
       projectFolders,
       projectSortKeys,
       inbox,
+      sandboxSleepInfo,
       snoozedShelfExpanded,
       settledShelfExpanded,
     ],
@@ -946,6 +965,7 @@ function ChatsContent() {
         snoozeLabelNow,
         snoozeEnvironmentIds,
         moveAvailability,
+        sandboxSleep: sandboxSleepInfo,
         resolve: m,
       }),
     [
@@ -957,6 +977,7 @@ function ChatsContent() {
       snoozeLabelNow,
       snoozeEnvironmentIds,
       moveAvailability,
+      sandboxSleepInfo,
       m,
     ],
   );

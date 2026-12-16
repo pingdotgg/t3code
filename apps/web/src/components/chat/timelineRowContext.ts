@@ -109,6 +109,8 @@ export interface TimelineRowSharedState {
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;
+  /** Suppresses stale cached live indicators (streaming, thinking, subagent spinners) while asleep or behind shell. */
+  staleActivitySuppressed?: boolean;
 }
 
 export interface TimelineRowActivityState {

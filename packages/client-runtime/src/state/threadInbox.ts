@@ -1,5 +1,7 @@
 // oxlint-disable effecttsgo/global-timers -- Shelf placement timers run in web and native clients, outside an Effect runtime.
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
+import type { SandboxSleepState } from "./sandboxLogic.ts";
+import { isSandboxSleepStateSuppressingLiveWork } from "./threadStatus.ts";
 import {
   activeOrderKeyAt,
   sortActiveThreadsByOrderKey,
@@ -18,9 +20,18 @@ type WorkingThreadInput = Pick<
   | "latestRun"
   | "runtime"
   | "remoteWorking"
->;
+> & {
+  readonly connectionPhase?: EnvironmentThreadShell["connectionPhase"] | undefined;
+  readonly sandboxSleepState?: SandboxSleepState | null | undefined;
+};
 
-export function isThreadWorking(thread: WorkingThreadInput): boolean {
+function isThreadWorkingWithSleepState(
+  thread: WorkingThreadInput,
+  sandboxSleepState: SandboxSleepState | null | undefined,
+): boolean {
+  if (isSandboxSleepStateSuppressingLiveWork(sandboxSleepState, thread.connectionPhase)) {
+    return false;
+  }
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return false;
   if (thread.pendingSubagentRequest != null) return false;
   if (thread.remoteWorking) return true;
@@ -35,6 +46,10 @@ export function isThreadWorking(thread: WorkingThreadInput): boolean {
     run.status !== "waiting" &&
     thread.runtime?.activeRunId !== run.runId;
   return !(thread.interactionMode === "plan" && thread.hasActionableProposedPlan && runSettled);
+}
+
+export function isThreadWorking(thread: WorkingThreadInput): boolean {
+  return isThreadWorkingWithSleepState(thread, thread.sandboxSleepState);
 }
 
 /**
@@ -263,16 +278,31 @@ export function createInboxReturnTracker() {
       };
     },
     getSnapshot: () => version,
-    observe(threads: readonly TrackedInboxThread[] | null): {
+    observe(
+      threads: readonly TrackedInboxThread[] | null,
+      options?: {
+        readonly sandboxSleepState?: (
+          thread: ThreadKeyInput,
+        ) => SandboxSleepState | null | undefined;
+      },
+    ): {
       readonly isWorking: (thread: WorkingThreadInput & ThreadKeyInput) => boolean;
       readonly returnedAt: (thread: ThreadKeyInput) => number | undefined;
     } {
+      const resolveSleepState = options?.sandboxSleepState;
       if (threads === null) {
         clearTimeout(timer);
         timer = undefined;
         states.clear();
         returns.clear();
-        return { isWorking: isThreadWorking, returnedAt: () => undefined };
+        return {
+          isWorking: (thread) =>
+            isThreadWorkingWithSleepState(
+              thread,
+              resolveSleepState?.(thread) ?? thread.sandboxSleepState,
+            ),
+          returnedAt: () => undefined,
+        };
       }
       const present = new Set<string>();
       const at = now();
@@ -282,7 +312,14 @@ export function createInboxReturnTracker() {
         const key = keyOf(thread);
         present.add(key);
         const previous = states.get(key);
-        const actual = isThreadWorking(thread);
+        const sleepState = resolveSleepState?.(thread) ?? thread.sandboxSleepState;
+        const suppressedBySleep = isSandboxSleepStateSuppressingLiveWork(
+          sleepState,
+          thread.connectionPhase,
+        );
+        const actual = suppressedBySleep
+          ? false
+          : isThreadWorkingWithSleepState(thread, sleepState);
         const placement =
           actual || previous?.working
             ? JSON.stringify([
@@ -321,7 +358,13 @@ export function createInboxReturnTracker() {
         const completedAt =
           endedAt !== previous?.endedAt ? endedAt : (previous.pending?.completedAt ?? null);
         const pending =
-          !actual && previous?.working && !actionable && !moved && !excluded && !endedLongAgo
+          !actual &&
+          !suppressedBySleep &&
+          previous?.working &&
+          !actionable &&
+          !moved &&
+          !excluded &&
+          !endedLongAgo
             ? { deadline: previous.pending?.deadline ?? at + WORKING_EXIT_GRACE_MS, completedAt }
             : null;
         const working = actual || (pending !== null && pending.deadline > at);
@@ -348,7 +391,12 @@ export function createInboxReturnTracker() {
       states.forEach((state, key) => observedWorking.set(key, state.working));
       const observedReturns = new Map(returns);
       return {
-        isWorking: (thread) => observedWorking.get(keyOf(thread)) ?? isThreadWorking(thread),
+        isWorking: (thread) =>
+          observedWorking.get(keyOf(thread)) ??
+          isThreadWorkingWithSleepState(
+            thread,
+            resolveSleepState?.(thread) ?? thread.sandboxSleepState,
+          ),
         returnedAt: (thread) => observedReturns.get(keyOf(thread)),
       };
     },

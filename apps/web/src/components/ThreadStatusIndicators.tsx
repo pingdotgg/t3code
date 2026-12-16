@@ -1304,10 +1304,22 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     linkedPullRequest?.sourceControlProvider ?? resolveDisplayedThreadPrProvider(displayedPrInput),
     m,
   );
+  const sandboxHostEnvironmentId = useSandboxHostEnvironmentId();
+  const sandboxEnvironmentIds = useSandboxEnvironmentIds(sandboxHostEnvironmentId);
+  const sandboxSleepStates = useSandboxSleepStates(sandboxHostEnvironmentId);
+  const sandboxSleepState = sandboxEnvironmentIds.has(thread.environmentId)
+    ? (sandboxSleepStates.byEnvironmentId.get(thread.environmentId) ?? null)
+    : null;
+  const sandboxSleepThread =
+    sandboxSleepState === "asleep"
+      ? (sandboxSleepStates.sleepThreadsByEnvironmentId.get(thread.environmentId)?.get(thread.id) ??
+        null)
+      : null;
   const threadStatus = resolveThreadStatusPill({
     thread: {
       ...thread,
       lastVisitedAt,
+      ...(sandboxSleepState !== null ? { sandboxSleepState, sandboxSleepThread } : {}),
     },
   });
 

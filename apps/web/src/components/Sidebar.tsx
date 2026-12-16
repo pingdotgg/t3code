@@ -37,7 +37,6 @@ import {
   asLaunchingThread,
   createInboxReturnTracker,
   inboxActiveOrder,
-  isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   deriveThreadListShelves,
@@ -746,7 +745,13 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     projectSortKeys,
   } = input;
   const preciseNow = new Date().toISOString();
-  const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
+  const sandboxSleepStateFor = (thread: { readonly environmentId: EnvironmentId }) =>
+    sandboxEnvironmentIds.has(thread.environmentId)
+      ? (sandboxSleepStates.byEnvironmentId.get(thread.environmentId) ?? null)
+      : null;
+  const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null, {
+    sandboxSleepState: sandboxSleepStateFor,
+  });
   // Availability gates dragging only; sorting stays consistent across clients.
   const partition = partitionThreadList({
     threads,
@@ -803,7 +808,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
                 ? "pinned"
                 : optimisticDrop.section === "settled"
                   ? "settled"
-                  : workingShelfEnabled && !grouped.group && isThreadWorking(projected)
+                  : workingShelfEnabled && !grouped.group && inboxObservation.isWorking(projected)
                     ? "working"
                     : "active";
             return {
@@ -4112,6 +4117,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           <SidebarThreadGroup
                             key={outline.id}
                             outline={outline}
+                            sandboxEnvironmentIds={sandboxEnvironmentIds}
+                            sandboxSleepStates={sandboxSleepStates}
                             canEdit={canOperateThreads(outline.members)}
                             canSettle={canOperateThreads(outline.members, true)}
                             canPin={
@@ -4205,6 +4212,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               group={folder.group}
                               collapsed={folder.collapsed}
                               hiddenThreads={folder.hiddenThreads}
+                              sandboxEnvironmentIds={sandboxEnvironmentIds}
+                              sandboxSleepStates={sandboxSleepStates}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
                               onContextMenu={handleProjectFolderContextMenu}

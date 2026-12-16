@@ -3,7 +3,11 @@ import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart, T } from "gt-react";
 import { CircleCheckIcon, CirclePauseIcon } from "lucide-react";
-import { resolveAsleepThreadActivity } from "@t3tools/client-runtime/state/thread-status";
+import {
+  isCachedDetailStaleWorkingBehindShell,
+  isThreadRunActive,
+  resolveAsleepThreadActivity,
+} from "@t3tools/client-runtime/state/thread-status";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -129,6 +133,7 @@ import {
 import {
   canResumeThread,
   deriveProviderSubagentStatus,
+  reconcileSuppressedProviderSubagentStatus,
   deriveProviderExtensionStatuses,
   deriveReportedModelSelection,
   deriveResumableRunId,
@@ -220,7 +225,7 @@ import {
 } from "../session-logic";
 import { type LegendListRef } from "@legendapp/list/react";
 import { useWorkspaceRevision } from "../hooks/useWorkspaceRevision";
-import { DEFAULT_INTERACTION_MODE, type ChatMessage } from "../types";
+import { DEFAULT_INTERACTION_MODE, type ChatMessage, type SessionPhase } from "../types";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { useTheme } from "../hooks/useTheme";
@@ -558,6 +563,7 @@ const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
 const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [];
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
+const EMPTY_PENDING_BACKGROUND_TASKS: ReturnType<typeof deriveThreadPendingBackgroundTasks> = [];
 
 const EMPTY_PENDING_FILE_SURFACE_IDS: ReadonlySet<string> = new Set();
 
@@ -1905,7 +1911,7 @@ export default function ChatView(props: ChatViewProps) {
   const isCompacting =
     (isSendBusy || phase === "connecting" || phase === "running") &&
     (compactionRunning || compactCommandIsActive);
-  const canSteer = threadCanSteer(serverProjection, {
+  const canSteerRaw = threadCanSteer(serverProjection, {
     compactCommandIsActive,
     compactionRunning,
     activeRunId: activeRuntime?.activeRunId,
@@ -1930,15 +1936,48 @@ export default function ChatView(props: ChatViewProps) {
   const asleepThreadActivity = resolveAsleepThreadActivity({
     sandboxSleepState: activeSandboxSleepState,
     sandboxSleepThread: activeSandboxSleepThread,
+    connectionPhase: activeEnvironment?.connection.phase ?? null,
     isSendBusy,
   });
+  const cachedDetailBehindSettledShell =
+    isServerThread &&
+    !isSendBusy &&
+    isCachedDetailStaleWorkingBehindShell({
+      detailStatus: threadStatus,
+      detailRuntime: serverRuntime,
+      detailLatestRun: serverLatestRun,
+      detailRunlessWorkActive: runlessWorkStartedAt !== null,
+      shell: serverThreadShell,
+    });
+  const suppressStaleActivity = asleepThreadActivity !== null || cachedDetailBehindSettledShell;
+  const canSteer = !suppressStaleActivity && canSteerRaw;
+  const effectiveProviderSubagentStatus = suppressStaleActivity
+    ? reconcileSuppressedProviderSubagentStatus(providerSubagentStatus, {
+        completed:
+          asleepThreadActivity === "completed" ||
+          (cachedDetailBehindSettledShell && activeThreadShell?.latestRun?.status === "completed"),
+        completedAt: activeThreadShell?.latestRun?.completedAt ?? null,
+      })
+    : providerSubagentStatus;
   const rawIsWorking = deriveTimelineWorking({
     phase,
     isSendBusy,
     isCompacting,
     runlessWorkStartedAt,
   });
-  const isWorking = asleepThreadActivity === null ? rawIsWorking : false;
+  const isWorking = suppressStaleActivity ? false : rawIsWorking;
+  const effectivePhase: SessionPhase =
+    suppressStaleActivity && (phase === "running" || phase === "connecting") ? "ready" : phase;
+  const effectiveIsCompacting = suppressStaleActivity ? false : isCompacting;
+  const effectiveRunlessWorkActive = !suppressStaleActivity && runlessWorkStartedAt !== null;
+  const effectiveTimelineLatestRun =
+    suppressStaleActivity &&
+    activeActivityRun !== null &&
+    (isThreadRunActive(activeActivityRun) || activeActivityRun.completedAt === null)
+      ? cachedDetailBehindSettledShell && serverThreadShell?.latestRun
+        ? serverThreadShell.latestRun
+        : null
+      : activeActivityRun;
   const activeContextWindow = deriveLatestContextWindowSnapshot(
     serverVisibleTurnItems ?? [],
     activeThreadLiveTokenUsage,
@@ -1948,11 +1987,10 @@ export default function ChatView(props: ChatViewProps) {
     serverProjection,
     serverThreadShell,
   );
-  const activeWorkStartedAt =
-    asleepThreadActivity === null
-      ? (deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
-        runlessWorkStartedAt)
-      : null;
+  const activeWorkStartedAt = suppressStaleActivity
+    ? null
+    : (deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
+      runlessWorkStartedAt);
   // Until the server has the run, a send shows the provider it is starting, not the thinking brain.
   const dispatchedProviderEntry =
     providerInstanceEntries.find((entry) => entry.instanceId === localDispatchProviderInstanceId) ??
@@ -1961,8 +1999,9 @@ export default function ChatView(props: ChatViewProps) {
     dispatchedProviderEntry === undefined
       ? null
       : pendingProviderStartup(serverProjection, dispatchedProviderEntry.instanceId);
-  const providerStartingRun =
-    activeActivityRun?.providerStartingLabelMsg !== undefined
+  const providerStartingRun = suppressStaleActivity
+    ? null
+    : activeActivityRun?.providerStartingLabelMsg !== undefined
       ? activeActivityRun
       : isSendBusy &&
           dispatchedProviderEntry !== undefined &&
@@ -2376,7 +2415,9 @@ export default function ChatView(props: ChatViewProps) {
   const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
     useComposerFocus(composerRef);
   const canInterruptRunningThread =
-    canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
+    !suppressStaleActivity &&
+    canOperateThread &&
+    deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
   const onInterrupt = async () => {
     if (
       !activeThread ||
@@ -2566,7 +2607,7 @@ export default function ChatView(props: ChatViewProps) {
     ? ("approval" as const)
     : subagentRequests.size > 0
       ? ("user_input" as const)
-      : hasActiveSubagents
+      : !suppressStaleActivity && hasActiveSubagents
         ? ("running" as const)
         : null;
   const proactiveSubagents =
@@ -2602,7 +2643,7 @@ export default function ChatView(props: ChatViewProps) {
         visiblePullRequests.map((link) => [link.host, link.repository, link.number]).sort(),
       )
     : linkedThreadPullRequestKey;
-  const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
+  const activeRunningTurnId = suppressStaleActivity ? null : (activeRuntime?.activeRunId ?? null);
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
@@ -3081,9 +3122,11 @@ export default function ChatView(props: ChatViewProps) {
     isWorking,
     // A waiting run is checkpoint drain; Stop there reaches its background work.
     runIsLive:
-      asleepThreadActivity === null &&
-      ((isWorking && activeRuntime?.status !== "waiting") || phase === "connecting"),
-    pendingBackgroundTasks,
+      !suppressStaleActivity &&
+      ((isWorking && activeRuntime?.status !== "waiting") || effectivePhase === "connecting"),
+    pendingBackgroundTasks: suppressStaleActivity
+      ? EMPTY_PENDING_BACKGROUND_TASKS
+      : pendingBackgroundTasks,
     turnItems: serverProjection?.turnItems ?? EMPTY_TURN_ITEMS,
     activePendingApproval,
     activePendingUserInput,
@@ -3463,7 +3506,8 @@ export default function ChatView(props: ChatViewProps) {
       isArchived: activeThreadShell?.archivedAt != null,
       isRunning: isWorking,
       hasRunningSubagents:
-        serverProjection?.subagents.some((subagent) => subagent.completedAt === null) ?? false,
+        !suppressStaleActivity &&
+        (serverProjection?.subagents.some((subagent) => subagent.completedAt === null) ?? false),
       handoff: activeThreadShell?.handoff,
       linkOrigin: activeThreadShell?.linkOrigin,
       canOperateSource:
@@ -3706,7 +3750,7 @@ export default function ChatView(props: ChatViewProps) {
         activeElement?.getAttribute("data-testid") === "composer-editor" &&
         isInSideChatPane(activeElement) === embedded,
       draftThreadRoute: routeKind === "draft",
-      turnRunning: phase === "running" || phase === "connecting",
+      turnRunning: effectivePhase === "running" || effectivePhase === "connecting",
       // A queued-message edit, question answer, active dictation, or resolving attachment owns the composer.
       composerEmpty:
         !queuedRunEdit.isEditing &&
@@ -3917,7 +3961,7 @@ export default function ChatView(props: ChatViewProps) {
       serverProjection,
       activeThread,
       timelineMessages,
-      phase,
+      phase: effectivePhase,
       isSendBusy,
       isRevertingCheckpoint,
       supportsConversationRollback,
@@ -4064,7 +4108,7 @@ export default function ChatView(props: ChatViewProps) {
     isLocalDraftThread,
     isGitRepo,
     knownIsGitRepo,
-    phase,
+    phase: effectivePhase,
     runtimeMode,
     sendEnvMode,
     worktreeRepositories,
@@ -4712,8 +4756,9 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
                   isWorking={isWorking}
-                  runlessWorkActive={runlessWorkStartedAt !== null}
-                  isCompacting={isCompacting}
+                  staleActivitySuppressed={suppressStaleActivity}
+                  runlessWorkActive={effectiveRunlessWorkActive}
+                  isCompacting={effectiveIsCompacting}
                   awaitingUser={
                     activePendingApproval !== null
                       ? "approval"
@@ -4737,7 +4782,7 @@ export default function ChatView(props: ChatViewProps) {
                       ? (providerStartingRun.providerStarting ?? null)
                       : null
                   }
-                  worktreeSetup={worktreeSetup}
+                  worktreeSetup={suppressStaleActivity ? null : worktreeSetup}
                   onCancelWorktreeSetup={onCancelWorktreeSetupStable}
                   retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
                   onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
@@ -4745,7 +4790,7 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
                     : {})}
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
-                  isPreparingWorktree={isPreparingWorktree}
+                  isPreparingWorktree={!suppressStaleActivity && isPreparingWorktree}
                   footer={timelineFooter}
                   footerStatus={
                     shownThreadSyncPhase !== null ? (
@@ -4757,7 +4802,10 @@ export default function ChatView(props: ChatViewProps) {
                           <T>Paused when sandbox went to sleep</T>
                         </span>
                       </div>
-                    ) : asleepThreadActivity === "completed" &&
+                    ) : (asleepThreadActivity === "completed" ||
+                        (activeSandboxSleepState === "asleep" &&
+                          cachedDetailBehindSettledShell &&
+                          activeThreadShell?.latestRun?.status === "completed")) &&
                       (rawIsWorking ||
                         (activeThreadShell?.latestRun?.status !== "completed" &&
                           activeLatestRun?.status !== "completed")) ? (
@@ -4771,8 +4819,11 @@ export default function ChatView(props: ChatViewProps) {
                   }
                   listRef={legendListRef}
                   runs={serverProjection?.runs ?? []}
-                  latestRun={activeActivityRun}
-                  announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
+                  latestRun={effectiveTimelineLatestRun}
+                  announcedRun={announcedRun(
+                    effectiveTimelineLatestRun,
+                    serverProjection?.runs ?? [],
+                  )}
                   detailBehindShell={isDetailBehindShell(
                     activeLatestRun,
                     activeThreadShell?.latestRun ?? null,
@@ -4904,7 +4955,7 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 modelLabel={providerSubagentModelLabel}
                                 effortLabel={providerSubagentEffortLabel}
-                                status={providerSubagentStatus}
+                                status={effectiveProviderSubagentStatus}
                                 onOpenParent={parentThreadLink?.open ?? null}
                                 actions={
                                   selectedProviderEntry?.driverKind === "antigravity" ? (
@@ -4948,7 +4999,7 @@ export default function ChatView(props: ChatViewProps) {
                                 projectSelectionRequired={
                                   isLocalDraftThread && activeProject === null
                                 }
-                                phase={phase}
+                                phase={effectivePhase}
                                 canSteer={canSteer}
                                 canInterrupt={canInterruptRunningThread}
                                 isSendBusy={
@@ -4986,11 +5037,16 @@ export default function ChatView(props: ChatViewProps) {
                                                 ? gt`Sending feedback`
                                                 : threadDetailLoading
                                                   ? gt`Messages loading`
-                                                  : worktreeSetupBlocksSend
+                                                  : !suppressStaleActivity &&
+                                                      worktreeSetupBlocksSend
                                                     ? gt`Preparing worktree`
                                                     : projectCloneSendBlockReason))
                                 }
-                                isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
+                                isPreparingWorktree={
+                                  !suppressStaleActivity &&
+                                  isPreparingWorktree &&
+                                  !sendQueuesBehindSetup
+                                }
                                 scrollToEndShown={showScrollToBottom && !isThreadFindActive}
                                 bannerItems={composerAttachedBannerItems}
                                 resumeCompactionTokens={resumeCompactionTokens}

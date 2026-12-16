@@ -48,6 +48,7 @@ import {
 import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
+import { m } from "../i18n/messages";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
 import { resolveSidebarRouteReveal } from "./sidebar/routeReveal";
 
@@ -246,6 +247,57 @@ describe("resolveThreadStatusPill", () => {
     };
     expect(resolveThreadListStatus(blocked)).toBe("waiting");
     expect(resolveThreadStatusPill({ thread: blocked })).toMatchObject({ label: "Waiting" });
+  });
+
+  it("suppresses stale working pills on asleep or waking sandboxes and reconciles from sleepThreads", () => {
+    const asleepThread = {
+      ...baseThread,
+      interactionMode: "default" as const,
+      connectionPhase: "reconnecting" as const,
+      sandboxSleepState: "asleep" as const,
+    };
+    const pausedPill = resolveThreadStatusPill({
+      thread: {
+        ...asleepThread,
+        sandboxSleepThread: { threadId: "t-1", status: "paused" },
+      },
+    });
+    expect(pausedPill).toMatchObject({ pulse: false });
+    expect(m(pausedPill!.label)).toBe("Paused");
+
+    expect(
+      resolveThreadStatusPill({
+        thread: {
+          ...asleepThread,
+          lastVisitedAt: "2026-03-09T10:00:00.000Z",
+          sandboxSleepThread: {
+            threadId: "t-1",
+            status: "completed",
+            updatedAt: "2026-03-09T10:05:00.000Z",
+          },
+        },
+      }),
+    ).toMatchObject({ label: "Completed", pulse: false });
+
+    expect(
+      resolveThreadStatusPill({
+        thread: {
+          ...asleepThread,
+          lastVisitedAt: "2026-03-09T10:06:00.000Z",
+          sandboxSleepThread: null,
+        },
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveThreadStatusPill({
+        thread: {
+          ...asleepThread,
+          sandboxSleepState: "waking",
+          sandboxSleepThread: null,
+        },
+      }),
+    ).toBeNull();
   });
 });
 

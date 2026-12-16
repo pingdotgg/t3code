@@ -22,7 +22,8 @@ import {
   type SnoozePreset,
 } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
-import type { ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
+import type { SandboxSleepStateSnapshot } from "../../state/sandbox";
 import { T, part, plural, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
@@ -105,6 +106,8 @@ const UNREAD_DONE_RANK = 4;
 function resolveHeadingStatus(
   members: readonly Thread[],
   localLastVisitedAtById: Readonly<Record<string, string>>,
+  sandboxEnvironmentIds?: ReadonlySet<EnvironmentId>,
+  sandboxSleepStates?: SandboxSleepStateSnapshot,
 ) {
   let best: { status: ThreadListStatus; unread: boolean; goal: boolean; rank: number } | null =
     null;
@@ -113,7 +116,21 @@ function resolveHeadingStatus(
       thread.lastVisitedAt,
       localLastVisitedAtById[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
     );
-    const row = { ...thread, lastVisitedAt };
+    const sandboxSleepState =
+      sandboxEnvironmentIds?.has(thread.environmentId) === true
+        ? (sandboxSleepStates?.byEnvironmentId.get(thread.environmentId) ?? null)
+        : null;
+    const sandboxSleepThread =
+      sandboxSleepState === "asleep"
+        ? (sandboxSleepStates?.sleepThreadsByEnvironmentId
+            .get(thread.environmentId)
+            ?.get(thread.id) ?? null)
+        : null;
+    const row = {
+      ...thread,
+      lastVisitedAt,
+      ...(sandboxSleepState !== null ? { sandboxSleepState, sandboxSleepThread } : {}),
+    };
     const status = resolveThreadListRowStatus(row);
     const unread = status === "ready" && hasUnseenCompletion(row);
     const rank =
@@ -246,6 +263,8 @@ export function SidebarThreadGroup(props: {
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
+  sandboxEnvironmentIds?: ReadonlySet<EnvironmentId> | undefined;
+  sandboxSleepStates?: SandboxSleepStateSnapshot | undefined;
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
@@ -272,7 +291,12 @@ export function SidebarThreadGroup(props: {
     collapsed ? state.threadLastVisitedAtById : null,
   );
   const headingStatus = localLastVisitedAtById
-    ? resolveHeadingStatus(members, localLastVisitedAtById)
+    ? resolveHeadingStatus(
+        members,
+        localLastVisitedAtById,
+        props.sandboxEnvironmentIds,
+        props.sandboxSleepStates,
+      )
     : null;
   const status = headingStatus
     ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
