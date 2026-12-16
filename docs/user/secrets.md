@@ -25,3 +25,16 @@ When an agent calls `request_secret`, T3 Code displays a private card in the thr
 
 - Enter a value (or pick a 1Password reference if configured and permitted) and click **Save securely**, or **Decline**.
 - Values never appear in conversation history. For T3 tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
+
+### Answer a remote request from this device
+
+This preview is limited to development builds on Mac and iPhone. It works on a new private, single-value request in the original thread over HTTPS or T3 Connect. File requests and requests with multiple fields use the existing form.
+
+Check the host, environment ID and thread before sending. The host receives the password and may store it. “Send once” applies to this answer. For example, an MCP server can keep using the credential after it consumes the one-use reference. A link in the agent’s explanation doesn’t restrict where the password can be used.
+
+- On a Mac with Touch ID, enable desktop app integration in 1Password. Choose “Link 1Password on this Mac” and enter a label and the account, vault and login item IDs. T3 keeps those identifiers in this Mac’s Keychain for the destination and project. Use “Change login” or “Forget” on a pending card to replace or remove the link. Choose “Send once with Touch ID” to confirm the linked login. T3 asks for Touch ID each time. 1Password may also ask for authorization, which can temporarily cover the whole account. T3 reads only the linked password field.
+- On iPhone, enable [1Password AutoFill](https://support.1password.com/ios-autofill/). Choose “Use AutoFill”, tap the password field, open the system password picker and select the login. Authenticate if prompted. Review the masked result and destination before tapping “Send once”. Cancel to return to manual entry. Leaving the thread or backgrounding T3 clears the selection.
+
+Neither flow uses the clipboard. Passwords with leading or trailing whitespace are unsupported. If you lose the connection, check the card’s recorded status before trying again. A saved answer confirms receipt only.
+
+For compatible remote tasks, ask the agent to use `request_secret`. Running `op` directly or choosing a server-side reference can still open a prompt on the host. A local answer cannot approve or dismiss that prompt.

@@ -1,0 +1,48 @@
+import type { DesktopPasswordResult } from "@t3tools/contracts";
+import { expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import { render } from "../../../test/render";
+import { LoginChoice } from "./LocalPassword";
+
+it("requires a click for each send and discards a result arriving after the card closes", async () => {
+  const answers: string[] = [];
+  const pending = Promise.withResolvers<DesktopPasswordResult>();
+  let clicks = 0;
+  const view = (
+    <LoginChoice
+      destination={
+        {
+          label: "Office",
+          threadTitle: "Staging server",
+          host: "office.example",
+          route: "HTTPS",
+          environmentId: "env",
+          projectId: "project",
+        } as never
+      }
+      invoke={async ({ action }) => {
+        if (action.type === "status")
+          return { type: "linked", label: "Staging login", revision: "1" };
+        if (action.type !== "send") throw new Error("unexpected action");
+        clicks++;
+        return clicks === 1 ? { type: "filled", value: "demo-marker" } : pending.promise;
+      }}
+      onSend={(secret) => answers.push(secret)}
+    />
+  );
+  await using screen = await render(view, { router: false });
+  const button = page.getByRole("button", { name: "Send once with Touch ID" });
+  await expect.element(button).toBeEnabled();
+  expect(screen.container.textContent).toContain("office.example");
+  expect(screen.container.textContent).toContain("Staging login");
+  expect(clicks).toBe(0);
+  await button.click();
+  expect(answers).toEqual(["demo-marker"]);
+  expect(screen.container.textContent).not.toContain("demo-marker");
+  await button.click();
+  await expect.element(button).toBeDisabled();
+  await screen.rerender(<div />);
+  pending.resolve({ type: "filled", value: "late-marker" });
+  await pending.promise;
+  expect(answers).toEqual(["demo-marker"]);
+});

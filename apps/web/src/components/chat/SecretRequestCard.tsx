@@ -25,7 +25,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type SecretProviderId,
 } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -38,9 +38,11 @@ import {
   MinusIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useContext, useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 
+import { environmentThreadStateAtom } from "../../state/threads";
+import { LocalPassword } from "./LocalPassword";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -79,7 +81,13 @@ export function SecretRequestCard(props: {
       />
     );
   }
-  return <PendingSecretRequestForm environmentId={props.environmentId} item={item} />;
+  return (
+    <PendingSecretRequestForm
+      key={JSON.stringify([props.environmentId, item.threadId, item.runId, item.id])}
+      environmentId={props.environmentId}
+      item={item}
+    />
+  );
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
@@ -130,6 +138,7 @@ function PendingSecretRequestForm(props: {
   const formId = useId();
   const errorId = useId();
   const privacyId = useId();
+  const registry = useContext(RegistryContext);
   const answer = useAtomCommand(serverEnvironment.answerSecretRequest, {
     label: "answer secret request",
     // The failure cause holds the request; keep it out of the console.
@@ -156,7 +165,7 @@ function PendingSecretRequestForm(props: {
       ? secretRequestAnswerInput(item, { type: "save", values }) !== null
       : reference.trim().length > 0;
 
-  const send = async (reply: SecretRequestReply) => {
+  const send = async (reply: SecretRequestReply, localGeneration?: number) => {
     const input = secretRequestAnswerInput(item, reply);
     if (input === null || inFlight.current) return;
     inFlight.current = true;
@@ -166,15 +175,19 @@ function PendingSecretRequestForm(props: {
     // so the card is emptied before it closes; a failed answer puts the values back.
     const typed = values;
     setValues({});
-    const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
-      inFlight.current = false;
-      setSubmitting(false);
-    });
+    const submission = localGeneration === undefined ? input : { ...input, localGeneration };
+    const result = await answer({ environmentId: props.environmentId, input: submission }).finally(
+      () => {
+        inFlight.current = false;
+        setSubmitting(false);
+      },
+    );
     if (result._tag === "Success") {
       setReference("");
       return;
     }
-    setValues(typed);
+    if (localGeneration === undefined) setValues(typed);
+    else registry.refresh(environmentThreadStateAtom(props.environmentId, item.threadId));
     if (!isAtomCommandInterrupted(result)) {
       pipe(
         squashAtomCommandFailure(result),
@@ -339,6 +352,22 @@ function PendingSecretRequestForm(props: {
             </Button>
           </div>
         </div>
+        {import.meta.env.DEV &&
+        window.desktopBridge?.localPassword &&
+        !multiple &&
+        !item.delivery &&
+        !submitting &&
+        !source &&
+        !values[""] ? (
+          <LocalPassword
+            environmentId={props.environmentId}
+            item={item}
+            invoke={window.desktopBridge.localPassword}
+            onSend={(password, generation) =>
+              void send({ type: "save", values: { "": password } }, generation)
+            }
+          />
+        ) : null}
         {error !== null ? (
           <p id={errorId} role="alert" className="px-1 text-xs text-destructive">
             {error}

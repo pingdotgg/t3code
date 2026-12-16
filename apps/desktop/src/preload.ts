@@ -296,6 +296,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL, png),
   checkSystemPermission: (pane: string) =>
     ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),
+  ...(clientPlatform === "darwin"
+    ? {
+        localPassword: (input: Parameters<NonNullable<DesktopBridge["localPassword"]>>[0]) => {
+          if (input.action.type !== "status" && !navigator.userActivation.isActive)
+            return Promise.resolve({ type: "cancelled" } as const);
+          return ipcRenderer.invoke(IpcChannels.LOCAL_PASSWORD_CHANNEL, input);
+        },
+      }
+    : {}),
   appleSpeech: {
     supportedLocales: () =>
       ipcRenderer.invoke(IpcChannels.APPLE_SPEECH_AVAILABLE_CHANNEL, undefined),
