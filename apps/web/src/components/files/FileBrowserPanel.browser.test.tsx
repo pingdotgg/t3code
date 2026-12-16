@@ -1,3 +1,4 @@
+import { FileTree } from "@pierre/trees";
 import { EnvironmentId, type ProjectEntry } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -161,5 +162,52 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect(findTreeRow("src/generated-0000.ts")).not.toBeNull());
     expect(findTreeRow("lib/generated-existing.ts")).not.toBeNull();
     await expect.element(search).toHaveValue("generated-");
+  });
+
+  it("expands and collapses all folders without quadratic tree lookups or per-folder storage writes", async () => {
+    const folders = 120;
+    const listing: ProjectEntry[] = Array.from({ length: folders }, (_, index) => [
+      { path: `pkg-${index}`, kind: "directory" as const },
+      { path: `pkg-${index}/a.ts`, kind: "file" as const },
+      { path: `pkg-${index}/lib`, kind: "directory" as const },
+      { path: `pkg-${index}/lib/b.ts`, kind: "file" as const },
+    ]).flat();
+    using _listing = withDirectoryListing(listing);
+    using getItem = vi.spyOn(FileTree.prototype, "getItem");
+    using setStorageItem = vi.spyOn(Storage.prototype, "setItem");
+
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo-expand-all-coalesce"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    const expandAll = page.getByRole("button", { name: "Expand all folders" });
+    await expect.element(expandAll).toBeVisible();
+
+    getItem.mockClear();
+    setStorageItem.mockClear();
+    await userEvent.click(expandAll);
+    await expect.element(page.getByRole("button", { name: "Collapse all folders" })).toBeVisible();
+    await vi.waitFor(() => expect(setStorageItem).toHaveBeenCalled());
+
+    const expandLookups = getItem.mock.calls.length;
+    const expandWrites = setStorageItem.mock.calls.length;
+    expect(expandLookups).toBeLessThan(folders * 2 * 10);
+    expect(expandWrites).toBe(1);
+
+    getItem.mockClear();
+    setStorageItem.mockClear();
+    await userEvent.click(page.getByRole("button", { name: "Collapse all folders" }));
+    await expect.element(page.getByRole("button", { name: "Expand all folders" })).toBeVisible();
+    await vi.waitFor(() => expect(setStorageItem).toHaveBeenCalled());
+
+    expect(getItem.mock.calls.length).toBeLessThan(folders * 2 * 10);
+    expect(setStorageItem.mock.calls.length).toBe(1);
   });
 });
