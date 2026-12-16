@@ -583,8 +583,12 @@ export const pairCommand = Command.make("pair", {
       } else {
         pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
         if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
+          const upCommand = yield* resolveHostCliHint(
+            "up",
+            Option.filter(flags.baseDir, (dir) => dir.trim().length > 0),
+          );
           notes.push(
-            `This URL is only reachable from this machine. To reach it from your other devices, run \`${yield* resolveHostCliHint("up", flags.baseDir)}\`, or re-run with --tailscale.`,
+            `This URL is only reachable from this machine. To reach it from your other devices, run \`${upCommand}\`, or re-run with --tailscale.`,
           );
         } else if (target.state.privateNetworkOnly) {
           notes.push(
