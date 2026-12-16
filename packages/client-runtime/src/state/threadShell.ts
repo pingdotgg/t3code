@@ -573,6 +573,9 @@ function createScopedListEnvTracker() {
           diff.kind = "unchanged";
           diff.slot = -1;
           diff.replacedIndex = -1;
+          diff.environmentId = undefined;
+          diff.previous = undefined;
+          diff.next = undefined;
           return diff;
         }
         const prevThreads = previousThreads[changedSlot]!;
@@ -591,6 +594,9 @@ function createScopedListEnvTracker() {
       diff.kind = "changed";
       diff.slot = -1;
       diff.replacedIndex = -1;
+      diff.environmentId = undefined;
+      diff.previous = undefined;
+      diff.next = undefined;
       return diff;
     },
     acceptReplacement() {
@@ -1240,6 +1246,9 @@ export function createEnvironmentThreadShellAtoms(input: {
   let previousDelegatedLocalRequests:
     | Map<EnvironmentId, ReadonlyMap<ThreadId, RolledUpRequest>>
     | undefined;
+  let previousExternalDelegatorThreads:
+    | Map<EnvironmentId, ReadonlyArray<OrchestrationV2ThreadShell>>
+    | undefined;
   let previousHadDelegatedTasks = false;
   const delegatedSubagentRequestsAtom = Atom.make((get) => {
     const envIds = get(enabledEnvironmentIdsAtom);
@@ -1270,6 +1279,13 @@ export function createEnvironmentThreadShellAtoms(input: {
       for (const [envId, prevLocal] of previousDelegatedLocalRequests) {
         if (get(localSubagentRequestsAtom(envId)) !== prevLocal) {
           localsUnchanged = false;
+        }
+      }
+      if (previousExternalDelegatorThreads !== undefined) {
+        for (const [envId, prevExternal] of previousExternalDelegatorThreads) {
+          if (get(environmentThreadsAtom(envId)) !== prevExternal) {
+            localsUnchanged = false;
+          }
         }
       }
       if (localsUnchanged) {
@@ -1304,10 +1320,14 @@ export function createEnvironmentThreadShellAtoms(input: {
     previousHadDelegatedTasks = tasksByDelegator.size > 0;
     if (tasksByDelegator.size === 0) {
       previousDelegatedLocalRequests = undefined;
+      previousExternalDelegatorThreads = undefined;
       previousDelegatedRequests = EMPTY_DELEGATED_REQUESTS;
       return previousDelegatedRequests;
     }
     const readLocalRequests = new Map<EnvironmentId, ReadonlyMap<ThreadId, RolledUpRequest>>();
+    let externalDelegatorThreads:
+      | Map<EnvironmentId, ReadonlyArray<OrchestrationV2ThreadShell>>
+      | undefined;
     let flags = new Map<EnvironmentId, ReadonlyMap<ThreadId, RolledUpRequest>>();
     const requestsOf = (environmentId: EnvironmentId) => {
       const flagged = flags.get(environmentId);
@@ -1328,10 +1348,14 @@ export function createEnvironmentThreadShellAtoms(input: {
           return request === null ? [] : [{ parentThreadId, request }];
         });
         if (delegated.length === 0) continue;
-        const requests = pendingSubagentRequestsByThread(
-          threadsByEnv.get(environmentId) ?? get(environmentThreadsAtom(environmentId)),
-          delegated,
-        );
+        let delegatorThreads = threadsByEnv.get(environmentId);
+        if (delegatorThreads === undefined) {
+          delegatorThreads = get(environmentThreadsAtom(environmentId));
+          threadsByEnv.set(environmentId, delegatorThreads);
+          externalDelegatorThreads ??= new Map();
+          externalDelegatorThreads.set(environmentId, delegatorThreads);
+        }
+        const requests = pendingSubagentRequestsByThread(delegatorThreads, delegated);
         if (sameRequests(requestsOf(environmentId), requests)) continue;
         next.set(environmentId, requests);
         changed = true;
@@ -1339,6 +1363,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       flags = next;
     }
     previousDelegatedLocalRequests = readLocalRequests;
+    previousExternalDelegatorThreads = externalDelegatorThreads;
     if (flags.size === 0) {
       previousDelegatedRequests = EMPTY_DELEGATED_REQUESTS;
       return previousDelegatedRequests;
