@@ -278,7 +278,8 @@ export function SidebarThreadGroup(props: {
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
   const { environmentId } = members[0]!;
   const [menuOpen, setMenuOpen] = useState(false);
-  const [menuOpenedAtIso, setMenuOpenedAtIso] = useState<string | null>(null);
+  const [menuOpenedAtMs, setMenuOpenedAtMs] = useState<number | null>(null);
+  const menuOpenedAtIso = menuOpenedAtMs === null ? null : new Date(menuOpenedAtMs).toISOString();
   // Right click opens the menu at the pointer; the ⋯ button opens it under the button.
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
   let snoozeGraceDeadlineMs: number | null = null;
@@ -294,10 +295,13 @@ export function SidebarThreadGroup(props: {
       }
     }
   }
-  const snoozeEligibilityNow = new Date(useNowAfter(snoozeGraceDeadlineMs)).toISOString();
+  const afterDeadlineMs = useNowAfter(snoozeGraceDeadlineMs);
+  const snoozeEligibilityNow = new Date(
+    Math.max(afterDeadlineMs, menuOpenedAtMs ?? 0),
+  ).toISOString();
   const prepareMenu = () => {
     const now = new Date();
-    setMenuOpenedAtIso(now.toISOString());
+    setMenuOpenedAtMs(now.getTime());
     setDestinations(props.newThreadDestinations());
     if (!snoozed) setPresets(resolveSnoozePresets(now, props.timestampFormat, environmentId, m));
   };
