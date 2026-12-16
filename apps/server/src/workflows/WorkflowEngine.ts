@@ -92,9 +92,6 @@ const STOP_TIMEOUT = Duration.seconds(30);
 const STOP_CONCURRENCY = 4;
 const LOOK_EVERY = Duration.minutes(1);
 const LOOK_AT_MOST = 100;
-// How far back a look that could not read every repository holds its mark, so an outage that
-// lasts does not make every look read further back.
-const HOLD_MARK_FOR = Duration.hours(1);
 const DEFAULT_SIGNAL_TTL = Duration.days(7);
 const RESUME_LOOK_EVERY = Duration.millis(25);
 const RESUME_LOOKS = 80;
@@ -655,12 +652,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     }),
                   );
                 }
-                // An unread repository may hide an earlier opening, so hold the mark back a while.
-                const mark = incomplete
-                  ? Math.min(created, at - Duration.toMillis(HOLD_MARK_FOR))
-                  : created;
-                if (mark > sinceMillis)
-                  yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(mark)));
+                // A failed repository read may hide an earlier opening until the next poll.
+                if (!incomplete)
+                  yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
               }
             }),
           ),
