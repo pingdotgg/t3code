@@ -20,6 +20,7 @@ import type {
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  isBotThreadId,
   MessageId,
   repositoryGroupingKeyOf,
   ThreadId,
@@ -268,7 +269,7 @@ export function NewTaskFlowProvider(
       },
       messages,
     ),
-    threads,
+    threads: threads.filter((thread) => !isBotThreadId(thread.id)),
     pendingTasks: [],
     projectSortOrder: "updated_at",
   });

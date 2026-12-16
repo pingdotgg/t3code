@@ -1,9 +1,14 @@
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
-  ScheduledTaskId,
+import {
+  isBotThreadId,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  type ScheduledTaskId,
+  type ThreadId,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 
+import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 
 /** A fresh-session schedule run starts a side conversation; the thread's own one continues past it. */
@@ -51,6 +56,64 @@ export function contextBoundaryOrdinal(
   }
   return boundary;
 }
+
+export interface CompactedBotSession {
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly compactions: ReadonlyArray<Extract<OrchestrationV2TurnItem, { type: "compaction" }>>;
+}
+
+/**
+ * The bot thread's session before `ordinal` when its provider compacted it: the started runs from
+ * the context boundary before `ordinal`, and their completed compactions. A schedule's fresh run and
+ * the wakes on its provider thread are a side conversation, and a rolled-back run left the session.
+ */
+export const compactedBotSession = Effect.fn("contextBoundary.compactedBotSession")(function* (
+  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  threadId: ThreadId,
+  ordinal: number,
+) {
+  if (!isBotThreadId(threadId)) return undefined;
+  // Command reads leave out runs or prompts the boundary depends on.
+  const earlier = (yield* projectionStore.getThreadRecords(threadId, ["runs"])).runs.filter(
+    (run) => run.ordinal < ordinal,
+  );
+  const freshRunIds = earlier.filter((run) => run.freshContext === true).map((run) => run.id);
+  const prompts =
+    freshRunIds.length === 0
+      ? []
+      : (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+          turnItemTypes: ["user_message"],
+          turnItemRunIds: freshRunIds,
+        })).turnItems;
+  const boundary = contextBoundaryOrdinal({ runs: earlier, turnItems: prompts });
+  const sideProviderThreadIds = new Set(
+    earlier.flatMap((run) =>
+      run.providerThreadId !== null && isScheduledFreshRun(run, prompts)
+        ? [run.providerThreadId]
+        : [],
+    ),
+  );
+  const runs = earlier.filter(
+    (run) =>
+      run.ordinal >= boundary &&
+      run.startedAt !== null &&
+      run.status !== "rolled_back" &&
+      (run.providerThreadId === null || !sideProviderThreadIds.has(run.providerThreadId)),
+  );
+  if (runs.length === 0) return undefined;
+  const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+    turnItemTypes: ["compaction"],
+    turnItemStatuses: ["completed"],
+    turnItemRunIds: runs.map((run) => run.id),
+  });
+  const compactions = turnItems.filter(
+    (item): item is Extract<OrchestrationV2TurnItem, { type: "compaction" }> =>
+      item.type === "compaction",
+  );
+  return compactions.length === 0
+    ? undefined
+    : ({ runs, compactions } satisfies CompactedBotSession);
+});
 
 /** Rows of runs from the latest context boundary on; all rows when nothing was cleared. */
 export function turnItemsSinceContextBoundary(

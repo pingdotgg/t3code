@@ -2,11 +2,13 @@ import {
   CommandId,
   GitCommandError,
   type GitManagerServiceError,
+  isBotThreadId,
   ProjectId,
   type ProjectScript,
   type ThreadId,
   VcsProcessSpawnError,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -26,7 +28,10 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
+import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 export class ScratchUnavailableError extends Schema.TaggedError<ScratchUnavailableError>()(
@@ -68,9 +73,31 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
   }
 }
 
+export class BotFolderUnavailableError extends Schema.TaggedError<BotFolderUnavailableError>()(
+  "BotFolderUnavailableError",
+  {},
+) {
+  override get message(): string {
+    return "The bot folder setting must name an absolute folder on this machine, outside the No project folder.";
+  }
+}
+
 /** Where No project threads keep their folders, whether or not this T3 home allows them. */
 export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "scratch");
+
+/** Null when the setting is unusable here, or inside the scratch root, whose cleanup deletes folders. */
+export function resolveBotFolder(
+  setting: string,
+  baseDir: string,
+  path: Path.Path,
+  home: string,
+): string | null {
+  const folder = resolveWorktreesDirectory(setting, path.resolve(baseDir, "bot"), path, home);
+  return folder === null || isWithinRoot(path, folder, scratchFolderRoot(baseDir, path))
+    ? null
+    : folder;
+}
 
 export type ScratchError = ScratchUnavailableError | ScratchFolderError | ScratchProjectError;
 
@@ -118,11 +145,14 @@ export class ManagedProjectFolders extends Context.Service<
     readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
     readonly isScratchProject: (projectId: ProjectId) => Effect.Effect<boolean>;
+    /** The bot thread's folder, while No project is available and `botDirectory` is usable. */
+    readonly botFolder: Effect.Effect<Option.Option<string>>;
+    /** A No project thread's own folder; the bot thread's is `botFolder`. */
     readonly folderForThread: (input: {
       readonly projectId: ProjectId;
       readonly threadId: ThreadId;
       readonly text: string;
-    }) => Effect.Effect<Option.Option<string>, ScratchFolderError>;
+    }) => Effect.Effect<Option.Option<string>, ScratchFolderError | BotFolderUnavailableError>;
     readonly namedProjectsRoot: string;
     /** Removes failed/cancelled creations' folders only while no project owns them. */
     readonly createNamedProject: (input: {
@@ -244,6 +274,7 @@ const make = Effect.gen(function* () {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
 
   // Non-recursive mkdir atomically claims a name; racers move on after AlreadyExists.
   const claimFreeFolder = Effect.fnUntraced(function* <E>(
@@ -383,12 +414,53 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  // A folder that does not exist yet lands under its nearest existing parent's real path.
+  const realDestination = Effect.fnUntraced(function* (folder: string) {
+    const missing: Array<string> = [];
+    let existing = folder;
+    while (!(yield* fileSystem.exists(existing).pipe(Effect.orElseSucceed(() => false)))) {
+      const parent = path.dirname(existing);
+      if (parent === existing) break;
+      missing.unshift(path.basename(existing));
+      existing = parent;
+    }
+    const real = yield* fileSystem.realPath(existing).pipe(Effect.orElseSucceed(() => existing));
+    return path.join(real, ...missing);
+  });
+
+  const botFolder: ManagedProjectFolders["Service"]["botFolder"] = Effect.gen(function* () {
+    if (Option.isNone(yield* scratchRoot)) return Option.none();
+    const { botDirectory } = yield* serverSettings.getSettings.pipe(
+      Effect.orElseSucceed(() => ({ botDirectory: "" })),
+    );
+    const folder = resolveBotFolder(
+      botDirectory,
+      config.baseDir,
+      path,
+      yield* HostProcess.HomeDirectory,
+    );
+    if (folder === null) return Option.none();
+    // A symbolic link on either path can still put the folder inside the scratch root.
+    const insideScratch = isWithinRoot(
+      path,
+      yield* realDestination(folder),
+      yield* realDestination(scratchFolderRoot(config.baseDir, path)),
+    );
+    return insideScratch ? Option.none() : Option.some(folder);
+  });
+
   const folderForThread: ManagedProjectFolders["Service"]["folderForThread"] = Effect.fn(
     "ManagedProjectFolders.folderForThread",
   )(function* (input) {
     const root = yield* scratchRoot;
     if (Option.isNone(root)) return Option.none();
     if (!(yield* isScratchRoot(input.projectId, root.value))) return Option.none();
+    if (isBotThreadId(input.threadId)) {
+      const folder = yield* botFolder;
+      if (Option.isNone(folder)) return yield* new BotFolderUnavailableError();
+      yield* makeScratchFolder(folder.value);
+      return folder;
+    }
     const date = DateTime.formatIso(yield* DateTime.now).slice(0, 10);
     const words = folderWords(input.text);
     const id = input.threadId.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -540,6 +612,7 @@ const make = Effect.gen(function* () {
     settledScratchRoot,
     ensureScratchProject,
     isScratchProject,
+    botFolder,
     folderForThread,
     namedProjectsRoot,
     createNamedProject,

@@ -4,7 +4,7 @@ import { SettingsRow } from "./components/SettingsRow";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppTextInput, AppText as Text } from "../../components/ui/AppText";
 import {
   type ResponseStreamingMode,
   type ServerSettings,
@@ -14,7 +14,7 @@ import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
 } from "@t3tools/contracts";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -408,6 +408,15 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
+                {projectSelected ? null : (
+                  <BotFolderSetting
+                    key={targetsKey}
+                    value={isMixed("botDirectory") ? null : reference.settings.botDirectory}
+                    defaultFolder={reference.environment.serverConfig.bot?.workspaceRoot ?? null}
+                    disabled={disabledFor("botDirectory")}
+                    onChange={write}
+                  />
+                )}
               </>
             ) : null}
 
@@ -591,6 +600,53 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         )}
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function BotFolderSetting(props: {
+  /** Null while the selected environments use different folders. */
+  readonly value: string | null;
+  readonly defaultFolder: string | null;
+  readonly disabled: boolean;
+  readonly onChange: (patch: ServerSettingsPatch) => void;
+}) {
+  const gt = useGT();
+  // Save on exit too: Android Back hides the keyboard without ending editing.
+  const draft = useRef<{ readonly text: string; readonly over: string | null } | null>(null);
+  const send = () => {
+    const pending = draft.current;
+    draft.current = null;
+    if (pending === null || pending.over !== props.value) return;
+    const folder = pending.text.trim();
+    if (folder !== props.value) props.onChange({ botDirectory: folder });
+  };
+  const saveDraft = useEffectEvent(send);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves an unsent bot folder draft to server settings when the section unmounts
+  useEffect(() => () => saveDraft(), []);
+  return (
+    <SettingsSection title={gt({ context: "name of the one ongoing assistant conversation" })`Bot`}>
+      <View className="gap-2 px-4 py-3">
+        <Text className="text-sm text-foreground-muted">
+          <T>The folder the bot works in. Leave empty to use the default folder.</T>
+        </Text>
+        <AppTextInput
+          key={props.value}
+          accessibilityLabel={gt`Bot folder`}
+          onChangeText={(text) => {
+            draft.current = { text, over: props.value };
+          }}
+          defaultValue={props.value ?? ""}
+          placeholder={
+            props.value === null ? gt`Mixed` : (props.defaultFolder ?? gt`Default folder`)
+          }
+          editable={!props.disabled}
+          autoCapitalize="none"
+          autoCorrect={false}
+          className="min-h-10 rounded-xl px-3 py-2 text-base text-foreground"
+          onEndEditing={send}
+        />
+      </View>
+    </SettingsSection>
   );
 }
 

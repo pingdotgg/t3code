@@ -2,6 +2,7 @@ import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/cont
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { useBotShadeStore } from "../botShade";
 import * as commandPalette from "../commandPaletteBus";
 import * as newThread from "../hooks/useHandleNewThread";
 import * as settings from "../hooks/useSettings";
@@ -109,5 +110,24 @@ describe("new thread commands", () => {
 
     expect(openPicker).not.toHaveBeenCalled();
     expect(handleNewThread).toHaveBeenCalledWith({ environmentId: "local", projectId: "idle" });
+  });
+
+  it("keeps the page's commands off while the bot shade covers it, but not the bot toggle", () => {
+    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
+    const router = {
+      state: { matches: [{ routeId: "/_chat", pathname: "/local/thread-1" }] },
+    } as unknown as AnyRouter;
+    using stack = new DisposableStack();
+    stack.defer(installChatRouteCommands(router));
+    stack.defer(() => useBotShadeStore.setState({ open: false }));
+    const whenFor = (command: string) =>
+      register.mock.calls.find(([commands]) => command in commands)![1]!.when!;
+    const event = {} as KeyboardEvent;
+
+    expect(whenFor("chat.new")(event)).toBe(true);
+    useBotShadeStore.setState({ open: true });
+    expect(whenFor("chat.new")(event)).toBe(false);
+    expect(whenFor("preview.toggle")(event)).toBe(false);
+    expect(whenFor("bot.toggle")(event)).toBe(true);
   });
 });

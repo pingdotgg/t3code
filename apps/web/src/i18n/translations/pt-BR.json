@@ -23481,5 +23481,20 @@
   ],
   "74e5c49937a6b79f": "Lista de threads",
   "08d7f444b0d7c844": "Ocultar threads iniciadas por agentes",
-  "91a89d5cd5293d76": "Mostrar threads iniciadas por agentes"
+  "91a89d5cd5293d76": "Mostrar threads iniciadas por agentes",
+  "e5e2176f7186dfa4": "Fechar o bot",
+  "95255d850826cdb5": ["Bot · ", ["machine"]],
+  "f04c4d1ccf64a7ea": "Não foi possível iniciar o bot",
+  "ac9a3a5bd81cec7d": "Esta máquina não tem nenhum modelo para executá-lo. Configure um provedor em Configurações.",
+  "8d7f717587d4fea0": "Abrir o bot",
+  "37754749d1cd7e94": "Bot: mostrar ou ocultar",
+  "e1a3bba97825de41": "O bot não pode usar esta pasta. Digite um caminho completo fora da pasta Nenhum projeto.",
+  "b183aca91a8e39de": "Pasta onde o bot trabalha, em qualquer unidade. Deixe vazio para usar a pasta T3 home.",
+  "a0e318e6950e100a": "Redefinir o local do bot para o padrão",
+  "35fc80f8faaa2f24": "Local do bot",
+  "3afbf5a8414c2943": "bot assistente local pasta diretório caminho unidade",
+  "5a20ce87f1d5a3b3": ["Abrir o bot (", ["shortcut"], ")"],
+  "2bac26b8d2d195af": "Bot",
+  "a449b9aed355f5e7": "Mande uma mensagem ao bot",
+  "da9f94b14e21abcb": [["count"], " na fila"]
 }

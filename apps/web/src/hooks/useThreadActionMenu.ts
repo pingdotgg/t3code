@@ -17,6 +17,7 @@ import {
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
+  isBotThreadId,
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuSource,
@@ -183,6 +184,7 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      canRemove: !isBotThreadId(thread.id),
       ...(shortcutLabel ? { shortcutLabel } : {}),
     });
     const run = async (action: ThreadActionMenuId) => {

@@ -17,7 +17,7 @@ import {
 const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
 // agy runs a known command found anywhere in the prompt, so a word joiner keeps quoted ones inert.
 const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=[^\s/]+(?:\s|$))/gu;
-const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
+export const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
 
 /** Providers only run a native command that opens the prompt, so its turn defers inline context to the next one. */
 export const isSlashCommandMessage = (message: {

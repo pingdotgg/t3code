@@ -78,6 +78,7 @@ import {
   type OrchestrationV2ThreadProjection,
   OrchestrationGetTurnDiffError,
   ORCHESTRATION_V2_WS_METHODS,
+  botThreadId,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
@@ -395,6 +396,14 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
+const withBot = (
+  config: ClientServerConfig,
+  bot: ClientServerConfig["bot"],
+): ClientServerConfig => {
+  const { bot: _previous, ...rest } = config;
+  return bot === undefined ? rest : { ...rest, bot };
+};
+
 const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
@@ -402,11 +411,12 @@ const withLateConfigDiscovery = <E, R>(
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   environmentLabel: Effect.Effect<string>,
+  bot: Effect.Effect<ClientServerConfig["bot"]>,
   scratchRoot: Effect.Effect<Option.Option<string>>,
   options?: { readonly discoveryDeltas?: boolean },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
-  // A settings change can rename the environment; its label rides along to the accumulator.
+  // A settings change can rename the environment or move the bot; both ride along to the accumulator.
   const labelledUpdates = liveUpdates.pipe(
     Stream.mapEffect(
       (
@@ -417,13 +427,15 @@ const withLateConfigDiscovery = <E, R>(
             readonly type: "settingsUpdatedWithLabel";
             readonly event: Extract<ServerConfigStreamEvent, { type: "settingsUpdated" }>;
             readonly label: string;
+            readonly bot: ClientServerConfig["bot"];
           }
       > =>
         event.type === "settingsUpdated"
-          ? Effect.map(environmentLabel, (label) => ({
+          ? Effect.zipWith(environmentLabel, bot, (label, bot) => ({
               type: "settingsUpdatedWithLabel" as const,
               event,
               label,
+              bot,
             }))
           : Effect.succeed(event),
     ),
@@ -465,7 +477,13 @@ const withLateConfigDiscovery = <E, R>(
       ? Stream.fromEffect(scratchRoot).pipe(
           Stream.catchCause(() => Stream.empty),
           Stream.filter(Option.isSome),
-          Stream.map((root) => ({ type: "scratchRootResolved" as const, root: root.value })),
+          Stream.mapEffect((root) =>
+            Effect.map(bot, (bot) => ({
+              type: "scratchRootResolved" as const,
+              root: root.value,
+              bot,
+            })),
+          ),
         )
       : Stream.empty;
 
@@ -531,7 +549,7 @@ const withLateConfigDiscovery = <E, R>(
             ];
           }
           case "scratchRootResolved": {
-            const next = { ...current, scratchWorkspaceRoot: event.root };
+            const next = withBot({ ...current, scratchWorkspaceRoot: event.root }, event.bot);
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
@@ -540,12 +558,17 @@ const withLateConfigDiscovery = <E, R>(
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdatedWithLabel": {
             const updated = { ...current, settings: event.event.payload.settings };
-            if (event.label === current.environment.label) return [updated, [event.event]];
-            // Clients read the environment's label from snapshots, so a rename resends one.
-            const next = {
-              ...updated,
-              environment: { ...current.environment, label: event.label },
-            };
+            if (
+              event.label === current.environment.label &&
+              event.bot?.workspaceRoot === current.bot?.workspaceRoot
+            ) {
+              return [updated, [event.event]];
+            }
+            // Clients read the environment's label and bot from snapshots, so a change resends one.
+            const next = withBot(
+              { ...updated, environment: { ...current.environment, label: event.label } },
+              event.bot,
+            );
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           // Themes and usage-limit sources survive snapshots because snapshots never include them.
@@ -2480,6 +2503,19 @@ export const layerWsRpc = (
           ),
         );
 
+      const loadBotConfig = Effect.zipWith(
+        managedFolders.botFolder,
+        serverEnvironment.getDescriptor,
+        (folder, environment): ClientServerConfig["bot"] =>
+          Option.match(folder, {
+            onNone: () => undefined,
+            onSome: (workspaceRoot) => ({
+              threadId: botThreadId(environment.environmentId),
+              workspaceRoot,
+            }),
+          }),
+      );
+
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (options: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
@@ -2496,6 +2532,7 @@ export const layerWsRpc = (
           environment,
           auth,
           scratchWorkspaceRoot,
+          bot,
           lastEventLoopStall,
         } = yield* Effect.all(
           {
@@ -2513,6 +2550,7 @@ export const layerWsRpc = (
             environment: serverEnvironment.getDescriptor,
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
+            bot: loadBotConfig,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
           },
           { concurrency: "unbounded" },
@@ -2626,6 +2664,7 @@ export const layerWsRpc = (
             onNone: () => ({}),
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
           }),
+          ...(bot === undefined ? {} : { bot }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
@@ -4673,6 +4712,7 @@ export const layerWsRpc = (
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
                 { resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
+                loadBotConfig,
                 managedFolders.settledScratchRoot,
                 { discoveryDeltas: input.discoveryDeltas === true },
               );

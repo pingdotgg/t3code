@@ -1,5 +1,6 @@
 import {
   CommandId,
+  isBotThreadId,
   type OrchestrationProjectShell,
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectId,
@@ -883,6 +884,13 @@ export const make = Effect.gen(function* () {
     );
     if (projectThreads.length > 0 && input.force !== true) {
       return yield* new ProjectNotEmptyError({ projectId });
+    }
+    // Tombstones keep their ids, so a deleted bot thread could never be created again.
+    if (projectThreads.some((thread) => isBotThreadId(thread.id))) {
+      return yield* new ProjectInvalidError({
+        projectId,
+        detail: "This project holds the bot thread, so it cannot be deleted.",
+      });
     }
     // Delete children durably before the project so a failed cascade can be retried.
     yield* Effect.forEach(

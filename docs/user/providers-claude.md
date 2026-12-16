@@ -35,6 +35,7 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
   - **Before the cache expires (beta)**: Automatically sends `/compact` shortly before the cache expires while history is still cached (falls back to **When you return** if missed).
   - **Never**: Disables idle compaction prompts.
   - **Scheduled tasks**: A task that continues the same thread sends `/compact` right after its run when its next run comes after the cache expires. **Never** turns this off.
+  - **The bot**: Idle compaction never runs on the [bot](./thread-sidebar.md#talk-to-the-bot), which starts a new session after each compaction instead.
 
 ## Steering, usage limits, and tasks
 

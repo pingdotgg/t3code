@@ -113,6 +113,78 @@ export function WorktreesDirectoryRow() {
   );
 }
 
+export function BotDirectoryRow() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const { connectedEnvironments, targets } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["botDirectory"]);
+  const edited = useRef(false);
+  const draft = useRef("");
+  // A server without a bot sends no `bot`; one whose chosen folder is unusable sends none either.
+  if (
+    connectedEnvironments.some(
+      (environment) =>
+        environment.serverConfig?.bot === undefined &&
+        environment.serverConfig?.settings.botDirectory === "",
+    )
+  )
+    return null;
+  const scopeKey = targets.map((target) => target.environmentId).join(",");
+  const resolvedFolders = connectedEnvironments.map(
+    (environment) => environment.serverConfig?.bot?.workspaceRoot,
+  );
+  const resolvedFolder = resolvedFolders.every((folder) => folder === resolvedFolders[0])
+    ? resolvedFolders[0]
+    : undefined;
+
+  return (
+    <SettingsRow
+      {...setting("storage-bot-location")}
+      description={
+        resolvedFolders.includes(undefined)
+          ? gt`The bot cannot use this folder. Enter a full path outside the No project folder.`
+          : gt`Folder the bot works in, on any drive. Leave empty to use the T3 home folder.`
+      }
+      serverScoped
+      settingKeys={["botDirectory"]}
+      resetAction={
+        mixed || settings.botDirectory !== "" ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset bot location to default`}
+            onClick={() => updateSettings({ botDirectory: "" })}
+          />
+        ) : null
+      }
+      control={
+        <Input
+          key={`${scopeKey}:${mixed}:${settings.botDirectory}`}
+          aria-label={gt`Bot location`}
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder={mixed ? gt`Mixed` : (resolvedFolder ?? gt`Default`)}
+          defaultValue={mixed ? "" : settings.botDirectory}
+          onFocus={(event) => {
+            draft.current = event.target.value;
+          }}
+          onChange={(event) => {
+            edited.current = true;
+            draft.current = resolvePastedPath(draft.current, event.target.value);
+            event.target.value = draft.current;
+          }}
+          onBlur={(event) => {
+            const value = event.target.value.trim();
+            if (edited.current && (mixed || value !== settings.botDirectory))
+              updateSettings({ botDirectory: value });
+            edited.current = false;
+          }}
+        />
+      }
+    />
+  );
+}
+
 type SaveOptions = Parameters<ReturnType<typeof useUpdateScopedSettings>>[1];
 
 function RetentionControl({

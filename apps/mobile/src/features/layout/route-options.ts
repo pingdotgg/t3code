@@ -145,6 +145,20 @@ export function modalRoute(options: ModalRouteOptions = {}): AppScreenOptions {
   };
 }
 
+/**
+ * A shade over the whole workspace that keeps the screen below visible while it moves. Native
+ * presentations only rise from the bottom, so the screen draws its own drop from the top.
+ */
+export function shadeRoute(): AppScreenOptions {
+  return {
+    presentation: "transparentModal",
+    animation: "none",
+    headerShown: false,
+    gestureEnabled: false,
+    contentStyle: { backgroundColor: "transparent" },
+  };
+}
+
 /** Full-screen media (a device stream, a browser, an app) with no bar and no dismiss gesture. */
 export function immersiveRoute(
   options: {

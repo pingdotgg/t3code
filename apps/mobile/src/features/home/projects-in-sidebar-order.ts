@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sortProjectsByGroupOrder } from "@t3tools/client-runtime/state/project-grouping";
-import type { ScopedProjectRef, SidebarProjectGroupingMode } from "@t3tools/contracts";
+import {
+  isBotThreadId,
+  type ScopedProjectRef,
+  type SidebarProjectGroupingMode,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
@@ -39,7 +43,10 @@ const sidebarProjectOrderFamily = Atom.family((mode: SidebarProjectGroupingMode)
         environmentId: null,
         projectGroupingMode: mode,
       }),
-      threads: get(environmentThreadShells.threadShellsAtom),
+      // The bot talks all day; its activity must not lift No project above real work.
+      threads: get(environmentThreadShells.threadShellsAtom).filter(
+        (thread) => !isBotThreadId(thread.id),
+      ),
       pendingTasks: [],
       projectSortOrder: "updated_at",
     }).map((scope) => ({

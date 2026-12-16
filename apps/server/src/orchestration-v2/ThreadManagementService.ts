@@ -12,6 +12,7 @@ import type {
 import {
   type ChatAttachment,
   CommandId,
+  isBotThreadId,
   isDelegatedAppThread,
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
@@ -385,6 +386,28 @@ export class ThreadManagementProviderInstanceDisabledError extends Schema.Tagged
     return `Provider instance "${this.instanceId}" is disabled for project ${this.projectId}.`;
   }
 }
+
+class ThreadManagementBotThreadRemovalError extends Schema.TaggedError<ThreadManagementBotThreadRemovalError>()(
+  "ThreadManagementBotThreadRemovalError",
+  { threadId: ThreadId },
+) {
+  override get message(): string {
+    return "The bot thread cannot be archived or deleted.";
+  }
+}
+
+// Tombstones keep their ids, so a deleted bot thread could never be created again.
+const refuseBotThreadRemoval = (command: OrchestrationV2ServerCommand) =>
+  (command.type === "thread.delete" || command.type === "thread.archive") &&
+  isBotThreadId(command.threadId)
+    ? Effect.fail(
+        new Orchestrator.OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: new ThreadManagementBotThreadRemovalError({ threadId: command.threadId }),
+        }),
+      )
+    : Effect.void;
 
 export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<ThreadManagementBackgroundWaitError>()(
   "ThreadManagementBackgroundWaitError",
@@ -867,6 +890,7 @@ const make = Effect.gen(function* () {
 
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
     ensureCommandTranscripts(command).pipe(
+      Effect.andThen(refuseBotThreadRemoval(command)),
       Effect.andThen(assertDispatchTargetEnabled(command)),
       Effect.andThen(orchestrator.dispatch(command)),
     );

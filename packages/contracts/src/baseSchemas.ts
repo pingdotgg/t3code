@@ -320,6 +320,14 @@ export const ProjectId = makeEntityId("ProjectId");
 export type ProjectId = typeof ProjectId.Type;
 export const EnvironmentId = makeEntityId("EnvironmentId");
 export type EnvironmentId = typeof EnvironmentId.Type;
+
+/** Thread ids with this prefix are reserved for each environment's bot thread. */
+export const BOT_THREAD_ID_PREFIX = "bot-";
+/** The one persistent bot conversation an environment keeps. */
+export const botThreadId = (environmentId: EnvironmentId): ThreadId =>
+  ThreadId.make(`${BOT_THREAD_ID_PREFIX}${environmentId}`);
+export const isBotThreadId = (threadId: string): boolean =>
+  threadId.startsWith(BOT_THREAD_ID_PREFIX);
 export const CommandId = makeEntityId("CommandId");
 export type CommandId = typeof CommandId.Type;
 export const EventId = makeEntityId("EventId");

@@ -241,6 +241,47 @@ it.effect("caps the side chat context block without summarizing discarded parent
   }).pipe(Effect.provide(layerTest)),
 );
 
+it("keeps the bot's user messages whole and cuts each reply to twice its message in code points", () => {
+  const item = (role: "user" | "assistant", id: string, text: string) =>
+    importedItem({ role, id, text, ordinal: 0 });
+  const toolCall: OrchestrationV2TurnItem = {
+    id: TurnItemId.make("turn-item:tool"),
+    threadId: ThreadId.make("thread:legacy-context"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "completed",
+    title: null,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe(0),
+    type: "file_change",
+    fileName: "notes.md",
+  };
+  assert.equal(
+    ContextHandoffService.botSessionTranscript([
+      item("user", "greet", "Hi 👋"),
+      item("assistant", "wave", "Hello 👋 there, nice to meet you"),
+      toolCall,
+      item("assistant", "after-cut", "Never shown"),
+      item("user", "blank", "  "),
+      item("user", "ask", "Explain it"),
+      item("assistant", "short", "Short."),
+      item("assistant", "long", "Then a much longer second part"),
+    ]),
+    [
+      "User:\nHi 👋",
+      "Assistant:\nHello 👋 …[truncated at item turn-item:wave]",
+      "User:\nExplain it",
+      "Assistant:\nShort.\n\nThen a much lo…[truncated at item turn-item:long]",
+    ].join("\n\n"),
+  );
+});
+
 it.effect("inherited history stops at a missing fork ancestor", () =>
   Effect.gen(function* () {
     const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");

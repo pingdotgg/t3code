@@ -23309,5 +23309,20 @@
   "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."],
   "74e5c49937a6b79f": "Trådlista",
   "08d7f444b0d7c844": "Dölj trådar som agenter startat",
-  "91a89d5cd5293d76": "Visa trådar som agenter startat"
+  "91a89d5cd5293d76": "Visa trådar som agenter startat",
+  "e5e2176f7186dfa4": "Stäng boten",
+  "95255d850826cdb5": ["Bot · ", ["machine"]],
+  "f04c4d1ccf64a7ea": "Det gick inte att starta boten",
+  "ac9a3a5bd81cec7d": "Den här datorn har ingen modell som kan köra den. Konfigurera en leverantör i Inställningar.",
+  "8d7f717587d4fea0": "Öppna boten",
+  "37754749d1cd7e94": "Bot: visa eller dölj",
+  "e1a3bba97825de41": "Boten kan inte använda den här mappen. Ange en fullständig sökväg utanför mappen Inget projekt.",
+  "b183aca91a8e39de": "Mapp där boten arbetar, på valfri enhet. Lämna tomt för att använda T3-hemmappen.",
+  "a0e318e6950e100a": "Återställ plats för boten till standard",
+  "35fc80f8faaa2f24": "Plats för boten",
+  "3afbf5a8414c2943": "bot assistent plats mapp katalog sökväg enhet",
+  "5a20ce87f1d5a3b3": ["Öppna boten (", ["shortcut"], ")"],
+  "2bac26b8d2d195af": "Bot",
+  "a449b9aed355f5e7": "Skriv till boten",
+  "da9f94b14e21abcb": [["count"], " i kö"]
 }

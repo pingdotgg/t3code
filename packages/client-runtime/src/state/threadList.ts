@@ -1,4 +1,4 @@
-import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import { isBotThreadId, ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
@@ -101,10 +101,10 @@ export function createMemoizedSettledThreadSorter<
 }
 
 /**
- * Visible threads for a thread list: unarchived, not shown under a listed parent
- * (subagents, side chats, or delegated tasks in `delegatedUnderParent`), within
- * the optional environment/project scope, and without departed handoff copies
- * whose continuation is also listed.
+ * Visible threads for a thread list: unarchived, not a bot thread, not shown under a listed
+ * parent (subagents, side chats, or delegated tasks in `delegatedUnderParent`), within the
+ * optional environment/project scope, and without departed handoff copies whose continuation is
+ * also listed.
  */
 export function filterVisibleThreadListThreads<T extends VisibleThreadListThread>(
   threads: readonly T[],
@@ -118,6 +118,7 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
   const listed = threads.filter(
     (thread) =>
       thread.archivedAt === null &&
+      !isBotThreadId(thread.id) &&
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },
         thread.lineage,

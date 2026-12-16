@@ -23580,5 +23580,20 @@
   ],
   "74e5c49937a6b79f": "Liste des fils",
   "08d7f444b0d7c844": "Masquer les fils lancés par des agents",
-  "91a89d5cd5293d76": "Afficher les fils lancés par des agents"
+  "91a89d5cd5293d76": "Afficher les fils lancés par des agents",
+  "e5e2176f7186dfa4": "Fermer le bot",
+  "95255d850826cdb5": ["Bot · ", ["machine"]],
+  "f04c4d1ccf64a7ea": "Impossible de démarrer le bot",
+  "ac9a3a5bd81cec7d": "Cette machine n’a aucun modèle pour l’exécuter. Configurez un fournisseur dans les paramètres.",
+  "8d7f717587d4fea0": "Ouvrir le bot",
+  "37754749d1cd7e94": "Bot : afficher/masquer",
+  "e1a3bba97825de41": "Le bot ne peut pas utiliser ce dossier. Saisissez un chemin complet en dehors du dossier Aucun projet.",
+  "b183aca91a8e39de": "Dossier dans lequel le bot travaille, sur n’importe quel disque. Laissez vide pour utiliser le dossier T3 home.",
+  "a0e318e6950e100a": "Réinitialiser l’emplacement du bot à la valeur par défaut",
+  "35fc80f8faaa2f24": "Emplacement du bot",
+  "3afbf5a8414c2943": "bot assistant emplacement dossier répertoire chemin lecteur",
+  "5a20ce87f1d5a3b3": ["Ouvrir le bot (", ["shortcut"], ")"],
+  "2bac26b8d2d195af": "Bot",
+  "a449b9aed355f5e7": "Écrire au bot",
+  "da9f94b14e21abcb": [["count"], " en file d’attente"]
 }

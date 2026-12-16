@@ -66,6 +66,7 @@ export const IssueSavedView = Schema.Struct({
 export type IssueSavedView = typeof IssueSavedView.Type;
 const isIssueSavedView = Schema.is(IssueSavedView);
 const isHostPressureDismissal = Schema.is(HostPressureDismissal);
+const isEnvironmentId = Schema.is(EnvironmentId);
 
 const ThreadListFilters = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
@@ -214,6 +215,8 @@ export interface Preferences {
   readonly threadListTab?: ThreadListTab;
   /** Unset means off: the No project tab hides threads an agent started. */
   readonly showAgentStartedThreads?: boolean;
+  /** The client `botEnvironmentId` setting: whose bot this device shows. Unset follows the primary. */
+  readonly botEnvironmentId?: EnvironmentId;
   readonly threadSearchHistory?: ReadonlyArray<string>;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
@@ -325,6 +328,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListFilters?: ThreadListFilters;
     threadListTab?: ThreadListTab;
     showAgentStartedThreads?: boolean;
+    botEnvironmentId?: EnvironmentId;
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
@@ -566,6 +570,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.showAgentStartedThreads === "boolean") {
     preferences.showAgentStartedThreads = parsed.showAgentStartedThreads;
+  }
+  if (isEnvironmentId(parsed.botEnvironmentId)) {
+    preferences.botEnvironmentId = parsed.botEnvironmentId;
   }
   if (Array.isArray(parsed.threadSearchHistory)) {
     preferences.threadSearchHistory = readSearchQueryHistory(parsed.threadSearchHistory);

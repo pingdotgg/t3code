@@ -29,6 +29,7 @@ import {
   type ChatAttachment,
   CommandId,
   type GuestMessageId,
+  isBotThreadId,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
   isDelegatedAppThread,
@@ -100,6 +101,8 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
+  type CompactedBotSession,
+  compactedBotSession,
   contextBoundaryOrdinal,
   isScheduledFreshRun,
   scheduledRunTaskId,
@@ -2044,6 +2047,95 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return false;
   });
 
+  // The bot keeps one conversation: once its provider compacted the context, its next prompt starts
+  // a fresh session that carries the compacted one over. Wakes, continuations, schedules and
+  // commands belong to the session they came from, so the next prompt rolls over.
+  const rolledOverBotSession = Effect.fn("Orchestrator.rolledOverBotSession")(
+    function* (
+      projection: OrchestrationV2ThreadProjection,
+      prompt: {
+        readonly text: string;
+        readonly attachments: ReadonlyArray<unknown>;
+        readonly scheduledTaskId?: unknown;
+        readonly notification?: unknown;
+        readonly delegatedCompletion?: unknown;
+        readonly restartContinuationOfRunId?: unknown;
+        readonly manualContinuationOfRunId?: unknown;
+        readonly usageLimitContinuationOfRunId?: unknown;
+      },
+      ordinal: number,
+    ) {
+      const threadId = projection.thread.id;
+      if (
+        !isBotThreadId(threadId) ||
+        // Also a thread created by this command, which has no stored records yet.
+        !projection.runs.some((run) => run.startedAt !== null) ||
+        prompt.scheduledTaskId !== undefined ||
+        prompt.notification !== undefined ||
+        prompt.delegatedCompletion !== undefined ||
+        prompt.restartContinuationOfRunId !== undefined ||
+        prompt.manualContinuationOfRunId !== undefined ||
+        prompt.usageLimitContinuationOfRunId !== undefined ||
+        isSlashCommand(prompt) ||
+        pendingForkTransferForThread(projection) !== undefined ||
+        pendingMergeBackTransfersForThread(projection).length > 0
+      )
+        return undefined;
+      const compacted = yield* compactedBotSession(projectionStore, threadId, ordinal);
+      if (compacted === undefined) return undefined;
+      // A fresh session would end the old one's background work, or refuse the send.
+      const active = projection.providerThreads.find(
+        (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+      );
+      const session = projection.providerSessions.find(
+        (candidate) => candidate.id === active?.providerSessionId,
+      );
+      return active !== undefined &&
+        session !== undefined &&
+        (yield* sessionHasBackgroundWork(session, [active]))
+        ? undefined
+        : compacted;
+    },
+    (effect, projection) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: projection.thread.id, cause }),
+        ),
+      ),
+  );
+
+  // Written with the run it starts, so only that run's turn start, or the next turn after it failed
+  // undelivered, sends it; a user's own fresh start never does.
+  const botCarryOverEvent = Effect.fn("Orchestrator.botCarryOverEvent")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly session: CompactedBotSession;
+    readonly runId: RunId;
+    readonly providerInstanceId: ProviderInstanceId;
+    readonly toProviderThreadId: ProviderThreadId;
+    readonly now: DateTime.Utc;
+  }) {
+    const handoff = yield* contextHandoffService.prepareBotCarryOver({
+      threadId: input.threadId,
+      targetRunId: input.runId,
+      toProviderThreadId: input.toProviderThreadId,
+      providerInstanceId: input.providerInstanceId,
+      session: input.session,
+      messages: (yield* projectionStore.getThreadRecords(input.threadId, ["turnItems"], {
+        turnItemTypes: ["user_message", "assistant_message"],
+        turnItemRunIds: input.session.runs.map((run) => run.id),
+      })).turnItems,
+      createdAt: input.now,
+    });
+    return {
+      type: "context-handoff.updated" as const,
+      threadId: input.threadId,
+      runId: input.runId,
+      providerInstanceId: input.providerInstanceId,
+      occurredAt: input.now,
+      payload: handoff,
+    };
+  });
+
   // Runs in every command transaction; avoid reading thousands of finished leaf nodes.
   const readCommandProjection = (
     threadId: ThreadId,
@@ -2987,7 +3079,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       const followsCurrent = followsCurrentConversation(queuedMessage);
-      const freshContext = queuedRun.freshContext === true;
+      const rolledOver =
+        queuedRun.freshContext === true
+          ? undefined
+          : yield* rolledOverBotSession(
+              projection,
+              {
+                ...queuedMessage,
+                restartContinuationOfRunId: queuedRun.restartContinuationOfRunId,
+                manualContinuationOfRunId: queuedRun.manualContinuationOfRunId,
+                usageLimitContinuationOfRunId: queuedRun.usageLimitContinuationOfRunId,
+              },
+              ordinal,
+            );
+      const freshContext = queuedRun.freshContext === true || rolledOver !== undefined;
       // A scheduled fresh run is a side conversation, so it must not drop the fork's context.
       const supersededForkTransfer =
         freshContext && queuedMessage.scheduledTaskId === undefined
@@ -3292,6 +3397,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause,
           }),
       );
+      const carryOverEvent =
+        rolledOver === undefined
+          ? undefined
+          : yield* botCarryOverEvent({
+              threadId,
+              session: rolledOver,
+              runId: queuedRun.id,
+              providerInstanceId: queuedRun.providerInstanceId,
+              toProviderThreadId: queuedProviderThread.id,
+              now,
+            }).pipe(mapQueuedStartError);
       const executionCwd =
         storedCheckpointScope !== undefined &&
         storedCheckpointScope.cwd === projection.thread.worktreePath
@@ -3373,6 +3489,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : "automatic-queue";
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
+        ...(freshContext ? { freshContext: true } : {}),
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
@@ -3598,6 +3715,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   payload: legacyImportRecoveryHandoff,
                 },
               ]),
+          ...(carryOverEvent === undefined ? [] : [carryOverEvent]),
           ...(supersededForkTransfer === undefined
             ? []
             : [
@@ -8526,7 +8644,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "start_immediately" };
     }
-    const freshContext = command.freshContext === true;
+    // A message that waits behind a turn rolls over, if at all, when its queued run starts.
+    const rolledOver =
+      command.freshContext === true ||
+      projection.runs.some(isActiveRun) ||
+      command.steerFollowUpOfRunId !== undefined
+        ? undefined
+        : yield* rolledOverBotSession(projection, command, nextRunOrdinal(projection));
+    const freshContext = command.freshContext === true || rolledOver !== undefined;
     // A result is asked of one whole turn, so a send that declares one never joins a running turn.
     // A run that continues one cut short still owes that run's result.
     const continuedRunId =
@@ -9000,7 +9125,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const now = yield* DateTime.now;
       const ordinal = nextRunOrdinal(projection);
       const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
-      const targetProviderThread = freshContext
+      // A rollover is decided again when the queued run starts, where it writes its carry-over.
+      const queuedFreshContext = command.freshContext === true;
+      const targetProviderThread = queuedFreshContext
         ? undefined
         : modelSelection.instanceId === queueProviderThread.providerInstanceId
           ? queueProviderThread
@@ -9162,7 +9289,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
-        ...(freshContext ? { freshContext: true } : {}),
+        ...(queuedFreshContext ? { freshContext: true } : {}),
         ...output,
       };
       const attempt: OrchestrationV2RunAttempt = {
@@ -9721,6 +9848,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: legacyImportHandoff,
         });
+      }
+      if (rolledOver !== undefined) {
+        yield* emitEvent(
+          yield* botCarryOverEvent({
+            threadId: command.threadId,
+            session: rolledOver,
+            runId,
+            providerInstanceId: modelSelection.instanceId,
+            toProviderThreadId: providerThreadId,
+            now,
+          }).pipe(mapDispatchError(command)),
+        );
       }
       yield* emitEvent({
         type: "run.created",

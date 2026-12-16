@@ -14240,5 +14240,18 @@
   "91a89d5cd5293d76": "Mostrar threads iniciadas por agentes",
   "397f536e078e8437": ["Projetos · ", ["count"]],
   "669aa60ad4e42933": "Projetos",
-  "ac4731a2e106c65b": ["Nenhum projeto · ", ["count"]]
+  "ac4731a2e106c65b": ["Nenhum projeto · ", ["count"]],
+  "e5e2176f7186dfa4": "Fechar o bot",
+  "8d7f717587d4fea0": "Abrir o bot",
+  "0cbf3fb2f9d45aad": "Bot",
+  "a449b9aed355f5e7": "Mande uma mensagem ao bot",
+  "95255d850826cdb5": ["Bot · ", ["machine"]],
+  "5ce81af614a59854": "Escolher a máquina do bot",
+  "5dbdbf91e2cddabd": "Não foi possível iniciar o bot",
+  "c179aea432feccf4": "Nenhum modelo disponível nesta máquina.",
+  "3df86e261140a9e8": "Não foi possível criar a thread do bot.",
+  "deb0bc25c872b03a": "Iniciando o bot…",
+  "8e0d3ef2d381d5f3": "Pasta do bot",
+  "4fc83d1c1f8d08dc": "Pasta padrão",
+  "da9934970180e147": "A pasta em que o bot trabalha. Deixe em branco para usar a pasta padrão."
 }

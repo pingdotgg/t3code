@@ -1,4 +1,5 @@
 import {
+  botThreadId,
   EnvironmentId,
   ProjectId,
   RunId,
@@ -1117,7 +1118,7 @@ describe("v2 thread shell lists", () => {
 });
 
 describe("filterVisibleThreadListThreads", () => {
-  it("lists scratch threads in the No project tab, without the ones agents started", () => {
+  it("lists scratch threads in the No project tab, without the ones agents started or the bot", () => {
     const here = EnvironmentId.make("environment-here");
     const projects = [
       { environmentId: here, id: "scratch", isScratch: true as const },
@@ -1140,6 +1141,7 @@ describe("filterVisibleThreadListThreads", () => {
       thread("imported", "scratch", "system"),
       thread("bot", "scratch", "agent"),
       thread("repo-work", "repo", "user"),
+      thread(botThreadId(here), "scratch", "user"),
     ];
     const ids = (tab: "projects" | "no-project", excludeAgentCreated: boolean) =>
       filterVisibleThreadListThreads(threads, {

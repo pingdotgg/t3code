@@ -9,6 +9,7 @@ import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
+import { isBotShadeOpen, toggleBotShade } from "../botShade";
 import { isBrowserSurfaceFocused, isPanelFindAvailable } from "../lib/previewFocus";
 import {
   resolveScopedNewThreadProjectRef,
@@ -163,7 +164,13 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     );
   };
 
-  return registerCommands(
+  const chatRouteShown = () =>
+    router.state.matches.some((match) => match.routeId === CHAT_ROUTE_ID) &&
+    !router.state.matches.some((match) => isAppModalPage(match.pathname)) &&
+    !isCommandPaletteOpen();
+
+  // The bot shade covers the page, so the page's own commands wait until it closes.
+  const disposeRouteCommands = registerCommands(
     {
       "chat.newLocal": startNewLocal,
       "chat.newWithoutProject": startWithoutProject,
@@ -235,10 +242,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       },
     },
     {
-      when: () =>
-        router.state.matches.some((match) => match.routeId === CHAT_ROUTE_ID) &&
-        !router.state.matches.some((match) => isAppModalPage(match.pathname)) &&
-        !isCommandPaletteOpen(),
+      when: () => chatRouteShown() && !isBotShadeOpen(),
       context: () => {
         const threadRef = readRouteThreadRef();
         return {
@@ -262,4 +266,17 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       },
     },
   );
+  const disposeBotToggle = registerCommands(
+    {
+      "bot.toggle": (event) => {
+        if (!toggleBotShade(router)) return false;
+        claim(event);
+      },
+    },
+    { when: chatRouteShown },
+  );
+  return () => {
+    disposeBotToggle();
+    disposeRouteCommands();
+  };
 }

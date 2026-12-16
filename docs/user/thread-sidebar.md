@@ -19,6 +19,17 @@ Threads don't require a project. Pick **No project** (or press `mod+alt+n` on we
 - Git branch, worktree, and diff controls are hidden (and scratch threads are unavailable if your T3 data directory itself is inside a Git repo).
 - Choose **Turn into project** from the thread menu to promote the folder into a real project in place, then **Initialize Git** if needed.
 
+### Talk to the bot
+
+The bot is one conversation with your agent that never ends, for quick questions and errands outside your projects.
+
+- **Open it**: On web and desktop, click **Bot** at the top of the sidebar or press `` ctrl+` ``. On mobile, tap the bot band at the top of any screen or pull it down. The conversation drops down over the page. Close it with `Esc`, the handle at its bottom edge, or the same shortcut, and the page you were on is still there.
+- While the bot works, the band shows its current step, how long it has been working, and how many messages wait in its queue.
+- **One per machine**: Each machine keeps its own bot. When more than one machine has a bot, choose which one this device shows from the header of the conversation.
+- **Folder**: The bot works in `~/.t3/bot`. To change it, use **Settings → Worktrees → Bot location** on web and desktop or **Settings → Threads → Bot** on mobile. The folder can't be inside the scratch folder.
+- **Long conversations**: When the agent compacts the bot's context, your next message starts a **New session** in the same conversation. The new session gets a summary, the earlier messages (yours in full, the bot's replies shortened), and the way to read the full history. `/clear` starts a new session without them.
+- The bot doesn't appear in the thread list or search, and you can't archive or delete it.
+
 ### Start in the background and multi-model runs
 
 - **Background start** (web/desktop): Press `Cmd+Enter` (macOS) or `Ctrl+Enter` (Windows/Linux) in a new thread to submit it and immediately open another draft with the same workspace mode and base branch.

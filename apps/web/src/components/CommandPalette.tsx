@@ -128,6 +128,8 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
+import { openBotShade } from "../botShade";
+import { botTargetAtom } from "../state/bot";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
@@ -939,6 +941,7 @@ function OpenCommandPaletteDialog(props: {
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
   const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
+  const botAvailable = useAtomValue(botTargetAtom) !== null;
   const supportsTriage = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
       ?.environment.capabilities.triage === true;
@@ -1622,6 +1625,20 @@ function OpenCommandPaletteDialog(props: {
       icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.newWithoutProject",
       run: () => startScratchThread(scratchTargetEnvironmentId),
+    });
+  }
+
+  if (botAvailable) {
+    actionItems.push({
+      kind: "action",
+      value: "action:open-bot",
+      searchTerms: ["bot", "assistant", "shade"],
+      title: gt`Open bot`,
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "bot.toggle",
+      run: async () => {
+        openBotShade(router);
+      },
     });
   }
 

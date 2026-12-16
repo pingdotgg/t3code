@@ -1,4 +1,5 @@
 import {
+  botThreadId,
   CommandId,
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -16,7 +17,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {
   OrchestratorDispatchError,
   threadHasUnfinishedWork,
@@ -24,6 +27,7 @@ import {
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import * as ProjectService from "./ProjectService.ts";
 
@@ -79,6 +83,8 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const random = yield* SecureRandom.SecureRandom;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
   const realPath = (folder: string) =>
@@ -389,6 +395,32 @@ const make = Effect.gen(function* () {
       return { projectId, cwd: worktreePath ?? project.workspaceRoot };
     },
     (effect, input) => moves.withLock(input.threadId, effect),
+  );
+
+  // A bot that is working when its folder setting changes stays put until the next settings change.
+  const followBotFolder = Effect.fn("ThreadWorkspaceService.followBotFolder")(
+    function* () {
+      const folder = yield* managedFolders.botFolder;
+      if (Option.isNone(folder)) return;
+      const threadId = botThreadId(yield* environment.getEnvironmentId);
+      const thread = yield* threads.getThreadShell(threadId);
+      if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) return;
+      yield* fileSystem.makeDirectory(folder.value, { recursive: true });
+      if (
+        thread.worktreePath !== null &&
+        (yield* realPath(thread.worktreePath)) === (yield* realPath(folder.value))
+      ) {
+        return;
+      }
+      yield* moveWorkspace({ threadId, target: { type: "directory", path: folder.value } });
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not move the bot thread to its folder", { cause }),
+    ),
+  );
+  yield* serverSettings.streamChanges.pipe(
+    Stream.runForEach(() => followBotFolder()),
+    Effect.forkScoped,
   );
 
   return ThreadWorkspaceService.of({ promote, moveWorkspace });

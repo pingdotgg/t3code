@@ -4,7 +4,9 @@ import { assert, it } from "@effect/vitest";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
+  botThreadId,
   CommandId,
+  EnvironmentId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -53,6 +55,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 
 const projectId = ProjectId.make("project:launch-test");
 const modelSelection = {
@@ -74,6 +77,7 @@ interface LaunchFixtureOptions {
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly threadFolder?: string;
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -205,7 +209,11 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
       settledScratchRoot: Effect.succeedNone,
       ensureScratchProject: Effect.die("unused"),
       isScratchProject: () => Effect.succeed(false),
-      folderForThread: () => Effect.succeedNone,
+      botFolder: Effect.succeedNone,
+      folderForThread: () =>
+        options.threadFolder === undefined
+          ? Effect.succeedNone
+          : Effect.succeedSome(options.threadFolder),
       namedProjectsRoot: "/projects",
       createNamedProject: () => Effect.die("unused"),
     }),
@@ -325,6 +333,56 @@ const preparationSettled = (threadId: ThreadId) =>
     );
     return yield* threads.getThreadProjection(threadId);
   });
+
+it.live(
+  "an empty bot launch waits in its folder for a message and refuses archive and delete",
+  () =>
+    withGitRepo("launch-bot-", ({ tmp }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const botFolder = path.join(tmp, "bot");
+        yield* fs.makeDirectory(botFolder);
+        const fixture = makeLaunchFixture({ workspaceRoot: tmp, threadFolder: botFolder });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const threadId = botThreadId(EnvironmentId.make("environment:bot"));
+
+          const launched = yield* launches.launch(
+            launchInput({ command: "command:bot", thread: threadId }),
+          );
+          assert.equal(launched.projection.thread.worktreePath, botFolder);
+          assert.lengthOf(launched.projection.messages, 0);
+          assert.lengthOf(launched.projection.runs, 0);
+          const sent = yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("command:bot:hello"),
+            threadId,
+            messageId: MessageId.make("command:bot:hello"),
+            text: "Hello",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          assert.isTrue(sent.storedEvents.some((stored) => stored.event.type === "run.created"));
+
+          for (const type of ["thread.archive", "thread.delete"] as const) {
+            const refused = yield* threads
+              .dispatch({ type, commandId: CommandId.make(`command:bot:${type}`), threadId })
+              .pipe(Effect.flip);
+            assert.equal(
+              userFacingDispatchErrorMessage(refused),
+              "The bot thread cannot be archived or deleted.",
+            );
+          }
+          const shell = yield* threads.getThreadShell(threadId);
+          assert.deepEqual([shell?.archivedAt, shell?.deletedAt], [null, null]);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+);
 
 it.live("bounds concurrent first launches to one thread per command and replays idempotently", () =>
   withGitRepo("launch-concurrent-", ({ repo }) =>
