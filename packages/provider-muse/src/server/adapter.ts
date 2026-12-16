@@ -846,13 +846,18 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           liveTasks.set(task.taskId, liveBackgroundTask(task, label));
         }
         // A monitor's tool call already completed, so its watch ending shows only as a vanished row.
-        const awaitsFollowUpWake =
+        // Only a row this turn started, gone after its foreground work and with no wake joined yet,
+        // still owes a wake: a row from an earlier listing may already have had its wake run.
+        const owner = active;
+        if (
+          owner?.foregroundCompleted &&
+          owner.joined.size === 0 &&
           options.continuationRequests !== undefined &&
-          !muteWakes &&
-          (active === undefined || active.foregroundCompleted);
-        if (awaitsFollowUpWake)
+          !muteWakes
+        )
           for (const [taskId, task] of previousLabels) {
-            if (liveTasks.has(taskId) || observedChildren.has(taskId)) continue;
+            if (liveTasks.has(taskId) || observedChildren.has(taskId) || !owner.items.has(taskId))
+              continue;
             finishedBackground.push({
               kind: task.kind === "command" ? "command" : "background_task",
               label: task.description,

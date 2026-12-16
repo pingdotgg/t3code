@@ -26,6 +26,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeMuseAdapter } from "./adapter.ts";
@@ -1333,13 +1334,32 @@ describe("MuseAdapter", () => {
     () =>
       Effect.gen(function* () {
         const fake = yield* makeMuse();
-        const offered = yield* Deferred.make<void>();
+        const offered = yield* Queue.unbounded<void>();
         const { harness, thread } = yield* openMuse(fake, {
           adapterOverrides: {
             continuationRequests: {
-              offer: () => Deferred.succeed(offered, undefined).pipe(Effect.asVoid),
+              offer: () => Queue.offer(offered, undefined).pipe(Effect.asVoid),
             },
           },
+        });
+        // Muse wakes the session, T3 adopts the wake, and the wake ends after its own reminder hold.
+        const runWake = Effect.fnUntraced(function* (
+          wakeId: string,
+          list?: Record<string, unknown>,
+        ) {
+          yield* fake.emit("turn/started", { turnId: wakeId });
+          yield* Queue.take(offered);
+          const adopted = yield* thread.startTurn("Background task completed.", {
+            createdBy: "agent",
+            creationSource: "provider",
+          });
+          yield* fake.emit("turn/foregroundCompleted", {
+            turnId: wakeId,
+            blockingAgents: ["goal-reminder"],
+          });
+          if (list) fake.queueResponse("task/list", list);
+          yield* fake.emit("turn/completed", { turnId: wakeId, terminal: "completed" });
+          assert.strictEqual((yield* adopted.awaitTerminal()).status, "completed");
         });
         const { turn, nativeId } = yield* startTurn(thread, fake);
         const cmdArgs = JSON.stringify({ command: "sleep 12", description: "Long build" });
@@ -1394,7 +1414,7 @@ describe("MuseAdapter", () => {
         );
 
         yield* fake.emit("turn/started", { turnId: "wake-after-fg" });
-        yield* Deferred.await(offered);
+        yield* Queue.take(offered);
         yield* fake.emit("turn/completed", { turnId: "wake-after-fg", terminal: "completed" });
         const continuation = yield* thread.startTurn("Background task completed.", {
           createdBy: "agent",
@@ -1428,6 +1448,41 @@ describe("MuseAdapter", () => {
         assert.deepStrictEqual(
           harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
           [{ taskId: "mon-fg", kind: "background_task", awaited: true, description: "monitor" }],
+        );
+        yield* runWake("wake-mon-fg");
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+
+        // A monitor that outlives its turn and ends while idle is consumed by its wake, not owed again.
+        const outliving = yield* startTurn(thread, fake, "Watch deploy");
+        yield* fake.emit("item/completed", {
+          turnId: outliving.nativeId,
+          item: {
+            itemId: "mon-idle",
+            turnId: outliving.nativeId,
+            kind: "toolCall",
+            tool: "monitor",
+            revision: 1,
+            status: "completed",
+            background: true,
+          },
+        });
+        yield* fake.emit("turn/foregroundCompleted", {
+          turnId: outliving.nativeId,
+          blockingAgents: ["goal-reminder"],
+        });
+        fake.queueResponse("task/list", {
+          tasks: [
+            { taskId: "mon-idle", kind: "tool.monitor", status: "inProgress", tool: "monitor" },
+          ],
+        });
+        yield* fake.emit("turn/completed", { turnId: outliving.nativeId, terminal: "completed" });
+        assert.strictEqual((yield* outliving.turn.awaitTerminal()).status, "completed");
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+        yield* runWake("wake-mon-idle", { tasks: [] });
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+        assert.deepStrictEqual(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+          [],
         );
       }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
