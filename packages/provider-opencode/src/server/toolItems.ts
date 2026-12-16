@@ -387,7 +387,7 @@ export function openCodeToolTurnItem(
         ...(diffStr === undefined ? {} : { diffStr }),
         ...(filePatches.additions === undefined ? {} : { additions: filePatches.additions }),
         ...(filePatches.deletions === undefined ? {} : { deletions: filePatches.deletions }),
-        ...(operation === undefined || changes.length > 0 ? {} : { operation }),
+        ...(operation === undefined || changes.length > 1 ? {} : { operation }),
         ...(changes.length === 0 ? {} : { changes }),
       };
     }
