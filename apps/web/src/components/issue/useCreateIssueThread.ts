@@ -1,11 +1,14 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandOutcomeUnknown,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, IssueDetail, ThreadId } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { newThreadId } from "~/lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "~/providerInstances";
@@ -30,6 +33,7 @@ export function useCreateIssueThread(
   const navigate = useNavigate();
   const projectRef = scopeProjectRef(environmentId, issue.projectId);
   const project = useProject(projectRef);
+  const createButtonRef = useRef<HTMLButtonElement>(null);
   const [creating, setCreating] = useState(false);
   const [unlinkedThreadId, setUnlinkedThreadId] = useState<ThreadId | null>(null);
   const createThread = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
@@ -38,7 +42,7 @@ export function useCreateIssueThread(
   const getOrCreateThread = async () => {
     if (!project) return;
     if (unlinkedThreadId) {
-      // Only a successful lookup can distinguish deletion from a delayed shell update.
+      // Only allocate another ID after the server confirms the previous thread is absent.
       const titles = await readTitles({ environmentId, input: { threadIds: [unlinkedThreadId] } });
       if (titles._tag === "Failure" || titles.value[unlinkedThreadId] !== undefined) {
         return unlinkedThreadId;
@@ -78,7 +82,10 @@ export function useCreateIssueThread(
         worktreePath: null,
       },
     });
-    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+    if (result._tag === "Failure") {
+      if (isAtomCommandOutcomeUnknown(result)) setUnlinkedThreadId(threadId);
+      throw squashAtomCommandFailure(result);
+    }
     return threadId;
   };
 
@@ -90,6 +97,7 @@ export function useCreateIssueThread(
       return;
     }
     setUnlinkedThreadId(null);
+    if (!createButtonRef.current) return;
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
@@ -110,5 +118,10 @@ export function useCreateIssueThread(
       .finally(() => setCreating(false));
   };
 
-  return { available: issue.writable && project !== null && !project.archivedAt, creating, create };
+  return {
+    available: issue.writable && project !== null && !project.archivedAt,
+    creating,
+    create,
+    createButtonRef,
+  };
 }

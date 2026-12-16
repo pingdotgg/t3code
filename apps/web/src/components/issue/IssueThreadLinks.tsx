@@ -124,8 +124,10 @@ export function IssueThreadLinks({
     return true;
   };
 
-  const { available, creating, create } = useCreateIssueThread(environmentId, issue, (threadId) =>
-    changeLink(threadId, false),
+  const { available, creating, create, createButtonRef } = useCreateIssueThread(
+    environmentId,
+    issue,
+    (threadId) => changeLink(threadId, false),
   );
   const createLabel = gt`Create a new thread linked to this issue`;
   const linkedThreads = visibleLinkedThreads(
@@ -176,6 +178,7 @@ export function IssueThreadLinks({
         <SharedTooltipTrigger
           render={
             <Button
+              ref={createButtonRef}
               size="xs"
               variant="secondary"
               aria-label={createLabel}
