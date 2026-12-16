@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  chatMarkdownClipboardPayload,
   restorePastedMarkdownLinks,
   serializeRenderedMarkdownFragment,
 } from "./markdown-clipboard";
@@ -62,5 +63,25 @@ describe("copying rendered links", () => {
     const container = document.createElement("div");
     container.innerHTML = `<p><a href="${url}">${url}</a>${html}</p>`;
     expect(serializeRenderedMarkdownFragment(container)).toBe(`[${url}](${url})${markdown}`);
+  });
+});
+
+describe("copying a selection that ends after a diagram", () => {
+  it("keeps the diagram's source", () => {
+    const root = document.createElement("div");
+    root.innerHTML =
+      '<p>Intro</p><div data-markdown-mermaid="" data-markdown-copy="```mermaid\ngraph TD\n```"><button type="button"><span><svg></svg></span></button></div>';
+    document.body.append(root);
+    const diagram = root.querySelector("[data-markdown-mermaid]")!;
+    const range = document.createRange();
+    range.setStart(root.querySelector("p")!.firstChild!, 0);
+    range.setEnd(diagram, diagram.childNodes.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(
+      "Intro\n\n```mermaid\ngraph TD\n```",
+    );
+    root.remove();
   });
 });
