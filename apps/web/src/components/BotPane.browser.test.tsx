@@ -66,9 +66,11 @@ describe("BotPaneView", () => {
   it("leaves an Esc the composer used to the composer, and closes on any other Esc there", async () => {
     useBotPaneStore.setState({ open: true, creation: null });
     await using _screen = await render(
-      <div className="relative h-96">
-        <BotPaneView target={target} />
-      </div>,
+      <SidebarProvider>
+        <div className="relative h-96 flex-1">
+          <BotPaneView target={target} />
+        </div>
+      </SidebarProvider>,
       { router: "/" },
     );
     const pane = page.getByRole("dialog", { name: "Bot · environment-laptop" });

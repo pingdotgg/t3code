@@ -37,17 +37,33 @@ export const SidebarBotBand = memo(function SidebarBotBand() {
   return target === null ? null : <BotBand target={target} />;
 });
 
+/** Beside the open pane the button is its tab, which closes it. The mobile sheet only opens it. */
+export function useBotPaneJoined() {
+  const { isMobile, state } = useSidebar();
+  const paneOpen = useBotPaneStore((store) => store.open);
+  return paneOpen && !isMobile && state === "expanded";
+}
+
+/** The joined pane's shade on the sidebar, drawn here so the button above it covers it. */
+export function SidebarBotPaneShade() {
+  return useBotPaneJoined() ? (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute top-(--workspace-topbar-height) right-0 bottom-0 w-3 bg-linear-to-l from-black/8 to-transparent dark:from-black/40"
+    />
+  ) : null;
+}
+
 export function BotBand({ target }: { readonly target: BotTarget }) {
   const gt = useGT();
   const router = useRouter();
-  const { isMobile, setOpenMobile, state } = useSidebar();
+  const { isMobile, setOpenMobile } = useSidebar();
   const paneOpen = useBotPaneStore((store) => store.open);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const shortcut = shortcutLabelForCommand(keybindings, "bot.toggle");
   const threadRef = scopeThreadRef(target.environmentId, target.threadId);
   const shell = useQuietThreadShell(threadRef);
-  // Beside the open pane the button is its tab, which closes it. The mobile sheet only opens it.
-  const joined = paneOpen && !isMobile && state === "expanded";
+  const joined = useBotPaneJoined();
   const label = joined
     ? shortcut
       ? gt`Close bot (${{ shortcut }})`
