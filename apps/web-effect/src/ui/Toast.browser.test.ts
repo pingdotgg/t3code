@@ -124,3 +124,43 @@ it.effect("a finger swiping a toast holds a hidden thread's toast too, as apps/w
     );
   }),
 );
+
+it.effect(
+  "the empty viewport has no click listener of its own, and a tap still opens the stack, as apps/web (#38144)",
+  () =>
+    Effect.gen(function* () {
+      // Chromium exposes an element with its own click listener as clickable, which NVDA reads
+      // as a blank line while the viewport is empty.
+      const clickTargets: Array<EventTarget> = [];
+      const listen = EventTarget.prototype.addEventListener;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          EventTarget.prototype.addEventListener = function (type, listener, options) {
+            if (type === "click") clickTargets.push(this);
+            listen.call(this, type, listener, options);
+          };
+        }),
+        () => Effect.sync(() => (EventTarget.prototype.addEventListener = listen)),
+      );
+      yield* mount;
+      const viewport = document.querySelector("[data-slot='toast-viewport']");
+      expect(viewport).not.toBe(null);
+      expect(clickTargets.filter((target) => target === viewport)).toEqual([]);
+
+      // A tap opens a stack, which takes two toasts.
+      yield* press("B");
+      yield* press("Keep");
+      yield* press("Notify");
+      yield* step(() => expect.element(page.getByRole("dialog", { name: "Pushed" })).toBeVisible());
+      const kept = page.getByRole("dialog", { name: "Kept" });
+      yield* step(() => expect.element(kept).toBeVisible());
+      yield* drained;
+      yield* step(async () => {
+        const root = kept.element();
+        const { left, top } = root.getBoundingClientRect();
+        touch("pointerdown", root, left + 20, top + 10);
+        root.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
+        await expect.poll(() => viewport?.hasAttribute("data-expanded")).toBe(true);
+      });
+    }),
+);

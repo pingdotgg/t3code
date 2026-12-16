@@ -2333,7 +2333,7 @@ index a233aaa9fc4fda9dcd6b218c2734ca6a64ab94de..f607c47022fddae912bba1a9ee28a5ae
      readonly _tag: "TappedViewport";
  } | {
 diff --git a/dist/ui/kit/Toast.js b/dist/ui/kit/Toast.js
-index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..a61858063479aca786f06a58ce9d9dd8332ac519 100644
+index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..3a280a66e63c3be567bfd25034a03925f85128ac 100644
 --- a/dist/ui/kit/Toast.js
 +++ b/dist/ui/kit/Toast.js
 @@ -18,6 +18,13 @@
@@ -2503,7 +2503,29 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..a61858063479aca786f06a58ce9d9dd8
  })));
  // A toast's natural height, again whenever its width or content changes.
  const measure = (node, report) => {
-@@ -666,18 +708,24 @@ const TrackViewport = /*#__PURE__*/Mount.makeStream("TrackViewport", {
+@@ -601,7 +643,7 @@ const TrackViewport = /*#__PURE__*/Mount.makeStream("TrackViewport", {
+   // Excluding controls keeps dismissals from expanding the stack.
+   const onClick = event => {
+     const path = event.composedPath();
+-    if (press && !tapped && !path.slice(0, path.indexOf(node)).some(target => isElement(target) && target.matches(noSwipe))) Queue.offerUnsafe(queue, "TappedViewport");
++    if (press && !tapped && path.includes(node) && !path.slice(0, path.indexOf(node)).some(target => isElement(target) && target.matches(noSwipe))) Queue.offerUnsafe(queue, "TappedViewport");
+   };
+   const onPointerMove = event => {
+     if (press && Math.max(Math.abs(event.clientX - press.clientX), Math.abs(event.clientY - press.clientY)) >= axisLockSlop) press = undefined;
+@@ -640,7 +682,11 @@ const TrackViewport = /*#__PURE__*/Mount.makeStream("TrackViewport", {
+     node.addEventListener("pointermove", onPointerMove, {
+       signal
+     });
+-    node.addEventListener("click", onClick, {
++    // Delegated, as Chromium exposes an element with its own click
++    // listener as clickable, and NVDA reads the empty viewport as a
++    // blank line.
++    listenTrees(node, "click", onClick, {
++      capture: true,
+       signal
+     });
+     node.addEventListener("focusin", onFocusIn, {
+@@ -666,18 +712,24 @@ const TrackViewport = /*#__PURE__*/Mount.makeStream("TrackViewport", {
      }
    })).pipe(Effect.forkScoped);
  })));
@@ -2532,7 +2554,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..a61858063479aca786f06a58ce9d9dd8
  });
  const stop = id => Command.interrupt(WaitBeforeDismissal, {
    id
-@@ -710,31 +758,38 @@ const changedLimit = /*#__PURE__*/Subscription.make("changedLimit", /*#__PURE__*
+@@ -710,31 +762,38 @@ const changedLimit = /*#__PURE__*/Subscription.make("changedLimit", /*#__PURE__*
  // The toast `id` while it shows. A closing one only waits for its exit.
  const shown = (model, id) => model.toasts.find(toast => toast.id === id && toast.transition !== "ending");
  const replace = (model, entry) => model.toasts.map(toast => toast.id === entry.id ? entry : toast);
@@ -2583,7 +2605,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..a61858063479aca786f06a58ce9d9dd8
      transition: "ending",
      height: 0
    }));
-@@ -773,8 +828,11 @@ const withToast = part => View.wrapPart(part, ({
+@@ -773,8 +832,11 @@ const withToast = part => View.wrapPart(part, ({
   * inside the closure.
   *
   * The parts also return `toasts`, newest first, closing toasts included,
@@ -2597,7 +2619,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..a61858063479aca786f06a58ce9d9dd8
   * A message an action button sends goes to the component whose closure
   * draws it, and the toast's `id` says which toast it was.
   *
-@@ -820,24 +878,27 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+@@ -820,24 +882,27 @@ export const ToastProvider = /*#__PURE__*/Html.component({
    }),
    update: {
      // A toast that shows is replaced in place. One that is closing is added
@@ -2634,7 +2656,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..a61858063479aca786f06a58ce9d9dd8
      RequestedUpdate: ($, {
        _tag,
        id,
-@@ -845,22 +906,45 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+@@ -845,22 +910,45 @@ export const ToastProvider = /*#__PURE__*/Html.component({
      }) => {
        const entry = shown($.model, id);
        if (entry === undefined) return $.model;
@@ -2685,7 +2707,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..a61858063479aca786f06a58ce9d9dd8
      EnteredViewport: $ => settle($, UiStruct.evolve($.model, {
        hovering: true
      })),
-@@ -931,6 +1015,8 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+@@ -931,6 +1019,8 @@ export const ToastProvider = /*#__PURE__*/Html.component({
      const stack = stackOf(model.toasts, p.props.limit ?? 3);
      const toasts = model.toasts.map(({
        height: _,
@@ -2694,7 +2716,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..a61858063479aca786f06a58ce9d9dd8
        transition,
        ...data
      }) => ({
-@@ -1041,6 +1127,7 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+@@ -1041,6 +1131,7 @@ export const ToastProvider = /*#__PURE__*/Html.component({
      return {
        toasts,
        expanded,
@@ -5366,7 +5388,7 @@ index 92137a48ddb96ba858d8012e8ab82eec3fff2760..cfd99b825deae3abfa0b8d8045a24581
              "aria-required": props.required === true ? "true" : undefined,
              // Never set: the native `disabled` reports it.
 diff --git a/src/ui/kit/Toast.ts b/src/ui/kit/Toast.ts
-index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..0ba675946fccfb168a35c6742e4de175c97ebe5a 100644
+index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..5ec6d863aa155d3215c8cc37ca54c88575a5420a 100644
 --- a/src/ui/kit/Toast.ts
 +++ b/src/ui/kit/Toast.ts
 @@ -18,6 +18,13 @@
@@ -5539,7 +5561,28 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..0ba675946fccfb168a35c6742e4de175
  // What a toast's mount reports, as the message it becomes without its `id`.
  type Tracked =
    | { readonly _tag: "MeasuredToast"; readonly height: number }
-@@ -764,7 +806,8 @@ const TrackViewport = Mount.makeStream(
+@@ -695,7 +737,7 @@ const TrackViewport = Mount.makeStream(
+         const onClick = (event: MouseEvent) => {
+           const path = event.composedPath()
+           if (
+-            press && !tapped &&
++            press && !tapped && path.includes(node) &&
+             !path.slice(0, path.indexOf(node)).some((target) => isElement(target) && target.matches(noSwipe))
+           ) Queue.offerUnsafe(queue, "TappedViewport")
+         }
+@@ -738,7 +780,10 @@ const TrackViewport = Mount.makeStream(
+               signal
+             })
+             node.addEventListener("pointermove", onPointerMove, { signal })
+-            node.addEventListener("click", onClick, { signal })
++            // Delegated, as Chromium exposes an element with its own click
++            // listener as clickable, and NVDA reads the empty viewport as a
++            // blank line.
++            listenTrees(node, "click", onClick, { capture: true, signal })
+             node.addEventListener("focusin", onFocusIn, { signal })
+             node.addEventListener("focusout", onFocusOut, { signal })
+             return () => {
+@@ -764,7 +809,8 @@ const TrackViewport = Mount.makeStream(
      )
  )
  
@@ -5549,7 +5592,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..0ba675946fccfb168a35c6742e4de175
  const attention = [
    HtmlSubscription.onWindow("focus", ToastProviderMessage.FocusedWindow()),
    HtmlSubscription.onWindow("blur", ToastProviderMessage.BlurredWindow()),
-@@ -773,8 +816,9 @@ const attention = [
+@@ -773,8 +819,9 @@ const attention = [
  
  const expandedBy = (model: ToastProviderModel): boolean => model.hovering || model.focused || model.tapped
  
@@ -5561,7 +5604,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..0ba675946fccfb168a35c6742e4de175
    model.swiping.length > 0
  
  const timeoutOf = (toast: ToastData, props: ToastProviderProps): number => toast.timeout ?? props.timeout ?? 5000
-@@ -784,8 +828,11 @@ const timed = (entry: Entry, props: ToastProviderProps): boolean =>
+@@ -784,8 +831,11 @@ const timed = (entry: Entry, props: ToastProviderProps): boolean =>
    entry.transition !== "ending" && entry.type !== "loading" &&
    timeoutOf(entry, props) > 0
  
@@ -5575,7 +5618,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..0ba675946fccfb168a35c6742e4de175
  
  const stop = (id: string) => Command.interrupt(WaitBeforeDismissal, { id })
  
-@@ -843,24 +890,26 @@ const shown = (model: ToastProviderModel, id: string) =>
+@@ -843,24 +893,26 @@ const shown = (model: ToastProviderModel, id: string) =>
  const replace = (model: ToastProviderModel, entry: Entry) =>
    model.toasts.map((toast) => (toast.id === entry.id ? entry : toast))
  
@@ -5610,7 +5653,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..0ba675946fccfb168a35c6742e4de175
      )
    }
    return step
-@@ -868,14 +917,21 @@ const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
+@@ -868,14 +920,21 @@ const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
  
  // A toast that shows starts closing, and its swipe, if any, ends. Once none
  // shows, the pointer is taken to have left, since a viewport that empties
@@ -5639,7 +5682,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..0ba675946fccfb168a35c6742e4de175
    const showing = toasts.some((toast) => toast.transition !== "ending")
    const step = settle(
      $,
-@@ -918,8 +974,11 @@ const withToast = <Tag extends string, R>(
+@@ -918,8 +977,11 @@ const withToast = <Tag extends string, R>(
   * inside the closure.
   *
   * The parts also return `toasts`, newest first, closing toasts included,
@@ -5653,7 +5696,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..0ba675946fccfb168a35c6742e4de175
   * A message an action button sends goes to the component whose closure
   * draws it, and the toast's `id` says which toast it was.
   *
-@@ -965,38 +1024,58 @@ export const ToastProvider = Html.component({
+@@ -965,38 +1027,58 @@ export const ToastProvider = Html.component({
    }),
    update: {
      // A toast that shows is replaced in place. One that is closing is added
@@ -5726,7 +5769,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..0ba675946fccfb168a35c6742e4de175
      EnteredViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: true })),
      LeftViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: false })),
      FocusedViewport: ($) => settle($, UiStruct.evolve($.model, { focused: true })),
-@@ -1047,7 +1126,7 @@ export const ToastProvider = Html.component({
+@@ -1047,7 +1129,7 @@ export const ToastProvider = Html.component({
      const expanded = expandedBy(model)
      const stack = stackOf(model.toasts, p.props.limit ?? 3)
      const toasts: ReadonlyArray<ToastItem> = model.toasts.map((
@@ -5735,7 +5778,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..0ba675946fccfb168a35c6742e4de175
      ) => ({
        ...data,
        transitionStatus: transition === "shown" ? undefined : transition,
-@@ -1228,6 +1307,7 @@ export const ToastProvider = Html.component({
+@@ -1228,6 +1310,7 @@ export const ToastProvider = Html.component({
      return {
        toasts,
        expanded,
