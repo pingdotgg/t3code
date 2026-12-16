@@ -46,6 +46,8 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "chat.find",
   "thread.copyReference",
   "thread.toggleRead",
+  "thread.previousTurn",
+  "thread.nextTurn",
 ]);
 
 function selectedThreadFindQuery(doc: Document, threadKey: string): string {

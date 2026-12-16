@@ -9334,6 +9334,8 @@
   "c5ff392802185e8e": "Hilo: detener",
   "aacd4ff86db54127": "Hilo: anterior",
   "fbb1bdb8661202be": "Hilo: siguiente",
+  "055809ec0311d867": "Hilo: turno anterior",
+  "70e25247929714ae": "Hilo: turno siguiente",
   "6e106c48308c8b2e": "Hilo: Alternar entre leído y no leído",
   "ee0314fdb92ae18f": "Hilo: resolver",
   "c215c34cf5f38f7f": "Hilo: fijar",
