@@ -812,19 +812,13 @@ const retryWhileLocked = <A>(settlement: Effect.Effect<A, EffectOutbox.EffectOut
 type ClaimFilter = Omit<Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0], "workerId">;
 
 export interface OrchestrationEffectWorkerV2Shape {
-  readonly awaitWork: Effect.Effect<void>;
-  readonly laneEpoch: (lane: EffectOutbox.EffectLane) => Effect.Effect<number>;
-  readonly awaitLaneWork: (
-    lane: EffectOutbox.EffectLane,
-    afterEpoch: number,
-  ) => Effect.Effect<void>;
+  readonly awaitWork: (lane: EffectOutbox.EffectLane) => Effect.Effect<void>;
   readonly runOnce: (
     input?: Omit<ClaimFilter, "excludeRestartContinuations">,
   ) => Effect.Effect<boolean, OrchestrationEffectWorkerError>;
   readonly runRecoveryOnce: Effect.Effect<boolean, OrchestrationEffectWorkerError>;
   readonly nextClaimableAt: (input?: {
     readonly lane?: EffectOutbox.EffectLane;
-    readonly maxRunningTitleGenerations?: number;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, OrchestrationEffectWorkerError>;
   readonly drain: (maxEffects?: number) => Effect.Effect<number, OrchestrationEffectWorkerError>;
 }
@@ -1073,8 +1067,6 @@ export const layerWithOptions = (
 
       return OrchestrationEffectWorkerV2.of({
         awaitWork: outbox.awaitAvailable,
-        laneEpoch: outbox.laneEpoch,
-        awaitLaneWork: outbox.awaitLaneChange,
         runOnce,
         runRecoveryOnce: runOnce({ excludeRestartContinuations: true }),
         // Idle workers poll this; a span per poll would bury useful traces.
@@ -1110,7 +1102,6 @@ export interface OrchestrationEffectLaneOptions {
 }
 
 export interface OrchestrationEffectDaemonOptions {
-  readonly concurrency?: number;
   readonly livenessPollIntervalMs?: number;
   readonly lanes?: Partial<
     Record<EffectOutbox.EffectLane, Partial<OrchestrationEffectLaneOptions>>
@@ -1119,92 +1110,15 @@ export interface OrchestrationEffectDaemonOptions {
 
 const DEFAULT_EFFECT_LANE_OPTIONS: Record<EffectOutbox.EffectLane, OrchestrationEffectLaneOptions> =
   {
-    control: {
-      concurrency: 8,
-      hardCap: 16,
-      slotWait: Duration.seconds(30),
-    },
-    turns: {
-      concurrency: 20,
-      hardCap: 64,
-      // A provider request can hang indefinitely; release the soft slot sooner while the hard
-      // semaphore bounds total in-flight fibers for this lane without starving control effects.
-      slotWait: Duration.seconds(10),
-    },
-    titles: {
-      concurrency: 3,
-      hardCap: 3,
-      slotWait: Duration.seconds(30),
-    },
-    housekeeping: {
-      concurrency: 4,
-      hardCap: 8,
-      slotWait: Duration.seconds(30),
-    },
+    control: { concurrency: 8, hardCap: 16, slotWait: Duration.seconds(30) },
+    // A provider request can hang indefinitely; release the soft slot sooner while the hard
+    // cap bounds this lane's in-flight executions.
+    turns: { concurrency: 20, hardCap: 64, slotWait: Duration.seconds(10) },
+    // Equal caps keep at most three generations running even after their slots time out.
+    titles: { concurrency: 3, hardCap: 3, slotWait: Duration.seconds(30) },
+    housekeeping: { concurrency: 4, hardCap: 8, slotWait: Duration.seconds(30) },
   };
 const DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS = 30_000;
-
-const resolveLaneOptions = (
-  lane: EffectOutbox.EffectLane,
-  options: OrchestrationEffectDaemonOptions,
-): OrchestrationEffectLaneOptions => {
-  const defaults = DEFAULT_EFFECT_LANE_OPTIONS[lane];
-  let base: OrchestrationEffectLaneOptions = defaults;
-  if (options.concurrency !== undefined && Number.isFinite(options.concurrency)) {
-    const requested = Math.max(1, Math.floor(options.concurrency));
-    switch (lane) {
-      case "turns":
-        base = {
-          concurrency: requested,
-          hardCap: Math.max(requested * 4, requested + 4),
-          slotWait: defaults.slotWait,
-        };
-        break;
-      case "titles": {
-        const titlesConcurrency = Math.min(defaults.concurrency, Math.max(1, requested - 1));
-        base = {
-          concurrency: titlesConcurrency,
-          hardCap: titlesConcurrency,
-          slotWait: defaults.slotWait,
-        };
-        break;
-      }
-      case "control": {
-        const controlConcurrency = Math.min(defaults.concurrency, requested);
-        base = {
-          concurrency: controlConcurrency,
-          hardCap: Math.max(controlConcurrency * 2, controlConcurrency + 2),
-          slotWait: defaults.slotWait,
-        };
-        break;
-      }
-      case "housekeeping": {
-        const housekeepingConcurrency = Math.min(defaults.concurrency, requested);
-        base = {
-          concurrency: housekeepingConcurrency,
-          hardCap: Math.max(housekeepingConcurrency * 2, housekeepingConcurrency + 2),
-          slotWait: defaults.slotWait,
-        };
-        break;
-      }
-    }
-  }
-  const override = options.lanes?.[lane];
-  if (override === undefined) return base;
-  const concurrency =
-    override.concurrency !== undefined && Number.isFinite(override.concurrency)
-      ? Math.max(1, Math.floor(override.concurrency))
-      : base.concurrency;
-  const hardCap =
-    override.hardCap !== undefined && Number.isFinite(override.hardCap)
-      ? Math.max(concurrency, Math.floor(override.hardCap))
-      : Math.max(concurrency, base.hardCap);
-  return {
-    concurrency,
-    hardCap,
-    slotWait: override.slotWait ?? base.slotWait,
-  };
-};
 
 export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions = {}) =>
   Effect.scoped(
@@ -1217,58 +1131,49 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
         ? Math.max(1, Math.floor(requestedLivenessPollIntervalMs))
         : DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS;
 
-      // Each lane owns its own worker pool, hard fiber semaphore, and monotonic wakeup epoch
+      // Each lane owns its own worker pool, hard fiber semaphore, and wakeup queue
       // so slow or wedged effects in one lane cannot starve control or unrelated turns.
       // Long-lived daemon loop: untraced so every worker claim starts its own span cleanly.
       const runLane = Effect.fnUntraced(function* (lane: EffectOutbox.EffectLane) {
-        const config = resolveLaneOptions(lane, options);
+        const override = options.lanes?.[lane];
+        const config = { ...DEFAULT_EFFECT_LANE_OPTIONS[lane], ...override };
         const hardSemaphore = yield* Semaphore.make(config.hardCap);
         const claimFilter = { lane } as const;
 
         const runWorker = Effect.gen(function* () {
           while (true) {
-            const { outcome, seenEpoch } = yield* Effect.uninterruptibleMask((restore) =>
+            // Masked so the permit always passes to the forked attempt, which releases it on exit.
+            const outcome = yield* Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
                 yield* restore(hardSemaphore.take(1));
-                let transferred = false;
-                return yield* Effect.gen(function* () {
-                  const seenEpoch = yield* worker.laneEpoch(lane);
-                  const slot = yield* Deferred.make<"worked" | "idle" | "failed">();
-                  const attempt = restore(
-                    worker.runOnce(claimFilter).pipe(
-                      Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
-                      Effect.catchCause((cause) =>
-                        Effect.logWarning("Orchestration effect worker failed", cause).pipe(
-                          Effect.as("failed" as const),
-                        ),
+                const slot = yield* Deferred.make<"worked" | "idle" | "failed">();
+                yield* restore(
+                  worker.runOnce(claimFilter).pipe(
+                    Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("Orchestration effect worker failed", cause).pipe(
+                        Effect.as("failed" as const),
                       ),
                     ),
-                  ).pipe(
-                    Effect.onExit((exit) =>
-                      hardSemaphore
-                        .release(1)
-                        .pipe(
-                          Effect.andThen(
-                            Deferred.succeed(
-                              slot,
-                              Exit.isSuccess(exit) ? exit.value : ("idle" as const),
-                            ),
-                          ),
+                  ),
+                ).pipe(
+                  Effect.onExit((exit) =>
+                    hardSemaphore
+                      .release(1)
+                      .pipe(
+                        Effect.andThen(
+                          Deferred.succeed(slot, Exit.isSuccess(exit) ? exit.value : "idle"),
                         ),
-                    ),
-                  );
-                  yield* Effect.forkIn(attempt, scope);
-                  transferred = true;
-                  const outcome = yield* restore(
-                    Deferred.await(slot).pipe(
-                      Effect.timeoutOption(config.slotWait),
-                      Effect.map(Option.getOrElse(() => "worked" as const)),
-                    ),
-                  );
-                  return { outcome, seenEpoch } as const;
-                }).pipe(
-                  Effect.ensuring(
-                    Effect.suspend(() => (transferred ? Effect.void : hardSemaphore.release(1))),
+                      ),
+                  ),
+                  Effect.forkIn(scope),
+                );
+                // After this wait the slot claims other work while the execution keeps its running
+                // row (which blocks its own thread) and settles it later.
+                return yield* restore(
+                  Deferred.await(slot).pipe(
+                    Effect.timeoutOption(config.slotWait),
+                    Effect.map(Option.getOrElse(() => "worked" as const)),
                   ),
                 );
               }),
@@ -1303,7 +1208,7 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
               },
             });
             yield* Effect.raceFirst(
-              worker.awaitLaneWork(lane, seenEpoch).pipe(Effect.as("notified" as const)),
+              worker.awaitWork(lane).pipe(Effect.as("notified" as const)),
               Effect.sleep(Duration.millis(sleepMs)).pipe(Effect.as("scheduled" as const)),
             );
           }

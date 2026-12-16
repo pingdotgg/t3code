@@ -174,7 +174,8 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
 export const EFFECT_LANES = ["control", "turns", "titles", "housekeeping"] as const;
 export type EffectLane = (typeof EFFECT_LANES)[number];
 
-export const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLane> = {
+// Each lane has its own worker pool, so a wedged provider turn cannot starve a Stop or a cleanup.
+const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLane> = {
   "provider-turn.interrupt": "control",
   "runtime-request.respond": "control",
   "provider-session.detach": "control",
@@ -195,10 +196,7 @@ export const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], E
   "thread-content.purge": "housekeeping",
 };
 
-export const laneForEffectType = (effectType: OrchestrationEffectRequestV2["type"]): EffectLane =>
-  EFFECT_LANE_BY_TYPE[effectType];
-
-export const EFFECT_TYPES_BY_LANE: Record<
+const EFFECT_TYPES_BY_LANE: Record<
   EffectLane,
   ReadonlyArray<OrchestrationEffectRequestV2["type"]>
 > = (() => {
@@ -280,13 +278,12 @@ export class EffectOutboxError extends Schema.TaggedError<EffectOutboxError>()(
 const isEffectOutboxError = Schema.is(EffectOutboxError);
 
 export interface EffectOutboxV2Shape {
-  readonly awaitAvailable: Effect.Effect<void>;
+  readonly awaitAvailable: (lane: EffectLane) => Effect.Effect<void>;
+  /** Wakes up to `count` idle workers in each given lane (every lane by default). */
   readonly notifyAvailable: (
-    count?: number,
     lanes?: ReadonlyArray<EffectLane>,
+    count?: number,
   ) => Effect.Effect<void>;
-  readonly laneEpoch: (lane: EffectLane) => Effect.Effect<number>;
-  readonly awaitLaneChange: (lane: EffectLane, afterEpoch: number) => Effect.Effect<void>;
   /** Persist rows only. Notify workers after the surrounding transaction commits. */
   readonly enqueue: (
     effects: ReadonlyArray<PendingOrchestrationEffectV2>,
@@ -329,11 +326,9 @@ export interface EffectOutboxV2Shape {
     readonly workerId: string;
     readonly lane?: EffectLane;
     readonly excludeRestartContinuations?: boolean;
-    readonly maxRunningTitleGenerations?: number;
   }) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly nextClaimableAt: (input?: {
     readonly lane?: EffectLane;
-    readonly maxRunningTitleGenerations?: number;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
   readonly succeed: (input: {
     readonly effectId: string;
@@ -400,16 +395,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
   EffectOutboxV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const available = yield* Queue.dropping<void>(64);
-    const laneSignals: Record<
-      EffectLane,
-      { epoch: number; waiter: Deferred.Deferred<void> | null }
-    > = {
-      control: { epoch: 0, waiter: null },
-      turns: { epoch: 0, waiter: null },
-      titles: { epoch: 0, waiter: null },
-      housekeeping: { epoch: 0, waiter: null },
-    };
+    const available = {
+      control: yield* Queue.dropping<void>(64),
+      turns: yield* Queue.dropping<void>(64),
+      titles: yield* Queue.dropping<void>(64),
+      housekeeping: yield* Queue.dropping<void>(64),
+    } satisfies Record<EffectLane, Queue.Queue<void>>;
     const cancellationSignals = new Map<string, Deferred.Deferred<void>>();
     const settledSignals = new Map<string, Deferred.Deferred<void>>();
     const signalSettled = (effectIds: ReadonlyArray<string>) =>
@@ -423,53 +414,19 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         },
         { discard: true },
       );
-    const bumpLanes = (lanes: ReadonlyArray<EffectLane>) =>
-      Effect.uninterruptible(
-        Effect.suspend(() => {
-          const waiters: Array<Deferred.Deferred<void>> = [];
-          for (const lane of lanes) {
-            const state = laneSignals[lane];
-            state.epoch += 1;
-            if (state.waiter !== null) {
-              waiters.push(state.waiter);
-              state.waiter = null;
-            }
-          }
-          return waiters.length === 0
-            ? Effect.void
-            : Effect.forEach(waiters, (waiter) => Deferred.succeed(waiter, undefined), {
-                discard: true,
-              });
-        }),
+    const notifyAvailable = (lanes: ReadonlyArray<EffectLane> = EFFECT_LANES, count = 1) => {
+      const tokens = Array.from(
+        { length: Math.min(64, Math.max(0, Math.floor(count))) },
+        () => undefined,
       );
-    const notifyAvailable = (count = 1, lanes: ReadonlyArray<EffectLane> = EFFECT_LANES) => {
-      const clampedCount = Math.min(64, Math.max(0, Math.floor(count)));
-      if (clampedCount === 0 || lanes.length === 0) return Effect.void;
-      return bumpLanes(lanes).pipe(
-        Effect.andThen(
-          Queue.offerAll(
-            available,
-            Array.from({ length: clampedCount }, () => undefined),
-          ),
-        ),
-        Effect.asVoid,
-      );
-    };
-    const laneEpoch = (lane: EffectLane) => Effect.sync(() => laneSignals[lane].epoch);
-    const awaitLaneChange = (lane: EffectLane, afterEpoch: number) =>
-      Effect.suspend(() => {
-        const state = laneSignals[lane];
-        if (state.epoch > afterEpoch) return Effect.void;
-        if (state.waiter === null) {
-          state.waiter = Deferred.makeUnsafe<void>();
-        }
-        return Deferred.await(state.waiter);
+      return Effect.forEach(lanes, (lane) => Queue.offerAll(available[lane], tokens), {
+        discard: true,
       });
+    };
     // Retry backoff must block later effects so turns cannot race a pending rollback.
     const claimableCandidatePredicate = (
       availableBefore?: string,
       excludeRestartContinuations = false,
-      maxRunningTitleGenerations?: number,
       lane?: EffectLane,
     ) =>
       sql`
@@ -526,19 +483,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND active.effect_type = 'provider-turn.steer'
             )
         )
-        AND ${
-          maxRunningTitleGenerations === undefined
-            ? sql`1 = 1`
-            : sql`(
-                candidate.effect_type != 'thread-title.generate'
-                OR (
-                  SELECT COUNT(*)
-                  FROM orchestration_v2_effect_outbox AS running_title
-                  WHERE running_title.status = 'running'
-                    AND running_title.effect_type = 'thread-title.generate'
-                ) < ${maxRunningTitleGenerations}
-              )`
-        }
       `;
 
     const cancellationSignal = (effectId: string) => {
@@ -648,10 +592,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ),
           ),
       ),
-      awaitAvailable: Queue.take(available),
       notifyAvailable,
-      laneEpoch,
-      awaitLaneChange,
+      awaitAvailable: (lane) => Queue.take(available[lane]),
       listByCommandId: (commandId) =>
         sql<EffectRow>`
           SELECT *
@@ -718,7 +660,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           { discard: true },
         );
         yield* signalSettled(effectIds);
-        if (effectIds.length > 0) yield* notifyAvailable(effectIds.length);
+        if (effectIds.length > 0) yield* notifyAvailable(EFFECT_LANES, effectIds.length);
       }),
       awaitCancellation: (effectId) => Deferred.await(cancellationSignal(effectId)),
       clearCancellation: (effectId) =>
@@ -762,7 +704,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           RETURNING effect_id
         `;
         if (requeuedRows.length > 0 || cancelledRows.length > 0) {
-          yield* notifyAvailable(Math.max(1, requeuedRows.length + cancelledRows.length));
+          yield* notifyAvailable(EFFECT_LANES, requeuedRows.length + cancelledRows.length);
         }
         return { requeued: requeuedRows.length, cancelled: cancelledRows.length };
       }).pipe(
@@ -772,17 +714,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       // The worker polls for the next effect even when there is no work to claim.
       claimNext: Effect.fnUntraced(
-        function* ({
-          workerId,
-          lane,
-          excludeRestartContinuations = false,
-          maxRunningTitleGenerations,
-        }) {
+        function* ({ workerId, lane, excludeRestartContinuations = false }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           const eligible = sql`
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, maxRunningTitleGenerations, lane)}
+            WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, lane)}
               AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
           `;
           const first = sql`ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id LIMIT 1`;
@@ -856,17 +793,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         ),
       ),
       nextClaimableAt: Effect.fnUntraced(
-        function* ({
-          lane,
-          maxRunningTitleGenerations,
-        }: {
-          readonly lane?: EffectLane;
-          readonly maxRunningTitleGenerations?: number;
-        } = {}) {
+        function* ({ lane }: { readonly lane?: EffectLane } = {}) {
           const rows = yield* sql<{ readonly available_at: string | null }>`
             SELECT candidate.available_at AS available_at
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(undefined, false, maxRunningTitleGenerations, lane)}
+            WHERE ${claimableCandidatePredicate(undefined, false, lane)}
             ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id
             LIMIT 1
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));

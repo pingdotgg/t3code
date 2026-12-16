@@ -363,7 +363,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       });
       yield* outbox.signalCancellations(cancelledIds);
 
-      const wake = yield* outbox.awaitAvailable.pipe(Effect.forkChild);
+      const wake = yield* outbox.awaitAvailable("housekeeping").pipe(Effect.forkChild);
       yield* Effect.yieldNow;
       assert.isDefined(wake.pollUnsafe());
 
@@ -553,7 +553,9 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       });
 
       yield* Effect.gen(function* () {
-        yield* EffectWorker.runDaemonWithOptions({ concurrency: 2 }).pipe(Effect.forkScoped);
+        yield* EffectWorker.runDaemonWithOptions({ lanes: { turns: { concurrency: 2 } } }).pipe(
+          Effect.forkScoped,
+        );
         yield* Effect.yieldNow;
         yield* Effect.yieldNow;
         yield* outbox.enqueue([
@@ -576,7 +578,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
             request: { type: "provider-turn.start", runId: RunId.make("run:outbox-conc:b1") },
           },
         ]);
-        yield* outbox.notifyAvailable(3);
+        yield* outbox.notifyAvailable(["turns"], 3);
 
         yield* Effect.all([
           Deferred.await(gates.get(effectA1)!.started),
@@ -603,7 +605,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
     }),
   );
 
-  it.effect("keeps both turn slots available while limiting slow title generations", () =>
+  it.effect("starts turns while slow title generations hold every title slot", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const commandId = CommandId.make("command:outbox-title-starvation");
@@ -637,12 +639,16 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
             },
           })),
         ];
-        yield* EffectWorker.runDaemonWithOptions({ concurrency: 2 }).pipe(Effect.forkScoped);
+        yield* EffectWorker.runDaemonWithOptions({ lanes: { turns: { concurrency: 2 } } }).pipe(
+          Effect.forkScoped,
+        );
         yield* outbox.enqueue(effects);
-        yield* outbox.notifyAvailable(effects.length);
-        assert.deepEqual((yield* Queue.takeN(started, 3)).toSorted(), [
+        yield* outbox.notifyAvailable(EffectOutbox.EFFECT_LANES, effects.length);
+        assert.deepEqual((yield* Queue.takeN(started, 5)).toSorted(), [
           "provider-turn.start",
           "provider-turn.start",
+          "thread-title.generate",
+          "thread-title.generate",
           "thread-title.generate",
         ]);
 
@@ -675,7 +681,9 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       );
 
       yield* Effect.gen(function* () {
-        yield* EffectWorker.runDaemonWithOptions({ concurrency: 2 }).pipe(Effect.forkScoped);
+        yield* EffectWorker.runDaemonWithOptions({ lanes: { turns: { concurrency: 2 } } }).pipe(
+          Effect.forkScoped,
+        );
         yield* Deferred.await(stopStarted);
         yield* outbox.enqueue([
           {
@@ -756,9 +764,9 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         );
 
         yield* Effect.gen(function* () {
-          yield* EffectWorker.runDaemonWithOptions({ concurrency: wedgedThreadIds.length }).pipe(
-            Effect.forkScoped,
-          );
+          yield* EffectWorker.runDaemonWithOptions({
+            lanes: { turns: { concurrency: wedgedThreadIds.length } },
+          }).pipe(Effect.forkScoped);
           yield* Deferred.await(wedgedStarted);
           yield* outbox.enqueue([
             {
@@ -842,7 +850,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
             },
           })),
         );
-        yield* outbox.notifyAvailable(wedgedThreads.length, ["turns"]);
+        yield* outbox.notifyAvailable(["turns"], wedgedThreads.length);
         yield* Deferred.await(wedgedStarted);
 
         const interruptId = `effect:${key}:interrupt`;
@@ -859,7 +867,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
             },
           },
         ]);
-        yield* outbox.notifyAvailable(1, ["control"]);
+        yield* outbox.notifyAvailable(["control"]);
 
         yield* Deferred.await(controlStarted);
         yield* outbox.awaitSettled(interruptId);
@@ -906,8 +914,6 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
           yield* EffectWorker.runDaemonWithOptions({
             livenessPollIntervalMs: 10_000_000,
           }).pipe(Effect.forkScoped);
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
 
           const turnEffectId = `effect:${key}:turn`;
           yield* outbox.enqueue([
@@ -931,12 +937,10 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
               },
             },
           ]);
-          yield* outbox.notifyAvailable(2, ["housekeeping", "turns"]);
+          yield* outbox.notifyAvailable(["housekeeping", "turns"]);
 
           yield* Deferred.await(captureStarted);
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
-          assert.isFalse(yield* Deferred.isDone(turnStarted));
+          assert.equal(Option.getOrThrow(yield* outbox.get(turnEffectId)).status, "pending");
 
           yield* Deferred.succeed(releaseCapture, undefined);
           yield* Deferred.await(turnStarted);
@@ -981,7 +985,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
               },
             })),
           );
-          yield* outbox.notifyAvailable(threadIds.length, ["turns"]);
+          yield* outbox.notifyAvailable(["turns"], threadIds.length);
 
           assert.equal(yield* Queue.take(started), threadIds[0]);
           assert.isFalse(yield* Deferred.isDone(startedThird));
@@ -1054,7 +1058,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
           },
         }));
         yield* outbox.enqueue(effects);
-        yield* outbox.notifyAvailable(effects.length, ["turns"]);
+        yield* outbox.notifyAvailable(["turns"], effects.length);
 
         yield* Deferred.await(allStarted);
         yield* Deferred.succeed(releaseAll, undefined);
