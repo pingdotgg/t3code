@@ -102,7 +102,7 @@ export const readServerUsageLimits = Effect.fn("OpenCode2Client.usageLimits")(fu
     const body = yield* HttpClientResponse.schemaBodyJson(ResponseBody)(response);
     // OpenCode needs no Console workspace, so its absence is not worth a notice.
     if (body.data === null) return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
-const { go, workspace } = body.data;
+    const { go, workspace } = body.data;
     const budgets = goOnly ? [] : body.data.budgets;
     // A workspace with no budgets still identifies a successful Console read.
     const credentialFingerprint = `workspace:${workspace.id}`;
