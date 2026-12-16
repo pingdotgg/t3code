@@ -20,8 +20,7 @@ import { useState } from "react";
 
 import { cn } from "../../lib/utils";
 import {
-  brandProviderInstanceEntries,
-  deriveProviderInstanceEntries,
+  deriveBrandedProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
@@ -53,10 +52,7 @@ export function WorkflowOpeningBlock(props: {
   const m = useMessages();
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(props.environmentId));
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
-  const derivedProviderEntries = deriveProviderInstanceEntries(providers);
-  const providerEntries = settings
-    ? brandProviderInstanceEntries(derivedProviderEntries, settings)
-    : derivedProviderEntries;
+  const providerEntries = deriveBrandedProviderInstanceEntries(providers, settings);
   const headline = workflowOpeningHeadline(opening, m);
   const phases = opening.group?.phases.filter((phase) => phase.members.length > 0) ?? [];
   const memberRow = (member: RuntimeSubagent) =>

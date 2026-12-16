@@ -12,21 +12,16 @@ import {
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-import {
-  brandProviderInstanceEntries,
-  deriveProviderInstanceEntries,
-} from "../../providerInstances";
+import { deriveBrandedProviderInstanceEntries } from "../../providerInstances";
 import { serverEnvironment } from "../../state/server";
 import { render, stubGlobal } from "../../../test/render";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
+import { ThreadRelationshipIcon } from "./ThreadRelationshipIcon";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
 
 const environmentId = EnvironmentId.make("env-local");
 const agentIdInstanceId = ProviderInstanceId.make("codex-acp-custom");
-const explicitIconInstanceId = ProviderInstanceId.make("gemini-acp-custom");
 const localInstanceId = ProviderInstanceId.make("local-acp-custom");
-
-const explicitRegistryIconUrl = "https://cdn.agentclientprotocol.com/registry/v1/latest/gemini.svg";
 
 function makeAcpProvider(
   instanceId: ProviderInstanceId,
@@ -51,7 +46,6 @@ function makeAcpProvider(
 }
 
 const agentIdProvider = makeAcpProvider(agentIdInstanceId, "Codex ACP");
-const explicitIconProvider = makeAcpProvider(explicitIconInstanceId, "Gemini ACP");
 const localProvider = makeAcpProvider(
   localInstanceId,
   "Local ACP",
@@ -71,15 +65,6 @@ const settings: ServerSettings = {
         agentId: "codex-acp",
       },
     },
-    [explicitIconInstanceId]: {
-      driver: ProviderDriverKind.make("acpRegistry"),
-      enabled: true,
-      displayName: "Gemini ACP",
-      config: {
-        source: "registry",
-        registryIconUrl: explicitRegistryIconUrl,
-      },
-    },
     [localInstanceId]: {
       driver: ProviderDriverKind.make("acpRegistry"),
       enabled: true,
@@ -95,10 +80,7 @@ const settings: ServerSettings = {
 function makeSeededRegistry() {
   const registry = AtomRegistry.make({
     initialValues: [
-      [
-        serverEnvironment.providersValueAtom(environmentId),
-        [agentIdProvider, explicitIconProvider, localProvider],
-      ],
+      [serverEnvironment.providersValueAtom(environmentId), [agentIdProvider, localProvider]],
       [serverEnvironment.settingsValueAtom(environmentId), settings],
     ],
   });
@@ -110,7 +92,7 @@ function makeSeededRegistry() {
   };
 }
 
-it("resolves ACP registry icons from branded settings in EnvironmentSubagentAvatar when provider iconUrl is absent", async () => {
+it("EnvironmentSubagentAvatar resolves the ACP icon from the instance's registry agent id", async () => {
   stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
   const expectedAgentUrl = officialAcpRegistryIconUrlForAgentId("codex-acp");
   expect(expectedAgentUrl).toBeTruthy();
@@ -130,49 +112,50 @@ it("resolves ACP registry icons from branded settings in EnvironmentSubagentAvat
   await expect
     .poll(() => byAgentId.container.querySelector("img")?.getAttribute("src"))
     .toBe(expectedAgentUrl);
-
-  await using byRegistryUrl = await render(
-    <RegistryContext value={seeded.registry}>
-      <EnvironmentSubagentAvatar
-        environmentId={environmentId}
-        providerInstanceId={explicitIconInstanceId}
-        driver={explicitIconProvider.driver}
-        status="running"
-      />
-    </RegistryContext>,
-  );
-
-  await expect
-    .poll(() => byRegistryUrl.container.querySelector("img")?.getAttribute("src"))
-    .toBe(explicitRegistryIconUrl);
 });
 
-it("clears stale registry icons for local ACP instances in EnvironmentSubagentAvatar", async () => {
-  stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+it("ThreadRelationshipIcon does not restore a stale registry icon for a local ACP command", async () => {
+  stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>', {
+          headers: { "content-type": "image/svg+xml" },
+        }),
+    ),
+  );
 
-  using seeded = makeSeededRegistry();
   await using screen = await render(
-    <RegistryContext value={seeded.registry}>
-      <EnvironmentSubagentAvatar
-        environmentId={environmentId}
-        providerInstanceId={localInstanceId}
-        driver={localProvider.driver}
-        status="running"
-      />
-    </RegistryContext>,
+    <>
+      <span data-testid="local">
+        <ThreadRelationshipIcon
+          driver={localProvider.driver}
+          provider={localProvider}
+          providerEntries={deriveBrandedProviderInstanceEntries([localProvider], settings)}
+          status="running"
+        />
+      </span>
+      <span data-testid="unbranded">
+        <ThreadRelationshipIcon
+          driver={localProvider.driver}
+          provider={localProvider}
+          status="running"
+        />
+      </span>
+    </>,
   );
 
-  expect(screen.container.querySelector("img")).toBeNull();
-  expect(screen.container.querySelector('[data-slot="acp-icon-fallback"]')).not.toBeNull();
+  // The unbranded icon loads the same URL, so once it shows an image the local one would too.
+  await expect
+    .poll(() => screen.container.querySelector('[data-testid="unbranded"] img'))
+    .not.toBeNull();
+  expect(screen.container.querySelector('[data-testid="local"] img')).toBeNull();
 });
 
-it("uses branded ACP registry metadata in SubagentTooltipContent when providerEntries are passed", async () => {
+it("SubagentTooltipContent resolves the ACP icon from branded provider entries", async () => {
   stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
   const expectedAgentUrl = officialAcpRegistryIconUrlForAgentId("codex-acp");
-  const providerEntries = brandProviderInstanceEntries(
-    deriveProviderInstanceEntries([agentIdProvider]),
-    settings,
-  );
+  const providerEntries = deriveBrandedProviderInstanceEntries([agentIdProvider], settings);
 
   await using screen = await render(
     <SubagentTooltipContent

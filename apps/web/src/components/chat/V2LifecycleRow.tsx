@@ -70,7 +70,7 @@ import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   applyProviderInstanceSettings,
-  brandProviderInstanceEntries,
+  deriveBrandedProviderInstanceEntries,
   deriveProviderInstanceEntries,
   hasInstanceBadge,
   shouldShowInstanceBadge,
@@ -335,10 +335,8 @@ export function EnvironmentSubagentAvatar({
   const providerEnvironmentId = remote?.environmentId ?? environmentId;
   const providersAtom = providersIgnoringCheckedAtAtom(providerEnvironmentId);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(providerEnvironmentId));
-  const entries = (providers: ReadonlyArray<ServerProvider>) => {
-    const derived = deriveProviderInstanceEntries(providers);
-    return settings ? brandProviderInstanceEntries(derived, settings) : derived;
-  };
+  const entries = (providers: ReadonlyArray<ServerProvider>) =>
+    deriveBrandedProviderInstanceEntries(providers, settings);
   const providerDriver = useAtomValue(
     providersAtom,
     (providers) => providers.find((provider) => provider.instanceId === providerInstanceId)?.driver,
@@ -752,10 +750,7 @@ function SubagentTimelineTooltip(
   // Read providers only in the open popup to avoid per-row subscriptions.
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(providerEnvironmentId));
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(providerEnvironmentId));
-  const derivedProviders = deriveProviderInstanceEntries(providers);
-  const providerEntries = settings
-    ? brandProviderInstanceEntries(derivedProviders, settings)
-    : derivedProviders;
+  const providerEntries = deriveBrandedProviderInstanceEntries(providers, settings);
   const parent = useThreadShell(props.parentRef)?.source;
   const childRef = props.threadId
     ? scopeThreadRef(environmentId, props.threadId)

@@ -53,8 +53,7 @@ import { openSideThread } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import {
-  brandProviderInstanceEntries,
-  deriveProviderInstanceEntries,
+  deriveBrandedProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "~/providerInstances";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -888,10 +887,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     if (project.environmentId === environmentId) projectsById.set(project.id, project);
   }
   const providers = providersByEnvironment.get(environmentId);
-  const derivedProviderEntries = deriveProviderInstanceEntries(providers ?? []);
-  const providerEntries = settings
-    ? brandProviderInstanceEntries(derivedProviderEntries, settings)
-    : derivedProviderEntries;
+  const providerEntries = deriveBrandedProviderInstanceEntries(providers ?? [], settings);
   const providersByInstanceId = new Map<string, ServerProvider>();
   for (const provider of providers ?? []) {
     providersByInstanceId.set(provider.instanceId, provider);

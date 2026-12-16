@@ -126,8 +126,7 @@ export function deriveProviderEntriesByEnvironment(
 ): ReadonlyMap<string, ReadonlyMap<string, ProviderInstanceEntry>> {
   const byEnvironment = new Map<string, ReadonlyMap<string, ProviderInstanceEntry>>();
   for (const [environmentId, providers, settings] of providersByEnvironment) {
-    const derived = deriveProviderInstanceEntries(providers);
-    const entries = settings ? brandProviderInstanceEntries(derived, settings) : derived;
+    const entries = deriveBrandedProviderInstanceEntries(providers, settings);
     byEnvironment.set(
       environmentId,
       new Map(entries.map((entry) => [entry.instanceId as string, entry] as const)),
@@ -142,6 +141,14 @@ export function brandProviderInstanceEntries(
   settings: Pick<ServerSettings, "providerInstances">,
 ): ReadonlyArray<ProviderInstanceEntry> {
   return entries.map((entry) => applyProviderInstanceBranding(entry, settings));
+}
+
+export function deriveBrandedProviderInstanceEntries(
+  providers: ReadonlyArray<ServerProvider>,
+  settings: Pick<ServerSettings, "providerInstances"> | null | undefined,
+): ReadonlyArray<ProviderInstanceEntry> {
+  const derived = deriveProviderInstanceEntries(providers);
+  return settings ? brandProviderInstanceEntries(derived, settings) : derived;
 }
 
 /** projectId applies project overrides; explicit null uses machine settings. */
