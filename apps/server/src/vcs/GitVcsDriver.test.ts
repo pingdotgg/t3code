@@ -403,6 +403,112 @@ it.effect.each(checkpointLfsStorageCases)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect.each(
+  (["interrupt", "timeout"] as const).flatMap((stop) => [
+    { stop, during: "working tree" as const },
+    // The filter finds the merge-base diff through /proc.
+    ...(HostProcess.Platform.defaultValue() === "linux"
+      ? [{ stop, during: "branch totals" as const }]
+      : []),
+  ]),
+)(
+  "status scan $stop during $during removes the Git LFS temp files its clean filters wrote",
+  ({ stop, during }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-lfs-status-" });
+      const cwd = path.join(sandbox, "repo");
+      yield* fs.makeDirectory(cwd);
+      const git = (args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "status-lfs-test", cwd, args });
+      yield* git(["init", "--initial-branch=main"]);
+      yield* git(["config", "user.name", "Test"]);
+      yield* git(["config", "user.email", "test@test.com"]);
+      yield* fs.writeFileString(path.join(cwd, ".gitattributes"), "*.npz filter=lfs-standin\n");
+      yield* fs.writeFileString(path.join(cwd, "weights.npz"), "committed data\n");
+      yield* git(["add", "."]);
+      yield* git(["commit", "-m", "initial"]);
+      const mergeBase = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+      if (during === "branch totals") {
+        yield* git(["checkout", "-b", "topic"]);
+        yield* fs.writeFileString(path.join(cwd, "topic.txt"), "topic\n");
+        yield* git(["add", "topic.txt"]);
+        yield* git(["commit", "-m", "topic"]);
+        yield* git(["config", "branch.topic.gh-merge-base", "main"]);
+      }
+      const lfsTmp = path.join(cwd, ".git/lfs/tmp");
+      yield* fs.makeDirectory(lfsTmp, { recursive: true });
+      yield* fs.writeFileString(path.join(lfsTmp, "owned-by-another-git-lfs"), "in use");
+
+      const connected = Promise.withResolvers<void>();
+      const sockets = new Set<NodeNet.Socket>();
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          NodeNet.createServer((socket) => {
+            sockets.add(socket);
+            connected.resolve();
+          }),
+        ),
+        (server) =>
+          Effect.sync(() => {
+            for (const socket of sockets) socket.destroy();
+            server.close();
+          }),
+      );
+      yield* Effect.promise(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            server.once("error", reject);
+            server.listen(0, "127.0.0.1", resolve);
+          }),
+      );
+      const address = server.address();
+      assert.isTrue(address !== null && typeof address !== "string");
+      if (address === null || typeof address === "string") return;
+      // Like git-lfs clean: copy the content into <lfs.storage>/tmp while hashing. A killed filter strands it.
+      const filter = path.join(sandbox, "lfs-clean.cjs");
+      yield* fs.writeFileString(
+        filter,
+        [
+          "const fs = require('node:fs');",
+          `const storage = require('node:child_process').execSync('git config --default .git/lfs lfs.storage').toString().trim();`,
+          "fs.mkdirSync(storage + '/tmp', { recursive: true });",
+          // Pass through every other run, so only the merge-base diff blocks.
+          `let pid = process.ppid, target = ${during === "working tree"};`,
+          "for (let i = 0; i < 4 && !target && pid > 1; i++) {",
+          "  try {",
+          `    target = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0').includes(${JSON.stringify(mergeBase)});`,
+          "    pid = Number(fs.readFileSync('/proc/' + pid + '/stat', 'utf8').split(') ')[1].split(' ')[1]);",
+          "  } catch { break; }",
+          "}",
+          "if (!target) { process.stdin.pipe(process.stdout); return; }",
+          "fs.writeFileSync(storage + '/tmp/' + process.pid, Buffer.alloc(1024 * 1024));",
+          `const s = require('node:net').connect(${address.port}, '127.0.0.1');`,
+          "s.resume(); process.stdin.resume();",
+          "s.on('close', () => process.exit(0));",
+        ].join("\n"),
+      );
+      // Not "lfs": a machine-wide git-lfs install sets filter.lfs.process, which wins over clean.
+      yield* git(["config", "filter.lfs-standin.clean", `"${process.execPath}" "${filter}"`]);
+      // An unchanged file with a new mtime makes Git run the clean filter again to compare it,
+      // but the index refresh then saves its stat data; a modified file is hashed by every diff.
+      if (during === "working tree") yield* fs.utimes(path.join(cwd, "weights.npz"), 0, 0);
+      else yield* fs.writeFileString(path.join(cwd, "weights.npz"), "modified data\n");
+
+      const fiber = yield* driver
+        .statusDetailsLocal(cwd, { includeBranchChanges: during === "branch totals" })
+        .pipe(Effect.exit, Effect.forkScoped);
+      yield* Effect.promise(() => connected.promise);
+      if (stop === "interrupt") yield* Fiber.interrupt(fiber);
+      else yield* TestClock.adjust("30 seconds");
+      yield* Fiber.await(fiber);
+
+      assert.sameMembers(yield* fs.readDirectory(lfsTmp), ["owned-by-another-git-lfs"]);
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect.each(["interrupt"] as const)(
   "checkpoint publication $0 preserves existing refs and permits retry",
   (stop) =>
@@ -515,6 +621,12 @@ const makeNestedRepository = ({ git }: CaptureIndexChange) =>
 
 it.effect.each([
   { name: "nothing changed", reuses: true, change: () => Effect.void },
+  {
+    name: "a new scope captures the same workspace after an edit",
+    newScope: true,
+    reuses: true,
+    change: ({ write }: CaptureIndexChange) => write("nested/small.txt", "another thread\n"),
+  },
   {
     name: "an untracked file was rewritten at the same size",
     reuses: true,
@@ -779,7 +891,15 @@ it.effect.each([
       ]),
 ])(
   "checkpoint capture through a kept index stages what a rebuilt index would: $name",
-  ({ file = "nested/large.txt", workspace = "", reuses, setup, change, during }) =>
+  ({
+    file = "nested/large.txt",
+    workspace = "",
+    newScope = false,
+    reuses,
+    setup,
+    change,
+    during,
+  }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -832,8 +952,9 @@ it.effect.each([
       rebuilt = 0;
 
       yield* change(context);
-      yield* driver.checkpoints.captureCheckpoint({ cwd: captureCwd, checkpointRef });
-      // Another scope has no kept index, so it captures the way every capture used to.
+      const target = newScope ? CheckpointRef.make("refs/t3/other/0") : checkpointRef;
+      yield* driver.checkpoints.captureCheckpoint({ cwd: captureCwd, checkpointRef: target });
+      // A fresh driver and scope have no kept index to reuse.
       const freshRef = CheckpointRef.make("refs/t3/fresh/0");
       yield* (yield* GitVcsDriver.makeVcsDriverShape()).checkpoints.captureCheckpoint({
         cwd: captureCwd,
@@ -841,7 +962,7 @@ it.effect.each([
       });
 
       assert.strictEqual(
-        (yield* git(["rev-parse", `${checkpointRef}^{tree}`])).stdout,
+        (yield* git(["rev-parse", `${target}^{tree}`])).stdout,
         (yield* git(["rev-parse", `${freshRef}^{tree}`])).stdout,
       );
       assert.strictEqual(rebuilt === 0, reuses);

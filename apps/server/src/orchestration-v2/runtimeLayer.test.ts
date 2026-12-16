@@ -92,14 +92,14 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as EventStore from "./EventStore.ts";
-import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
+import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
@@ -229,10 +229,10 @@ const driver = ProviderDriverKind.make("codex");
 const orchestrationAdapter = {
   instanceId: modelSelection.instanceId,
   driver,
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("sessions are not used by lifecycle tests"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 const providerInstance = {
   instanceId: modelSelection.instanceId,
   driverKind: driver,
@@ -288,8 +288,8 @@ const antigravityProviderInstance = {
     driver: antigravityDriver,
     getCapabilities: () =>
       Effect.succeed({
-        ...CodexProviderCapabilitiesV2,
-        turns: { ...CodexProviderCapabilitiesV2.turns, supportsNativeGoals: true },
+        ...CodexProviderCapabilities,
+        turns: { ...CodexProviderCapabilities.turns, supportsNativeGoals: true },
       }),
   },
 } satisfies ProviderInstance;
@@ -481,21 +481,11 @@ const bootedSimulatorHost = DeviceHost.DeviceHost.of({
   stopAgent: Effect.void,
   stop: Effect.void,
 });
-const layerManagedProjectFoldersNoop = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-  scratchRoot: Effect.succeedNone,
-  settledScratchRoot: Effect.succeedNone,
-  ensureScratchProject: Effect.die("unused ensureScratchProject"),
-  isScratchProject: () => Effect.succeed(false),
-  folderForThread: () => Effect.succeedNone,
-  namedProjectsRoot: "/projects",
-  createNamedProject: () => Effect.die("unused createNamedProject"),
-});
-
 const layerThreadLaunchBase = ThreadLaunchService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerProjectSetupScriptRunnerNoScript,
-      layerManagedProjectFoldersNoop,
+      ManagedProjectFolders.layer,
       CommandReceiptStore.layer,
       RuntimeLayer.layerEventSink,
       IdAllocator.layer,
@@ -529,7 +519,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
   layerBaseRuntime,
   layerScheduledTasksForCleanup,
 ).pipe(
-  Layer.provide(
+  Layer.provideMerge(
     ResourceCleanupService.layer.pipe(
       Layer.provide(layerScheduledTasksForCleanup),
       Layer.provide(PreviewManager.layer),
@@ -556,6 +546,27 @@ const layerProjectDeletionTest = Layer.mergeAll(
 );
 
 it.layer(layerProjectDeletionTest)("project deletion during thread commands", (it) => {
+  it.effect(
+    "cleanupAttachments removes attachment files, extracted sidecars, and orphaned sidecars",
+    () =>
+      Effect.gen(function* () {
+        const cleanup = yield* ResourceCleanupService.ResourceCleanupService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const attachmentId = "thread-1-00000000-0000-4000-8000-0000000000aa-ipynb";
+        const filePath = path.join(config.attachmentsDir, `${attachmentId}.ipynb`);
+        yield* fileSystem.writeFileString(filePath, "{}");
+        yield* fileSystem.writeFileString(`${filePath}.txt`, "extracted");
+        yield* cleanup.cleanupAttachments([attachmentId]);
+        assert.isFalse(yield* fileSystem.exists(filePath));
+        assert.isFalse(yield* fileSystem.exists(`${filePath}.txt`));
+        yield* fileSystem.writeFileString(`${filePath}.txt`, "orphaned extraction");
+        yield* cleanup.cleanupAttachments([attachmentId]);
+        assert.isFalse(yield* fileSystem.exists(`${filePath}.txt`));
+      }),
+  );
+
   it.effect.each(["thread"] as const)(
     "deleting a %s removes its thread-bound automations through the effect worker",
     (deletion) =>
@@ -1311,7 +1322,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-non-git-rewind-" });
       const threadId = ThreadId.make("runtime-non-git-rewind");
       const rollbackThread = vi.fn(
-        ({ providerThread }: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
+        ({ providerThread }: ProviderAdapter.ProviderAdapterRollbackThreadInput) =>
           Effect.succeed({
             providerThread: {
               ...providerThread,
@@ -1326,7 +1337,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const sessionSpy = vi.spyOn(sessions, "open").mockReturnValue(
         Effect.succeed({
           rollbackThread,
-        } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+        } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime),
       );
       yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
       yield* orchestrator.dispatch({
@@ -2531,7 +2542,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
-  it.effect("sends an async answer's files as attachments on the answer message", () =>
+  it.effect("sends an idle thread's async answer and its files to the selected provider", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make("runtime-async-question-files");
@@ -2557,19 +2568,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         mimeType: "image/png",
         sizeBytes: 3,
       };
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateProviderInstance({
+        operation: "upsert",
+        instanceId: alternateInstanceId,
+        instance: { driver, enabled: true },
+      });
+      const selection = { instanceId: alternateInstanceId, model: "gpt-5.5" };
       yield* orchestrator.dispatch({
         type: "runtime-request.respond",
         commandId: CommandId.make("runtime-async-question-files-answer"),
+        modelSelection: selection,
         threadId,
         requestId,
         answers: { color: "", sizes: ["Small"], note: "" },
         attachmentsByQuestionId: { color: [screenshot] },
       });
       const answered = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(answered.runs[0]?.modelSelection, selection);
       assert.equal(answered.messages.length, 1);
       assert.equal(answered.messages[0]?.text, "Which color?\n\nWhich sizes?\nSmall");
       assert.deepEqual(answered.messages[0]?.attachments, [screenshot]);
-    }),
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
   it.effect("dismisses message-capable questions directly and while settling", () =>
@@ -3313,6 +3333,29 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         })
         .pipe(Effect.flip);
       assert.instanceOf(staleEdit, Orchestrator.OrchestratorDispatchError);
+      // A new icon is a change, and a client that predates icons still passes the membership check.
+      const iconGroup = {
+        ...group,
+        icon: { kind: "lucide" as const, name: "rocket", color: "violet" as const },
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lifecycle-group-icon"),
+        threadId,
+        group: iconGroup,
+        expectedGroup: group,
+      });
+      assert.deepEqual(shellOf(yield* orchestrator.getShellSnapshot()).group, iconGroup);
+      const longMonogram = yield* orchestrator
+        .dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("lifecycle-group-long-monogram"),
+          threadId,
+          group: { ...group, icon: { kind: "monogram", text: "ABC", color: "violet" } },
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(longMonogram, Orchestrator.OrchestratorDispatchError);
+      yield* setGroup("lifecycle-group-no-icon", group);
       const groupedShell = shellOf(yield* orchestrator.getShellSnapshot());
       assert.deepEqual(groupedShell.group, group);
       assert.equal(
@@ -3350,6 +3393,32 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           snoozedUntil: `2099-07-${day}T09:00:00.000Z`,
         });
       }
+      // A subagent saved while subagents still inherited their parent's group never wakes it.
+      const sleeperParent = (yield* orchestrator.getThreadProjection(
+        ThreadId.make("lifecycle-sleeper-20"),
+      )).thread;
+      const subagentId = ThreadId.make("lifecycle-sleeper-subagent");
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("lifecycle-sleeper-subagent-created"),
+            type: "thread.created",
+            threadId: subagentId,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              ...sleeperParent,
+              id: subagentId,
+              snoozedUntil: null,
+              snoozedAt: null,
+              lineage: {
+                parentThreadId: sleeperParent.id,
+                rootThreadId: sleeperParent.id,
+                relationshipToParent: "subagent",
+              },
+            },
+          },
+        ],
+      });
       const joinerId = ThreadId.make("lifecycle-joiner");
       yield* orchestrator.dispatch({
         ...create,
@@ -4465,7 +4534,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (
       const sessionSpy = vi.spyOn(sessions, "open").mockReturnValue(
         Effect.succeed({
           rollbackThread,
-        } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+        } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime),
       );
       yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
       const rewindCommandId = CommandId.make("runtime-layer-unsent-edit-rewind");
@@ -4866,7 +4935,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
               status: "ready",
               cwd: missing,
               model: modelSelection.model,
-              capabilities: CodexProviderCapabilitiesV2,
+              capabilities: CodexProviderCapabilities,
               createdAt: now,
               updatedAt: now,
               lastError: null,

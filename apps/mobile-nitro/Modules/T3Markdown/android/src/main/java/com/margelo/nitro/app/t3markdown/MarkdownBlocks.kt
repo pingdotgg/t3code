@@ -7,20 +7,27 @@ import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Bundle
 import android.text.Layout
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
+import android.text.style.BackgroundColorSpan
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.HorizontalScrollView
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.customview.widget.ExploreByTouchHelper
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -48,6 +55,89 @@ internal class TextSegment(
   val text: CharSequence,
   val blockImages: Array<MarkdownImageSpan>,
 ) : MarkdownSegment() {
+  @Volatile private var cachedLayout: StaticLayout? = null
+  @Volatile private var cachedWidthPx = -1
+  @Volatile private var cachedTextSizePx = -1f
+  @Volatile private var cachedColor = 0
+  @Volatile private var cachedLinkColor = 0
+  @Volatile private var cachedMeasuredWidth = 0
+
+  fun layoutFor(
+    availablePx: Int,
+    textSizePx: Float,
+    color: Int,
+    linkColor: Int,
+    density: Float,
+    exact: Boolean,
+  ): StaticLayout {
+    val keyWidth = if (availablePx > 0) availablePx else 0
+    val existing = cachedLayout
+    if (
+      existing != null &&
+      cachedWidthPx == keyWidth &&
+      cachedTextSizePx == textSizePx &&
+      cachedColor == color &&
+      cachedLinkColor == linkColor
+    ) {
+      return existing
+    }
+    synchronized(this) {
+      val recheck = cachedLayout
+      if (
+        recheck != null &&
+        cachedWidthPx == keyWidth &&
+        cachedTextSizePx == textSizePx &&
+        cachedColor == color &&
+        cachedLinkColor == linkColor
+      ) {
+        return recheck
+      }
+      if (blockImages.isNotEmpty()) {
+        for (image in blockImages) image.availablePx = availablePx
+      }
+      val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+      paint.density = density
+      paint.textSize = textSizePx
+      paint.color = color
+      paint.linkColor = linkColor
+      val layoutWidth = if (availablePx > 0) {
+        availablePx
+      } else {
+        ceil(Layout.getDesiredWidth(text, paint)).toInt().coerceAtLeast(1)
+      }
+      var built = StaticLayout.Builder.obtain(text, 0, text.length, paint, layoutWidth)
+        .setIncludePad(false)
+        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+        .build()
+      var widest = 0f
+      for (i in 0 until built.lineCount) {
+        widest = max(widest, built.getLineWidth(i))
+      }
+      val measuredW = ceil(widest).toInt().coerceIn(0, layoutWidth)
+      // For narrow pure-RTL paragraphs, ALIGN_NORMAL aligns to layoutWidth; shrink to match content width.
+      if (!exact && measuredW in 1 until layoutWidth && built.lineCount > 0 && built.getParagraphDirection(0) < 0) {
+        built = StaticLayout.Builder.obtain(text, 0, text.length, paint, measuredW)
+          .setIncludePad(false)
+          .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+          .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+          .build()
+      }
+      cachedMeasuredWidth = measuredW
+      cachedWidthPx = keyWidth
+      cachedTextSizePx = textSizePx
+      cachedColor = color
+      cachedLinkColor = linkColor
+      cachedLayout = built
+      return built
+    }
+  }
+
+  fun measuredWidthFor(layout: StaticLayout, exact: Boolean, availablePx: Int): Int =
+    if (exact) availablePx else if (cachedLayout === layout) cachedMeasuredWidth else layout.width
+
+  fun hasCachedLayout(widthPx: Int): Boolean = cachedLayout != null && cachedWidthPx == widthPx
+
   override fun sameContent(other: MarkdownSegment): Boolean =
     other is TextSegment && TextUtils.equals(text, other.text)
 }
@@ -90,6 +180,45 @@ internal class TableGrid(
 ) {
   val width = columnWidths.sum() + border
   val height = rowHeights.sum() + border
+
+  class Row(val label: String, val bounds: Rect)
+
+  // Pair body cells with their column header so blank cells do not shift column meaning.
+  val accessibleRows by lazy {
+    val headers = cells.firstOrNull()?.map { it?.text?.cellLabel() }.orEmpty()
+    var top = 0
+    cells.mapIndexed { index, rowCells ->
+      val bottom = if (index == rowHeights.lastIndex) height else top + rowHeights[index]
+      val label = rowCells.mapIndexedNotNull { col, cell ->
+        val text = cell?.text?.cellLabel() ?: return@mapIndexedNotNull null
+        if (index == 0) text else headers.getOrNull(col)?.let { "$it: $text" } ?: text
+      }.joinToString(", ")
+      val row = if (label.isEmpty()) null else Row(label, Rect(0, top, width, bottom))
+      top = bottom
+      row
+    }
+  }
+}
+
+// Inline code has padding for its background. Images occupy one replacement character.
+private fun CharSequence.cellLabel(): String? {
+  if (this !is Spanned) return toString().trim().ifEmpty { null }
+  val images = getSpans(0, length, MarkdownImageSpan::class.java)
+  val codes = getSpans(0, length, BackgroundColorSpan::class.java)
+  if (images.isEmpty() && codes.isEmpty()) return toString().trim().ifEmpty { null }
+  val label = SpannableStringBuilder(this)
+  for (image in images) {
+    val alt = image.alt.trim().ifEmpty { "image" }
+    label.replace(label.getSpanStart(image), label.getSpanEnd(image), alt)
+  }
+  for (code in codes) {
+    val start = label.getSpanStart(code)
+    val end = label.getSpanEnd(code)
+    if (end - start >= 2 && label[start] == ' ' && label[end - 1] == ' ') {
+      label.delete(end - 1, end).delete(start, start + 1)
+    }
+  }
+  return label.toString().trim().ifEmpty { null }
 }
 
 internal class TableSegment(
@@ -326,6 +455,7 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
     }
     segment = next
     codeView.codeLayout = next.layout
+    codeView.contentDescription = next.code
     codeView.requestLayout()
     codeView.invalidate()
     scrollView.scrollTo(0, 0)
@@ -424,6 +554,11 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
 /** Draws a table's shared grid and takes the taps on the links in its cells. */
 private class TableGridView(context: Context) : View(context) {
   var grid: TableGrid? = null
+    set(value) {
+      if (field === value) return
+      field = value
+      rows.invalidateRoot()
+    }
   var tableStyle: MarkdownStyle? = null
   var callbacks: MarkdownCallbacks? = null
   private val radius = BLOCK_RADIUS_DP * resources.displayMetrics.density
@@ -435,7 +570,41 @@ private class TableGridView(context: Context) : View(context) {
   private var downY = 0f
   private var activeUrl: String? = null
 
+  // The table is drawn on one canvas. Expose one stop per nonempty row.
+  private val rows = object : ExploreByTouchHelper(this) {
+    override fun getVisibleVirtualViews(ids: MutableList<Int>) {
+      grid?.accessibleRows?.forEachIndexed { index, row -> if (row != null) ids.add(index) }
+    }
+
+    override fun getVirtualViewAt(x: Float, y: Float): Int {
+      if (x < 0 || y < 0) return INVALID_ID
+      val index = grid?.accessibleRows?.indexOfFirst { it?.bounds?.contains(x.toInt(), y.toInt()) == true }
+      return index?.takeIf { it >= 0 } ?: INVALID_ID
+    }
+
+    override fun onPopulateNodeForVirtualView(id: Int, node: AccessibilityNodeInfoCompat) {
+      val row = grid?.accessibleRows?.getOrNull(id)
+      setBoundsInScreenFromBoundsInParent(node, row?.bounds ?: Rect())
+      node.text = row?.label.orEmpty()
+      node.isHeading = row != null && id == 0
+      // TalkBack can otherwise group the text under the focusable horizontal scroller.
+      node.isScreenReaderFocusable = row != null
+      node.isFocusable = false
+    }
+
+    override fun onPerformActionForVirtualView(id: Int, action: Int, args: Bundle?) = false
+  }
+
+  override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+    if (changed) rows.invalidateRoot()
+  }
+
+  override fun dispatchHoverEvent(event: MotionEvent): Boolean =
+    rows.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
+
   init {
+    ViewCompat.setAccessibilityDelegate(this, rows)
+    isFocusable = false
     fill.style = Paint.Style.FILL
     stroke.style = Paint.Style.STROKE
     outlineProvider = RoundedOutline(radius)
@@ -555,6 +724,12 @@ internal class TableView(context: Context) : ViewGroup(context) {
     requestLayout()
   }
 
+  fun unbind() {
+    segment = null
+    gridView.grid = null
+    gridView.callbacks = null
+  }
+
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     val shown = segment?.grid
     val natural = shown?.width ?: 0
@@ -649,7 +824,10 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
         textPool.addLast(view)
       }
       is CodeBlockView -> if (codePool.size < POOL_LIMIT) codePool.addLast(view)
-      is TableView -> if (tablePool.size < POOL_LIMIT) tablePool.addLast(view)
+      is TableView -> if (tablePool.size < POOL_LIMIT) {
+        view.unbind()
+        tablePool.addLast(view)
+      }
     }
   }
 

@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import { useMemo } from "react";
 
 import { useMessages } from "../i18n/messages.ts";
@@ -48,7 +48,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           hasSessionError: sessionResult._tag === "Failure",
         },
         // English: useUsage resolves it, and this atom outlives a language switch.
-        mFallback,
+        mSource,
       );
       if (!access.canReadDiagnostics) {
         statuses.push({ environmentId, label, isConnected, ...access, summary: null });
@@ -85,11 +85,30 @@ export interface UsageView {
   readonly refresh: (input?: UsageSummaryInput) => Promise<void>;
 }
 
+const usageEnvironmentsOnlyAtom = Atom.make((get): readonly EnvironmentUsageStatus[] => {
+  const statuses: EnvironmentUsageStatus[] = [];
+  for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
+    statuses.push({
+      environmentId,
+      label: presentation.entry.target.label,
+      isPending: false,
+      isConnected: presentation.connection.phase === "connected",
+      canReadDiagnostics: false,
+      error: null,
+      summary: null,
+    });
+  }
+  return statuses;
+}).pipe(Atom.withLabel("nitro:usage:environments-only"));
+
+const EMPTY_MERGED_USAGE = mergeUsage([], USAGE_CONTRACT_VERSION);
+
 /** Usage for `input` from every selected environment, merged like the other clients. */
 export function useUsage(
   input: UsageSummaryInput,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
   hiddenProviders: ReadonlySet<UsageProviderKind>,
+  enabled = true,
 ): UsageView {
   const windowKey = JSON.stringify({
     sinceDay: input.sinceDay,
@@ -100,7 +119,9 @@ export function useUsage(
     untilTime: input.untilTime,
   });
   const messages = useMessages();
-  const markedEnvironments = useAtomValue(usageByWindowAtom(windowKey));
+  const markedEnvironments = useAtomValue(
+    enabled ? usageByWindowAtom(windowKey) : usageEnvironmentsOnlyAtom,
+  );
   const environments = useMemo(
     () =>
       markedEnvironments.map((environment) =>
@@ -121,6 +142,7 @@ export function useUsage(
     [environments, selectedEnvironmentIds, hiddenProviders],
   );
   const merged = useMemo(() => {
+    if (!enabled) return EMPTY_MERGED_USAGE;
     const answered: EnvironmentUsage[] = selectedEnvironments.flatMap((environment) =>
       environment.summary === null
         ? []
@@ -133,7 +155,7 @@ export function useUsage(
           ],
     );
     return mergeUsage(answered, USAGE_CONTRACT_VERSION);
-  }, [selectedEnvironments]);
+  }, [enabled, selectedEnvironments]);
 
   const refresh = (nextInput?: UsageSummaryInput) =>
     refreshUsage({
