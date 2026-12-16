@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off - Playwright callbacks run outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Playwright callbacks run outside the Effect runtime.
 
 import {
   type BrowserRecordingFrameRate,
@@ -14,6 +14,7 @@ import {
   type PreviewAutomationSelectInput,
   type PreviewAutomationSelectResult,
   type PreviewAutomationSnapshot,
+  type PreviewAutomationSnapshotMetadata,
   type PreviewAutomationSnapshotStage,
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
@@ -33,6 +34,8 @@ const MAX_VISIBLE_TEXT_LENGTH = 20_000;
 const MAX_SCREENSHOT_WIDTH = 1280;
 // Two attempts must fit in a snapshot's 10-second deadline.
 const SCREENSHOT_TIMEOUT_MS = 3_000;
+// Bound isolated-world JPEG shrinking so a JS dialog or busy page falls back instead of dropping stills.
+const SHRINK_STILL_TIMEOUT_MS = 500;
 const WAIT_POLL_MS = 100;
 export const DIAGNOSTIC_BUFFER_LIMIT = 200;
 
@@ -197,7 +200,6 @@ const SNAPSHOT_SCRIPT = `(() => {
     title: document.title,
     loading: document.readyState !== "complete",
     visibleText: document.body?.innerText || "",
-    interactiveElements: [],
   };
 })()`;
 
@@ -483,6 +485,37 @@ const pngSize = (base64: string) => {
   return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
 };
 
+const jpegSize = (base64: string) => {
+  const bytes = Buffer.from(base64, "base64");
+  if (bytes.length < 4 || bytes.readUInt16BE(0) !== 0xffd8)
+    throw new Error("Invalid JPEG screenshot.");
+  let offset = 2;
+  while (offset < bytes.length) {
+    if (bytes[offset++] !== 0xff) throw new Error("Invalid JPEG screenshot.");
+    while (bytes[offset] === 0xff) offset++;
+    const marker = bytes[offset++];
+    if (marker === undefined || marker === 0xd9 || marker === 0xda) break;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    if (offset + 2 > bytes.length) break;
+    const length = bytes.readUInt16BE(offset);
+    if (length < 2 || offset + length > bytes.length) break;
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      if (length < 7) break;
+      const height = bytes.readUInt16BE(offset + 3);
+      const width = bytes.readUInt16BE(offset + 5);
+      if (width && height) return { width, height };
+      break;
+    }
+    offset += length;
+  }
+  throw new Error("Invalid JPEG screenshot.");
+};
+
+const scaledSize = (size: { readonly width: number; readonly height: number }, scale: number) =>
+  scale < 1
+    ? { width: Math.round(size.width * scale), height: Math.round(size.height * scale) }
+    : size;
+
 /**
  * A page's display ratio and CSS viewport, read in an isolated world since page script can
  * reassign `devicePixelRatio`, `innerWidth`, and `innerHeight` in its own, and its page zoom.
@@ -517,12 +550,67 @@ const readPageMetrics = async (cdp: CDPSession) => {
   );
 };
 
+/** Runs in the page's own isolated world, as the server has no image library. */
+const SHRINK_IMAGE = `async function (encoded, mimeType, width, height, quality) {
+  const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+  const bitmap = await createImageBitmap(new Blob([bytes], { type: mimeType }));
+  // Namespaced, as an XML document's createElement makes a plain element with no getContext.
+  const canvas = document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  context.imageSmoothingQuality = "high";
+  context.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+  const prefix = "data:" + mimeType + ";base64,";
+  const url = quality === undefined ? canvas.toDataURL(mimeType) : canvas.toDataURL(mimeType, quality);
+  return url.slice(prefix.length);
+}`;
+
+const shrinkImage = async (
+  cdp: CDPSession,
+  encoded: string,
+  mimeType: "image/png" | "image/jpeg",
+  width: number,
+  height: number,
+  quality?: number,
+) => {
+  const { frameTree } = await cdp.send("Page.getFrameTree");
+  const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
+    frameId: frameTree.frame.id,
+    worldName: "t3-preview-screenshot",
+  });
+  const { result, exceptionDetails } = await cdp.send("Runtime.callFunctionOn", {
+    functionDeclaration: SHRINK_IMAGE,
+    executionContextId,
+    arguments: [
+      { value: encoded },
+      { value: mimeType },
+      { value: width },
+      { value: height },
+      ...(quality === undefined ? [] : [{ value: quality }]),
+    ],
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  if (exceptionDetails) throw new Error("The snapshot could not shrink its screenshot.");
+  return result.value as string;
+};
+
 // Never pass a clip scale: Chromium mirrors the top-left of the page into a `backdrop-filter`
 // in any capture it shrinks.
 export const captureViewport = async (
   cdp: CDPSession,
-  options: { readonly format: "png" | "jpeg"; readonly quality?: number },
+  options: {
+    readonly format: "png" | "jpeg";
+    readonly quality?: number;
+    readonly maxWidth?: number;
+    readonly maxHeight?: number;
+    readonly timeoutMs?: number;
+  },
 ) => {
+  const timeoutMs = options.timeoutMs ?? SCREENSHOT_TIMEOUT_MS;
+  const deadline = performance.now() + timeoutMs;
   const capture = cdp.send("Page.captureScreenshot", {
     format: options.format,
     ...(options.quality === undefined ? {} : { quality: options.quality }),
@@ -538,13 +626,60 @@ export const captureViewport = async (
               "The browser is not producing screenshot frames. For a desktop tab, show or restore the T3 Code window and try again.",
           }),
         ),
-      SCREENSHOT_TIMEOUT_MS,
+      timeoutMs,
     );
   });
   // Hidden native guests can leave CDP captures pending forever. This deadline also
   // releases a viewer's still-capture lock, which an agent snapshot may be waiting for.
   const { data } = await Promise.race([capture, expired]).finally(() => clearTimeout(timer));
-  return data;
+  if (
+    options.format !== "jpeg" ||
+    (options.maxWidth === undefined && options.maxHeight === undefined)
+  ) {
+    return data;
+  }
+  let size: { readonly width: number; readonly height: number };
+  try {
+    size = jpegSize(data);
+  } catch {
+    return data;
+  }
+  const maxWidth = options.maxWidth ?? size.width;
+  const maxHeight = options.maxHeight ?? size.height;
+  if (size.width <= maxWidth && size.height <= maxHeight) {
+    return data;
+  }
+  const shrinkBudgetMs = Math.min(SHRINK_STILL_TIMEOUT_MS, deadline - performance.now());
+  if (shrinkBudgetMs <= 0) {
+    return data;
+  }
+  const scale = Math.min(maxWidth / size.width, maxHeight / size.height);
+  const width = Math.max(1, Math.round(size.width * scale));
+  const height = Math.max(1, Math.round(size.height * scale));
+  let shrinkTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const shrunk = shrinkImage(
+      cdp,
+      data,
+      "image/jpeg",
+      width,
+      height,
+      options.quality === undefined
+        ? undefined
+        : Math.min(1, Math.max(0.01, options.quality / 100)),
+    );
+    shrunk.catch(constVoid);
+    return await Promise.race([
+      shrunk,
+      new Promise<string>((resolve) => {
+        shrinkTimer = setTimeout(() => resolve(data), shrinkBudgetMs);
+      }),
+    ]);
+  } catch {
+    return data;
+  } finally {
+    clearTimeout(shrinkTimer);
+  }
 };
 
 export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>
@@ -565,41 +700,15 @@ export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>
       .then(() => captureViewport(cdp, { format: "jpeg", quality })),
   );
 
-/** Runs in the page's own isolated world, as the server has no image library. */
-const SHRINK_PNG = `async function (png, width, height) {
-  const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
-  const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-  // Namespaced, as an XML document's createElement makes a plain element with no getContext.
-  const canvas = document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d");
-  context.imageSmoothingQuality = "high";
-  context.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close();
-  return canvas.toDataURL("image/png").slice("data:image/png;base64,".length);
-}`;
-
-const shrinkPng = async (cdp: CDPSession, png: string, scale: number) => {
+const shrinkPng = (cdp: CDPSession, png: string, scale: number) => {
   const size = pngSize(png);
-  const { frameTree } = await cdp.send("Page.getFrameTree");
-  const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
-    frameId: frameTree.frame.id,
-    worldName: "t3-preview-screenshot",
-  });
-  const { result, exceptionDetails } = await cdp.send("Runtime.callFunctionOn", {
-    functionDeclaration: SHRINK_PNG,
-    executionContextId,
-    arguments: [
-      { value: png },
-      { value: Math.round(size.width * scale) },
-      { value: Math.round(size.height * scale) },
-    ],
-    awaitPromise: true,
-    returnByValue: true,
-  });
-  if (exceptionDetails) throw new Error("The snapshot could not shrink its screenshot.");
-  return result.value as string;
+  return shrinkImage(
+    cdp,
+    png,
+    "image/png",
+    Math.round(size.width * scale),
+    Math.round(size.height * scale),
+  );
 };
 
 type SnapshotInput = {
@@ -634,7 +743,8 @@ const capture = async (
   input: SnapshotInput,
   deadline: number,
   stages: SnapshotStages,
-): Promise<PreviewAutomationSnapshot> => {
+  metadataOnly: boolean,
+) => {
   const { running } = stages;
   const track = async <A>(stage: SnapshotStage, operation: () => Promise<A>) => {
     running.set(stage, (running.get(stage) ?? 0) + 1);
@@ -666,21 +776,24 @@ const capture = async (
       "page state",
       () =>
         input.page.evaluate(SNAPSHOT_SCRIPT) as Promise<
-          Pick<
-            PreviewAutomationSnapshot,
-            "url" | "title" | "loading" | "visibleText" | "interactiveElements"
-          >
+          Pick<PreviewAutomationSnapshot, "url" | "title" | "loading" | "visibleText">
         >,
     ),
+    // A cheap real frame still sizes the screenshot; computing it from metrics drifted from the PNG.
     track("screenshot", () =>
-      captureViewport(input.cdp, { format: "png" }).then(async (full) =>
-        scale < 1
-          ? {
-              data: await shrinkPng(input.cdp, full, scale),
-              full: input.fullScreenshot ? full : undefined,
-            }
-          : { data: full, full: undefined },
-      ),
+      metadataOnly
+        ? captureViewport(input.cdp, { format: "jpeg", quality: 10 }).then((data) => ({
+            data,
+            full: undefined,
+          }))
+        : captureViewport(input.cdp, { format: "png" }).then(async (full) =>
+            scale < 1
+              ? {
+                  data: await shrinkPng(input.cdp, full, scale),
+                  full: input.fullScreenshot ? full : undefined,
+                }
+              : { data: full, full: undefined },
+          ),
     ),
   ]);
   void pageAndScreenshot.catch(constVoid);
@@ -731,11 +844,10 @@ const capture = async (
     consoleEntries: [...input.consoleEntries],
     networkEntries: [...input.networkEntries],
     actionTimeline: [...input.actionTimeline],
-    screenshot: {
-      mimeType: "image/png",
-      data,
-      ...pngSize(data),
-    },
+    // Reports the size the PNG path would have shrunk to.
+    screenshot: metadataOnly
+      ? scaledSize(jpegSize(data), scale)
+      : { mimeType: "image/png" as const, data, ...pngSize(data) },
     ...(full !== undefined ? { fullScreenshot: { data: full, ...pngSize(full) } } : {}),
   };
 };
@@ -743,7 +855,7 @@ const capture = async (
 /** Snapshots begun per page; observers' snapshots aren't queued, so two can overlap. */
 const snapshotTurns = new WeakMap<Page, number>();
 
-export const snapshot = async (input: SnapshotInput): Promise<PreviewAutomationSnapshot> => {
+const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
   const deadline = Date.now() + SNAPSHOT_TIMEOUT_MS;
   const stages: SnapshotStages = { running: new Map(), timedOut: new Set() };
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -753,11 +865,11 @@ export const snapshot = async (input: SnapshotInput): Promise<PreviewAutomationS
   const turn = (snapshotTurns.get(input.page) ?? 0) + 1;
   snapshotTurns.set(input.page, turn);
   // Retry only before the deadline and the next snapshot, whose refs a later retry would revoke.
-  const captured = capture(input, deadline, stages).catch((cause: unknown) =>
+  const captured = capture(input, deadline, stages, metadataOnly).catch((cause: unknown) =>
     Date.now() < deadline &&
     snapshotTurns.get(input.page) === turn &&
     !(cause instanceof Error && cause.message === VALUE_TOO_LONG)
-      ? capture(input, deadline, stages)
+      ? capture(input, deadline, stages, metadataOnly)
       : Promise.reject(cause),
   );
   try {
@@ -768,6 +880,12 @@ export const snapshot = async (input: SnapshotInput): Promise<PreviewAutomationS
     clearTimeout(timer);
   }
 };
+
+export const snapshot = (input: SnapshotInput) =>
+  runSnapshot(input, false) as Promise<PreviewAutomationSnapshot>;
+
+export const snapshotMetadata = (input: SnapshotInput) =>
+  runSnapshot(input, true) as Promise<PreviewAutomationSnapshotMetadata>;
 
 /** Return when a dialog opens; waiting for the action to finish would block until dialog resolution. */
 export const click = async (
@@ -801,7 +919,9 @@ const namedTargetTimeout = async (
   const selector = JSON.stringify(input.locator ?? input.selector);
   // The warning leads and the target is capped, so a reply cut short still carries the warning.
   const target =
-    selector.length > MAX_TARGET_CHARS ? `${selector.slice(0, MAX_TARGET_CHARS)}...` : selector;
+    selector.length > MAX_TARGET_CHARS
+      ? `${selector.slice(0, MAX_TARGET_CHARS).replace(/[\uD800-\uDBFF]$/, "")}...`
+      : selector;
   // The host's reply must still beat the broker's short grace after the operation timeout.
   let timer: ReturnType<typeof setTimeout> | undefined;
   const matches = await Promise.race([
@@ -852,64 +972,238 @@ const clickTarget = async (
   return point;
 };
 
-export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
-  const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const locator = targetLocator(page, input);
-  if (locator !== null && input.clear) {
-    await locator.fill(input.text, { timeout });
-    return;
+type FocusCandidate = EventTarget & {
+  readonly tagName: string;
+  readonly type?: string;
+  readonly disabled?: boolean;
+  readonly readOnly?: boolean;
+  readonly isContentEditable?: boolean;
+  readonly parentElement?: FocusCandidate | null;
+  readonly shadowRoot?: { readonly activeElement: FocusCandidate | null } | null;
+  readonly focus?: () => void;
+  closest(selector: string): { readonly control?: FocusCandidate | null } | null;
+  getRootNode(): { readonly activeElement?: FocusCandidate | null };
+  contains(other: FocusCandidate): boolean;
+};
+
+// Serialized into the page's main world, so it must not reference module scope.
+const textTarget = (target: FocusCandidate | null, fill = false) => {
+  // Resolve labels before fill, whose input event can move focus to another field.
+  if (target && fill) {
+    if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      return target;
+    return target.closest("label")?.control ?? target;
   }
-  // A shadow host also matches :focus; use its innermost focused descendant.
-  const target = locator ?? page.locator("*:focus").last();
-  const focused =
-    (locator !== null || (await target.count()) > 0) &&
-    (await target.evaluate(
-      (element) => {
-        // Require an enabled, focused text target to avoid losing input or sending it to the previous field.
-        const control = element as unknown as {
-          readonly type?: string;
-          readonly disabled?: boolean;
-          readonly readOnly?: boolean;
-          readonly isContentEditable?: boolean;
-          readonly focus?: () => void;
-        };
-        const nonText = [
-          "button",
-          "checkbox",
-          "color",
-          "file",
-          "hidden",
-          "image",
-          "radio",
-          "range",
-          "reset",
-          "submit",
-        ];
-        const textControl =
-          element.tagName === "TEXTAREA" ||
-          (element.tagName === "INPUT" && !nonText.includes(control.type ?? "text"));
-        if (!(textControl || control.isContentEditable) || control.disabled || control.readOnly) {
-          return false;
-        }
-        control.focus?.();
-        const root = element.getRootNode() as { readonly activeElement?: typeof element | null };
-        const active = root.activeElement;
-        return active != null && (active === element || element.contains(active));
+  let element =
+    target ??
+    (globalThis as unknown as { document: { activeElement: FocusCandidate | null } }).document
+      .activeElement;
+  if (target === null) {
+    while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+    // Focus inside a frame cannot be checked from here, and an editable frame would pass as contentEditable.
+    if (element && ["IFRAME", "FRAME", "FENCEDFRAME", "OBJECT", "EMBED"].includes(element.tagName))
+      return null;
+  }
+  if (element == null) return null;
+  // Require an enabled, focused text target to avoid losing input or sending it to the previous field.
+  const nonText = [
+    "button",
+    "checkbox",
+    "color",
+    "file",
+    "hidden",
+    "image",
+    "radio",
+    "range",
+    "reset",
+    "submit",
+  ];
+  const textControl =
+    element.tagName === "TEXTAREA" ||
+    (element.tagName === "INPUT" && !nonText.includes(element.type ?? "text"));
+  if (!(textControl || element.isContentEditable) || element.disabled || element.readOnly) {
+    return null;
+  }
+  element.focus?.();
+  const active = element.getRootNode().activeElement;
+  return active != null && (active === element || element.contains(active)) ? active : null;
+};
+
+// Playwright's own timeout covers finding the element, not a page that stops answering the evaluation.
+const pageAnswer = async <A>(answer: Promise<A>, timeout: number) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new ServerBrowserOperationError({
+            tag: "PreviewAutomationTimeoutError",
+            message: `The page did not answer within ${timeout}ms. Check the field before retrying.`,
+            detail: { timeoutMs: timeout },
+          }),
+        ),
+      timeout,
+    );
+  });
+  return await Promise.race([answer, expired]).finally(() => clearTimeout(timer));
+};
+
+// Chromium can redirect a key between keydown and beforeinput. On blur, block
+// that edit in the page and notify the sender without polling across processes.
+const guardTyping = (target: FocusCandidate | null, timeout: number) => {
+  // fill selects the requested subtree, but the editing host receives focus.
+  let field = target;
+  if (field?.isContentEditable && field.tagName !== "INPUT" && field.tagName !== "TEXTAREA") {
+    while (field.parentElement?.isContentEditable) field = field.parentElement;
+  }
+  const events = new AbortController();
+  const signal = AbortSignal.any([events.signal, AbortSignal.timeout(timeout)]);
+  const lost = Promise.withResolvers<void>();
+  const view = globalThis as unknown as EventTarget;
+  let blocked = false;
+  let blurred = false;
+  const editable = () => !blurred && field != null && !field.disabled && !field.readOnly;
+  const preventRedirect = (event: Event) => {
+    if (!event.isTrusted || editable()) return;
+    blocked = true;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    lost.resolve();
+  };
+  const options = { capture: true, signal };
+  // Only watch for edits once fill has focused the target. Other inputs may
+  // still be in use while Playwright waits for the field to become actionable.
+  const arm = () => {
+    view.addEventListener("keydown", preventRedirect, options);
+    // A keydown that removes the field drops its character without a beforeinput.
+    view.addEventListener("keypress", preventRedirect, options);
+    view.addEventListener("beforeinput", preventRedirect, options);
+    field?.addEventListener(
+      "blur",
+      () => {
+        blurred = true;
+        lost.resolve();
       },
-      undefined,
-      { timeout },
-    ));
-  if (focused !== true) {
+      { ...options, once: true },
+    );
+  };
+  const focused = () => field != null && field.getRootNode().activeElement === field;
+  if (focused()) arm();
+  else field?.addEventListener("focus", arm, { ...options, once: true });
+  signal.addEventListener("abort", () => lost.resolve(), { once: true });
+  return {
+    lost: lost.promise,
+    ready: () => !blocked && !signal.aborted && editable() && focused(),
+    stop: () => {
+      events.abort();
+      return blocked;
+    },
+  };
+};
+
+export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
+  // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
+  const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+  const remaining = () => Math.max(1, deadline - Date.now());
+  const locator = targetLocator(page, input);
+  const timeout = remaining();
+  await using field = await pageAnswer(
+    locator === null
+      ? // A `*:focus` locator needs Playwright's utility world, which some desktop tabs never get.
+        page.evaluateHandle(textTarget, null)
+      : locator.evaluateHandle(textTarget, input.clear, { timeout }),
+    timeout,
+  );
+  const element = field.asElement();
+  if (!element) {
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationTargetNotEditableError",
       message: "The target is not an enabled text field, so no text was typed.",
     });
   }
-  if (input.clear) {
-    await page.keyboard.press("ControlOrMeta+A");
-    await page.keyboard.press("Delete");
+
+  if (input.clear && locator !== null) {
+    // Pickers and sliders take a value such as 2026-01-31 only from fill, and some reject an empty one.
+    const valueOnly = await pageAnswer(
+      field.evaluate(
+        (el) =>
+          el?.tagName === "INPUT" &&
+          ["color", "date", "datetime-local", "month", "range", "time", "week"].includes(
+            el.type ?? "",
+          ),
+      ),
+      remaining(),
+    );
+    if (valueOnly) {
+      await element.fill(input.text, { timeout: remaining() });
+      return;
+    }
   }
-  await page.keyboard.insertText(input.text);
+
+  const guardTimeout = remaining();
+  await using guard = await pageAnswer(
+    field.evaluateHandle(guardTyping, guardTimeout),
+    guardTimeout,
+  );
+  let interrupted = false;
+  const interrupt = () => {
+    interrupted = true;
+  };
+  void guard.evaluate((g) => g.lost).then(interrupt, interrupt);
+  let sent = 0;
+  const progress = () =>
+    `Sent ${sent} of ${input.text.length} UTF-16 code units. Check the field before retrying.`;
+  const lostFocus = () =>
+    new ServerBrowserOperationError({
+      tag: "PreviewAutomationExecutionError",
+      message: `The target lost focus. ${progress()}`,
+    });
+  const checkDeadline = () => {
+    if (Date.now() >= deadline) {
+      throw new ServerBrowserOperationError({
+        tag: "PreviewAutomationTimeoutError",
+        message: progress(),
+        detail: { timeoutMs, reason: progress() },
+      });
+    }
+  };
+  const requireFocus = async () => {
+    checkDeadline();
+    const ready = await pageAnswer(
+      guard.evaluate((g) => g.ready()),
+      remaining(),
+    );
+    if (!ready) throw lostFocus();
+  };
+
+  const stop = () => guard.evaluate((g) => g.stop());
+  try {
+    if (input.clear && locator !== null) {
+      await element.fill("", { timeout: remaining() });
+    } else if (input.clear) {
+      await requireFocus();
+      await page.keyboard.press("ControlOrMeta+A");
+      await requireFocus();
+      await page.keyboard.press("Delete");
+    }
+
+    // A single keyboard.type call cannot be cancelled when focus leaves the frame.
+    for (const [key] of input.text.matchAll(/[\r\n]+|./gsu)) {
+      // A document cannot intercept events routed to a different frame.
+      if (sent === 0 || page.frames().length > 1) await requireFocus();
+      else checkDeadline();
+      if (interrupted) throw lostFocus();
+      if (key[0] === "\r" || key[0] === "\n") await page.keyboard.insertText(key);
+      else await page.keyboard.type(key);
+      sent += key.length;
+    }
+  } catch (cause) {
+    // Preserve the original error even if the deadline passed or the page navigated.
+    await pageAnswer(stop(), 100).catch(() => undefined);
+    throw cause;
+  }
+  if (await pageAnswer(stop(), remaining())) throw lostFocus();
 };
 
 export const hover = async (
@@ -917,14 +1211,15 @@ export const hover = async (
   input: PreviewAutomationHoverInput,
   pointer: PointerReporter = noPointer,
 ) => {
-  const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
-  await pointer(await targetPoint(page, locator, input, () => timeout), "move");
+  await pointer(await targetPoint(page, locator, input, remaining), "move");
   if (locator === null) {
     await page.mouse.move(input.x ?? 0, input.y ?? 0);
     return;
   }
-  await locator.hover({ timeout });
+  await locator.hover({ timeout: remaining() });
 };
 
 export const select = async (
@@ -939,27 +1234,36 @@ export const select = async (
         ? Array.from(
             (element as unknown as { options: ArrayLike<{ value: string; label: string }> })
               .options,
-            ({ value, label }) => ({ value, label: label.trim() }),
+            ({ value, label }) => ({ value, label }),
           )
         : null,
     undefined,
     { timeout },
   );
-  const values =
-    options &&
-    input.values.map(
-      (entry) =>
-        (
-          options.find((option) => option.value === entry) ??
-          options.find((option) => option.label === entry.trim())
-        )?.value ?? entry,
-    );
-  if (values === null)
+  if (options === null)
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationTargetNotEditableError",
       message: "This element is not a <select>. Click a custom dropdown, then click its option.",
     });
-  return { selected: await locator.selectOption(values, { timeout }) };
+  // A label match passes value and label: options can share a value, and Playwright matches labels
+  // whitespace-normalized, so either alone can pick an earlier option.
+  const choices = input.values.map((entry) => {
+    if (options.some((option) => option.value === entry)) return { value: entry };
+    const option =
+      options.find((option) => option.label === entry) ??
+      options.find((option) => option.label.trim() === entry.trim());
+    return option && { value: option.value, label: option.label };
+  });
+  const resolved = choices.filter((choice) => choice !== undefined);
+  // Playwright takes all strings or all objects, so an option not loaded yet sends resolved ones as values.
+  return {
+    selected: await locator.selectOption(
+      resolved.length === choices.length
+        ? resolved
+        : choices.map((choice, index) => choice?.value ?? input.values[index]!),
+      { timeout },
+    ),
+  };
 };
 
 export const drag = async (
@@ -967,17 +1271,18 @@ export const drag = async (
   input: PreviewAutomationDragInput,
   pointer: PointerReporter = noPointer,
 ) => {
-  const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const remaining = () => Math.max(1, deadline - Date.now());
   const source = targetLocator(page, { locator: input.source })!;
   const target = targetLocator(page, { locator: input.target })!;
-  await pointer(await targetPoint(page, source, {}, () => timeout), "move");
+  await pointer(await targetPoint(page, source, {}, remaining), "move");
   // Observe drag rejection immediately; an unhandled rejection during cursor movement exits the server.
   // Chromium delivers a single move before dragstart; steps give the page mousemoves during the drag.
-  const dragFailure = source.dragTo(target, { timeout, steps: 5 }).then(
+  const dragFailure = source.dragTo(target, { timeout: remaining(), steps: 5 }).then(
     () => null,
     (error: unknown) => ({ error }),
   );
-  const end = await target.boundingBox({ timeout }).catch(() => null);
+  const end = await target.boundingBox({ timeout: remaining() }).catch(() => null);
   if (end) await pointer({ x: end.x + end.width / 2, y: end.y + end.height / 2 }, "move");
   const failure = await dragFailure;
   if (failure) throw failure.error;
@@ -1145,6 +1450,9 @@ export const parseNetError = (errorText: string) => {
   return { description, code: NET_ERROR_CODES[description] ?? -2 };
 };
 
+/** How long a recorded agent cursor eases toward its target; actions wait for it before dispatching. */
+export const RECORDING_CURSOR_GLIDE_MS = 300;
+
 export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => `(() => {
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
@@ -1159,11 +1467,18 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
   let ring = null;
   const AGENT_CURSOR_PATH = new Path2D("M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z");
   let ringTimer = null;
+  let idleTimer = null;
   let scale = 1;
   let offsetX = 0;
   let offsetY = 0;
+  const cursorAt = (now) => {
+    const t = Math.min(1, Math.max(0, (now - cursor.at) / ${RECORDING_CURSOR_GLIDE_MS}));
+    const eased = 1 - (1 - t) ** 3;
+    return { x: cursor.fromX + (cursor.x - cursor.fromX) * eased, y: cursor.fromY + (cursor.y - cursor.fromY) * eased };
+  };
   const paint = () => {
     if (!frame) return;
+    const now = performance.now();
     const fit = Math.min(canvas.width / frame.width, canvas.height / frame.height);
     const width = frame.width * fit;
     const height = frame.height * fit;
@@ -1176,8 +1491,8 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
     context.drawImage(frame, offsetX, offsetY, width, height);
     scale = (width / frame.width) * frame.cssScale;
     if (ring) {
-      const age = (performance.now() - ring.at) / 400;
-      if (age < 1) {
+      const age = (now - ring.at) / 400;
+      if (age >= 0 && age < 1) {
         context.beginPath();
         context.arc(offsetX + ring.x * scale, offsetY + ring.y * scale, (8 + 18 * age) * scale, 0, Math.PI * 2);
         context.strokeStyle = "rgba(59,130,246," + (0.9 * (1 - age)) + ")";
@@ -1188,8 +1503,9 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
     if (cursor) {
       // The agent cursor (lucide MousePointer2, as in the live panel), never the human arrow.
       const s = 20 / 24 * scale;
+      const point = cursorAt(now);
       context.save();
-      context.translate(offsetX + cursor.x * scale - 2 * scale, offsetY + cursor.y * scale - 2 * scale);
+      context.translate(offsetX + point.x * scale - 2 * scale, offsetY + point.y * scale - 2 * scale);
       context.scale(s, s);
       context.lineWidth = 2;
       context.lineJoin = "round";
@@ -1224,20 +1540,23 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
         stopped = new Promise((resolve) => { recorder.onstop = resolve; });
         recorder.ondataavailable = (event) => {
           if (tooLarge || event.data.size === 0) return;
-          sizeBytes += event.data.size;
-          if (sizeBytes > ${PROVIDER_SEND_TURN_MAX_FILE_BYTES}) {
+          if (sizeBytes + event.data.size > ${PROVIDER_SEND_TURN_MAX_FILE_BYTES}) {
+            // Keep the chunks under the attachment limit; a prefix of the stream still plays.
             tooLarge = true;
-            chunks.length = 0;
             clearInterval(ringTimer);
+            clearInterval(idleTimer);
             frame?.close();
             frame = null;
             if (recorder.state !== "inactive") recorder.stop();
             for (const track of recorder.stream.getTracks()) track.stop();
             return;
           }
+          sizeBytes += event.data.size;
           chunks.push(event.data);
         };
         recorder.start(1000);
+        // captureStream only emits on a paint; repainting an idle frame lets the encoder sharpen it.
+        idleTimer = setInterval(paint, 1000 / ${frameRate});
       }
       // Frame px per page CSS px, before fitting into the canvas.
       bitmap.cssScale = bitmap.width / cssWidth;
@@ -1249,9 +1568,12 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
     },
     cursor(x, y, click) {
       if (tooLarge) return;
-      cursor = { x, y };
+      const now = performance.now();
+      // The idle repaint animates the glide; a retarget eases on from wherever the cursor is.
+      const from = cursor ? cursorAt(now) : { x, y };
+      if (!cursor || cursor.x !== x || cursor.y !== y) cursor = { fromX: from.x, fromY: from.y, x, y, at: now };
       if (click) {
-        ring = { x, y, at: performance.now() };
+        ring = { x, y, at: Math.max(now, cursor.at + ${RECORDING_CURSOR_GLIDE_MS}) };
         clearInterval(ringTimer);
         ringTimer = setInterval(() => {
           paint();
@@ -1285,6 +1607,7 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
         video.srcObject = null;
         if (recorder.state !== "inactive") recorder.stop();
       }
+      clearInterval(idleTimer);
       await stopped;
       return { mimeType: recorder.mimeType, count: chunks.length, bytes: sizeBytes };
     },

@@ -62,15 +62,21 @@ export class ProviderAuthService extends Context.Service<
       ownerSessionId: string,
     ) => Stream.Stream<ProviderAuthState, ProviderSetupError>;
     readonly tryHandlePromptCommand: (
-      input: ProviderAuthTarget & { readonly text: string; readonly hasAttachments: boolean },
+      input: ProviderAuthTarget & {
+        readonly text: string;
+        readonly hasAttachments: boolean;
+        /** False for agent, system and scheduled messages: no RPC scope check covered them. */
+        readonly sentByPerson: boolean;
+      },
     ) => Effect.Effect<boolean, ProviderSetupError>;
   }
 >()("t3/provider/ProviderAuthService") {}
 
-export const makeProviderAuthService = Effect.gen(function* () {
+export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(function* (
+  release: ProviderSessionManager.ProviderSessionManagerV2Shape["release"],
+) {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const credentialChanges = yield* Semaphore.make(1);
 
   const getController = Effect.fn("ProviderAuthService.getController")(function* (
@@ -139,13 +145,11 @@ export const makeProviderAuthService = Effect.gen(function* () {
                     )
                       return;
                   }
-                  yield* providerSessions
-                    .release({
-                      providerSessionId: session.id,
-                      reason: "manual_shutdown",
-                      detail: "Provider sign-in changed.",
-                    })
-                    .pipe(Effect.tap(() => Effect.sync(() => released.add(session.id))));
+                  yield* release({
+                    providerSessionId: session.id,
+                    reason: "manual_shutdown",
+                    detail: "Provider sign-in changed.",
+                  }).pipe(Effect.tap(() => Effect.sync(() => released.add(session.id))));
                 }),
               { discard: true },
             ),
@@ -306,6 +310,13 @@ export const makeProviderAuthService = Effect.gen(function* () {
         if (!instance?.auth?.isLogoutPrompt?.(input.text, input.hasAttachments)) {
           return false;
         }
+        if (!input.sentByPerson) {
+          return yield* new ProviderSetupError({
+            instanceId: input.instanceId,
+            operation: "logout",
+            detail: "Only a person can sign out of a provider from chat. Sign out in Settings.",
+          });
+        }
         return yield* credentialChanges.withPermit(
           Effect.gen(function* () {
             const auth = yield* getController(input.instanceId, "logout");
@@ -318,6 +329,11 @@ export const makeProviderAuthService = Effect.gen(function* () {
       },
     ),
   });
+});
+
+const makeProviderAuthService = Effect.gen(function* () {
+  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  return yield* makeWithRelease(providerSessions.release);
 });
 
 export const layer = Layer.effect(ProviderAuthService, makeProviderAuthService);

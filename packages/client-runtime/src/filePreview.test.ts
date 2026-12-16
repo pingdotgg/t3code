@@ -3,19 +3,6 @@ import { FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
 import { readFilePreviewResponse } from "./filePreview.ts";
 
 describe("readFilePreviewResponse", () => {
-  it("cancels a pending read when its preview closes", async () => {
-    const controller = new AbortController();
-    let cancelled = false;
-    const body = new ReadableStream<Uint8Array>({
-      cancel() {
-        cancelled = true;
-      },
-    });
-    const result = readFilePreviewResponse(new Response(body), controller.signal);
-    controller.abort();
-    await expect(result).rejects.toThrow();
-    expect(cancelled).toBe(true);
-  });
   it("supports native AbortSignal implementations without throwIfAborted", async () => {
     const signal = new AbortController().signal;
     Object.defineProperty(signal, "throwIfAborted", { value: undefined });

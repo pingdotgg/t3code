@@ -35,6 +35,38 @@ describe("Metric", () => {
       assert.deepStrictEqual(valueB, { count: 10, incremental: false })
     }))
 
+  it.effect("update, modify, value and remove use the context of each run", () =>
+    Effect.gen(function*() {
+      const counter = Metric.counter(nextId())
+      const update = Metric.update(counter, 2)
+      const modify = Metric.modify(counter, 3)
+      const value = Metric.value(counter)
+      const remove = Metric.remove(counter)
+      const run = Effect.gen(function*() {
+        const before = (yield* value).count
+        yield* update
+        yield* modify
+        const after = (yield* value).count
+        yield* remove
+        return [before, after]
+      })
+      const registry: Metric.MetricRegistry = new Map()
+
+      for (const current of [new Map(), registry, registry]) {
+        assert.deepStrictEqual(yield* run.pipe(Effect.provideService(Metric.MetricRegistry, current)), [0, 5])
+      }
+    }))
+
+  it.effect("reports a modify that throws as a defect", () =>
+    Effect.gen(function*() {
+      const error = new Error("boom")
+      const counter = Metric.mapInput(Metric.counter(nextId()), (_: number): number => {
+        throw error
+      })
+
+      assert.deepStrictEqual(yield* Effect.exit(Metric.modify(counter, 1)), Exit.die(error))
+    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
+
   it.effect("keeps attributed metrics scoped to the active registry", () =>
     Effect.gen(function*() {
       const counter = Metric.counter(nextId()).pipe(Metric.withAttributes(attributes))
@@ -236,6 +268,72 @@ describe("Metric", () => {
   })
 
   describe("withAttributes", () => {
+    it.effect("resolves the series of each wrapper when wrappers alternate", () =>
+      Effect.gen(function*() {
+        const counter = Metric.counter(nextId())
+        const users = Metric.withAttributes(counter, { route: "/users" })
+        const ok = Metric.withAttributes(users, { outcome: "ok" })
+        const error = Metric.mapInput(Metric.withAttributes(users, { outcome: "error" }), (n: number) => n * 2)
+
+        for (let i = 0; i < 3; i++) {
+          yield* Metric.update(ok, 1)
+          yield* Metric.update(error, 1)
+        }
+        yield* Metric.update(ok, 10).pipe(Effect.provideService(Metric.CurrentMetricAttributes, { tenant: "a" }))
+        yield* Metric.update(Metric.withAttributes(counter, { outcome: "ok", route: "/users" }), 100)
+        yield* Metric.update(Metric.withAttributes(counter, { route: "/users", outcome: "ok" }), 100)
+        yield* Metric.remove(error)
+        yield* Metric.update(error, 1)
+
+        assert.deepStrictEqual(yield* series, [
+          [{ route: "/users", outcome: "error" }, 2],
+          [{ route: "/users", outcome: "ok" }, 203],
+          [{ tenant: "a", route: "/users", outcome: "ok" }, 10]
+        ])
+      }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
+
+    it("updates only the metric it is called on", async () => {
+      // A query string loads a second instance of the module.
+      const copy = "../src/Metric.ts?copy"
+      const Other: typeof Metric = await import(copy)
+      const context = Context.make(Metric.MetricRegistry, new Map())
+      const a = Metric.counter("a")
+      const b = Metric.counter("b")
+
+      Other.withAttributes(a, { route: "/users" }).updateUnsafe(1, context)
+      b.updateUnsafe(10, context)
+      // `forEach` passes extra arguments, here another metric.
+      new Map([[b, context]]).forEach(a.updateUnsafe.bind(a, 100))
+
+      assert.deepStrictEqual(Metric.snapshotUnsafe(context).map((m) => [m.id, m.attributes, m.state]), [
+        ["a", { route: "/users" }, { count: 1, incremental: false }],
+        ["b", undefined, { count: 10, incremental: false }],
+        ["a", undefined, { count: 100, incremental: false }]
+      ])
+    })
+
+    it.effect("labels a series with the attribute values it reads", () =>
+      Effect.gen(function*() {
+        const counter = Metric.counter(nextId())
+        const update = (attributes: Metric.Metric.AttributeSet, n: number) =>
+          Metric.update(counter, n).pipe(Effect.provideService(Metric.CurrentMetricAttributes, attributes))
+        let reads = 0
+        const changing = {
+          get tenant() {
+            return reads++ === 0 ? "a" : "b"
+          }
+        }
+        const serialized = Object.defineProperty({ tenant: "private" }, "toJSON", {
+          value: () => ({ tenant: "public" })
+        })
+
+        yield* update(changing, 1)
+        yield* update({ tenant: "a" }, 10)
+        yield* update(serialized, 100)
+
+        assert.deepStrictEqual(yield* series, [[{ tenant: "a" }, 11], [{ tenant: "private" }, 100]])
+      }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
+
     it.effect("follows the contextual attributes when they change between updates", () =>
       Effect.gen(function*() {
         const counter = Metric.withAttributes(Metric.counter(nextId()), { route: "/users" })
@@ -705,6 +803,18 @@ describe("Metric", () => {
   })
 
   describe("Frequency", () => {
+    it.effect("reads are not changed by later updates", () =>
+      Effect.gen(function*() {
+        const frequency = Metric.frequency(nextId())
+        yield* Metric.update(frequency, "200")
+        const before = yield* Metric.value(frequency)
+        yield* Metric.update(frequency, "200")
+        yield* Metric.update(frequency, "503")
+        const after = yield* Metric.value(frequency)
+        assert.deepStrictEqual(before.occurrences, new Map([["200", 1]]))
+        assert.deepStrictEqual(after.occurrences, new Map([["200", 2], ["503", 1]]))
+      }))
+
     it.effect("custom occurence with value", () =>
       Effect.gen(function*() {
         const id = nextId()
@@ -829,6 +939,17 @@ describe("Metric", () => {
   })
 
   describe("Summary", () => {
+    it.effect("rejects NaN quantiles on first use", () =>
+      Effect.gen(function*() {
+        const summary = Metric.summary(nextId(), {
+          maxAge: "1 minute",
+          maxSize: 10,
+          quantiles: [Number.NaN]
+        })
+        const result = yield* Effect.exit(Metric.update(summary, 1))
+        assert.deepStrictEqual(result, Exit.die(new Error("Quantile must be between 0 and 1, found: NaN")))
+      }))
+
     it.effect("reports the maximum for negative-only observations", () =>
       Effect.gen(function*() {
         const summary = Metric.summary(nextId(), {
