@@ -462,7 +462,7 @@ export const make = Effect.gen(function* () {
 
   const getById: AuthSessionRepository["Service"]["getById"] = (input) =>
     getSessionRowById(input).pipe(
-      NodeSqliteClient.readOnly,
+      NodeSqliteClient.readOnlyInteractive,
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "AuthSessionRepository.getById:query",
@@ -564,7 +564,7 @@ export const make = Effect.gen(function* () {
     input,
   ) =>
     proofKeyThumbprintRows(input).pipe(
-      NodeSqliteClient.readOnly,
+      NodeSqliteClient.readOnlyInteractive,
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "AuthSessionRepository.getProofKeyThumbprint:query",

@@ -182,4 +182,31 @@ describe("replayAndBufferProjectedLiveEvents", () => {
         expect(yield* PubSub.size(pubsub)).toBe(0);
       }),
   );
+
+  it.effect(
+    "skips database replay when latestSequence does not exceed afterSequence and still delivers live events",
+    () =>
+      Effect.gen(function* () {
+        const pubsub = yield* PubSub.unbounded<Event>();
+        const subscribed = yield* Deferred.make<void>();
+        let replayCalls = 0;
+        const nextEvent = { sequence: 11, text: "live-after-attach" };
+        const reader = yield* replayAndBufferProjectedLiveEvents({
+          project: (event: Event) => event,
+          subscribe: PubSub.subscribe(pubsub).pipe(
+            Effect.tap(() => Deferred.succeed(subscribed, undefined)),
+          ),
+          afterSequence: 10,
+          latestSequence: Effect.succeed(10),
+          replay: () => {
+            replayCalls += 1;
+            return Stream.empty;
+          },
+        }).pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped);
+        yield* Deferred.await(subscribed);
+        yield* PubSub.publish(pubsub, nextEvent);
+        expect(yield* Fiber.join(reader)).toEqual([nextEvent]);
+        expect(replayCalls).toBe(0);
+      }),
+  );
 });

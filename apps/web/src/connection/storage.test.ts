@@ -2,11 +2,20 @@ import {
   ConnectionTransientError,
   PrimaryConnectionTarget,
 } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ThreadDetailSnapshot,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts";
 import { ConnectionCatalogDocument, Persistence } from "@t3tools/client-runtime/platform";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -141,6 +150,126 @@ describe("IndexedDB connection recovery", () => {
 
       expect(first.close).not.toHaveBeenCalled();
       expect(second.close).toHaveBeenCalledOnce();
+    }),
+  );
+
+  it.effect("lets a thread cache load enter IndexedDB ahead of an outgoing thread save", () =>
+    Effect.gen(function* () {
+      vi.stubGlobal("window", {});
+      const stored = new Map<string, string>();
+      const observedModes: Array<string> = [];
+      let recording = false;
+      const db = Object.assign(new EventTarget(), {
+        close: vi.fn(),
+        transaction: (_storeName: string, mode: "readonly" | "readwrite") => {
+          if (recording) observedModes.push(mode);
+          const tx = Object.assign(new EventTarget(), {
+            error: null,
+            objectStore: () => ({
+              get: (key: string) => {
+                const req = Object.assign(new EventTarget(), {
+                  result: undefined as unknown,
+                  error: null,
+                });
+                queueMicrotask(() => {
+                  req.result = stored.get(key);
+                  req.dispatchEvent(new Event("success"));
+                });
+                return req;
+              },
+              put: (value: string, key: string) => {
+                queueMicrotask(() => {
+                  stored.set(key, value);
+                  tx.dispatchEvent(new Event("complete"));
+                });
+              },
+              delete: (key: string) => {
+                queueMicrotask(() => {
+                  stored.delete(key);
+                  tx.dispatchEvent(new Event("complete"));
+                });
+              },
+            }),
+          });
+          return tx;
+        },
+      });
+      vi.stubGlobal("indexedDB", {
+        open: () => {
+          const request = Object.assign(new EventTarget(), { result: db, error: null });
+          queueMicrotask(() => request.dispatchEvent(new Event("success")));
+          return request;
+        },
+      });
+
+      const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+      const makeSnapshot = (id: ThreadId): OrchestrationV2ThreadDetailSnapshot => ({
+        snapshotSequence: 10,
+        projection: {
+          thread: {
+            id,
+            projectId: ProjectId.make("proj-1"),
+            title: `Thread ${id}`,
+            modelSelection: {
+              driver: "codex",
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-5.4",
+            },
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            forkedFrom: null,
+            lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+            createdAt: now,
+            updatedAt: now,
+            createdBy: "user",
+            creationSource: "web",
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            archivedAt: null,
+            deletedAt: null,
+          },
+          runs: [],
+          attempts: [],
+          nodes: [],
+          subagents: [],
+          providerSessions: [],
+          providerThreads: [],
+          providerTurns: [],
+          runtimeRequests: [],
+          messages: [],
+          plans: [],
+          turnItems: [],
+          checkpointScopes: [],
+          checkpoints: [],
+          contextHandoffs: [],
+          contextTransfers: [],
+          visibleTurnItems: [],
+          updatedAt: now,
+        } as OrchestrationV2ThreadProjection,
+      });
+
+      yield* Effect.gen(function* () {
+        const cache = yield* Persistence.EnvironmentCacheStore;
+        const envId = EnvironmentId.make("env-1");
+        const threadA = ThreadId.make("thread-a");
+        const threadB = ThreadId.make("thread-b");
+        yield* cache.saveThread(envId, makeSnapshot(threadB));
+
+        recording = true;
+        const saveFiber = yield* cache
+          .saveThread(envId, makeSnapshot(threadA))
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const loaded = yield* cache.loadThread(envId, threadB);
+        yield* Fiber.join(saveFiber);
+
+        expect(Option.isSome(loaded)).toBe(true);
+        expect(observedModes).toEqual(["readonly", "readwrite"]);
+      }).pipe(Effect.provide(ConnectionStorage.layer));
     }),
   );
 });

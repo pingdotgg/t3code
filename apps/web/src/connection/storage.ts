@@ -775,6 +775,34 @@ export const layer = Layer.effectContext(
       yieldToHost: yieldToBrowserTask,
     });
     const threadWriteOrder = makeThreadCacheWriteOrder();
+    let activeThreadLoads = 0;
+    const waitingThreadSaves: Array<() => void> = [];
+    const waitForActiveThreadLoads = Effect.suspend(() =>
+      activeThreadLoads === 0
+        ? Effect.void
+        : Effect.callback<void>((resume) => {
+            const wake = () => resume(Effect.void);
+            waitingThreadSaves.push(wake);
+            return Effect.sync(() => {
+              const index = waitingThreadSaves.indexOf(wake);
+              if (index !== -1) waitingThreadSaves.splice(index, 1);
+            });
+          }),
+    );
+    const trackThreadLoad = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          activeThreadLoads += 1;
+        }),
+        () => effect,
+        () =>
+          Effect.sync(() => {
+            activeThreadLoads -= 1;
+            if (activeThreadLoads === 0 && waitingThreadSaves.length > 0) {
+              for (const wake of waitingThreadSaves.splice(0)) wake();
+            }
+          }),
+      );
 
     const targetStore = Persistence.ConnectionTargetStore.of({
       list: catalog.read.pipe(
@@ -1003,32 +1031,34 @@ export const layer = Layer.effectContext(
       ),
       loadThread: Effect.fn("Persistence.EnvironmentCacheStore.loadThread")(
         function (environmentId, threadId) {
-          return readDatabaseValue(
-            database,
-            THREAD_STORE_NAME,
-            threadCacheKey(environmentId, threadId),
-          ).pipe(
-            Effect.flatMap((raw) => {
-              if (typeof raw !== "string") {
-                return Effect.succeedNone;
-              }
-              return decodeOrDiscardOrchestrationCache(
-                decodeStoredThreadSnapshot(raw).pipe(
-                  Effect.mapError((cause) => persistenceError("load-thread", cause)),
-                  Effect.map((stored) =>
-                    stored.environmentId === environmentId && stored.threadId === threadId
-                      ? Option.some(stored.snapshot)
-                      : Option.none(),
+          return trackThreadLoad(
+            readDatabaseValue(
+              database,
+              THREAD_STORE_NAME,
+              threadCacheKey(environmentId, threadId),
+            ).pipe(
+              Effect.flatMap((raw) => {
+                if (typeof raw !== "string") {
+                  return Effect.succeedNone;
+                }
+                return decodeOrDiscardOrchestrationCache(
+                  decodeStoredThreadSnapshot(raw).pipe(
+                    Effect.mapError((cause) => persistenceError("load-thread", cause)),
+                    Effect.map((stored) =>
+                      stored.environmentId === environmentId && stored.threadId === threadId
+                        ? Option.some(stored.snapshot)
+                        : Option.none(),
+                    ),
                   ),
-                ),
-                removeDatabaseValue(
-                  database,
-                  THREAD_STORE_NAME,
-                  threadCacheKey(environmentId, threadId),
-                ),
-              );
-            }),
-            Effect.mapError((cause) => persistenceError("load-thread", cause)),
+                  removeDatabaseValue(
+                    database,
+                    THREAD_STORE_NAME,
+                    threadCacheKey(environmentId, threadId),
+                  ),
+                );
+              }),
+              Effect.mapError((cause) => persistenceError("load-thread", cause)),
+            ),
           );
         },
       ),
@@ -1038,11 +1068,16 @@ export const layer = Layer.effectContext(
           const key = threadCacheKey(environmentId, threadId);
           yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
             Effect.gen(function* () {
+              // Yield one host turn so an incoming thread load from the same switch opens IndexedDB first.
+              yield* yieldToBrowserTask;
+              yield* waitForActiveThreadLoads;
+              if (!isLatest()) return;
               const encoded = yield* encodeStoredThreadSnapshot({
                 environmentId,
                 threadId,
                 snapshot,
               }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+              yield* waitForActiveThreadLoads;
               if (!isLatest()) return;
               // An older copy of a thread now too large to keep would paint stale on reopen.
               yield* Option.match(encoded, {

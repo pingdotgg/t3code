@@ -523,6 +523,34 @@ describe("EnvironmentThreads", () => {
       }),
   );
 
+  it.effect(
+    "bounds slow IndexedDB cache reads while connected so live server sync is not stalled",
+    () =>
+      Effect.gen(function* () {
+        const cacheStarted = yield* Deferred.make<void>();
+        const releaseCache = yield* Deferred.make<void>();
+        const fiber = yield* makeHarness({
+          loadCached: Deferred.succeed(cacheStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseCache)),
+            Effect.as(Option.none<OrchestrationV2ThreadDetailSnapshot>()),
+          ),
+          httpSnapshot: {
+            _tag: "present",
+            snapshot: { snapshotSequence: 7, projection: BASE_PROJECTION },
+          },
+        }).pipe(Effect.forkChild);
+
+        yield* Deferred.await(cacheStarted);
+        yield* TestClock.adjust("150 millis");
+
+        const h = yield* Fiber.join(fiber);
+        const state = yield* awaitThreadState(h.observed, (value) => value.status === "live");
+        expect(Option.getOrThrow(state.data)).toEqual(BASE_PROJECTION);
+        expect(yield* Ref.get(h.loaderCalls)).toBe(1);
+        expect(yield* SubscriptionRef.get(h.subscriptionCount)).toBe(1);
+      }),
+  );
+
   it.effect("does not resume past a canceled event whose data was not applied", () =>
     Effect.gen(function* () {
       const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {

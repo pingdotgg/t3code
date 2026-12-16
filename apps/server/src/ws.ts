@@ -8,6 +8,7 @@ import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   extractKeybindingOverrides,
@@ -1557,6 +1558,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           afterSequence,
         })
         .pipe(
+          NodeSqliteClient.withInteractiveReadPriorityStream,
           Stream.map(threadStreamEventItem),
           coalesceThreadLiveStream,
           Stream.mapError(
@@ -1672,6 +1674,13 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             }),
         ),
       );
+      // An idle thread's cursor sits at its own high-water: nothing was missed, so skip replay queries.
+      if (input.afterSequence === highWater) {
+        return initialThenLive([], highWater);
+      }
+      if (input.afterSequence > highWater) {
+        return yield* snapshotThenLive();
+      }
       const prunedThrough = yield* applicationEvents.prunedThroughSequence.pipe(
         Effect.mapError(
           (cause) =>
@@ -1682,11 +1691,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             }),
         ),
       );
-      // An idle thread's cursor sits at its own high-water: nothing was missed, so replay nothing.
-      if (
-        input.afterSequence > highWater ||
-        (input.afterSequence < highWater && input.afterSequence < prunedThrough)
-      ) {
+      if (input.afterSequence < prunedThrough) {
         return yield* snapshotThenLive();
       }
       const stats = yield* applicationEvents
@@ -1764,6 +1769,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
 
     return yield* snapshotThenLive();
   },
+  NodeSqliteClient.withInteractiveReadPriority,
 );
 
 // Subscribers receive the same committed object. Share the compact identity, so

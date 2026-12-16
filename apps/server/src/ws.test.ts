@@ -3045,6 +3045,54 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
+it.effect(
+  "subscribeOrchestrationV2Thread skips replay queries when afterSequence matches thread highWater",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:up-to-date-fast-path");
+      let prunedReads = 0;
+      let statsReads = 0;
+      let replayReads = 0;
+
+      const items = yield* subscribeOrchestrationV2Thread({
+        threadId,
+        afterSequence: 42,
+        requestCompletionMarker: true,
+      }).pipe(
+        Effect.flatMap((stream) => Stream.take(stream, 1).pipe(Stream.runCollect)),
+        provideServiceOverride(OrchestrationEventStore.OrchestrationEventStore, {
+          latestAgentSequence: () => Effect.succeed(42),
+          prunedThroughSequence: Effect.sync(() => {
+            prunedReads += 1;
+            return 0;
+          }),
+          getAgentReplayStats: () =>
+            Effect.sync(() => {
+              statsReads += 1;
+              return { eventCount: 0, rawPayloadBytes: 0, hasCreateEvent: false };
+            }),
+          readAgentEvents: () =>
+            Stream.suspend(() => {
+              replayReads += 1;
+              return Stream.empty;
+            }),
+        }),
+        provideServiceOverride(ThreadManagement.ThreadManagementService, {
+          ensureLegacyTranscript: () => Effect.void,
+          streamStoredEventsFrom: () => Stream.empty,
+        }),
+      );
+
+      assert.deepEqual(
+        Array.from(items).map((item) => item.kind),
+        ["synchronized"],
+      );
+      assert.equal(prunedReads, 0);
+      assert.equal(statsReads, 0);
+      assert.equal(replayReads, 0);
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
 it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in", () =>
   Effect.gen(function* () {
     const now = DateTime.makeUnsafe("2026-10-13T00:00:00.000Z");

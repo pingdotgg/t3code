@@ -416,10 +416,12 @@ export const replayAndBufferProjectedLiveEvents = <
         ),
         budget,
       );
+      const afterSequence = input.afterSequence ?? 0;
       const replay = Stream.unwrap(
         input.latestSequence.pipe(
           Effect.map((highWater) => {
-            throughSequence = Math.max(highWater, input.afterSequence ?? 0);
+            throughSequence = Math.max(highWater, afterSequence);
+            if (highWater <= afterSequence) return Stream.empty;
             return input.replay(highWater).pipe(
               // The finite database page is independent of the live tail.
               // Charge only the item being delivered so a fast reader can
