@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { msg, type Msg } from "gt-i18n";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -533,12 +533,9 @@ function settingsSections(input: {
   ];
 }
 
-const SECTION_LAYOUT = { paddingLeft: 16, paddingRight: 16 } as const;
-const SIDEBAR_SECTION_LAYOUT = { paddingLeft: rem(1.25), paddingRight: rem(1.25) } as const;
-
 export function SettingsScreen() {
   const theme = useTheme();
-  const insets = useSafeArea("bottom");
+  const insets = useSafeArea(...(Platform.OS === "android" ? (["bottom"] as const) : []));
   const navigation = useNavigation<Navigation>();
   const splitRole = useSplitRole();
   const splitExpanded = useIsSplitExpanded();
@@ -558,21 +555,28 @@ export function SettingsScreen() {
     preferences.navigationTabOrder,
     preferences.hiddenNavigationTabs,
   );
-  const sections = filterSettingsSections(
-    settingsSections({
-      overflowTabs,
-      environmentCount: catalog.entries.size,
-      accountLabel: !accountLoaded
-        ? m(msg("Checking"))
-        : account === null
-          ? m(msg("Sign in"))
-          : (account.email ?? m(msg("Signed in"))),
-      accountLoaded,
-      noServerTargets: environmentMenu.noServerTargets,
-      m,
-    }),
-    query,
-    m,
+  const accountLabel = !accountLoaded
+    ? m(msg("Checking"))
+    : account === null
+      ? m(msg("Sign in"))
+      : (account.email ?? m(msg("Signed in")));
+  const environmentCount = catalog.entries.size;
+  const noServerTargets = environmentMenu.noServerTargets;
+  const allSections = useMemo(
+    () =>
+      settingsSections({
+        overflowTabs,
+        environmentCount,
+        accountLabel,
+        accountLoaded,
+        noServerTargets,
+        m,
+      }),
+    [overflowTabs, environmentCount, accountLabel, accountLoaded, noServerTargets, m],
+  );
+  const sections = useMemo(
+    () => (query.trim() === "" ? allSections : filterSettingsSections(allSections, query, m)),
+    [allSections, query, m],
   );
 
   const page = (
@@ -588,56 +592,54 @@ export function SettingsScreen() {
         gap={inSidebar ? rem(1) : 28}
         paddingTop={inSidebar ? rem(1) : 8}
         paddingBottom={Platform.OS === "android" ? insets.bottom + 96 : 24}
+        paddingHorizontal={inSidebar ? rem(1.25) : 16}
         background={inSidebar ? theme.drawer : theme.screen}
       >
         {sections.length === 0 ? (
-          <View key="empty" layout={{ paddingLeft: 16, paddingRight: 16 }}>
-            <Text
-              fontSize={15}
-              color={theme.secondary}
-              numberOfLines={0}
-              layout={{ paddingLeft: 4 }}
-            >
-              {m(msg`No settings match “${{ query: query.trim() }}”.`)}
-            </Text>
-          </View>
+          <Text
+            key="empty"
+            fontSize={15}
+            color={theme.secondary}
+            numberOfLines={0}
+            layout={{ paddingLeft: 4 }}
+          >
+            {m(msg`No settings match “${{ query: query.trim() }}”.`)}
+          </Text>
         ) : (
           sections.map((section, index) => (
-            <View
+            <GroupedSection
               key={section.title ?? `untitled-${index}`}
-              layout={inSidebar ? SIDEBAR_SECTION_LAYOUT : SECTION_LAYOUT}
+              {...(section.title === undefined ? {} : { title: section.title })}
             >
-              <GroupedSection {...(section.title === undefined ? {} : { title: section.title })}>
-                {section.rows.map((row) => {
-                  const open = row.open;
-                  if (open === undefined) {
-                    return (
-                      <GroupedRow
-                        key={row.id}
-                        icon={row.icon}
-                        iconColor={theme.tertiary}
-                        title={row.title}
-                        tint={theme.tertiary}
-                        detail={m(NOT_AVAILABLE_YET)}
-                      />
-                    );
-                  }
-                  const disabled = row.disabled === true;
+              {section.rows.map((row) => {
+                const open = row.open;
+                if (open === undefined) {
                   return (
                     <GroupedRow
                       key={row.id}
                       icon={row.icon}
+                      iconColor={theme.tertiary}
                       title={row.title}
-                      selected={selectedRowId === row.id}
-                      {...(disabled ? { tint: theme.tertiary, iconColor: theme.tertiary } : {})}
-                      {...(row.detail === undefined ? {} : { detail: row.detail })}
-                      chevron
-                      {...(disabled ? {} : { onPress: () => open(navigation, splitRole) })}
+                      tint={theme.tertiary}
+                      detail={m(NOT_AVAILABLE_YET)}
                     />
                   );
-                })}
-              </GroupedSection>
-            </View>
+                }
+                const disabled = row.disabled === true;
+                return (
+                  <GroupedRow
+                    key={row.id}
+                    icon={row.icon}
+                    title={row.title}
+                    selected={selectedRowId === row.id}
+                    {...(disabled ? { tint: theme.tertiary, iconColor: theme.tertiary } : {})}
+                    {...(row.detail === undefined ? {} : { detail: row.detail })}
+                    chevron
+                    {...(disabled ? {} : { onPress: () => open(navigation, splitRole) })}
+                  />
+                );
+              })}
+            </GroupedSection>
           ))
         )}
       </ScrollPage>

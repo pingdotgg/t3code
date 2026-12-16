@@ -219,8 +219,8 @@ describe("DocumentText", () => {
         ],
         [
           "tables",
-          String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Apples\par\pard\intbl green\cell 3\cell\row\pard After\par}`,
-          "Stock\nItem\tQty\t\nApples green\t3\t\nAfter",
+          String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Granny\tab Smith\par\pard\intbl apples\cell 3\cell\row\pard Total\tab 3\par}`,
+          "Stock\nItem\tQty\t\nGranny Smith apples\t3\t\nTotal\t3",
         ],
         [
           "placeholder-fields",
@@ -441,12 +441,21 @@ describe("DocumentText", () => {
             "xl/_rels/workbook.xml.rels":
               '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/><Relationship Id="b" Target="worksheets/b.xml"/><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
             "xl/sharedStrings.xml": "<sst><si><t>Lantern</t></si></sst>",
+            "xl/styles.xml":
+              '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy-mm-dd&#xA;&#x9;hh:mm"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>',
             "xl/worksheets/a.xml":
               '<worksheet><row><c t="s"><v>0</v></c><c><f>SUM(11,22)</f><v>33</v></c></row></worksheet>',
             "xl/worksheets/b.xml":
-              '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row></worksheet>',
+              '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row>' +
+              '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row></worksheet>',
           },
-          expected: ["## Sheet: Inventory", "Lantern\t33", "## Sheet: Flags", "true\tfalse"],
+          expected: [
+            "## Sheet: Inventory",
+            "Lantern\t33",
+            "## Sheet: Flags",
+            "true\tfalse",
+            "46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
+          ],
         },
         {
           ext: "pptx",
@@ -516,7 +525,8 @@ describe("DocumentText", () => {
               '<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/></manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>',
             "OEBPS/b.xhtml":
               '<!DOCTYPE html><html><head><title>My Novel</title></head><body><h1>First chapter</h1><p>Map: <img src="map.png" alt="North &amp; south piers"/>.</p><table><tr><th>Heading</th><th>Total</th></tr><tr><td>Value</td><td>731</td></tr></table><p hidden="">Draft note</p><p style="display:none!important">Hidden styled</p><template><p>Template text</p></template></body></html>',
-            "OEBPS/a.xhtml": "<html><body><p>Last chapter</p></body></html>",
+            "OEBPS/a.xhtml":
+              '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p></body></html>',
           },
           expected: [
             "## Chapter 1",
@@ -525,7 +535,7 @@ describe("DocumentText", () => {
             "Heading\tTotal",
             "Value\t731",
             "## Chapter 2",
-            "Last chapter",
+            'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
           ],
           absent: ["My Novel", "Draft note", "Hidden styled", "Template text"],
         },
@@ -559,6 +569,8 @@ describe("DocumentText", () => {
         if (!verifiedViaWorker.has(item.ext)) {
           verifiedViaWorker.add(item.ext);
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
+          if (item.ext === "xlsx") NodeFS.writeFileSync(path + ".txt", "Stale text");
+          if (item.ext === "epub") NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
           expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
           expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(extracted);
         }

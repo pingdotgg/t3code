@@ -93,6 +93,11 @@ function trackImport<Input extends { readonly key: string }, Result>(
   };
 }
 
+/** Holds the draft's send until `run` settles, like an attachment import. */
+export function trackDraftImport<Result>(key: string, run: () => Promise<Result>) {
+  return trackImport(run)({ key });
+}
+
 export function useDraftImportsPending(key: string): boolean {
   return useAtomValue(pendingImportsAtom(key)) > 0;
 }
