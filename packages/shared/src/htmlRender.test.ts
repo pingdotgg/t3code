@@ -63,6 +63,17 @@ describe("htmlRenderFitReport", () => {
     expect(htmlRenderFitReport(fit, page(fit.height!, 600), 60_000).height).toBe(fit.height);
   });
 
+  it("fits content that arrives right after a held report was fitted", () => {
+    let fit = htmlRenderFitReport(HTML_RENDER_UNFITTED, 216, 0);
+    for (let row = 1; row <= 21; row++) {
+      fit = htmlRenderFitReport(fit, 216 + row * 20, 1000 + row * 30);
+    }
+    fit = htmlRenderFitSettle(fit, fit.held!.settleAt!);
+    expect(fit.height).toBe(636);
+    fit = htmlRenderFitReport(fit, 936, 1830);
+    expect(htmlRenderFitSettle(fit, fit.held!.settleAt!).height).toBe(936);
+  });
+
   it.each([9, 20, 21, 22, 45, 120])(
     "follows a %i-frame accelerating transition to its end and back",
     (frames) => {
