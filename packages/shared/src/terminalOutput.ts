@@ -657,6 +657,12 @@ class Terminal {
         return this.moveTo(this.row - count, 0);
       case "G":
         return this.moveTo(this.row, count - 1);
+      case "Z":
+        // Backtab from an exact stop moves to the preceding stop.
+        return this.moveTo(
+          this.row,
+          (Math.ceil(this.col / SAVED_TAB_WIDTH) - count) * SAVED_TAB_WIDTH,
+        );
       case "d":
         return this.moveTo(count - 1, this.col);
       case "H":
@@ -1400,7 +1406,14 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         } else if (command === "s") savedCol = col;
         else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);
-        else if ("CDGHf".includes(command!)) {
+        else if (command === "Z") {
+          // Backtab from an exact stop moves to the preceding stop.
+          const next = Math.max(0, (Math.ceil(col / SAVED_TAB_WIDTH) - distance) * SAVED_TAB_WIDTH);
+          if (next !== col) {
+            plainParts = undefined;
+            moveTo(next);
+          }
+        } else if ("CDGHf".includes(command!)) {
           if ("CDG".includes(command!)) plainParts = undefined;
           const next =
             command === "C"

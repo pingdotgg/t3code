@@ -752,3 +752,9 @@ internal fun loadFontAsset(context: Context, name: String): android.graphics.Typ
   if (typeface != null) fontAssets[name] = typeface
   return typeface
 }
+
+internal fun themeColor(context: Context, attribute: Int): Int {
+  val value = android.util.TypedValue()
+  context.theme.resolveAttribute(attribute, value, true)
+  return if (value.resourceId != 0) context.getColor(value.resourceId) else value.data
+}
