@@ -26,7 +26,8 @@ import {
   pullRequestStateLabel,
   reviewDecisionPresentation,
 } from "../pullRequest/presentation.ts";
-import { LABEL, ROW } from "./detailsStyles.ts";
+import { ChecksPopover } from "../pullRequest/PullRequestChecksPopover.ts";
+import { INLINE_META, INLINE_PRIMARY, LABEL, SPLIT } from "./detailsStyles.ts";
 
 // apps/web WatchedPullRequests: the pull requests the thread watches, in Background work's
 // Details, those blocked on their author first.
@@ -199,7 +200,17 @@ export const WatchedPullRequests = Html.component({
             repository: link.repository,
             number: link.number,
           });
-          return Tooltip.Trigger(h, {
+          const reference =
+            relations === null || pr.state !== "open" || pr.checksState == null
+              ? null
+              : {
+                  environmentId: h.props.environmentId,
+                  projectId: relations.projectId,
+                  host: link.host,
+                  repository: link.repository,
+                  number: link.number,
+                };
+          const row = Tooltip.Trigger(h, {
             key: task.taskId,
             side: "top",
             align: "center",
@@ -232,7 +243,7 @@ export const WatchedPullRequests = Html.component({
                   }),
                 )
                 .attr("aria-description", stateLabel)
-                .class(ROW, "px-2 hover:text-foreground max-sm:h-auto max-sm:min-h-8 max-sm:py-1.5")
+                .class(INLINE_PRIMARY)
                 .children(
                   PullRequestStateGlyph(h, pr, m),
                   h.span
@@ -274,6 +285,22 @@ export const WatchedPullRequests = Html.component({
                     ),
                 ),
           });
+          return h.div
+            .key(task.taskId)
+            .class(SPLIT)
+            .children(
+              row,
+              reference !== null &&
+                pr.checksState != null &&
+                ChecksPopover(h, {
+                  key: `checks:${task.taskId}`,
+                  checksState: pr.checksState,
+                  reference,
+                  variant: "count",
+                  align: "end",
+                  triggerClass: INLINE_META,
+                }),
+            );
         }),
       );
     },

@@ -24,6 +24,10 @@ export const SPLIT_PRIMARY = `${CONTROL_BASE} ${CONTROL} flex-1 justify-start ro
 export const SPLIT_SECONDARY = `${CONTROL_BASE} ${CONTROL} h-auto min-h-8 w-8 self-stretch justify-center rounded-s-none px-0 ${SPLIT_BUTTON_SURFACE}`;
 export const SPLIT_DIVIDER =
   "h-4 w-px shrink-0 bg-transparent group-hover/details-split:bg-border/65 group-has-[[data-popup-open]]/details-split:bg-border/65";
+// apps/web's inlinePrimary and inlineMeta parts: a row's main button and a control at its end.
+const INLINE = `${CONTROL_BASE} ${CONTROL} border-0 px-2 bg-transparent shadow-none`;
+export const INLINE_PRIMARY = `${INLINE} flex-1 justify-start hover:text-foreground max-sm:h-auto max-sm:min-h-8 max-sm:py-1.5`;
+export const INLINE_META = `${INLINE} min-w-8 justify-center`;
 const META_BASE = `${CONTROL_BASE} gap-1 rounded-md border-transparent px-1.5 text-xs font-medium shadow-none`;
 export const META = `${META_BASE} h-6 text-muted-foreground bg-transparent ${HOVER}`;
 // apps/web's heading and checks parts: 20px rows whose inset focus ring stays clear of the labels.
