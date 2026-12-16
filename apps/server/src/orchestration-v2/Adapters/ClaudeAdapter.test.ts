@@ -8798,9 +8798,33 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         F.taskNotification({ taskId: TASK_ID, toolUseId: TOOL_USE_ID, summary: "Still auditing." }),
       ]);
       yield* h.awaitContinuation(1);
+      yield* h.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "completed");
+      // A delegated task must not settle between the subagent's end and its wake's run.
+      const events = h.harness.events();
+      const completedAt = events.findIndex(
+        (e) => e.type === "subagent.updated" && e.subagent.status === "completed",
+      );
+      const owedAt = events.findIndex(
+        (e) =>
+          e.type === "provider_thread.updated" &&
+          e.providerThread.pendingBackgroundTasks?.some(
+            (t) => t.taskId === TASK_ID && t.kind === "background_task",
+          ) === true,
+      );
+      assert.isAtLeast(owedAt, 0);
+      assert.isBelow(owedAt, completedAt);
+      // The ended Agent's owed wake must not read as a running subagent.
+      assert.isFalse(
+        events.some(
+          (e) =>
+            e.type === "provider_thread.updated" &&
+            e.providerThread.pendingBackgroundTasks?.some((t) => t.kind === "subagent") === true,
+        ),
+      );
       yield* h.claude.emit(F.result({ result: "The auditor finished." }));
       yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
       yield* h.awaitTerminal(2);
+      assert.isFalse(h.publishedRoster().some((t) => t.taskId === TASK_ID));
 
       const routing = subagentRouting(h.harness.events(), [STRADDLING, IDLE_BASH]);
       assert.deepEqual(routing.assistantTexts(routing.childThreadId), ["Still auditing."]);

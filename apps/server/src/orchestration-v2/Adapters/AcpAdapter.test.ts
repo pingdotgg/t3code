@@ -2956,6 +2956,20 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("passes the flavor's idle timeout to the session runtime", () =>
+    Effect.gen(function* () {
+      const defaults = yield* openAcpHarness();
+      assert.isUndefined(defaults.harness.session.idleTimeoutMs);
+
+      const configured = yield* openAcpHarness({
+        instanceId: ProviderInstanceId.make("acp-idle-timeout"),
+        threadId: ThreadId.make("thread-acp-idle-timeout"),
+        flavor: { idleTimeoutMs: 30 * 60_000 },
+      });
+      assert.equal(configured.harness.session.idleTimeoutMs, 30 * 60_000);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("applies the thread's model after a late session/load that lands during open", () =>
     Effect.gen(function* () {
       const adoptionHandled = yield* Deferred.make<void>();
