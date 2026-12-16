@@ -4673,16 +4673,22 @@ function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
           newHeader: undefined,
           hunks: result.structuredPatch,
         };
+  // Diff parsers read `new file mode` only after a `diff --git` line.
+  const header =
+    patch.oldFileName === "/dev/null"
+      ? `diff --git ${quoteGitPatchPath(`a/${result.filePath}`)} ${quoteGitPatchPath(`b/${result.filePath}`)}\nnew file mode 100644\n`
+      : "";
   return patch.hunks.length === 0
     ? ""
-    : formatPatch(
-        {
-          ...patch,
-          oldFileName: quoteGitPatchPath(patch.oldFileName),
-          newFileName: quoteGitPatchPath(patch.newFileName),
-        },
-        FILE_HEADERS_ONLY,
-      );
+    : header +
+        formatPatch(
+          {
+            ...patch,
+            oldFileName: quoteGitPatchPath(patch.oldFileName),
+            newFileName: quoteGitPatchPath(patch.newFileName),
+          },
+          FILE_HEADERS_ONLY,
+        );
 }
 
 function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {
