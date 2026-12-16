@@ -4,7 +4,6 @@ import * as NodeFSP from "node:fs/promises";
 import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
@@ -16,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -69,17 +69,35 @@ const browserPreflightCache = new WeakMap<
   Map<string, BrowserPreflight>
 >();
 
-let profileMutationLocks: Effect.Effect<KeyedLock.KeyedLock<string>> | undefined;
+interface ProfileLockEntry {
+  readonly semaphore: Semaphore.Semaphore;
+  users: number;
+}
+const profileMutationLocks = new Map<string, ProfileLockEntry>();
 
-const withProfileMutationLock = Effect.fn("antigravityAuthSupport.withProfileMutationLock")(
-  function* <A, E, R>(profileDirectory: string, effect: Effect.Effect<A, E, R>) {
-    if (profileMutationLocks === undefined) {
-      profileMutationLocks = yield* Effect.cached(KeyedLock.make<string>());
-    }
-    const locks = yield* profileMutationLocks;
-    return yield* locks.withLock(profileDirectory, effect);
-  },
-);
+const withProfileMutationLock = <A, E, R>(
+  profileDirectory: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      let entry = profileMutationLocks.get(profileDirectory);
+      if (entry === undefined) {
+        entry = { semaphore: Semaphore.makeUnsafe(1), users: 0 };
+        profileMutationLocks.set(profileDirectory, entry);
+      }
+      entry.users += 1;
+      return entry;
+    }),
+    (entry) => entry.semaphore.withPermit(effect),
+    (entry) =>
+      Effect.sync(() => {
+        entry.users -= 1;
+        if (entry.users === 0 && profileMutationLocks.get(profileDirectory) === entry) {
+          profileMutationLocks.delete(profileDirectory);
+        }
+      }),
+  );
 
 const removedEnvironmentKeys = new Set([
   "GEMINI_API_KEY",
@@ -770,11 +788,12 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     if (cached !== undefined) return runCachedPreflight(cached);
     return verifyBrowserHelper.pipe(
       Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
-      Effect.tap((cached) =>
-        Effect.sync(() => {
-          cache.set(preflightKey, cached);
-        }),
-      ),
+      Effect.map((created) => {
+        const existing = cache.get(preflightKey);
+        if (existing !== undefined) return existing;
+        cache.set(preflightKey, created);
+        return created;
+      }),
       Effect.flatMap(runCachedPreflight),
     );
   });
