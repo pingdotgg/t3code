@@ -2464,6 +2464,9 @@ const make = Effect.gen(function* () {
     } satisfies BotRouterOverviewSnapshot;
   });
 
+  // Warm persisted inbox entries on startup so the first hot-path escalation never stalls on fs I/O.
+  yield* loadInbox();
+
   return BotSupervisionLaneService.of({
     ensureLane,
     dispatchToLane,
