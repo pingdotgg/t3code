@@ -4,6 +4,7 @@ import {
   type ProviderDriverKind,
 } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 
 function humanizeSlug(slug: string): string {
@@ -119,6 +120,41 @@ export function resolveProviderInstanceInitials(
     if (sibling.instanceId === entry.instanceId) return resolved;
   }
   return initials;
+}
+
+function trimmedString(value: unknown): string | undefined {
+  return typeof value === "string" ? value.trim() || undefined : undefined;
+}
+
+/**
+ * The ACP registry agent and icon an instance shows, from its settings first. A local command
+ * shows neither, even when the snapshot still carries a registry icon.
+ */
+export function resolveAcpRegistryBranding(
+  provider: Pick<ServerProvider, "instanceId" | "driver" | "iconUrl">,
+  settings: Pick<ServerSettings, "providerInstances"> | null | undefined,
+): {
+  readonly acpRegistryAgentId: string | undefined;
+  readonly acpRegistryIconUrl: string | undefined;
+} {
+  if (provider.driver !== "acpRegistry") {
+    return { acpRegistryAgentId: undefined, acpRegistryIconUrl: undefined };
+  }
+  const instance =
+    settings && Object.hasOwn(settings.providerInstances, provider.instanceId)
+      ? settings.providerInstances[provider.instanceId]
+      : undefined;
+  const config =
+    instance?.config !== null && typeof instance?.config === "object"
+      ? (instance.config as Readonly<Record<string, unknown>>)
+      : null;
+  if (config?.source === "local") {
+    return { acpRegistryAgentId: undefined, acpRegistryIconUrl: undefined };
+  }
+  return {
+    acpRegistryAgentId: trimmedString(config?.agentId),
+    acpRegistryIconUrl: trimmedString(config?.registryIconUrl) ?? (provider.iconUrl || undefined),
+  };
 }
 
 export function normalizeProviderAccentColor(value: string | undefined): string | undefined {
