@@ -1,6 +1,7 @@
 import type { ModelPreferences } from "@t3tools/contracts/settings";
 import {
-  codexMcpToolApprovalKey,
+  t3McpToolApprovalKey,
+  hasT3McpToolApproval,
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
@@ -448,17 +449,26 @@ export function applyServerSettingsPatch(
     ...patchForMerge
   } = patch;
   let codexMcpToolApprovals = current.codexMcpToolApprovals;
-  if (rememberCodexMcpToolApproval !== undefined) {
-    const key = codexMcpToolApprovalKey(rememberCodexMcpToolApproval);
-    if (!codexMcpToolApprovals.some((approval) => codexMcpToolApprovalKey(approval) === key)) {
-      codexMcpToolApprovals = [...codexMcpToolApprovals, rememberCodexMcpToolApproval];
-    }
+  if (
+    rememberCodexMcpToolApproval !== undefined &&
+    !hasT3McpToolApproval(current, rememberCodexMcpToolApproval)
+  ) {
+    codexMcpToolApprovals = [...codexMcpToolApprovals, rememberCodexMcpToolApproval];
   }
   if (revokeCodexMcpToolApprovals !== undefined) {
-    const revoked = new Set(revokeCodexMcpToolApprovals.map(codexMcpToolApprovalKey));
-    codexMcpToolApprovals = codexMcpToolApprovals.filter(
-      (approval) => !revoked.has(codexMcpToolApprovalKey(approval)),
+    const revoked = new Set(revokeCodexMcpToolApprovals.map(t3McpToolApprovalKey));
+    // Older clients strip the driver when returning a grant. Match their four original fields
+    // for revocation only. Looking up an approval always requires the same driver.
+    const legacy = new Set(
+      revokeCodexMcpToolApprovals
+        .filter((entry) => entry.driver === undefined)
+        .map(t3McpToolApprovalKey),
     );
+    codexMcpToolApprovals = codexMcpToolApprovals.filter((approval) => {
+      if (revoked.has(t3McpToolApprovalKey(approval))) return false;
+      const { driver, ...original } = approval;
+      return driver === undefined || !legacy.has(t3McpToolApprovalKey(original));
+    });
   }
   const currentBackgroundActivity = normalizeServerBackgroundActivitySettings(current);
   const backgroundActivityPatch =

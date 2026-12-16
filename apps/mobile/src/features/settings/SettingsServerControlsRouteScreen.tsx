@@ -1,7 +1,7 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
-import { AuthSettingsWriteScope, codexMcpToolApprovalKey } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, t3McpToolApprovalKey } from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -462,10 +462,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                           const disabled = !writableEnvironments.has(environmentId);
                           return (
                             <View
-                              key={JSON.stringify([
-                                environmentId,
-                                codexMcpToolApprovalKey(approval),
-                              ])}
+                              key={JSON.stringify([environmentId, t3McpToolApprovalKey(approval)])}
                               className="min-h-16 flex-row items-center gap-2 border-t border-border-subtle ps-4 pe-1"
                             >
                               <View className="min-w-0 flex-1 gap-1 py-3">

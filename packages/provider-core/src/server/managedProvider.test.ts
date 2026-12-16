@@ -115,6 +115,7 @@ function layerProviderHost(input: {
       },
       settings: input.settings ?? {
         get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        rememberToolApproval: () => Effect.void,
         withSnapshot: (use) => use(DEFAULT_SERVER_SETTINGS),
         changes: Stream.empty,
         subscribe: Effect.succeed(Stream.empty),

@@ -4,6 +4,7 @@ import {
   type ProviderCompatibilityLookup,
 } from "@t3tools/provider-core/server/compatibility";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -58,6 +59,10 @@ export const layer = (
         },
         settings: {
           get: Ref.get(settings),
+          rememberToolApproval: (approval) =>
+            Ref.update(settings, (current) =>
+              applyServerSettingsPatch(current, { rememberCodexMcpToolApproval: approval }),
+            ),
           withSnapshot: (use) => Ref.get(settings).pipe(Effect.flatMap(use)),
           changes: Stream.empty,
           subscribe: Effect.succeed(Stream.empty),

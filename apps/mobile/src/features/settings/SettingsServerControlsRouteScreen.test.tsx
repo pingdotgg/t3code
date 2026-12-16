@@ -1,6 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
@@ -227,7 +228,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     expect(autoSettle.disabled).toBe(true);
   });
 
-  it("distinguishes approvals for the same tool in two checkouts on one environment", async () => {
+  it("distinguishes tool approvals by checkout and provider when an instance ID is reused", async () => {
     const remote = environment("remote", "Remote");
     const approval = {
       projectId: ProjectId.make("project"),
@@ -235,24 +236,42 @@ describe("SettingsServerControlsRouteScreen", () => {
       server: "t3-code-direct",
       tool: "delegate_task",
     } as const;
-    const second = { ...approval, projectId: ProjectId.make("second-checkout") };
-    remote.serverConfig.settings.codexMcpToolApprovals = [approval, second];
+    const second = {
+      ...approval,
+      projectId: ProjectId.make("second-checkout"),
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      server: "t3-code",
+    } as const;
+    const shared = ProviderInstanceId.make("shared");
+    const codex = { ...approval, instanceId: shared, server: "t3-code" } as const;
+    const antigravity = { ...codex, driver: ProviderDriverKind.make("antigravity") };
+    remote.serverConfig.settings.providerInstances = {
+      [shared]: { driver: antigravity.driver, displayName: "Work" },
+    };
+    remote.serverConfig.settings.codexMcpToolApprovals = [codex, antigravity, second];
     mocks.targets = [environment("local", "Local"), remote];
     act(() => root.render(<SettingsThreadsRouteScreen />));
 
     const header = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="T3 Code tools, 2 always allowed"]',
+      'button[aria-label="T3 Code tools, 3 always allowed"]',
     )!;
     expect(container.textContent).not.toContain("delegate_task");
     act(() => header.click());
+    expect(container.textContent).toContain("/work/second-checkout · Antigravity · Remote");
+    expect(container.textContent).toContain("/work/project · Work (Antigravity) · Remote");
     const revoke = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Revoke approval for delegate_task · /work/second-checkout · Codex · Remote"]',
+      'button[aria-label="Revoke approval for delegate_task · /work/project · Work (Codex) · Remote"]',
     )!;
     await act(async () => revoke.click());
 
     expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
       environmentId: "remote",
-      input: { patch: { revokeCodexMcpToolApprovals: [second] } },
+      input: {
+        patch: {
+          revokeCodexMcpToolApprovals: [{ ...codex, driver: ProviderDriverKind.make("codex") }],
+        },
+      },
     });
   });
 
@@ -282,13 +301,21 @@ describe("SettingsServerControlsRouteScreen", () => {
     const reset = container.querySelector<HTMLButtonElement>('button[aria-label="Reset all"]')!;
     await act(async () => reset.click());
     expect(mocks.updateSettings).toHaveBeenCalledTimes(2);
+    const driver = ProviderDriverKind.make("codex");
     expect(mocks.updateSettings).toHaveBeenCalledWith({
       environmentId: "local",
-      input: { patch: { revokeCodexMcpToolApprovals: [delegate, schedule] } },
+      input: {
+        patch: {
+          revokeCodexMcpToolApprovals: [
+            { ...delegate, driver },
+            { ...schedule, driver },
+          ],
+        },
+      },
     });
     expect(mocks.updateSettings).toHaveBeenCalledWith({
       environmentId: "remote",
-      input: { patch: { revokeCodexMcpToolApprovals: [schedule] } },
+      input: { patch: { revokeCodexMcpToolApprovals: [{ ...schedule, driver }] } },
     });
   });
 });
