@@ -9,6 +9,7 @@ import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-w
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   runStopRequested,
+  threadCanSteer,
   threadSteersDuringCompaction,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
@@ -928,19 +929,23 @@ export function useThreadComposerState(input: {
     // Resolve at send time because outbox delivery may be delayed.
     // An approval redirect must steer the waiting turn instead of queueing behind it.
     const activeTurnDefault = beforeDispatch !== undefined ? "steer" : followUpBehavior;
+    // A sent message starts a turn before the thread shows its run, so a follow-up keeps the setting.
+    const sentTurnPending =
+      !activeThreadBusy &&
+      (selectedThreadQueuedMessages.length > 0 || pendingAcknowledgments.length > 0);
     const followUpAction = resolveComposerDispatchMode({
-      running: activeThreadBusy && canSteerActiveTurn,
+      running:
+        (activeThreadBusy && canSteerActiveTurn) ||
+        (sentTurnPending &&
+          threadCanSteer(selectedThreadProjection?.projection ?? null, {
+            compactCommandIsActive,
+            compactionRunning,
+            activeRunId,
+          })),
       alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
       activeTurnDefault,
     });
-    const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
-      (status) => status === "preparing" || status === "starting",
-    );
-    const followUpDispatchMode = setupRunning
-      ? "queue"
-      : followUpAction === "auto"
-        ? null
-        : followUpAction;
+    const followUpDispatchMode = followUpAction === "auto" ? null : followUpAction;
 
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
