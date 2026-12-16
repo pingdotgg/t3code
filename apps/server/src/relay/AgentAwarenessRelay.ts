@@ -763,8 +763,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     const replay =
       (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
       ((snoozeExpired &&
-        (completedAt === undefined ||
-          (snoozedUntil !== undefined && completedAt <= snoozedUntil)) &&
+        (completedAt === undefined || (snoozedUntil !== undefined && completedAt < snoozedUntil)) &&
         !hasLivePublishedState(publishedStateByThread, threadId)) ||
         (completedAt !== undefined &&
           previousTerminal?.completedAt === completedAt &&
