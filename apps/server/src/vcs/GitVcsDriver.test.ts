@@ -1382,12 +1382,18 @@ it.effect.each([1_700_000_000])(
       yield* fileSystem.utimes(indexPath, timestamp, timestamp);
       const originalIndex = yield* fileSystem.readFile(indexPath);
       const originalIndexMtime = (yield* fileSystem.stat(indexPath)).mtime;
+      yield* driver.checkpoints.prepareCheckpoint!(cwd);
+      yield* fileSystem.writeFileString(path.join(cwd, "new.txt"), "during draft\n");
       yield* fileSystem.writeFileString(filePath, "after!\n");
       yield* fileSystem.utimes(filePath, timestamp, timestamp);
 
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
       assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "after!\n");
+      assert.strictEqual(
+        (yield* git(["show", `${checkpointRef}:new.txt`])).stdout,
+        "during draft\n",
+      );
       assert.deepEqual(yield* fileSystem.readFile(indexPath), originalIndex);
       assert.deepEqual((yield* fileSystem.stat(indexPath)).mtime, originalIndexMtime);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
@@ -1695,6 +1701,7 @@ it.effect.each(
 const captureRecordingGitCommands = Effect.fn("test.captureRecordingGitCommands")(function* (
   cwd: string,
   checkpointRef: CheckpointRef,
+  prepare: boolean,
 ) {
   const liveProcess = yield* VcsProcess.VcsProcess;
   const commands: Array<string | undefined> = [];
@@ -1708,33 +1715,39 @@ const captureRecordingGitCommands = Effect.fn("test.captureRecordingGitCommands"
       },
     }),
   );
+  if (prepare) {
+    yield* driver.checkpoints.prepareCheckpoint!(cwd);
+    commands.length = 0;
+  }
   yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
   return commands;
 });
 
-it.effect.each(["committed", "unborn"] as const)(
+it.effect.each(["committed", "prepared", "unborn"] as const)(
   "checkpoint capture reads the repository with one rev-parse (HEAD=%s)",
   (head) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-processes-" });
+      const cwd = yield* fileSystem
+        .makeTempDirectoryScoped({ prefix: "t3-checkpoint-processes-" })
+        .pipe(Effect.flatMap(fileSystem.realPath));
       const git = (args: ReadonlyArray<string>) =>
         driver.execute({ operation: "checkpoint-test", cwd, args });
       const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/test");
-      if (head === "committed") {
+      if (head !== "unborn") {
         yield* makeCheckpointFixture(driver, cwd);
       } else {
         yield* git(["init"]);
         yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "unstaged\n");
       }
 
-      const commands = yield* captureRecordingGitCommands(cwd, checkpointRef);
+      const commands = yield* captureRecordingGitCommands(cwd, checkpointRef, head === "prepared");
 
       assert.deepStrictEqual(commands, [
         "rev-parse",
-        ...(head === "committed" ? ["log"] : []),
+        ...(head !== "unborn" ? ["log"] : []),
         "config",
         ...(head === "committed" ? ["read-tree", "ls-files"] : []),
         "add",
@@ -1754,7 +1767,7 @@ it.effect.each(["committed", "unborn"] as const)(
         .split(" ");
       assert.deepStrictEqual(
         parents,
-        head === "committed" ? [(yield* git(["rev-parse", "HEAD"])).stdout.trim()] : [],
+        head !== "unborn" ? [(yield* git(["rev-parse", "HEAD"])).stdout.trim()] : [],
       );
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
