@@ -22,6 +22,8 @@ describe("compactDynamicToolOutput", () => {
       [{ type: "text", text: json }],
       { content: [{ text: { text: json } }], isError: false },
       json,
+      ` \t\n${json}`,
+      JSON.stringify(json),
     ]) {
       expect(compactDynamicToolOutput(value)).toEqual(metadata);
     }
@@ -81,6 +83,7 @@ describe("compactDynamicToolOutput", () => {
     for (const content of [
       "x".repeat(1_000_000),
       oversizedJson,
+      [{ text: "a".repeat(16_370) }, { text: JSON.stringify({ threadId: "hidden" }) }],
       Array.from({ length: 33 }, () => ({ text: JSON.stringify({ threadId: "hidden" }) })),
       { content: { content: { content: { content: { threadId: "too-deep" } } } } },
     ]) {

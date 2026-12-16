@@ -274,6 +274,8 @@ function SubagentAvatar({
       className={cn(
         "relative inline-flex size-6 shrink-0 items-center justify-center",
         !plain && "rounded-full border border-border/70 bg-muted ring-2 ring-background",
+        // Room for the account tab, so the next stacked avatar does not cover it.
+        driver && showBadge && !plain && "mr-5",
       )}
     >
       {driver ? (
@@ -283,9 +285,12 @@ function SubagentAvatar({
           accentColor={accentColor}
           acpRegistryIconUrl={iconUrl}
           showBadge={showBadge}
+          badgePlacement={plain ? "overlap" : "corner"}
           size="compact"
-          className="z-auto"
+          // A work row clips its icon to 1.5rem, and the tab would end 0.0625rem past that.
+          className={cn("z-auto", plain && showBadge && "right-0.25 whitespace-nowrap")}
           iconClassName={plain ? "size-4" : "size-3.5"}
+          indicatorBackground={plain ? "var(--background)" : "var(--card)"}
         />
       ) : (
         <BotIcon className={plain ? "size-4 text-icon-muted" : "size-3.5 text-muted-foreground"} />

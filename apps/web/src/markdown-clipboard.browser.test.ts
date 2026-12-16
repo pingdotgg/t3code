@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  chatMarkdownClipboardPayload,
   restorePastedMarkdownLinks,
   serializeRenderedMarkdownFragment,
 } from "./markdown-clipboard";
@@ -52,5 +53,42 @@ describe("copying rendered links", () => {
     expect(serializeRenderedMarkdownFragment(container)).toBe(
       "See [https://example.com/api/](https://example.com/api/)?view=full",
     );
+  });
+
+  it.each([
+    ['<a href="https://example.com/docs">docs</a>', "[docs](https://example.com/docs)"],
+    ["<strong>(beta)</strong>", "**(beta)**"],
+  ])("keeps adjacent %s outside a copied URL", (html, markdown) => {
+    const url = "https://example.com/";
+    const container = document.createElement("div");
+    container.innerHTML = `<p><a href="${url}">${url}</a>${html}</p>`;
+    expect(serializeRenderedMarkdownFragment(container)).toBe(`[${url}](${url})${markdown}`);
+  });
+});
+
+describe("copying a selection with a diagram at its edge", () => {
+  const diagramSource = "```mermaid\ngraph TD\n```";
+  it.each([
+    ["ends after", "Intro\n\n" + diagramSource],
+    ["starts at", diagramSource + "\n\nAfter"],
+  ])("keeps the source of a diagram it %s", (edge, expected) => {
+    const root = document.createElement("div");
+    root.innerHTML = `<p>Intro</p><div data-language="mermaid"><div class="select-none"><button type="button">Copy</button></div><div data-markdown-mermaid="" data-markdown-copy="${diagramSource}"><button type="button"><span><svg></svg></span></button></div></div><p>After</p>`;
+    document.body.append(root);
+    const diagram = root.querySelector("[data-markdown-mermaid]")!;
+    const [intro, after] = root.querySelectorAll("p");
+    const range = document.createRange();
+    if (edge === "ends after") {
+      range.setStart(intro!.firstChild!, 0);
+      range.setEnd(diagram, diagram.childNodes.length);
+    } else {
+      range.setStart(diagram, 0);
+      range.setEnd(after!.firstChild!, 5);
+    }
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(expected);
+    root.remove();
   });
 });
