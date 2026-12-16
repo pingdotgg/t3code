@@ -193,6 +193,18 @@ describe("CommandPalette open intents", () => {
       .toBeVisible();
   });
 
+  it("keeps the caret when New thread in... hands an edit to the full palette", async () => {
+    setup({ projects: [makeProject("server")] });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ open: "new-thread-in" });
+    await userEvent.fill(page.getByPlaceholder("Search..."), "server");
+    await expect.element(page.getByRole("option", { name: /server/ })).toBeVisible();
+    await userEvent.keyboard("{Home}>open ");
+
+    await expect.element(page.getByRole("combobox")).toHaveValue(">open server");
+  });
+
   it("lets Shift+Home and Shift+End select text in the search input", async () => {
     setup({ projects: [makeProject("server"), makeProject("lima")] });
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);

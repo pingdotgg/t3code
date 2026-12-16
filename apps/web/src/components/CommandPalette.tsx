@@ -347,6 +347,13 @@ function openIntentView(
 const NEW_THREAD_NO_PROJECT_VALUE = "new-thread-in:no-project";
 const NEW_THREAD_IN_INTENT: CommandPaletteOpenIntent = { kind: "new-thread-in" };
 
+/** An edit the "New thread" picker hands to the full palette, which applies it as its own. */
+interface HandedOffQueryChange {
+  readonly previousQuery: string;
+  readonly query: string;
+  readonly selection: PendingInputSelection | null;
+}
+
 // A sync IPC read, so it runs once: switching frontends always reloads the window.
 let runningCustomFrontend: boolean | undefined;
 function isRunningCustomFrontend(): boolean {
@@ -418,8 +425,8 @@ function CommandPaletteDialog(props: {
   // Latched per session: closing clears the intent, and the popup stays mounted while it exits.
   const [newThreadPicker, setNewThreadPicker] = useState<{
     readonly session: number;
-    /** Set once the full palette takes over; null `query` returns to the root list. */
-    readonly handoff: { readonly query: string | null } | null;
+    /** Set once the full palette takes over; null `change` returns to the root list. */
+    readonly handoff: { readonly change: HandedOffQueryChange | null } | null;
   } | null>(null);
   if (
     props.mode === "command" &&
@@ -470,7 +477,9 @@ function CommandPaletteDialog(props: {
         <NewThreadInCommandPalette
           key={props.session}
           setOpen={props.setOpen}
-          onHandOff={(query) => setNewThreadPicker({ session: props.session, handoff: { query } })}
+          onHandOff={(change) =>
+            setNewThreadPicker({ session: props.session, handoff: { change } })
+          }
         />
       ) : (
         <OpenCommandPaletteDialog
@@ -478,14 +487,14 @@ function CommandPaletteDialog(props: {
           openIntent={
             picker === null
               ? props.openIntent
-              : picker.handoff?.query === null
+              : picker.handoff?.change === null
                 ? null
                 : NEW_THREAD_IN_INTENT
           }
           setOpen={props.setOpen}
           openChildSearch={props.openChildSearch}
           initialContext={props.initialContext}
-          {...(picker?.handoff?.query ? { initialViewQuery: picker.handoff.query } : {})}
+          {...(picker?.handoff?.change ? { handedOffChange: picker.handoff.change } : {})}
         />
       )}
     </CommandDialogPopup>
@@ -498,8 +507,8 @@ function CommandPaletteDialog(props: {
  */
 function NewThreadInCommandPalette(props: {
   readonly setOpen: (open: boolean) => void;
-  /** `null` steps back to the root list; a query keeps searching it in the full palette. */
-  readonly onHandOff: (query: string | null) => void;
+  /** `null` steps back to the root list; a change keeps editing the query in the full palette. */
+  readonly onHandOff: (change: HandedOffQueryChange | null) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -718,10 +727,25 @@ function NewThreadInCommandPalette(props: {
           );
         }
       }}
-      onValueChange={(nextQuery) => {
-        // The full palette falls back to its root search when no project matches.
-        if (nextQuery.trim().length > 0 && searchProjects(nextQuery).length === 0) {
-          onHandOff(nextQuery);
+      onValueChange={(nextQuery, { event }) => {
+        // Folder paths and pastes are the full palette's to resolve, and it falls back to its
+        // root search when no project matches.
+        if (
+          resolvePastedPath(query, nextQuery) !== nextQuery ||
+          isFilesystemBrowseQuery(nextQuery, "windows") ||
+          (nextQuery.trim().length > 0 && searchProjects(nextQuery).length === 0)
+        ) {
+          const input = event.target instanceof HTMLInputElement ? event.target : null;
+          onHandOff({
+            previousQuery: query,
+            query: nextQuery,
+            selection: input && {
+              value: nextQuery,
+              start: input.selectionStart,
+              end: input.selectionEnd,
+              direction: input.selectionDirection,
+            },
+          });
           return;
         }
         highlightClearedRef.current = true;
@@ -984,8 +1008,8 @@ function OpenCommandPaletteDialog(props: {
     context: CommandPaletteReturnContext,
   ) => void;
   readonly initialContext: CommandPaletteReturnContext | undefined;
-  /** A search the "New thread" picker handed off, kept in the intent's view. */
-  readonly initialViewQuery?: string;
+  /** An edit the "New thread" picker handed off, applied in the intent's view. */
+  readonly handedOffChange?: HandedOffQueryChange;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -1025,7 +1049,7 @@ function OpenCommandPaletteDialog(props: {
   const [searchState, dispatchSearch] = useReducer(reduceCommandPaletteSearchState, null, () => {
     const view = props.initialContext ? null : openIntentView(props.openIntent, messages);
     return view
-      ? { query: props.initialViewQuery ?? "", views: [{ view, parentQuery: "" }] }
+      ? { query: props.handedOffChange?.query ?? "", views: [{ view, parentQuery: "" }] }
       : createCommandPaletteSearchState(initialSearch.query);
   });
   const { query, views: viewStack } = searchState;
@@ -1039,7 +1063,12 @@ function OpenCommandPaletteDialog(props: {
   // A pushed view drops the typed highlight until the user moves it again.
   const highlightClearedRef = useRef(viewStack.length > 0);
   // Entering or leaving browse mode remounts the input; carry the caret across it.
-  const remountSelectionRef = useRef<PendingInputSelection | null>(null);
+  const remountSelectionRef = useRef<PendingInputSelection | null>(
+    props.handedOffChange?.selection ?? null,
+  );
+  const [pendingHandedOffChange, setPendingHandedOffChange] = useState(
+    props.handedOffChange ?? null,
+  );
   function clearTypedHighlight(): void {
     highlightClearedRef.current = true;
     setHighlightedItemValue(null);
@@ -1365,6 +1394,14 @@ function OpenCommandPaletteDialog(props: {
     browseEnvironmentId !== null && !isRemoteProjectRepositoryStep && newProjectFlow === null;
   const browsePath = getFilesystemBrowsePath(query, browseEnvironmentPlatform, canBrowsePaths);
   const isBrowsing = browsePath.isBrowsing;
+  if (pendingHandedOffChange !== null) {
+    setPendingHandedOffChange(null);
+    const { previousQuery, query: handedOffQuery } = pendingHandedOffChange;
+    const resolvedQuery = canBrowsePaths
+      ? resolvePastedPath(previousQuery, handedOffQuery)
+      : handedOffQuery;
+    if (resolvedQuery !== handedOffQuery) setQuery(resolvedQuery);
+  }
   const browseDirectoryPath = browsePath.directoryPath;
   const paletteMode = getCommandPaletteMode({ currentView, isBrowsing });
   const getAddProjectInitialQueryForEnvironment = (environmentId: EnvironmentId | null): string => {

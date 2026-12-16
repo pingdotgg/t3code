@@ -285,3 +285,12 @@ it.each([
     expect.objectContaining({ environmentId, projectId: opened?.input.projectId }),
   );
 });
+
+it("unquotes a folder path pasted into New thread in...", async () => {
+  setup();
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in" }));
+  await page.getByRole("combobox").fill("'/workspace/My Code'");
+
+  await expect.element(page.getByRole("combobox")).toHaveValue("/workspace/My Code");
+});
