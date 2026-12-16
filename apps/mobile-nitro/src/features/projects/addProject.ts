@@ -2,6 +2,7 @@ import { connectionStatusText } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   canCreateProjectInEnvironment,
+  getNewProjectRoot,
   findExistingAddProject,
   type OfferedSourceControlProviders,
 } from "@t3tools/client-runtime/operations/projects";
@@ -75,7 +76,7 @@ export const addProjectEnvironmentsAtom = Atom.make((get) => {
           label: environment.environmentLabel,
           platform: platformFromOs(config?.environment.platform.os),
           baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
-          newProjectsRoot: config?.newProjectsRoot ?? null,
+          newProjectsRoot: getNewProjectRoot(config),
           connectionState: environment.connectionState,
           status: canCreateProjectInEnvironment(environment.connectionState)
             ? null

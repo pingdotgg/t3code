@@ -8,7 +8,7 @@ import {
   PROJECT_FILE_BACKED_SETTINGS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectFileBackedSettingKey,
-  type ProjectId,
+  ProjectId,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
   resolveProjectProviderInstanceEnabled,
@@ -240,8 +240,13 @@ export function mergeProjectDisabledSkills(
   return [...disabled.values()].sort();
 }
 
+// A custom parent can also contain imported repos, so its path cannot identify a generated project.
+const NAMED_PROJECT_PREFIX = "named-project-";
+export const namedProjectId = (uuid: string) => ProjectId.make(`${NAMED_PROJECT_PREFIX}${uuid}`);
+
 /** New name-only projects use their checkout until the first thread, even when the default is worktree. */
 export function resolveNewThreadEnvMode(input: {
+  readonly projectId: ProjectId | null;
   readonly projectSettings: ResolvedProjectSettings<ResolvedServerSettings>;
   readonly workspaceRoot: string | null;
   readonly newProjectsRoot: string | null | undefined;
@@ -252,11 +257,13 @@ export function resolveNewThreadEnvMode(input: {
     configured === "local" ||
     input.projectHasThreads ||
     input.projectSettings.sources.defaultThreadEnvMode !== "environment" ||
-    input.workspaceRoot === null ||
-    input.newProjectsRoot == null
+    input.workspaceRoot === null
   ) {
     return configured;
   }
+  if (input.projectId?.startsWith(NAMED_PROJECT_PREFIX)) return "local";
+  // Older servers only created named projects directly under their dedicated root.
+  if (input.newProjectsRoot == null) return configured;
   const root = normalizeProjectPathForComparison(input.newProjectsRoot);
   const folder = normalizeProjectPathForComparison(input.workspaceRoot);
   const separator = isWindowsAbsolutePath(root) ? "\\" : "/";

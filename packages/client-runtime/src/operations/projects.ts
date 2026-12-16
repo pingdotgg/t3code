@@ -22,6 +22,7 @@ import {
   isExplicitRelativePath,
   isHostPath,
   newProjectFolderName,
+  resolveWorkspaceFilePath,
 } from "@t3tools/shared/path";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -348,8 +349,27 @@ export function getCloneDestinationPath(
   return `${base}${base.endsWith("\\") ? name.replaceAll("/", "\\") : name}`;
 }
 
+export function getNewProjectRoot(
+  config:
+    | Pick<
+        ServerConfig,
+        "environment" | "settings" | "newProjectsRoot" | "newProjectsUseBaseDirectory"
+      >
+    | null
+    | undefined,
+): string | null {
+  if (!config?.newProjectsRoot) return null;
+  const base = config.settings.addProjectBaseDirectory;
+  if (!config.newProjectsUseBaseDirectory || !base) return config.newProjectsRoot;
+  const driveRooted = config.environment.platform.os === "windows" && base.startsWith("\\");
+  return base === "~" || isHostPath(base) || driveRooted ? base : `~/${base}`;
+}
+
 export function getNewProjectPathPreview(newProjectsRoot: string, name: string): string {
-  return getCloneDestinationPath(newProjectsRoot, newProjectFolderName(name));
+  const folder = newProjectFolderName(name);
+  return newProjectsRoot.startsWith("~/")
+    ? resolveWorkspaceFilePath(folder, newProjectsRoot)
+    : getCloneDestinationPath(newProjectsRoot, folder);
 }
 
 export interface NewProjectPublishTarget {

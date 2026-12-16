@@ -9,6 +9,7 @@ import { createModelSelection } from "./model.ts";
 import {
   clearProjectSettingsOverrides,
   hasProjectSettingsOverrides,
+  namedProjectId,
   resolveNewThreadEnvMode,
   resolveProjectSettings,
   resolveSendEnvMode,
@@ -201,6 +202,7 @@ describe("resolveNewThreadEnvMode", () => {
     null,
   );
   const newProject = {
+    projectId,
     projectSettings: worktreeEnvironment,
     workspaceRoot: "/data/projects/pinball-stats",
     newProjectsRoot: "/data/projects/",
@@ -209,6 +211,11 @@ describe("resolveNewThreadEnvMode", () => {
 
   it("starts a new project's first thread in its checkout", () => {
     expect(resolveNewThreadEnvMode(newProject)).toBe("local");
+    const customFolder = { ...newProject, workspaceRoot: "/dev/pinball-stats" };
+    const named = { ...customFolder, projectId: namedProjectId("123") };
+    expect(resolveNewThreadEnvMode(customFolder)).toBe("worktree");
+    expect(resolveNewThreadEnvMode(named)).toBe("local");
+    expect(resolveNewThreadEnvMode({ ...named, projectHasThreads: true })).toBe("worktree");
     expect(
       resolveNewThreadEnvMode({
         ...newProject,

@@ -208,6 +208,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
     Layer.provide(
       Layer.mergeAll(
         layerConfig,
+        layerServerSettings,
         layerProjectService,
         layerWorkspacePaths,
         layerGit,
