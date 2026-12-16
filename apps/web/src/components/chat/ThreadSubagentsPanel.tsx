@@ -1017,8 +1017,11 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
             estimatedItemSize={48}
             drawDistance={480}
             onScroll={updateScrollFade}
+            // Legend counts style padding (not class padding) in its size and end state.
+            style={{ paddingTop: 6, paddingBottom: 6 }}
+            contentContainerClassName="px-1.5"
             className={cn(
-              "min-h-0 flex-1 overscroll-contain p-1.5",
+              "min-h-0 flex-1 overscroll-contain",
               getVirtualizedScrollFadeClassName({ top: fadeTop, bottom: fadeBottom }),
             )}
           />
