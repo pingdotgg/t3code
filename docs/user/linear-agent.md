@@ -102,7 +102,8 @@ For each session J4 decides, in this order:
 4. The team's default pipeline.
 5. A chat.
 
-If the name is unknown, J4 asks in the session which pipeline you meant.
+If the label or `run pipeline <name>` names a pipeline that doesn't exist, J4 asks in the session which
+pipeline you meant. Plain `run <text>` that matches no pipeline is just part of the request.
 
 ## 6. Follow-ups, answers and stop
 

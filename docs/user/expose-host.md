@@ -106,6 +106,8 @@ t3 environment tunnel zrok --name mything   # reserved (create the name first, z
 
 With zrok 2, `--name mything` uses the `public` namespace. Pass `--name <namespace>:<name>` for a name in another namespace.
 
+A free zrok share shows a "You are about to visit a zrok share" page the first time a browser opens it. Click **Visit Share** once. Webhooks and other non-browser requests are not affected.
+
 ## ngrok
 
 Sign in once with `ngrok config add-authtoken <token>`. A free account gets one static domain in the ngrok dashboard.
