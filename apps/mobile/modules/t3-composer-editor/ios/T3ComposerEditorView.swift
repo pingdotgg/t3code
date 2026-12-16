@@ -37,7 +37,7 @@ private struct ComposerControlledDocumentPayload: Decodable {
   let resetGeneration: Int
 }
 
-private struct ComposerThemePayload: Decodable {
+private struct ComposerThemePayload: Decodable, Equatable {
   let text: String
   let placeholder: String
 }
@@ -413,8 +413,10 @@ private final class ComposerTextView: UITextView {
     replaceDisplayRange(selectedRange)
   }
 
+  private static let objectReplacementChar = "\u{FFFC}"
+
   func serializedText() -> String {
-    serializedText(in: NSRange(location: 0, length: attributedText.length))
+    serializedText(in: NSRange(location: 0, length: textStorage.length))
   }
 
   func serializedText(in range: NSRange) -> String {
@@ -422,11 +424,17 @@ private final class ComposerTextView: UITextView {
       return ""
     }
 
+    let nsString = textStorage.string as NSString
+    if nsString.range(of: Self.objectReplacementChar, options: .literal, range: range).location == NSNotFound {
+      return range.location == 0 && range.length == nsString.length
+        ? textStorage.string
+        : nsString.substring(with: range)
+    }
+
     let source = NSMutableString()
-    let nsString = attributedText.string as NSString
     var cursor = range.location
     let end = NSMaxRange(range)
-    attributedText.enumerateAttribute(.attachment, in: range) { value, attachmentRange, _ in
+    textStorage.enumerateAttribute(.attachment, in: range) { value, attachmentRange, _ in
       if attachmentRange.location > cursor {
         source.append(
           nsString.substring(
@@ -448,14 +456,19 @@ private final class ComposerTextView: UITextView {
   }
 
   func sourceOffset(forDisplayOffset displayOffset: Int) -> Int {
-    let boundedOffset = max(0, min(attributedText.length, displayOffset))
+    let boundedOffset = max(0, min(textStorage.length, displayOffset))
     if boundedOffset == 0 {
       return 0
     }
 
-    var sourceOffset = 0
     let range = NSRange(location: 0, length: boundedOffset)
-    attributedText.enumerateAttribute(.attachment, in: range) { value, attributeRange, _ in
+    let nsString = textStorage.string as NSString
+    if nsString.range(of: Self.objectReplacementChar, options: .literal, range: range).location == NSNotFound {
+      return boundedOffset
+    }
+
+    var sourceOffset = 0
+    textStorage.enumerateAttribute(.attachment, in: range) { value, attributeRange, _ in
       if let attachment = value as? ComposerTextAttachment {
         sourceOffset += (attachment.source as NSString).length
       } else {
@@ -559,6 +572,12 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   private var hasControlledDocument = false
   private var resetGeneration = 0
   private var lastContentSize = CGSize.zero
+  private var contentSizeRevision = 0
+  private var lastMeasuredContentSizeRevision = -1
+  private var lastMeasuredBoundsWidth: CGFloat = 0
+  private var lastMeasuredTextContainerWidth: CGFloat = -1
+  private var cachedBaseAttributes: [NSAttributedString.Key: Any]?
+  private static let jsonDecoder = JSONDecoder()
   private var iconImages: [String: UIImage] = [:]
   private var pendingIconUris = Set<String>()
   private var tokensNeedRebuild = false
@@ -830,20 +849,28 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   }
 
   func setThemeJson(_ themeJson: String) {
-    guard let nextTheme = decode(ComposerThemePayload.self, from: themeJson) else {
+    guard let nextTheme = decode(ComposerThemePayload.self, from: themeJson),
+          nextTheme != theme else {
       return
     }
     theme = nextTheme
+    cachedBaseAttributes = nil
     applyTheme()
     applyControlledDocument(force: true)
   }
 
   func setPlaceholder(_ placeholder: String) {
+    guard self.placeholder != placeholder else {
+      return
+    }
     self.placeholder = placeholder
     applyPlaceholder()
   }
 
   func setPlaceholderHint(_ placeholderHint: String) {
+    guard self.placeholderHint != placeholderHint else {
+      return
+    }
     self.placeholderHint = placeholderHint
     applyPlaceholder()
   }
@@ -870,6 +897,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       placeholderLabel.attributedText = text
       textView.accessibilityLabel = placeholder + ", " + placeholderHint
     }
+    contentSizeRevision += 1
     setNeedsLayout()
   }
 
@@ -886,25 +914,44 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   }
 
   func setFontFamily(_ fontFamily: String) {
+    guard self.fontFamily != fontFamily else {
+      return
+    }
     self.fontFamily = fontFamily
+    cachedBaseAttributes = nil
+    contentSizeRevision += 1
     applyTypography()
     applyControlledDocument(force: true)
   }
 
   func setFontSize(_ fontSize: CGFloat) {
+    guard abs(self.fontSize - fontSize) > 0.01 else {
+      return
+    }
     self.fontSize = fontSize
+    cachedBaseAttributes = nil
+    contentSizeRevision += 1
     applyTypography()
     applyControlledDocument(force: true)
   }
 
   func setLineHeight(_ lineHeight: CGFloat) {
+    guard abs(self.lineHeight - lineHeight) > 0.01 else {
+      return
+    }
     self.lineHeight = lineHeight
+    cachedBaseAttributes = nil
+    contentSizeRevision += 1
     applyTypography()
     applyControlledDocument(force: true)
   }
 
   func setContentInsetVertical(_ contentInsetVertical: CGFloat) {
+    guard abs(self.contentInsetVertical - contentInsetVertical) > 0.01 else {
+      return
+    }
     self.contentInsetVertical = contentInsetVertical
+    contentSizeRevision += 1
     textView.textContainerInset = UIEdgeInsets(
       top: contentInsetVertical,
       left: 0,
@@ -1106,6 +1153,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       setNeedsLayout()
     }
     updatePlaceholderVisibility()
+    contentSizeRevision += 1
     emitContentSizeIfNeeded()
   }
 
@@ -1284,16 +1332,21 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   }
 
   private func baseAttributes() -> [NSAttributedString.Key: Any] {
+    if let cachedBaseAttributes {
+      return cachedBaseAttributes
+    }
     let font = UIFont(name: fontFamily, size: fontSize)
       ?? UIFont.systemFont(ofSize: fontSize)
     let paragraph = NSMutableParagraphStyle()
     paragraph.minimumLineHeight = lineHeight
     paragraph.maximumLineHeight = lineHeight
-    return [
+    let attributes: [NSAttributedString.Key: Any] = [
       .font: font,
       .foregroundColor: UIColor(composerHex: theme.text) ?? .label,
       .paragraphStyle: paragraph,
     ]
+    cachedBaseAttributes = attributes
+    return attributes
   }
 
   private func applyTypography() {
@@ -1335,6 +1388,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       "dictationId": dictationId,
     ])
     updatePlaceholderVisibility()
+    contentSizeRevision += 1
     emitContentSizeIfNeeded()
   }
 
@@ -1440,6 +1494,15 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
 
   private func emitContentSizeIfNeeded() {
     guard bounds.width > 0 else { return }
+    let textContainerWidth = textView.textContainer.size.width
+    if contentSizeRevision == lastMeasuredContentSizeRevision &&
+      bounds.width == lastMeasuredBoundsWidth &&
+      textContainerWidth == lastMeasuredTextContainerWidth {
+      return
+    }
+    lastMeasuredContentSizeRevision = contentSizeRevision
+    lastMeasuredBoundsWidth = bounds.width
+    lastMeasuredTextContainerWidth = textContainerWidth
     let measuredHeight: CGFloat
     let width: CGFloat
     if value.isEmpty && !placeholderHint.isEmpty {
@@ -1469,7 +1532,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     guard let data = json.data(using: .utf8) else {
       return nil
     }
-    return try? JSONDecoder().decode(type, from: data)
+    return try? Self.jsonDecoder.decode(type, from: data)
   }
 
   private func tokensMatchCurrentValue() -> Bool {
