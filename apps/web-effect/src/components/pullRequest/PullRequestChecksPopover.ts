@@ -245,14 +245,19 @@ type ChecksPopoverProps = typeof ChecksPopoverProps.Type;
 export const PullRequestChecksPopover = Html.component({
   name: "PullRequestChecksPopover",
   props: ChecksPopoverProps,
-  model: Schema.Struct({ open: Schema.Boolean, showAll: Schema.Boolean }),
+  model: Schema.Struct({
+    open: Schema.Boolean,
+    showAll: Schema.Boolean,
+    /** Opened once: the read stays, so a closing popover keeps its checks through its exit. */
+    read: Schema.Boolean,
+  }),
   message: ChecksPopoverMessage,
   reads: { i18n: I18n },
   queries: {
     detail: {
       queryMany: GetPullRequestDetail,
       args: ({ props, model }) =>
-        model.open && props.checks === null && props.reference !== null
+        model.read && props.checks === null && props.reference !== null
           ? [{ reference: props.reference }]
           : [],
       restore: false,
@@ -260,9 +265,9 @@ export const PullRequestChecksPopover = Html.component({
   },
 })
   .make({
-    init: () => ({ open: false, showAll: false }),
+    init: () => ({ open: false, showAll: false, read: false }),
     update: {
-      RequestedOpen: ($) => $.evolve({ open: true }),
+      RequestedOpen: ($) => $.evolve({ open: true, read: true }),
       RequestedClose: ($) => $.evolve({ open: false }),
       PressedShowAll: ($) => $.evolve({ showAll: !$.model.showAll }),
       PressedOpenDetails: ($, { url }) => $.run(OpenExternal.make({ url })),
