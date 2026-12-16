@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@t3tools/contracts";
 import { useGT, useLocale, plural, part } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
-import type { MouseEvent } from "react";
+import { memo, type MouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -243,7 +243,13 @@ export function ThreadDetailsIssueRows({
   );
 }
 
-export function ThreadDetailsThreadIssueRows({ threadRef }: { threadRef: ScopedThreadRef }) {
-  const links = useThreadIssueLinks(threadRef);
-  return <ThreadDetailsIssueRows links={links} threadRef={threadRef} />;
-}
+// Panel parents re-render on every shell and config change; only the issue links matter here.
+export const ThreadDetailsThreadIssueRows = memo(
+  function ThreadDetailsThreadIssueRows({ threadRef }: { threadRef: ScopedThreadRef }) {
+    const links = useThreadIssueLinks(threadRef);
+    return <ThreadDetailsIssueRows links={links} threadRef={threadRef} />;
+  },
+  (previous, next) =>
+    previous.threadRef.environmentId === next.threadRef.environmentId &&
+    previous.threadRef.threadId === next.threadRef.threadId,
+);
