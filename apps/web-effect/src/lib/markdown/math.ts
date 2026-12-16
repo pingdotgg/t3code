@@ -29,7 +29,7 @@ const MATH_STYLE = /^(?:display|vertical-align|overflow|margin|white-space)$/;
 // A formula wider than its block scrolls, with room for the glyphs that reach past its box; in a
 // table it keeps its width and the table scrolls.
 const MATH_SCROLL =
-  "max-w-full overflow-x-auto overflow-y-hidden px-0.5 py-0.75 in-[.chat-markdown-table-container]:max-w-none in-[.chat-markdown-table-container]:overflow-visible";
+  "max-w-full overflow-x-auto overflow-y-hidden py-0.75 in-[.chat-markdown-table-container]:max-w-none in-[.chat-markdown-table-container]:overflow-visible";
 
 function sanitizeMath(element: Element): boolean {
   if (!MATH_ELEMENTS.has(element.localName)) return false;
@@ -71,11 +71,12 @@ export function drawMath(root: ParentNode) {
     wrapper.dataset.mathStart = start;
     wrapper.dataset.mathEnd = end;
     if (display) {
-      wrapper.className = `chat-markdown-math-display block ${MATH_SCROLL}`;
+      wrapper.className = `chat-markdown-math-display block px-0.5 ${MATH_SCROLL}`;
       wrapper.dataset.markdownMath = "display";
       wrapper.dataset.markdownCopy = `\\[\n${tex}\n\\]\n\n`;
     } else {
-      wrapper.className = `inline-block align-middle ${MATH_SCROLL}`;
+      // Fallback math fonts can overhang Words' SVG by ~0.2em, especially in headings.
+      wrapper.className = `inline-block align-middle px-[0.25em] ${MATH_SCROLL}`;
       // An inherited rtl direction misplaces and clips the SVG's glyphs.
       wrapper.dir = "ltr";
       wrapper.dataset.markdownMath = "inline";
