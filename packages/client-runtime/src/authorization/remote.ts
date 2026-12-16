@@ -256,21 +256,22 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
   return yield* issueWebSocketTicketWithFallback(
     input.use,
     (use) =>
-      executeEnvironmentHttpRequest(
-        environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
-        input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
-        hedgeIdempotentRequest(
-          Effect.gen(function* () {
-            // The proof names the path it signs, so the fallback request needs its own.
-            const dpopProof = yield* use === input.use || fallbackProof === undefined
-              ? input.dpopProof
-              : fallbackProof;
-            const headers = { authorization: `DPoP ${input.accessToken}`, dpop: dpopProof };
-            return yield* use === undefined
+      hedgeIdempotentRequest(
+        Effect.gen(function* () {
+          // The proof names the path it signs, so the fallback request needs its own.
+          // Signed outside the request wrapper so a signer failure is not mapped to a fetch error.
+          const dpopProof = yield* use === input.use || fallbackProof === undefined
+            ? input.dpopProof
+            : fallbackProof;
+          const headers = { authorization: `DPoP ${input.accessToken}`, dpop: dpopProof };
+          return yield* executeEnvironmentHttpRequest(
+            environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
+            input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
+            use === undefined
               ? client.webSocketTicket({ headers })
-              : client.webSocketTicketFor({ headers, params: { use } });
-          }),
-        ),
+              : client.webSocketTicketFor({ headers, params: { use } }),
+          );
+        }),
       ),
     fallbackProof !== undefined,
   );

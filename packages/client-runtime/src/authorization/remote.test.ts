@@ -15,6 +15,7 @@ import {
   resolveRemoteDpopWebSocketConnectionUrl,
   resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
+import { ConnectionBlockedError } from "../connection/model.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RpcHttp from "../rpc/http.ts";
@@ -363,6 +364,29 @@ describe("remote environment authorization", () => {
       const url = new URL(yield* Fiber.join(fiber));
       expect(url.searchParams.get("wsTicket")).toBe("ws-ticket");
       expect(url.searchParams.get("dpop")).toBe("proof-3");
+    }),
+  );
+
+  it.effect("keeps a DPoP signer failure instead of reporting a fetch error", () =>
+    Effect.gen(function* () {
+      let fetches = 0;
+      const fetchFn = (() => {
+        fetches += 1;
+        return Promise.resolve(Response.json({}));
+      }) satisfies typeof fetch;
+      const blocked = new ConnectionBlockedError({
+        reason: "configuration",
+        detail: "Could not create the websocket authorization proof",
+      });
+      const error = yield* resolveRemoteDpopWebSocketConnectionUrl({
+        wsBaseUrl: "wss://remote.example.com/",
+        httpBaseUrl: "https://remote.example.com/",
+        accessToken: "dpop-access-token",
+        createProof: () => Effect.fail(blocked),
+      }).pipe(provideRemoteHttp(fetchFn), Effect.flip);
+
+      expect(error).toBe(blocked);
+      expect(fetches).toBe(0);
     }),
   );
 });
