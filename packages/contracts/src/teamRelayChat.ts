@@ -140,7 +140,7 @@ export const teamRelayForwardWithComment = (content: string, comment: string): s
 
 /**
  * An invitation to join a shared T3 thread, posted as a chat message in a channel or DM. Nobody
- * gets access until they ask to join; the owner's TruCode server then grants it. Every step is a
+ * gets access until they ask to join; the owner's TruHub server then grants it. Every step is a
  * relay event, so retention and holds cover it.
  */
 export const TeamRelayThreadInviteId = Schema.String.check(
@@ -358,7 +358,7 @@ export const TeamRelayChatChannel = Schema.Struct({
   archived: Schema.optionalKey(Schema.Boolean),
   /** Pinned messages, newest pin first (kind 39010). */
   pins: Schema.optionalKey(Schema.Array(EventId)),
-  /** Shared threads only: whether the owner's TruCode is running, and if they deleted it. */
+  /** Shared threads only: whether the owner's TruHub is running, and if they deleted it. */
   hostOnline: Schema.optionalKey(Schema.Boolean),
   threadDeleted: Schema.optionalKey(Schema.Boolean),
   /** A shared thread this person owns: the thread it mirrors on its host. */
