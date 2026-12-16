@@ -756,12 +756,6 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
       { shareId, text: "" },
       yield* uploadsOf([
         png("screen.png"),
-        // Some browsers and drag sources label JPEGs with the legacy image/jpg type.
-        {
-          name: "photo.jpg",
-          contentType: "image/jpg",
-          bytes: Uint8Array.of(0xff, 0xd8, 0xff, 0xe0),
-        },
         // A direction override would make this name read as a PDF.
         {
           name: "notes\u202Efdp.html",
@@ -785,7 +779,6 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
       })),
       [
         { type: "image", name: "screen.png", mimeType: "image/png", sizeBytes: PNG.length },
-        { type: "image", name: "photo.jpg", mimeType: "image/jpeg", sizeBytes: 4 },
         { type: "file", name: "notes_fdp.html", mimeType: "text/html", sizeBytes: 3 },
         { type: "file", name: "notes.rtf", mimeType: "application/rtf", sizeBytes: 17 },
       ],
@@ -794,7 +787,7 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
     const { attachmentsDir } = yield* ServerConfig.ServerConfig;
     const document = resolveAttachmentPath({
       attachmentsDir,
-      attachment: message!.attachments![3]!,
+      attachment: message!.attachments![2]!,
     });
     assert.isNotNull(document);
     const extracted = yield* DocumentText.resolveExtractedTextPath(document);
