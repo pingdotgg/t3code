@@ -59,9 +59,13 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   background service.
 - Normal CLI shutdown releases its paid tunnel and its DNS record while keeping the hostname
   reservation and allocation record (so the environment shows offline rather than unauthorized).
-  Release frees the record because the zone caps DNS records; provisioning recreates it. Client-installed links and
-  update handoffs retain the tunnel across shutdown so updates do not pay DNS/routing propagation
-  delay.
+  Release frees the record because the zone caps DNS records; provisioning recreates it.
+  Client-installed links and update handoffs retain the tunnel across shutdown so updates do not
+  pay DNS/routing propagation delay.
+- The tunnel zone needs a proxied wildcard record (`*.<zone>` AAAA `100::`). Without it, a lookup of
+  a released hostname gets NXDOMAIN, which resolvers cache for the zone's SOA negative TTL (30
+  minutes on Cloudflare, not editable on the Free plan) after the host comes back. With it, the
+  name keeps resolving to Cloudflare's edge and works as soon as its record returns.
 - Every allocation mutation bumps its `generation`. Release and reclamation lock on the claimed
   generation so delayed cleanup never deletes a tunnel reused by a concurrent restart or relink
   ([`ManagedEndpointProvider.ts`](../../infra/relay/src/environments/ManagedEndpointProvider.ts)).
