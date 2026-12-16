@@ -19,6 +19,7 @@ import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessio
 import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
+  readAntigravityRuleCopies,
 } from "../provider/antigravityAuthSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
@@ -58,6 +59,7 @@ type AntigravityTextRuntime = Pick<
 
 export interface AntigravityTextGenerationOptions {
   readonly profileDirectory: string;
+  readonly userHome: string;
   readonly defaultModel?: Effect.Effect<string | undefined>;
   readonly makeRuntime: (
     cwd: string,
@@ -68,38 +70,47 @@ export interface AntigravityTextGenerationOptions {
   ) => Effect.Effect<A, E | ProviderSetupError, R | Scope.Scope>;
 }
 
-/** Global hooks and MCP servers can run before a helper can deny a tool request. */
+/** Hook names are top-level keys; some files nest them under `hooks` instead. */
+const isEmptyConfiguration = Effect.fn("isEmptyAntigravityConfiguration")(function* (
+  name: string,
+  text: string,
+) {
+  // CLI 1.5.8 writes a 0-byte mcp_config.json before any server exists.
+  if (text.trim().length === 0) return true;
+  const configuration = yield* decodeConfiguration(text);
+  if (name === "mcp_config.json") {
+    const servers = yield* decodeConfigurationObject(configuration.mcpServers ?? configuration);
+    return Object.keys(servers).length === 0;
+  }
+  const { hooks, ...named } = configuration;
+  const nested = yield* decodeConfigurationObject(hooks ?? {});
+  return Object.keys(named).length === 0 && Object.keys(nested).length === 0;
+});
+
+/**
+ * Global hooks and MCP servers can run before a helper can deny a tool request. Judges the files the
+ * next profile preparation produces: ~/.gemini, plus profile files the mirror does not own.
+ */
 export const isAntigravityTextGenerationAvailable = Effect.fn(
   "isAntigravityTextGenerationAvailable",
-)(function* (profileDirectory: string) {
+)(function* (input: { readonly profileDirectory: string; readonly userHome: string }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const mirroredCopies = yield* readAntigravityRuleCopies(input.profileDirectory);
   for (const name of ["hooks.json", "mcp_config.json"]) {
-    const configurationPath = path.join(profileDirectory, "config", name);
-    if (!(yield* fs.exists(configurationPath))) {
-      continue;
+    for (const [directory, isProfile] of [
+      [input.profileDirectory, true],
+      [path.join(input.userHome, ".gemini"), false],
+    ] as const) {
+      const configurationPath = path.join(directory, "config", name);
+      if (!(yield* fs.exists(configurationPath))) continue;
+      const info = yield* fs.stat(configurationPath);
+      if (info.type !== "File" || info.size > 64_000n) return false;
+      const text = yield* fs.readFileString(configurationPath);
+      if (isProfile && text === mirroredCopies[`config/${name}`]) continue;
+      const empty = yield* isEmptyConfiguration(name, text).pipe(Effect.orElseSucceed(() => false));
+      if (!empty) return false;
     }
-    const info = yield* fs.stat(configurationPath);
-    if (info.type !== "File" || info.size > 64_000n) {
-      return false;
-    }
-    // CLI 1.5.8 writes a 0-byte mcp_config.json before any server exists.
-    const empty = yield* fs.readFileString(configurationPath).pipe(
-      Effect.flatMap((text) =>
-        text.trim().length === 0
-          ? Effect.succeed(true)
-          : decodeConfiguration(text).pipe(
-              Effect.flatMap((configuration) =>
-                decodeConfigurationObject(
-                  configuration[name === "hooks.json" ? "hooks" : "mcpServers"] ?? configuration,
-                ),
-              ),
-              Effect.map((configuration) => Object.keys(configuration).length === 0),
-            ),
-      ),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!empty) return false;
   }
   return true;
 });
@@ -137,7 +148,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
     return true;
   });
 
-  const available = isAntigravityTextGenerationAvailable(options.profileDirectory).pipe(
+  const available = isAntigravityTextGenerationAvailable(options).pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
   );
