@@ -47,7 +47,7 @@ const DEFAULT_PROVIDER_FAILURE_MESSAGE = "Provider turn failed.";
 
 export const PROVIDER_STORAGE_FULL_CODE = "provider_storage_full";
 const PROVIDER_STORAGE_FULL_MESSAGE =
-  "The provider could not write to disk because its disk or database is full. Free space on the machine running the T3 Code server, then retry the turn. If space is available, check the server logs for the provider's output.";
+  "The provider could not write to disk because its disk or database is full. Free space on the machine running the provider, then retry the turn. If space is available, check the provider's logs.";
 const STORAGE_FULL_OUTPUT =
   /\b(?:ENOSPC|SQLITE_FULL)\b|\b(?:no space left on device|not enough space on the disk|database or disk is full)\b/iu;
 // inotify reports an exhausted watch limit as ENOSPC too; that is not a full disk.
@@ -147,7 +147,7 @@ const PERMISSION_DENIED_OUTPUT = /\bEPERM\b|Operation not permitted/u;
  */
 export function providerProcessExitGuidance(output: unknown): string {
   if (isStorageFullOutput(output)) {
-    return "Its disk or database is full (no space left on device). Free space on the machine running the T3 Code server, then retry the turn.";
+    return "Its disk or database is full (no space left on device). Free space on the machine running the provider, then retry the turn.";
   }
   return typeof output === "string" && PERMISSION_DENIED_OUTPUT.test(output)
     ? "It was denied access to a file or folder (EPERM). On macOS, allow T3 Code under System Settings > Privacy & Security > Files and Folders, or move the project out of Desktop, Documents, or Downloads, then retry the turn."

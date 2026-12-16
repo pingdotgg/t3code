@@ -186,10 +186,16 @@ it("reports a full disk or database with fixed guidance and no retry", () => {
     }
     // Claude's startup exit carries only this guidance, not the output.
     assert.isTrue(hasStorageFullCause(new Error(providerProcessExitGuidance(text))));
-    assert.equal(
-      makeProviderFailure({ message: text, class: "usage_limit", resetAt: "2030-01-01" }).code,
-      PROVIDER_STORAGE_FULL_CODE,
-    );
+    // A provider can run on another machine, so the guidance names the provider's, not T3 Code's.
+    const remote = makeProviderFailure({
+      message: text,
+      class: "usage_limit",
+      resetAt: "2030-01-01",
+    });
+    assert.equal(remote.code, PROVIDER_STORAGE_FULL_CODE);
+    assert.include(remote.message, "machine running the provider");
+    assert.notInclude(remote.message, "T3 Code server");
+    assert.notInclude(remote.message, "server logs");
   }
 });
 
