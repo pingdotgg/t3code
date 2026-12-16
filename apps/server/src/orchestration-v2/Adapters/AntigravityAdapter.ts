@@ -73,6 +73,15 @@ import { AntigravityProviderCapabilities } from "../../provider/acp/AntigravityC
 
 const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60_000;
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
+// Updates agy sends only once it works on a prompt, unlike session metadata.
+const ANTIGRAVITY_PROMPT_ACTIVITY: ReadonlySet<string> = new Set([
+  "user_message_chunk",
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call",
+  "tool_call_update",
+  "plan",
+]);
 
 /** Thread variables reach the driver here; `makeAntigravityAcpRuntime` never reads them. */
 export type AntigravityAdapterRuntimeInput = Omit<
@@ -186,6 +195,7 @@ export function makeAntigravityAcpAdapterFlavor(
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       const startOrder = yield* Semaphore.make(1);
+      let promptActivity: Deferred.Deferred<void> | undefined;
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
       return {
         ...runtime,
@@ -243,10 +253,16 @@ export function makeAntigravityAcpAdapterFlavor(
                 profileMcpChecked = true;
               }
               reads.reset();
+              const started = yield* Deferred.make<void>();
+              promptActivity = started;
               const sending = yield* runtime
                 .prompt(payload, { ...promptOptions, dispatched })
                 .pipe(Effect.forkChild({ startImmediately: true }));
-              yield* Effect.raceFirst(Deferred.await(dispatched), Fiber.await(sending));
+              // agy takes concurrent prompts in any order, so the next one waits until agy works on this one.
+              yield* Effect.raceFirst(
+                Deferred.await(dispatched).pipe(Effect.andThen(Deferred.await(started))),
+                Fiber.await(sending),
+              );
               return sending;
             }),
           );
@@ -261,8 +277,17 @@ export function makeAntigravityAcpAdapterFlavor(
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {
+            const started =
+              promptActivity !== undefined &&
+              ANTIGRAVITY_PROMPT_ACTIVITY.has(notification.update.sessionUpdate)
+                ? Deferred.succeed(promptActivity, undefined)
+                : Effect.void;
             const update = plans(reads.repair(notification));
-            return update === undefined ? Effect.void : updates.withPermit(handler(update));
+            return started.pipe(
+              Effect.andThen(
+                update === undefined ? Effect.void : updates.withPermit(handler(update)),
+              ),
+            );
           });
         },
         start: () =>

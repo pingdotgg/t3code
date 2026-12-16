@@ -930,6 +930,80 @@ describe("AntigravityAdapter profile MCP wait", () => {
       assert.deepEqual(sent, ["A: the original prompt", "B: a steer about A"]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
+  // regression: #57798 agy takes concurrent prompts in any order, so dispatch alone was too early
+  it.effect("holds a steer until agy works on the prompt before it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const random = yield* SecureRandom.SecureRandom;
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+      const log: Array<string> = [];
+      const firstArrived = yield* Deferred.make<void>();
+      const finishFirst = yield* Deferred.make<void>();
+      let emit: Parameters<
+        AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]
+      >[0] = () => Effect.void;
+      const inner = {
+        prompt: (
+          payload: { prompt: ReadonlyArray<{ text?: string }> },
+          options?: { dispatched?: Deferred.Deferred<void> },
+        ) =>
+          Effect.gen(function* () {
+            const text = payload.prompt[0]?.text ?? "";
+            if (text === "A") {
+              yield* Deferred.succeed(firstArrived, undefined);
+              // TestClock.adjust waits for everything this wake sets off, B included.
+              yield* Effect.sleep("1 second");
+            }
+            log.push(text);
+            if (options?.dispatched) yield* Deferred.succeed(options.dispatched, undefined);
+            if (text === "A") yield* Deferred.await(finishFirst);
+            return END_TURN;
+          }),
+        cancel: Effect.void,
+        handleSessionUpdate: (handler: typeof emit) => Effect.sync(() => void (emit = handler)),
+      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const flavor = makeAntigravityAcpAdapterFlavor({
+        instanceId: ProviderInstanceId.make("antigravity-steer-order-test"),
+        random,
+        fileSystem,
+        path,
+        host: undefined as never,
+        selfInvocation: undefined as never,
+        makeRuntime: () => Effect.succeed(inner),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+        profileDirectory,
+      });
+      const runtime = yield* flavor.makeRuntime({
+        cwd: profileDirectory,
+        mcpServers: [],
+      } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+      yield* runtime.handleSessionUpdate(() => Effect.void);
+
+      const first = yield* Effect.forkChild(
+        runtime.prompt({ prompt: [{ type: "text", text: "A" }] }),
+        { startImmediately: true },
+      );
+      yield* Deferred.await(firstArrived);
+      const steer = yield* Effect.forkChild(
+        runtime.prompt({ prompt: [{ type: "text", text: "B" }] }),
+        { startImmediately: true },
+      );
+      yield* TestClock.adjust("1 second");
+      log.push("agy works on A");
+      yield* emit({
+        sessionId: SESSION_ID,
+        update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "..." } },
+      });
+      yield* Fiber.join(steer);
+      yield* Deferred.succeed(finishFirst, undefined);
+      yield* Fiber.join(first);
+
+      assert.deepEqual(log, ["A", "agy works on A", "B"]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 });
 
 describe("AntigravityAdapter session open", () => {
