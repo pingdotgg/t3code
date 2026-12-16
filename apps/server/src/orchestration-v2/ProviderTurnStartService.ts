@@ -2533,7 +2533,12 @@ export const layer: Layer.Layer<
           )
             return false;
           // The native resume RPC can succeed while persisted input still rejects every turn.
-          return (yield* projectionStore.getTurnStartHistory(input.threadId, [previous.id])).some(
+          const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+            turnItemRunId: previous.id,
+            turnItemTypes: ["error"],
+            ...(previous.rootNodeId === null ? {} : { turnItemNodeIds: [previous.rootNodeId] }),
+          });
+          return turnItems.some(
             (item) =>
               item.type === "error" &&
               item.nodeId === previous.rootNodeId &&
