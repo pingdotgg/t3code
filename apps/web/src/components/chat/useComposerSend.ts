@@ -77,7 +77,7 @@ import { newMessageId, newThreadId } from "~/lib/utils";
 import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
-import { buildThreadRouteParams } from "../../threadRoutes";
+import { openThreadFromNotification } from "../coordinator/coordinatorNavigation";
 import {
   beginBackgroundDraftSubmissionByRef,
   clearBackgroundDraftSubmissionByRef,
@@ -1749,10 +1749,7 @@ export function useComposerSend(input: ComposerSendInput) {
               actionProps: {
                 children: m(msg({ context: "verb, opens the background thread" })`Open`),
                 onClick: () => {
-                  void navigate({
-                    to: "/$environmentId/$threadId",
-                    params: buildThreadRouteParams(backgroundThreadRef),
-                  });
+                  openThreadFromNotification(navigate, backgroundThreadRef);
                 },
               },
             });

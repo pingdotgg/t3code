@@ -26,6 +26,7 @@ import {
 import { useAtomCommand } from "~/state/use-atom-command";
 import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { openThreadFromNotification } from "../coordinator/coordinatorNavigation";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -193,10 +194,7 @@ export function useThreadHandoffBannerItem(
             onClick={() =>
               // Without a connection to that machine, this one reads the thread over its link.
               void (connected.includes(handoff.environmentId)
-                ? navigate({
-                    to: "/$environmentId/$threadId",
-                    params: buildThreadRouteParams(there),
-                  })
+                ? openThreadFromNotification(navigate, there)
                 : navigate({
                     to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
                     params: linkedThreadRouteParams({

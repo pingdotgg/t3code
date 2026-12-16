@@ -26,7 +26,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { buildThreadRouteParams } from "../../threadRoutes";
+import { openThreadFromNotification } from "../coordinator/coordinatorNavigation";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
@@ -221,10 +221,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
               });
             },
             openThread: (threadId) =>
-              void navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
-              }),
+              openThreadFromNotification(navigate, scopeThreadRef(environmentId, threadId)),
           });
           if (started) startedCount += 1;
           else failedSelections.push(target.selection);

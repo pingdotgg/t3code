@@ -288,7 +288,7 @@ type CoordinatorProviderLookup = ReadonlyMap<
 
 export function isServerEligibleCoordinatorThread(
   thread: Pick<
-    EnvironmentThreadShell,
+    EnvironmentThreadShell | OrchestrationV2ThreadShell,
     "title" | "modelSelection" | "lineage" | "delegatedFrom" | "deletedAt" | "archivedAt"
   >,
   providerEntry: Pick<ProviderInstanceEntry, "instanceId" | "displayName"> | undefined,
@@ -360,10 +360,22 @@ export function selectAttachableCoordinatorRootThreads<
     });
 }
 
+type CoordinatorThreadShell = Pick<
+  EnvironmentThreadShell | OrchestrationV2ThreadShell,
+  | "id"
+  | "projectId"
+  | "title"
+  | "modelSelection"
+  | "lineage"
+  | "delegatedFrom"
+  | "deletedAt"
+  | "archivedAt"
+>;
+
 function isCoordinatorRoot(
-  thread: EnvironmentThreadShell,
+  thread: CoordinatorThreadShell & { readonly environmentId: EnvironmentId },
   binding: StoredCoordinatorBinding | null | undefined,
-  providers: CoordinatorProviders,
+  providers: CoordinatorProviderLookup | undefined,
 ) {
   if (
     thread.deletedAt !== null ||
@@ -372,7 +384,7 @@ function isCoordinatorRoot(
     thread.delegatedFrom != null
   )
     return false;
-  const entry = providers.get(thread.environmentId)?.get(thread.modelSelection.instanceId);
+  const entry = providers?.get(thread.environmentId)?.get(thread.modelSelection.instanceId);
   return (
     (binding?.environmentId === thread.environmentId && binding.threadId === thread.id) ||
     isServerEligibleCoordinatorThread(thread, entry)
@@ -398,89 +410,44 @@ export function resolveProjectCoordinatorThread(input: {
   return latest;
 }
 
-export function resolveCoordinatorHubRouteForThread(input: {
+export interface CoordinatorThreadRouteInput {
   readonly threadRef: ScopedThreadRef;
-  readonly threadShell?:
-    | Pick<
-        EnvironmentThreadShell,
-        | "id"
-        | "projectId"
-        | "title"
-        | "modelSelection"
-        | "lineage"
-        | "delegatedFrom"
-        | "deletedAt"
-        | "archivedAt"
-      >
-    | Pick<
-        OrchestrationV2ThreadShell,
-        | "id"
-        | "projectId"
-        | "title"
-        | "modelSelection"
-        | "lineage"
-        | "delegatedFrom"
-        | "deletedAt"
-        | "archivedAt"
-      >
-    | null
-    | undefined;
+  readonly threadShell?: CoordinatorThreadShell | null | undefined;
   readonly delegatedFrom?: OrchestrationV2DelegatedFrom | null | undefined;
-  readonly providerEntriesByEnvironment?:
-    | ReadonlyMap<
-        string,
-        ReadonlyMap<
-          string,
-          Pick<ProviderInstanceEntry, "instanceId" | "displayName" | "driverKind">
-        >
-      >
-    | undefined;
-  readonly projectGroups: ReadonlyArray<CoordinatorHubProjectGroup>;
-  readonly bindings: Readonly<Record<string, StoredCoordinatorBinding>>;
-}): CoordinatorHubRouteMatch | null {
+}
+
+export function resolveCoordinatorHubRouteForThread(
+  input: CoordinatorThreadRouteInput & {
+    readonly providerEntriesByEnvironment?: CoordinatorProviderLookup | undefined;
+    readonly projectGroups: ReadonlyArray<CoordinatorHubProjectGroup>;
+    readonly bindings: Readonly<Record<string, StoredCoordinatorBinding>>;
+  },
+): CoordinatorHubRouteMatch | null {
   const { threadRef, threadShell, delegatedFrom, projectGroups, bindings } = input;
-  if (
-    threadShell != null &&
-    (threadShell.deletedAt !== null ||
-      threadShell.archivedAt !== null ||
-      threadShell.lineage.parentThreadId !== null ||
-      threadShell.delegatedFrom != null)
-  ) {
-    return null;
-  }
-
-  for (const [projectKey, binding] of Object.entries(bindings)) {
-    if (
-      binding.environmentId === threadRef.environmentId &&
-      binding.threadId === threadRef.threadId &&
-      projectGroups.some((group) => group.projectKey === projectKey)
-    ) {
-      return { projectKey, threadRef };
-    }
-  }
-
-  const title = threadShell?.title ?? delegatedFrom?.title ?? "";
-  const providerEntry =
-    threadShell != null
-      ? input.providerEntriesByEnvironment
-          ?.get(threadRef.environmentId)
-          ?.get(threadShell.modelSelection.instanceId)
-      : undefined;
-  if (!isCoordinatorThreadTitle(title) && !isHardReadOnlyCoordinatorProvider(providerEntry)) {
-    return null;
-  }
-
-  const projectId = threadShell?.projectId ?? delegatedFrom?.projectId ?? null;
-  if (projectId === null) return null;
-
-  const matchedGroup = projectGroups.find((group) =>
-    group.memberProjectRefs.some(
-      (ref) => ref.environmentId === threadRef.environmentId && ref.projectId === projectId,
-    ),
+  const projectId = threadShell?.projectId ?? delegatedFrom?.projectId;
+  const isBound = (projectKey: string) => {
+    const binding = bindings[projectKey];
+    return (
+      binding?.environmentId === threadRef.environmentId && binding.threadId === threadRef.threadId
+    );
+  };
+  const group = projectGroups.find((candidate) =>
+    projectId == null
+      ? isBound(candidate.projectKey)
+      : candidate.memberProjectRefs.some(
+          (ref) => ref.environmentId === threadRef.environmentId && ref.projectId === projectId,
+        ),
   );
-  if (!matchedGroup) return null;
-
-  return { projectKey: matchedGroup.projectKey, threadRef };
+  if (!group) return null;
+  const { projectKey } = group;
+  const coordinator = threadShell
+    ? isCoordinatorRoot(
+        { ...threadShell, environmentId: threadRef.environmentId },
+        bindings[projectKey],
+        input.providerEntriesByEnvironment,
+      )
+    : isBound(projectKey) || isCoordinatorThreadTitle(delegatedFrom?.title ?? "");
+  return coordinator ? { projectKey, threadRef } : null;
 }
 
 export function resolveCoordinatorBindingForEntry(input: {

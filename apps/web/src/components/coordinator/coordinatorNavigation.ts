@@ -3,26 +3,22 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  EnvironmentId,
-  ThreadId,
-  type OrchestrationV2DelegatedFrom,
-  type OrchestrationV2ThreadShell,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import type { HistoryState, useNavigate } from "@tanstack/react-router";
 
 import { getClientSettings } from "../../hooks/useSettings";
 import { deriveProviderEntriesByEnvironment } from "../../providerInstances";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readPrimaryEnvironmentId } from "../../state/environments";
+import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { readThreadShell } from "../../state/entities";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
 import {
   resolveCoordinatorHubRouteForThread,
   type CoordinatorHubProjectGroup,
   type CoordinatorHubRouteMatch,
+  type CoordinatorThreadRouteInput,
 } from "./coordinatorHub.logic";
 import { useCoordinatorHubStore } from "./coordinatorHubStore";
 
@@ -365,56 +361,31 @@ export function buildCoordinatorHubProjectGroups(
     projects,
     settings: groupingSettings,
     preferredEnvironmentId,
-  }).map((group) => ({
-    projectKey: group.key,
-    memberProjectRefs: group.members.map(({ project }) => ({
-      environmentId: project.environmentId,
-      projectId: project.id,
-    })),
-  }));
+  })
+    .filter((group) => !group.archived && !group.representative.isScratch)
+    .map((group) => ({
+      projectKey: group.key,
+      memberProjectRefs: group.members.map(({ project }) => ({
+        environmentId: project.environmentId,
+        projectId: project.id,
+      })),
+    }));
 }
 
-export function resolveCoordinatorHubRouteFromState(input: {
-  readonly threadRef: ScopedThreadRef;
-  readonly threadShell?:
-    | Pick<
-        EnvironmentThreadShell,
-        | "id"
-        | "projectId"
-        | "title"
-        | "modelSelection"
-        | "lineage"
-        | "delegatedFrom"
-        | "deletedAt"
-        | "archivedAt"
-      >
-    | Pick<
-        OrchestrationV2ThreadShell,
-        | "id"
-        | "projectId"
-        | "title"
-        | "modelSelection"
-        | "lineage"
-        | "delegatedFrom"
-        | "deletedAt"
-        | "archivedAt"
-      >
-    | null
-    | undefined;
-  readonly delegatedFrom?: OrchestrationV2DelegatedFrom | null | undefined;
-}): CoordinatorHubRouteMatch | null {
-  const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
+export function resolveCoordinatorHubRouteFromState(
+  input: CoordinatorThreadRouteInput,
+  registry = appAtomRegistry,
+): CoordinatorHubRouteMatch | null {
+  const projects = registry.get(environmentProjects.projectsAtom);
   const groupingSettings = selectProjectGroupingSettings(getClientSettings());
-  const primaryEnvironmentId = readPrimaryEnvironmentId();
+  const primaryEnvironmentId = registry.get(primaryEnvironmentIdAtom);
   const projectGroups = buildCoordinatorHubProjectGroups(
     projects,
     groupingSettings,
     primaryEnvironmentId,
   );
-  const providersByEnvironment = appAtomRegistry.get(
-    environmentPresentations.providersByEnvironmentAtom,
-  );
-  const serverConfigs = appAtomRegistry.get(environmentPresentations.serverConfigsAtom);
+  const providersByEnvironment = registry.get(environmentPresentations.providersByEnvironmentAtom);
+  const serverConfigs = registry.get(environmentPresentations.serverConfigsAtom);
   const providerEntriesByEnvironment = deriveProviderEntriesByEnvironment(
     [...providersByEnvironment.entries()].map(([environmentId, providers]) => {
       const settings = serverConfigs.get(environmentId)?.settings;
@@ -425,9 +396,7 @@ export function resolveCoordinatorHubRouteFromState(input: {
   );
   const bindings = useCoordinatorHubStore.getState().coordinatorByProjectKey;
   return resolveCoordinatorHubRouteForThread({
-    threadRef: input.threadRef,
-    threadShell: input.threadShell,
-    delegatedFrom: input.delegatedFrom,
+    ...input,
     providerEntriesByEnvironment,
     projectGroups,
     bindings,
@@ -450,4 +419,19 @@ export function bindAndOpenCoordinatorHub(
     to: "/coordinator/$projectKey",
     params: { projectKey: match.projectKey },
   });
+}
+
+export function openThreadFromNotification(
+  navigate: ReturnType<typeof useNavigate>,
+  threadRef: ScopedThreadRef,
+  threadShell = readThreadShell(threadRef),
+  registry = appAtomRegistry,
+) {
+  const match =
+    threadShell && resolveCoordinatorHubRouteFromState({ threadRef, threadShell }, registry);
+  if (match) {
+    bindAndOpenCoordinatorHub(navigate, match);
+    return;
+  }
+  void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) });
 }

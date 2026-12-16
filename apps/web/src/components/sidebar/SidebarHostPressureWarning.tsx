@@ -25,7 +25,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
 import { useServerConfigs, useThreadShell } from "../../state/entities";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
-import { buildThreadRouteParams } from "../../threadRoutes";
+import { openThreadFromNotification } from "../coordinator/coordinatorNavigation";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
@@ -286,14 +286,7 @@ function HostPressureAgentRow(props: {
         <span className="min-w-0 flex-1 truncate">{name}</span>
       ) : (
         <span className="min-w-0 flex-1 truncate">
-          <InlineButton
-            onClick={() =>
-              void navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(threadRef),
-              })
-            }
-          >
+          <InlineButton onClick={() => openThreadFromNotification(navigate, threadRef)}>
             {name}
           </InlineButton>
         </span>
