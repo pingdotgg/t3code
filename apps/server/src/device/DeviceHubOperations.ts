@@ -37,6 +37,7 @@ const ADB_DEVICES_TIMEOUT = Duration.seconds(10);
 const ANDROID_SPAWN_REGISTER_TIMEOUT = Duration.seconds(30);
 // Let the hub's 30 s simctl timeout report its cause first.
 const LIST_TIMEOUT_SECONDS = 40;
+const SIMCTL_LIST_TIMEOUT_MS = 30_000;
 // expo-device-hub 0.19.1 reports a failed simulator listing only as text; its error ids are hashes.
 const SIMULATOR_LIST_FAILED =
   /^\[apple-utils\] (?:Failed to (?:run `xcrun simctl list devices|parse JSON output:|list devices:)|`xcrun simctl list devices --json` did not respond within )/;
@@ -227,7 +228,9 @@ export const makeDeviceHubOperations = (options: {
   // expo-device-hub omits iOS simulators without a CoreSimulator lastUsedAt/lastBootedAt
   // timestamp (such as never-booted iPads), so supplement from simctl.
   const listIosSimulators = Effect.gen(function* () {
-    const listed = yield* run("xcrun", ["simctl", "list", "devices", "available", "--json"]);
+    const listed = yield* run("xcrun", ["simctl", "list", "devices", "available", "--json"], {
+      timeoutMs: SIMCTL_LIST_TIMEOUT_MS,
+    });
     if (listed.code !== 0) return undefined;
     const parsed = decodeSimctlDeviceList(listed.stdout);
     if (Option.isNone(parsed)) return undefined;

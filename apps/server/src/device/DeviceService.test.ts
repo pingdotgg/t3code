@@ -165,6 +165,7 @@ const fixture = Effect.fn("fixture")(function* (
   const androidAvailable = yield* Ref.make(true);
   const iosAvailable = yield* Ref.make(true);
   const encoderResult = yield* Ref.make({ code: 0, stdout: " V....D libx264", stderr: "" });
+  const simctlResult = yield* Ref.make({ code: 0, stdout: '{"devices":{}}', stderr: "" });
   const screenshotBody = yield* Ref.make(minimalPng);
   const listing = {
     hangs: false,
@@ -283,7 +284,7 @@ const fixture = Effect.fn("fixture")(function* (
     command === "emulator"
       ? Effect.succeed({ code: 0, stdout: "Pixel_API_35\n", stderr: "" })
       : command === "xcrun" && args[0] === "simctl" && args[1] === "list"
-        ? Effect.succeed({ code: 0, stdout: '{"devices":{}}', stderr: "" })
+        ? Ref.get(simctlResult)
         : command === "adb" && args.join(" ") === "devices"
           ? Effect.sync(
               () =>
@@ -416,6 +417,7 @@ const fixture = Effect.fn("fixture")(function* (
     connection,
     devices,
     encoderResult,
+    simctlResult,
     screenshotBody,
     discoveryErrors,
     androidAvailable,
@@ -710,6 +712,48 @@ it.effect(
       expect(recovered.devices.map((device) => device.id)).toEqual(["Pixel_API_35"]);
       expect(recovered.hostStatuses.local).toEqual({ status: "ready" });
     }),
+);
+
+// regression: #16083 the hub skips simulators that were never booted, such as fresh iPads
+it.effect("lists never-booted simulators from simctl and keeps them while simctl fails", () =>
+  Effect.gen(function* () {
+    const { service, devices, simctlResult } = yield* fixture();
+    devices.push({
+      id: DeviceId.make("AAAA-1111"),
+      name: "iPhone",
+      platform: "ios",
+      version: "iOS 26",
+      booted: true,
+      physical: false,
+    });
+    yield* Ref.set(simctlResult, {
+      code: 0,
+      stdout: JSON.stringify({
+        devices: {
+          "com.apple.CoreSimulator.SimRuntime.iOS-26-1": [
+            { udid: "aaaa-1111", name: "iPhone", state: "Booted", isAvailable: true },
+            { udid: "BBBB-2222", name: "iPad Air", state: "Shutdown", isAvailable: true },
+          ],
+          "com.apple.CoreSimulator.SimRuntime.watchOS-11-0": [
+            { udid: "CCCC-3333", name: "Apple Watch", state: "Shutdown", isAvailable: true },
+          ],
+        },
+      }),
+      stderr: "",
+    });
+    yield* service.configure({ enabled: true, agentAccessEnabled: true });
+    const listed = yield* service.list;
+    const ios = listed.devices.filter((device) => device.platform === "ios");
+    expect(ios.map(({ id, version, booted }) => ({ id, version, booted }))).toEqual([
+      { id: "AAAA-1111", version: "iOS 26", booted: true },
+      { id: "BBBB-2222", version: "iOS 26.1", booted: false },
+    ]);
+
+    yield* Ref.set(simctlResult, { code: 1, stdout: "", stderr: "CoreSimulator failed" });
+    const failed = yield* service.list;
+    expect(failed.devices.filter((device) => device.platform === "ios")).toEqual(ios);
+    expect(failed.hostStatuses.local?.incompletePlatforms).toEqual(["ios"]);
+  }),
 );
 
 it.effect.each([
