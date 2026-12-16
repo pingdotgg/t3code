@@ -1543,6 +1543,70 @@ describe("buildThreadFeed", () => {
     }
   });
 
+  // regression: #57621 the count opens the thread's Agents sheet, which counts every running agent
+  it("counts running agents from earlier turns on the latest work line", () => {
+    const turn = (n: number) => {
+      const at = (second: number) =>
+        `2026-06-20T00:00:${String(n * 10 + second).padStart(2, "0")}.000Z`;
+      const turnRunId = RunId.make(`run-${n}`);
+      const items: OrchestrationV2TurnItem[] = [
+        {
+          ...userMessage(at(1)),
+          id: TurnItemId.make(`user-${n}`),
+          messageId: MessageId.make(`user-${n}`),
+          runId: turnRunId,
+          ordinal: n * 4,
+        },
+        {
+          ...command(at(2)),
+          id: TurnItemId.make(`cmd-${n}`),
+          runId: turnRunId,
+          ordinal: n * 4 + 1,
+        },
+        {
+          ...base(`agent-${n}`, at(3), n * 4 + 2),
+          runId: turnRunId,
+          status: "running",
+          completedAt: null,
+          type: "subagent",
+          subagentId: NodeId.make(`agent-${n}`),
+          origin: "app_owned",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          childThreadId: ThreadId.make(`child-${n}`),
+          prompt: `Inspect ${n}`,
+          result: null,
+        },
+        {
+          ...assistantMessage(at(4)),
+          id: TurnItemId.make(`reply-${n}`),
+          messageId: MessageId.make(`reply-${n}`),
+          runId: turnRunId,
+          ordinal: n * 4 + 3,
+        },
+      ];
+      return items;
+    };
+    const items = [turn(1), turn(2), turn(3)].flat();
+    const presented = deriveThreadFeedPresentation(
+      buildThreadFeed(items.map((item, index) => projected(item, index))),
+      {
+        runId: RunId.make("run-3"),
+        status: "completed",
+        startedAt: "2026-06-20T00:00:31.000Z",
+        completedAt: "2026-06-20T00:00:34.000Z",
+      },
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+    );
+    const folds = presented.filter((entry) => entry.type === "run-fold");
+    expect(folds.at(-1)).toMatchObject({ runId: RunId.make("run-3"), agents: { active: 3 } });
+  });
+
   it("folds each run of a provider-native subagent thread like a normal turn", () => {
     const runless = <T extends OrchestrationV2TurnItem>(item: T, id: string, ordinal: number) => ({
       ...item,
