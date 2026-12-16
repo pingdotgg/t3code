@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
@@ -37,7 +38,10 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  sentTurnCanSteer,
   threadEnvironment,
+  threadSentTurnPending,
+  unechoedSendsAtom,
 } from "./threads.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -47,6 +51,8 @@ const threadKey = (ref: ThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 /** What the composer offers while a thread works or waits: Stop, Steer, Resume and the queue. */
 export interface ThreadRunControls {
   readonly busy: boolean;
+  /** A sent message the thread does not show yet; the composer treats its turn as running. */
+  readonly sentTurnPending: boolean;
   readonly interruptibleRunId: RunId | null;
   readonly canSteer: boolean;
   readonly canResume: boolean;
@@ -55,6 +61,7 @@ export interface ThreadRunControls {
 
 const IDLE: ThreadRunControls = {
   busy: false,
+  sentTurnPending: false,
   interruptibleRunId: null,
   canSteer: false,
   canResume: false,
@@ -65,17 +72,22 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
   const thread = useAtomValue(environmentThreadDetails.threadAtom(ref));
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(ref));
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
+  const sent = useAtomValue(unechoedSendsAtom)[scopedThreadKey(ref)];
   if (thread === null) return { ...IDLE, queuedCount };
   const { projection } = thread;
   const runtime = deriveThreadRuntime(projection);
   const busy = threadRuntimeIsActive(runtime);
   const activeRunId = busy ? (runtime?.activeRunId ?? null) : null;
+  const sentTurnPending = !busy && threadSentTurnPending(sent, projection);
   return {
     busy,
+    sentTurnPending,
     interruptibleRunId: threadRuntimeHasInterruptibleRun(runtime)
       ? (runtime?.activeRunId ?? null)
       : null,
-    canSteer: canSteerRun(projection, workflow, activeRunId),
+    canSteer: sentTurnPending
+      ? sentTurnCanSteer(projection)
+      : canSteerRun(projection, workflow, activeRunId),
     canResume: canResumeThread(
       projection,
       deriveResumableRunId(projection, runtime),

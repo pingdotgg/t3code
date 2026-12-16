@@ -481,6 +481,18 @@ export function useThreadComposerState(input: {
     : null;
 
   const activeThreadBusy = threadRuntimeIsActive(selectedThreadRuntime);
+  // A sent message starts a turn before the thread shows its run, so a follow-up keeps the setting.
+  const sentTurnPending =
+    !activeThreadBusy &&
+    (selectedThreadQueuedMessages.length > 0 || pendingAcknowledgments.length > 0);
+  const canSteerFollowUp = activeThreadBusy
+    ? canSteerActiveTurn
+    : sentTurnPending &&
+      threadCanSteer(selectedThreadProjection?.projection ?? null, {
+        compactCommandIsActive,
+        compactionRunning,
+        activeRunId,
+      });
   const resumeCompactionTokens = (selection: ModelSelection | null, text: string, now: string) =>
     selectedEnvironmentRuntime?.connectionState === "connected" &&
     selectedThreadProjection !== null &&
@@ -929,19 +941,8 @@ export function useThreadComposerState(input: {
     // Resolve at send time because outbox delivery may be delayed.
     // An approval redirect must steer the waiting turn instead of queueing behind it.
     const activeTurnDefault = beforeDispatch !== undefined ? "steer" : followUpBehavior;
-    // A sent message starts a turn before the thread shows its run, so a follow-up keeps the setting.
-    const sentTurnPending =
-      !activeThreadBusy &&
-      (selectedThreadQueuedMessages.length > 0 || pendingAcknowledgments.length > 0);
     const followUpAction = resolveComposerDispatchMode({
-      running:
-        (activeThreadBusy && canSteerActiveTurn) ||
-        (sentTurnPending &&
-          threadCanSteer(selectedThreadProjection?.projection ?? null, {
-            compactCommandIsActive,
-            compactionRunning,
-            activeRunId,
-          })),
+      running: (activeThreadBusy || sentTurnPending) && canSteerFollowUp,
       alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
       activeTurnDefault,
     });
@@ -1139,7 +1140,8 @@ export function useThreadComposerState(input: {
           },
     composerDraftKey,
     followUpBehavior,
-    canSteerActiveTurn,
+    canSteerActiveTurn: canSteerFollowUp,
+    sentTurnPending,
     queueHeld,
     resumableRunId,
     canResume,
