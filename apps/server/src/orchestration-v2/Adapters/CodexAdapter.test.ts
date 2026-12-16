@@ -1336,6 +1336,31 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("sends the restart continuation prompt to Codex when no goal is active", () =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "restart-continuation-without-goal",
+      });
+      const restartRunId = RunId.make("run-restart-continuation");
+      yield* thread.resume({
+        runtimePolicy: { runtimeMode: "approval-required" },
+        restartContinuationRunId: restartRunId,
+      });
+      const prompt =
+        "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running.";
+      yield* thread.turn(prompt, {
+        runId: restartRunId,
+        restartContinuationOfRunId: RunId.make("run-before-restart"),
+      });
+      const start = controller.requests().find((request) => request.method === "turn/start");
+      assert.isDefined(start);
+      const input = (
+        start?.params as { readonly input?: ReadonlyArray<{ readonly text?: string }> }
+      )?.input;
+      assert.isTrue(input?.some((item) => item.text?.includes(prompt)) ?? false);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "a steer changing the service tier still steers when Codex rejects settings update",
     () =>
