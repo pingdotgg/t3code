@@ -1,7 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- randomUUID only makes dispatch command ids unique; nothing replays or seeds them
 import * as NodeCrypto from "node:crypto";
 
-import { CommandId, sameThreadGroup, type ThreadGroup, type ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  sameThreadGroup,
+  type OrchestrationV2ThreadShell,
+  type ThreadGroup,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -24,6 +30,23 @@ export const joinSpawnGroup = (threads: Threads, threadId: ThreadId, group: Thre
     group,
     expectedGroup: null,
   });
+
+/**
+ * The group a new thread can carry on its own create command, when its parent already has one.
+ * Undefined when the parent must still claim a new group after the child is created.
+ */
+export const existingSpawnGroup = (
+  scope: Pick<McpInvocationScope, "threadGroups">,
+  parent:
+    | Pick<OrchestrationV2ThreadShell, "id" | "group" | "lineage" | "delegatedFrom" | "workflowRun">
+    | undefined,
+): ThreadGroup | undefined =>
+  scope.threadGroups === true &&
+  parent !== undefined &&
+  canShareGroup(parent) &&
+  batches.get(parent.id)?.undoing === undefined
+    ? (parent.group ?? undefined)
+    : undefined;
 
 /**
  * The launches in flight for one parent. A launch enters before it reads the parent, so one that
@@ -92,6 +115,35 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
   });
 
 /**
+ * Runs a launch whose child starts in `group` inside the parent's pending batch, when one exists.
+ * The batch waits for this launch, and counts the child as joined when its thread reports that
+ * group, so an unfruitful launch beside it still undoes a parent group no child uses.
+ */
+export const withInlineSpawnGroup = <A, E, R>(
+  scope: Pick<McpInvocationScope, "threadGroups">,
+  threads: Threads,
+  parentId: ThreadId,
+  group: ThreadGroup,
+  launch: Effect.Effect<A, E, R>,
+  applied: (result: A) => boolean,
+): Effect.Effect<A, E, R> =>
+  Effect.suspend(() => {
+    if (scope.threadGroups !== true || !batches.has(parentId)) return launch;
+    return Effect.acquireUseRelease(
+      enterBatch(parentId),
+      (batch) =>
+        launch.pipe(
+          Effect.tap((result) =>
+            Effect.sync(() => {
+              if (applied(result)) batch.joined.add(group.id);
+            }),
+          ),
+        ),
+      (batch) => leaveBatch(threads, parentId, batch),
+    );
+  });
+
+/**
  * Groups a thread that `parentId` just launched, while Thread groups is on. An ungrouped parent
  * joins a new group first, so racing launches share it, and leaves it if no thread joins.
  * Never call it for a retry. A linked launch cannot tell, so it passes `once`, a key that lets
@@ -120,10 +172,6 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
   once: string | undefined,
 ) {
   if (batch.undoing !== undefined) yield* Deferred.await(batch.undoing);
-  const groupOfParent = threads.getThreadShell(parentId).pipe(
-    Effect.map((parent) => parent?.group ?? undefined),
-    Effect.orElseSucceed(() => undefined),
-  );
   const parent = yield* threads.getThreadShell(parentId).pipe(Effect.orElseSucceed(() => null));
   // A subagent made before subagents stopped inheriting groups still carries its parent's.
   if (parent === null || !canShareGroup(parent)) return;
@@ -157,7 +205,10 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
     if (claim === "lost") {
       // Another launch or the user changed the parent's group first. The new thread follows it.
       // An unchanged group was refused for another reason, such as Thread groups turned off.
-      const current = yield* groupOfParent;
+      const current = yield* threads.getThreadShell(parentId).pipe(
+        Effect.map((shell) => shell?.group ?? undefined),
+        Effect.orElseSucceed(() => undefined),
+      );
       if (sameThreadGroup(current, parent.group)) return;
       group = current;
     }
