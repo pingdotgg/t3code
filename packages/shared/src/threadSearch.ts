@@ -5,18 +5,9 @@ const foldCharacters = (text: string) =>
     ? text.replace(/ς/g, "σ").replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
     : text;
 
-function foldThreadSearchCase(text: string): string {
-  const lowered = foldCharacters(text.toLowerCase());
-  if (lowered.length === text.length) return lowered;
-
-  let folded = "";
-  for (const character of text) {
-    // Lowercasing İ adds a combining dot. Drop that expansion to preserve source offsets.
-    const loweredCharacter = foldCharacters(character.toLowerCase()).replace("i\u0307", "i");
-    folded += loweredCharacter.length === character.length ? loweredCharacter : character;
-  }
-  return folded;
-}
+// Lowercasing İ adds a combining dot, the only case change that alters length. Fold it to i to keep source offsets.
+const foldThreadSearchCase = (text: string) =>
+  foldCharacters(text.replaceAll("İ", "i").toLowerCase());
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // A decomposed match must end on a whole character: ᄒ+ᅡ (하) is also how ᄒ+ᅡ+ᆫ (한) starts.
