@@ -1,5 +1,6 @@
 import { textDirection } from "@t3tools/shared/textDirection";
 import { bidiTitle } from "../../lib/bidi.ts";
+import { localeOf } from "../../i18n/messages.ts";
 import { Mount } from "effect/ui";
 import * as Redacted from "effect/Redacted";
 import type { Html } from "effect/ui/html";
@@ -1151,7 +1152,10 @@ export const AccountRow = (
 
 const INSTALL_RUNNING = new Set(["downloading", "extracting", "verifying"]);
 
-const megabytes = (bytes: number) => (bytes / 1_048_576).toFixed(1);
+const megabytes = (m: M, bytes: number) =>
+  new Intl.NumberFormat(localeOf(m), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(
+    bytes / 1_000_000,
+  );
 
 /** apps/web ProviderSetupSection's first row: the machine that runs this provider. */
 export const MachineRow = (
@@ -1197,9 +1201,9 @@ export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersS
   const description = running
     ? state.phase === "downloading"
       ? state.totalBytes === null
-        ? m(msg`Downloading ${{ downloaded: megabytes(state.downloadedBytes) }} MB.`)
+        ? m(msg`Downloading ${{ downloaded: megabytes(m, state.downloadedBytes) }} MB.`)
         : m(
-            msg`Downloading ${{ downloaded: megabytes(state.downloadedBytes) }} of ${{ total: megabytes(state.totalBytes) }} MB.`,
+            msg`Downloading ${{ downloaded: megabytes(m, state.downloadedBytes) }} MB of ${{ total: megabytes(m, state.totalBytes) }} MB.`,
           )
       : state.phase === "extracting"
         ? m(msg`Extracting ${{ name }}.`)

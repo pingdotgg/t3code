@@ -25,7 +25,7 @@ import {
   AgentsInstallState,
 } from "../../domain/settings/AgentsProvidersModel.ts";
 import { I18n } from "../../i18n/I18n.ts";
-import { messagesFor } from "../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import * as DesktopHost from "../../services/DesktopHost.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
@@ -974,7 +974,11 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
     const { auth, installation } = view;
     const url = auth?.url ?? null;
     const needsManualCallback = model.remoteWeb;
-    const megabytes = (bytes: number) => (bytes / 1_000_000).toFixed(1);
+    const megabytes = (bytes: number) =>
+      new Intl.NumberFormat(localeOf(m), {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      }).format(bytes / 1_000_000);
     const runtimeDescription =
       installation?.phase === "downloading"
         ? installation.totalBytes === null
