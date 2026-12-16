@@ -296,7 +296,7 @@ function tileModel(k: Kit, R: Rect, model: WrappedStoryModel) {
   const heroName = top?.name ?? "--";
   const heroS = fit(heroName, port ? 88 : 94, 700, false, -0.055, iw);
   const topInk = top ? graphicModelInk(top.provider, 0)[1] : TERRACOTTA;
-  const heroY = y + (port ? 116 : 114);
+  const heroY = y + z.heroBase;
   o.push(
     text(x + z.pad - heroS * 0.04, heroY, heroName, heroS, 700, topInk, {
       track: -0.055,
@@ -309,8 +309,9 @@ function tileModel(k: Kit, R: Rect, model: WrappedStoryModel) {
     ? `${top.pct}% of ${model.modelUsesTokens ? "tokens" : "prompts"}`
     : "No model data";
   const shareS = fit(shareLabel, z.title, 600, false, -0.024, iw);
+  const shareY = Math.round((heroY + sy) / 2 + shareS * 0.24);
   o.push(
-    text(x + z.pad, heroY + (port ? 46 : 44), shareLabel, shareS, 600, PAPER_INK, {
+    text(x + z.pad, shareY, shareLabel, shareS, 600, PAPER_INK, {
       track: -0.024,
     }),
   );
@@ -387,7 +388,7 @@ function tileBrand(k: Kit, R: Rect, model: WrappedStoryModel) {
 /* 05 · Agent time. */
 function tileTime(k: Kit, R: Rect, model: WrappedStoryModel) {
   const { o, port, light } = k;
-  const { x, y, w } = R;
+  const { x, y, w, h } = R;
   const z = smallSizes(port);
   const iw = w - z.pad * 2;
   const heroInfo = formatHoursHero(model.activeAgentSeconds);
@@ -396,9 +397,13 @@ function tileTime(k: Kit, R: Rect, model: WrappedStoryModel) {
 
   block(k, R, OBSIDIAN, light ? undefined : white(0.08));
   const heroS = fit(heroInfo.text, z.hero, 700, false, -0.06, iw);
-  const heroY = y + (port ? 124 : 122);
-  const titleY = heroY + (port ? 52 : 48);
-  const detailY = titleY + (port ? 38 : 34);
+  const capH = Math.round(heroS * 0.72);
+  const titleGap = port ? 48 : 44;
+  const detailGap = port ? 38 : 34;
+  const totalStackH = capH + titleGap + detailGap;
+  const heroY = y + Math.round((h - totalStackH) / 2 + capH);
+  const titleY = heroY + titleGap;
+  const detailY = titleY + detailGap;
   o.push(
     text(x + z.pad - heroS * 0.03, heroY, heroInfo.text, heroS, 700, "#FFFFFF", {
       track: -0.06,
@@ -442,7 +447,9 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
 
   const leftColW = bx - x - pad - 34;
   const heroS = fit(timing.full, port ? 84 : 96, 700, false, -0.055, leftColW);
-  const heroY = y + Math.round(h * (port ? 0.48 : 0.5));
+  const subGap = port ? 46 : 44;
+  const capH = Math.round(heroS * 0.72);
+  const heroY = y + Math.round((h - (capH + subGap)) / 2 + capH);
   o.push(
     text(x + pad - heroS * 0.04, heroY, timing.full, heroS, 700, ESPRESSO, {
       track: -0.055,
@@ -450,7 +457,7 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
   );
   const fullSub = `${medianStr} · ${peakStr} peak`;
   const subS = fit(fullSub, port ? 31 : 27, 600, false, -0.024, leftColW);
-  const subY = heroY + (port ? 46 : 44);
+  const subY = heroY + subGap;
   o.push(text(x + pad, subY, medianStr, subS, 600, SUNSET, { track: -0.024 }));
   const lead = measure(medianStr, subS, 600, false, -0.024);
   o.push(
@@ -523,8 +530,11 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel) {
     stat(x + pad, y + h * 0.62, promptsStr, "prompts");
     stat(x + w * 0.54, y + h * 0.62, threadsStr, "threads");
   } else {
-    stat(x + pad, y + 114, promptsStr, "prompts");
-    stat(x + pad, y + 200, threadsStr, "threads");
+    const capH = Math.round(ns * 0.72);
+    const rowGap = Math.round(ns * 1.18);
+    const firstBase = y + Math.round((h - (capH + rowGap)) / 2 + capH);
+    stat(x + pad, firstBase, promptsStr, "prompts");
+    stat(x + pad, firstBase + rowGap, threadsStr, "threads");
   }
 }
 
