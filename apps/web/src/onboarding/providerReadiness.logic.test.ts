@@ -84,5 +84,20 @@ describe("resolveOnboardingProviderLoginCommand", () => {
         "windows",
       ),
     ).toBe("& 'C:\\Program Files\\Codex & Tools\\codex.exe' login");
+    expect(
+      resolveOnboardingProviderLoginCommand(
+        readyCodex,
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [ProviderInstanceId.make("codex")]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: { binaryPath: "C:\\Users\\Seán O’Brien\\bin\\codex.exe" },
+            },
+          },
+        },
+        "windows",
+      ),
+    ).toBe("& 'C:\\Users\\Seán O’’Brien\\bin\\codex.exe' login");
   });
 });
