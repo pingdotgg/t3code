@@ -214,6 +214,16 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["sed: file fix.sed line 2: unterminated `s' command", "fix.sed", "fix.sed:2"],
+    ["sed: file rename.sed line 14: unknown command: `x'", "rename.sed", "rename.sed:14"],
+  ])("opens the script of the GNU sed error %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
     ["test_app.py:12: AssertionError", "test_app.py:12"],
     ['app.py:12: error: Name "x" is not defined  [name-defined]', "app.py:12"],
     ["app.py:12: DeprecationWarning: datetime.utcnow() is deprecated", "app.py:12"],
