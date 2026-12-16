@@ -151,6 +151,22 @@ describe("CLIProxyAPI hub failures", () => {
 });
 
 describe("CLIProxyAPI built-in management API", () => {
+  it.effect("keeps the generic plan when usage omits it and metadata says unknown", () =>
+    Effect.gen(function* () {
+      const api = yield* fixture({
+        accounts: [
+          { ...accounts[0]!, id_token: { chatgpt_account_id: "a", plan_type: "unknown" } },
+        ],
+        upstream: () => ({
+          status: 200,
+          body: { rate_limit: { primary_window: { used_percent: 42 } } },
+        }),
+      }).api;
+      const { accounts: result } = yield* api.readAccounts(config);
+      expect(result.map((account) => account.plan)).toEqual(["ChatGPT Subscription"]);
+    }),
+  );
+
   it.effect(
     "reads both accounts and their earliest unexpired credits without plugin endpoints",
     () =>
