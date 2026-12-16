@@ -894,6 +894,8 @@ effectIt.effect.each(
       [4300, { parent: codexParent, group: codexParent, command: "codex", marked: false }],
       [4500, { parent: 4300, group: 4500, command: "node firecrawl-local mcp", marked: true }],
       [4600, { parent: 4500, group: 4600, command: "node vite", marked: true }],
+      // Default spawn options leave a dev server in the MCP server's group.
+      [4700, { parent: 4500, group: 4500, command: "node server.js", marked: true }],
     ]);
     const environment = (pid: number) =>
       processes.get(pid)?.marked
@@ -1002,6 +1004,12 @@ effectIt.effect.each(
       listeners = [4500, 4600];
       if (platform !== "win32") {
         expect(yield* scanner.scan()).toMatchObject([{ pid: 4600, agent: { threadId: thread } }]);
+      }
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+
+      listeners = [4500, 4700];
+      if (platform !== "win32") {
+        expect(yield* scanner.scan()).toMatchObject([{ pid: 4700, agent: { threadId: thread } }]);
       }
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
 

@@ -94,8 +94,8 @@ export const AGENT_THREAD_ENV = "T3CODE_THREAD_ID";
 
 /**
  * Set next to the thread on a stdio MCP server an agent CLI starts outside its own process group.
- * Whatever the server launches inherits it, so only a group whose leader the CLI started is the
- * server itself. Windows has no groups: there it is the process an unmarked CLI started.
+ * Whatever the server launches inherits it, in its group or not, so only a group leader the CLI
+ * started is the server itself. Windows has no groups: there it is what an unmarked CLI started.
  */
 export const AGENT_MCP_SERVER_ENV = "T3CODE_MCP_SERVER";
 
@@ -687,16 +687,16 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         const stat = yield* readStat(cliPid);
         const leader = stat === null || stat.group === cliPid ? stat : yield* readStat(stat.group);
         return {
-          leader,
+          stat,
           isAgentCli:
             isServerSpawnedChild(stat?.parent ?? null, process.pid, launcherPid) ||
             isServerSpawnedChild(leader?.parent ?? null, process.pid, launcherPid),
         };
       });
-      const { leader, isAgentCli } = yield* readAgentCli(pid);
+      const { stat, isAgentCli } = yield* readAgentCli(pid);
       const startedByAgentCli =
-        !isAgentCli && leader !== null && hasProcEnvironMcpServer(environ)
-          ? (yield* readAgentCli(leader.parent)).isAgentCli
+        !isAgentCli && stat?.group === pid && hasProcEnvironMcpServer(environ)
+          ? (yield* readAgentCli(stat.parent)).isAgentCli
           : false;
       return [pid, { threadId, isAgentCli: isAgentCli || startedByAgentCli }] as const;
     });
@@ -730,8 +730,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         rows.get(group)?.parent ?? leaderParents.get(group) ?? null;
       const starterPids = [
         ...new Set(
-          [...rows.values()].flatMap(({ group, threadId, mcpServer }) =>
-            threadId !== null && mcpServer ? (leaderParent(group) ?? []) : [],
+          [...rows].flatMap(([pid, { parent, group, threadId, mcpServer }]) =>
+            threadId !== null && mcpServer && group === pid ? parent : [],
           ),
         ),
       ];
@@ -745,8 +745,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       const starterLeaderParents = yield* readParents([
         ...new Set([...starters.values()].flatMap((row) => (row.pgid === row.pid ? [] : row.pgid))),
       ]);
-      const startedByAgentCli = (group: number) => {
-        const starter = starters.get(leaderParent(group) ?? Number.NaN);
+      const startedByAgentCli = (parent: number) => {
+        const starter = starters.get(parent);
         return (
           starter !== undefined &&
           (isServerSpawnedChild(starter.ppid, process.pid, launcherPid) ||
@@ -767,7 +767,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                 isAgentCli:
                   isServerSpawnedChild(parent, process.pid, launcherPid) ||
                   isServerSpawnedChild(leaderParent(group), process.pid, launcherPid) ||
-                  (mcpServer && startedByAgentCli(group)),
+                  (mcpServer && group === pid && startedByAgentCli(parent)),
               },
         ]),
       );
