@@ -44,7 +44,7 @@ export const HZ_CSS = `
 .hz-exit{animation:hzOut 240ms ease forwards;pointer-events:none}
 .hz-abs{position:absolute}
 
-.hz-mono{font-family:${MONO};font-feature-settings:normal;font-weight:500;text-transform:uppercase;letter-spacing:.1em;font-size:clamp(10.5px,.9cqw,14px);line-height:1;color:rgba(245,246,248,.56);white-space:nowrap}
+.hz-mono{font-family:${MONO};font-feature-settings:normal;font-weight:500;text-transform:uppercase;letter-spacing:.1em;font-size:clamp(14px,1.2cqw,18px);line-height:1;color:rgba(245,246,248,.56);white-space:nowrap}
 .hz-mono b{font-weight:500;color:rgba(245,246,248,.92)}
 .hz-copy{position:absolute;left:var(--hz-m);right:var(--hz-m);top:clamp(74px,12.5cqh,138px)}
 .hz-hero{font-weight:600;letter-spacing:-.05em;line-height:1;font-size:clamp(84px,min(21cqw,33cqh),400px);margin-left:-.03em;white-space:nowrap}
@@ -54,6 +54,7 @@ export const HZ_CSS = `
 .hz-gap{margin-top:clamp(12px,2cqh,22px)}
 @container hz (aspect-ratio < 1){
   .hz-copy{top:clamp(64px,12cqh,130px)}
+  .hz-mono{font-size:clamp(10.5px,2.7cqw,13px)}
   .hz-hero{font-size:clamp(76px,min(25cqw,15cqh),170px)}
   .hz-headline{font-size:clamp(52px,min(19.5cqw,11cqh),130px)}
   .hz-statement{font-size:clamp(18px,min(5.4cqw,3.4cqh),34px)}

@@ -179,7 +179,8 @@ const HG_CSS = `
 .hg-num{font-variant-numeric:tabular-nums}
 
 .hg-rule{position:absolute;left:0;width:100%;background:var(--hg-ink)}
-.hg-pill{display:inline-flex;align-items:center;height:28px;padding:0 11px;border-radius:10px;background:var(--hg-ink)}
+.hg-pill{display:inline-flex;align-items:center;height:36px;padding:0 15px;border-radius:10px;background:var(--hg-ink)}
+@container hz (aspect-ratio < 1){.hg-pill{height:28px;padding:0 10px;border-radius:8px}}
 .hg-root .hg-pill .hz-mono{color:var(--hg-bg)}
 .hg-root .hz-usage-cta{background:var(--hg-ink);color:var(--hg-bg);border:0;font-weight:600;backdrop-filter:none;-webkit-backdrop-filter:none}
 .hg-root .hz-usage-cta:hover{opacity:.88}
