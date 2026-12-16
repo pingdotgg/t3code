@@ -1355,14 +1355,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
   const [hasWrappedPrompt, observeWrappedPrompt] = useComposerMultilinePrompt();
   const hasMultilinePrompt = prompt.includes("\n") || hasWrappedPrompt;
+  const hiddenThread = use(HiddenThreadContext);
+  // Voice mode belongs to a thread, so a draft or a queued-message edit does not offer it.
+  const voiceModeThreadRef =
+    routeKind === "server" && typeof composerDraftTarget !== "string" && !hiddenThread
+      ? routeThreadRef
+      : null;
+  const voiceMode = useComposerVoiceMode(voiceModeThreadRef);
   // A pending question stays expanded: its card moves into the banner dock,
   // so collapsing would leave the surface empty and squashed beneath it.
+  // Voice mode stays expanded too: its status and its way out sit in the controls row.
   const isComposerCollapsedMobile =
     isMobileViewport &&
     !forceExpandedOnMobile &&
     !isComposerFocused &&
     !hasMultilinePrompt &&
-    pendingUserInputs.length === 0;
+    pendingUserInputs.length === 0 &&
+    voiceMode === null;
 
   const composerEditorRef = useRef<ComposerPromptEditorHandle>(null);
   const footerStopRef = useRef<ComposerStopHandle>(null);
@@ -1387,7 +1396,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
 
   const backgroundThread = use(BackgroundThreadContext);
-  const hiddenThread = use(HiddenThreadContext);
   // The window that shows this composer: a thread pop-out's keys and focus are its own.
   const view = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to keydown, window blur and the desktop paste-as-text event to arm plain-text paste
@@ -2415,12 +2423,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerSuggestionsVisible =
     composerMenuOpen && !hiddenThread && !speechInput.freezesEditor;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
-  // Voice mode belongs to a thread, so a draft or a queued-message edit does not offer it.
-  const voiceModeThreadRef =
-    routeKind === "server" && typeof composerDraftTarget !== "string" && !hiddenThread
-      ? routeThreadRef
-      : null;
-  const voiceMode = useComposerVoiceMode(voiceModeThreadRef);
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,

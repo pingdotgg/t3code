@@ -262,7 +262,7 @@ function onTurn(state: OnState, turn: VoiceModeTurn, at: number): VoiceModeTrans
       if (state.reason === "approval" || state.reason === "input")
         return turn.request === null
           ? followRun(context, state.runId, at)
-          : stay({ ...state, turn });
+          : stay({ ...state, turn, reason: turn.request });
       return stay({ ...state, turn });
     case "speaking":
       return started
