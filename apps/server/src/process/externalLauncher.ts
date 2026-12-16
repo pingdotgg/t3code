@@ -542,6 +542,9 @@ function configuredCustomEditorCommand(
   return args;
 }
 
+export const isCustomEditorConfigured = (template: ReadonlyArray<string>) =>
+  configuredCustomEditorCommand(template) !== undefined;
+
 // A lone placeholder without a value is dropped; inside a larger argument it becomes "".
 function buildCustomEditorLaunch(
   command: ReadonlyArray<string>,

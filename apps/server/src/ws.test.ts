@@ -2137,6 +2137,84 @@ it.effect(
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
+it.effect(
+  "subscribeServerConfig pushes editors when the custom editor is configured or cleared",
+  () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const settingsSubscribed = yield* Deferred.make<void>();
+      const settingsChanges = settings.subscribeChanges.pipe(
+        Effect.tap(() => Deferred.succeed(settingsSubscribed, undefined)),
+      );
+      const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const configRpcServices = Layer.mergeAll(
+        layerServerConfigRpcServices("config-custom-editor"),
+        Layer.succeed(ServerSettings.ServerSettingsService, {
+          ...settings,
+          streamChanges: Stream.unwrap(settingsChanges),
+          subscribeChanges: settingsChanges,
+        }),
+      );
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsSubscribeServerConfigRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Chunk"
+              ? Effect.forEach(response.values, (event) => Queue.offer(responses, event), {
+                  discard: true,
+                })
+              : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("config-custom-editor").pipe(Layer.provide(configRpcServices)),
+        ),
+      );
+      const requestId = RpcMessage.RequestId("config-custom-editor");
+      const acknowledge = server.write(0, { _tag: "Ack", requestId });
+      yield* server.write(0, {
+        _tag: "Request",
+        id: requestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: { discoveryDeltas: true },
+        headers: Headers.empty,
+      });
+      const snapshot = yield* Queue.take(responses);
+      if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
+      assert.deepEqual(snapshot.config.availableEditors, []);
+      yield* acknowledge;
+      yield* Deferred.await(settingsSubscribed);
+
+      const nextEditors = Effect.gen(function* () {
+        assert.equal((yield* Queue.take(responses)).type, "settingsUpdated");
+        yield* acknowledge;
+        const event = yield* Queue.take(responses);
+        yield* acknowledge;
+        return event;
+      });
+
+      yield* settings.updateSettings({ customEditorCommand: ["my-editor", "{path}"] });
+      assert.deepEqual(yield* nextEditors, {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { availableEditors: ["custom"] },
+      });
+
+      // An unchanged configured state sends no editors; the next event is the clear's.
+      yield* settings.updateSettings({ customEditorCommand: ["other-editor", "{path}"] });
+      yield* settings.updateSettings({ customEditorCommand: [] });
+      assert.equal((yield* Queue.take(responses)).type, "settingsUpdated");
+      yield* acknowledge;
+      assert.deepEqual(yield* nextEditors, {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { availableEditors: [] },
+      });
+      yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
 it.effect("access changes made while the snapshot loads reach the client after it", () =>
   Effect.gen(function* () {
     const pairingChanges = yield* PubSub.unbounded<PairingGrantStore.BootstrapCredentialChange>();
