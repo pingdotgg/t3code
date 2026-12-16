@@ -25,6 +25,7 @@ function setMinimapAudioSync(enabled: boolean) {
   unsaved =
     readLocalStorageValue(key, isElectron, Schema.Boolean) === enabled ? undefined : enabled;
   for (const listener of unsavedListeners) listener();
+  if (!enabled) session?.controller.abort();
 }
 
 export function useMinimapAudioSync() {
@@ -33,13 +34,32 @@ export function useMinimapAudioSync() {
   return [pending ?? stored, setMinimapAudioSync] as const;
 }
 
+// Keep a granted stream briefly across blur/refocus from permission dialogs or
+// minimap remounts on thread switches so we don't tear down and re-request in a loop.
+const RELEASE_GRACE_MS = 1_000;
+
 // The main window, linked threads and pop-outs share one renderer and one audio stream.
 const rails = new Set<HTMLElement>();
 interface Session {
   controller: AbortController;
   requesting: boolean;
+  releaseTimer: ReturnType<typeof setTimeout> | undefined;
 }
 let session: Session | undefined;
+
+function cancelRelease(current: Session) {
+  if (current.releaseTimer === undefined) return;
+  clearTimeout(current.releaseTimer);
+  current.releaseTimer = undefined;
+}
+
+function scheduleRelease(current: Session) {
+  if (current.releaseTimer !== undefined || current.controller.signal.aborted) return;
+  current.releaseTimer = setTimeout(() => {
+    current.releaseTimer = undefined;
+    if (rails.size === 0) current.controller.abort();
+  }, RELEASE_GRACE_MS);
+}
 
 // Compare each band to its recent energy so drums and quieter transients both register.
 // Never connect to the destination: the system is already playing this audio.
@@ -56,6 +76,7 @@ function observeBeats(context: AudioContext, stream: MediaStream) {
     .slice(1)
     .map((end, i) => ({ start: edges[i] ?? 1, end, peak: 0, mean: 0, level: 0 }));
   const timer = setInterval(() => {
+    if (rails.size === 0) return;
     analyser.getFloatFrequencyData(bins);
     for (const band of bands) {
       let power = 0;
@@ -98,11 +119,12 @@ async function syncSystemAudio(current: Session, stop: () => void) {
   } as MediaStreamConstraints);
   for (const video of stream.getVideoTracks()) video.stop();
   current.requesting = false;
-  // A system permission dialog can briefly blur the window. Share the pending
-  // request across refocus, but never keep a stream if the rail has gone away.
-  if (rails.size === 0) current.controller.abort();
+  if (signal.aborted) {
+    for (const audio of stream.getAudioTracks()) audio.stop();
+    return;
+  }
   const [track] = stream.getAudioTracks();
-  if (signal.aborted || track?.label !== "System Audio" || track.readyState !== "live") {
+  if (track?.label !== "System Audio" || track.readyState !== "live") {
     for (const audio of stream.getAudioTracks()) audio.stop();
     throw new Error("System audio unavailable");
   }
@@ -110,8 +132,9 @@ async function syncSystemAudio(current: Session, stop: () => void) {
   track.addEventListener("ended", stop, { signal });
   const context = new AudioContext();
   signal.addEventListener("abort", () => void context.close(), { once: true });
+  if (rails.size === 0) scheduleRelease(current);
   await context.resume();
-  signal.throwIfAborted();
+  if (signal.aborted) return;
   signal.addEventListener("abort", observeBeats(context, stream), { once: true });
 }
 
@@ -120,13 +143,17 @@ export function setMinimapAudioActive(rail: HTMLElement, active: boolean) {
     if (!rails.delete(rail)) return;
     rail.removeAttribute("data-system-audio");
     for (let i = 0; i < 6; i++) rail.style.removeProperty(`--beat-${i}`);
-    if (rails.size === 0 && session && !session.requesting) session.controller.abort();
+    if (rails.size === 0 && session && !session.requesting) scheduleRelease(session);
     return;
   }
   rails.add(rail);
-  if (session) return;
+  if (session) {
+    cancelRelease(session);
+    return;
+  }
   const controller = new AbortController();
-  session = { controller, requesting: true };
+  const current: Session = { controller, requesting: true, releaseTimer: undefined };
+  session = current;
   const { signal } = controller;
   const fail = async () => {
     if (signal.aborted) return;
@@ -148,9 +175,10 @@ export function setMinimapAudioActive(rail: HTMLElement, active: boolean) {
     "abort",
     () => {
       clearTimeout(timeout);
-      session = undefined;
+      cancelRelease(current);
+      if (session === current) session = undefined;
     },
     { once: true },
   );
-  void syncSystemAudio(session, () => void fail()).then(() => clearTimeout(timeout), fail);
+  void syncSystemAudio(current, () => void fail()).then(() => clearTimeout(timeout), fail);
 }

@@ -1,0 +1,184 @@
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+interface FakeTrack {
+  label: string;
+  readyState: MediaStreamTrackState;
+  stop: ReturnType<typeof vi.fn<() => void>>;
+  addEventListener: ReturnType<typeof vi.fn>;
+}
+
+function createFakeTrack(label: string, readyState: MediaStreamTrackState = "live"): FakeTrack {
+  const track: FakeTrack = {
+    label,
+    readyState,
+    stop: vi.fn(() => {
+      track.readyState = "ended";
+    }),
+    addEventListener: vi.fn(),
+  };
+  return track;
+}
+
+function createFakeStream(audioTracks: FakeTrack[], videoTracks: FakeTrack[] = []) {
+  return {
+    getAudioTracks: () => audioTracks,
+    getVideoTracks: () => videoTracks,
+  } as unknown as MediaStream;
+}
+
+function createFakeRail() {
+  return {
+    matches: () => false,
+    removeAttribute: vi.fn(),
+    toggleAttribute: vi.fn(),
+    style: {
+      removeProperty: vi.fn(),
+      setProperty: vi.fn(),
+    },
+  } as unknown as HTMLElement;
+}
+
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    clear: () => map.clear(),
+    getItem: (k) => map.get(k) ?? null,
+    key: (index) => [...map.keys()][index] ?? null,
+    get length() {
+      return map.size;
+    },
+    removeItem: (k) => {
+      map.delete(k);
+    },
+    setItem: (k, v) => {
+      map.set(k, v);
+    },
+  };
+}
+
+class FakeAudioContext {
+  sampleRate = 48_000;
+  close = vi.fn(() => Promise.resolve());
+  resume = vi.fn(() => Promise.resolve());
+  createAnalyser() {
+    return {
+      fftSize: 2048,
+      frequencyBinCount: 1024,
+      smoothingTimeConstant: 0,
+      getFloatFrequencyData: vi.fn(),
+    };
+  }
+  createMediaStreamSource() {
+    return { connect: vi.fn() };
+  }
+}
+
+async function setupMinimapAudioSync(
+  getUserMedia: ReturnType<typeof vi.fn<() => Promise<MediaStream>>>,
+) {
+  vi.resetModules();
+  const storage = createMemoryStorage();
+  vi.stubGlobal("window", {
+    desktopBridge: {},
+    localStorage: storage,
+    dispatchEvent: vi.fn(),
+  });
+  vi.stubGlobal("navigator", {
+    userAgent: "",
+    platform: "",
+    mediaDevices: { getUserMedia },
+  });
+  vi.stubGlobal("AudioContext", FakeAudioContext);
+  const { toastManager } = await import("../ui/toast");
+  const toastSpy = vi.spyOn(toastManager, "add").mockImplementation(() => "");
+  const mod = await import("./minimapAudioSync");
+  return { ...mod, storage, toastSpy };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("setMinimapAudioActive", () => {
+  it("reuses a granted stream across permission-dialog blur and refocus instead of looping", async () => {
+    vi.useFakeTimers();
+    const { promise, resolve } = Promise.withResolvers<MediaStream>();
+    const getUserMedia = vi.fn(() => promise);
+    const { setMinimapAudioActive } = await setupMinimapAudioSync(getUserMedia);
+    const rail = createFakeRail();
+    const audioTrack = createFakeTrack("System Audio");
+    const videoTrack = createFakeTrack("Screen");
+
+    setMinimapAudioActive(rail, true);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+    // Permission dialog / portal picker opens and blurs the window while request is pending.
+    setMinimapAudioActive(rail, false);
+
+    // Request resolves while window is still blurred; stopping video closes the picker.
+    resolve(createFakeStream([audioTrack], [videoTrack]));
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(videoTrack.stop).toHaveBeenCalledTimes(1);
+    expect(audioTrack.stop).not.toHaveBeenCalled();
+
+    // Window regains focus right after the picker closes.
+    setMinimapAudioActive(rail, true);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+    // Truly leaving the window releases the stream after the grace window.
+    setMinimapAudioActive(rail, false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(audioTrack.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables sync when an unavailable stream resolves while the window is blurred", async () => {
+    vi.useFakeTimers();
+    const { promise, resolve } = Promise.withResolvers<MediaStream>();
+    const getUserMedia = vi.fn(() => promise);
+    const { setMinimapAudioActive, storage, toastSpy } = await setupMinimapAudioSync(getUserMedia);
+    const rail = createFakeRail();
+    const audioTrack = createFakeTrack("Built-in Microphone");
+    const videoTrack = createFakeTrack("Screen");
+
+    setMinimapAudioActive(rail, true);
+    // Dialog blurs the window before getUserMedia settles with a non-system-audio track.
+    setMinimapAudioActive(rail, false);
+
+    resolve(createFakeStream([audioTrack], [videoTrack]));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(audioTrack.stop).toHaveBeenCalledTimes(1);
+    expect(storage.getItem("t3code.minimapSystemAudio")).toBe("false");
+    expect(toastSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the active stream across a brief minimap remount", async () => {
+    vi.useFakeTimers();
+    const audioTrack = createFakeTrack("System Audio");
+    const getUserMedia = vi.fn(() => Promise.resolve(createFakeStream([audioTrack])));
+    const { setMinimapAudioActive } = await setupMinimapAudioSync(getUserMedia);
+    const railA = createFakeRail();
+    const railB = createFakeRail();
+
+    setMinimapAudioActive(railA, true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+    // Switching threads unmounts railA before railB reports intersection on the next frame.
+    setMinimapAudioActive(railA, false);
+    await vi.advanceTimersByTimeAsync(50);
+    setMinimapAudioActive(railB, true);
+
+    expect(audioTrack.stop).not.toHaveBeenCalled();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+    setMinimapAudioActive(railB, false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(audioTrack.stop).toHaveBeenCalledTimes(1);
+  });
+});
