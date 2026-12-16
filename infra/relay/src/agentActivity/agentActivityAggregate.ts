@@ -116,14 +116,21 @@ export function makeAggregateState(input: {
   const recentTerminalStates = input.activeStates
     .filter((state) => isRecentTerminalState(state, input.nowMs))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  // Alerts only see displayed rows, so active rows must not crowd out a terminal row that can still alert.
-  const alertableTerminalCount = recentTerminalStates
-    .filter((state) => isFreshTerminalNotification(state.updatedAt, input.nowMs))
-    .slice(0, MAX_ACTIVITY_ROWS).length;
+  // Alerts only see displayed rows: keep attention rows first, then terminal rows that can still alert.
+  const sortedActiveStates = activeStates.toSorted(
+    (a, b) => activityPhasePriority(a.phase) - activityPhasePriority(b.phase),
+  );
+  const attentionCount = sortedActiveStates.filter(
+    (state) => activityPhasePriority(state.phase) === 0,
+  ).length;
+  const alertableTerminalCount = recentTerminalStates.filter((state) =>
+    isFreshTerminalNotification(state.updatedAt, input.nowMs),
+  ).length;
   const displayedStates = [
-    ...activeStates
-      .toSorted((a, b) => activityPhasePriority(a.phase) - activityPhasePriority(b.phase))
-      .slice(0, MAX_ACTIVITY_ROWS - alertableTerminalCount),
+    ...sortedActiveStates.slice(
+      0,
+      Math.max(attentionCount, MAX_ACTIVITY_ROWS - alertableTerminalCount),
+    ),
     ...recentTerminalStates,
   ].slice(0, MAX_ACTIVITY_ROWS);
   const updatedAt = [...activeStates, ...recentTerminalStates].reduce((latest, state) =>

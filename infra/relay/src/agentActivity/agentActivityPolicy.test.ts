@@ -71,6 +71,23 @@ describe("shared agent activity policy", () => {
     },
   );
 
+  it.each(["waiting_for_approval", "waiting_for_input"] as const)(
+    "alerts on %s while five threads have just finished",
+    (phase) => {
+      const finished = Array.from({ length: 5 }, (_, i) => ({
+        ...state,
+        threadId: ThreadId.make(`finished-${i}`),
+        phase: "completed" as const,
+      }));
+      const previousAggregate = aggregate([...finished, state]);
+      const nextAggregate = aggregate([...finished, { ...state, phase }]);
+      expect(nextAggregate.activities[0]).toMatchObject({ threadId: state.threadId, phase });
+      expect(
+        attentionTransitionRows({ previousAggregate, nextAggregate, preferences }),
+      ).toMatchObject([{ threadId: state.threadId, phase }]);
+    },
+  );
+
   it("allows fresh unobserved completions for events, but not reconciliation or repeats", () => {
     const previousAggregate = aggregate([
       { ...state, threadId: ThreadId.make("old"), phase: "completed" },
