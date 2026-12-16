@@ -93,6 +93,11 @@ function trackImport<Input extends { readonly key: string }, Result>(
   };
 }
 
+/** Holds the draft's send until `run` settles, like an attachment import. */
+export function trackDraftImport<Result>(key: string, run: () => Promise<Result>) {
+  return trackImport(run)({ key });
+}
+
 export function useDraftImportsPending(key: string): boolean {
   return useAtomValue(pendingImportsAtom(key)) > 0;
 }
@@ -379,6 +384,14 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
   const attachments = readDraftAttachments(key);
   setDraft(key, environmentId, EMPTY);
   discardAttachmentFiles(attachments);
+}
+
+/** Moves `from`'s attachments behind `to`'s, keeping their files and uploads. */
+export function moveDraftAttachments(from: string, to: string, environmentId: EnvironmentId): void {
+  const attachments = readDraftAttachments(from);
+  if (attachments.length === 0) return;
+  setDraft(to, environmentId, [...readDraftAttachments(to), ...attachments]);
+  setDraft(from, environmentId, EMPTY);
 }
 
 /** Puts attachments back in the draft ahead of any picked since, e.g. after a failed send. */

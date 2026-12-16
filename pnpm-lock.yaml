@@ -461,12 +461,12 @@ patchedDependencies:
   nitro-ui-bundler@0.6.1: a551ae293bb32cf2aef5361ecdf9dad3bc8bfe325b29265652c47e6e06c7d22d
   nitro-ui-cli@0.6.1: 09b0db0e69af859c6ad78f54552a1ecc40fa8926872911db771d02298eba1fcc
   nitro-ui-dev@0.6.1: 3181fd30580eb6d844ddde83bbbea197c33dd4dcbfe9d8b369403834dc1860de
-  nitro-ui-navigation@0.6.1: 18e0fb0cfb4c668e9d2f85827a497ce69ba1c4df71c3adb7a5ea6ec292ec675c
-  nitro-ui-renderer@0.6.1: a888bb2627ec93f4e81edcbf84f4cbcee6980bcb6406b8856cc33bdc0f522f53
+  nitro-ui-navigation@0.6.1: a1177835ea322f86735bc1f8d5f158712b97972dcc98a89605506f7be3737cae
+  nitro-ui-renderer@0.6.1: 2e91cba9e49ae2ceede8c5fc6bd923f32de11eb468e160b814dee850aa83ccd8
   nitro-ui-runtime@0.6.1: 8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718
   node-pty@1.2.0-beta.15: baeeeb71bb6889010408bed607ca71f8699497fc26ca4cc7e0eefd006a806eff
   react-native-gesture-handler@3.5.0: 171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98
-  react-native-image-viewing@0.2.2: 33fa15c27a8814179b75b49b54004c7d2575e1a76db3988815d5c1253e04905a
+  react-native-image-viewing@0.2.2: b70ddce65547daead76b04b418af905d20e0e6da79696052db8063feb43a114c
   react-native-keyboard-controller@1.23.0: 2ed70ef8fcad54320fc4028dc81b1a4f9df88d5c5add79631462bdd4d24ab13b
   react-native-pdf-jsi@6.1.0: 2e980978f88618be428bd6a0db6d191b9105f18bf78815525012d6ad580dc22c
   react-native-reanimated@4.8.0: db905565fb5bd6f0fa7196d5bc417466556aba0abcd81487e84e8e1d1a2f68f7
@@ -860,7 +860,7 @@ importers:
         version: 3.5.0(patch_hash=171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       react-native-image-viewing:
         specifier: 0.2.2
-        version: 0.2.2(patch_hash=33fa15c27a8814179b75b49b54004c7d2575e1a76db3988815d5c1253e04905a)(expo-image@58.0.18(12503aa6a87574a36af5c410483c6fdb))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        version: 0.2.2(patch_hash=b70ddce65547daead76b04b418af905d20e0e6da79696052db8063feb43a114c)(expo-image@58.0.18(12503aa6a87574a36af5c410483c6fdb))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       react-native-keyboard-controller:
         specifier: 1.23.0
         version: 1.23.0(patch_hash=2ed70ef8fcad54320fc4028dc81b1a4f9df88d5c5add79631462bdd4d24ab13b)(75292069050aecec31b4c862300e8d05)
@@ -1020,10 +1020,10 @@ importers:
         version: 0.6.1(@types/react@19.3.0)
       nitro-ui-navigation:
         specifier: 0.6.1
-        version: 0.6.1(patch_hash=18e0fb0cfb4c668e9d2f85827a497ce69ba1c4df71c3adb7a5ea6ec292ec675c)(@types/react@19.3.0)
+        version: 0.6.1(patch_hash=a1177835ea322f86735bc1f8d5f158712b97972dcc98a89605506f7be3737cae)(@types/react@19.3.0)
       nitro-ui-renderer:
         specifier: 0.6.1
-        version: 0.6.1(patch_hash=a888bb2627ec93f4e81edcbf84f4cbcee6980bcb6406b8856cc33bdc0f522f53)(@types/react@19.3.0)
+        version: 0.6.1(patch_hash=2e91cba9e49ae2ceede8c5fc6bd923f32de11eb468e160b814dee850aa83ccd8)(@types/react@19.3.0)
       nitro-ui-runtime:
         specifier: 0.6.1
         version: 0.6.1(patch_hash=8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718)
@@ -1051,7 +1051,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.6.1
-        version: 0.6.1(patch_hash=a888bb2627ec93f4e81edcbf84f4cbcee6980bcb6406b8856cc33bdc0f522f53)(@types/react@19.3.0)
+        version: 0.6.1(patch_hash=2e91cba9e49ae2ceede8c5fc6bd923f32de11eb468e160b814dee850aa83ccd8)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Highlights:
     dependencies:
@@ -1066,7 +1066,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.6.1
-        version: 0.6.1(patch_hash=a888bb2627ec93f4e81edcbf84f4cbcee6980bcb6406b8856cc33bdc0f522f53)(@types/react@19.3.0)
+        version: 0.6.1(patch_hash=2e91cba9e49ae2ceede8c5fc6bd923f32de11eb468e160b814dee850aa83ccd8)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Platform:
     dependencies:
@@ -1081,7 +1081,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.6.1
-        version: 0.6.1(patch_hash=a888bb2627ec93f4e81edcbf84f4cbcee6980bcb6406b8856cc33bdc0f522f53)(@types/react@19.3.0)
+        version: 0.6.1(patch_hash=2e91cba9e49ae2ceede8c5fc6bd923f32de11eb468e160b814dee850aa83ccd8)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Terminal:
     dependencies:
@@ -1090,7 +1090,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.6.1
-        version: 0.6.1(patch_hash=a888bb2627ec93f4e81edcbf84f4cbcee6980bcb6406b8856cc33bdc0f522f53)(@types/react@19.3.0)
+        version: 0.6.1(patch_hash=2e91cba9e49ae2ceede8c5fc6bd923f32de11eb468e160b814dee850aa83ccd8)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3UIKit:
     dependencies:
@@ -1099,7 +1099,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.6.1
-        version: 0.6.1(patch_hash=a888bb2627ec93f4e81edcbf84f4cbcee6980bcb6406b8856cc33bdc0f522f53)(@types/react@19.3.0)
+        version: 0.6.1(patch_hash=2e91cba9e49ae2ceede8c5fc6bd923f32de11eb468e160b814dee850aa83ccd8)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Voice:
     dependencies:
@@ -25542,7 +25542,7 @@ snapshots:
       nitro-networking: 0.6.1
       nitro-ui-core: 0.6.1
       nitro-ui-dev: 0.6.1(patch_hash=3181fd30580eb6d844ddde83bbbea197c33dd4dcbfe9d8b369403834dc1860de)
-      nitro-ui-renderer: 0.6.1(patch_hash=a888bb2627ec93f4e81edcbf84f4cbcee6980bcb6406b8856cc33bdc0f522f53)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.6.1(patch_hash=2e91cba9e49ae2ceede8c5fc6bd923f32de11eb468e160b814dee850aa83ccd8)(@types/react@19.3.0)
       nitro-ui-runtime: 0.6.1(patch_hash=8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718)
       oxc-transform-react: 0.156.0
       oxc-walker: 1.1.1(@oxc-project/types@0.161.0)(oxc-parser@0.161.0)(rolldown@1.3.4)
@@ -25566,8 +25566,8 @@ snapshots:
       nitro-ui-harness: 0.6.1(@oxc-project/types@0.161.0)(@types/react@19.3.0)(oxc-parser@0.161.0)
       nitro-ui-layout: 0.6.1
       nitro-ui-layout-starlight: 0.6.1
-      nitro-ui-navigation: 0.6.1(patch_hash=18e0fb0cfb4c668e9d2f85827a497ce69ba1c4df71c3adb7a5ea6ec292ec675c)(@types/react@19.3.0)
-      nitro-ui-renderer: 0.6.1(patch_hash=a888bb2627ec93f4e81edcbf84f4cbcee6980bcb6406b8856cc33bdc0f522f53)(@types/react@19.3.0)
+      nitro-ui-navigation: 0.6.1(patch_hash=a1177835ea322f86735bc1f8d5f158712b97972dcc98a89605506f7be3737cae)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.6.1(patch_hash=2e91cba9e49ae2ceede8c5fc6bd923f32de11eb468e160b814dee850aa83ccd8)(@types/react@19.3.0)
       nitro-ui-runtime: 0.6.1(patch_hash=8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718)
       nitrogen: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       zod: 4.6.7
@@ -25587,7 +25587,7 @@ snapshots:
   nitro-ui-glass@0.6.1(@types/react@19.3.0):
     dependencies:
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
-      nitro-ui-renderer: 0.6.1(patch_hash=a888bb2627ec93f4e81edcbf84f4cbcee6980bcb6406b8856cc33bdc0f522f53)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.6.1(patch_hash=2e91cba9e49ae2ceede8c5fc6bd923f32de11eb468e160b814dee850aa83ccd8)(@types/react@19.3.0)
       react: 19.3.0
     transitivePeerDependencies:
       - '@types/react'
@@ -25598,7 +25598,7 @@ snapshots:
       nitro-ui-bundler: 0.6.1(patch_hash=a551ae293bb32cf2aef5361ecdf9dad3bc8bfe325b29265652c47e6e06c7d22d)(@oxc-project/types@0.161.0)(@types/react@19.3.0)(oxc-parser@0.161.0)
       nitro-ui-core: 0.6.1
       nitro-ui-dev: 0.6.1(patch_hash=3181fd30580eb6d844ddde83bbbea197c33dd4dcbfe9d8b369403834dc1860de)
-      nitro-ui-renderer: 0.6.1(patch_hash=a888bb2627ec93f4e81edcbf84f4cbcee6980bcb6406b8856cc33bdc0f522f53)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.6.1(patch_hash=2e91cba9e49ae2ceede8c5fc6bd923f32de11eb468e160b814dee850aa83ccd8)(@types/react@19.3.0)
       nitro-ui-runtime: 0.6.1(patch_hash=8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718)
       react: 19.3.0
       rolldown: 1.3.4
@@ -25614,18 +25614,18 @@ snapshots:
 
   nitro-ui-layout@0.6.1: {}
 
-  nitro-ui-navigation@0.6.1(patch_hash=18e0fb0cfb4c668e9d2f85827a497ce69ba1c4df71c3adb7a5ea6ec292ec675c)(@types/react@19.3.0):
+  nitro-ui-navigation@0.6.1(patch_hash=a1177835ea322f86735bc1f8d5f158712b97972dcc98a89605506f7be3737cae)(@types/react@19.3.0):
     dependencies:
       '@react-navigation/core': 7.24.0(react@19.3.0)
       '@react-navigation/routers': 7.6.5
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
-      nitro-ui-renderer: 0.6.1(patch_hash=a888bb2627ec93f4e81edcbf84f4cbcee6980bcb6406b8856cc33bdc0f522f53)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.6.1(patch_hash=2e91cba9e49ae2ceede8c5fc6bd923f32de11eb468e160b814dee850aa83ccd8)(@types/react@19.3.0)
       react: 19.3.0
       sf-symbols-typescript: 2.2.0
     transitivePeerDependencies:
       - '@types/react'
 
-  nitro-ui-renderer@0.6.1(patch_hash=a888bb2627ec93f4e81edcbf84f4cbcee6980bcb6406b8856cc33bdc0f522f53)(@types/react@19.3.0):
+  nitro-ui-renderer@0.6.1(patch_hash=2e91cba9e49ae2ceede8c5fc6bd923f32de11eb468e160b814dee850aa83ccd8)(@types/react@19.3.0):
     dependencies:
       '@types/react-reconciler': 0.34.1(@types/react@19.3.0)
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
@@ -26650,7 +26650,7 @@ snapshots:
       react: 19.3.0
       react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
 
-  react-native-image-viewing@0.2.2(patch_hash=33fa15c27a8814179b75b49b54004c7d2575e1a76db3988815d5c1253e04905a)(expo-image@58.0.18(12503aa6a87574a36af5c410483c6fdb))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0):
+  react-native-image-viewing@0.2.2(patch_hash=b70ddce65547daead76b04b418af905d20e0e6da79696052db8063feb43a114c)(expo-image@58.0.18(12503aa6a87574a36af5c410483c6fdb))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0):
     dependencies:
       expo-image: 58.0.18(12503aa6a87574a36af5c410483c6fdb)
       react: 19.3.0

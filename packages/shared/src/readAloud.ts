@@ -18,7 +18,7 @@ const parser = unified().use(remarkParse).use(remarkGfm).use(remarkCodexDirectiv
 const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
 
 // Already ends a sentence, allowing closing quotes or brackets after the punctuation.
-const SENTENCE_END = /[.!?؟۔।॥…:;。！？：；]["'”’)\]]*$/u;
+const SENTENCE_END = /[.!?؟۔।॥…:;。！？：；]["'”’)\]）」』]*$/u;
 const SPACE = /\s/;
 // Words split at spaces and after a Chinese or Japanese sentence end, which no space follows.
 // One closing mark of any kind, then only directional ones: a second straight quote may open the next sentence.
@@ -477,7 +477,9 @@ const MAX_LEAD_IN = 400;
  */
 export function readAloudSentenceStart(text: string, at: number) {
   const ends = [
-    ...text.slice(0, at).matchAll(/[.!?؟۔।॥]\s+|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu),
+    ...text
+      .slice(0, at)
+      .matchAll(/[.!?]["'”’)\]]*\s+|[؟۔।॥]\s+|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu),
   ];
   const end = ends.at(-1);
   const start = end ? end.index + end[0].length : 0;
