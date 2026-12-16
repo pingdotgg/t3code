@@ -22,9 +22,9 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 export const TURN_CHECK_MAX_RETRIES = 2;
-export const TURN_CHECK_OUTPUT_LINES = 60;
+const TURN_CHECK_OUTPUT_LINES = 60;
 const TURN_CHECK_TIMEOUT = "15 minutes";
-export const TURN_CHECK_MESSAGE_PREFIX = "turn-check:";
+const TURN_CHECK_MESSAGE_PREFIX = "turn-check:";
 
 type CheckableThread = Pick<
   OrchestrationV2AppThread,

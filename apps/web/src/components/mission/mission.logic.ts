@@ -16,10 +16,7 @@ import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 export const MISSION_GROUPS = ["needs", "working", "done", "failed"] as const;
 export type MissionGroup = (typeof MISSION_GROUPS)[number];
 
-export function resolveMissionGroup(
-  status: ThreadListStatus,
-  unread: boolean,
-): MissionGroup | null {
+function resolveMissionGroup(status: ThreadListStatus, unread: boolean): MissionGroup | null {
   switch (status) {
     case "approval":
     case "input":
