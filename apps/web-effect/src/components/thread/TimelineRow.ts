@@ -3215,6 +3215,7 @@ function renderPlan(
             Badge(h, { variant: "secondary" }).children(m(msg({ context: "badge, noun" })`Plan`)),
             Card.Title(h, { weight: "medium" })
               .attr("data-thread-find-text", "true")
+              .attr("dir", textDirection(title))
               .class("truncate")
               .children(title),
           ),
