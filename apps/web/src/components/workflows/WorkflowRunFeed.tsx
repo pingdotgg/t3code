@@ -1244,15 +1244,11 @@ function WorkflowTimeline({
   );
 }
 
-type WorkflowAgentLiveStatus = "input" | "approval" | "starting" | "working";
-
 const selectShellModelInstanceId = (shell: EnvironmentThreadShell | null) =>
   shell === null ? null : shell.modelSelection.instanceId;
 const selectShellModel = (shell: EnvironmentThreadShell | null) =>
   shell === null ? null : shell.modelSelection.model;
-const selectWorkflowAgentLiveStatus = (
-  shell: EnvironmentThreadShell | null,
-): WorkflowAgentLiveStatus => {
+const selectWorkflowAgentLiveStatus = (shell: EnvironmentThreadShell | null) => {
   if (shell?.hasPendingUserInput === true) return "input";
   if (shell?.hasPendingApprovals === true) return "approval";
   if (shell?.runtime?.status === "preparing" || shell?.runtime?.status === "starting") {
