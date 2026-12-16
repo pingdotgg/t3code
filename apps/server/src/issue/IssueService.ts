@@ -230,7 +230,7 @@ export class IssueService extends Context.Service<
      * The scope a link to the issue is stored under, and the one of a thread's `links` that already
      * names it. A git host's scope and key name one issue. A Linear or Jira key names one per
      * workspace, in the team or project its URL names, which need not be one the project is bound
-     * to: `url` gives both, and without it the workspace is the one `ref`'s project reads with.
+     * to: `url` gives both, and without it the issue is read through `ref`'s project for its URL.
      */
     readonly resolveLink: (input: {
       readonly links: ReadonlyArray<ThreadIssueLink>;
@@ -1084,8 +1084,7 @@ const make = Effect.gen(function* () {
         const parsed = parseUrl(value);
         return parsed === null ? null : (standalone?.parseIssueUrl(parsed) ?? null);
       };
-      const named = url === null ? null : parse(url);
-      if (standalone === null || (url !== null && named === null)) {
+      if (standalone === null) {
         return { scope: ref.scope, linked: links.find((link) => threadIssueKeysEqual(link, ref)) };
       }
       const key = ref.key.trim().toLowerCase();
@@ -1095,34 +1094,23 @@ const make = Effect.gen(function* () {
           link.host.trim().toLowerCase() === ref.host.trim().toLowerCase() &&
           link.key.trim().toLowerCase() === key,
       );
-      if (named !== null) {
-        const workspace = named.workspace.toLowerCase();
-        return {
-          // A moved issue's URL names another key; the link keeps the scope its own key resolved to.
-          scope:
-            named.key.toLowerCase() === key &&
-            named.scope.toLowerCase() !== ref.scope.trim().toLowerCase()
-              ? named.scope
-              : ref.scope,
-          linked: sameKey.find((link) => parse(link.url)?.workspace.toLowerCase() === workspace),
-        };
+      if (sameKey.length === 0 && url === null) return { scope: ref.scope, linked: undefined };
+      // Which workspace a project reads is not kept with a link, and a binding or credential can
+      // change after it was made: only the issue's URL, read now, names the workspace asked for.
+      const named = parse(url ?? (yield* linkMetadata(ref)).url);
+      if (named === null) {
+        return { scope: ref.scope, linked: links.find((link) => threadIssueKeysEqual(link, ref)) };
       }
-      // An account reaches one workspace, so a link read with the same account is the same issue.
-      // A project with no binding reads with the tracker's first account, as a null account does.
-      const account = (projectId: ProjectId) =>
-        listProjects({ projectId }).pipe(
-          Effect.map(
-            ({ supported }) =>
-              supported.find((project) => project.tracker === ref.tracker)?.accountId ?? null,
-          ),
-        );
-      const own = yield* account(ref.projectId);
-      for (const link of sameKey) {
-        if (link.projectId === ref.projectId || (yield* account(link.projectId)) === own) {
-          return { scope: ref.scope, linked: link };
-        }
-      }
-      return { scope: ref.scope, linked: undefined };
+      const workspace = named.workspace.toLowerCase();
+      return {
+        // A moved issue's URL names another key; the link keeps the scope its own key resolved to.
+        scope:
+          named.key.toLowerCase() === key &&
+          named.scope.toLowerCase() !== ref.scope.trim().toLowerCase()
+            ? named.scope
+            : ref.scope,
+        linked: sameKey.find((link) => parse(link.url)?.workspace.toLowerCase() === workspace),
+      };
     },
   );
 

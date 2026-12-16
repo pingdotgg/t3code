@@ -678,13 +678,17 @@ describe("issue toolkit handlers", () => {
           url: issueUrl(account === null ? "a" : "b"),
         })),
     });
-    const storedLink = (scope: string): ThreadIssueLink => ({
+    const storedLink = (
+      scope: string,
+      workspace = "a",
+      projectId: ProjectId = PROJECT_ID,
+    ): ThreadIssueLink => ({
       tracker: LINEAR,
       host: "linear.app",
       scope,
       key: "OPS-7",
-      projectId: PROJECT_ID,
-      url: issueUrl("a"),
+      projectId,
+      url: issueUrl(workspace),
       source: "agent",
       linkedAt: "2026-08-10T00:00:00.000Z",
       displayKey: "OPS-7",
@@ -737,6 +741,27 @@ describe("issue toolkit handlers", () => {
           expect((yield* harness.call("list_thread_issues", {})).issues).toHaveLength(1);
           expect((yield* harness.call("unlink_issue", target)).wasLinked).toBe(true);
           expect((yield* harness.call("list_thread_issues", {})).issues).toEqual([]);
+        }),
+      ),
+    );
+
+    // The workspace a project reads can change after a link is made, and two accounts can reach
+    // one workspace, so only the stored URL says which workspace a link belongs to.
+    it.effect("unlinks by key a link made through another account on the same workspace", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* harnessWith([storedLink("OPS", "a", OTHER_PROJECT_ID)]);
+          expect((yield* harness.call("unlink_issue", { key: "OPS-7" })).wasLinked).toBe(true);
+        }),
+      ),
+    );
+
+    it.effect("keeps by key a link the project made before it was bound to another workspace", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* harnessWith([storedLink("OPS", "b")]);
+          expect((yield* harness.call("unlink_issue", { key: "OPS-7" })).wasLinked).toBe(false);
+          expect((yield* harness.call("list_thread_issues", {})).issues).toHaveLength(1);
         }),
       ),
     );
