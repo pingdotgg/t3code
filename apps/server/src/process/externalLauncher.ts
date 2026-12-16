@@ -906,6 +906,7 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   folderHandlers: Effect.Effect<WindowsFolderHandlers>,
   serviceSession: Effect.Effect<boolean>,
   revealInDesktopApp: (path: string) => Effect.Effect<boolean>,
+  openInDesktopApp: (path: string) => Effect.Effect<boolean>,
   openFolder: WindowsShellOpen.WindowsFolderOpener,
 ) {
   // Clients send `~/` host paths as written, and launches run without a shell to expand them.
@@ -955,6 +956,15 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
         }
       }
     }
+  }
+  if (
+    input.editor === "file-manager" &&
+    input.reveal !== true &&
+    (yield* HostProcess.Platform) === "win32" &&
+    // A background open of a folder Explorer already shows cannot raise that window.
+    (yield* openInDesktopApp(normalizeWindowsFileManagerPath(launch.target)))
+  ) {
+    return;
   }
   yield* launchEditorProcess(launch);
 });
@@ -1166,6 +1176,11 @@ export const make = Effect.gen(function* () {
       onSome: (receiver) =>
         receiver.revealItemInFolder(target).pipe(Effect.orElseSucceed(() => false)),
     });
+  const openInDesktopApp = (target: string) =>
+    Option.match(desktop, {
+      onNone: () => Effect.succeed(false),
+      onSome: (receiver) => receiver.openFolder(target).pipe(Effect.orElseSucceed(() => false)),
+    });
   const openFolder =
     (yield* WindowsShellOpen.Opener) ??
     (yield* Effect.acquireRelease(
@@ -1205,6 +1220,7 @@ export const make = Effect.gen(function* () {
             cachedWindowsFolderHandlers,
             cachedWindowsServiceSession,
             revealInDesktopApp,
+            openInDesktopApp,
             openFolder,
           ),
         );

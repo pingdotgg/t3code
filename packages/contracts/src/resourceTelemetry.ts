@@ -563,9 +563,17 @@ export const DesktopTelemetryRevealItemInFolder = Schema.Struct({
   path: Schema.NonEmptyString,
 });
 
+/** Explorer raises a window already showing a folder only when a foreground app such as the desktop opens it. */
+export const DesktopTelemetryOpenFolder = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("openFolder"),
+  path: Schema.NonEmptyString,
+});
+
 export const DesktopTelemetryControlMessage = Schema.Union([
   DesktopTelemetryServerReady,
   DesktopTelemetryRevealItemInFolder,
+  DesktopTelemetryOpenFolder,
   DesktopTelemetrySetDiagnosticsDemand,
   DesktopTelemetrySetHostPowerIntervals,
   DesktopTelemetryRequestDesktopUpdate,
