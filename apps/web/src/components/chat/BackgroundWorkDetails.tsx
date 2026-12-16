@@ -14,11 +14,10 @@ import {
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
-import { T, useGT, useMessages, msg } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useId, useState, type ComponentProps } from "react";
 
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
-import { observeResize } from "../../lib/observeResize";
 import { useChildThreadInputs, useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
@@ -52,39 +51,6 @@ function PendingSubagentStatus({
   );
 }
 
-function BackgroundCommand({ command }: { command: string }) {
-  const gt = useGT();
-  const id = useId();
-  const [expanded, setExpanded] = useState(false);
-  const [clipped, setClipped] = useState(false);
-  const measure = (box: HTMLDivElement | null) => {
-    if (!box) return;
-    const update = () => setClipped(box.scrollHeight > box.clientHeight + 1);
-    update();
-    return observeResize(box, update);
-  };
-  return (
-    <div className="min-w-0 flex-1">
-      <div className="font-mono whitespace-pre-wrap wrap-anywhere">
-        <div id={id} ref={measure} className={expanded ? undefined : "line-clamp-4"}>
-          <ShellCommandBlock command={commandDisplayText(command)} />
-        </div>
-      </div>
-      {clipped || expanded ? (
-        <InlineButton
-          className="mt-1"
-          tone="muted"
-          aria-expanded={expanded}
-          aria-controls={id}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? gt`Show less` : gt`Show more`}
-        </InlineButton>
-      ) : null}
-    </div>
-  );
-}
-
 export function BackgroundWorkDetails(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -95,7 +61,6 @@ export function BackgroundWorkDetails(props: {
   readonly lineLabel: string | undefined;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const kindLabel = (kind: string) => {
     switch (kind) {
       case "subagent":
@@ -307,34 +272,19 @@ export function BackgroundWorkDetails(props: {
                         </div>
                       ) : null}
                       {command || outputItemId ? (
-                        <div className="overflow-hidden rounded-lg border border-border bg-code text-xs">
-                          {command ? (
-                            <div className="flex items-baseline gap-2 bg-foreground/5 px-3 py-1.5">
-                              <span
-                                aria-hidden
-                                className="font-mono text-muted-foreground select-none"
-                              >
-                                $
-                              </span>
-                              <BackgroundCommand command={command} />
-                              {commandAsTitle ? status : null}
-                            </div>
-                          ) : null}
+                        <ShellCommandBlock
+                          command={command && commandDisplayText(command)}
+                          status={commandAsTitle ? status : null}
+                        >
                           {outputItemId ? (
-                            <div
-                              role="region"
-                              aria-label={m(msg("Output"))}
-                              className="border-t border-border px-3 py-1.5 font-mono whitespace-pre-wrap wrap-anywhere first:border-t-0 empty:hidden"
-                            >
-                              <CommandOutputPanel
-                                environmentId={props.environmentId}
-                                threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
-                                itemId={outputItemId}
-                                resizable={props.tasks.length > 1 ? "compact" : "full"}
-                              />
-                            </div>
+                            <CommandOutputPanel
+                              environmentId={props.environmentId}
+                              threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
+                              itemId={outputItemId}
+                              resizable={props.tasks.length > 1 ? "compact" : "full"}
+                            />
                           ) : null}
-                        </div>
+                        </ShellCommandBlock>
                       ) : null}
                     </div>
                   );
