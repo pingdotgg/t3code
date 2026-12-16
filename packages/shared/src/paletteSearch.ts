@@ -770,11 +770,13 @@ export const INDEX_DROPPED_ACCENTS =
   "\u0300\u0301\u0302\u0303\u0304\u0306\u0307\u0308\u0309\u030a\u030b\u030c\u030f\u0311\u031b\u0323\u0324\u0325\u0326\u0327\u0328\u032d\u032e\u0330\u0331";
 const DROPPED_ACCENT = new RegExp(`[${INDEX_DROPPED_ACCENTS}]`);
 const inside = `(?:(?<=[\\p{L}\\p{N}])${DROPPED_ACCENT.source}+)?`;
+const insideOrVoiced = `(?:(?<=[\\p{L}\\p{N}])[${INDEX_DROPPED_ACCENTS}\u3099\u309a]+)?`;
 
-// `word` as a pattern that also reads it with dropped accents on its letters.
-function accentedWordPattern(word: string): string {
+// `word` as a pattern that also reads it with dropped accents on its letters, and
+// with decomposed kana voicing marks when `voiced`.
+function accentedWordPattern(word: string, voiced = false): string {
   return Array.from(word, (character) => character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(
-    inside,
+    voiced ? insideOrVoiced : inside,
   );
 }
 
@@ -1194,7 +1196,9 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
   }
   if (tokens.size === 0) return [];
   const field = foldSearchField(text);
-  const decomposed = DROPPED_ACCENT.test(text);
+  // Titles match decomposed kana ("ト\u3099" for "ド"), so their highlights read through the mark.
+  const voiced = KANA_VOICING_MARK.test(text);
+  const decomposed = voiced || DROPPED_ACCENT.test(text);
   const ranges: SearchRange[] = [];
   for (const [token, needsWordStart] of tokens) {
     const isInteriorHexHit = makeInteriorHexHitCheck(text);
@@ -1202,7 +1206,7 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
     // A token that opens with punctuation brings its own boundary, as in scoring.
     const ownBoundary = !ALPHANUMERIC.test(token[0]!) && !SYMBOL.test(token[0]!);
     let lit = 0;
-    const searched = decomposed ? new RegExp(accentedWordPattern(token), "gu") : token;
+    const searched = decomposed ? new RegExp(accentedWordPattern(token, voiced), "gu") : token;
     for (const { start, end } of tokenHits(field.text, searched)) {
       if (start < lit) continue;
       // An exact single word lights up only as a whole word, as it matches.
@@ -1211,8 +1215,9 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
         : needsWordStart && !ownBoundary && !field.wordStarts[start];
       if (skipped || isInteriorHexHit(start, end)) continue;
       // Keep trailing decomposed accents inside the highlight so splitSearchText never detaches them.
-      const matchEnd =
+      let matchEnd =
         end > start && ALPHANUMERIC.test(text[end - 1] ?? "") ? skipAccents(text, end) : end;
+      if (voiced && matchEnd > start && KANA_VOICING_MARK.test(text[matchEnd] ?? "")) matchEnd++;
       ranges.push({ start, end: matchEnd });
       lit = matchEnd;
     }
