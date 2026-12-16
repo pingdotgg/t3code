@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   RuntimeRequestId,
+  type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -728,6 +729,7 @@ describe("createSteadyShellAtoms", () => {
       Atom.make<EnvironmentShellState>({ ...EMPTY_SHELL_STATE, status: "cached" }),
     );
     const foreground = Atom.make(0);
+    const configs = Atom.family((_: EnvironmentId) => Atom.make<ServerConfig | null>(null));
     const steady = createSteadyShellAtoms({
       catalogValueAtom: catalog,
       snapshotAtom: Atom.family((environmentId: EnvironmentId) =>
@@ -824,6 +826,15 @@ describe("createSteadyShellAtoms", () => {
     // Fresh rows from the new socket end the doubt.
     setA({ phase: "connected" }, "live");
     expect(shown()).toEqual([[], []]);
+
+    // A sleeping laptop keeps its stale row, but B has caught up.
+    registry.set(configs(A), { environment: { alwaysOn: false } } as ServerConfig);
+    setA({ phase: "connecting", stage: "preparing", attempt: 1 });
+    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    expect(shown()).toEqual([[A], []]);
+    setA({ phase: "connected" }, "synchronizing");
+    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    expect(shown()).toEqual([[A], [A]]);
     releaseRows();
     releaseHeader();
   });
