@@ -13214,5 +13214,9 @@
   "bb1270b2126e33f3": ["Sur ", ["count"], " environnements"],
   "7411bdeb7cecff5d": ["Déconnecter tous les autres clients sur ", ["environment"], " ?"],
   "a3ba97233cdeb61c": ["Déconnecter tous les autres clients sur ", ["count"], " environnements ?"],
-  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."]
+  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."],
+  "34f05c7cf31db3b3": ["T3 Code conserve les fils sans projet dans ", ["baseDir"], ", qui se trouve dans le dépôt Git ", ["repositoryRoot"], ". Pour protéger ce dépôt, ces fils sont désactivés sur cette machine."],
+  "1d72c719e3ff8136": "Impossible de démarrer un fil sans projet",
+  "3413968f32a12a5b": "Comment corriger",
+  "cdd62cfda13b358c": "Comment corriger"
 }

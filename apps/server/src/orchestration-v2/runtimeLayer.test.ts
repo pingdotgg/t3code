@@ -5791,7 +5791,11 @@ const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
   Layer.provide(
     Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
       scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
-      settledScratchRoot: Effect.succeedSome(SCRATCH_ROOT),
+      scratchBlockedByRepository: Effect.succeedNone,
+      settledScratch: Effect.succeed({
+        root: Option.some(SCRATCH_ROOT),
+        blockedByRepository: Option.none(),
+      }),
       relocateScratchProject: Effect.void,
       ensureScratchProject: Effect.succeed({ projectId: SCRATCH_PROJECT_ID }),
       isScratchProject: (projectId) => Effect.succeed(projectId === SCRATCH_PROJECT_ID),
