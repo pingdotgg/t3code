@@ -150,6 +150,18 @@ function blocksFromIndentedCode(
   };
 }
 
+function definitionIdentifiers(tree: MarkdownAstNode): string[] {
+  const identifiers: string[] = [];
+  const collect = (node: MarkdownAstNode) => {
+    if (node.type === "definition" && typeof node.identifier === "string") {
+      identifiers.push(node.identifier);
+    }
+    node.children?.forEach(collect);
+  };
+  collect(tree);
+  return identifiers;
+}
+
 // CommonMark treats four or more spaces after a list marker as code.
 function attachListItemIndentationNormalizer(this: MarkdownParser) {
   return (tree: MarkdownAstNode, file: MarkdownFile) => {
@@ -159,20 +171,12 @@ function attachListItemIndentationNormalizer(this: MarkdownParser) {
     // Remark omits the leading BOM from its offsets.
     const markdown = file.value.replace(/^\uFEFF/, "");
     let identifiers: string[] | undefined;
-    const collect = (node: MarkdownAstNode) => {
-      if (node.type === "definition" && typeof node.identifier === "string") {
-        identifiers!.push(node.identifier);
-      }
-      node.children?.forEach(collect);
-    };
     // micromark only parses `[text][label]` as a reference when the label is defined; the href
     // still comes from the document's own definition when mdast becomes hast. Stubs are limited
     // to labels the text can name, matched as mdast normalizes identifiers, to keep reparses small.
     const definitionsFor = (value: string) => {
-      if (identifiers === undefined) {
-        identifiers = [];
-        collect(tree);
-      }
+      // First called before any item is replaced, so recovered definitions are never collected.
+      identifiers ??= definitionIdentifiers(tree);
       if (identifiers.length === 0) return "";
       const text = value
         .replace(/[\t\n\r ]+/g, " ")
