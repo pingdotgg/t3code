@@ -473,4 +473,77 @@ describe("issue toolkit handlers", () => {
       expect(unlinked.wasLinked).toBe(true);
     }),
   );
+
+  it.effect.each(["ENG-7", "eng-7"] as const)(
+    "links a Linear issue by %s storing its canonical key",
+    (key) =>
+      Effect.gen(function* () {
+        const tracker = IssueTrackerKind.make("linear");
+        const host = "linear.app";
+        const url = "https://linear.app/acme/issue/ENG-7/seven";
+        const linear: StandaloneIssueTrackerApi = {
+          kind: tracker,
+          capabilities: detail.capabilities,
+          standalone: {
+            tracker,
+            displayName: "Linear",
+            host,
+            scopeNoun: "team",
+            credential: { label: "Personal API key", helpUrl: null },
+          },
+          parseIssueUrl: (link) =>
+            link.href === url ? { host, workspace: "acme", scope: "ENG", key: "ENG-7" } : null,
+          probeCredential: () => Effect.succeed({ account: "user", scopes: [] }),
+          getViewer: () => Effect.succeed("user"),
+          listIssues: () => Effect.succeed({ items: [], nextCursor: null }),
+          getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+          getIssue: ({ key: requested }) => {
+            const canonical = requested.trim().toUpperCase();
+            return canonical === "ENG-7"
+              ? Effect.succeed({
+                  ...detail,
+                  reactions: [],
+                  key: canonical,
+                  displayKey: canonical,
+                  url,
+                })
+              : Effect.fail(
+                  new IssueTrackerError({
+                    tracker,
+                    operation: "getIssue",
+                    reason: "not-found",
+                    detail: "Not found",
+                  }),
+                );
+          },
+        };
+        const issueLayer = IssueService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              projectLayer,
+              Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+              Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+                list: () => Effect.succeed(new Map([[PROJECT_ID, { tracker, scope: "ENG" }]])),
+              }),
+              Layer.succeed(
+                IssueTrackerRegistry.IssueTrackerRegistry,
+                IssueTrackerRegistry.fromTrackers([linear]),
+              ),
+            ),
+          ),
+        );
+        const harness = yield* makeHarness([], issueLayer);
+
+        const linked = yield* harness.call("link_issue", { key });
+        expect(linked).toMatchObject({
+          tracker: "linear",
+          host: "linear.app",
+          scope: "ENG",
+          key: "ENG-7",
+          url,
+          alreadyLinked: false,
+        });
+        expect((yield* Ref.get(harness.links))[0]?.ref.key).toBe("ENG-7");
+      }),
+  );
 });
