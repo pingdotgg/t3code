@@ -1,4 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  isAssetUrlRefused,
+  resolveWorkspaceAssetPreview,
+  type ShownWorkspaceAssetPreview,
+} from "@t3tools/client-runtime/state/assets";
 import { ProjectReadFileError, type AssetResource, type ScopedThreadRef } from "@t3tools/contracts";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
@@ -32,12 +37,14 @@ import {
 } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useAssetUrlState } from "../../state/assets.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { addReviewComment } from "../../state/reviewComments.ts";
+import { environmentThreadDetails } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -97,7 +104,14 @@ function isAssetView(view: FileView): view is AssetViewKind {
   return view !== "text" && view !== "markdown" && view !== "svg" && view !== "html";
 }
 
-/** What the server may sign for `path`: video and audio, or files outside the workspace, as media. */
+let nextFileOpenRevision = 0;
+
+function allocateFileOpenRevision(): number {
+  nextFileOpenRevision += 1;
+  return nextFileOpenRevision;
+}
+
+/** HTML needs sibling subresources under workspace-file; other assets use media-file for fileRevision. */
 function workspaceAssetResource(
   threadRef: ScopedThreadRef,
   cwd: string,
@@ -105,12 +119,57 @@ function workspaceAssetResource(
 ): AssetResource {
   const kind = filePreviewKind({ name: path });
   return {
-    _tag:
-      kind === "video" || kind === "audio" || isAbsolutePath(path)
-        ? "media-file"
-        : "workspace-file",
+    _tag: kind === "html" && !isAbsolutePath(path) ? "workspace-file" : "media-file",
     threadId: threadRef.threadId,
     path: resolveWorkspaceFilePath(path, cwd),
+  };
+}
+
+/**
+ * Re-mints a workspace file URL on open, on workspace edits, and on retry, appending
+ * the server's fileRevision so native PDF, image, and WebView caches refresh edited files.
+ */
+function useWorkspaceAssetUrl(threadRef: ScopedThreadRef, resource: AssetResource | null) {
+  const workspaceMutationId = useAtomValue(
+    environmentThreadDetails.workspaceMutationIdAtom(threadRef),
+  );
+  const connectionPhase = useAtomValue(
+    environmentPresentations.connectionPhaseAtom(threadRef.environmentId),
+  );
+  const resourceKey =
+    resource === null ? null : JSON.stringify([threadRef.environmentId, resource]);
+  const [openRevision] = useState(allocateFileOpenRevision);
+  const [pathVisit, setPathVisit] = useState<{
+    readonly key: string | null;
+    readonly visit: number;
+  }>({ key: resourceKey, visit: 0 });
+  const visit = pathVisit.key === resourceKey ? pathVisit.visit : pathVisit.visit + 1;
+  if (pathVisit.key !== resourceKey) {
+    setPathVisit({ key: resourceKey, visit });
+  }
+  const [refreshRevision, setRefreshRevision] = useState(0);
+  const requestRevision =
+    resourceKey === null
+      ? undefined
+      : `${workspaceMutationId ?? ""}:open:${openRevision}:${visit}:${refreshRevision}`;
+  const assetUrl = useAssetUrlState(threadRef.environmentId, resource, requestRevision);
+  const [shown, setShown] = useState<ShownWorkspaceAssetPreview | null>(null);
+  const resolved = resolveWorkspaceAssetPreview({
+    shown,
+    key: resourceKey,
+    state: assetUrl,
+    waiting: assetUrl.waiting === true,
+    refused: isAssetUrlRefused(assetUrl, connectionPhase, assetUrl.waiting === true),
+    requestRevision: requestRevision ?? null,
+    refreshRevision,
+  });
+  if (resolved.shown !== shown) setShown(resolved.shown);
+
+  return {
+    url: resolved.url,
+    contentKey: resolved.contentKey,
+    refused: resolved.refused,
+    refresh: () => setRefreshRevision((count) => count + 1),
   };
 }
 
@@ -238,8 +297,8 @@ interface FileProps {
 function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const theme = useTheme();
   const m = useMessages();
-  const url = useAssetUrl(
-    props.threadRef.environmentId,
+  const { url, contentKey, refused, refresh } = useWorkspaceAssetUrl(
+    props.threadRef,
     workspaceAssetResource(props.threadRef, props.cwd, props.path),
   );
   return (
@@ -258,6 +317,12 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
           title: m(msg("File actions")),
           items: [
             {
+              id: "refresh",
+              title: m(msg("Refresh")),
+              icon: "arrow.clockwise",
+              onPress: refresh,
+            },
+            {
               id: "copy-path",
               title: m(msg("Copy path")),
               icon: "doc.on.doc",
@@ -271,18 +336,32 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
           ],
         }}
       />
-      {props.view === "image" ? (
+      {refused ? (
+        <View layout={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 16 }}>
+          <ListMessage
+            icon="exclamationmark.triangle"
+            title={m(msg("File unavailable"))}
+            detail=""
+          />
+          <Button label={m(msg("Try again"))} tone="secondary" onPress={refresh} />
+        </View>
+      ) : props.view === "image" ? (
         <FittedImage url={url} />
       ) : props.view === "pdf" ? (
-        <PdfFilePreview url={url} />
+        <PdfFilePreview url={url} contentKey={contentKey} onRetry={refresh} />
       ) : props.view === "video" ? (
-        <VideoFilePreview url={url} media={{ name: props.title }} />
+        <VideoFilePreview
+          key={contentKey ?? "pending"}
+          url={url}
+          media={{ name: props.title }}
+          onRetry={refresh}
+        />
       ) : props.view === "audio" ? (
-        <AudioFilePreview url={url} />
+        <AudioFilePreview url={url} onRetry={refresh} />
       ) : props.view === "epub" ? (
-        <EpubFilePreview url={url} name={props.title} />
+        <EpubFilePreview key={contentKey ?? "pending"} url={url} name={props.title} />
       ) : (
-        <ZipArchiveView name={props.title} url={url} />
+        <ZipArchiveView name={props.title} url={url} onRetry={refresh} />
       )}
     </View>
   );
@@ -306,10 +385,11 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     input: { cwd, relativePath: path },
   });
   const previewsHtml = props.kind === "html" && rendered;
-  const htmlUrl = useAssetUrl(
-    threadRef.environmentId,
+  const htmlAsset = useWorkspaceAssetUrl(
+    threadRef,
     previewsHtml ? workspaceAssetResource(threadRef, cwd, path) : null,
   );
+  const htmlUrl = htmlAsset.url;
   // The HTML preview loads the file itself; its source is read only when shown.
   const fileResult: Atom.Type<typeof fileAtom> = useAtomValue(
     previewsHtml ? IDLE_FILE_ATOM : fileAtom,
@@ -485,7 +565,21 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         />
       );
     }
-    if (previewsHtml) return <HtmlFilePreview url={htmlUrl} />;
+    if (previewsHtml) {
+      if (htmlAsset.refused) {
+        return (
+          <View layout={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 16 }}>
+            <ListMessage
+              icon="exclamationmark.triangle"
+              title={m(msg("File unavailable"))}
+              detail=""
+            />
+            <Button label={m(msg("Try again"))} tone="secondary" onPress={htmlAsset.refresh} />
+          </View>
+        );
+      }
+      return <HtmlFilePreview key={htmlAsset.contentKey ?? "pending"} url={htmlUrl} />;
+    }
     if (file === null) return <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />;
     if (props.kind === "svg" && rendered) {
       return <SvgFilePreview svg={file.contents} />;

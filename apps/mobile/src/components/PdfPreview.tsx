@@ -10,6 +10,8 @@ export interface PdfPreviewProps {
   readonly uri: string;
   /** Mints a fresh URL for Retry, since a reconnect can move the environment to a new address. */
   readonly refreshUri?: () => Promise<string | null>;
+  /** Hands Retry to the owner, which re-mints the file's URL and remounts the preview. */
+  readonly onRetry?: () => void;
 }
 
 export function PdfPreview(props: PdfPreviewProps) {
