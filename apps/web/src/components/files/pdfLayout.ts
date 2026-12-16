@@ -116,27 +116,25 @@ const COMPOSES_BACKWARD = /[\p{M}\u1160-\u11ff]/u;
  * from.
  */
 function pdfFindText(runs: readonly string[]) {
-  const folded = runs.flatMap((run, index) =>
-    Array.from(foldPdfFindCharacters(run), (char) => ({ char, run: index })),
-  );
-  // A PDF can store an accent in another run than its letter. Compose them as the page check's NFC
-  // does, owned by every run they came from.
-  const chars: { char: string; runs: readonly number[] }[] = [];
-  for (let start = 0, end = 1; start < folded.length; start = end++) {
-    while (end < folded.length && COMPOSES_BACKWARD.test(folded[end]!.char)) end++;
-    const group = folded.slice(start, end);
+  const raw = runs.flatMap((run, index) => Array.from(run, (char) => ({ char, run: index })));
+  // A PDF can store an accent in another run than its letter. Group them before folding, as the
+  // page check's NFC does, owned by every run they came from; the rest folds a run stretch at once.
+  const pieces: { text: string; runs: readonly number[] }[] = [];
+  for (let start = 0, end = 1; start < raw.length; start = end++) {
+    while (end < raw.length && COMPOSES_BACKWARD.test(raw[end]!.char)) end++;
+    const group = raw.slice(start, end);
     const owners = [...new Set(group.map(({ run }) => run))];
-    const composed =
-      owners.length === 1
-        ? group.map(({ char }) => char)
-        : Array.from(
-            group
-              .map(({ char }) => char)
-              .join("")
-              .normalize("NFC"),
-          );
-    for (const char of composed) chars.push({ char, runs: owners });
+    const text = group.map(({ char }) => char).join("");
+    const previous = pieces.at(-1);
+    if (owners.length === 1 && previous?.runs.length === 1 && previous.runs[0] === owners[0]) {
+      previous.text += text;
+    } else {
+      pieces.push({ text, runs: owners });
+    }
   }
+  const chars = pieces.flatMap(({ text, runs: owners }) =>
+    Array.from(foldPdfFindCharacters(text), (char) => ({ char, runs: owners })),
+  );
   let text = "";
   let last = "";
   const owner: (readonly number[])[] = [];

@@ -91,6 +91,12 @@ describe("pdfFindMatchRuns", () => {
       true,
       true,
     ]);
+    // Page NFC composes i with the later ogonek before the dot above could fold away.
+    expect(pdfFindIncludes("i\u0307\u0328\u0301", "i\u0307\u0328\u0301")).toBe(true);
+    expect(pdfFindMatchRuns(["i\u0307", "\u0328\u0301"], "i\u0307\u0328\u0301")).toEqual([
+      true,
+      true,
+    ]);
   });
 
   it("joins Chinese and Japanese words wrapped across lines without a space", () => {
