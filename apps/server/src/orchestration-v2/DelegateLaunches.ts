@@ -147,8 +147,10 @@ interface Job {
   account: Account;
   readonly attemptId: RunAttemptId;
   readonly slot: LaunchSlot;
+  readonly parent: ThreadId;
   readonly arrival: number;
-  order?: number;
+  parentTurn: number;
+  grantOrder?: number;
   ready: Deferred.Deferred<void>;
 }
 interface QuotaHold {
@@ -252,8 +254,7 @@ interface Account {
   quota?: QuotaHold;
   pressure: Pressure;
   readonly modelResets: Map<string, QuotaHold>;
-  readonly pending: Map<ThreadId, Set<Job>>;
-  requeued?: boolean;
+  readonly pending: Set<Job>;
   readonly launches: Map<
     RunAttemptId,
     {
@@ -276,18 +277,6 @@ function launchKey(binding: string, model: string | undefined) {
 function openCodePools(instanceId: ProviderInstanceId, window: ServerProviderUsageWindow) {
   const models = window.modelIds ?? window.providerIds?.map((id) => `${id}/`) ?? ["opencode-go/"];
   return new Set(models.map((model) => launchKey(`opencode:\0${instanceId}`, model)));
-}
-
-function enqueue(parent: ThreadId, job: Job, migrating = false) {
-  const { pending } = job.account;
-  const jobs = pending.get(parent);
-  if (!jobs) pending.set(parent, new Set([job]));
-  // The driver can admit newer siblings before the registry publishes a login switch.
-  else if (migrating)
-    pending.set(parent, new Set([...jobs, job].sort((a, b) => a.arrival - b.arrival)));
-  else jobs.add(job);
-  if (job.order !== undefined) job.account.requeued = true;
-  return job;
 }
 
 function recentLaunches(account: Account) {
@@ -319,20 +308,18 @@ function modelBlocked({ modelResets }: Account, model: string | undefined) {
   );
 }
 
+function precedes(a: Job, b: Job) {
+  if (a.grantOrder !== b.grantOrder) return (a.grantOrder ?? Infinity) < (b.grantOrder ?? Infinity);
+  return a.parentTurn === b.parentTurn ? a.arrival < b.arrival : a.parentTurn < b.parentTurn;
+}
+
 function nextJob(account: Account, waiting: ReadonlySet<string>) {
-  let selected: { parent: ThreadId; jobs: Set<Job>; job: Job } | undefined;
-  let requeued = false;
-  for (const [parent, jobs] of account.pending) {
-    for (const job of jobs) {
-      if (job.order !== undefined) requeued = true;
-      if (selected && (job.order ?? Infinity) >= (selected.job.order ?? Infinity)) continue;
-      if (job.checkout && waiting.has(job.checkout)) continue;
-      if (modelBlocked(account, job.model)) continue;
-      if (!account.requeued) return { parent, jobs, job };
-      selected = { parent, jobs, job };
-    }
+  let selected: Job | undefined;
+  for (const job of account.pending) {
+    if (job.checkout && waiting.has(job.checkout)) continue;
+    if (modelBlocked(account, job.model)) continue;
+    if (!selected || precedes(job, selected)) selected = job;
   }
-  account.requeued = requeued;
   return selected;
 }
 
@@ -430,11 +417,27 @@ const make = Effect.gen(function* () {
     const account: Account = {
       pressure: { phase: "healthy" },
       modelResets: new Map(),
-      pending: new Map(),
+      pending: new Set(),
       launches: new Map(),
     };
     accounts.set(key, account);
     return account;
+  };
+
+  // The driver can see a new login before the registry publishes it. Move older
+  // waiters before granting a new arrival the checkout under the new login.
+  const movePending = (bindingFor: (id: ProviderInstanceId) => string | undefined) => {
+    for (const [key, account] of accounts) {
+      for (const job of account.pending) {
+        const binding = bindingFor(job.instanceId);
+        if (!binding) continue;
+        const next = launchKey(binding, job.model);
+        if (next === key) continue;
+        account.pending.delete(job);
+        job.account = accountFor(next);
+        job.account.pending.add(job);
+      }
+    }
   };
 
   const accountSnapshots = Effect.fn("DelegateLaunches.accountSnapshots")(function* (
@@ -576,20 +579,7 @@ const make = Effect.gen(function* () {
           if (!accounts.size) return;
           const now = yield* Clock.currentTimeMillis;
           const { sources, latest } = yield* accountSnapshots(snapshots);
-          for (const [key, account] of accounts) {
-            for (const [parent, jobs] of account.pending) {
-              for (const job of jobs) {
-                const binding = sources.get(job.instanceId)?.key;
-                if (!binding) continue;
-                const next = launchKey(binding, job.model);
-                if (next === key) continue;
-                jobs.delete(job);
-                job.account = accountFor(next);
-                enqueue(parent, job, true);
-              }
-              if (!jobs.size) account.pending.delete(parent);
-            }
-          }
+          movePending((id) => sources.get(id)?.key);
           for (const [key, reports] of latest) {
             const account = accounts.get(key);
             if (!account) continue;
@@ -689,17 +679,18 @@ const make = Effect.gen(function* () {
           continue;
         }
       }
-      const selected = nextJob(account, waiting);
-      if (!selected) continue;
-      const { parent, jobs, job } = selected;
+      const job = nextJob(account, waiting);
+      if (!job) continue;
       const local = starting.get(account) ?? 0;
       if (occupied >= job.slot.capacity || local >= job.slot.capacity) continue;
-      jobs.delete(job);
-      if (job.order === undefined) {
-        job.order = ++sequence;
-        pending.delete(parent);
-        if (jobs.size) pending.set(parent, jobs);
-      } else if (!jobs.size) pending.delete(parent);
+      pending.delete(job);
+      if (job.grantOrder === undefined) {
+        job.grantOrder = ++sequence;
+        // Move siblings behind the other parents. Keep that turn when accounts merge.
+        for (const sibling of pending) {
+          if (sibling.parent === job.parent) sibling.parentTurn = job.grantOrder;
+        }
+      }
       accounts.delete(key);
       accounts.set(key, account);
       occupied++;
@@ -724,10 +715,13 @@ const make = Effect.gen(function* () {
         const { key, provider } = yield* accountKey(instanceId);
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
+            movePending((id) => (id === instanceId ? key : undefined));
             const account = accountFor(launchKey(key, model));
             if (provider) updateLogin(account, provider);
-            return enqueue(parent, {
+            const queued: Job = {
+              parent,
               arrival: ++sequence,
+              parentTurn: sequence,
               instanceId,
               model,
               account,
@@ -735,15 +729,17 @@ const make = Effect.gen(function* () {
               slot,
               ready,
               checkout,
-            });
+            };
+            account.pending.add(queued);
+            return queued;
           }),
           (job) =>
             Effect.gen(function* () {
               const { account } = job;
-              const jobs = account.pending.get(parent);
-              if (jobs?.delete(job)) {
-                if (!jobs.size) account.pending.delete(parent);
-              } else if (account.launches.get(attemptId)?.acceptedAt === undefined) {
+              if (
+                !account.pending.delete(job) &&
+                account.launches.get(attemptId)?.acceptedAt === undefined
+              ) {
                 account.launches.delete(attemptId);
               }
               yield* signal;
@@ -761,9 +757,10 @@ const make = Effect.gen(function* () {
           const current = yield* accountKey(instanceId);
           // Transfer the grant back into the queue without a gap for a younger sibling.
           job.account.launches.delete(attemptId);
+          movePending((id) => (id === instanceId ? current.key : undefined));
           job.account = accountFor(launchKey(current.key, model));
           job.ready = Deferred.makeUnsafe<void>();
-          enqueue(parent, job);
+          job.account.pending.add(job);
           yield* wait;
         });
         const valid = Effect.gen(function* () {
