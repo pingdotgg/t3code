@@ -318,13 +318,13 @@ function LineageSubagentTooltip({
   );
 }
 
+const selectShellTitle = (shell: { readonly title: string } | null) =>
+  shell === null ? null : shell.title;
+
 /**
  * A task delegated to a linked environment. It has no thread here, so it opens the thread there:
  * in place when this client is connected to that environment, else read-only through this one.
  */
-const selectShellTitle = (shell: { readonly title: string } | null) =>
-  shell === null ? null : shell.title;
-
 function RemoteSubagentRow(props: {
   readonly agent: RemoteSubagent;
   /** The thread that delegated the task; its environment holds the link and its panel shows the read. */
