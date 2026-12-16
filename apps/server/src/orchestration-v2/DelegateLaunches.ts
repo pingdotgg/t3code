@@ -758,11 +758,13 @@ const make = Effect.gen(function* () {
           }
           if (!account?.modelResets.size) continue;
         }
-        for (const { slug } of (yield* snapshot.getSnapshot).models) {
-          const pool = accounts.get(launchKey(key, slug));
-          if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, slug)))
-            blocked.push([instanceId, slug]);
-        }
+        // A delegate's run keeps the model name its parent typed, which can be an alias.
+        for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
+          for (const model of [slug, ...aliases]) {
+            const pool = accounts.get(launchKey(key, model));
+            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model)))
+              blocked.push([instanceId, model]);
+          }
       }
       return blocked;
     }),
