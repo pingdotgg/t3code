@@ -411,6 +411,12 @@ describe("DocumentText", () => {
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const documents = yield* DocumentText.DocumentText;
+      const picture = (properties: string) =>
+        '<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
+        properties +
+        '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+        '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr descr="./icon.png"/></pic:nvPicPr></pic:pic>' +
+        "</a:graphicData></a:graphic></wp:inline></w:drawing>";
       const cases: ReadonlyArray<{
         readonly ext: string;
         readonly parts: Readonly<Record<string, string>>;
@@ -426,12 +432,40 @@ describe("DocumentText", () => {
               "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>34</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
               "<w:p><w:r><w:t>Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins></w:p>" +
               "<w:p><w:r><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>Callout box</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
+              "<w:p><w:r><w:t>Open</w:t>" +
+              picture('<wp:docPr name="Picture" descr="T3 &amp; Co"/>') +
+              picture('<wp:docPr descr="./icon.png"/>') +
+              picture('<wp:docPr hidden="1" descr="Hidden"/>') +
+              picture(
+                '<wp:docPr descr="Decoration"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></wp:docPr>',
+              ) +
+              "<w:t>first.</w:t></w:r></w:p>" +
+              "<w:p><w:r>" +
+              picture(
+                '<wp:docPr descr="Divider"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></wp:docPr>',
+              ) +
+              picture('<wp:docPr descr="Logo"/>') +
+              "</w:r></w:p>" +
+              '<w:p><w:pPr><w:pStyle w:val="ImageCaption"/></w:pPr><w:r><w:t>Logo</w:t></w:r></w:p>' +
               "</w:body></w:document>",
             "word/media/black.bmp": "\0".repeat(64 * 1024),
             "word/embeddings/unused.bin": "\0".repeat(33 * 1024 * 1024),
           },
-          expected: ["## Report & totals", "North\t12 34", "Fee $700", "Callout box"],
-          absent: ["$500", "[Extracted text truncated"],
+          expected: [
+            "## Report & totals",
+            "North\t12 34",
+            "Fee $700",
+            "Callout box",
+            "Open T3 & Co first.\n\nLogo",
+          ],
+          absent: [
+            "$500",
+            "icon.png",
+            "Picture",
+            "Divider",
+            "Logo\n\nLogo",
+            "[Extracted text truncated",
+          ],
         },
         {
           ext: "xlsx",
@@ -568,6 +602,7 @@ describe("DocumentText", () => {
 
         if (!verifiedViaWorker.has(item.ext)) {
           verifiedViaWorker.add(item.ext);
+          if (item.ext === "docx") NodeFS.writeFileSync(path + ".txt", "Openfirst.");
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
           if (item.ext === "xlsx") NodeFS.writeFileSync(path + ".txt", "Stale text");
           if (item.ext === "epub") NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
