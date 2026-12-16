@@ -227,11 +227,14 @@ export function createAssistantTextSelector(
   if (quote.trim().length === 0) return null;
 
   const normalized = normalizeWhitespace(text);
-  let start = normalizeWhitespace(text.slice(0, rawStart)).length;
+  const preservesOffsets = normalized.length === text.length;
+  const before = text.slice(0, rawStart);
+  let start = preservesOffsets ? before.length : normalizeWhitespace(before).length;
   if (rawStart > 0 && /\s/.test(text[rawStart - 1]!) && /\s/.test(text[rawStart]!)) {
     start -= 1;
   }
-  const end = normalizeWhitespace(text.slice(0, rawEnd)).length;
+  const through = text.slice(0, rawEnd);
+  const end = preservesOffsets ? through.length : normalizeWhitespace(through).length;
   let prefixStart = Math.max(0, start - ASSISTANT_CITATION_CONTEXT_LENGTH);
   let suffixEnd = Math.min(normalized.length, end + ASSISTANT_CITATION_CONTEXT_LENGTH);
   // A split pair becomes a replacement character when the context enters a URL.
