@@ -118,6 +118,8 @@ describe("resolveLinkPullRequestInput", () => {
 describe("parsePullRequestReference", () => {
   it("accepts gh pr checkout commands with raw numbers", () => {
     expect(parsePullRequestReference("gh pr checkout 42")).toBe("42");
+    expect(parsePullRequestReference("gh pr co 42")).toBe("42");
+    expect(parsePullRequestReference("gh co 42")).toBe("42");
   });
 
   it("accepts cafe pr checkout commands with numbers and GitCafe URLs", () => {

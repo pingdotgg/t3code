@@ -299,7 +299,6 @@ function useConnectionStatus(presentation: EnvironmentPresentation) {
   const unsupported = phase === "unsupported";
   const enabled = presentation.entry.enabled && !unsupported;
   return {
-    state,
     unsupported,
     enabled,
     diagnosis: connectionDiagnosis(presentation, state, m),
@@ -398,9 +397,9 @@ export function ConnectionEnvironmentRow(props: {
               <Text fontSize={12} color={theme.danger} numberOfLines={0}>
                 {status.diagnosis.headline}
               </Text>
-              {status.state.attempt > 0 ? (
+              {status.diagnosis.retryAttempt !== null ? (
                 <Text fontSize={12} color={theme.secondary}>
-                  {m(msg`Retrying · attempt ${{ attempt: status.state.attempt }}`)}
+                  {m(msg`Retrying · attempt ${{ attempt: status.diagnosis.retryAttempt }}`)}
                 </Text>
               ) : null}
             </>
@@ -431,11 +430,13 @@ export function ConnectionEnvironmentRow(props: {
             name="pin"
             size={15}
             color={entry.pinned === true ? theme.foreground : theme.iconMuted}
-            opacity={entry.pinned === true ? 1 : 0.45}
           />
         </Pressable>
         {props.opensDetails ? (
-          <View layout={{ width: 1, height: 24 }} style={{ background: theme.borderSubtle }} />
+          <View
+            layout={{ width: 1, height: 24 }}
+            style={{ background: theme.iconMuted, opacity: 0.6 }}
+          />
         ) : null}
         <Switch
           value={status.enabled}
@@ -594,12 +595,14 @@ function CloudRowShell(props: {
             name="pin"
             size={15}
             color={props.pinned === true ? theme.foreground : theme.iconMuted}
-            opacity={props.pinned === true ? 1 : 0.45}
           />
         </Pressable>
       )}
       {props.opensDetails ? (
-        <View layout={{ width: 1, height: 24 }} style={{ background: theme.borderSubtle }} />
+        <View
+          layout={{ width: 1, height: 24 }}
+          style={{ background: theme.iconMuted, opacity: 0.6 }}
+        />
       ) : null}
       <Switch value={props.value} disabled={props.disabled} onChange={props.onValueChange} />
     </View>

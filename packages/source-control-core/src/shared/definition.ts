@@ -278,7 +278,7 @@ export interface SourceControlDefinition {
   readonly repositoryPathHint: string;
   readonly publicHost: string | null;
   readonly publishDescription: string;
-  readonly publishHost: (signedInHost: string | null) => string;
+  readonly publishHost: (signedInHost: string | null) => string | null;
   readonly newRepositoryOwner: (account: string | null) => { readonly owner: string | null } | null;
   readonly defaultCloneTransport: "https" | "ssh";
   readonly changeRequestUrl: (input: ChangeRequestUrlInput) => string | null;
@@ -329,10 +329,11 @@ export interface SourceControlDefinition {
    * resolved against `repositoryUrl`, in the order they appear. Absent for a host whose grammar
    * T3 does not apply.
    */
-  readonly referenceAutolinks?: (
-    text: string,
-    repositoryUrl: string,
-  ) => ReadonlyArray<ReferenceAutolink>;
+  readonly referenceAutolinks?: {
+    (text: string, repositoryUrl: string): ReadonlyArray<ReferenceAutolink>;
+    /** Must match any text containing a reference. Word boundaries miss Markdown like `_abc1234_`. */
+    readonly candidate?: RegExp;
+  };
   /** True when the host renders a single newline in change request text as a line break. */
   readonly hardLineBreaks?: boolean;
   /** True when the host's change request activity carries no review verdicts, so who approved is unknown. */

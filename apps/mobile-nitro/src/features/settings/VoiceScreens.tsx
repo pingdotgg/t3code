@@ -650,6 +650,7 @@ function useGrantEnvironment() {
 export function VoiceScreen() {
   const m = useMessages();
   const dictationEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.dictationEnabled);
+  const rawAudioEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.rawAudioEnabled);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { presentations, grant, grantEnvironment } = useGrantEnvironment();
@@ -659,17 +660,17 @@ export function VoiceScreen() {
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
   const grantLabel = grantEnvironment?.entry.target.label ?? "";
 
-  async function saveDictationEnabled(dictationEnabled: boolean) {
+  async function saveToggle(key: "dictationEnabled" | "rawAudioEnabled", value: boolean) {
     try {
-      await savePreferences({ dictationEnabled });
+      await savePreferences({ [key]: value });
     } catch {
-      if (readPreferences().dictationEnabled !== dictationEnabled) return;
+      if (readPreferences()[key] !== value) return;
       const retry = await confirmAlert({
         title: m(msg("Could not save settings")),
-        message: m(msg("Enable dictation")),
+        message: key === "dictationEnabled" ? m(msg("Enable dictation")) : m(msg("Raw audio")),
         confirmTitle: m(msg("Retry")),
       });
-      if (retry) void saveDictationEnabled(readPreferences().dictationEnabled);
+      if (retry && readPreferences()[key] === value) void saveToggle(key, value);
     }
   }
 
@@ -680,7 +681,7 @@ export function VoiceScreen() {
           title={m(msg("Enable dictation"))}
           value={dictationEnabled}
           disabled={!preferencesLoaded}
-          onChange={(value) => void saveDictationEnabled(value)}
+          onChange={(value) => void saveToggle("dictationEnabled", value)}
         />
       </GroupedSection>
       <GroupedSection title={m(msg("Transcribe on"))}>
@@ -792,6 +793,18 @@ export function VoiceScreen() {
       ) : null}
 
       <GroupedSection>
+        <ToggleRow
+          title={m(msg("Raw audio"))}
+          description={m(
+            msg("Attach a recording instead of transcribing it when the model supports audio."),
+          )}
+          value={rawAudioEnabled === true}
+          disabled={!preferencesLoaded}
+          onChange={(value) => void saveToggle("rawAudioEnabled", value)}
+        />
+      </GroupedSection>
+
+      <GroupedSection>
         <GroupedRow
           icon="slider.horizontal.3"
           title={m(msg("Advanced"))}
@@ -858,7 +871,7 @@ export function VoiceAdvancedScreen() {
       activeCloudDestination?.environmentId === grantEnvironmentId);
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {grantEnvironment !== undefined && grantEnvironmentId !== null ? (
         <EnvironmentMethodSections
           environmentId={grantEnvironmentId}
@@ -1101,7 +1114,7 @@ export function CloudVoiceScreen() {
 
   if (!AsyncResult.isSuccess(keysResult) || !keysResult.value || !connection) {
     return (
-      <SettingsPage>
+      <SettingsPage lazy>
         <GroupedSection>
           <ActionRow
             icon="arrow.clockwise"
@@ -1123,7 +1136,7 @@ export function CloudVoiceScreen() {
   const saved = keysResult.value;
   if (editing === null) {
     return (
-      <SettingsPage>
+      <SettingsPage lazy>
         <GroupedSection
           footer={m(msg`Audio is sent through ${{ environment: envLabel }} using its API key.`)}
         >
@@ -1252,7 +1265,7 @@ export function CloudVoiceScreen() {
             );
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       <Note>{disclosure}</Note>
       {routed ? (
         catalog ? (
@@ -1517,7 +1530,7 @@ export function VoiceModelsScreen() {
 
   if (connection === null) {
     return (
-      <SettingsPage>
+      <SettingsPage lazy>
         <Note>
           {m(
             msg(
@@ -1530,7 +1543,7 @@ export function VoiceModelsScreen() {
   }
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {status?.supported === false ? <Note>{status.reason}</Note> : null}
       {canManage ? null : (
         <Note>{m(msg("This connection can't change this environment's settings."))}</Note>
