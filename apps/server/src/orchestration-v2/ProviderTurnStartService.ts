@@ -947,6 +947,7 @@ export const layer: Layer.Layer<
         readonly willRetry?: boolean;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
+      admissionValid: Effect.Effect<boolean> | undefined,
     ) {
       const { runId, threadId } = input;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -1343,7 +1344,7 @@ export const layer: Layer.Layer<
         const { project, worktreePath } = recreated;
         // Opening the setup terminal takes its own workspace lease.
         return {
-          worktreeSetup: Effect.gen(function* () {
+          resumeStart: Effect.gen(function* () {
             const setupResult = yield* Effect.result(
               worktreeRestore.runSetupOnce(
                 worktreePath,
@@ -1494,6 +1495,11 @@ export const layer: Layer.Layer<
           repairEvents.map((event) => [event.payload.id, event.payload]),
         );
         providerTurns = providerTurns.map((turn) => repairedTurns.get(turn.id) ?? turn);
+      }
+      // A workspace lease can outlast a login change. Leave both scopes
+      // before queueing again so foreground work can still use the checkout.
+      if (admissionValid && !(yield* admissionValid)) {
+        return { resumeStart: startWithWorkspaceLease(input) };
       }
       const sourceOrdinalWithinScope = yield* findBaselineSourceOrdinal(
         projection.runs,
@@ -3461,6 +3467,7 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+          let admissionValid: Effect.Effect<boolean> | undefined;
           if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(
               input.threadId,
@@ -3479,7 +3486,7 @@ export const layer: Layer.Layer<
                 (message) => message.id === run.userMessageId && message.createdBy === "agent",
               )
             ) {
-              yield* launches.acquire(
+              admissionValid = yield* launches.acquire(
                 run.providerInstanceId,
                 thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
                 run.activeAttemptId,
@@ -3495,14 +3502,15 @@ export const layer: Layer.Layer<
               .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
           // Settling a turn a restart cut off, or moving to a compacted session, changes what a
           // start reads, so it starts again; each can happen once.
-          const startSettled = start(input, captureStartingRun).pipe(
+          const startAttempt = start(input, captureStartingRun, admissionValid);
+          const startSettled = startAttempt.pipe(
             Effect.filterOrElse(
               (started) => started !== CUT_TURN_SETTLED,
-              () => start(input, captureStartingRun),
+              () => startAttempt,
             ),
             Effect.filterOrElse(
               (started) => started !== CUT_TURN_SETTLED,
-              () => start(input, captureStartingRun),
+              () => startAttempt,
             ),
             Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
           );
@@ -3516,10 +3524,8 @@ export const layer: Layer.Layer<
                   ? startSettled
                   : withTurnStartLease(path.resolve(thread.worktreePath), startSettled),
               );
-          if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
-            // Close the admission scope before setup. The resumed start must
-            // honor any new pressure that arrived while the script ran.
-            return providerTurn.worktreeSetup;
+          if (providerTurn !== undefined && "resumeStart" in providerTurn) {
+            return providerTurn.resumeStart;
           } else if (providerTurn !== undefined) {
             // Run execution owns finalization after the running write. A later
             // failure must not settle a replacement attempt committed by steering.

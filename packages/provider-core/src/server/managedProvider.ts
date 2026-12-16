@@ -25,6 +25,7 @@ import {
   applyUsageLimitsUpdate,
   makeUsageLimits,
   resolveUsageLimitsAfterProbe,
+  retainedWorkspaceTime,
   usageProbeTime,
 } from "./usageLimits.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
@@ -534,6 +535,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             probed,
           });
       const baseAuth = state.snapshot.auth;
+      if (baseAuth.workspaceId && !probedAuth?.workspaceId && !probedSwitched) {
+        retainedWorkspaceTime.set(
+          probed,
+          usageProbeTime(state.snapshot, "workspace") ?? state.snapshot.checkedAt,
+        );
+      }
       let nextAuth = baseAuth;
       if (probedSwitched && probedAuth) {
         const { email: _e, workspaceId: _w, label: _l, ...restAuth } = baseAuth;

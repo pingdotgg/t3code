@@ -144,7 +144,8 @@ it.effect(
         (parent, index) =>
           Effect.gen(function* () {
             const attempt = RunAttemptId.make(String(index));
-            yield* launches.acquire(instance, parent, attempt, slot);
+            const valid = yield* launches.acquire(instance, parent, attempt, slot);
+            assert.isTrue(yield* valid);
             started.push(index);
             if (index === 0) yield* Deferred.await(first);
             yield* launches.finish(attempt, true);
@@ -160,9 +161,10 @@ it.effect(
         { ...failed, id: TurnItemId.make("continuation") },
         context,
       );
-      yield* launches
+      const independent = yield* launches
         .acquire(ProviderInstanceId.make("other"), threadId, RunAttemptId.make("other"), slot)
-        .pipe(Effect.scoped);
+        .pipe(Effect.flatten, Effect.scoped);
+      assert.isTrue(independent);
       assert.deepEqual(started, []);
       yield* TestClock.adjust(1);
       assert.deepEqual(started, [0]);

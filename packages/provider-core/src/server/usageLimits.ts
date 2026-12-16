@@ -58,17 +58,24 @@ const probes = new WeakMap<
   ServerProviderUsageLimits | null
 >();
 const updateTimes = new WeakMap<ServerProviderUsageWindow, string>();
+// A limits-only read can omit the workspace id. Its windows are fresh, but
+// the retained id still dates from the last probe that supplied it.
+export const retainedWorkspaceTime = new WeakMap<ServerProviderUsageLimits, string>();
 // A fallback credential can report its own limits after a workspace confirmed no budgets.
 export const workspaceUsage = new WeakMap<ServerProviderUsageLimits, ServerProviderUsageLimits>();
 
 export type UsageReport = ServerProvider & { readonly partial?: boolean };
 
 // A probe can confirm a streamed refill without changing any displayed field.
-export function usageProbeTime(provider: ServerProvider) {
+export function usageProbeTime(provider: ServerProvider, field: "usage" | "workspace" = "usage") {
   const limits = provider.usageLimits;
   if (!limits) return;
-  const probe = probes.get(limits.windows);
-  return probe === undefined ? limits.checkedAt : probe?.checkedAt;
+  const original = probes.get(limits.windows);
+  const probe = original === undefined ? limits : original;
+  if (!probe) return;
+  return field === "workspace"
+    ? (retainedWorkspaceTime.get(probe) ?? probe.checkedAt)
+    : probe.checkedAt;
 }
 
 export function usageReports(provider: ServerProvider): UsageReport[] {

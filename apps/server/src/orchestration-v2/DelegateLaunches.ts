@@ -169,9 +169,7 @@ function loginChanged(previous: ServerProvider["auth"], auth: ServerProvider["au
 }
 
 function checkedAt(provider: UsageReport) {
-  const probe = provider.partial ? 0 : Date.parse(usageProbeTime(provider) ?? "") || 0;
-  // Codex learns the workspace from usage. A later health check can retain
-  // both the old workspace and its limits when that read fails.
+  const probe = provider.partial ? 0 : Date.parse(usageProbeTime(provider, "workspace") ?? "") || 0;
   if (provider.driver === "codex" && provider.auth.workspaceId && provider.usageLimits)
     return probe;
   return Math.max(Date.parse(provider.checkedAt), probe);
@@ -291,23 +289,26 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function nextJob({ pending, modelResets }: Account) {
+function modelBlocked({ modelResets }: Account, model: string | undefined) {
+  return (
+    model &&
+    modelResets.size &&
+    (modelResets.has(model) ||
+      modelResets
+        .values()
+        .some(
+          ({ model: window }) =>
+            typeof window === "object" &&
+            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
+        ))
+  );
+}
+
+function nextJob(account: Account) {
+  const { pending } = account;
   for (const [parent, jobs] of pending) {
     for (const job of jobs) {
-      const { model } = job;
-      if (
-        model &&
-        modelResets.size &&
-        (modelResets.has(model) ||
-          modelResets
-            .values()
-            .some(
-              ({ model: window }) =>
-                typeof window === "object" &&
-                (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
-            ))
-      )
-        continue;
+      if (modelBlocked(account, job.model)) continue;
       return { parent, jobs, job };
     }
   }
@@ -322,7 +323,7 @@ export class DelegateLaunches extends Context.Service<
       attemptId: RunAttemptId,
       slot: LaunchSlot,
       model?: string,
-    ) => Effect.Effect<void, EffectOutboxError, Scope.Scope>;
+    ) => Effect.Effect<Effect.Effect<boolean>, EffectOutboxError, Scope.Scope>;
     readonly accepted: (attemptId: RunAttemptId) => Effect.Effect<void>;
     readonly observe: (
       instanceId: ProviderInstanceId,
@@ -679,7 +680,7 @@ const make = Effect.gen(function* () {
         const ready = yield* Deferred.make<void>();
         const { key, provider } = yield* accountKey(instanceId);
         const capacity = slot.capacity;
-        yield* Effect.acquireRelease(
+        const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
             const account = accountFor(launchKey(key, model));
             if (provider) updateLogin(account, provider);
@@ -702,6 +703,19 @@ const make = Effect.gen(function* () {
         yield* signal;
         yield* Deferred.await(ready);
         if (slot.setResendWaiting) yield* slot.setResendWaiting(false);
+        return Effect.gen(function* () {
+          const current = yield* accountKey(instanceId);
+          const { account } = job;
+          if (accounts.get(launchKey(current.key, model)) !== account) return false;
+          if (current.provider) updateLogin(account, current.provider);
+          const now = yield* Clock.currentTimeMillis;
+          return (
+            !account.launches.get(attemptId)?.previousLogin &&
+            (account.pressure.phase === "healthy" || account.pressure.blockedUntil <= now) &&
+            (account.quota?.reset ?? 0) <= now &&
+            !modelBlocked(account, model)
+          );
+        });
       },
     ),
     accepted: Effect.fn("DelegateLaunches.accepted")(function* (attemptId) {
