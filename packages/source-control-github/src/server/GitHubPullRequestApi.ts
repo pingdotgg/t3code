@@ -3742,7 +3742,12 @@ export const make = Effect.gen(function* () {
         ) {
           return yield* new GitHubMergeHeadError({ number: input.number, reason: "unconfirmed" });
         }
-        if (input.expectedHeadSha !== undefined && input.expectedHeadSha !== state.headRefOid) {
+        // A bypass merge skips the queue, so its head is pinned here rather than left to the host.
+        if (
+          action === "merge" &&
+          input.adminOverride === true &&
+          input.expectedHeadSha !== state.headRefOid
+        ) {
           return yield* new GitHubMergeHeadError({ number: input.number, reason: "changed" });
         }
         const ready = IMMEDIATELY_MERGEABLE.has(state.mergeStateStatus);

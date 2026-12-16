@@ -111,7 +111,7 @@ it("keeps the indentation of a reply that opens with indented code", async () =>
   const onReply = vi.fn(async () => true);
   await using screen = await render(
     <ReviewThreadCard
-      thread={thread}
+      thread={{ ...thread, id: "indented-reply-thread" }}
       workspaceRoot="/workspace"
       canReply
       canResolve={false}
