@@ -23,6 +23,11 @@ describe("composer list continuation", () => {
     );
   });
 
+  it("preserves checkbox-like code indented by two tabs after a bullet", () => {
+    const line = "*\t\t[ ] ";
+    expect(applyEdit(line, listContinuationForEnter(line, line.length)!)).toBe("*\t\t[ ] \n* ");
+  });
+
   it("splits mid-line items", () => {
     expect(applyEdit("1. foobar", listContinuationForEnter("1. foobar", 5)!)).toBe(
       "1. fo\n2. obar",
