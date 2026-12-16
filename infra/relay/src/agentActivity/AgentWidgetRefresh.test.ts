@@ -12,6 +12,8 @@ import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import { PgDialect } from "drizzle-orm/pg-core";
 import type { SQL } from "drizzle-orm";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as SqlError from "effect/sql/SqlError";
@@ -253,38 +255,41 @@ function fixture(
   };
 }
 
+const makeMigratedDb = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const pg = yield* Effect.acquireRelease(
+    Effect.promise(() => PGlite.create()),
+    (client) => Effect.promise(() => client.close()),
+  );
+  const migrations = new URL("../../migrations/postgres/", import.meta.url).pathname;
+  for (const folder of (yield* fs.readDirectory(migrations)).toSorted()) {
+    const migration = yield* fs.readFileString(`${migrations}/${folder}/migration.sql`);
+    yield* Effect.promise(() => pg.exec(migration));
+  }
+  const client = {
+    unsafe: (query: string, params: ReadonlyArray<unknown> = []) => {
+      const result = Effect.promise(() => pg.query<Record<string, unknown>>(query, [...params]));
+      return Object.assign(result.pipe(Effect.map((result) => result.rows)), {
+        raw: result,
+        withoutTransform: result.pipe(Effect.map((result) => result.rows)),
+        values: result.pipe(
+          Effect.map((result) =>
+            result.rows.map((row) => result.fields.map((field) => row[field.name])),
+          ),
+        ),
+      });
+    },
+  } as unknown as PgClient;
+  const db = yield* makeWithDefaults().pipe(Effect.provideService(PgClient, client));
+  return db;
+});
+
 describe("AgentWidgetRefresh", () => {
   it.effect(
     "keeps revocation effective before a late registration and across registration retries",
     () =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const pg = yield* Effect.acquireRelease(
-          Effect.promise(() => PGlite.create()),
-          (client) => Effect.promise(() => client.close()),
-        );
-        const migrations = new URL("../../migrations/postgres/", import.meta.url).pathname;
-        for (const folder of (yield* fs.readDirectory(migrations)).toSorted()) {
-          const migration = yield* fs.readFileString(`${migrations}/${folder}/migration.sql`);
-          yield* Effect.promise(() => pg.exec(migration));
-        }
-        const client = {
-          unsafe: (query: string, params: ReadonlyArray<unknown> = []) => {
-            const result = Effect.promise(() =>
-              pg.query<Record<string, unknown>>(query, [...params]),
-            );
-            return Object.assign(result.pipe(Effect.map((result) => result.rows)), {
-              raw: result,
-              withoutTransform: result.pipe(Effect.map((result) => result.rows)),
-              values: result.pipe(
-                Effect.map((result) =>
-                  result.rows.map((row) => result.fields.map((field) => row[field.name])),
-                ),
-              ),
-            });
-          },
-        } as unknown as PgClient;
-        const db = yield* makeWithDefaults().pipe(Effect.provideService(PgClient, client));
+        const db = yield* makeMigratedDb;
         const registration = {
           deviceId: device.deviceId,
           label: "Phone",
@@ -332,6 +337,45 @@ describe("AgentWidgetRefresh", () => {
           ),
         );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps a polling-only widget's device past the tokenless retention window", () =>
+    Effect.gen(function* () {
+      const db = yield* makeMigratedDb;
+      yield* Effect.gen(function* () {
+        const widgets = yield* AgentWidgetRefresh.AgentWidgetRefresh;
+        const devices = yield* Devices.Devices;
+        yield* devices.register({
+          userId: device.userId,
+          registration: {
+            deviceId: device.deviceId,
+            label: "Phone",
+            platform: "ios",
+            widgetAccessToken: token,
+            preferences: {
+              notificationsEnabled: false,
+              liveActivitiesEnabled: false,
+              notifyOnApproval: true,
+              notifyOnInput: true,
+              notifyOnCompletion: true,
+              notifyOnFailure: true,
+            },
+          },
+        });
+        yield* TestClock.adjust(`${Devices.TOKENLESS_DEVICE_RETENTION_DAYS - 1} days`);
+        yield* widgets.refresh({ token });
+        yield* TestClock.adjust(`${Devices.TOKENLESS_DEVICE_RETENTION_DAYS - 1} days`);
+        yield* devices.pruneTokenless;
+        expect(Exit.isSuccess(yield* Effect.exit(widgets.refresh({ token })))).toBe(true);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            fixture(undefined, db).layer,
+            Devices.layer.pipe(Layer.provide(Layer.succeed(RelayDb.RelayDb, db))),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect(
