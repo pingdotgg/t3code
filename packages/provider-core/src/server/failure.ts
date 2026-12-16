@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 import * as IdAllocator from "./IdAllocator.ts";
 import type { ProviderAdapterFailureReason } from "./ProviderAdapter.ts";
 import * as Schema from "effect/Schema";
+import * as SqlError from "effect/sql/SqlError";
 
 export class ContextHandoffBudgetError extends Schema.TaggedError<ContextHandoffBudgetError>()(
   "ContextHandoffBudgetError",
@@ -65,29 +66,49 @@ export function isStorageFullOutput(output: unknown): boolean {
   );
 }
 
+// Up to 16 links of a cause chain, outermost first.
+function causeChain(cause: unknown): ReadonlyArray<unknown> {
+  const chain: Array<unknown> = [];
+  try {
+    while (chain.length < 16 && cause != null && !chain.includes(cause)) {
+      if (Cause.isCause(cause)) {
+        cause = Cause.squash(cause);
+        continue;
+      }
+      chain.push(cause);
+      if (typeof cause !== "object") break;
+      cause = (cause as Record<string, unknown>).cause;
+    }
+  } catch {
+    // A throwing getter ends the walk at the last readable link.
+  }
+  return chain;
+}
+
+// T3 Code's own database failing is not the provider's disk; the server explains that one itself.
+function isServerDatabaseError(link: unknown): boolean {
+  return (
+    SqlError.isSqlError(link) ||
+    (typeof link === "object" &&
+      link !== null &&
+      (link as Record<string, unknown>)._tag === "PersistenceSqlError")
+  );
+}
+
 /**
  * Whether a failure's cause chain reports a full disk or database. Retrying, or
  * replacing the native session, fails the same way until the user frees space.
  */
 export function hasStorageFullCause(cause: unknown): boolean {
-  const seen = new Set<unknown>();
-  for (let depth = 0; depth < 16 && cause != null && !seen.has(cause); depth++) {
-    seen.add(cause);
-    try {
-      if (Cause.isCause(cause)) {
-        cause = Cause.squash(cause);
-        continue;
-      }
-      if (typeof cause !== "object") return isStorageFullOutput(cause);
-      if (STORAGE_FULL_FIELDS.some((field) => isStorageFullOutput(stringField(cause, field)))) {
-        return true;
-      }
-      cause = (cause as Record<string, unknown>).cause;
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  const chain = causeChain(cause);
+  return (
+    !chain.some(isServerDatabaseError) &&
+    chain.some((link) =>
+      typeof link === "object"
+        ? STORAGE_FULL_FIELDS.some((field) => isStorageFullOutput(stringField(link, field)))
+        : isStorageFullOutput(link),
+    )
+  );
 }
 
 // Gateways answer an oversized body with a 413 page; resending the same history fails identically.
@@ -408,7 +429,8 @@ export function makeProviderFailure(input: {
   // A missing-workspace message quotes the folder path, which may itself read like a full disk.
   const storageFull =
     input.code !== WORKSPACE_MISSING_ERROR_CODE &&
-    (isStorageFullOutput(input.message) || hasStorageFullCause(input.cause));
+    (hasStorageFullCause(input.cause) ||
+      (isStorageFullOutput(input.message) && !causeChain(input.cause).some(isServerDatabaseError)));
   const curated = curatedCauseMessages(input.cause);
   const requestTooLarge =
     input.message !== undefined &&

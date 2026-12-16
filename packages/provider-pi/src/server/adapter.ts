@@ -3920,7 +3920,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 (error._tag === "PiRpcError" || error._tag === "PiRpcTimeoutError") &&
                 !closed &&
                 !stopRequested &&
-                !unsolicitedActivityDetected
+                !unsolicitedActivityDetected &&
+                // A replacement Pi on a full disk fails the same way.
+                !hasStorageFullCause(error)
                   ? replaceConnection().pipe(Effect.ignore)
                   : Effect.void,
               ),

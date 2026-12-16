@@ -1028,6 +1028,30 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "does not start a new Pi after a resume rejected for a full disk",
+    Effect.gen(function* () {
+      const failing = yield* makeFakePi({
+        override: (req, res) =>
+          Effect.succeed(
+            req.type === "switch_session"
+              ? { ...res, success: false, error: "ENOSPC: no space left on device, write" }
+              : res,
+          ),
+      });
+      let spawns = 0;
+      const spawner = ChildProcessSpawner.make((cmd) => {
+        spawns += 1;
+        return failing.spawner.spawn(cmd);
+      });
+      const { thread } = yield* openPi({ fake: failing, spawner });
+      failing.queueState({ sessionFile: "/fake/other-session.jsonl" });
+      const error = yield* thread.resume().pipe(Effect.flip);
+      assert.equal(spawns, 1);
+      assert.equal(makeProviderFailure({ cause: error }).code, PROVIDER_STORAGE_FULL_CODE);
+    }),
+  );
+
+  piTest(
     "budgets legacy native history with Pi's selected model capacity",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi({
