@@ -108,16 +108,17 @@ export function makeDraftSaver(save: () => Promise<void>) {
     writes = writes.then(save).catch(() => undefined);
     return writes;
   }
-  return () => {
+  function schedule() {
     clearTimeout(timer);
     timer = setTimeout(flush, SAVE_DELAY_MS);
     unsubscribe ??= onAppStateChange((state) => {
       if (state !== "active") return flush();
     });
-  };
+  }
+  return { schedule, flush };
 }
 
-const scheduleSave = makeDraftSaver(async () => {
+const { schedule: scheduleSave } = makeDraftSaver(async () => {
   if (!(await waitForComposerDraftsLoaded())) return;
   const drafts = Object.fromEntries(
     Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>

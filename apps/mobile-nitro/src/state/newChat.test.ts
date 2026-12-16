@@ -9,6 +9,7 @@ const {
   enqueueNewChat,
   files,
   listeners,
+  onWrite,
   persistedListeners,
   settledListeners,
   startThreadOutbox,
@@ -20,6 +21,7 @@ const {
   settledListeners: new Set<(threadId: string) => void>(),
   persistedListeners: new Set<(threadIds: ReadonlySet<string>) => void>(),
   files: new Map<string, string>(),
+  onWrite: vi.fn((_path: string) => {}),
   listeners: new Set<(state: string) => void>(),
   voiceCancel: vi.fn(),
   voiceSnapshot: vi.fn(() => ({ ownerKey: null as string | null, state: { phase: "idle" } })),
@@ -38,6 +40,7 @@ vi.mock("../platform/native.ts", () => ({
     readCacheFile: async (path: string) => files.get(path),
     writeCacheFile: async (path: string, value: string) => {
       files.set(path, value);
+      onWrite(path);
     },
     removeCacheFiles: async () => {},
   }),
@@ -151,6 +154,7 @@ const chip = pullRequestComposerContext(
 
 beforeEach(() => {
   enqueueNewChat.mockClear();
+  onWrite.mockReset();
   durableOutboxIds.clear();
   voiceCancel.mockClear();
   voiceSnapshot.mockReset();
@@ -163,6 +167,12 @@ beforeEach(() => {
     pullRequestReference,
   });
 });
+
+function nextDraftsWrite() {
+  return new Promise((resolve) =>
+    onWrite.mockImplementation((path) => path === "new-chat-drafts.json" && resolve(path)),
+  );
+}
 
 function currentDraft() {
   const draft = appAtomRegistry.get(newChatDraftAtom);
@@ -269,6 +279,15 @@ it("keeps the draft until the outbox persists or settles it, and preserves concu
   expect(appAtomRegistry.get(pendingTasksAtom(m))).toMatchObject([
     { kind: "draft", title: "shared link" },
   ]);
+});
+
+it("writes the drafts file as soon as the outbox takes the chat", async () => {
+  setComposerDraftText(`env:${currentDraft().threadId}`, "hello");
+  const written = nextDraftsWrite();
+
+  expect((await send()).failure).toBeNull();
+  await written;
+  expect(JSON.parse(files.get("new-chat-drafts.json")!)).toEqual([]);
 });
 
 it("reopens a previous new chat and moves its text and mentions with the environment", () => {
@@ -386,8 +405,9 @@ it("restores backgrounded drafts with their attachments and model, and forgets d
   if (sent?.kind !== "draft") throw new Error("missing chat");
   openSavedNewChatDraft(sent.draft);
   const snapshot = new Map(files);
+  const written = nextDraftsWrite();
   expect((await send()).failure).toBeNull();
-  await Promise.all([...listeners].map((listener) => listener("inactive")));
+  await written;
   for (const [path, value] of snapshot) files.set(path, value);
   vi.resetModules();
   const chats = await import("./newChat.ts");

@@ -213,7 +213,7 @@ function loadSavedChats() {
   return loading;
 }
 
-const scheduleSave = makeDraftSaver(async () => {
+const draftSaver = makeDraftSaver(async () => {
   if (!(await loadSavedChats())) return;
   await t3Platform().writeCacheFile(DRAFTS_FILE, encodeDrafts(appAtomRegistry.get(savedChatsAtom)));
 });
@@ -262,7 +262,7 @@ export function startNewChatDrafts() {
   ensureOutboxListeners();
   if (!started) {
     started = true;
-    appAtomRegistry.subscribe(savedChatsAtom, scheduleSave);
+    appAtomRegistry.subscribe(savedChatsAtom, draftSaver.schedule);
   }
   return loadSavedChats();
 }
@@ -764,7 +764,7 @@ export async function startNewChat(input: {
         resetNewChat(draft);
       }
     });
-    scheduleSave();
+    draftSaver.schedule();
     return {
       failure: mNow(msg("The task was queued but could not be saved to disk.")),
       queued: true,
@@ -780,6 +780,8 @@ export async function startNewChat(input: {
     });
     releaseDraft(ref, input.attachments);
   });
+  // Without this, a crash inside the debounce brings the sent chat back as a draft.
+  void draftSaver.flush();
   if (outcome.removed) {
     resetNewChat(draft);
     return {
