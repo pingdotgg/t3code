@@ -1,4 +1,5 @@
 import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Html } from "effect/ui/html";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -594,17 +595,16 @@ function detailSections(
     const shown = detail?.subagent?.detail;
     const showDetail = shown != null && shown !== name;
     const children = [
-      h.span
-        .class("flex min-w-0 flex-1 items-baseline gap-2")
-        .children(
+      h.span.class("flex min-w-0 flex-1 items-baseline gap-2").children(
+        h.span
+          .class("truncate text-foreground", showDetail ? "sm:max-w-3/5 sm:shrink-0" : "")
+          .attr("dir", textDirection(name))
+          .children(name),
+        showDetail &&
           h.span
-            .class("truncate text-foreground", showDetail ? "sm:max-w-3/5 sm:shrink-0" : "")
-            .children(name),
-          showDetail &&
-            h.span
-              .class("truncate text-xs font-normal text-muted-foreground max-sm:hidden")
-              .children(shown),
-        ),
+            .class("truncate text-xs font-normal text-muted-foreground max-sm:hidden")
+            .children(shown),
+      ),
       h.span
         .class(
           "shrink-0 text-xs font-normal text-muted-foreground",

@@ -1,5 +1,6 @@
 import { textDirection } from "@t3tools/shared/textDirection";
 import { imageMimeType } from "@t3tools/shared/image";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
 import {
   mediaFileReference,
@@ -3591,7 +3592,10 @@ function subagentLink(
         h.span
           .class("flex min-w-0 flex-1 items-baseline gap-2 text-secondary-label")
           .children(
-            h.span.class("min-w-0 truncate font-medium text-foreground").children(member.title),
+            h.span
+              .class("min-w-0 truncate font-medium text-foreground")
+              .attr("dir", textDirection(member.title))
+              .children(member.title),
             member.remoteLabel !== null &&
               h.span
                 .class("max-w-1/3 truncate text-muted-foreground")
