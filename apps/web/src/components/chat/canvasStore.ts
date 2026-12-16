@@ -2,7 +2,11 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { createStore } from "zustand";
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import type { DetailsCardMeasurement } from "./ChatCanvasContext";
-import { resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLayout";
+import {
+  DETAILS_CARD_CLEARANCE,
+  resolveChatCanvasLayout,
+  type ChatCanvasPreview,
+} from "./chatCanvasLayout";
 import { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
 
 interface CanvasEdges {
@@ -14,9 +18,9 @@ interface CanvasEdges {
 export interface ChatCanvasMeasurements {
   readonly width: number;
   readonly narrowestWidth?: number;
-  readonly widestWidth?: number;
-  /** The wider of the canvas widths before and after the running panel transitions. */
-  readonly widestEndpointWidth?: number;
+  /** The canvas widths before and after the running panel transitions. */
+  readonly startWidth?: number;
+  readonly endWidth?: number;
   readonly height: number;
   readonly padding: number;
   readonly maxChatWidth: number;
@@ -65,8 +69,8 @@ const sameEdges = (a: CanvasEdges | null, b: CanvasEdges | null) =>
 const sameMeasurements = (a: ChatCanvasMeasurements, b: ChatCanvasMeasurements) =>
   a.width === b.width &&
   a.narrowestWidth === b.narrowestWidth &&
-  a.widestWidth === b.widestWidth &&
-  a.widestEndpointWidth === b.widestEndpointWidth &&
+  a.startWidth === b.startWidth &&
+  a.endWidth === b.endWidth &&
   a.height === b.height &&
   a.padding === b.padding &&
   a.maxChatWidth === b.maxChatWidth &&
@@ -222,9 +226,10 @@ export function resolveChatCanvasModel({
   };
 }
 
-// An open card that fits only at the wide end of a panel transition appears when it ends. Until
-// then the chat stays within the lane that card will leave it, so it never recenters or resizes.
-// Measurements trail the transition by a frame, so the pinned lane's end follows the live width.
+// An open card waiting on a panel transition is hidden until it ends. Meanwhile the chat keeps
+// clear of a stand-in card whose distance from the canvas's right edge moves, with the canvas
+// width, from where the real card sits at the start to where it sits at the end. Without a card
+// there, the stand-in sits just past the padding, so each end matches its settled layout exactly.
 function clampToSettledLane(
   layout: ReturnType<typeof resolveChatCanvasLayout>,
   {
@@ -243,53 +248,40 @@ function clampToSettledLane(
 ) {
   const unchanged = { layout, chatLaneInsetEnd: `${layout.chat.insetEnd}px` };
   if (!cardWaitsForTransition || preview !== null) return unchanged;
-  const resolveSettled = (width: number) => {
-    const container = { width, height: measurements.height };
+  const { width, height, padding } = measurements;
+  const cardOffsetAt = (endpointWidth: number) => {
     const card = resolveThreadDetailsCardLayout({
-      container,
+      container: { width: endpointWidth, height },
       width: measurements.detailsCardWidth,
       lane,
       frame: null,
       topInset,
     });
-    return card
-      ? resolveChatCanvasLayout({
-          container,
-          preview: null,
-          padding: measurements.padding,
-          maxChatWidth: measurements.maxChatWidth,
-          maxHtmlPreviewWidth: measurements.maxHtmlPreviewWidth,
-          minChatWidth: measurements.minChatWidth,
-          detailsCard: { left: card.x, right: card.x + card.width, bottom: card.y + card.height },
-        })
-      : null;
+    return card ? endpointWidth - card.x : null;
   };
-  const pinned = resolveSettled(measurements.widestWidth ?? measurements.width);
-  if (!pinned) return unchanged;
-  // Sizes come only from a width the transition really ends at; a card that never shows there
-  // reserves no room.
-  const settled = resolveSettled(
-    measurements.widestEndpointWidth ?? measurements.widestWidth ?? measurements.width,
-  );
-  const { chat, htmlPreview } = layout;
-  const left = Math.min(chat.left, pinned.chat.left);
-  const width = settled ? Math.min(chat.width, settled.chat.width) : chat.width;
-  const laneEnd = pinned.chat.left * 2 + width;
+  const startWidth = measurements.startWidth ?? width;
+  const endWidth = measurements.endWidth ?? width;
+  const startOffset = cardOffsetAt(startWidth);
+  const endOffset = cardOffsetAt(endWidth);
+  if (startOffset === null && endOffset === null) return unchanged;
+  const noCardOffset = padding - DETAILS_CARD_CLEARANCE;
+  const progress =
+    startWidth === endWidth
+      ? 1
+      : Math.min(1, Math.max(0, (width - startWidth) / (endWidth - startWidth)));
+  const start = startOffset ?? noCardOffset;
+  const cardLeft = width - (start + ((endOffset ?? noCardOffset) - start) * progress);
+  const settled = resolveChatCanvasLayout({
+    container: { width, height },
+    preview: null,
+    padding,
+    maxChatWidth: measurements.maxChatWidth,
+    maxHtmlPreviewWidth: measurements.maxHtmlPreviewWidth,
+    minChatWidth: measurements.minChatWidth,
+    detailsCard: { left: cardLeft, right: cardLeft + measurements.detailsCardWidth, bottom: 0 },
+  });
   return {
-    layout: {
-      ...layout,
-      htmlPreview: {
-        left: Math.max(measurements.padding, htmlPreview.left - (chat.left - left)),
-        width: settled ? Math.min(htmlPreview.width, settled.htmlPreview.width) : htmlPreview.width,
-      },
-      chat: {
-        left,
-        width,
-        insetStart: 0,
-        insetEnd: Math.max(0, measurements.width - laneEnd),
-      },
-    },
-    // Centered while the canvas is narrower than the settled lane, pinned there once wider.
-    chatLaneInsetEnd: `max(0px, 100% - ${laneEnd}px)`,
+    layout: { ...layout, chat: settled.chat, htmlPreview: settled.htmlPreview },
+    chatLaneInsetEnd: `${settled.chat.insetEnd}px`,
   };
 }

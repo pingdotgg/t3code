@@ -62,32 +62,38 @@ describe("chat canvas model", () => {
     expect(closed.layout).toEqual(resolve(false, 0).layout);
   });
 
-  it("keeps the chat at its settled width while a panel transition hides the open card", () => {
-    const resolve = (
-      width: number,
-      narrowestWidth: number,
-      widestWidth: number,
-      widestEndpointWidth = widestWidth,
-    ) =>
-      resolveChatCanvasModel({
+  it("matches the settled chat lane at both ends of a panel transition that hides the card", () => {
+    const resolve = (maxChatWidth: number, width: number, startWidth = width, endWidth = width) => {
+      const model = resolveChatCanvasModel({
         measurements: {
           ...measurements(width),
-          maxChatWidth: 736,
-          narrowestWidth,
-          widestWidth,
-          widestEndpointWidth,
+          maxChatWidth,
+          maxHtmlPreviewWidth: 1152,
+          narrowestWidth: startWidth === endWidth ? width : 740,
+          startWidth,
+          endWidth,
         },
         detailsCardMeasurement: null,
         threadRef,
         preview: null,
         detailsCardInlineOpen: true,
-      }).layout.chat;
-    const settled = resolve(1100, 1100, 1100);
-    const midTransition = resolve(1040, 800, 1100);
-    expect(midTransition.width).toBe(settled.width);
-    // Panels moving in opposite directions never reach their combined widest width; the card
-    // stays a popover at both real ends, so it reserves no room on the way.
-    expect(resolve(804, 444, 1060, 804).width).toBe(resolve(804, 804, 804).width);
+      });
+      return {
+        chat: model.layout.chat,
+        htmlPreview: model.layout.htmlPreview,
+        inset: model.chatLaneInsetEnd,
+      };
+    };
+    // The card fits beside the chat at 1100 but not at 996.
+    for (const maxChatWidth of [736, 1152]) {
+      for (const [from, to] of [
+        [1100, 996],
+        [996, 1100],
+      ] as const) {
+        expect(resolve(maxChatWidth, from, from, to)).toEqual(resolve(maxChatWidth, from));
+        expect(resolve(maxChatWidth, to, from, to)).toEqual(resolve(maxChatWidth, to));
+      }
+    }
   });
 
   it("keeps state identity when a measurement repeats", () => {
