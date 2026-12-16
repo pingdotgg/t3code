@@ -1,4 +1,5 @@
-import { EnvironmentHttpCommonError, OrchestrationV2ShellResumable } from "@t3tools/contracts";
+import { EnvironmentHttpCommonError } from "@t3tools/contracts/environmentHttpBootstrap";
+import type { OrchestrationV2ShellResumable } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -10,6 +11,7 @@ import { HttpClient, HttpClientError, type HttpClientResponse } from "effect/htt
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
+import { lazyLoad } from "../lazyLoad.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   executeAuthenticatedEnvironmentHttpRequest,
@@ -79,11 +81,19 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
   });
 });
 
-const decodeEnvironmentHttpCommonError = Schema.decodeUnknownEffect(
-  Schema.toCodecJson(EnvironmentHttpCommonError),
-);
+const makeDecodeEnvironmentHttpCommonError = () =>
+  Schema.decodeUnknownEffect(Schema.toCodecJson(EnvironmentHttpCommonError));
+let decodeEnvironmentHttpCommonErrorCodec:
+  | ReturnType<typeof makeDecodeEnvironmentHttpCommonError>
+  | undefined;
+const decodeEnvironmentHttpCommonError = (json: unknown) =>
+  (decodeEnvironmentHttpCommonErrorCodec ??= makeDecodeEnvironmentHttpCommonError())(json);
 
-const isShellResumable = Schema.is(OrchestrationV2ShellResumable);
+const shellResumableGuard = lazyLoad(() =>
+  import("@t3tools/contracts/orchestrationV2").then((contracts) =>
+    Schema.is(contracts.OrchestrationV2ShellResumable),
+  ),
+);
 
 const decodeShellSnapshotResponse = (
   response: HttpClientResponse.HttpClientResponse,
@@ -92,19 +102,21 @@ const decodeShellSnapshotResponse = (
   HttpClientError.HttpClientError | Schema.SchemaError | EnvironmentHttpCommonError
 > => {
   if (response.status === 200) {
-    return response.json.pipe(
-      Effect.flatMap((json): Effect.Effect<ShellHttpAnswer, Schema.SchemaError> => {
-        if (isShellResumable(json)) return Effect.succeed(json);
-        const projectIdentities =
-          Predicate.isObject(json) && typeof json.projectIdentities === "string"
-            ? json.projectIdentities
-            : undefined;
-        return decodeShellSnapshotDeferringPullRequests(json).pipe(
-          Effect.map((snapshot) =>
-            projectIdentities === undefined ? snapshot : { ...snapshot, projectIdentities },
-          ),
-        );
-      }),
+    return Effect.all([response.json, shellResumableGuard]).pipe(
+      Effect.flatMap(
+        ([json, isShellResumable]): Effect.Effect<ShellHttpAnswer, Schema.SchemaError> => {
+          if (isShellResumable(json)) return Effect.succeed(json);
+          const projectIdentities =
+            Predicate.isObject(json) && typeof json.projectIdentities === "string"
+              ? json.projectIdentities
+              : undefined;
+          return decodeShellSnapshotDeferringPullRequests(json).pipe(
+            Effect.map((snapshot) =>
+              projectIdentities === undefined ? snapshot : { ...snapshot, projectIdentities },
+            ),
+          );
+        },
+      ),
     );
   }
   const statusError = new HttpClientError.HttpClientError({

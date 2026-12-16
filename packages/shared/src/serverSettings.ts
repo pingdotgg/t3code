@@ -40,12 +40,15 @@ import {
 } from "./backgroundActivitySettings.ts";
 
 // Only observability: a value the server migrates on load elsewhere in the file must not drop it.
-const ServerObservabilitySettingsJson = fromLenientJson(
-  Schema.Struct({ observability: ServerSettings.fields.observability }),
-);
-const decodeServerObservabilitySettingsJson = Schema.decodeUnknownOption(
-  ServerObservabilitySettingsJson,
-);
+const makeDecodeServerObservabilitySettingsJson = () =>
+  Schema.decodeUnknownOption(
+    fromLenientJson(Schema.Struct({ observability: ServerSettings.fields.observability })),
+  );
+let decodeServerObservabilitySettingsJsonCodec:
+  | ReturnType<typeof makeDecodeServerObservabilitySettingsJson>
+  | undefined;
+const decodeServerObservabilitySettingsJson = (raw: string) =>
+  (decodeServerObservabilitySettingsJsonCodec ??= makeDecodeServerObservabilitySettingsJson())(raw);
 
 export function isModelSelectionProviderEnabled(
   settings: ServerSettings,

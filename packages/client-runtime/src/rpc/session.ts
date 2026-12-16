@@ -9,7 +9,7 @@ import {
   type ServerConfigStreamEvent,
   type ServerProvider,
   type UsageLimitSourceSnapshot,
-  WsSubscribeServerConfigRpc,
+  type WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";

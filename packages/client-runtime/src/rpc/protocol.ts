@@ -1,12 +1,20 @@
 import * as Effect from "effect/Effect";
 import { RpcClient } from "effect/rpc";
 
-import { WsRpcClientGroup } from "./clientGroup.ts";
+const loadWsRpcClientGroup = () => import("./clientGroup.ts");
+let wsRpcClientGroup: ReturnType<typeof loadWsRpcClientGroup> | undefined;
 
-export const makeWsRpcProtocolClient = RpcClient.make(WsRpcClientGroup);
-type RpcClientFactory = typeof makeWsRpcProtocolClient;
-export type WsRpcProtocolClient =
-  RpcClientFactory extends Effect.Effect<infer Client, any, any> ? Client : never;
+/** Building the RPC group compiles every WebSocket schema, so it stays off the startup path. */
+export const preloadWsRpcClientGroup = () =>
+  (wsRpcClientGroup ??= loadWsRpcClientGroup().catch((error: unknown) => {
+    wsRpcClientGroup = undefined;
+    throw error;
+  }));
+
+export const makeWsRpcProtocolClient = Effect.promise(preloadWsRpcClientGroup).pipe(
+  Effect.flatMap(({ WsRpcClientGroup }) => RpcClient.make(WsRpcClientGroup)),
+);
+export type WsRpcProtocolClient = Effect.Success<typeof makeWsRpcProtocolClient>;
 
 // A server busy for a few seconds stops answering pings. Allow 15 seconds
 // without any frame before dropping the socket.

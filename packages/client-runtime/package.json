@@ -2,6 +2,9 @@
   "name": "@t3tools/client-runtime",
   "private": true,
   "type": "module",
+  "sideEffects": [
+    "./src/highlightingExtensions.ts"
+  ],
   "exports": {
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",

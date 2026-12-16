@@ -6,6 +6,7 @@
     "dist"
   ],
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": {
       "types": "./src/index.ts",
@@ -18,6 +19,38 @@
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"
+    },
+    "./wsMethods": {
+      "types": "./src/wsMethods.ts",
+      "import": "./src/wsMethods.ts"
+    },
+    "./environmentHttp": {
+      "types": "./src/environmentHttp.ts",
+      "import": "./src/environmentHttp.ts"
+    },
+    "./environmentHttpBootstrap": {
+      "types": "./src/environmentHttpBootstrap.ts",
+      "import": "./src/environmentHttpBootstrap.ts"
+    },
+    "./orchestrationV2": {
+      "types": "./src/orchestrationV2.ts",
+      "import": "./src/orchestrationV2.ts"
+    },
+    "./orchestrationV2Helpers": {
+      "types": "./src/orchestrationV2Helpers.ts",
+      "import": "./src/orchestrationV2Helpers.ts"
+    },
+    "./settingsCore": {
+      "types": "./src/settingsCore.ts",
+      "import": "./src/settingsCore.ts"
+    },
+    "./clientSettings": {
+      "types": "./src/clientSettings.ts",
+      "import": "./src/clientSettings.ts"
+    },
+    "./serverSettingsPatch": {
+      "types": "./src/serverSettingsPatch.ts",
+      "import": "./src/serverSettingsPatch.ts"
     }
   },
   "scripts": {

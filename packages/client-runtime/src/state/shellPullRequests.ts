@@ -1,5 +1,4 @@
 import {
-  OrchestrationV2ShellHttpSnapshot,
   type OrchestrationV2ShellSnapshot,
   type ThreadId,
   ThreadPullRequestLink,
@@ -9,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import { StoredOrchestrationShellSnapshot } from "../platform/orchestrationCache.ts";
+import { lazyLoad } from "../lazyLoad.ts";
 
 export interface DeferredShellSnapshot extends OrchestrationV2ShellSnapshot {
   readonly loadPullRequests?: Effect.Effect<
@@ -21,9 +20,13 @@ export interface DeferredShellSnapshot extends OrchestrationV2ShellSnapshot {
 // A 1ms sleep takes a host timer, so the rows can render before the deferred decode.
 const yieldToHost = Effect.sleep("1 millis");
 
-const decodeThreadLinks = Schema.decodeUnknownEffect(
-  Schema.UndefinedOr(Schema.toCodecJson(Schema.Array(ThreadPullRequestLink))),
-);
+const makeDecodeThreadLinks = () =>
+  Schema.decodeUnknownEffect(
+    Schema.UndefinedOr(Schema.toCodecJson(Schema.Array(ThreadPullRequestLink))),
+  );
+let decodeThreadLinksCodec: ReturnType<typeof makeDecodeThreadLinks> | undefined;
+const decodeThreadLinks = (raw: unknown) =>
+  (decodeThreadLinksCodec ??= makeDecodeThreadLinks())(raw);
 const LINKS_PER_BATCH = 400;
 const DECODE_SLICE_NS = 4_000_000n;
 
@@ -78,13 +81,26 @@ function deferPullRequests<S extends OrchestrationV2ShellSnapshot>(
   return { ...snapshot, loadPullRequests };
 }
 
-const decodeShellSnapshotJson = Schema.decodeUnknownEffect(
-  Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot),
-);
+// Shell snapshot codecs compile the whole shell schema; build them on the first snapshot.
+const shellSnapshotCodecs = lazyLoad(async () => {
+  const [{ OrchestrationV2ShellHttpSnapshot }, { StoredOrchestrationShellSnapshot }] =
+    await Promise.all([
+      import("@t3tools/contracts/orchestrationV2"),
+      import("../platform/orchestrationCache.ts"),
+    ]);
+  return {
+    decodeShellSnapshotJson: Schema.decodeUnknownEffect(
+      Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot),
+    ),
+    decodeJson: Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown)),
+    decodeStoredShell: Schema.decodeUnknownEffect(StoredOrchestrationShellSnapshot),
+  };
+});
 
 export const decodeShellSnapshotDeferringPullRequests = Effect.fnUntraced(function* (
   json: unknown,
 ) {
+  const { decodeShellSnapshotJson } = yield* shellSnapshotCodecs;
   const rawLinks = detachPullRequests(json);
   const { projectIdentities: _projectIdentities, ...snapshot } =
     yield* decodeShellSnapshotJson(json);
@@ -93,10 +109,8 @@ export const decodeShellSnapshotDeferringPullRequests = Effect.fnUntraced(functi
     : snapshot;
 });
 
-const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
-const decodeStoredShell = Schema.decodeUnknownEffect(StoredOrchestrationShellSnapshot);
-
 export const decodeStoredShellSnapshot = Effect.fnUntraced(function* (raw: string) {
+  const { decodeJson, decodeStoredShell } = yield* shellSnapshotCodecs;
   const parsed = yield* decodeJson(raw);
   const rawLinks = Predicate.isObject(parsed) ? detachPullRequests(parsed.snapshot) : [];
   const stored = yield* decodeStoredShell(parsed);

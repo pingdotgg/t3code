@@ -15,7 +15,7 @@ import { MarkedText } from "../errors/translatable.ts";
 import type { ConnectionRegistration } from "../connection/catalog.ts";
 import type { DeferredShellSnapshot } from "../state/shellPullRequests.ts";
 import type { ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
-import type { ShellCacheOrigin } from "./orchestrationCache.ts";
+import type { ShellCacheOrigin } from "./orchestrationCacheMeta.ts";
 
 export type { ShellCacheOrigin };
 
