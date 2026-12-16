@@ -13,6 +13,7 @@ import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-c
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
+import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { absoluteFilePathMatches, escapeFileLinkDollars } from "@t3tools/shared/markdownLinks";
@@ -973,23 +974,28 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       ) {
         loose = undefined;
       }
-      const firstBlock = child.children.find(isElementNode);
+      const first = child.children.find((part) => part.type !== "text" || part.value.trim() !== "");
       if (
-        isElement(firstBlock, "pre") &&
+        isElement(first, "pre") &&
         recoverIndentedCode(child, listIsLoose, walk, inLink, inCode)
       ) {
         continue;
       }
       // Tight items put the checkbox directly in `<li>`, loose ones inside its first `<p>`.
-      const checkbox = isElement(child.children[0], "input")
-        ? child.children[0]
-        : isElement(firstBlock, "p") && isElement(firstBlock.children[0], "input")
-          ? firstBlock.children[0]
-          : undefined;
-      if (checkbox) {
+      const checkbox = isElement(first, "p") ? first.children[0] : first;
+      if (isElement(checkbox, "input")) {
         props.className = ["task-list-item"];
         const { checked } = checkbox.properties;
         checkbox.properties = { type: "checkbox", checked, disabled: true };
+        // Only the generated checkbox owns the marker, not raw HTML inputs in the same item.
+        const start = child.position?.start.offset;
+        const marker = start === undefined ? null : taskListMarkerOffset(walk.source, start);
+        if (marker !== null) {
+          checkbox.position = {
+            start: { line: 1, column: marker + 1, offset: marker },
+            end: { line: 1, column: marker + 4, offset: marker + 3 },
+          };
+        }
         if (node.type === "element") node.properties.className = ["contains-task-list"];
       }
       if (child.position) breakLines(child, walk.options.breaks);
