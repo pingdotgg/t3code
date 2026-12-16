@@ -30,12 +30,20 @@ export function scoreSubsequenceMatch(
   if (!query) return 0;
 
   let queryIndex = 0;
-  let queryCodePoint = query.codePointAt(0);
+  let queryCodePoint = query.codePointAt(0)!;
   let firstMatchIndex = -1;
   let previousMatchIndex = -1;
   let gapPenalty = 0;
 
-  for (let valueIndex = 0, valueStep = 1; valueIndex < value.length; valueIndex += valueStep) {
+  // indexOf could land on half of a surrogate pair, so a lone surrogate keeps the full scan.
+  const isLoneSurrogate = queryCodePoint >= 0xd800 && queryCodePoint <= 0xdfff;
+  const scanStart = isLoneSurrogate ? 0 : value.indexOf(String.fromCodePoint(queryCodePoint));
+  if (scanStart === -1) return null;
+  for (
+    let valueIndex = scanStart, valueStep = 1;
+    valueIndex < value.length;
+    valueIndex += valueStep
+  ) {
     const valueCodePoint = value.codePointAt(valueIndex)!;
     valueStep = valueCodePoint > 0xffff ? 2 : 1;
     if (valueCodePoint !== queryCodePoint) {
@@ -59,7 +67,7 @@ export function scoreSubsequenceMatch(
       const lengthPenalty = Math.min(64, value.length - query.length);
       return firstMatchIndex * 2 + gapPenalty * 3 + spanPenalty + lengthPenalty;
     }
-    queryCodePoint = query.codePointAt(queryIndex);
+    queryCodePoint = query.codePointAt(queryIndex)!;
   }
 
   return null;

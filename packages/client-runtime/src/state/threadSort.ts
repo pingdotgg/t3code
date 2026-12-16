@@ -64,7 +64,9 @@ export function sortSettledThreads<T extends SettledThreadTimestampInput & { rea
 ): T[] {
   return threads
     .map((thread) => {
-      const timestamp = resolveSettledThreadTimestamp(thread);
+      const settled = toSortableTimestamp(thread.settledAt ?? undefined);
+      if (settled !== null) return { thread, timestampMs: settled };
+      const timestamp = resolveThreadActivityTimestamp(thread);
       return { thread, timestampMs: timestamp === null ? 0 : Date.parse(timestamp) };
     })
     .sort(
