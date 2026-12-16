@@ -12,7 +12,7 @@ export function removeWorktreeContents(worktreePath: string, fs: typeof NodeFS =
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
   const movedLinks: string[] = [];
   const moveTree = (from: string, to: string) => {
-    const { mode } = fs.statSync(from);
+    const mode = fs.statSync(from).mode;
     // Moving back, a directory that was never removed is already there and keeps its mode.
     const created = fs.mkdirSync(to, { recursive: true }) !== undefined;
     const entries = fs.readdirSync(from, { withFileTypes: true });

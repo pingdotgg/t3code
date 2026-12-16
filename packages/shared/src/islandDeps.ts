@@ -61,7 +61,6 @@ const provisionIslandModuleInner = (name: string, seen: Set<string>): boolean =>
   const source = NodeFS.existsSync(NodePath.join(packaged, "package.json")) ? packaged : legacy;
   if (!NodeFS.existsSync(NodePath.join(target, "package.json"))) {
     if (!hasArchive && !NodeFS.existsSync(NodePath.join(source, "package.json"))) return false;
-    NodeFS.rmSync(target, { recursive: true, force: true });
     NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
     const temporary = `${target}.provision-${NodeCrypto.randomUUID()}`;
     NodeFS.rmSync(temporary, { recursive: true, force: true });
@@ -70,6 +69,20 @@ const provisionIslandModuleInner = (name: string, seen: Set<string>): boolean =>
     try {
       NodeFS.renameSync(temporary, target);
     } catch (error) {
+      if (!NodeFS.existsSync(NodePath.join(target, "package.json"))) {
+        // A partial tree can only come from an older provisioning implementation. Move it
+        // aside after the replacement is ready rather than deleting a complete tree another
+        // process may have just published.
+        const partial = `${target}.partial-${NodeCrypto.randomUUID()}`;
+        try {
+          if (NodeFS.existsSync(target)) NodeFS.renameSync(target, partial);
+          NodeFS.renameSync(temporary, target);
+          NodeFS.rmSync(partial, { recursive: true, force: true });
+        } catch (replaceError) {
+          NodeFS.rmSync(partial, { recursive: true, force: true });
+          if (!NodeFS.existsSync(NodePath.join(target, "package.json"))) throw replaceError;
+        }
+      }
       NodeFS.rmSync(temporary, { recursive: true, force: true });
       if (!NodeFS.existsSync(NodePath.join(target, "package.json"))) throw error;
     }

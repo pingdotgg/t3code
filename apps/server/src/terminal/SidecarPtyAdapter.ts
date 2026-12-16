@@ -131,22 +131,29 @@ class SidecarConnection {
     const child = NodeChildProcess.spawn(this.binaryPath, [], {
       stdio: ["pipe", "pipe", "inherit"],
     });
-    child.stdout?.on("data", (chunk: Buffer) => this.onChunk(chunk));
-    // If the sidecar dies, every live terminal is over: report exit so
-    // consumers clean up instead of hanging on a dead pipe.
-    child.on("exit", (code) => {
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (this.child === child) this.onChunk(chunk);
+    });
+    const dropChild = (cause: Error, exitCode: number | null) => {
+      if (this.child !== child) return;
+      this.child = null;
+      this.decoder = new FrameDecoder();
       for (const session of this.sessions.values()) {
-        const event = { exitCode: code ?? 1, signal: null };
+        const event = { exitCode: exitCode ?? 1, signal: null };
         session.exitEvent = event;
         for (const callback of session.exitCallbacks) callback(event);
         session.exitCallbacks.length = 0;
       }
       this.sessions.clear();
-      for (const waiter of this.spawnWaiters.values()) {
-        waiter.reject(new Error("pty sidecar exited before spawn completed"));
-      }
+      for (const waiter of this.spawnWaiters.values()) waiter.reject(cause);
       this.spawnWaiters.clear();
-      this.child = null;
+    };
+    child.on("error", (error) => dropChild(error, null));
+    child.stdin?.on("error", (error) => dropChild(error, null));
+    // If the sidecar dies, every live terminal is over: report exit so
+    // consumers clean up instead of hanging on a dead pipe.
+    child.on("exit", (code) => {
+      dropChild(new Error("pty sidecar exited before spawn completed"), code);
     });
     this.child = child;
     return child;

@@ -440,17 +440,21 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
   if (deferred !== undefined) yield* fs.remove(deferred, { force: true });
 
   const entitlements = path.join(input.repoRoot, "apps/server/resources/cli-entitlements.plist");
-  const libraries = (yield* fs.readDirectory(input.contentDir, { recursive: true }))
-    .filter(
-      (entry) =>
-        entry.endsWith(".node") ||
-        entry.endsWith(".dylib") ||
-        entry.endsWith("spawn-helper") ||
-        entry.endsWith("t3-resource-monitor") ||
-        entry.endsWith("ptylib-sidecar") ||
-        entry.endsWith("ptylib-sidecar.exe"),
-    )
-    .map((entry) => path.join(input.contentDir, entry));
+  const libraries: Array<string> = [];
+  for (const entry of yield* fs.readDirectory(input.contentDir, { recursive: true })) {
+    if (
+      !entry.endsWith(".node") &&
+      !entry.endsWith(".dylib") &&
+      !entry.endsWith("spawn-helper") &&
+      !entry.endsWith("t3-resource-monitor") &&
+      !entry.endsWith("ptylib-sidecar") &&
+      !entry.endsWith("ptylib-sidecar.exe")
+    ) {
+      continue;
+    }
+    const target = path.join(input.contentDir, entry);
+    if ((yield* fs.stat(target)).type === "File") libraries.push(target);
+  }
 
   for (const target of [...libraries, input.executablePath]) {
     yield* runCommand(

@@ -398,13 +398,12 @@ function xml(
   if (extension === ".epub") {
     // saxes' entity table inherits from the built-in XML entities, so it is not
     // a plain object in the scriptc island. Replace it instead of mutating it.
-    const entities: Record<string, string> = {
-      amp: "&",
-      gt: ">",
-      lt: "<",
-      quot: '"',
-      apos: "'",
-    };
+    const entities: Record<string, string> = Object.create(null);
+    entities.amp = "&";
+    entities.gt = ">";
+    entities.lt = "<";
+    entities.quot = '"';
+    entities.apos = "'";
     for (const [name, value] of Object.entries(characterEntities)) entities[name] = value;
     parser.ENTITIES = entities;
   }

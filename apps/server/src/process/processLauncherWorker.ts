@@ -35,7 +35,10 @@ const output = NodeFS.createWriteStream("", { fd: 3 });
 
 let accepting = true;
 let activeChildren = 0;
+let pendingRelays = 0;
 let closing = false;
+let exiting = false;
+let outputBroken = false;
 let pending = Buffer.alloc(0);
 const running: Array<{
   readonly child: ReturnType<typeof NodeChildProcess.spawn>;
@@ -43,6 +46,7 @@ const running: Array<{
 }> = [];
 
 const send = (message: unknown): void => {
+  if (outputBroken || output.destroyed) return;
   output.write(JSON.stringify(message) + "\n");
 };
 
@@ -58,8 +62,34 @@ const serializeError = (error: unknown): Record<string, unknown> => {
 };
 
 const maybeExit = (): void => {
-  if (!accepting && activeChildren === 0) process.exit(0);
+  if (exiting || accepting || activeChildren !== 0 || pendingRelays !== 0) return;
+  exiting = true;
+  if (outputBroken || output.destroyed) {
+    process.exit(0);
+    return;
+  }
+  output.end(() => process.exit(0));
 };
+
+const trackRelay = (socket: NodeNet.Socket): void => {
+  pendingRelays += 1;
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    pendingRelays -= 1;
+    maybeExit();
+  };
+  socket.once("finish", finish);
+  socket.once("close", finish);
+};
+
+output.on("error", () => {
+  outputBroken = true;
+  accepting = false;
+  if (!closing) killRunning();
+  maybeExit();
+});
 
 const removeRunning = (child: ReturnType<typeof NodeChildProcess.spawn>): void => {
   for (let index = 0; index < running.length; index += 1) {
@@ -116,6 +146,7 @@ const wirePipe = (
     writable.on("error", () => socket.destroy());
   }
   if (fd > 0) {
+    trackRelay(socket);
     const readable = stream as NodeJS.ReadableStream;
     readable.on("data", (chunk) => {
       if (!socket.write(chunk)) readable.pause();
@@ -153,6 +184,7 @@ const launch = async (socketPath: string, token: string, request: SpawnRequest):
       stdio: ["pipe", "pipe", "pipe"],
     });
     let spawned = false;
+    let spawnFailed = false;
     let released = false;
     activeChildren += 1;
     const releaseChild = () => {
@@ -164,6 +196,7 @@ const launch = async (socketPath: string, token: string, request: SpawnRequest):
     };
     for (const pipe of pipes) wirePipe(child, pipe.fd, pipe.socket);
     child.on("error", (error) => {
+      spawnFailed = !spawned;
       send({ _tag: "Error", id, error: serializeError(error) });
       if (!spawned) releaseChild();
     });
@@ -174,9 +207,9 @@ const launch = async (socketPath: string, token: string, request: SpawnRequest):
       }
       send({ _tag: "Spawned", id, pid: child.pid });
     });
-    child.on("exit", (code, signal) => {
+    child.on("close", (code, signal) => {
+      if (!spawnFailed) send({ _tag: "Exit", id, code, signal });
       releaseChild();
-      send({ _tag: "Exit", id, code, signal });
     });
   } catch (error) {
     for (const pipe of pipes) pipe.socket.destroy();

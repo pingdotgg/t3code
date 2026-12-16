@@ -73,6 +73,15 @@ const megabytes = Effect.fn("scriptcIsland.megabytes")(function* (file: string) 
   return `${(Number((yield* fs.stat(file)).size) / 1048576).toFixed(1)}MB`;
 });
 
+const scriptcCommand = (
+  executablePath: string,
+  scriptcCli: string,
+  args: ReadonlyArray<string>,
+): { readonly command: string; readonly args: ReadonlyArray<string> } =>
+  /\.[cm]?js$/.test(scriptcCli)
+    ? { command: executablePath, args: [scriptcCli, ...args] }
+    : { command: scriptcCli, args };
+
 /** Every file below `dir`, as paths relative to it, in a stable order. */
 const listFiles = Effect.fn("scriptcIsland.listFiles")(function* (dir: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -206,12 +215,17 @@ export const compileWorker = Effect.fn("scriptcIsland.compileWorker")(function* 
   yield* fs.writeFileString(path.join(outDir, "tsconfig.json"), islandTsconfig("bundle.cjs"));
 
   const output = path.join(outDir, `${path.basename(entry).replace(/\.[^.]*$/, "")}-native`);
-  yield* run(
-    "worker compile",
-    yield* HostProcess.ExecutablePath,
-    [scriptcCli, "build", "bundle.cjs", "--optimization=dev", "-o", output],
-    { cwd: outDir, env: { SCRIPTC_LIBNODE: scriptcLibnode } },
-  );
+  const compiler = scriptcCommand(yield* HostProcess.ExecutablePath, scriptcCli, [
+    "build",
+    "bundle.cjs",
+    "--optimization=dev",
+    "-o",
+    output,
+  ]);
+  yield* run("worker compile", compiler.command, compiler.args, {
+    cwd: outDir,
+    env: { SCRIPTC_LIBNODE: scriptcLibnode },
+  });
   yield* Effect.log(`native worker: ${output} (${yield* megabytes(output)})`);
   return output;
 });
@@ -246,6 +260,7 @@ const NATIVE_WORKERS = {
 } as const;
 const WORKER_NAMES = ["claude-history", ...Object.keys(NATIVE_WORKERS)] as const;
 const PackageManifest = Schema.Struct({
+  main: Schema.optional(Schema.String),
   dependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   optionalDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
@@ -315,6 +330,8 @@ const build = Effect.fn("scriptcIsland.build")(function* (input: {
     input.libnodeRecord,
     () => `$ORIGIN/${path.basename(out)}.libnode`,
   );
+  const localVp = path.join(repoRoot, "node_modules", ".bin", "vp");
+  const vpBin = (yield* fs.exists(localVp)) ? localVp : "vp";
 
   // 1. Pack the server bundle with undici inlined. Only the top-level pack outputs are
   // disposable: native workers, libnode packs and lazy dependencies come from later steps.
@@ -324,7 +341,7 @@ const build = Effect.fn("scriptcIsland.build")(function* (input: {
       yield* fs.remove(path.join(distDir, entry), { force: true });
     }
   }
-  yield* run("server pack", "vp", ["pack"], {
+  yield* run("server pack", vpBin, ["pack"], {
     cwd: server,
     env: { T3_PACK_INLINE_UNDICI: "1", T3_PACK_CLEAN: "0" },
   });
@@ -500,9 +517,21 @@ try {
     yield* fs.remove(path.join(runtimeOut, entry), { recursive: true });
   }
 
+  // Binary-only optional dependencies stay in the copied closure for the island's Node resolver,
+  // but they are not JavaScript modules the compiler can require or mark directly.
+  const compilePackageNames: Array<string> = [];
+  for (const [name, src] of embedded.dirs) {
+    const manifest = yield* fs.readFileString(path.join(src, "package.json")).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(PackageManifest))),
+      Effect.orElseSucceed(() => ({})),
+    );
+    if ("main" in manifest && /\.(?:node|so|dll|dylib)$/.test(manifest.main ?? "")) continue;
+    compilePackageNames.push(name);
+  }
+
   // 4. Literal requires behind a never-set switch record the native closure's package edges
   // without evaluating native addons; --node-island marks embed the same closure.
-  const requires = [...embedded.dirs.keys()].map((name) => `require(${toJson(name)});`).join("\n");
+  const requires = compilePackageNames.map((name) => `require(${toJson(name)});`).join("\n");
   yield* fs.writeFileString(
     path.join(stageDir, "entry.cjs"),
     `require("t3-server/seed-compile-cache.cjs");
@@ -541,21 +570,19 @@ import("t3-server").catch((error) => {
 
   // 5. Compile. The libnode pack is recorded relative to the executable; modules stay embedded
   // and extract once per content hash.
-  yield* run(
-    "island compile",
-    node,
-    [
-      scriptcCli,
-      "build",
-      path.join(stageDir, "entry.cjs"),
-      `--optimization=${input.optimization}`,
-      ...[...embedded.dirs.keys()].map((name) => `--node-island=${name}`),
-      `--libnode=${libnodeRecord}`,
-      "-o",
-      out,
-    ],
-    { cwd: server, env: { SCRIPTC_LIBNODE: scriptcLibnode } },
-  );
+  const compiler = scriptcCommand(node, scriptcCli, [
+    "build",
+    path.join(stageDir, "entry.cjs"),
+    `--optimization=${input.optimization}`,
+    ...compilePackageNames.map((name) => `--node-island=${name}`),
+    `--libnode=${libnodeRecord}`,
+    "-o",
+    out,
+  ]);
+  yield* run("island compile", compiler.command, compiler.args, {
+    cwd: server,
+    env: { SCRIPTC_LIBNODE: scriptcLibnode },
+  });
   if (libnodeRecord.startsWith("$ORIGIN/")) {
     yield* fs.remove(`${out}.libnode`, { recursive: true, force: true });
     yield* fs.copy(scriptcLibnode, `${out}.libnode`);
@@ -582,19 +609,17 @@ import("t3-server").catch((error) => {
   for (const [name, entry] of Object.entries(NATIVE_WORKERS)) {
     if (input.skipWorkers.includes(name)) continue;
     const workerOut = path.join(distDir, `${name}-worker-native`);
-    yield* run(
-      `${name} worker compile`,
-      node,
-      [
-        scriptcCli,
-        "build",
-        path.join(server, entry),
-        `--optimization=${input.workerOptimization}`,
-        "-o",
-        workerOut,
-      ],
-      { cwd: server, env: { SCRIPTC_LIBNODE: scriptcLibnode } },
-    );
+    const compiler = scriptcCommand(node, scriptcCli, [
+      "build",
+      path.join(server, entry),
+      `--optimization=${input.workerOptimization}`,
+      "-o",
+      workerOut,
+    ]);
+    yield* run(`${name} worker compile`, compiler.command, compiler.args, {
+      cwd: server,
+      env: { SCRIPTC_LIBNODE: scriptcLibnode },
+    });
     yield* fs.chmod(workerOut, 0o755);
     yield* Effect.log(`${name} worker: ${workerOut} (${yield* megabytes(workerOut)})`);
   }
