@@ -580,11 +580,15 @@ function matchTokenTypo(field: SearchField, token: PreparedToken, isPrimary: boo
       first === token.firstChar ||
       (tokenLen > 3 && first === token.secondChar && text[nextIndex] === token.firstChar);
     if (!firstLetterKept) continue;
-    // The whole run, across camelCase joins: "githbu" is "GitHub". `ends`
-    // maps each letter to its source end, after any decomposed accent.
+    // The run across camelCase joins, up to the one letter past the token any
+    // comparison reads: "githbu" is "GitHub". `ends` maps each letter to its
+    // source end, after any decomposed accent.
     let word = first!;
     const ends = [nextIndex];
-    for (let at = nextIndex; at < textLen && ALPHANUMERIC.test(text[at]!);) {
+    for (
+      let at = nextIndex;
+      word.length <= tokenLen && at < textLen && ALPHANUMERIC.test(text[at]!);
+    ) {
       word += text[at];
       at = field.accented ? letterEnd(text, at) : at + 1;
       ends.push(at);
