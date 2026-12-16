@@ -250,6 +250,10 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("copied from notes.md:3,")).toEqual([]);
   });
 
+  it("leaves an include chain location unlinked on a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("In file included from notes.md:3,", undefined, true)).toEqual([]);
+  });
+
   it("opens the script of a GNU sed error at its line", () => {
     expect(extractTerminalLinks("sed: file fix.sed line 2: unterminated `s' command")).toEqual([
       { kind: "path", text: "fix.sed:2", start: 10, end: 17 },
