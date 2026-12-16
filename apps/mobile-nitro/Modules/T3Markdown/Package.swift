@@ -61,6 +61,7 @@ let reactOnlySources = [
   "internals/ENRMPreparedRenderStore.h", "internals/ENRMPreparedRenderStore.mm",
   "internals/ENRMViewFreeMeasurement.h", "internals/MeasurementCache.h", "internals/ShadowMeasurementUtils.h",
   "slots/EnrichedMarkdownBlockSlot.h", "slots/EnrichedMarkdownBlockSlot.mm",
+  "utils/FontScaleObserver.h", "utils/FontScaleObserver.m",
   "utils/StylePropsUtils.h", "utils/LinkPillContentUtils.h", "utils/SelectionColorUtils.h",
   "utils/ENRMStreamingEffectsProps.h", "utils/HeightUpdateUtils.h",
 ].map { "\(enrm)/ios/\($0)" }.filter(exists)

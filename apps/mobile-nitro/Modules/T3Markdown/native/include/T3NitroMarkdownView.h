@@ -24,7 +24,7 @@ NS_ASSUME_NONNULL_BEGIN
  * (an inline code span it matches whole becomes a link to its text) and `linkMenu` (`open`, `copy`,
  * `share` labels of a link's long-press menu).
  */
-- (void)applyStyleJSON:(NSString *)json NS_SWIFT_NAME(applyStyleJSON(_:));
+- (void)applyStyleJSON:(NSString *)json fontScale:(CGFloat)fontScale NS_SWIFT_NAME(applyStyleJSON(_:fontScale:));
 
 /**
  * This document's own link variants, tried before the style's: `[{url, color, fontFamily,
@@ -52,9 +52,10 @@ NS_ASSUME_NONNULL_BEGIN
  */
 + (void)prewarmMarkdown:(NSString *)markdown
               styleJSON:(NSString *)styleJSON
+              fontScale:(CGFloat)fontScale
               linksJSON:(NSString *)linksJSON
                   width:(CGFloat)width
-                 isIdle:(BOOL (^)(void))isIdle NS_SWIFT_NAME(prewarm(markdown:styleJSON:linksJSON:width:isIdle:));
+                 isIdle:(BOOL (^)(void))isIdle NS_SWIFT_NAME(prewarm(markdown:styleJSON:fontScale:linksJSON:width:isIdle:));
 
 /** The content changed height without a setter (a code block's wrap toggled, an image loaded). */
 @property (nonatomic, copy, nullable) void (^onContentSizeInvalidated)(void);
