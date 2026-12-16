@@ -432,7 +432,6 @@ function RecentThreadRow(props: {
                 props.providerEntriesByEnvironment.get(thread.environmentId) ??
                 EMPTY_PROVIDER_ENTRIES
               }
-              indicatorBackground="var(--popover)"
             />
           </span>
         </span>

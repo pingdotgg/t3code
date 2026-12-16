@@ -255,7 +255,7 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
   );
 }
 
-// The compact provider's instance tab + ring hangs 6.5px past the icon's right edge.
+// The compact provider's account tab and its ring hang 6.5px past the icon's right edge.
 // A clipped line ending in it keeps that much room past its right edge without moving its items.
 const LINE_BADGE_ROOM_CLASS_NAME = "-mr-1.75 pr-1.75";
 const DIMMED_PROJECT_ICON_CLASS_NAME =
@@ -264,7 +264,6 @@ const DIMMED_PROJECT_ICON_CLASS_NAME =
 export function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
-  indicatorBackground?: string;
 }) {
   const stack = resolveThreadProviderStack(props.thread);
   const currentInstanceId = stack[stack.length - 1]!;
@@ -282,10 +281,8 @@ export function SidebarProviderStack(props: {
       acpRegistryAgentId={currentEntry.acpRegistryAgentId}
       acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
       showBadge={showInstanceBadge}
-      className={cn(showInstanceBadge && "mr-0.5")}
       size="compact"
       iconClassName="opacity-60"
-      indicatorBackground={props.indicatorBackground ?? "var(--sidebar)"}
     />
   );
   if (stack.length === 1) {
@@ -437,7 +434,6 @@ function SidebarThreadTooltip({
               acpRegistryIconUrl={providerEntry?.acpRegistryIconUrl}
               showBadge={showInstanceBadge && providerEntry?.accentColor !== undefined}
               badgeContent="none"
-              size="compact"
               badgeClassName="h-2 min-w-2 px-0"
               iconClassName="size-3 shrink-0 opacity-60"
             />
@@ -1607,7 +1603,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <SidebarProviderStack
       thread={thread}
       providerEntryByInstanceId={props.providerEntryByInstanceId}
-      indicatorBackground={variant === "card" ? "var(--card)" : "var(--sidebar)"}
     />
   );
   const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;

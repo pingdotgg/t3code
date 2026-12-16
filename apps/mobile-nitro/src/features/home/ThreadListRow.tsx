@@ -305,7 +305,6 @@ export interface ThreadRowTone {
   readonly muted: string;
   readonly tertiary: string;
   readonly time: string;
-  readonly providerSurfaceColor: string;
   /** Set on a selected sidebar row, where it replaces every status color. */
   readonly status: string | null;
 }
@@ -317,7 +316,6 @@ function buildThemeRowStyles(theme: Theme) {
     muted: theme.muted,
     tertiary: theme.tertiary,
     time: theme.tertiary,
-    providerSurfaceColor: theme.screen,
     status: null,
   };
   const sidebarTone: ThreadRowTone = {
@@ -326,7 +324,6 @@ function buildThemeRowStyles(theme: Theme) {
     muted: theme.drawerForegroundMuted,
     tertiary: theme.drawerForegroundMuted,
     time: theme.drawerForegroundMuted,
-    providerSurfaceColor: theme.drawer,
     status: null,
   };
   const sidebarSelectedTone: ThreadRowTone = {
@@ -335,7 +332,6 @@ function buildThemeRowStyles(theme: Theme) {
     muted: theme.threadSelectedForegroundMuted,
     tertiary: theme.threadSelectedForegroundMuted,
     time: theme.threadSelectedForeground,
-    providerSurfaceColor: theme.threadSelected,
     status: theme.threadSelectedForeground,
   };
   return {
@@ -1198,7 +1194,6 @@ function defaultThreadCard(
               displayName={provider.instance.displayName}
               accentColor={provider.instance.accentColor}
               showBadge={provider.instance.showBadge}
-              surfaceColor={tone.providerSurfaceColor}
               opacity={fadeOpacity}
             />
             {provider.nameLabel === null ? null : (

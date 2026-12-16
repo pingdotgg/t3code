@@ -1064,7 +1064,6 @@ export function ProviderInstanceCard({
     updateEnvironment(providerEnvironmentWithoutNames(instance.environment, new Set([field.name])));
   };
 
-  const showAccentBadge = Boolean(accentColor);
   const titleIconNode = (
     <ProviderInstanceIcon
       driverKind={driverKind ?? instance.driver}
@@ -1080,11 +1079,10 @@ export function ProviderInstanceCard({
           ? undefined
           : (readConfigString(instance.config, "registryIconUrl") ?? undefined)
       }
-      showBadge={showAccentBadge}
-      className={cn("size-5", showAccentBadge && mode === "editor" && "mr-1")}
+      showBadge={Boolean(accentColor)}
+      className="size-5"
       size="compact"
       iconClassName="size-4 text-foreground/80"
-      indicatorBackground={mode === "editor" ? "var(--background)" : "var(--card)"}
     />
   );
 

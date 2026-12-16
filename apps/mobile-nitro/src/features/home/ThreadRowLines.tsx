@@ -172,12 +172,7 @@ export interface ThreadRowPrDisplay {
 
 export interface ThreadRowItemContent {
   /** The row's text colors on its surface; the screen's when absent. */
-  readonly tone?: {
-    readonly foreground: string;
-    readonly tertiary: string;
-    readonly time: string;
-    readonly providerSurfaceColor?: string;
-  };
+  readonly tone?: { readonly foreground: string; readonly tertiary: string; readonly time: string };
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly titleColor?: string;
@@ -425,9 +420,6 @@ export function renderThreadRowToken(
             displayName={instance.displayName}
             accentColor={instance.accentColor}
             showBadge={instance.showBadge}
-            {...(content.tone?.providerSurfaceColor === undefined
-              ? {}
-              : { surfaceColor: content.tone.providerSurfaceColor })}
             opacity={opacity}
           />
           {nameLabel === null ? null : (

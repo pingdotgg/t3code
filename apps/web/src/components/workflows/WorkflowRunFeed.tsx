@@ -41,7 +41,6 @@ import {
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
-import { deriveProviderInstanceEntries, shouldShowInstanceBadge } from "../../providerInstances";
 import { useQuietThreadShellSelector } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -1305,14 +1304,9 @@ function WorkflowBeatRow({
     under ? threadRef : null,
     selectWorkflowAgentLiveStatus,
   );
-  const providers = useEnvironmentProviders().get(threadEnvironmentId) ?? [];
-  const providerEntries = deriveProviderInstanceEntries(providers);
-  const provider = providers.find((candidate) => candidate.instanceId === modelInstanceId);
-  const providerEntry = providerEntries.find(
-    (candidate) => candidate.instanceId === modelInstanceId,
-  );
-  const showProviderBadge =
-    providerEntry !== undefined && shouldShowInstanceBadge(providerEntry, providerEntries);
+  const provider = useEnvironmentProviders()
+    .get(threadEnvironmentId)
+    ?.find((candidate) => candidate.instanceId === modelInstanceId);
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const sessionId = useEnvironmentSessionId(environmentId);
   const wakes = beat.detail === null ? Number.NaN : Date.parse(beat.detail);
@@ -1405,12 +1399,9 @@ function WorkflowBeatRow({
         beat.kind === "agent" && provider !== undefined ? (
           <ProviderInstanceIcon
             driverKind={provider.driver}
-            displayName={providerEntry?.displayName ?? provider.displayName ?? provider.instanceId}
+            displayName={provider.displayName ?? provider.instanceId}
             accentColor={provider.accentColor}
-            showBadge={showProviderBadge}
-            className={cn(showProviderBadge && "mr-1")}
             size="compact"
-            indicatorBackground="var(--background)"
           />
         ) : beat.kind === "run" ? (
           <WorkflowChip name={beat.childRun?.workflow ?? beat.name} />
@@ -1794,14 +1785,9 @@ function WorkflowAgentCard({
     under ? threadRef : null,
     selectWorkflowAgentLiveStatus,
   );
-  const providers = useEnvironmentProviders().get(threadEnvironmentId) ?? [];
-  const providerEntries = deriveProviderInstanceEntries(providers);
-  const provider = providers.find((candidate) => candidate.instanceId === modelInstanceId);
-  const providerEntry = providerEntries.find(
-    (candidate) => candidate.instanceId === modelInstanceId,
-  );
-  const showProviderBadge =
-    providerEntry !== undefined && shouldShowInstanceBadge(providerEntry, providerEntries);
+  const provider = useEnvironmentProviders()
+    .get(threadEnvironmentId)
+    ?.find((candidate) => candidate.instanceId === modelInstanceId);
   const length = formatDuration(elapsedOf(beat), m);
   const summary = workflowAgentSummary(beat);
   const start = summary.said === null ? null : workflowSaidStart(summary.said, SAID_SHOWN);
@@ -1835,14 +1821,9 @@ function WorkflowAgentCard({
           ) : (
             <ProviderInstanceIcon
               driverKind={provider.driver}
-              displayName={
-                providerEntry?.displayName ?? provider.displayName ?? provider.instanceId
-              }
+              displayName={provider.displayName ?? provider.instanceId}
               accentColor={provider.accentColor}
-              showBadge={showProviderBadge}
-              className={cn(showProviderBadge && "mr-0.5")}
               size="compact"
-              indicatorBackground="var(--background)"
             />
           )
         }

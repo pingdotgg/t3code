@@ -72,10 +72,10 @@ export function ComposerInlineControl(props: {
         style={{ opacity: props.disabled ? 0.45 : 1 }}
       >
         {props.renderIcon ? (
-          // minWidth/minHeight: an account tab beside and below the logo grows past iconSize.
+          // minWidth, not width: an account tab beside the logo makes the icon wider.
           <View
             className="shrink-0 items-center justify-center"
-            style={{ minWidth: iconSize, minHeight: iconSize }}
+            style={{ minWidth: iconSize, height: iconSize }}
           >
             {props.renderIcon(iconSize)}
           </View>

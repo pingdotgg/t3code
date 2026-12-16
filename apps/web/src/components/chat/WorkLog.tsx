@@ -69,8 +69,8 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
       <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
         {icon ? (
           <span className="relative w-6 shrink-0 leading-0">
-            <span className="relative inline-block size-6 align-[calc(0.5cap_-_0.75rem)]">
-              <span className="absolute inset-0 flex items-center justify-center">{icon}</span>
+            <span className="inline-block size-6 overflow-hidden align-[calc(0.5cap_-_0.75rem)]">
+              <span className="flex size-full items-center justify-center">{icon}</span>
             </span>
           </span>
         ) : null}

@@ -6,7 +6,6 @@ import {
   withProviderUsageAccess,
 } from "@t3tools/contracts";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { deriveProviderInstanceEntries, shouldShowInstanceBadge } from "../../providerInstances";
 import { usageAccessReadsLabel } from "@t3tools/client-runtime/state/usage-access";
 import {
   isAtomCommandInterrupted,
@@ -124,20 +123,16 @@ type UsageAccessChoices = ReturnType<typeof useUsageAccessChoices>;
 function usePromptLabels(prompts: readonly UsageAccessPrompt[]) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   return prompts.map((prompt) => {
-    const providers = presentations.get(prompt.environmentId)?.serverConfig?.providers ?? [];
-    const entries = deriveProviderInstanceEntries(providers);
-    const entry = entries.find((candidate) => candidate.instanceId === prompt.instanceId);
-    const snapshot = providers.find((provider) => provider.instanceId === prompt.instanceId);
+    const snapshot = presentations
+      .get(prompt.environmentId)
+      ?.serverConfig?.providers.find((provider) => provider.instanceId === prompt.instanceId);
     return {
       prompt,
       key: promptKey(prompt),
-      accentColor: entry?.accentColor ?? snapshot?.accentColor,
-      showBadge: entry !== undefined && shouldShowInstanceBadge(entry, entries),
-      label:
-        entry?.displayName ??
-        resolveProviderInstanceDisplayName(
-          snapshot ?? { instanceId: prompt.instanceId, driver: prompt.driver },
-        ),
+      accentColor: snapshot?.accentColor,
+      label: resolveProviderInstanceDisplayName(
+        snapshot ?? { instanceId: prompt.instanceId, driver: prompt.driver },
+      ),
     };
   });
 }
@@ -168,13 +163,12 @@ function UsageAccessRows({
               </h3>
             ) : null}
             <SettingsGroup>
-              {group.map(({ prompt, key, label, accentColor, showBadge }) => (
+              {group.map(({ prompt, key, label, accentColor }) => (
                 <div key={key} className="flex items-center gap-3 px-3.5 py-3">
                   <ProviderInstanceIcon
                     driverKind={prompt.driver}
                     displayName={label}
                     accentColor={accentColor}
-                    showBadge={showBadge}
                   />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="text-sm font-medium">{label}</span>

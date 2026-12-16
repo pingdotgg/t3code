@@ -174,11 +174,8 @@ export function ProviderInstanceIcon(props: {
   readonly accentColor?: string;
   readonly showBadge?: boolean;
   readonly surfaceColor?: string;
-  /**
-   * "inline" (default) flows the tab beside the logo; "overlap" keeps the logo centered in its
-   * slot and pins the tab on its corner; "corner" hangs a fixed-width tab outside a round slot.
-   */
-  readonly badgePlacement?: "inline" | "overlap" | "corner";
+  /** "corner" keeps the logo centered in a fixed slot; the tab then hangs outside it. */
+  readonly badgePlacement?: "inline" | "corner";
   readonly surfaceClassName?: string;
 }) {
   const { themeAppearance } = useAppearancePreferences();
@@ -187,7 +184,6 @@ export function ProviderInstanceIcon(props: {
   const accentColor = normalizeProviderAccentColor(props.accentColor);
   const tab = providerInstanceTabMetrics(size);
   const corner = props.badgePlacement === "corner";
-  const overlap = props.badgePlacement === "overlap";
   const badge = props.showBadge ? (
     <View
       className={props.surfaceColor ? undefined : (props.surfaceClassName ?? "border-screen")}
@@ -202,7 +198,7 @@ export function ProviderInstanceIcon(props: {
         backgroundColor: accentColor ?? (isDarkMode ? "#454545" : "#d0d0d4"),
         alignItems: "center",
         justifyContent: "center",
-        ...(corner || overlap ? {} : { marginLeft: -tab.overlap, marginBottom: -tab.drop }),
+        ...(corner ? {} : { marginLeft: -tab.overlap, marginBottom: -tab.drop }),
       }}
     >
       <Text
@@ -224,13 +220,7 @@ export function ProviderInstanceIcon(props: {
     </View>
   ) : null;
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "flex-end",
-        ...(corner || overlap ? { overflow: "visible" } : {}),
-      }}
-    >
+    <View style={{ flexDirection: "row", alignItems: "flex-end" }}>
       <ProviderIcon iconUrl={props.iconUrl} provider={props.provider} size={size} />
       {corner && badge ? (
         // An absolute view is capped at the logo width, so a wider anchor holds the tab.
@@ -242,19 +232,6 @@ export function ProviderInstanceIcon(props: {
             bottom: -tab.drop,
             width: 40,
             alignItems: "flex-start",
-          }}
-        >
-          {badge}
-        </View>
-      ) : overlap && badge ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            right: -(size >= 18 ? 2 : 5) - tab.ring,
-            bottom: -tab.drop - tab.ring,
-            width: 40,
-            alignItems: "flex-end",
           }}
         >
           {badge}
