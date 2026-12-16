@@ -13,11 +13,6 @@ on:
         description: "Optional explicit semver (e.g. 0.1.25). Leave blank to auto-increment."
         required: false
         type: string
-      skip_macos:
-        description: "Skip macOS arm64 build when GitHub macOS runners are unavailable."
-        required: false
-        type: boolean
-        default: false
 
 concurrency:
   group: t4-release
@@ -56,7 +51,6 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
-          SKIP_MACOS: ${{ inputs.skip_macos }}
           RUN_NUMBER: ${{ github.run_number }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
@@ -76,16 +70,12 @@ jobs:
               console.log(\`\${major}.\${minor}.\${patch + run}\`);
             " "$base_version" "$RUN_NUMBER")"
           fi
-          if [[ "${SKIP_MACOS:-false}" == "true" ]]; then
-            matrix='[{"label":"Windows x64","runner":"ubuntu-24.04","platform":"win","target":"nsis","arch":"x64","rust_target":"x86_64-pc-windows-msvc","resource_key":"win32-x64"},{"label":"Linux x64","runner":"ubuntu-24.04","platform":"linux","target":"AppImage","arch":"x64","rust_target":"x86_64-unknown-linux-gnu","resource_key":"linux-x64"}]'
-          else
-            matrix='[{"label":"macOS arm64","runner":"macos-15","platform":"mac","target":"dmg","arch":"arm64","rust_target":"aarch64-apple-darwin","resource_key":"darwin-arm64"},{"label":"Windows x64","runner":"ubuntu-24.04","platform":"win","target":"nsis","arch":"x64","rust_target":"x86_64-pc-windows-msvc","resource_key":"win32-x64"},{"label":"Linux x64","runner":"ubuntu-24.04","platform":"linux","target":"AppImage","arch":"x64","rust_target":"x86_64-unknown-linux-gnu","resource_key":"linux-x64"}]'
-          fi
+          matrix='[{"label":"macOS arm64","runner":"macos-15","platform":"mac","target":"dmg","arch":"arm64","rust_target":"aarch64-apple-darwin","resource_key":"darwin-arm64"},{"label":"Windows x64","runner":"ubuntu-24.04","platform":"win","target":"nsis","arch":"x64","rust_target":"x86_64-pc-windows-msvc","resource_key":"win32-x64"},{"label":"Linux x64","runner":"ubuntu-24.04","platform":"linux","target":"AppImage","arch":"x64","rust_target":"x86_64-unknown-linux-gnu","resource_key":"linux-x64"}]'
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
           echo "ref=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "Resolved T4 release version: $version (tag v$version, skip_macos=${SKIP_MACOS:-false})"
+          echo "Resolved T4 release version: $version (tag v$version)"
 
   build_bundle:
     name: Build JS bundle
@@ -375,7 +365,8 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: [prepare, build_bundle, build_desktop]
-    if: always() && needs.prepare.result == 'success' && needs.build_bundle.result == 'success' && (needs.build_desktop.result == 'success' || needs.build_desktop.result == 'failure')
+    # Every platform ships or nothing does: a release without macOS assets strands macOS clients.
+    if: needs.prepare.result == 'success' && needs.build_bundle.result == 'success' && needs.build_desktop.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -393,15 +384,21 @@ jobs:
         run: |
           set -euo pipefail
           ls -la release-assets
-          for manifest in latest.yml latest-linux.yml; do
+          for manifest in latest.yml latest-linux.yml latest-mac.yml; do
             if [[ ! -f "release-assets/$manifest" ]]; then
               echo "::error::Missing updater manifest: $manifest"
               exit 1
             fi
           done
-          if [[ ! -f "release-assets/latest-mac.yml" ]]; then
-            echo "::warning::Publishing without macOS assets (latest-mac.yml absent)."
-          fi
+          for archive in \
+            "t3-*-darwin-arm64.tar.gz" \
+            "t3-*-linux-x64.tar.gz" \
+            "t3-*-win32-x64.zip"; do
+            if ! compgen -G "release-assets/$archive" > /dev/null; then
+              echo "::error::Missing CLI archive: $archive"
+              exit 1
+            fi
+          done
 
       - name: Generate CLI checksums
         shell: bash
