@@ -158,6 +158,7 @@ import {
   backgroundWorkNotification,
 } from "@t3tools/provider-core/server/notification";
 import {
+  hasStorageFullCause,
   makeProviderFailure,
   makeProviderRetryTurnItem,
 } from "@t3tools/provider-core/server/failure";
@@ -10688,7 +10689,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             "method" in initialStart.failure ? initialStart.failure.method : undefined;
           if (
             input.initialNativeThreadId === undefined ||
-            (failedMethod !== "session/load" && failedMethod !== "session/resume")
+            (failedMethod !== "session/load" && failedMethod !== "session/resume") ||
+            hasStorageFullCause(initialStart.failure)
           ) {
             return yield* initialStart.failure;
           }
