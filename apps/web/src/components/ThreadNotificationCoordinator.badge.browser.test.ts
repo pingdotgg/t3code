@@ -1,5 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -60,7 +60,7 @@ vi.mock(import("../state/threads"), async (original) => {
     ...actual,
     environmentThreadShells: {
       ...actual.environmentThreadShells,
-      pendingSubagentRequestsAtom: (() => noRequestsAtom) as never,
+      pendingSubagentRequestsAtom: ((id: string) => requestsAtom(id)) as never,
       get delegatedUnderParentAtom() {
         return noDelegatedAtom as never;
       },
@@ -100,12 +100,13 @@ vi.mock(import("../threadNotifications"), async (original) => ({
 }));
 
 import { useUiStateStore } from "../uiStateStore";
+import { useCoordinatorHubStore } from "./coordinator/coordinatorHubStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
-const noRequestsAtom = Atom.make(new Map());
+const requestsAtom = Atom.family((_id: string) => Atom.make(new Map<string, string>()));
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 const projectsAtom = Atom.make(
   ["project", "other"].map((id) => ({
@@ -141,6 +142,7 @@ class TestNotification extends EventTarget {
 const thread = {
   id: "thread",
   title: "Test thread",
+  instanceId: "codex",
   archivedAt: null as string | null,
   hasPendingApprovals: false,
   hasPendingUserInput: false,
@@ -159,8 +161,8 @@ function toV2ThreadShell(input: typeof thread) {
     id: input.id,
     projectId: "project",
     title: input.title,
-    providerInstanceId: "codex",
-    modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+    providerInstanceId: input.instanceId,
+    modelSelection: { instanceId: input.instanceId, model: "gpt-5.4" },
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: null,
@@ -230,6 +232,11 @@ function setup() {
   state.settingsListeners.clear();
   useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
   stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
+  const bindings = useCoordinatorHubStore.getState().coordinatorByProjectKey;
+  useCoordinatorHubStore.setState({ coordinatorByProjectKey: {} });
+  stack.defer(() => {
+    useCoordinatorHubStore.setState({ coordinatorByProjectKey: bindings });
+  });
   registry.set(environmentIdsAtom, ["one", "two"]);
   state.shells.set("one", shell());
   state.shells.set("two", shell());
@@ -270,6 +277,81 @@ function setup() {
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }
+
+it("opens the notifying Coordinator in its project Hub from a system notification", async () => {
+  await using app = setup();
+  app.start();
+  state.shells.set("one", shell({ title: "[Coordinator] Lead", hasPendingApprovals: true }));
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/coordinator/$projectKey",
+    params: { projectKey: "one:/repo/project" },
+  });
+  expect(useCoordinatorHubStore.getState().coordinatorByProjectKey["one:/repo/project"]).toEqual({
+    environmentId: "one",
+    threadId: "thread",
+  });
+});
+
+it("reveals the desktop window and opens a renamed, bound Coordinator", async () => {
+  await using app = setup();
+  const revealWindow = vi.fn(() => Promise.resolve());
+  using _bridge = stubGlobal("desktopBridge", {
+    revealWindow,
+    onNotificationBadgeClear: () => () => {},
+  });
+  app.start();
+  state.shells.set("one", shell({ hasPendingUserInput: true }));
+  useCoordinatorHubStore.getState().setProjectCoordinator("one:/repo/project", {
+    environmentId: EnvironmentId.make("one"),
+    threadId: ThreadId.make("thread"),
+  });
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(revealWindow).toHaveBeenCalledOnce();
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/coordinator/$projectKey",
+    params: { projectKey: "one:/repo/project" },
+  });
+});
+
+it("opens the remote Coordinator for a child approval toast despite colliding local IDs", async () => {
+  await using app = setup();
+  focused = true;
+  state.inApp = true;
+  const projects = registry.get(projectsAtom);
+  registry.set(projectsAtom, [...projects, { ...projects[0]!, environmentId: "two" }]);
+  app.start();
+  state.shells.set("two", shell({ instanceId: "codex-coordinator" }));
+  registry.set(requestsAtom("two"), new Map([["thread", "approval"]]));
+  const toast = state.toast.mock.calls[0]![0] as { actionProps: { onClick: () => void } };
+  toast.actionProps.onClick();
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/coordinator/$projectKey",
+    params: { projectKey: "two:/repo/project" },
+  });
+  expect(useCoordinatorHubStore.getState().coordinatorByProjectKey["two:/repo/project"]).toEqual({
+    environmentId: "two",
+    threadId: "thread",
+  });
+});
+
+it("keeps the scoped thread route when the remote project is missing", async () => {
+  await using app = setup();
+  app.start();
+  state.shells.set("two", shell({ title: "[Coordinator] Remote", hasPendingApprovals: true }));
+  useCoordinatorHubStore.getState().setProjectCoordinator("one:/repo/project", {
+    environmentId: EnvironmentId.make("two"),
+    threadId: ThreadId.make("thread"),
+  });
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: "two", threadId: "thread" },
+  });
+  app.setEnvironmentIds(["one"]);
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledOnce();
+});
 
 it.each(["hasPendingApprovals"] as const)(
   "badges %s and clears when notifications are disabled",
