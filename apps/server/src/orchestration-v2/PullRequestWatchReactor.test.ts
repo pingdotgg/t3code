@@ -895,13 +895,19 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         checks = [
           { name: "lint", status: "success", description: null, url: null, required: true },
         ];
-        yield* orchestrator.dispatch({
-          type: "thread.pull-request-watch.checks-reopen",
-          commandId: CommandId.make("pr-watch-host-event-push"),
-          threadId,
-          afterPush: true,
-        });
+        const push = (id: string) =>
+          orchestrator.dispatch({
+            type: "thread.pull-request-watch.checks-reopen",
+            commandId: CommandId.make(id),
+            threadId,
+            afterPush: true,
+          });
+        yield* push("pr-watch-host-event-push");
         yield* Queue.take(detailReads);
+        // The second push still needs protection after the first one's grace expires.
+        yield* TestClock.adjust("25 seconds");
+        yield* push("pr-watch-second-push");
+        yield* TestClock.adjust("6 seconds");
         yield* reactor.sweep;
         const watch = Effect.map(
           orchestrator.getThreadShell(threadId),
@@ -919,12 +925,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         assert.isTrue((yield* watch)?.checksPending);
 
         // A push to another branch will never change this pull request's head.
-        yield* orchestrator.dispatch({
-          type: "thread.pull-request-watch.checks-reopen",
-          commandId: CommandId.make("pr-watch-other-branch"),
-          threadId,
-          afterPush: true,
-        });
+        yield* push("pr-watch-other-branch");
         checks = [
           { name: "lint", status: "success", description: null, url: null, required: true },
         ];

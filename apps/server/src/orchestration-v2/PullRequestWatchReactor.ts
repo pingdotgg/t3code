@@ -247,9 +247,11 @@ function planRead(
   };
 }
 
-// Lets the orchestrator tell that a push cleared the answer while this read was in flight.
-const checksPendingBeforeOf = ({ watch }: WatchTarget) =>
-  watch.checksPending === undefined ? {} : { checksPendingBefore: watch.checksPending };
+// A push can supersede a read even when the previous push already cleared the checks.
+const checksBeforeOf = ({ watch }: WatchTarget) => ({
+  ...(watch.checksPending !== undefined && { checksPendingBefore: watch.checksPending }),
+  ...(watch.pushedAt !== undefined && { pushedAtBefore: watch.pushedAt }),
+});
 
 function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatch): boolean {
   return (
@@ -399,7 +401,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       ...identityOf(target.link),
       startedAt: target.watch.startedAt,
       watch: next,
-      ...checksPendingBeforeOf(target),
+      ...checksBeforeOf(target),
       ...(endedWatch === undefined ? {} : { endedWatch }),
       ...(wake === undefined
         ? {}
@@ -544,13 +546,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       ...identityOf(first.target.link),
       startedAt: first.target.watch.startedAt,
       watch: first.next,
-      ...checksPendingBeforeOf(first.target),
+      ...checksBeforeOf(first.target),
       ...(first.endedWatch === undefined ? {} : { endedWatch: first.endedWatch }),
       others: rest.map((item) => ({
         ...identityOf(item.target.link),
         startedAt: item.target.watch.startedAt,
         watch: item.next,
-        ...checksPendingBeforeOf(item.target),
+        ...checksBeforeOf(item.target),
         ...(item.endedWatch === undefined ? {} : { endedWatch: item.endedWatch }),
         ...(item.wake.includesRemarks === true ? { includesRemarks: true } : {}),
       })),
