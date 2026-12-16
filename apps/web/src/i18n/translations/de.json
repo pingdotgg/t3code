@@ -21827,6 +21827,22 @@
       }
     ]
   ],
+  "7ee4efd747c4e7d4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " wartet auf eine Freigabe und wird nicht fortgesetzt: Die Freigabe wird abgebrochen."
+        ],
+        "other": [
+          ["count"],
+          " warten auf Freigaben und werden nicht fortgesetzt: Die Freigaben werden abgebrochen."
+        ]
+      }
+    ]
+  ],
   "14eb31f3eb6dda11": "Aktualisieren",
   "c8bac68c57d8335f": [
     "Server auf",

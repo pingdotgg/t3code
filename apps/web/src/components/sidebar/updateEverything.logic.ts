@@ -6,6 +6,7 @@ import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import {
   type DesktopUpdateChannel,
   type EnvironmentId,
+  type OrchestrationV2ThreadShell,
   PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
   type ServerConfig,
@@ -48,6 +49,23 @@ export interface UpdateEverythingMachine {
 export interface RestartingMachine {
   readonly environmentId: EnvironmentId;
   readonly continuesThreads: boolean;
+}
+
+/**
+ * Restart recovery does not continue a run blocked on an approval (restartContinuationBlockReason
+ * on the server). Questions stay counted: the shell shows link cards, which do not block, the same way.
+ */
+export function resumesAfterRestart(
+  thread: Pick<OrchestrationV2ThreadShell, "pendingRuntimeRequest">,
+): boolean {
+  const request = thread.pendingRuntimeRequest;
+  return (
+    request === null ||
+    request.blocking === false ||
+    request.kind === "user_input" ||
+    request.kind === "dynamic_tool_call" ||
+    request.kind === "auth_refresh"
+  );
 }
 
 export function collectRestartingMachines(

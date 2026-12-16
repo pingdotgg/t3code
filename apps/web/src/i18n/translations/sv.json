@@ -21624,6 +21624,16 @@
       }
     ]
   ],
+  "7ee4efd747c4e7d4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " som väntar på ett godkännande återupptas inte: godkännandet avbryts."],
+        "other": [["count"], " som väntar på godkännanden återupptas inte: godkännandena avbryts."]
+      }
+    ]
+  ],
   "14eb31f3eb6dda11": "Uppdatera",
   "c8bac68c57d8335f": [
     "Servrar till",

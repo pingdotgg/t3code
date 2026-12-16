@@ -21471,6 +21471,22 @@
       }
     ]
   ],
+  "7ee4efd747c4e7d4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " waiting on an approval will not resume: its approval will be cancelled."
+        ],
+        "other": [
+          ["count"],
+          " waiting on approvals will not resume: their approvals will be cancelled."
+        ]
+      }
+    ]
+  ],
   "14eb31f3eb6dda11": "Update",
   "c8bac68c57d8335f": [
     "Servers to",

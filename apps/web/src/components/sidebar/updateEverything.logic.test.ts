@@ -1,4 +1,9 @@
-import { EnvironmentId, type ServerSelfUpdateCapability } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  RuntimeRequestId,
+  type ServerSelfUpdateCapability,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -8,6 +13,7 @@ import {
   describeUpdateCapsule,
   resolveFleetTargetVersion,
   resolveRestoredRetry,
+  resumesAfterRestart,
   runUpdateEverything,
   type UpdateEverythingMachine,
   type UpdateRunMachine,
@@ -323,5 +329,30 @@ describe("resolveRestoredRetry", () => {
     expect(describeUpdateCapsule(run, [{ ...view, restoredRetry: null }], null, 0).action).toBe(
       "dismiss",
     );
+  });
+});
+
+describe("resumesAfterRestart", () => {
+  const request = (
+    kind: "command" | "dynamic_tool_call" | "user_input",
+    blocking?: boolean,
+    userOnly?: boolean,
+  ) => ({
+    pendingRuntimeRequest: {
+      id: RuntimeRequestId.make("request-1"),
+      kind,
+      createdAt: DateTime.makeUnsafe(0),
+      ...(blocking === undefined ? {} : { blocking }),
+      ...(userOnly === undefined ? {} : { userOnly }),
+    },
+  });
+
+  it("does not promise a resume to a run waiting on an approval", () => {
+    expect(resumesAfterRestart({ pendingRuntimeRequest: null })).toBe(true);
+    expect(resumesAfterRestart(request("command", true))).toBe(false);
+    expect(resumesAfterRestart(request("command", false))).toBe(true);
+    expect(resumesAfterRestart(request("dynamic_tool_call", true))).toBe(true);
+    // A link card looks like this and does not stop a continuation.
+    expect(resumesAfterRestart(request("user_input", true, true))).toBe(true);
   });
 });

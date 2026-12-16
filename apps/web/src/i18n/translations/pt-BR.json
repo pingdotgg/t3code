@@ -21763,6 +21763,22 @@
       }
     ]
   ],
+  "7ee4efd747c4e7d4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " aguardando uma aprovação não será retomado: a aprovação será cancelada."
+        ],
+        "other": [
+          ["count"],
+          " aguardando aprovações não serão retomados: as aprovações serão canceladas."
+        ]
+      }
+    ]
+  ],
   "14eb31f3eb6dda11": "Atualizar",
   "c8bac68c57d8335f": [
     "Servidores para",
