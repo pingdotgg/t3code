@@ -218,6 +218,56 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("lists a thread once when two of its links resolve to the same pull request", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const link = (host: string, repository: string) => ({
+      host,
+      repository,
+      number: 7,
+      source: "manual",
+      linkedAt: "2026-09-01T00:00:00.000Z",
+      snapshot: null,
+      stack: null,
+    });
+    const fixtures = [
+      {
+        id: "newer",
+        updatedAt: "2026-09-02T00:00:00.000Z",
+        pullRequests: [link("github.com", "acme/web"), link("GitHub.com", "Acme/Web")],
+      },
+      {
+        id: "older",
+        updatedAt: "2026-09-01T00:00:00.000Z",
+        pullRequests: [link("github.com", "acme/web")],
+      },
+    ];
+    for (const fixture of fixtures) {
+      const payload = yield* encodePayload({
+        settledOverride: null,
+        settledAt: null,
+        pullRequests: fixture.pullRequests,
+      });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, payload_json
+        ) VALUES (
+          ${fixture.id}, 'project-1', ${fixture.id}, 'codex', 'full-access', 'default',
+          ${fixture.updatedAt}, ${fixture.updatedAt}, ${payload}
+        )
+      `;
+    }
+
+    const result = yield* listLinkedPullRequestThreads({
+      host: "github.com",
+      repository: "acme/web",
+      number: 7,
+    });
+    expect(result.threads.map((thread) => thread.id)).toEqual(["newer", "older"]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it("signals linked-thread changes only when a linked answer could change", () => {
   const now = DateTime.makeUnsafe("2026-11-12T00:00:00.000Z");
   const threadId = ThreadId.make("thread-a");
