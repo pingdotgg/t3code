@@ -568,18 +568,26 @@ interface SidebarVirtualNavBridge {
 const NOOP_REVEAL_ROW = () => {};
 const NOOP_SET_FOCUSED_ROW_ID = () => {};
 
-function SidebarVirtualLeaseBoundary({ children }: { readonly children: ReactNode }) {
+function SidebarVirtualLeaseBoundary({
+  enabled,
+  children,
+}: {
+  readonly enabled: boolean;
+  readonly children: ReactNode;
+}) {
   const visible = useSidebarVisibility();
   return (
-    <SidebarVirtualizedContext value={visible ? "visible" : "hidden"}>
+    <SidebarVirtualizedContext value={!enabled ? "off" : visible ? "visible" : "hidden"}>
       {children}
     </SidebarVirtualizedContext>
   );
 }
 
 // Isolated from Sidebar so scrolling and focus-pinning never re-render the Sidebar root
-// or split React Compiler's callback memoization scopes.
+// or split React Compiler's callback memoization scopes. It stays mounted across the
+// threshold so crossing it keeps the row nodes (the shift guard treats new nodes as moved).
 function SidebarVirtualList({
+  enabled,
   listRef,
   entries,
   pinnedIndices: basePinnedIndices,
@@ -589,6 +597,7 @@ function SidebarVirtualList({
   onWindowCommit,
   onSyncNavBridge,
 }: {
+  readonly enabled: boolean;
   readonly listRef: RefObject<HTMLUListElement | null>;
   readonly entries: readonly SidebarVirtualEntry[];
   readonly pinnedIndices: readonly number[];
@@ -612,7 +621,7 @@ function SidebarVirtualList({
     items: entries,
     listRef,
     pinnedIndices,
-    enabled: true,
+    enabled,
     onWindowShift,
     onWindowCommit,
   });
@@ -642,6 +651,7 @@ function SidebarVirtualList({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes virtual navigation rows and reveal callback to stable sidebarTree handlers
   useLayoutEffect(() => {
+    if (!enabled) return;
     const navRows: SidebarTreeVirtualRow[] = [];
     for (const draftId of listedDraftIds) {
       navRows.push({ id: `draft:${draftId}` });
@@ -666,7 +676,7 @@ function SidebarVirtualList({
     return () => {
       onSyncNavBridge(null);
     };
-  }, [entries, listedDraftIds, onSyncNavBridge, revealRow, strideAt]);
+  }, [enabled, entries, listedDraftIds, onSyncNavBridge, revealRow, strideAt]);
 
   const rendered =
     virtualizer.segments !== null
@@ -685,7 +695,7 @@ function SidebarVirtualList({
         )
       : entries.map(renderEntry);
 
-  return <SidebarVirtualLeaseBoundary>{rendered}</SidebarVirtualLeaseBoundary>;
+  return <SidebarVirtualLeaseBoundary enabled={enabled}>{rendered}</SidebarVirtualLeaseBoundary>;
 }
 
 function scrollSidebarToTop(content: HTMLElement | null) {
@@ -2598,18 +2608,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     let carried = null;
     if (heading && viewport) {
       const members = new Set(groupOutlines.get(activeKey)!.members.map(threadShellKey));
-      let last: Element = heading;
-      for (
-        let row = heading.nextElementSibling;
-        row instanceof HTMLElement && members.has(row.dataset.threadItem ?? "");
-        row = row.nextElementSibling
-      ) {
-        last = row;
+      // Walk the listed members, not DOM siblings: a virtualized list leaves some unmounted,
+      // and those take the height their spacer gives them.
+      let height = 0;
+      const headingIndex = sidebarListItems.findIndex(
+        (item) => sidebarListItemId(item) === activeKey,
+      );
+      for (const item of sidebarListItems.slice(headingIndex + 1)) {
+        if (item.kind !== "thread" || !members.has(item.key)) break;
+        if (item.hidden) continue;
+        const row = list?.querySelector(`li[data-thread-item="${CSS.escape(item.key)}"]`);
+        const rowHeight =
+          row?.getBoundingClientRect().height ?? virtualNavBridgeRef.current.heightOf?.(item.key);
+        if (rowHeight !== undefined) height += rowHeight + SIDEBAR_LIST_GAP_PX;
       }
-      carried = {
-        height: last.getBoundingClientRect().bottom - heading.getBoundingClientRect().bottom,
-        contentHeight: viewport.scrollHeight,
-      };
+      carried = { height, contentHeight: viewport.scrollHeight };
     }
     dragCarriedRef.current = carried;
     const firstShelf = list?.querySelector(
@@ -4772,21 +4785,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                       }
                     };
-                    if (isVirtualized) {
-                      return (
-                        <SidebarVirtualList
-                          listRef={threadListRef}
-                          entries={virtualEntries}
-                          pinnedIndices={pinnedVirtualIndices}
-                          listedDraftIds={listedDraftIds}
-                          renderEntry={renderVirtualEntry}
-                          onWindowShift={suspendListMotion}
-                          onWindowCommit={commitVirtualWindow}
-                          onSyncNavBridge={syncVirtualNavBridge}
-                        />
-                      );
-                    }
-                    return virtualEntries.map(renderVirtualEntry);
+                    return (
+                      <SidebarVirtualList
+                        enabled={isVirtualized}
+                        listRef={threadListRef}
+                        entries={virtualEntries}
+                        pinnedIndices={pinnedVirtualIndices}
+                        listedDraftIds={listedDraftIds}
+                        renderEntry={renderVirtualEntry}
+                        onWindowShift={suspendListMotion}
+                        onWindowCommit={commitVirtualWindow}
+                        onSyncNavBridge={syncVirtualNavBridge}
+                      />
+                    );
                   })()}
                 </ul>
               </SidebarSortableContext>
