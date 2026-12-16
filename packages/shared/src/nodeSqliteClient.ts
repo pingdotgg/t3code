@@ -582,7 +582,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     let nextSlot = 0;
     let lastSql: string | undefined;
     let lastSlot = -1;
-    let postingDepth = 0;
+    let posting = false;
 
     let announce: (startup: WorkerStartup) => void = () => {};
     const started = new Promise<WorkerStartup>((resolve) => {
@@ -719,12 +719,13 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
           };
           pending.set(id, entry);
           if (pending.size === 1) worker.ref();
+          const reentrant = posting;
           let stmtId = -1;
           let sendSql: string | undefined;
-          let undoSql: string | undefined;
-          let undoEvicted: string | undefined;
-          let undoSlot = -1;
-          if (postingDepth === 0 && allowCache && !hasLargeBinding(params)) {
+          let commitSql: string | undefined;
+          let commitEvicted: string | undefined;
+          let commitAlloc: 0 | 1 | 2 = 0;
+          if (!reentrant && allowCache && !hasLargeBinding(params)) {
             if (sql === lastSql) {
               stmtId = lastSlot;
             } else {
@@ -737,21 +738,18 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
                 stmtId = existing;
               } else {
                 if (freeSlots.length > 0) {
-                  stmtId = freeSlots.pop()!;
+                  stmtId = freeSlots[freeSlots.length - 1]!;
+                  commitAlloc = 1;
                 } else if (nextSlot < PREPARE_CACHE_SIZE) {
-                  stmtId = nextSlot++;
+                  stmtId = nextSlot;
+                  commitAlloc = 2;
                 } else {
                   const oldest = slotBySql.entries().next().value!;
-                  undoEvicted = oldest[0];
+                  commitEvicted = oldest[0];
                   stmtId = oldest[1];
-                  slotBySql.delete(undoEvicted);
                 }
-                slotBySql.set(sql, stmtId);
-                lastSql = sql;
-                lastSlot = stmtId;
                 sendSql = sql;
-                undoSql = sql;
-                undoSlot = stmtId;
+                commitSql = sql;
               }
             }
           } else {
@@ -771,29 +769,29 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
               : cancelBuf === undefined
                 ? { id, stmtId, sql: sendSql, params, flags, savepoints, cancelSlot }
                 : { id, stmtId, sql: sendSql, params, flags, savepoints, cancelSlot, cancelBuf };
-          postingDepth++;
+          if (!reentrant) posting = true;
           try {
             worker.postMessage(message, undefined);
           } catch (error) {
             pending.delete(id);
             entry.settled = true;
             if (cancelSlot >= 0) freeCancelSlots.push(cancelSlot);
-            if (undoSql !== undefined) {
-              slotBySql.delete(undoSql);
-              if (undoEvicted !== undefined) {
-                slotBySql.set(undoEvicted, undoSlot);
-              } else {
-                freeSlots.push(undoSlot);
-              }
-              if (lastSql === undoSql) {
-                lastSql = undefined;
-                lastSlot = -1;
-              }
-            }
             if (pending.size === 0) worker.unref();
             throw error;
           } finally {
-            postingDepth--;
+            if (!reentrant) posting = false;
+          }
+          if (commitSql !== undefined) {
+            if (commitAlloc === 1) {
+              freeSlots.pop();
+            } else if (commitAlloc === 2) {
+              nextSlot++;
+            } else if (commitEvicted !== undefined) {
+              slotBySql.delete(commitEvicted);
+            }
+            slotBySql.set(commitSql, stmtId);
+            lastSql = commitSql;
+            lastSlot = stmtId;
           }
           // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
           pendingSavepoints.length = 0;
@@ -830,6 +828,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
           };
           pending.set(id, entry);
           if (pending.size === 1) worker.ref();
+          const reentrant = posting;
           const batch = new Array<WorkerStatement>(statements.length);
           let undo:
             | Array<{
@@ -840,7 +839,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             | undefined;
           for (let i = 0; i < statements.length; i++) {
             const item = statements[i]!;
-            if (postingDepth > 0 || !item.cached) {
+            if (reentrant || !item.cached) {
               batch[i] = { stmtId: -1, sql: item.sql, params: item.params };
               continue;
             }
@@ -878,7 +877,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
           const flags = safeIntegers ? FLAG_SAFE_INTEGERS : 0;
           const savepoints =
             pendingSavepoints.length === 0 ? EMPTY_SAVEPOINTS : pendingSavepoints.slice();
-          postingDepth++;
+          if (!reentrant) posting = true;
           try {
             worker.postMessage({ id, batch, atomic, flags, savepoints, cancelSlot: -1 }, undefined);
           } catch (error) {
@@ -900,7 +899,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             if (pending.size === 0) worker.unref();
             throw error;
           } finally {
-            postingDepth--;
+            if (!reentrant) posting = false;
           }
           // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
           pendingSavepoints.length = 0;

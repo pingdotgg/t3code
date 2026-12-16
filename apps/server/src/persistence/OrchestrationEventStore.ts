@@ -261,13 +261,18 @@ const V2StoredEventHeaderSchema = OrchestrationV2StoredEvent.mapFields(
   ({ event: _event, ...fields }) => fields,
 );
 const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(V2StoredEventHeaderSchema);
-const decodeV2StoredEventHeaderExit = Schema.decodeUnknownExit(V2StoredEventHeaderSchema);
+const isV2StoredEventSequence = Schema.is(V2StoredEventHeaderSchema.fields.sequence);
+const isV2StoredEventCommandId = Schema.is(V2StoredEventHeaderSchema.fields.commandId);
 const decodeV2StoredEventHeaderFast = (
   sequence: unknown,
   commandId: unknown,
 ): typeof V2StoredEventHeaderSchema.Type | undefined => {
-  const exit = decodeV2StoredEventHeaderExit({ sequence, commandId });
-  return Exit.isSuccess(exit) ? exit.value : undefined;
+  if (!isV2StoredEventSequence(sequence)) return undefined;
+  if (commandId === null) return { sequence, commandId: null };
+  if (isV2StoredEventCommandId(commandId) && commandId.trim() === commandId) {
+    return { sequence, commandId };
+  }
+  return undefined;
 };
 
 // Avoid re-encoding the same domain event payload when ProjectionStore projects it right after append.
