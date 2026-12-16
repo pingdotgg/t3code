@@ -90,16 +90,17 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
       return resolved;
     }
 
+    // The launcher names its own target; global npm keeps every package's entry in one directory.
+    const launcherTarget = readLauncherTarget(resolved);
+    if (launcherTarget !== undefined && isFile(launcherTarget)) {
+      return launcherTarget;
+    }
     const shimDirectory = NodePath.win32.dirname(resolved);
     for (const entrySegments of PACKAGE_ENTRY_CANDIDATES) {
       const candidate = NodePath.win32.join(shimDirectory, ...entrySegments);
       if (isFile(candidate)) {
         return candidate;
       }
-    }
-    const launcherTarget = readLauncherTarget(resolved);
-    if (launcherTarget !== undefined && isFile(launcherTarget)) {
-      return launcherTarget;
     }
 
     yield* Effect.logWarning(
