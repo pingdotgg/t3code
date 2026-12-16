@@ -333,13 +333,14 @@ export const makeDeviceHubOperations = (options: {
         }
       }
     }
-    let simulatorsUnlisted =
+    const simulatorsUnlisted =
       hubList.simulators.length === 0 &&
       (hubList.errors ?? []).some((error) => SIMULATOR_LIST_FAILED.test(error.message));
+    let simulatorsPartial = false;
     if (!simulatorsUnlisted && (yield* options.platformAvailable("ios"))) {
       const simctlSimulators = yield* listIosSimulators;
       if (simctlSimulators === undefined) {
-        simulatorsUnlisted = true;
+        simulatorsPartial = true;
         details.push("Could not list iOS simulators (xcrun simctl list devices available --json).");
       } else {
         const seenIosIds = new Set(
@@ -361,6 +362,7 @@ export const makeDeviceHubOperations = (options: {
       detail: details.join("\n") || undefined,
       androidDiscoveryIncomplete,
       ...(simulatorsUnlisted ? { incompletePlatforms: ["ios"] as const } : {}),
+      ...(simulatorsPartial ? { partialPlatforms: ["ios"] as const } : {}),
     };
   }).pipe(Effect.withSpan("DeviceHubOperations.list"));
 

@@ -651,13 +651,14 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     );
 
   const fetchDevices = Effect.fn("DeviceService.fetchDevices")(function* (ready: DeviceReadiness) {
-    const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms } =
+    const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms, partialPlatforms } =
       yield* ready.devices.list;
     return {
       devices: devices.map((device): DeviceSummary => ({ ...device, hostId: ready.hostId })),
       detail,
       androidDiscoveryIncomplete,
       incompletePlatforms: incompletePlatforms ?? [],
+      partialPlatforms: partialPlatforms ?? [],
     };
   });
 
@@ -670,7 +671,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     const before = new Set((yield* SynchronizedRef.get(stateRef)).state.sessions.map(sessionKey));
     const startedAt = listingRevisions.get(ready.hostId) ?? 0;
     const listingStart = ++listingStarts;
-    const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms } =
+    const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms, partialPlatforms } =
       yield* fetchDevices(ready).pipe(
         Effect.tapError((error) =>
           host ? recordListingFailure(host, error.message, startedAt) : Effect.void,
@@ -704,7 +705,14 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           devices: [
             ...state.devices.filter(
               (device) =>
-                device.hostId !== ready.hostId || incompletePlatforms.includes(device.platform),
+                device.hostId !== ready.hostId ||
+                incompletePlatforms.includes(device.platform) ||
+                (partialPlatforms.includes(device.platform) &&
+                  !devices.some(
+                    (listed) =>
+                      listed.platform === device.platform &&
+                      listed.id.toUpperCase() === device.id.toUpperCase(),
+                  )),
             ),
             ...devices.filter((device) => !incompletePlatforms.includes(device.platform)),
           ],

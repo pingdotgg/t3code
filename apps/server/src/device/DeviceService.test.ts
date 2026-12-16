@@ -715,17 +715,27 @@ it.effect(
 );
 
 // regression: #16083 the hub skips simulators that were never booted, such as fresh iPads
-it.effect("lists never-booted simulators from simctl and keeps them while simctl fails", () =>
+it.effect("lists never-booted simulators from simctl and keeps hub rows while simctl fails", () =>
   Effect.gen(function* () {
     const { service, devices, simctlResult } = yield* fixture();
-    devices.push({
+    const iphone = {
       id: DeviceId.make("AAAA-1111"),
       name: "iPhone",
       platform: "ios",
       version: "iOS 26",
       booted: true,
       physical: false,
-    });
+    } as const;
+    const simctlFails = { code: 1, stdout: "", stderr: "CoreSimulator failed" };
+    const iosRows = (listed: { readonly devices: ReadonlyArray<DeviceSummary> }) =>
+      listed.devices
+        .filter((device) => device.platform === "ios")
+        .map(({ id, booted }) => ({ id, booted }));
+    devices.push(iphone);
+    yield* Ref.set(simctlResult, simctlFails);
+    yield* service.configure({ enabled: true, agentAccessEnabled: true });
+    expect(iosRows(yield* service.list)).toEqual([{ id: "AAAA-1111", booted: true }]);
+
     yield* Ref.set(simctlResult, {
       code: 0,
       stdout: JSON.stringify({
@@ -741,18 +751,27 @@ it.effect("lists never-booted simulators from simctl and keeps them while simctl
       }),
       stderr: "",
     });
-    yield* service.configure({ enabled: true, agentAccessEnabled: true });
     const listed = yield* service.list;
-    const ios = listed.devices.filter((device) => device.platform === "ios");
-    expect(ios.map(({ id, version, booted }) => ({ id, version, booted }))).toEqual([
-      { id: "AAAA-1111", version: "iOS 26", booted: true },
-      { id: "BBBB-2222", version: "iOS 26.1", booted: false },
+    expect(listed.devices.find((device) => device.id === "BBBB-2222")?.version).toBe("iOS 26.1");
+    expect(iosRows(listed)).toEqual([
+      { id: "AAAA-1111", booted: true },
+      { id: "BBBB-2222", booted: false },
     ]);
 
-    yield* Ref.set(simctlResult, { code: 1, stdout: "", stderr: "CoreSimulator failed" });
+    yield* Ref.set(simctlResult, simctlFails);
+    devices.splice(
+      0,
+      1,
+      { ...iphone, booted: false },
+      { ...iphone, id: DeviceId.make("DDDD-4444") },
+    );
     const failed = yield* service.list;
-    expect(failed.devices.filter((device) => device.platform === "ios")).toEqual(ios);
-    expect(failed.hostStatuses.local?.incompletePlatforms).toEqual(["ios"]);
+    expect(iosRows(failed)).toEqual([
+      { id: "BBBB-2222", booted: false },
+      { id: "AAAA-1111", booted: false },
+      { id: "DDDD-4444", booted: true },
+    ]);
+    expect(failed.hostStatuses.local?.incompletePlatforms).toBeUndefined();
   }),
 );
 
