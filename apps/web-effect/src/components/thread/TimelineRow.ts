@@ -1,4 +1,3 @@
-import { textDirection } from "@t3tools/shared/textDirection";
 import { imageMimeType } from "@t3tools/shared/image";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -1777,111 +1776,114 @@ function renderUserMessage(
                   )
                   .children(LucideIcon(h, ChevronDown, { size: 14 })),
               ),
-          (folded && !foldOpen
-            ? h.div.onMount(
-                revealOnFindMatch(
-                  TimelineRowMessage.ToggledItem({ disclosure: "fold", open: true }),
-                ),
-              )
-            : h.div
-          )
-            .attr("hidden", folded && !foldOpen ? "" : undefined)
-            .class(folded ? "max-h-96 overflow-auto px-3 pb-3" : "")
-            .children(
-              !mediaAboveText && mediaBlock,
-              audio.length > 0 &&
-                h.div.class("flex max-w-full flex-col gap-1", audioOnly ? "" : "mb-2").children(
-                  audio.map((file) => {
-                    // apps/web's voice note: a recording plays with its waveform and time left.
-                    const seconds = voiceMessageDuration(file);
-                    return AttachmentImage(h, {
-                      key: `audio:${file.attachmentId}`,
-                      props: {
-                        ...file,
-                        guestShareId: props.guestShareId,
-                        media: "audio",
-                        ...(seconds === null
-                          ? {}
-                          : { voice: { seconds, variant: audioOnly ? "bubble" : "chip" } }),
-                      },
-                      onEmit: (event) =>
-                        event._tag === "RequestedOpen"
-                          ? TimelineRowMessage.PressedAttachment({
-                              attachmentId: file.attachmentId,
-                              name: file.name,
-                              download: false,
-                            })
-                          : undefined,
-                    });
-                  }),
-                ),
-              fileCardsOnly && h.div.class("flex flex-col items-end gap-1").children(fileCards()),
-              !fileCardsOnly &&
-                ((!filesAboveText && unchippedFiles.length > 0) || unknown.length > 0) &&
-                h.div.class("mb-2 flex flex-col gap-1").children(
-                  (filesAboveText ? [] : unchippedFiles).map(fileRow),
-                  unknown.map((file) =>
-                    h.div
-                      .key(`other:${file.attachmentId}`)
-                      .class("flex min-w-0 items-center gap-2 py-1 text-sm")
-                      .children(
-                        FileTypeIcon(h, file.name, 16),
-                        h.span
-                          .class("min-w-0 flex-1 truncate")
-                          .attr("dir", textDirection(file.name))
-                          .children(file.name),
-                      ),
+          // A scroller's own border-radius does not clip its classic scrollbar; an ancestor's clip does.
+          h.div.class(folded ? "overflow-hidden rounded-b-2xl" : "").children(
+            (folded && !foldOpen
+              ? h.div.onMount(
+                  revealOnFindMatch(
+                    TimelineRowMessage.ToggledItem({ disclosure: "fold", open: true }),
                   ),
-                ),
-              // apps/web CollapsibleUserMessageBody.
-              !fileCardsOnly &&
-                !audioOnly &&
-                (fileQuotes.text.trim().length > 0 || fileQuotes.quotes.length > 0) &&
-                (collapsed
-                  ? h.div.onMount(
-                      revealOnFindMatch(
-                        TimelineRowMessage.ToggledItem({ disclosure: "body", open: true }),
-                      ),
-                    )
-                  : h.div
                 )
-                  .attr("data-user-message-body", "true")
-                  .attr("data-thread-find-fold", collapsed ? "" : undefined)
-                  .class("relative", collapsed ? "max-h-44 overflow-hidden" : "")
-                  .attr(
-                    "style",
-                    collapsed
-                      ? "mask-image:linear-gradient(to bottom,black calc(100% - 1.75rem),transparent);-webkit-mask-image:linear-gradient(to bottom,black calc(100% - 1.75rem),transparent)"
-                      : "",
-                  )
-                  .children(
-                    h.div
-                      .onMount(
-                        MeasureTallEnoughToFold().pipe(
-                          Mount.map((tall) => TimelineRowMessage.MeasuredMessageBody({ tall })),
+              : h.div
+            )
+              .attr("hidden", folded && !foldOpen ? "" : undefined)
+              .class(folded ? "max-h-96 overflow-auto px-3 pb-3" : "")
+              .children(
+                !mediaAboveText && mediaBlock,
+                audio.length > 0 &&
+                  h.div.class("flex max-w-full flex-col gap-1", audioOnly ? "" : "mb-2").children(
+                    audio.map((file) => {
+                      // apps/web's voice note: a recording plays with its waveform and time left.
+                      const seconds = voiceMessageDuration(file);
+                      return AttachmentImage(h, {
+                        key: `audio:${file.attachmentId}`,
+                        props: {
+                          ...file,
+                          guestShareId: props.guestShareId,
+                          media: "audio",
+                          ...(seconds === null
+                            ? {}
+                            : { voice: { seconds, variant: audioOnly ? "bubble" : "chip" } }),
+                        },
+                        onEmit: (event) =>
+                          event._tag === "RequestedOpen"
+                            ? TimelineRowMessage.PressedAttachment({
+                                attachmentId: file.attachmentId,
+                                name: file.name,
+                                download: false,
+                              })
+                            : undefined,
+                      });
+                    }),
+                  ),
+                fileCardsOnly && h.div.class("flex flex-col items-end gap-1").children(fileCards()),
+                !fileCardsOnly &&
+                  ((!filesAboveText && unchippedFiles.length > 0) || unknown.length > 0) &&
+                  h.div.class("mb-2 flex flex-col gap-1").children(
+                    (filesAboveText ? [] : unchippedFiles).map(fileRow),
+                    unknown.map((file) =>
+                      h.div
+                        .key(`other:${file.attachmentId}`)
+                        .class("flex min-w-0 items-center gap-2 py-1 text-sm")
+                        .children(
+                          FileTypeIcon(h, file.name, 16),
+                          h.span
+                            .class("min-w-0 flex-1 truncate")
+                            .attr("dir", textDirection(file.name))
+                            .children(file.name),
+                        ),
+                    ),
+                  ),
+                // apps/web CollapsibleUserMessageBody.
+                !fileCardsOnly &&
+                  !audioOnly &&
+                  (fileQuotes.text.trim().length > 0 || fileQuotes.quotes.length > 0) &&
+                  (collapsed
+                    ? h.div.onMount(
+                        revealOnFindMatch(
+                          TimelineRowMessage.ToggledItem({ disclosure: "body", open: true }),
                         ),
                       )
-                      .class(fileQuotes.quotes.length > 0 ? "flex min-w-0 flex-col gap-2.5" : "")
-                      .children(
-                        fileQuotes.text.trim().length > 0 &&
-                          markdown(h, fileQuotes.text, props, {
-                            className: "text-message-foreground user-message-markdown",
-                            findText: true,
-                            userMessage: true,
-                            contextChips,
-                          }),
-                        fileQuotes.quotes.map((chip) => fileQuoteCard(h, m, row.id, chip)),
-                      ),
+                    : h.div
+                  )
+                    .attr("data-user-message-body", "true")
+                    .attr("data-thread-find-fold", collapsed ? "" : undefined)
+                    .class("relative", collapsed ? "max-h-44 overflow-hidden" : "")
+                    .attr(
+                      "style",
+                      collapsed
+                        ? "mask-image:linear-gradient(to bottom,black calc(100% - 1.75rem),transparent);-webkit-mask-image:linear-gradient(to bottom,black calc(100% - 1.75rem),transparent)"
+                        : "",
+                    )
+                    .children(
+                      h.div
+                        .onMount(
+                          MeasureTallEnoughToFold().pipe(
+                            Mount.map((tall) => TimelineRowMessage.MeasuredMessageBody({ tall })),
+                          ),
+                        )
+                        .class(fileQuotes.quotes.length > 0 ? "flex min-w-0 flex-col gap-2.5" : "")
+                        .children(
+                          fileQuotes.text.trim().length > 0 &&
+                            markdown(h, fileQuotes.text, props, {
+                              className: "text-message-foreground user-message-markdown",
+                              findText: true,
+                              userMessage: true,
+                              contextChips,
+                            }),
+                          fileQuotes.quotes.map((chip) => fileQuoteCard(h, m, row.id, chip)),
+                        ),
+                    ),
+                canCollapse &&
+                  h.div.class("mt-1.5 flex items-center justify-end gap-2").children(
+                    Button(h, { variant: "ghost-muted", size: "xs", onPress: body.onPress })
+                      .attr("aria-expanded", body.open ? "true" : "false")
+                      .attr("data-scroll-anchor-ignore", "")
+                      .class("-ml-1")
+                      .children(body.open ? m(msg("Show less")) : m(msg("Show full message"))),
                   ),
-              canCollapse &&
-                h.div.class("mt-1.5 flex items-center justify-end gap-2").children(
-                  Button(h, { variant: "ghost-muted", size: "xs", onPress: body.onPress })
-                    .attr("aria-expanded", body.open ? "true" : "false")
-                    .attr("data-scroll-anchor-ignore", "")
-                    .class("-ml-1")
-                    .children(body.open ? m(msg("Show less")) : m(msg("Show full message"))),
-                ),
-            ),
+              ),
+          ),
           floatActions &&
             h.div
               .class(
