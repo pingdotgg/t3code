@@ -12,6 +12,7 @@ import {
   findPane,
   findPaneByTarget,
   insertPane,
+  isSplit,
   paneCount,
   removePane,
   resizeColumns,
@@ -19,6 +20,7 @@ import {
   type SplitLayout,
   setPaneTarget,
   splitSingle,
+  swapActivePane,
 } from "./splitLayout";
 
 export type OpenAt =
@@ -28,6 +30,10 @@ export type OpenAt =
 
 interface SplitViewState {
   layout: SplitLayout;
+  /** Not persisted; cleared whenever the zoomed pane stops being the active one. */
+  zoomedPaneId: string | null;
+  toggleZoom: () => void;
+  swapActive: () => void;
   openAt: (at: OpenAt, target: ThreadRouteTarget | null) => string | null;
   close: (paneId: string) => void;
   activate: (paneId: string) => void;
@@ -55,6 +61,12 @@ export const useSplitViewStore = create<SplitViewState>()(
         );
       return {
         layout: EMPTY_LAYOUT,
+        zoomedPaneId: null,
+        toggleZoom: () =>
+          set(({ layout, zoomedPaneId }) => ({
+            zoomedPaneId: zoomedPaneId || !isSplit(layout) ? null : layout.activePaneId,
+          })),
+        swapActive: () => set(({ layout }) => ({ layout: swapActivePane(layout) })),
         activate,
         openAt: (at, target) => {
           const { layout } = get();
@@ -118,3 +130,9 @@ export const useSplitViewStore = create<SplitViewState>()(
     },
   ),
 );
+
+useSplitViewStore.subscribe(({ layout, zoomedPaneId }) => {
+  if (zoomedPaneId !== null && layout.activePaneId !== zoomedPaneId) {
+    useSplitViewStore.setState({ zoomedPaneId: null });
+  }
+});

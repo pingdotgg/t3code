@@ -10,11 +10,13 @@ import {
   EMPTY_LAYOUT,
   findPaneByTarget,
   insertPane,
+  neighborPane,
   paneCount,
   removePane,
   resizeColumns,
   type SplitLayout,
   splitSingle,
+  swapActivePane,
 } from "./splitLayout";
 
 const env = "env-1" as EnvironmentId;
@@ -167,5 +169,24 @@ describe("splitLayout", () => {
 
   it("EMPTY_LAYOUT has no panes", () => {
     expect(paneCount(EMPTY_LAYOUT)).toBe(0);
+  });
+});
+
+describe("neighborPane and swapActivePane", () => {
+  it("finds the adjacent column and stops at the edge", () => {
+    const layout = two();
+    expect(neighborPane(layout, "pa", "right")?.id).toBe("pb");
+    expect(neighborPane(layout, "pb", "left")?.id).toBe("pa");
+    expect(neighborPane(layout, "pa", "left")).toBeNull();
+    expect(neighborPane(layout, "pb", "right")).toBeNull();
+  });
+
+  it("swaps targets and keeps the active thread active", () => {
+    const swapped = swapActivePane({ ...two(), activePaneId: "pa" });
+    const panes = swapped.columns.flatMap((column) => column.panes);
+    expect(panes.map((pane) => pane.id)).toEqual(["pa", "pb"]);
+    expect(panes[0]!.target).toEqual(thread("b"));
+    expect(panes[1]!.target).toEqual(thread("a"));
+    expect(swapped.activePaneId).toBe("pb");
   });
 });

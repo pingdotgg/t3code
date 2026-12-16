@@ -102,6 +102,7 @@ export function SplitLayout({
   background: boolean;
 }) {
   const layout = useSplitViewStore((state) => state.layout);
+  const zoomedPaneId = useSplitViewStore((state) => state.zoomedPaneId);
   const navigate = useNavigate();
   const shownKey = shownTarget ? targetKey(shownTarget) : null;
 
@@ -126,7 +127,7 @@ export function SplitLayout({
       <div className="flex min-h-0 min-w-0 flex-1">
         {layout.columns.map((column, columnIndex) => (
           <Fragment key={column.id}>
-            {columnIndex > 0 ? (
+            {columnIndex > 0 && !zoomedPaneId ? (
               <SplitResizeHandle
                 orientation="vertical"
                 firstSize={() =>
@@ -137,10 +138,16 @@ export function SplitLayout({
                 }
               />
             ) : null}
-            <div className="flex min-h-0 min-w-0 flex-col" style={{ flex: `${column.size} 1 0%` }}>
+            <div
+              className={cn(
+                "flex min-h-0 min-w-0 flex-col",
+                zoomedPaneId && !column.panes.some((pane) => pane.id === zoomedPaneId) && "hidden",
+              )}
+              style={{ flex: `${column.size} 1 0%` }}
+            >
               {column.panes.map((pane, rowIndex) => (
                 <Fragment key={pane.id}>
-                  {rowIndex > 0 ? (
+                  {rowIndex > 0 && !zoomedPaneId ? (
                     <SplitResizeHandle
                       orientation="horizontal"
                       firstSize={() =>
@@ -158,6 +165,7 @@ export function SplitLayout({
                   <SplitPane
                     pane={pane}
                     active={pane.id === layout.activePaneId}
+                    hidden={zoomedPaneId !== null && pane.id !== zoomedPaneId}
                     background={background}
                     reserveTitleBarControlInset={
                       columnIndex === layout.columns.length - 1 && rowIndex === 0

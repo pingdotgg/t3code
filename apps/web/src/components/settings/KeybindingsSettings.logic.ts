@@ -640,6 +640,10 @@ const USAGE_COMMAND_LABELS: Record<
 
 const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "view.reopenClosed": msg("Reopen Closed Tab"),
+  "splitView.focusPaneLeft": msg("Split View: Focus Left Pane"),
+  "splitView.focusPaneRight": msg("Split View: Focus Right Pane"),
+  "splitView.swapPanes": msg("Split View: Swap Panes"),
+  "splitView.toggleZoomPane": msg("Split View: Zoom Pane"),
   "preview.focusUrl": msg("Preview: Focus URL"),
   "preview.find": msg("Preview: Find on Page"),
 };

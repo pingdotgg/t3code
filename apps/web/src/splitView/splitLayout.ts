@@ -186,6 +186,44 @@ export function setPaneTarget(
   };
 }
 
+/** The pane in the adjacent column, at the same row (clamped), or null at the edge. */
+export function neighborPane(
+  layout: SplitLayout,
+  paneId: string,
+  direction: "left" | "right",
+): SplitPane | null {
+  const columnIndex = layout.columns.findIndex((column) =>
+    column.panes.some((pane) => pane.id === paneId),
+  );
+  const column = layout.columns[columnIndex];
+  const next = layout.columns[columnIndex + (direction === "left" ? -1 : 1)];
+  if (!column || !next) return null;
+  const row = column.panes.findIndex((pane) => pane.id === paneId);
+  return next.panes[Math.min(row, next.panes.length - 1)] ?? null;
+}
+
+/** Exchanges the active pane's target with the next pane's (wrapping); the active pane follows its thread. */
+export function swapActivePane(layout: SplitLayout): SplitLayout {
+  const panes = layout.columns.flatMap((column) => column.panes);
+  const index = panes.findIndex((pane) => pane.id === layout.activePaneId);
+  const active = panes[index];
+  const other = panes[(index + 1) % panes.length];
+  if (!active || !other || other.id === active.id) return layout;
+  return {
+    columns: layout.columns.map((column) => ({
+      ...column,
+      panes: column.panes.map((pane) =>
+        pane.id === active.id
+          ? { ...pane, target: other.target }
+          : pane.id === other.id
+            ? { ...pane, target: active.target }
+            : pane,
+      ),
+    })),
+    activePaneId: other.id,
+  };
+}
+
 export function resizeColumns(
   layout: SplitLayout,
   leftIndex: number,

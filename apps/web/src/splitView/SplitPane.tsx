@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { cn } from "../lib/utils";
 import { useThreadPopout } from "../threadPopoutStore";
 import { navigateToTarget } from "./navigateToTarget";
 import { SplitPaneFallbackClose } from "./SplitPaneCloseButton";
@@ -29,11 +30,13 @@ function useClosePane(paneId: string) {
 export function SplitPane({
   pane,
   active,
+  hidden,
   background,
   reserveTitleBarControlInset,
 }: {
   pane: SplitPaneModel;
   active: boolean;
+  hidden: boolean;
   background: boolean;
   reserveTitleBarControlInset: boolean;
 }) {
@@ -60,7 +63,10 @@ export function SplitPane({
     <div
       data-split-pane={pane.id}
       data-active={active}
-      className="relative flex min-h-0 min-w-0 flex-col overflow-hidden [contain:layout] data-[active=true]:ring-1 data-[active=true]:ring-primary/25 data-[active=true]:ring-inset"
+      className={cn(
+        "relative flex min-h-0 min-w-0 flex-col overflow-hidden [contain:layout] data-[active=true]:ring-1 data-[active=true]:ring-primary/25 data-[active=true]:ring-inset",
+        hidden && "hidden",
+      )}
       style={{ flex: `${pane.size} 1 0%` }}
       onPointerDownCapture={activate}
       onFocusCapture={activate}
