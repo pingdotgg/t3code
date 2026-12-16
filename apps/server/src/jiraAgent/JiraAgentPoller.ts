@@ -25,10 +25,10 @@ import { accountKey, type AgentAccountRow } from "./JiraAgentStore.ts";
 
 /** How far before the last pass a search and a first sighting reach back, for clock skew and lag. */
 export const POLL_MARGIN_MS = 2 * 60_000;
-export const POLL_INTERVAL_MS = 30_000;
+const POLL_INTERVAL_MS = 30_000;
 /** The safety sweep that replaces the fast poll while webhooks arrive. */
-export const SWEEP_INTERVAL_MS = 5 * 60_000;
-export const WEBHOOK_RECENT_MS = 10 * 60_000;
+const SWEEP_INTERVAL_MS = 5 * 60_000;
+const WEBHOOK_RECENT_MS = 10 * 60_000;
 const SEARCH_PAGE = 50;
 const MAX_SEARCH_PAGES = 20;
 const DELIVERY_TTL_MS = 7 * 24 * 60 * 60_000;
@@ -53,7 +53,7 @@ export const escapeJql = (value: string): string =>
  * The labels that name a pipeline, as written in Jira: no spaces, so `-` and `_` stand in for
  * them, and in lower and original case. Jira's `labels in` is exact.
  */
-export function pipelineLabelVariants(names: ReadonlyArray<string>): ReadonlyArray<string> {
+function pipelineLabelVariants(names: ReadonlyArray<string>): ReadonlyArray<string> {
   const labels = new Set<string>();
   for (const raw of names) {
     const name = raw.trim();

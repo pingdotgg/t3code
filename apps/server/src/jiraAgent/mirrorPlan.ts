@@ -10,7 +10,7 @@ import type { JiraAgentSessionState, PipelineRun } from "@t3tools/contracts";
 import { pipelineSummary } from "../linearAgent/activityMapping.ts";
 import type { MirrorOp } from "../linearAgent/threadMirror.ts";
 
-export const HEADER = "**J4 Code**";
+const HEADER = "**J4 Code**";
 /** The longest final answer or summary a comment carries. */
 export const FINAL_LIMIT = 8_000;
 /** One status comment is edited at most this often. */
@@ -45,7 +45,7 @@ const openLink = (openUrl: string | null) =>
 const compose = (parts: ReadonlyArray<string | null>) =>
   parts.filter((part): part is string => part !== null && part !== "").join("\n\n");
 
-export const numberedOptions = (options: ReadonlyArray<{ readonly label: string }>) =>
+const numberedOptions = (options: ReadonlyArray<{ readonly label: string }>) =>
   options.map((option, index) => `${index + 1}. ${option.label}`).join("\n");
 
 const MARK: Record<PlanStatus, string> = {

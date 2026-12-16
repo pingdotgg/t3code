@@ -19,7 +19,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 /** The table key of an agent account: its tracker account id, "" for the tracker's first account. */
 export const accountKey = (ref: IssueTrackerAccountId | null): string => ref ?? "";
-export const accountRef = (key: string): IssueTrackerAccountId | null =>
+const accountRef = (key: string): IssueTrackerAccountId | null =>
   key === "" ? null : (key as IssueTrackerAccountId);
 
 export interface AgentAccountRow {

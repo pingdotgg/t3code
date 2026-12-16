@@ -37,6 +37,7 @@ import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts"
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
+import { JiraAgentService } from "../jiraAgent/JiraAgentService.ts";
 import { LinearAgentService } from "../linearAgent/LinearAgentService.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
@@ -88,6 +89,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(OrchestratorV2)({}),
   Layer.mock(PeerForwarding)({}),
   Layer.mock(LinearAgentService)({}),
+  Layer.mock(JiraAgentService)({}),
   Layer.mock(PeerLinkRequests)({}),
   Layer.mock(PeerLinks)({}),
   Layer.mock(PipelineService)({}),

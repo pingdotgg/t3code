@@ -106,7 +106,7 @@ const INSTALL_LABELS: Record<Install["status"], string> = {
   revoked: "Revoked: reconnect",
 };
 
-function formatPublicUrlCheck(check: LinearAgentPublicUrlCheckResult): string {
+export function formatPublicUrlCheck(check: LinearAgentPublicUrlCheckResult): string {
   if (check.ok) {
     const latency = check.latencyMs === null ? "" : ` (${check.latencyMs} ms)`;
     return `✓ ${check.url} reaches this host${latency}.${check.warning ? ` Warning: ${check.warning}` : ""}`;
@@ -177,22 +177,22 @@ const TUNNEL_COMMANDS =
  * Why this host has no public URL, from Public access's tunnel state: a configured tunnel that is
  * starting, failed or not installed is named, so nobody is told to start one that exists.
  */
-function noPublicUrlText(publicAccess: CliPublicAccess | null): string {
+export function noPublicUrlText(publicAccess: CliPublicAccess | null, product = "Linear"): string {
   if (publicAccess?.refusedBy !== undefined) {
-    return `${publicAccess.refusedBy}'s policy does not allow public access, so Linear cannot reach this host.`;
+    return `${publicAccess.refusedBy}'s policy does not allow public access, so ${product} cannot reach this host.`;
   }
   const tunnel = publicAccess?.setting?.tunnel;
   if (tunnel === undefined) {
-    return `This host has no public URL, so Linear cannot reach it. ${TUNNEL_COMMANDS}`;
+    return `This host has no public URL, so ${product} cannot reach it. ${TUNNEL_COMMANDS}`;
   }
   const state = publicAccess?.runtime?.tunnel;
   switch (state?.state) {
     case "starting":
-      return `The ${tunnel.provider} tunnel is starting. Linear reaches this host once it is up.`;
+      return `The ${tunnel.provider} tunnel is starting. ${product} reaches this host once it is up.`;
     case "failed":
-      return `The ${tunnel.provider} tunnel failed: ${state.error}. Linear cannot reach this host until it runs; \`t3 environment tunnel\` shows its state.`;
+      return `The ${tunnel.provider} tunnel failed: ${state.error}. ${product} cannot reach this host until it runs; \`t3 environment tunnel\` shows its state.`;
     case "cli-missing":
-      return `The ${tunnel.provider} command is not installed or not on PATH, so the tunnel cannot start and Linear cannot reach this host.`;
+      return `The ${tunnel.provider} command is not installed or not on PATH, so the tunnel cannot start and ${product} cannot reach this host.`;
     case "running":
     case "off":
     case undefined:
@@ -313,12 +313,12 @@ function newTestTicks(previous: Status["test"] | null, next: Status["test"]) {
 
 const testFinished = (test: Status["test"]) => test.workLaunched || test.error !== null;
 
-const RUNTIME_MODE_CHOICES = [
+export const RUNTIME_MODE_CHOICES = [
   { title: "Server default", value: null },
   ...RuntimeMode.literals.map((mode) => ({ title: mode, value: mode })),
 ] as const;
 
-const makeRpcClient = RpcClient.make(WsRpcGroup);
+export const makeRpcClient = RpcClient.make(WsRpcGroup);
 type RpcClientOf = Effect.Success<typeof makeRpcClient>;
 
 const isLinearAgentError = Schema.is(LinearAgentError);
@@ -339,18 +339,41 @@ const toCliError = (cause: unknown): LinearCliError => {
 
 const SESSION_TTL = Duration.hours(2);
 
-const withLinearServer = Effect.fn("cli.linear.withLinearServer")(function* <A, E, R>(
+/** The WebSocket RPC client type the CLI agent wizards (Linear, Jira) talk through. */
+export type CliRpcClient = RpcClientOf;
+export type CliHttpClient = Effect.Success<ReturnType<typeof serverClient>>;
+
+/**
+ * Connects a CLI session to the running server (short-lived scoped session, WebSocket RPC client,
+ * HTTP client) and runs `run` against the agent API `makeApi` builds. Shared by `t3 linear` and
+ * `t3 jira`; `toError` turns anything that fails into the caller's CLI error.
+ */
+export const withCliServer = Effect.fn("cli.withCliServer")(function* <
+  Api,
+  A,
+  E,
+  R,
+  CliError extends { readonly message: string },
+>(
   flags: { readonly baseDir: Option.Option<string> },
-  run: (api: LinearApi) => Effect.Effect<A, E, R>,
+  options: {
+    readonly label: string;
+    readonly missingServer: (baseDir: string) => CliError;
+    readonly toError: (cause: unknown) => CliError;
+    readonly makeApi: (
+      client: RpcClientOf,
+      http: CliHttpClient,
+      baseDir: Option.Option<string>,
+    ) => Api;
+  },
+  run: (api: Api) => Effect.Effect<A, E, R>,
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel);
   return yield* Effect.gen(function* () {
     const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
     if (Option.isNone(runtimeState)) {
-      return yield* new LinearCliError({
-        detail: `No running T3 Code server uses ${config.baseDir}. Start it, then retry. The Linear agent runs inside the server.`,
-      });
+      return yield* Effect.fail(options.missingServer(config.baseDir));
     }
     const origin = runtimeState.value.origin;
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -358,7 +381,7 @@ const withLinearServer = Effect.fn("cli.linear.withLinearServer")(function* <A, 
       environmentAuth.issueSession({
         scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope, AuthSettingsWriteScope],
         subject: "cli",
-        label: "t3 linear cli",
+        label: options.label,
         ttl: SESSION_TTL,
       }),
       ({ sessionId }) =>
@@ -386,10 +409,10 @@ const withLinearServer = Effect.fn("cli.linear.withLinearServer")(function* <A, 
     );
     const client = yield* makeRpcClient.pipe(Effect.provide(yield* Layer.build(protocol)));
     const http = yield* serverClient(origin, AuthStandardClientScopes);
-    return yield* run(makeLinearApi(client, http, flags.baseDir));
+    return yield* run(options.makeApi(client, http, flags.baseDir));
   }).pipe(
     Effect.scoped,
-    Effect.mapError(toCliError),
+    Effect.mapError(options.toError),
     // Expected outcomes for a script: one line on stderr instead of a logged stack trace.
     Effect.tapError((error) => Console.error(error.message)),
     Effect.provide(
@@ -401,7 +424,25 @@ const withLinearServer = Effect.fn("cli.linear.withLinearServer")(function* <A, 
   );
 });
 
-type HttpClient = Effect.Success<ReturnType<typeof serverClient>>;
+const withLinearServer = <A, E, R>(
+  flags: { readonly baseDir: Option.Option<string> },
+  run: (api: LinearApi) => Effect.Effect<A, E, R>,
+) =>
+  withCliServer(
+    flags,
+    {
+      label: "t3 linear cli",
+      missingServer: (baseDir) =>
+        new LinearCliError({
+          detail: `No running T3 Code server uses ${baseDir}. Start it, then retry. The Linear agent runs inside the server.`,
+        }),
+      toError: toCliError,
+      makeApi: makeLinearApi,
+    },
+    run,
+  );
+
+type HttpClient = CliHttpClient;
 
 const makeLinearApi = (client: RpcClientOf, http: HttpClient, baseDir: Option.Option<string>) => {
   const call = <A, E, R>(effect: Effect.Effect<A, E, R>) =>

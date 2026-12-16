@@ -70,7 +70,7 @@ export class JiraAgentSessions extends Context.Service<
 const isoNow = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 
 /** A Jira pipeline label has no spaces: `-` and `_` stand for them. */
-export const normalizeLabelName = (name: string) => name.replace(/[-_\s]+/gu, " ");
+const normalizeLabelName = (name: string) => name.replace(/[-_\s]+/gu, " ");
 
 const isActive = (session: SessionRow | null): session is SessionRow =>
   session !== null && ACTIVE_STATES.includes(session.state);
@@ -102,10 +102,7 @@ const handledOf = (session: SessionRow): ReadonlyArray<string> =>
   Array.isArray(session.meta["handled"]) ? (session.meta["handled"] as Array<string>) : [];
 
 /** `1`, `2.` or `#3` picks that option; otherwise an option's label or value. */
-export function matchReply(
-  pending: Pick<PendingQuestion, "options">,
-  reply: string,
-): string | null {
+function matchReply(pending: Pick<PendingQuestion, "options">, reply: string): string | null {
   const number = /^\s*#?(\d{1,2})\s*[.)]?\s*$/u.exec(reply)?.[1];
   if (number !== undefined) return pending.options[Number(number) - 1]?.value ?? null;
   return matchOption(pending, reply);

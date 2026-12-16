@@ -96,7 +96,7 @@ const COMMAND = /^\s*\/j4(?![\p{L}\p{N}_])(.*)$/isu;
 const STOP = /^\s*stop\s*[.!]?\s*$/iu;
 
 /** `j4`, `j4:chat` and `j4:pipeline/<name>`, ignoring case. */
-export const isFamilyLabel = (label: string): boolean => FAMILY_LABEL.test(label.trim());
+const isFamilyLabel = (label: string): boolean => FAMILY_LABEL.test(label.trim());
 
 const actorOf = (user: JiraUser | null | undefined): IngressActor => ({
   id: user === null || user === undefined ? "" : userId(user),

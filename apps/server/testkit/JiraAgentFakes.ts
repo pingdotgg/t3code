@@ -97,8 +97,6 @@ export const makeState = (): FakeState => ({
   loseNextAnswer: false,
 });
 
-export const specs = (state: FakeState) => state.sent.map((row) => row.spec);
-
 export const texts = (state: FakeState) =>
   state.sent.filter((row) => !row.edit).map((row) => row.spec.markdown);
 
@@ -273,7 +271,7 @@ export const makeLayers = (state: FakeState) => {
   };
 };
 
-export const route = (over: Partial<JiraAgentProjectRoute> = {}): JiraAgentProjectRoute =>
+const route = (over: Partial<JiraAgentProjectRoute> = {}): JiraAgentProjectRoute =>
   ({
     accountId: null,
     projectKey: "ENG",

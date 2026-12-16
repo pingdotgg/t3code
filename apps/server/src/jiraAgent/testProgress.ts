@@ -5,7 +5,7 @@ import { parseJson, stringify, type JiraAgentStore } from "./JiraAgentStore.ts";
 
 const KEY = "test_progress";
 
-export const emptyTestProgress: JiraAgentTestProgress = {
+const emptyTestProgress: JiraAgentTestProgress = {
   sessionId: null,
   eventReceived: false,
   via: null,

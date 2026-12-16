@@ -73,7 +73,7 @@ export function parseWebhookIssue(bodyText: string): string | null {
 }
 
 /** The managed policy forbids the agent, public access, or webhooks. */
-export const webhookPolicyBlocked = (
+const webhookPolicyBlocked = (
   policy: Pick<ManagedPolicy.ManagedPolicy["Service"], "document">,
 ): boolean =>
   policy.document?.limits?.jiraAgent === false ||

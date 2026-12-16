@@ -118,7 +118,7 @@ export const isInternalNote = (comment: JiraComment) =>
   );
 
 /** Account ids or usernames `body` @mentions: ADF mention nodes on Cloud, `[~name]` or `[~accountid:id]` wiki links on Data Center. */
-export function mentionedIds(body: unknown): ReadonlyArray<string> {
+function mentionedIds(body: unknown): ReadonlyArray<string> {
   const found = new Set<string>();
   const walk = (value: unknown) => {
     if (typeof value === "string") {

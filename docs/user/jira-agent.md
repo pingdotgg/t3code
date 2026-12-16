@@ -166,7 +166,7 @@ busy, the session waits and says so until capacity frees up. See [Host capacity]
 
 - A token Jira rejects shows **Needs reconnect** in Settings, on mobile and in `t3 jira status`, and
   polling for that account pauses. Save a fresh token under Issue trackers, then click
-  **Reconnect**.
+  **Reconnect** (or run `t3 jira setup`).
 - The **Jira agent enabled** switch stops new starts and keeps the setup. Running sessions finish
   or can be stopped.
 - You can edit or delete a single route at any time.
@@ -194,14 +194,15 @@ busy, the session waits and says so until capacity frees up. See [Host capacity]
 
 Run these on the host while J4 Code is running:
 
-- `t3 jira setup`: the same steps as above, with hidden input for secrets.
-- `t3 jira status`: state, accounts, webhook, public URL and routes.
-- `t3 jira disconnect`: remove an agent account, like **Remove**.
+- `t3 jira setup`: the same four steps as above, asking in the terminal. It also reconnects an account whose token you just refreshed.
+- `t3 jira status`: state, accounts (with how to fix **Needs reconnect**), webhook mode, public URL, routes and active sessions.
+- `t3 jira disconnect <account>`: remove an agent account by name or site, like **Remove**. The saved Issue trackers credential stays.
 
 `t3 jira setup` refuses when a managed policy blocks the agent. `t3 jira status` and
 `t3 jira disconnect` still work then.
 
 ## For agents
 
-The MCP tools `jira_agent_status`, `jira_agent_test` (start or read a setup test) and
-`jira_agent_sessions` expose the same state to agents running in J4 Code.
+The MCP tools `jira_agent_status`, `jira_agent_test` (pass `issueKey` or `start` to begin a setup
+test, or call it bare to read its progress) and `jira_agent_sessions` expose the same state to
+agents running in J4 Code.

@@ -11,8 +11,8 @@ import * as Layer from "effect/Layer";
 import { siteOrigin } from "@t3tools/issue-tracker-jira/server/JiraApi";
 import { TokenBucket } from "../issueAgent/tokenBucket.ts";
 
-export const SITE_RATE_PER_SECOND = 5;
-export const SITE_BURST = 10;
+const SITE_RATE_PER_SECOND = 5;
+const SITE_BURST = 10;
 const RATE_LIMIT_RETRIES = 3;
 const RATE_LIMIT_FALLBACK_MS = 5_000;
 
