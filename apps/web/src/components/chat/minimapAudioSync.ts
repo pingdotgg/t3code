@@ -11,6 +11,10 @@ import { toastManager } from "../ui/toast";
 
 // System output can include private calls. Permission belongs to this device only.
 const key = "t3code.minimapSystemAudio";
+// On Linux, capture goes through the screencast portal, which shows a source picker for each
+// request and does not restore the earlier choice. Starting sync from focus would show the picker
+// again and again, so Linux starts only after the user turns the switch on.
+const defaultEnabled = isElectron && window.desktopBridge?.getClientPlatform() !== "linux";
 // When storage rejects a write, the choice still applies until reload. The next toggle retries.
 let unsaved: boolean | undefined;
 const unsavedListeners = new Set<() => void>();
@@ -18,17 +22,17 @@ const subscribeUnsaved = (listener: () => void) => {
   unsavedListeners.add(listener);
   return () => void unsavedListeners.delete(listener);
 };
-const isSyncEnabled = () => unsaved ?? readLocalStorageValue(key, isElectron, Schema.Boolean);
+const isSyncEnabled = () => unsaved ?? readLocalStorageValue(key, defaultEnabled, Schema.Boolean);
 
 function setMinimapAudioSync(enabled: boolean) {
-  writeLocalStorageValue(key, enabled, isElectron, Schema.Boolean);
+  writeLocalStorageValue(key, enabled, defaultEnabled, Schema.Boolean);
   unsaved =
-    readLocalStorageValue(key, isElectron, Schema.Boolean) === enabled ? undefined : enabled;
+    readLocalStorageValue(key, defaultEnabled, Schema.Boolean) === enabled ? undefined : enabled;
   for (const listener of unsavedListeners) listener();
 }
 
 export function useMinimapAudioSync() {
-  const [stored] = useLocalStorage(key, isElectron, Schema.Boolean);
+  const [stored] = useLocalStorage(key, defaultEnabled, Schema.Boolean);
   const pending = useSyncExternalStore(subscribeUnsaved, () => unsaved);
   return [pending ?? stored, setMinimapAudioSync] as const;
 }
