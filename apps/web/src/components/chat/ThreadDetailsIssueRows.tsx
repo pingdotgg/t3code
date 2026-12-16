@@ -1,12 +1,23 @@
-import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  threadIssueKeyOf,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadId,
+  type ThreadIssueLink,
+} from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { useGT, useLocale, plural, part } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 import type { MouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { useQuietThreadShell, useServerConfigs } from "~/state/entities";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useLinkedIssueDetail } from "~/state/issues";
+import { environmentPresentations } from "~/state/presentation";
+import { environmentThreadShells } from "~/state/threads";
 import { textDirection } from "~/textDirection";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
@@ -43,7 +54,6 @@ function LinkedIssueRow({
 }) {
   const gt = useGT();
   const locale = useLocale();
-  const configs = useServerConfigs();
   const detail = useLinkedIssueDetail(threadRef.environmentId, link, mountScope);
   const trackerPresentation = issueTrackerPresentation(link.tracker);
   const state = detail === null ? null : issueStatePresentation(detail.state);
@@ -59,7 +69,12 @@ function LinkedIssueRow({
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      if (configs.get(threadRef.environmentId)?.environment.capabilities.issues !== true) return;
+      if (
+        appAtomRegistry.get(environmentPresentations.serverConfigsAtom).get(threadRef.environmentId)
+          ?.environment.capabilities.issues !== true
+      ) {
+        return;
+      }
       event.preventDefault();
       useRightPanelStore.getState().openIssue(threadRef, link);
       onOpen?.();
@@ -238,7 +253,47 @@ export function ThreadDetailsIssueRows({
   );
 }
 
+const EMPTY_ISSUES: ReadonlyArray<ThreadIssueLink> = [];
+
+function sameThreadIssueLink(left: ThreadIssueLink, right: ThreadIssueLink): boolean {
+  return (
+    left === right ||
+    (left.tracker === right.tracker &&
+      left.host === right.host &&
+      left.scope === right.scope &&
+      left.key === right.key &&
+      left.projectId === right.projectId &&
+      left.url === right.url &&
+      left.source === right.source &&
+      left.linkedAt === right.linkedAt &&
+      left.displayKey === right.displayKey &&
+      left.title === right.title)
+  );
+}
+
+function sameThreadIssueLinks(
+  left: ReadonlyArray<ThreadIssueLink>,
+  right: ReadonlyArray<ThreadIssueLink>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (!sameThreadIssueLink(left[i]!, right[i]!)) return false;
+  }
+  return true;
+}
+
+const threadIssueLinksAtom = Atom.family((serializedRef: string) => {
+  const [environmentId, threadId] = JSON.parse(serializedRef) as [EnvironmentId, ThreadId];
+  const ref = scopeThreadRef(environmentId, threadId);
+  return Atom.make(
+    (get) => get(environmentThreadShells.quietThreadShellAtom(ref))?.issues ?? EMPTY_ISSUES,
+  ).pipe(Atom.withEquality(sameThreadIssueLinks), Atom.withLabel("thread-details-issue-links"));
+});
+
 export function ThreadDetailsThreadIssueRows({ threadRef }: { threadRef: ScopedThreadRef }) {
-  const links = useQuietThreadShell(threadRef)?.issues ?? [];
+  const links = useAtomValue(
+    threadIssueLinksAtom(JSON.stringify([threadRef.environmentId, threadRef.threadId])),
+  );
   return <ThreadDetailsIssueRows links={links} threadRef={threadRef} />;
 }
