@@ -1471,7 +1471,7 @@ it.live(
   () =>
     Effect.gen(function* () {
       const context = yield* fixture();
-      const { resources, workspace, thread, persist, resolver } = context;
+      const { fs, git, path, resources, workspace, thread, persist, resolver } = context;
       yield* persist({
         ...thread,
         workspace: {
@@ -1483,17 +1483,30 @@ it.live(
         },
       });
       let inspectCalls = 0;
+      const operations: string[] = [];
       const layer = context.layer.pipe(
         Layer.provide(
-          Layer.succeed(
-            WorkspaceRepositoryResolver.WorkspaceRepositoryResolver,
-            WorkspaceRepositoryResolver.WorkspaceRepositoryResolver.of({
-              ...resolver,
-              inspect: (cwd) =>
-                Effect.sync(() => {
-                  inspectCalls += 1;
-                }).pipe(Effect.andThen(resolver.inspect(cwd))),
-            }),
+          Layer.mergeAll(
+            Layer.succeed(
+              WorkspaceRepositoryResolver.WorkspaceRepositoryResolver,
+              WorkspaceRepositoryResolver.WorkspaceRepositoryResolver.of({
+                ...resolver,
+                inspect: (cwd) =>
+                  Effect.sync(() => {
+                    inspectCalls += 1;
+                  }).pipe(Effect.andThen(resolver.inspect(cwd))),
+              }),
+            ),
+            Layer.succeed(
+              GitVcsDriver.GitVcsDriver,
+              GitVcsDriver.GitVcsDriver.of({
+                ...git,
+                execute: (input) =>
+                  Effect.sync(() => {
+                    operations.push(input.operation);
+                  }).pipe(Effect.andThen(git.execute(input))),
+              }),
+            ),
           ),
         ),
       );
@@ -1503,10 +1516,35 @@ it.live(
         assert.equal(automatic?.status, "blocked");
         assert.include(automatic?.reason ?? "", "Borrowed repositories");
         assert.equal(inspectCalls, 0);
+        assert.notInclude(operations, "ManagedWorktrees.inspect");
+        assert.notInclude(operations, "ManagedWorktrees.submodules");
+        assert.notInclude(operations, "ManagedWorktrees.branch");
+
         inspectCalls = 0;
+        operations.length = 0;
         const [manual] = yield* service.list({});
         assert.include(manual?.reason ?? "", "Borrowed repositories");
         assert.equal(inspectCalls, resources.length);
+        assert.isTrue(manual?.resources.every((resource) => resource.branchSource === "git"));
+        assert.notInclude(operations, "ManagedWorktrees.inspect");
+        assert.notInclude(operations, "ManagedWorktrees.submodules");
+        assert.include(operations, "ManagedWorktrees.branch");
+
+        // Checkouts blocked inside the checked block (e.g. locked worktrees) also skip status and submodule scans.
+        yield* persist(thread);
+        for (const resource of resources) {
+          yield* fs.writeFileString(path.join(resource.identity.gitDir, "locked"), "manual lock");
+        }
+        inspectCalls = 0;
+        operations.length = 0;
+        const [locked] = yield* service.list({});
+        assert.equal(locked?.status, "blocked");
+        assert.equal(locked?.reason, "This worktree is locked.");
+        assert.equal(inspectCalls, resources.length);
+        assert.isTrue(locked?.resources.every((resource) => resource.branchSource === "git"));
+        assert.notInclude(operations, "ManagedWorktrees.inspect");
+        assert.notInclude(operations, "ManagedWorktrees.submodules");
+        assert.include(operations, "ManagedWorktrees.branch");
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(infrastructure), Effect.scoped),
 );

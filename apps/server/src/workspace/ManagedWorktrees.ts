@@ -1062,25 +1062,29 @@ const make = Effect.gen(function* () {
               });
             }
           }
-          const status = yield* git.execute({
-            operation: "ManagedWorktrees.inspect",
-            cwd: checkout,
-            args: [
-              "status",
-              "--porcelain",
-              "-z",
-              "--untracked-files=normal",
-              "--ignored",
-              "--ignore-submodules=none",
-            ],
-            appendTruncationMarker: true,
-          });
-          if (status.stdoutTruncated)
-            reason ??= "The status output was truncated; this worktree was retained.";
-          const entries = status.stdout.split("\0").filter(Boolean);
-          resource.ignoredFiles = entries.some((entry) => entry.startsWith("!! "));
-          if (yield* hasProtectedWorktreeFiles(checkout, entries, keepWhen, true))
-            reason ??= "This worktree has local changes or untracked files.";
+          // Blocked groups already cannot be removed; skip expensive status and submodule scans
+          // while still resolving identity and branch for the manual worktree list.
+          if (reason === null) {
+            const status = yield* git.execute({
+              operation: "ManagedWorktrees.inspect",
+              cwd: checkout,
+              args: [
+                "status",
+                "--porcelain",
+                "-z",
+                "--untracked-files=normal",
+                "--ignored",
+                "--ignore-submodules=none",
+              ],
+              appendTruncationMarker: true,
+            });
+            if (status.stdoutTruncated)
+              reason ??= "The status output was truncated; this worktree was retained.";
+            const entries = status.stdout.split("\0").filter(Boolean);
+            resource.ignoredFiles = entries.some((entry) => entry.startsWith("!! "));
+            if (yield* hasProtectedWorktreeFiles(checkout, entries, keepWhen, true))
+              reason ??= "This worktree has local changes or untracked files.";
+          }
           const ref = yield* git.execute({
             operation: "ManagedWorktrees.branch",
             cwd: checkout,
@@ -1110,7 +1114,7 @@ const make = Effect.gen(function* () {
             ref: `refs/t3/worktree-cleanup/${group.id}/${identities.length}`,
             removed: false,
           });
-          if (yield* hasSubmoduleFiles(identity))
+          if (reason === null && (yield* hasSubmoduleFiles(identity)))
             reason ??= "Worktrees containing submodules must be cleaned manually.";
         }).pipe(Effect.result);
         if (checked._tag === "Failure") {
