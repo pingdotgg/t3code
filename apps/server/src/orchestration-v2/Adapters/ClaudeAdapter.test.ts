@@ -99,6 +99,7 @@ import {
   withClaudeCodeModelRoutes,
 } from "../../provider/ClaudeModelCatalog.ts";
 import { resolveProviderCatalog } from "../../provider/ModelManifest.ts";
+import * as AgentAlerts from "../../notifications/AgentAlerts.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
@@ -1613,6 +1614,51 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       },
     ]);
   });
+
+  it.effect("[#25645] forwards a refused Claude push to its own thread while the turn runs", () =>
+    Effect.gen(function* () {
+      const delivered: unknown[] = [];
+      const threadId = ThreadId.make("thread-notification");
+      const h = yield* makeClaudeHarness({ threadId }).pipe(
+        Effect.provideService(
+          AgentAlerts.AgentAlerts,
+          AgentAlerts.AgentAlerts.of({
+            stream: Stream.empty,
+            offer: (alert) =>
+              Effect.sync(() => {
+                delivered.push(alert);
+                return true;
+              }),
+          }),
+        ),
+      );
+      yield* h.startTurn("Notify me when the job finishes.");
+      const hook = h.claude
+        .latestOptions()
+        ?.hooks?.PostToolUse?.find(
+          ({ matcher }) => matcher && new RegExp(matcher).test("PushNotification"),
+        )?.hooks[0];
+      assert.isDefined(hook);
+      const result = yield* Effect.promise(() =>
+        hook(
+          {
+            hook_event_name: "PostToolUse",
+            tool_name: "PushNotification",
+            tool_use_id: "alert-1",
+            tool_input: { message: "Job finished" },
+            tool_response: { pushSent: false, localSent: false, disabledReason: "user_present" },
+            session_id: "session",
+            transcript_path: "",
+            cwd: "/workspace",
+          },
+          "alert-1",
+          { signal: new AbortController().signal },
+        ),
+      );
+      assert.deepEqual(delivered, [{ id: "alert-1", threadId, body: "Job finished" }]);
+      assert.notInclude(JSON.stringify(result), "user_present");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
 
   it.effect("Auto-accept edits asks before a Bash command instead of allowing it", () =>
     Effect.gen(function* () {

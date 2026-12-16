@@ -1,3 +1,8 @@
+import * as AgentAlerts from "../../notifications/AgentAlerts.ts";
+import {
+  CLAUDE_PUSH_NOTIFICATION_TOOL,
+  makeClaudePushNotificationHook,
+} from "./claudePushNotification.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -2969,6 +2974,7 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  readonly onPushNotification?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -3148,7 +3154,10 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    browserInstructions ||
+    input.onStop !== undefined ||
+    input.onPushNotification !== undefined
       ? {
           hooks: {
             ...(deviceInstructions || browserInstructions
@@ -3169,6 +3178,16 @@ export function makeClaudeQueryOptions(input: {
                   ],
                 }
               : {}),
+            ...(input.onPushNotification === undefined
+              ? {}
+              : {
+                  PostToolUse: [
+                    {
+                      matcher: "^" + CLAUDE_PUSH_NOTIFICATION_TOOL + "$",
+                      hooks: [input.onPushNotification],
+                    },
+                  ],
+                }),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
           },
         }
@@ -6913,6 +6932,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   // `onElicitation` shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const agentAlerts = yield* Effect.serviceOption(AgentAlerts.AgentAlerts);
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const loadModelCatalog = (
@@ -15582,6 +15602,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return pendingWake !== undefined && (yield* pendingWake) ? { continue: false } : {};
               }),
             );
+          const onPushNotification = makeClaudePushNotificationHook((alert) =>
+            runPromise(
+              Option.match(agentAlerts, {
+                onNone: () => Effect.succeed(false),
+                onSome: (alerts) => alerts.offer({ ...alert, threadId: turnInput.threadId }),
+              }),
+            ),
+          );
           const mcpOverrides = claudeMcpQueryOverrides({
             mcpSession,
             readOnlySandbox:
@@ -15875,6 +15903,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            onPushNotification,
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),

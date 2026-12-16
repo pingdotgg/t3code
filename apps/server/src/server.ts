@@ -149,6 +149,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
+import * as AgentAlerts from "./notifications/AgentAlerts.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
@@ -888,9 +889,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       Layer.provide(layerNativeTelemetry),
     ),
   ),
-  // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
-  // reference, so the runtime layer shares it.
-  Layer.provideMerge(ProviderInstallationGate.layer),
+  // Hydration and the WebSocket runtime must share the same installation gate and alert stream.
+  Layer.provideMerge(Layer.mergeAll(ProviderInstallationGate.layer, AgentAlerts.layer)),
   // Provider hydration builds the Claude runner, which reports agents to the same scanner the
   // terminal and preview layers share.
   Layer.provideMerge(layerPortScanner),

@@ -98,6 +98,7 @@ import * as ResourceAttribution from "../src/resourceTelemetry/ResourceAttributi
 import * as ResourceTelemetry from "../src/resourceTelemetry/ResourceTelemetry.ts";
 import * as ReviewService from "../src/review/ReviewService.ts";
 import * as SecretResolver from "../src/secrets/SecretResolver.ts";
+import * as AgentAlerts from "../src/notifications/AgentAlerts.ts";
 import * as ServerLifecycleEvents from "../src/serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "../src/serverRuntimeStartup.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
@@ -234,6 +235,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     McpProviderSessions.layer,
     EventLoopMonitor.layer,
     ServerLifecycleEvents.layer,
+    AgentAlerts.layer,
     ThreadViewers.layer,
     CommandOutputHub.layer,
     WorktreeSetupTracker.layer,
