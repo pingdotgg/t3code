@@ -11587,6 +11587,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (settledStatus !== "completed") {
             yield* continuationPermit.withPermit(
               Effect.gen(function* () {
+                // Keep wakeBuffer intact when a user turn preserved an already-queued continuation.
+                if (
+                  (yield* Ref.get(continuationRequested)) !== false &&
+                  (yield* Ref.get(wakeBuffer)).length > 0
+                ) {
+                  return;
+                }
                 yield* Ref.update(continuationGeneration, (value) => value + 1);
                 yield* Ref.set(continuationRequested, false);
                 yield* Ref.set(wakeBuffer, []);

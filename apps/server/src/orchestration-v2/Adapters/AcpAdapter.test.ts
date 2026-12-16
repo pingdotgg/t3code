@@ -4453,52 +4453,55 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps a buffered continuation current when a user turn starts before dispatch", () =>
-    Effect.gen(function* () {
-      const userPromptStarted = yield* Deferred.make<void>();
-      const releaseUserPrompt = yield* Deferred.make<void>();
-      const bufferedText = "BUFFERED_WAKE_QUEUED_AFTER_USER";
-      let promptOrdinal = 0;
-      const acp = yield* openAcpHarness({
-        continuation: true,
-        flavor: { deferFinalizeForBackgroundWork: true, enablePostSettleContinuation: true },
-        runtime: {
-          onPrompt: Effect.fn("bufferedCont.onPrompt")(function* () {
-            if (++promptOrdinal === 2) {
-              yield* Deferred.succeed(userPromptStarted, undefined);
-              yield* Deferred.await(releaseUserPrompt);
-            }
-            return END_TURN;
-          }),
-        },
-      });
-      const pendingWork = acp.harness.session.hasPendingBackgroundWork!;
-      assert.equal((yield* acp.thread.turn("turn 1")).terminal.status, "completed");
-      yield* acp.controller().emitSessionUpdate(u.msg(bufferedText));
-      assert.lengthOf(acp.offers, 1);
+  it.effect.each(["completed", "failed"] as const)(
+    "keeps a buffered continuation current when a user turn starts before dispatch and ends %s",
+    (userOutcome) =>
+      Effect.gen(function* () {
+        const userPromptStarted = yield* Deferred.make<void>();
+        const releaseUserPrompt = yield* Deferred.make<void>();
+        const bufferedText = "BUFFERED_WAKE_QUEUED_AFTER_USER";
+        let promptOrdinal = 0;
+        const acp = yield* openAcpHarness({
+          continuation: true,
+          flavor: { deferFinalizeForBackgroundWork: true, enablePostSettleContinuation: true },
+          runtime: {
+            onPrompt: Effect.fn("bufferedCont.onPrompt")(function* () {
+              if (++promptOrdinal === 2) {
+                yield* Deferred.succeed(userPromptStarted, undefined);
+                yield* Deferred.await(releaseUserPrompt);
+                if (userOutcome === "failed") return { stopReason: "error" as const };
+              }
+              return END_TURN;
+            }),
+          },
+        });
+        const pendingWork = acp.harness.session.hasPendingBackgroundWork!;
+        assert.equal((yield* acp.thread.turn("turn 1")).terminal.status, "completed");
+        yield* acp.controller().emitSessionUpdate(u.msg(bufferedText));
+        assert.lengthOf(acp.offers, 1);
 
-      const t2 = yield* acp.thread.startTurn("User turn won the continuation dispatch race.");
-      yield* Deferred.await(userPromptStarted);
-      let dispatched = false;
-      const outcome = yield* acp.offers[0]!.dispatchIfCurrent!(
-        Effect.sync(() => void (dispatched = true)),
-      );
-      assert.isTrue(Option.isSome(outcome));
-      assert.isTrue(dispatched);
-      yield* Deferred.succeed(releaseUserPrompt, undefined);
-      assert.equal((yield* t2.awaitTerminal()).status, "completed");
-      assert.isTrue(yield* pendingWork);
+        const t2 = yield* acp.thread.startTurn("User turn won the continuation dispatch race.");
+        yield* Deferred.await(userPromptStarted);
+        let dispatched = false;
+        const outcome = yield* acp.offers[0]!.dispatchIfCurrent!(
+          Effect.sync(() => void (dispatched = true)),
+        );
+        assert.isTrue(Option.isSome(outcome));
+        assert.isTrue(dispatched);
+        yield* Deferred.succeed(releaseUserPrompt, undefined);
+        assert.equal((yield* t2.awaitTerminal()).status, userOutcome);
+        assert.isTrue(yield* pendingWork);
 
-      const t3 = yield* acp.thread.startTurn("Background task completed.", acp.continuation);
-      yield* TestClock.adjust("3 seconds");
-      assert.equal((yield* t3.awaitTerminal()).status, "completed");
-      assert.isTrue(
-        acp
-          .eventsOf("message.updated")
-          .some((e) => e.message.role === "assistant" && e.message.text.includes(bufferedText)),
-      );
-      assert.isFalse(yield* pendingWork);
-    }).pipe(Effect.provide(layerTest)),
+        const t3 = yield* acp.thread.startTurn("Background task completed.", acp.continuation);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* t3.awaitTerminal()).status, "completed");
+        assert.isTrue(
+          acp
+            .eventsOf("message.updated")
+            .some((e) => e.message.role === "assistant" && e.message.text.includes(bufferedText)),
+        );
+        assert.isFalse(yield* pendingWork);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   const monitorMutation = (ids: ReadonlyArray<string>) => (text: string) =>
