@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
+import { AuthEnvironmentMaintainScope, AuthProvidersManageScope } from "@t3tools/contracts";
 
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
@@ -28,11 +28,13 @@ export function useHasSecretProvidersEnvironment() {
   );
 }
 
-/** Keep Tools reachable after removal so the user can turn an agent's server back on. */
+/** Chrome connections are managed in Tools even before the first MCP server is configured. */
 export function useHasMcpGatewayEnvironment() {
   const { environments } = useEnvironments();
   const hasFailures = useAtomValue(hasMcpFailuresAtom);
+  const canManageChrome = useEnvironmentScope(usePrimaryEnvironmentId(), AuthProvidersManageScope);
   return (
+    canManageChrome ||
     hasFailures ||
     environments.some(
       ({ serverConfig }) =>
