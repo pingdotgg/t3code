@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  EnvironmentId,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ThreadId,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {
+  deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
   resolveSubagentPillSegment,
   resolveSubagentStopTarget,
@@ -300,5 +303,50 @@ describe("resolveSubagentStopTarget", () => {
         nativeTaskRef: { ...native.nativeTaskRef, nativeId: "" },
       }),
     ).toBeNull();
+  });
+});
+
+describe("deriveThreadSubagentsOverview", () => {
+  it("nests a remote child's own subagents under its row", () => {
+    const remoteThreadId = ThreadId.make("thread-remote-child");
+    const grandchild = (id: string) =>
+      ({
+        id: ThreadId.make(id),
+        status: "completed",
+        activityRunStatus: null,
+        forkedFrom: null,
+        lineage: {
+          parentThreadId: remoteThreadId,
+          relationshipToParent: "subagent",
+          sideChat: false,
+        },
+        createdAt: at("2026-06-20T00:00:02.000Z"),
+        updatedAt: at("2026-06-20T00:00:03.000Z"),
+      }) as unknown as OrchestrationV2ThreadShell;
+
+    const overview = deriveThreadSubagentsOverview({
+      currentThreadId: ThreadId.make("thread-1"),
+      projection: {
+        runs: [finishedRun],
+        subagents: [
+          subagent({
+            id: "node-remote",
+            childThreadId: null,
+            status: "completed",
+            remoteChild: {
+              environmentId: EnvironmentId.make("environment-b"),
+              threadId: remoteThreadId,
+              label: "B",
+            },
+          }),
+        ],
+      },
+      shells: [grandchild("thread-grandchild-1"), grandchild("thread-grandchild-2")],
+    });
+
+    const remoteRow = overview.rows.find((row) => row.key.startsWith("remote:"));
+    expect(remoteRow?.childCount).toBe(2);
+    expect(overview.rows.map((row) => row.depth)).toEqual([0, 1, 1]);
+    expect(overview.totalCount).toBe(3);
   });
 });
