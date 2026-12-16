@@ -2496,15 +2496,14 @@ describe("UsageService", () => {
             assert.deepStrictEqual(filesAtShutdown, legacyFiles);
           } else if (sidecar === "read error") {
             const fileSystem = yield* FileSystem.FileSystem;
-            let failSidecar = true;
-            upgraded = yield* UsageService.make.pipe(
+            const denied = yield* UsageService.make.pipe(
               Effect.provideService(FileSystem.FileSystem, {
                 ...fileSystem,
                 readFileString: (path, encoding) =>
-                  failSidecar && path === sidecarPath
+                  path === sidecarPath
                     ? Effect.fail(
                         PlatformError.systemError({
-                          _tag: "Unknown",
+                          _tag: "PermissionDenied",
                           module: "FileSystem",
                           method: "readFileString",
                         }),
@@ -2512,11 +2511,12 @@ describe("UsageService", () => {
                     : fileSystem.readFileString(path, encoding),
               }),
             );
-            const failed = yield* upgraded.readSummary(WINDOW).pipe(Effect.exit);
-            yield* upgraded.awaitPersisted;
-            assert.deepStrictEqual(yield* cacheFiles, legacyFiles);
-            assert.isTrue(Exit.isFailure(failed));
-            failSidecar = false;
+            for (let read = 0; read < 2; read++) {
+              assert.strictEqual(totalOutputTokens(yield* denied.readSummary(WINDOW)), 10);
+              yield* denied.awaitPersisted;
+              assert.deepStrictEqual(yield* cacheFiles, legacyFiles);
+            }
+            upgraded = yield* UsageService.make;
             summary = yield* upgraded.readSummary(WINDOW);
           } else {
             upgraded = yield* UsageService.make;

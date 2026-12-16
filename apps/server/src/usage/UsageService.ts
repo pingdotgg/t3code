@@ -936,23 +936,20 @@ export const make = Effect.gen(function* () {
 
   let base: ReturnType<typeof scanCacheBase> | undefined;
   let scanCacheLoaded = false;
+  // Migration deletes a legacy sidecar, so while one is unreadable the old files stay and the next start retries.
+  let legacyChangesUnread = false;
   const readScanCacheChanges = Effect.fn("UsageService.readScanCacheChanges")(function* (
     snapshotPath: string,
     snapshotId: string,
   ) {
     const raw = yield* fileSystem.readFileString(snapshotPath + SCAN_CACHE_CHANGES_SUFFIX).pipe(
-      // Migration deletes a legacy sidecar, so a failed read retries the load instead of dropping its usage.
-      Effect.catchIf(
-        (error) => snapshotPath === scanCachePath || error.reason._tag === "NotFound",
-        () => Effect.undefined,
-      ),
-      Effect.mapError(
-        (cause) =>
-          new UsageReadError({
-            reason: "scanFailed",
-            detail: "Legacy usage cache changes could not be read.",
-            cause,
-          }),
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          if (snapshotPath !== scanCachePath && error.reason._tag !== "NotFound") {
+            legacyChangesUnread = true;
+          }
+          return undefined;
+        }),
       ),
     );
     if (raw === undefined) return undefined;
@@ -1197,7 +1194,7 @@ export const make = Effect.gen(function* () {
 
   // Clear dirty before encoding to retain concurrent changes; restore it on failure for retry.
   const persistCaches = Effect.gen(function* () {
-    if (cacheDirty) {
+    if (cacheDirty && !legacyChangesUnread) {
       cacheDirty = false;
       const snapshotFileCacheVersion = fileCacheVersion;
       yield* Effect.gen(function* () {
