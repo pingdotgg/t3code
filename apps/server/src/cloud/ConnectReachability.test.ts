@@ -265,6 +265,28 @@ describe("ConnectReachability DNS failures", () => {
       }
     }),
   );
+
+  // Resolving a new tunnel's name before the relay's record is published caches the
+  // NXDOMAIN in the host's and the LAN's resolvers for the zone's 1800 s SOA minimum.
+  it.effect("does not look up a name public DNS has not published yet", () =>
+    Effect.gen(function* () {
+      const requested: Array<string> = [];
+      const layer = reachabilityLayer(
+        (request) => {
+          requested.push(new URL(request.url).hostname);
+          return request.url.startsWith("https://1.1.1.1/dns-query")
+            ? Effect.succeed({ status: 200, body: JSON.stringify({ Status: 3 }) })
+            : lookupFailed("ENOTFOUND");
+        },
+        () => Effect.succeed(false),
+      );
+      const result = yield* ConnectReachability.ConnectReachability.use(
+        (reachability) => reachability.check,
+      ).pipe(Effect.provide(layer));
+      expect(result).toMatchObject({ cause: "dns_failed" });
+      expect(requested).not.toContain(connected.hostname);
+    }),
+  );
 });
 
 // After wake a cached address can resolve before the route returns, so connect fails instead.
