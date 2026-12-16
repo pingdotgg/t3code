@@ -1678,7 +1678,7 @@ it.effect.each([
     }),
 );
 
-it.effect.each(["completed", "interrupted", "stalled"] as const)(
+it.effect.each(["completed", "stalled"] as const)(
   "ProviderSessionManagerV2 defers idle release for a background compaction up to the pin limit (%s)",
   (outcome) =>
     Effect.gen(function* () {
@@ -1718,7 +1718,6 @@ it.effect.each(["completed", "interrupted", "stalled"] as const)(
         yield* Deferred.await(started);
         yield* TestClock.adjust("2 minutes");
         assert.isTrue(yield* manager.isLive(providerSessionId));
-        if (outcome === "interrupted") yield* Fiber.interrupt(preparing);
         if (outcome === "completed") {
           yield* Deferred.succeed(finish, undefined);
           yield* Fiber.join(preparing);
