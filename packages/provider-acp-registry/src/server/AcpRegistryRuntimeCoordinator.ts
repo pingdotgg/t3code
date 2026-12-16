@@ -75,9 +75,16 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
       instanceId: ProviderInstanceId,
       commands: AcpRegistryAvailableCommands,
     ) => Effect.Effect<void>;
+    readonly setProbedSlashSkillNames: (
+      instanceId: ProviderInstanceId,
+      slashSkillNames: ReadonlyArray<string>,
+    ) => Effect.Effect<void>;
     readonly getAvailableCommands: (
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<Option.Option<AcpRegistryAvailableCommands>>;
+    readonly getSlashSkillNames: (
+      instanceId: ProviderInstanceId,
+    ) => Effect.Effect<ReadonlyArray<string>>;
     readonly watchAvailableCommands: (
       instanceId: ProviderInstanceId,
       onUpdate: (commands: AcpRegistryAvailableCommands) => Effect.Effect<void>,
@@ -128,6 +135,9 @@ const make = Effect.gen(function* () {
   const availableCommandsUpdates = yield* PubSub.unbounded<AvailableCommandsUpdate>();
   const availableCommandsByInstance = yield* Ref.make(
     new Map<ProviderInstanceId, AcpRegistryAvailableCommands>(),
+  );
+  const probedSlashSkillNamesByInstance = yield* Ref.make(
+    new Map<ProviderInstanceId, ReadonlyArray<string>>(),
   );
   const liveConfigurationUpdates = yield* PubSub.unbounded<LiveConfigurationUpdate>();
   const liveConfigurations = yield* Ref.make<LiveConfigurationState>({
@@ -192,6 +202,23 @@ const make = Effect.gen(function* () {
         const next = new Map(current);
         next.delete(instanceId);
         return next;
+      }).pipe(
+        Effect.andThen(
+          Ref.update(probedSlashSkillNamesByInstance, (current) => {
+            const next = new Map(current);
+            next.delete(instanceId);
+            return next;
+          }),
+        ),
+      );
+
+  const setProbedSlashSkillNames: AcpRegistryRuntimeCoordinator["Service"]["setProbedSlashSkillNames"] =
+    (instanceId, slashSkillNames) =>
+      Ref.update(probedSlashSkillNamesByInstance, (current) => {
+        const next = new Map(current);
+        if (slashSkillNames.length === 0) next.delete(instanceId);
+        else next.set(instanceId, slashSkillNames);
+        return next;
       });
 
   const publishAvailableCommands: AcpRegistryRuntimeCoordinator["Service"]["publishAvailableCommands"] =
@@ -213,6 +240,13 @@ const make = Effect.gen(function* () {
   const getAvailableCommands: AcpRegistryRuntimeCoordinator["Service"]["getAvailableCommands"] =
     Effect.fn("AcpRegistryRuntimeCoordinator.getAvailableCommands")(function* (instanceId) {
       return Option.fromNullishOr((yield* Ref.get(availableCommandsByInstance)).get(instanceId));
+    });
+
+  const getSlashSkillNames: AcpRegistryRuntimeCoordinator["Service"]["getSlashSkillNames"] =
+    Effect.fn("AcpRegistryRuntimeCoordinator.getSlashSkillNames")(function* (instanceId) {
+      const live = (yield* Ref.get(availableCommandsByInstance)).get(instanceId);
+      if (live !== undefined) return live.slashSkillNames ?? [];
+      return (yield* Ref.get(probedSlashSkillNamesByInstance)).get(instanceId) ?? [];
     });
 
   const watchAvailableCommands: AcpRegistryRuntimeCoordinator["Service"]["watchAvailableCommands"] =
@@ -405,7 +439,9 @@ const make = Effect.gen(function* () {
     withSessionMutation,
     clearAvailableCommands,
     publishAvailableCommands,
+    setProbedSlashSkillNames,
     getAvailableCommands,
+    getSlashSkillNames,
     watchAvailableCommands,
     clearLiveConfiguration,
     clearLiveConfigurationIfRevision,

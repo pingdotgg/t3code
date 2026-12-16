@@ -555,7 +555,10 @@ const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProvide
       readonly cwd: string;
       readonly environment: NodeJS.ProcessEnv;
       readonly modelDiscovery?: Omit<AcpRegistryModelDiscovery, "onProbed"> & {
-        readonly onProbed: (provider: ServerProvider) => Effect.Effect<ReadonlyArray<string>>;
+        readonly onProbed: (
+          provider: ServerProvider,
+          probe: AcpRegistryConfigurationProbeResult,
+        ) => Effect.Effect<ReadonlyArray<string>>;
       };
     },
     probeConfiguration: AcpRegistryConfigurationProbe<Requirements>,
@@ -598,6 +601,7 @@ const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProvide
                 onProbed: (probe) =>
                   modelDiscovery.onProbed(
                     buildCheckedAcpRegistrySnapshot({ ...input, checkedAt, inspection, probe }),
+                    probe,
                   ),
                 onDiscovered: modelDiscovery.onDiscovered,
               },
@@ -865,22 +869,26 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       publishProbed: (
         provider: ServerProvider,
         modelsFromModelSelect: boolean,
+        slashSkillNames: ReadonlyArray<string>,
       ) => Effect.Effect<void>,
     ) {
       const modelsFromSelectRef = yield* Ref.make(false);
+      const slashSkillNamesRef = yield* Ref.make<ReadonlyArray<string>>([]);
       const provider = yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
           cwd: host.paths.cwd,
           modelDiscovery: {
             // Publish what the probe found first; discovery only adds options to it.
-            onProbed: (provider) =>
+            onProbed: (provider, probe) =>
               modelsToDiscover(provider).pipe(
                 Effect.tap((modelIds) =>
                   modelIds.length === 0
                     ? Effect.void
-                    : Ref.get(modelsFromSelectRef).pipe(
-                        Effect.flatMap((fromSelect) => publishProbed(provider, fromSelect)),
+                    : publishProbed(
+                        provider,
+                        probe.modelsFromModelSelect === true,
+                        probe.slashSkillNames ?? [],
                       ),
                 ),
               ),
@@ -898,7 +906,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
               probeAcpRegistryConfiguration(input),
             ),
             Effect.tap((result) =>
-              Ref.set(modelsFromSelectRef, result.modelsFromModelSelect === true),
+              Effect.all([
+                Ref.set(modelsFromSelectRef, result.modelsFromModelSelect === true),
+                Ref.set(slashSkillNamesRef, result.slashSkillNames ?? []),
+              ]),
             ),
           ),
       ).pipe(
@@ -908,7 +919,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         Effect.provideService(Path.Path, path),
         Effect.provideService(SecureRandom.SecureRandom, random),
       );
-      return { provider, modelsFromModelSelect: yield* Ref.get(modelsFromSelectRef) };
+      return {
+        provider,
+        modelsFromModelSelect: yield* Ref.get(modelsFromSelectRef),
+        slashSkillNames: yield* Ref.get(slashSkillNamesRef),
+      };
     });
     const hasRegistryAgent =
       effectiveConfig.enabled &&
@@ -934,6 +949,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         readonly fresh: boolean;
         readonly probeStartLiveRevision: number;
         readonly modelsFromModelSelect: boolean;
+        readonly slashSkillNames: ReadonlyArray<string>;
         readonly runtimeChanged: boolean;
       }) => Effect.Effect<void>,
     ) {
@@ -975,6 +991,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           fresh: false,
           probeStartLiveRevision: 0,
           modelsFromModelSelect: false,
+          slashSkillNames: [],
           runtimeChanged: false,
         };
       }
@@ -1021,20 +1038,24 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           );
         }
       });
-      const { provider: enriched, modelsFromModelSelect } = yield* enrichProvider(
-        (provider, fromSelect) =>
-          remember(provider).pipe(
-            Effect.andThen(
-              publish({
-                provider,
-                generation: cacheState.generation,
-                fresh: true,
-                probeStartLiveRevision,
-                modelsFromModelSelect: fromSelect,
-                runtimeChanged,
-              }),
-            ),
+      const {
+        provider: enriched,
+        modelsFromModelSelect,
+        slashSkillNames,
+      } = yield* enrichProvider((provider, fromSelect, probedSlashSkillNames) =>
+        remember(provider).pipe(
+          Effect.andThen(
+            publish({
+              provider,
+              generation: cacheState.generation,
+              fresh: true,
+              probeStartLiveRevision,
+              modelsFromModelSelect: fromSelect,
+              slashSkillNames: probedSlashSkillNames,
+              runtimeChanged,
+            }),
           ),
+        ),
       );
       yield* remember(enriched);
       return {
@@ -1043,6 +1064,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         fresh: true,
         probeStartLiveRevision,
         modelsFromModelSelect,
+        slashSkillNames,
         runtimeChanged,
       };
     });
@@ -1090,6 +1112,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           fresh,
           probeStartLiveRevision,
           modelsFromModelSelect,
+          slashSkillNames,
           runtimeChanged,
         }: {
           readonly provider: ServerProvider;
@@ -1097,6 +1120,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           readonly fresh: boolean;
           readonly probeStartLiveRevision: number;
           readonly modelsFromModelSelect: boolean;
+          readonly slashSkillNames: ReadonlyArray<string>;
           readonly runtimeChanged: boolean;
         }) =>
           liveSnapshotSemaphore.withPermit(
@@ -1122,6 +1146,12 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                       yield* Ref.set(lastAcceptedCatalog, probedBuiltIn);
                     }
                   }
+                }
+                if (Option.isSome(runtimeCoordinator)) {
+                  yield* runtimeCoordinator.value.setProbedSlashSkillNames(
+                    instanceId,
+                    slashSkillNames,
+                  );
                 }
               }
               yield* publishSnapshot(yield* withLiveRuntimeState(provider));
