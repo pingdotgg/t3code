@@ -230,3 +230,46 @@ it("keeps tabs inside RTF table cells from shifting columns", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("preserves inline image alt text in DOCX attachments", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-docx-alt-"));
+  try {
+    const picture = (properties: string) =>
+      '<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
+      properties +
+      '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+      '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr descr="./icon.png"/></pic:nvPicPr></pic:pic>' +
+      "</a:graphicData></a:graphic></wp:inline></w:drawing>";
+    const path = NodePath.join(folder, "doc.docx");
+    await NodeFSP.writeFile(
+      path,
+      storedZip({
+        "word/document.xml":
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+          "<w:p><w:r><w:t>Open</w:t>" +
+          picture('<wp:docPr name="Picture" descr="T3 &amp; Co"/>') +
+          picture('<wp:docPr descr="./icon.png"/>') +
+          picture('<wp:docPr hidden="1" descr="Hidden"/>') +
+          picture(
+            '<wp:docPr descr="Decoration"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></wp:docPr>',
+          ) +
+          "<w:t>first.</w:t></w:r></w:p>" +
+          "<w:p><w:r>" +
+          picture(
+            '<wp:docPr descr="Divider"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></wp:docPr>',
+          ) +
+          picture('<wp:docPr descr="Logo"/>') +
+          "</w:r></w:p>" +
+          '<w:p><w:pPr><w:pStyle w:val="ImageCaption"/></w:pPr><w:r><w:t>Logo</w:t></w:r></w:p>' +
+          "</w:body></w:document>",
+      }),
+    );
+    const extracted = await extractDocumentText(path, ".docx");
+    expect(extracted).toContain("Open T3 & Co first.\n\nLogo");
+    for (const absent of ["icon.png", "Picture", "Divider", "Logo\n\nLogo"]) {
+      expect(extracted).not.toContain(absent);
+    }
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
