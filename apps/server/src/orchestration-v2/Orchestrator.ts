@@ -8547,6 +8547,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       goalCommand === null
         ? resolveMessageDispatch(projection, command)
         : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
+    // A person's automatic send reaches a turn that is still starting when their client has not
+    // seen the run yet. It joins that turn once it runs, as it would a moment later.
+    let steersStartingRun = false;
+    if (
+      goalCommand === null &&
+      dispatchMode.type === "queue_after_active" &&
+      command.deliveryIntent === "auto" &&
+      command.createdBy === "user" &&
+      command.scheduledTaskId === undefined
+    ) {
+      const asSteer = resolveMessageDispatch(projection, { ...command, deliveryIntent: "steer" });
+      const target =
+        asSteer.type === "steer_active"
+          ? projection.runs.find((run) => run.id === asSteer.targetRunId)
+          : undefined;
+      if (
+        target?.status === "preparing" ||
+        target?.status === "starting" ||
+        // The run reads as running while its provider turn is still being opened.
+        (target?.status === "running" &&
+          !projection.providerTurns.some(
+            (turn) => turn.runAttemptId === target.activeAttemptId && turn.status !== "pending",
+          ))
+      ) {
+        dispatchMode = asSteer;
+        steersStartingRun = true;
+      }
+    }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
@@ -8952,16 +8980,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             .get(target.providerInstanceId)
             .pipe(mapDispatchError(command));
           const capabilities = yield* adapter.getCapabilities().pipe(mapDispatchError(command));
-          yield* commandPolicy
-            .decideSteeringExecution({
-              commandId: command.commandId,
-              threadId: command.threadId,
-              providerInstanceId: target.providerInstanceId,
-              capabilities,
-            })
-            .pipe(mapDispatchError(command));
-          yield* ensureSteeringMessage(command, command);
-          steerWhenReadyRunId = target.id;
+          // An automatic send never restarts a turn or fails for one that cannot be steered.
+          if (!steersStartingRun || capabilities.turns.supportsActiveSteering) {
+            yield* commandPolicy
+              .decideSteeringExecution({
+                commandId: command.commandId,
+                threadId: command.threadId,
+                providerInstanceId: target.providerInstanceId,
+                capabilities,
+              })
+              .pipe(mapDispatchError(command));
+            yield* ensureSteeringMessage(command, command);
+            steerWhenReadyRunId = target.id;
+          }
           dispatchMode = { type: "queue_after_active" };
         }
       }
