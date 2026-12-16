@@ -538,6 +538,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
       : []),
+    ...(settings.sidebarWaitingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWaitingShelfEnabled
+      ? [gt`Waiting section`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -744,6 +747,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      sidebarWaitingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWaitingShelfEnabled,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -998,6 +1002,38 @@ export function GeneralSettingsPanel() {
                 updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
               }
               aria-label={gt`Working section`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("waiting-shelf")}
+          description={
+            <T>
+              List threads that only wait on outside progress, such as a pull request watch, in a
+              Waiting section below Working. Off keeps them in Working.
+            </T>
+          }
+          resetAction={
+            settings.sidebarWaitingShelfEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarWaitingShelfEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset waiting section to default`}
+                onClick={() =>
+                  updateSettings({
+                    sidebarWaitingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWaitingShelfEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarWaitingShelfEnabled}
+              disabled={!settings.sidebarWorkingShelfEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ sidebarWaitingShelfEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Waiting section`}
             />
           }
         />

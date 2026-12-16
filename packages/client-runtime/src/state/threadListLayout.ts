@@ -1194,6 +1194,7 @@ export function buildThreadListItems(input: {
   readonly settledLimit?: number;
   readonly now: string;
   readonly workingShelfEnabled?: boolean;
+  readonly waitingShelfEnabled?: boolean;
   readonly workingShelfExpanded?: boolean;
   readonly projectFolders?: ThreadListProjectFolders | null;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
@@ -1235,6 +1236,7 @@ export function buildThreadListItems(input: {
     delegatedUnderParent: input.delegatedUnderParent,
     queuedThreadKeys: input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined,
     workingShelfEnabled,
+    waitingShelfEnabled: input.waitingShelfEnabled,
     sortActiveBySend: projectFolders !== null,
     isWorking: input.isWorking,
     inboxReturnAt: input.inboxReturnAt,

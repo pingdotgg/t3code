@@ -1,5 +1,9 @@
 {
   "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",
+  "d38fe33366bb028a": "Avsnittet Väntar",
+  "98eff760e1ac5e20": "Återställ avsnittet Väntar till standard",
+  "6b03149b75e8fe1b": "Visar trådar som bara väntar på yttre framsteg, till exempel en bevakning av en pull request, i ett avsnitt Väntar under Arbetar. Avstängt ligger de kvar under Arbetar.",
+  "e9c2120d6ae3cc05": "slå ihop sammanfoga bevakning pull request overksamma trådar inkorg sidofält avsnitt",
   "86e2b95d33827ca8": "Röstinställningar",
   "fb3692e31c480e22": "Spela in ljud",
   "e5b62c3f63ffccc9": "Bifoga inspelningen utan att transkribera den när modellen stöder ljud.",

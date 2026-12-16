@@ -1,5 +1,9 @@
 {
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",
+  "d38fe33366bb028a": "Sección Esperando",
+  "98eff760e1ac5e20": "Restablecer la sección Esperando al valor predeterminado",
+  "6b03149b75e8fe1b": "Muestra los hilos que solo esperan un avance externo, como una vigilancia de pull request, en una sección Esperando bajo En curso. Si está desactivada, se quedan en En curso.",
+  "e9c2120d6ae3cc05": "unir fusionar vigilancia pull request hilos inactivos bandeja barra lateral sección",
   "86e2b95d33827ca8": "Ajustes de voz",
   "fb3692e31c480e22": "Grabar audio",
   "e5b62c3f63ffccc9": "Adjunta la grabación sin transcribirla cuando el modelo admita audio.",

@@ -1,5 +1,9 @@
 {
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
+  "d38fe33366bb028a": "Waiting section",
+  "98eff760e1ac5e20": "Reset waiting section to default",
+  "6b03149b75e8fe1b": "List threads that only wait on outside progress, such as a pull request watch, in a Waiting section below Working. Off keeps them in Working.",
+  "e9c2120d6ae3cc05": "fold merge pull request watch idle threads inbox sidebar shelf",
   "86e2b95d33827ca8": "Voice settings",
   "fb3692e31c480e22": "Record audio",
   "e5b62c3f63ffccc9": "Attach a recording instead of transcribing it when the model supports audio.",

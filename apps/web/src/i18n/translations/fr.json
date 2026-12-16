@@ -1,5 +1,9 @@
 {
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
+  "d38fe33366bb028a": "Section En attente",
+  "98eff760e1ac5e20": "Réinitialiser la section En attente à la valeur par défaut",
+  "6b03149b75e8fe1b": "Affiche les fils qui n’attendent qu’une avancée extérieure, comme la surveillance d’une pull request, dans une section En attente sous En cours. Désactivée, ils restent dans En cours.",
+  "e9c2120d6ae3cc05": "fusionner surveillance pull request fils inactifs boîte de réception barre latérale section",
   "86e2b95d33827ca8": "Paramètres vocaux",
   "fb3692e31c480e22": "Enregistrer un son",
   "e5b62c3f63ffccc9": "Joignez un enregistrement sans le transcrire si le modèle accepte les fichiers audio.",

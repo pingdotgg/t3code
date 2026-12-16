@@ -146,6 +146,17 @@ export function GeneralScreen() {
           value={preferences.workingShelfEnabled}
           onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
         />
+        <ToggleRow
+          title={m(msg("Waiting section"))}
+          description={m(
+            msg(
+              "List threads that only wait on outside progress, such as a pull request watch, in a Waiting section below Working. Off keeps them in Working.",
+            ),
+          )}
+          value={preferences.workingShelfEnabled && preferences.waitingShelfEnabled}
+          disabled={!preferences.workingShelfEnabled}
+          onChange={(waitingShelfEnabled) => void savePreferences({ waitingShelfEnabled })}
+        />
       </GroupedSection>
       <GroupedSection title={m(msg("New threads"))}>
         <ToggleRow
