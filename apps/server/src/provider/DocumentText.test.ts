@@ -441,12 +441,21 @@ describe("DocumentText", () => {
             "xl/_rels/workbook.xml.rels":
               '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/><Relationship Id="b" Target="worksheets/b.xml"/><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
             "xl/sharedStrings.xml": "<sst><si><t>Lantern</t></si></sst>",
+            "xl/styles.xml":
+              '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy-mm-dd&#xA;&#x9;hh:mm"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>',
             "xl/worksheets/a.xml":
               '<worksheet><row><c t="s"><v>0</v></c><c><f>SUM(11,22)</f><v>33</v></c></row></worksheet>',
             "xl/worksheets/b.xml":
-              '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row></worksheet>',
+              '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row>' +
+              '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row></worksheet>',
           },
-          expected: ["## Sheet: Inventory", "Lantern\t33", "## Sheet: Flags", "true\tfalse"],
+          expected: [
+            "## Sheet: Inventory",
+            "Lantern\t33",
+            "## Sheet: Flags",
+            "true\tfalse",
+            "46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
+          ],
         },
         {
           ext: "pptx",
@@ -559,6 +568,7 @@ describe("DocumentText", () => {
         if (!verifiedViaWorker.has(item.ext)) {
           verifiedViaWorker.add(item.ext);
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
+          if (item.ext === "xlsx") NodeFS.writeFileSync(path + ".txt", "Stale text");
           expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
           expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(extracted);
         }
