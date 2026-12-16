@@ -330,6 +330,7 @@ import * as TeamRelay from "./teamRelay/TeamRelay.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
 import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
+import * as TeamRelayThreadInvites from "./teamRelay/TeamRelayThreadInvites.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import { listLinkedPullRequestThreads } from "./pullRequest/linkedThreads.ts";
 import { pullRequestSyncKey } from "./pullRequest/pullRequestSyncKey.ts";
@@ -3402,6 +3403,7 @@ const layerWsRpc = (
         const teamRelayChat = yield* TeamRelayChat.TeamRelayChat;
         const teamRelayPeople = yield* TeamRelayPeople.TeamRelayPeople;
         const teamRelayHost = yield* TeamRelayHost.TeamRelayHost;
+        const teamRelayInvites = yield* TeamRelayThreadInvites.TeamRelayThreadInvites;
         const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
         const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
         const deviceService = yield* DeviceService.DeviceService;
@@ -3675,9 +3677,24 @@ const layerWsRpc = (
           [WS_METHODS.teamRelayChatSubscribe]: (input) =>
             teamRelayChat.subscribe(input, { present: true }),
           [WS_METHODS.teamRelayChatAction]: (action) => teamRelayChat.act(action),
-          [WS_METHODS.teamRelayThreadSharing]: (input) => teamRelayHost.sharing(input.threadId),
+          [WS_METHODS.teamRelayThreadSharing]: (input) =>
+            Effect.all(
+              [
+                teamRelayHost.sharing(input.threadId),
+                // Sharing still shows when invites can't be read.
+                teamRelayInvites.list(input.threadId).pipe(Effect.option),
+              ],
+              { concurrency: "unbounded" },
+            ).pipe(
+              Effect.map(([sharing, invites]) =>
+                invites._tag === "Some" ? { ...sharing, invites: invites.value } : sharing,
+              ),
+            ),
           [WS_METHODS.teamRelayPeopleCandidates]: () => teamRelayHost.peopleCandidates,
-          [WS_METHODS.teamRelayThreadShareAction]: (action) => teamRelayHost.shareAction(action),
+          [WS_METHODS.teamRelayThreadShareAction]: (action) =>
+            action._tag === "share" || action._tag === "unshare"
+              ? teamRelayHost.shareAction(action)
+              : teamRelayInvites.act(action),
           [WS_METHODS.teamRelayPersonCards]: (input) => teamRelayPeople.cards(input.pubkeys),
           [WS_METHODS.teamRelayPersonProfile]: (input) => teamRelayPeople.profile(input.pubkey),
           [WS_METHODS.teamRelayMyProfile]: () => teamRelayPeople.myProfile,
@@ -5250,6 +5267,7 @@ export const layer = Layer.unwrap(
     const teamRelayChat = yield* TeamRelayChat.TeamRelayChat;
     const teamRelayPeople = yield* TeamRelayPeople.TeamRelayPeople;
     const teamRelayHost = yield* TeamRelayHost.TeamRelayHost;
+    const teamRelayInvites = yield* TeamRelayThreadInvites.TeamRelayThreadInvites;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -5309,6 +5327,7 @@ export const layer = Layer.unwrap(
                   Layer.succeed(TeamRelayChat.TeamRelayChat, teamRelayChat),
                   Layer.succeed(TeamRelayPeople.TeamRelayPeople, teamRelayPeople),
                   Layer.succeed(TeamRelayHost.TeamRelayHost, teamRelayHost),
+                  Layer.succeed(TeamRelayThreadInvites.TeamRelayThreadInvites, teamRelayInvites),
                   Layer.succeed(RoutineImportService.RoutineImportService, routineImport),
                   Layer.succeed(BotSafety.BotSafety, botSafety),
                   Layer.succeed(BotSecretRequests.BotSecretRequests, botSecretRequests),

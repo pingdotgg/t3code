@@ -134,6 +134,7 @@ const harness = (world: World, settings?: Settings) =>
             subscribe: () => Stream.empty,
             act: () => Effect.die("not in this test"),
             postAsAgent: () => Effect.die("not in this test"),
+            personSession: Effect.die("not in this test"),
             publishStatus: (status) =>
               Effect.sync(() => {
                 world.published.push(status);

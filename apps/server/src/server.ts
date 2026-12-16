@@ -100,6 +100,7 @@ import * as RoutineEventRouter from "./routineTriggers/RoutineEventRouter.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
 import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
+import * as TeamRelayThreadInvites from "./teamRelay/TeamRelayThreadInvites.ts";
 import * as TeamRelaySocket from "./teamRelay/TeamRelaySocket.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
@@ -1119,6 +1120,10 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   // Keeps shared Team Relay threads mirrored and their collaborators' actions heard.
   Layer.effectDiscard(TeamRelayHost.TeamRelayHost.pipe(Effect.flatMap((host) => host.start))),
+  // Answers requests to join this person's shared threads from Messaging invites.
+  Layer.effectDiscard(
+    TeamRelayThreadInvites.TeamRelayThreadInvites.pipe(Effect.flatMap((invites) => invites.start)),
+  ),
   BotRuntime.layerTeamRelayBotChannel,
   BotRuntime.layerRoutineChannels,
   // Runs moves that waited for a turn to end, and settles any a restart cut short.
@@ -1167,9 +1172,13 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provideMerge(
         TeamRelayBots.layer.pipe(
           Layer.provideMerge(
-            Layer.mergeAll(
-              TeamRelayPeople.layerLive.pipe(Layer.provideMerge(TeamRelayChat.layer)),
-              TeamRelayHost.layer,
+            TeamRelayThreadInvites.layer.pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  TeamRelayPeople.layerLive.pipe(Layer.provideMerge(TeamRelayChat.layer)),
+                  TeamRelayHost.layer,
+                ),
+              ),
             ),
           ),
           Layer.provide(TeamRelaySocket.layer),
