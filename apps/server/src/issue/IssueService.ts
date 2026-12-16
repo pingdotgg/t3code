@@ -883,7 +883,8 @@ const make = Effect.gen(function* () {
       return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
     }
     const named = select?.scope?.trim().toLowerCase();
-    const prefix = select?.key?.toLowerCase();
+    const key = select?.key?.trim();
+    const prefix = key?.toLowerCase();
     const own =
       named === undefined
         ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
@@ -894,6 +895,18 @@ const make = Effect.gen(function* () {
         operation: "scope",
         reason: "not-found",
         detail: `This project does not track ${select?.scope?.trim()}. Use one of: ${[...new Set(supported.map((candidate) => candidate.scope))].join(", ")}.`,
+      });
+    }
+    if (
+      named === undefined &&
+      key !== undefined &&
+      /^[a-z0-9][a-z0-9_]*-[1-9]\d*$/iu.test(key) &&
+      !isStandaloneIssueTracker(own.api)
+    ) {
+      return yield* new IssueOperationError({
+        operation: "scope",
+        reason: "not-found",
+        detail: `This project has no issue tracker for ${key}. Use the full issue URL.`,
       });
     }
     return { projectId, tracker: own.tracker, host: own.host, scope: own.scope };

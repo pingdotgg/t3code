@@ -802,7 +802,13 @@ describe("IssueService with a standalone tracker", () => {
         writable: false,
       });
       expect((yield* bound.projectScope("web" as ProjectId)).scope).toBe("ENG");
-      expect((yield* bound.projectScope("web" as ProjectId, { key: "ops-12" })).scope).toBe("OPS");
+      expect(yield* bound.projectScope("web" as ProjectId, { key: "ops-12" })).toMatchObject({
+        tracker: LINEAR,
+        scope: "OPS",
+      });
+      expect(yield* bound.projectScope("web" as ProjectId, { key: "QA-1" })).toMatchObject({
+        tracker: LINEAR,
+      });
       expect(yield* bound.projectScope("web" as ProjectId, { scope: "ACME/Web" })).toMatchObject({
         tracker: GITHUB,
         host: "github.com",
@@ -836,6 +842,13 @@ describe("IssueService with a standalone tracker", () => {
       // serves references, from a project with no repository (No project) too.
       listed.length = 0;
       const unbound = yield* makeService({ projects, trackers });
+      expect(yield* unbound.projectScope("web" as ProjectId, { key: "7" })).toMatchObject({
+        tracker: GITHUB,
+        scope: "acme/web",
+      });
+      expect(
+        yield* Effect.flip(unbound.projectScope("web" as ProjectId, { key: "ENG-1" })),
+      ).toMatchObject({ reason: "not-found", detail: expect.stringContaining("full issue URL") });
       const after = yield* unbound.list({ state: "open" });
       expect(listed).toEqual(["github github.com acme/web"]);
       expect(after.trackers.map((tracker) => tracker.tracker)).toEqual(["github"]);
@@ -847,12 +860,11 @@ describe("IssueService with a standalone tracker", () => {
       });
       yield* unbound.comment({ ...noProjectRef, body: "Follow-up" });
       yield* unbound.setState({ ...noProjectRef, state: "Done" });
-      expect(
-        yield* unbound.resolveUrl(
-          "https://linear.app/acme/issue/ENG-1/issue-title",
-          "notes" as ProjectId,
-        ),
-      ).toMatchObject({ projectId: "notes", host: "linear.app", key: "ENG-1", writable: true });
+      for (const projectId of ["web" as ProjectId, "notes" as ProjectId]) {
+        expect(
+          yield* unbound.resolveUrl("https://linear.app/acme/issue/ENG-1/issue-title", projectId),
+        ).toMatchObject({ projectId, host: "linear.app", key: "ENG-1", writable: true });
+      }
       expect(
         yield* Effect.flip(unbound.detail({ ...noProjectRef, host: "linear.example" })),
       ).toMatchObject({ _tag: "IssueUnavailableError", reason: "tracker-unsupported" });
