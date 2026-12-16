@@ -239,6 +239,25 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("desktop instal
     },
   );
 
+  it("prints the macOS auto-update notice only when app-update.yml is absent", async () => {
+    await using withoutFeed = await fixture();
+    const withoutResult = withoutFeed.run();
+    expect(withoutResult.status, withoutResult.stdout + withoutResult.stderr).toBe(0);
+    expect(withoutResult.stdout).toContain(
+      "This installer does not enable in-app automatic updates on macOS.",
+    );
+
+    await using withFeed = await fixture();
+    const resourcesDir = NodePath.join(withFeed.root, "image", appName, "Contents", "Resources");
+    await NodeFSP.mkdir(resourcesDir, { recursive: true });
+    await NodeFSP.writeFile(NodePath.join(resourcesDir, "app-update.yml"), "provider: github\n");
+    const withResult = withFeed.run();
+    expect(withResult.status, withResult.stdout + withResult.stderr).toBe(0);
+    expect(withResult.stdout).not.toContain(
+      "This installer does not enable in-app automatic updates on macOS.",
+    );
+  });
+
   it("pins a version without looking up latest and supports Rosetta on Apple Silicon", async () => {
     await using test = await fixture({
       arch: "x86_64",

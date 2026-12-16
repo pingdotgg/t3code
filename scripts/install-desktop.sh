@@ -229,4 +229,6 @@ fi
 mv "$new_app" "$destination" || fail "could not install the new app"
 installed=true
 printf 'Installed T3 Code %s at %s\nOpen it from Applications when ready. Run this script again to update.\n' "$version" "$destination"
-if [ "$platform" = Darwin ]; then printf 'This installer does not enable in-app automatic updates on macOS.\n'; fi
+if [ "$platform" = Darwin ] && [ ! -f "$destination/Contents/Resources/app-update.yml" ]; then
+  printf 'This installer does not enable in-app automatic updates on macOS.\n'
+fi

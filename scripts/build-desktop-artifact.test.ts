@@ -26,9 +26,11 @@ import {
   buildDesktopBundles,
   BundleNotSelfContainedError,
   BuildCommandFailedError,
+  ConflictingMacSigningModeError,
   readWorkspaceConfig,
   createBuildConfig,
   createStageWorkspaceConfig,
+  prepareElectronBuilderEnv,
   DESKTOP_FILE_EXCLUSIONS,
   StagePackageMutationOutsideStageError,
   InvalidMacPasskeyRpDomainError,
@@ -55,6 +57,7 @@ import {
   validateMacPackagedPayload,
   stageCursorSdkPlatformPackages,
 } from "./build-desktop-artifact.ts";
+import { resolveMacSignOptions } from "./sign-macos.ts";
 import {
   ReleasePackageManifestError,
   releasePackageFiles,
@@ -308,6 +311,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       );
       assert.isNull(standalone.publish);
+      assert.deepNestedPropertyVal(standalone, "mac.target", ["dmg"]);
+      assert.deepNestedPropertyVal(release, "mac.target", ["dmg", "zip"]);
       assert.deepStrictEqual(release.publish, [
         {
           provider: "github",
@@ -1219,6 +1224,188 @@ SqliteLocalAgentStore.open({ workspaceRef: process.cwd(), stateRoot: require("no
       assert.equal(resolved.mockUpdates, false);
     }),
   );
+
+  it.effect("configures macOS ad-hoc, self-signed, and Apple signed modes distinctly", () =>
+    Effect.gen(function* () {
+      const envLayer = ConfigProvider.layer(
+        ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "uiliugang/t3code" } }),
+      );
+      const adHoc = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.2.8-nightly.20261216.1",
+        false,
+        false,
+        undefined,
+        undefined,
+        "arm64",
+        false,
+      ).pipe(Effect.provide(envLayer));
+      const selfSigned = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.2.8-nightly.20261216.1",
+        false,
+        false,
+        undefined,
+        undefined,
+        "arm64",
+        true,
+      ).pipe(Effect.provide(envLayer));
+      const appleSigned = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.2.8-nightly.20261216.1",
+        true,
+        false,
+        undefined,
+        undefined,
+        "arm64",
+        false,
+      ).pipe(Effect.provide(envLayer));
+
+      assert.nestedPropertyVal(adHoc, "electronFuses.resetAdHocDarwinSignature", true);
+      assert.nestedPropertyVal(adHoc, "mac.identity", "-");
+      assert.nestedPropertyVal(adHoc, "mac.hardenedRuntime", false);
+      assert.nestedPropertyVal(adHoc, "mac.notarize", false);
+      assert.notNestedProperty(adHoc, "mac.sign");
+
+      assert.nestedPropertyVal(selfSigned, "electronFuses.resetAdHocDarwinSignature", false);
+      assert.match(
+        String((selfSigned.mac as { sign?: unknown }).sign ?? ""),
+        /scripts\/sign-macos\.ts$/u,
+      );
+      assert.nestedPropertyVal(selfSigned, "mac.hardenedRuntime", false);
+      assert.nestedPropertyVal(selfSigned, "mac.notarize", false);
+      assert.nestedPropertyVal(selfSigned, "mac.timestamp", "none");
+      assert.notNestedProperty(selfSigned, "mac.identity");
+      assert.deepStrictEqual(selfSigned.publish, [
+        {
+          provider: "github",
+          owner: "uiliugang",
+          repo: "t3code",
+          releaseType: "prerelease",
+          channel: "nightly",
+        },
+      ]);
+
+      assert.nestedPropertyVal(appleSigned, "electronFuses.resetAdHocDarwinSignature", false);
+      assert.match(
+        String((appleSigned.mac as { sign?: unknown }).sign ?? ""),
+        /scripts\/sign-macos\.ts$/u,
+      );
+      assert.notNestedProperty(appleSigned, "mac.hardenedRuntime");
+      assert.notNestedProperty(appleSigned, "mac.notarize");
+      assert.notNestedProperty(appleSigned, "mac.timestamp");
+
+      const conflict = yield* Effect.flip(
+        resolveBuildOptions({
+          platform: Option.some("mac"),
+          target: Option.none(),
+          arch: Option.some("arm64"),
+          buildVersion: Option.none(),
+          outputDir: Option.none(),
+          skipBuild: Option.none(),
+          keepStage: Option.none(),
+          signed: Option.some(true),
+          selfSigned: Option.some(true),
+          verbose: Option.none(),
+          mockUpdates: Option.none(),
+          mockUpdateServerPort: Option.none(),
+        }),
+      );
+      assert.instanceOf(conflict, ConflictingMacSigningModeError);
+    }),
+  );
+
+  it("scrubs electron-builder signing env vars per macOS signing mode and configures sign-macos", () => {
+    const baseEnv: NodeJS.ProcessEnv = {
+      CSC_LINK: "base64-p12",
+      CSC_KEY_PASSWORD: "secret",
+      CSC_NAME: "SHA1HASH",
+      CSC_KEYCHAIN: "/tmp/sign.keychain-db",
+      APPLE_API_KEY: "/tmp/key.p8",
+      APPLE_API_KEY_ID: "KEYID",
+      APPLE_API_ISSUER: "ISSUER",
+      APPLE_ID: "dev@example.com",
+      APPLE_APP_SPECIFIC_PASSWORD: "pw",
+      APPLE_TEAM_ID: "TEAM123456",
+      T3CODE_DESKTOP_MAC_SELF_SIGNED: "true",
+    };
+
+    const adHocEnv = prepareElectronBuilderEnv(baseEnv, {
+      platform: "mac",
+      signed: false,
+      selfSigned: false,
+      verbose: false,
+      packageManager: "pnpm@10.0.0",
+    });
+    assert.equal(adHocEnv.CSC_IDENTITY_AUTO_DISCOVERY, "false");
+    assert.isUndefined(adHocEnv.CSC_LINK);
+    assert.isUndefined(adHocEnv.CSC_NAME);
+    assert.isUndefined(adHocEnv.CSC_KEYCHAIN);
+    assert.isUndefined(adHocEnv.APPLE_API_KEY);
+    assert.isUndefined(adHocEnv.APPLE_ID);
+    assert.isUndefined(adHocEnv.APPLE_APP_SPECIFIC_PASSWORD);
+    assert.isUndefined(adHocEnv.APPLE_TEAM_ID);
+    assert.isUndefined(adHocEnv.T3CODE_DESKTOP_MAC_SELF_SIGNED);
+
+    const selfSignedEnv = prepareElectronBuilderEnv(baseEnv, {
+      platform: "mac",
+      signed: false,
+      selfSigned: true,
+      verbose: false,
+      packageManager: "pnpm@10.0.0",
+    });
+    assert.equal(selfSignedEnv.T3CODE_DESKTOP_MAC_SELF_SIGNED, "true");
+    assert.equal(selfSignedEnv.CSC_LINK, "base64-p12");
+    assert.equal(selfSignedEnv.CSC_KEY_PASSWORD, "secret");
+    assert.equal(selfSignedEnv.CSC_NAME, "SHA1HASH");
+    assert.equal(selfSignedEnv.CSC_KEYCHAIN, "/tmp/sign.keychain-db");
+    assert.isUndefined(selfSignedEnv.APPLE_API_KEY);
+    assert.isUndefined(selfSignedEnv.APPLE_API_KEY_ID);
+    assert.isUndefined(selfSignedEnv.APPLE_API_ISSUER);
+    assert.isUndefined(selfSignedEnv.APPLE_ID);
+    assert.isUndefined(selfSignedEnv.APPLE_APP_SPECIFIC_PASSWORD);
+    assert.isUndefined(selfSignedEnv.APPLE_TEAM_ID);
+
+    const appleSignedEnv = prepareElectronBuilderEnv(baseEnv, {
+      platform: "mac",
+      signed: true,
+      selfSigned: false,
+      verbose: false,
+      packageManager: "pnpm@10.0.0",
+    });
+    assert.equal(appleSignedEnv.CSC_LINK, "base64-p12");
+    assert.equal(appleSignedEnv.APPLE_API_KEY, "/tmp/key.p8");
+    assert.isUndefined(appleSignedEnv.T3CODE_DESKTOP_MAC_SELF_SIGNED);
+
+    const baseSignOpts = {
+      app: "/tmp/T3 Code (Nightly).app",
+      optionsForFile: () => ({ entitlements: "/tmp/entitlements.plist", hardenedRuntime: true }),
+    };
+    const appleSignOpts = resolveMacSignOptions(baseSignOpts, {});
+    assert.isTrue(appleSignOpts.batchCodesignCalls);
+    assert.deepStrictEqual(
+      appleSignOpts.optionsForFile?.("/tmp/T3 Code (Nightly).app", { platform: "darwin" }),
+      { entitlements: "/tmp/entitlements.plist", hardenedRuntime: true },
+    );
+
+    const selfSignedOpts = resolveMacSignOptions(baseSignOpts, {
+      T3CODE_DESKTOP_MAC_SELF_SIGNED: "true",
+    });
+    assert.isTrue(selfSignedOpts.batchCodesignCalls);
+    assert.isFalse(selfSignedOpts.preAutoEntitlements);
+    assert.isFalse(selfSignedOpts.preEmbedProvisioningProfile);
+    assert.deepStrictEqual(
+      selfSignedOpts.optionsForFile?.("/tmp/T3 Code (Nightly).app", { platform: "darwin" }),
+      {
+        entitlements: "/tmp/entitlements.plist",
+        hardenedRuntime: false,
+        timestamp: "none",
+      },
+    );
+  });
 
   it.effect("keeps staged artifact installs out of the global virtual store", () =>
     Effect.sync(() => {
