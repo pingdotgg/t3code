@@ -54,7 +54,8 @@ export function PullRequestMergeControls(props: {
   const permissions = usePullRequestPermissions(props.params, pr);
   const stateAction = usePullRequestAction(props.params, pr);
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const serverSettings = useEnvironmentServerConfig(target.environmentId)?.settings;
+  const serverConfig = useEnvironmentServerConfig(target.environmentId);
+  const serverSettings = serverConfig?.settings;
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const runAction = useAtomCommand(composerPullRequests.runAction, { reportFailure: false });
   const refreshDetail = useAtomRefresh(composerPullRequests.detail(target));
@@ -187,6 +188,7 @@ export function PullRequestMergeControls(props: {
   const messageMethod = method === "merge" || method === "squash" ? method : null;
   const messageActions =
     pr.capabilities.mergeMessage !== true ||
+    serverConfig?.environment.capabilities.pullRequestMergeMessage !== true ||
     pr.mergeQueue ||
     stack.stack !== null ||
     messageMethod === null

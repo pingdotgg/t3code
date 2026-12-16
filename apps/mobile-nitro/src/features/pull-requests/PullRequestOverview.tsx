@@ -536,9 +536,8 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
   const term = stateAction.term;
   const termKind = changeRequestTermKind(term);
   const preferences = useAtomValue(preferencesAtom);
-  const serverSettings = useAtomValue(
-    serverEnvironment.configValueAtom(params.environmentId),
-  )?.settings;
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(params.environmentId));
+  const serverSettings = serverConfig?.settings;
   const [selectedMethod, setSelectedMethod] = useState<PullRequestMergeMethod | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -656,6 +655,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
   const messageMethod = method === "merge" || method === "squash" ? method : null;
   const messageActions =
     pr.capabilities.mergeMessage !== true ||
+    serverConfig?.environment.capabilities.pullRequestMergeMessage !== true ||
     pr.mergeQueue ||
     stack.stack !== null ||
     messageMethod === null

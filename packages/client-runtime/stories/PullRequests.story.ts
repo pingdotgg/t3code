@@ -649,6 +649,45 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       );
     });
 
+    it.effect.each(["merge", "enable-auto-merge"] as const)(
+      "checks for a newly linked stack before an edited %s",
+      (action) => {
+        const origin = Story.Host.define("environment-1", {
+          label: "Origin",
+          httpBaseUrl: "https://origin.example.test",
+          capabilities: { repositoryIdentity: true, pullRequestMergeMessage: true },
+        });
+        const input = {
+          ...ACTION_REFERENCE,
+          action,
+          mergeMethod: "squash" as const,
+          expectedHeadSha: "shown-head",
+          commitMessage: { title: "Ship it", body: "Edited" },
+        };
+        const detail = makeDetail();
+        return Story.make({ name: `pr-edited-${action}-stack`, hosts: [origin] })(
+          PullRequests.setupHost(origin, {
+            detail: makeDetail({
+              state: "open",
+              isDraft: false,
+              capabilities: { ...detail.capabilities, actions: [action], stackActions: true },
+              viewerPermissions: { ...detail.viewerPermissions, actions: [action] },
+            }),
+            stack: makeStack(),
+          }),
+          Story.Client.registerBearer(origin),
+          Story.Client.awaitConnected(origin),
+          PullRequests.openClient(),
+          PullRequests.mutate(origin, "runAction", input, { allowFailure: true }),
+          PullRequests.expectLastResult({ failureTag: "PullRequestOperationError" }),
+          PullRequests.expectTrace({ actionNames: [] }),
+          PullRequests.configureHost(origin, { stack: null }),
+          PullRequests.mutate(origin, "runAction", input),
+          PullRequests.expectTrace({ mutationInputs: [{ ...input, replyWithSummary: true }] }),
+        );
+      },
+    );
+
     it.effect("pins judged headSha on safe quick merges unless caller supplies one", () => {
       const ref: PullRequestRef = {
         projectId: ProjectId.make("project-1"),

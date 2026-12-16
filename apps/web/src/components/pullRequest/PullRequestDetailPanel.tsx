@@ -1707,6 +1707,8 @@ export function PullRequestDetailPanel({
   // The primary action leads, so the dialog's default matches the header button.
   const mergeMessageActions: ReadonlyArray<MergeMessageAction> =
     detail?.capabilities.mergeMessage !== true ||
+    environmentConfigs.get(environmentId)?.environment.capabilities.pullRequestMergeMessage !==
+      true ||
     queue ||
     messageMergeMethod === null ||
     mergeBlockedReason !== null ||

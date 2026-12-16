@@ -585,7 +585,7 @@ const ReadPullRequestGuideTool = Tool.make("read_pull_request_guide", {
 
 export const ThreadPullRequestInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
-  number: Schema.optional(PositiveInt.annotate({ description: "Default: the branch's PR." })),
+  number: Schema.optional(PositiveInt.annotate({ description: "Default: branch PR." })),
   repository: Schema.optional(TrimmedNonEmptyString),
 });
 export type ThreadPullRequestInput = typeof ThreadPullRequestInput.Type;
@@ -863,7 +863,7 @@ export const ReviewLineComment = Schema.Struct({
   startLine: Schema.optional(PositiveInt),
   side: Schema.optional(
     Schema.Literals(["new", "old"]).annotate({
-      description: "Default new. old: line numbers in the base, for removed lines.",
+      description: "Default new. Use old for deleted base lines.",
     }),
   ),
   body: TrimmedNonEmptyString,
@@ -872,7 +872,7 @@ export type ReviewLineComment = typeof ReviewLineComment.Type;
 
 const ReviewPullRequestTool = Tool.make("pull_request_review", {
   description:
-    "Submit a review: approve, request changes, or comment, with optional line comments. Approving needs expectedHeadSha (headSha in pull_request_read). Refuses if the head moved from it.",
+    "Review a PR with optional line comments. To approve, set expectedHeadSha to pull_request_read.headSha.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     verdict: PullRequestReviewVerdict,
@@ -893,17 +893,12 @@ const ReviewPullRequestTool = Tool.make("pull_request_review", {
 
 const MergePullRequestTool = Tool.make("pull_request_merge", {
   description:
-    "Merge a PR. Refuses if the head moved from expectedHeadSha (headSha in pull_request_read).",
+    "Merge only at pull_request_read.headSha. commitMessage needs method squash or merge without stack.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     expectedHeadSha: TrimmedNonEmptyString,
     method: Schema.optional(PullRequestMergeMethod),
-    commitMessage: Schema.optional(
-      PullRequestCommitMessage.annotate({
-        description:
-          "Commit title and body in place of the host's. Needs method squash or merge; not with stack.",
-      }),
-    ),
+    commitMessage: Schema.optional(PullRequestCommitMessage),
     auto: Schema.optional(
       Schema.Boolean.annotate({
         description: "Merge when required checks pass, including later pushes.",
@@ -911,7 +906,7 @@ const MergePullRequestTool = Tool.make("pull_request_merge", {
     ),
     stack: Schema.optional(
       Schema.Boolean.annotate({
-        description: "Merge this PR and every open stack layer below it at once.",
+        description: "Also merge all open layers below this PR.",
       }),
     ),
   }),

@@ -2752,51 +2752,40 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const mergeMessage: PullRequestService["Service"]["mergeMessage"] = (input) =>
-    requireProject(input).pipe(
-      Effect.flatMap((project) => {
-        const read = project.api.getMergeMessage;
-        if (read === undefined) {
-          return Effect.fail(
-            new PullRequestOperationError({
-              operation: "mergeMessage",
-              detail: "This host does not take a custom merge commit message.",
-            }),
-          );
-        }
-        const rewrite = project.api.mergeMessageRewrite;
-        const removesCredits =
-          rewrite === undefined
-            ? Effect.succeed(false)
-            : serverSettings.getSettings.pipe(
-                Effect.map(
-                  (settings) =>
-                    resolveProjectSettings(settings, project.project.id).settings
-                      .removeAgentCreditsOnMerge,
-                ),
-                Effect.mapError(
-                  (cause) =>
-                    new PullRequestOperationError({
-                      operation: "mergeMessage",
-                      detail: "Could not read merge settings.",
-                      cause,
-                    }),
-                ),
-              );
-        return read({
-          cwd: project.project.workspaceRoot,
-          repository: project.repository,
-          host: project.host,
-          number: input.number,
-          mergeMethod: input.mergeMethod,
-        }).pipe(
-          Effect.mapError(toPullRequestError("mergeMessage")),
-          Effect.zipWith(removesCredits, (message, remove) =>
-            remove && rewrite !== undefined ? { ...message, body: rewrite(message.body) } : message,
-          ),
-        );
-      }),
+  const mergeMessage = Effect.fn("PullRequestService.mergeMessage")(function* (
+    input: PullRequestMergeMessageInput,
+  ) {
+    const project = yield* requireProject(input);
+    const read = project.api.getMergeMessage;
+    if (read === undefined) {
+      return yield* new PullRequestOperationError({
+        operation: "mergeMessage",
+        detail: "This host does not take a custom merge commit message.",
+      });
+    }
+    const message = yield* read({
+      cwd: project.project.workspaceRoot,
+      repository: project.repository,
+      host: project.host,
+      number: input.number,
+      mergeMethod: input.mergeMethod,
+    }).pipe(Effect.mapError(toPullRequestError("mergeMessage")));
+    const rewrite = project.api.mergeMessageRewrite;
+    if (rewrite === undefined) return message;
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new PullRequestOperationError({
+            operation: "mergeMessage",
+            detail: "Could not read merge settings.",
+            cause,
+          }),
+      ),
     );
+    return resolveProjectSettings(settings, project.project.id).settings.removeAgentCreditsOnMerge
+      ? { ...message, body: rewrite(message.body) }
+      : message;
+  });
 
   // Hosts that cannot pin a write to a commit still refuse a head that already moved.
   const pinnedHead = (
