@@ -9,6 +9,7 @@ function foldThreadSearchCase(text: string): string {
   const lowered = foldCharacters(text.toLowerCase());
   if (lowered.length === text.length) return lowered;
 
+  if (text.includes("İ")) return foldCharacters(text.replaceAll("İ", "i").toLowerCase());
   let folded = "";
   for (const character of text) {
     // Lowercasing İ adds a combining dot. Drop that expansion to preserve source offsets.
