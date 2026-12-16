@@ -46,4 +46,6 @@ export const canShareGroup = (
 export const newGroupFor = (
   thread: Pick<OrchestrationV2ThreadShell, "title" | "lineage" | "delegatedFrom" | "workflowRun">,
 ): ThreadGroup | undefined =>
-  canShareGroup(thread) ? { id: NodeCrypto.randomUUID(), name: groupName(thread.title) } : undefined;
+  canShareGroup(thread)
+    ? { id: NodeCrypto.randomUUID(), name: groupName(thread.title) }
+    : undefined;
