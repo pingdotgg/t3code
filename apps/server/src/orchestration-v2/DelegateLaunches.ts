@@ -278,15 +278,12 @@ function enqueue(parent: ThreadId, job: Job) {
 }
 
 function recentLaunches(account: Account) {
-  return account.launches.values().reduce((n, launch) => (launch.phase === "stale" ? n : n + 1), 0);
+  return account.launches
+    .values()
+    .reduce((n, launch) => (launch.phase === "starting" ? n + 1 : n), 0);
 }
 
 function limit(account: Account, now: number, until = now) {
-  // A grant still waiting for its workspace must requeue. It occupies a
-  // worker but cannot consume the account's recovery allowance.
-  for (const launch of account.launches.values()) {
-    if (launch.phase === "granted") launch.phase = "stale";
-  }
   account.pressure = transition(account.pressure, now, {
     type: "limited",
     until,
@@ -601,12 +598,14 @@ const make = Effect.gen(function* () {
     let occupied = 0;
     const starting = new Map<Account, number>();
     for (const account of accounts.values()) {
-      for (const [id, { launchedAt, acceptedAt, phase }] of account.launches) {
+      for (const [id, launch] of account.launches) {
+        const { launchedAt, acceptedAt } = launch;
         const until = (acceptedAt ?? launchedAt) + OBSERVATION_MS;
         if (until > now) deadline = Math.min(deadline, until);
         if (acceptedAt === undefined) {
           if (until > now) occupied++;
-          if (phase === "stale") continue;
+          else if (launch.phase === "granted") launch.phase = "stale";
+          if (launch.phase === "stale") continue;
           starting.set(account, (starting.get(account) ?? 0) + 1);
         } else if (until <= now) {
           account.launches.delete(id);
@@ -668,7 +667,6 @@ const make = Effect.gen(function* () {
       starting.set(account, local + 1);
       launches.set(job.attemptId, { launchedAt: now, phase: "granted" });
       deadline = Math.min(deadline, now + OBSERVATION_MS);
-      account.pressure = transition(pressure, now, { type: "launch" });
       yield* Deferred.succeed(job.ready, undefined);
     }
     if (deadline === Infinity) yield* Queue.take(wake);
@@ -721,7 +719,18 @@ const make = Effect.gen(function* () {
             modelBlocked(account, model)
           )
             return false;
+          if (launch.phase === "starting") return true;
+          const now = yield* Clock.currentTimeMillis;
+          const { pressure } = account;
+          if (
+            pressure.phase === "recovering" &&
+            (pressure.nextAt > now || recentLaunches(account) >= pressure.limit)
+          )
+            return false;
+          // A grant reserves worker capacity. Only charge the recovery window once git releases the checkout.
+          launch.launchedAt = now;
           launch.phase = "starting";
+          account.pressure = transition(pressure, now, { type: "launch" });
           return true;
         });
       },
