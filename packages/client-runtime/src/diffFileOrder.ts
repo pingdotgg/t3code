@@ -42,7 +42,7 @@ const GENERATED_DIRECTORIES = new Set([
 ]);
 const TEST_DIRECTORIES = new Set(["__tests__", "tests", "test"]);
 // `_test` (Go, Python, Dart, Elixir), `_spec` (RSpec) and pytest's `test_x.py` name tests.
-const AFFIXED_TEST_NAME = /_test\.(?:go|py|dart|exs)$|_spec\.rb$|^test_.+\.py$/;
+const AFFIXED_TEST_NAME = /_test\.(?:go|py|dart|exs)$|_spec\.rb$|^test_(.+)\.py$/;
 // `.mts` also ends in `.ts`, so longer extensions come first.
 const MODULE_EXTENSIONS = [".mts", ".cts", ".mjs", ".cjs", ".tsx", ".jsx", ".ts", ".js"];
 
@@ -240,7 +240,7 @@ function testedSourcePosition(
   const directory = path.slice(0, path.lastIndexOf("/") + 1);
   const name = (path.split("/").at(-1) ?? "")
     .replace(/\.(?:test|spec)\..*$/, "")
-    .replace(/_(?:test|spec)\.[^.]+$|^test_(.+)\.py$/, "$1");
+    .replace(AFFIXED_TEST_NAME, "$1");
   return (
     longestPrefixPosition(name, (prefix) => pathPositions.get(directory + prefix)) ??
     longestPrefixPosition(name, (prefix) => sourcePositions.get(prefix)) ??
