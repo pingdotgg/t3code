@@ -2870,6 +2870,9 @@
   "330452831840724c": "Entre environnements",
   "3a974b8cdd5bd597": "Auto-settle defaults differ",
   "5c596848e31e0797": "Appliquer les valeurs par défaut de clôture automatique",
+  "c3634a39f8c033a6": "Révoquer",
+  "fffe0c4762768026": "Tout réinitialiser",
+  "87fb3f6be3f8e816": ["Révoquer l’autorisation de ", ["tool"]],
   "e2c145d54ad3df58": "Retirer les crédits d’agent lors de la fusion",
   "a3fb8ed4e97fd182": "Retire les crédits d’agent reconnus des messages de fusion et de squash sur les hébergeurs qui le permettent, en gardant les co-auteurs humains. Inclut la fusion automatique. Exclut les files de fusion, les fusions de pile et les commits existants.",
   "35aeafc51ae40ad1": "Branche par défaut",
@@ -3551,7 +3554,6 @@
   "63fb55da2b0d1aa9": "Modification d’un message en file d’attente",
   "13f7bdd4cffdd47c": "Modèle indisponible. Ouvrez les paramètres du modèle.",
   "d718fdf33b5ef28a": "Votre prochain message démarre une nouvelle session. L’agent ne verra pas les messages précédents de ce fil.",
-  "4fd2650e76e97386": "Transcription",
   "771962ef67527f6f": "Espace pour utiliser",
   "59d08d0655f9c685": "Cette connexion ne peut pas contrôler cette tâche. Vous pouvez toujours modifier votre brouillon.",
   "0fd616f271df36e3": "ouverte",
@@ -8001,6 +8003,8 @@
     "."
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
+  "806f44c2bf6a1aa6": "Outils T3 Code",
+  "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
   "1f18ce565b54190e": [
     [
@@ -8169,6 +8173,7 @@
     ]
   ],
   "a413c99814db28ad": "Approbation des hooks de push",
+  "c28f422543af48ca": "Toujours autoriser dans ce projet",
   "a27e1df3756e7612": "Exécuter les hooks de push de ce dépôt ?",
   "cd0fd292769f4198": "Fichier de hook",
   "86fd5e56fce46f08": "Hook configuré",
@@ -13791,6 +13796,7 @@
   "afbadb4e8f9cf280": "Terminez la connexion sur OpenRouter, puis revenez ici.",
   "394673f8222519ae": "ou collez une clé d’API",
   "e26f668651d90a25": "Impossible de charger les modèles vocaux. Vérifiez la connexion à l’environnement et la configuration du serveur vocal.",
+  "929573e3cfc82ae9": "Un seul modèle peut être téléchargé ou modifié à la fois. Attendez la fin de l’opération en cours, puis réessayez.",
   "d36051f565e7adbe": "Impossible de télécharger le modèle. Vérifiez la connexion et l’espace disque de l’environnement.",
   "0a75e07822f0a9dc": "Impossible de modifier le modèle. Réessayez.",
   "60558c23fb38674e": [
@@ -14336,5 +14342,110 @@
         "stopped": "Arrêt de la recherche d’outils T3"
       }
     ]
-  ]
+  ],
+  "5743338afcf5b9ca": "Demandez à un agent dans T3 Code de créer un widget",
+  "16c8e9fab922a117": "Ce widget a été supprimé",
+  "78ec8705c8d14b46": "Mis à jour {time}",
+  "90edb9eecfedfd91": "Widgets de l’écran d’accueil",
+  "ae51556a21bc11d2": "Demandez un widget à un agent, par exemple « un widget avec mes PR ouvertes ». Ajoutez ensuite le widget T3 Code à votre écran d’accueil et sélectionnez-le.",
+  "c543325e531ea56f": "La connexion a été interrompue avant le chargement des widgets.",
+  "4d7489f5c0d58939": "Le serveur de cet environnement ne prend pas encore en charge les widgets de l’écran d’accueil.",
+  "1a6d5148c6afc7b2": "Chargement des widgets…",
+  "ddec2a75ea2105f3": "Aucun widget pour l’instant.",
+  "872dfeaefa15511e": "Supprimer le widget ?",
+  "d0851f9b44862d3e": "Impossible de supprimer le widget",
+  "e4d992a3791defa9": "widget",
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget de l’écran d’accueil défini ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil définis ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de définir un widget de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de définir des widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget de l’écran d’accueil supprimé ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil supprimés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de supprimer un widget de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de supprimer des widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "c2b9464a71145c2c": "Choisir un widget",
+  "25bccb6a4e3571f5": "Ce fil n'a pas été chargé. Vérifiez que son environnement est connecté.",
+  "159da61a487ae4d0": ["Envoyé à ", ["title"], "."],
+  "200b4b8a0e780bff": "Ce projet n'a pas été chargé. Vérifiez que son environnement est connecté.",
+  "bde35a67a94a3e42": [
+    "Discussion enregistrée dans ",
+    ["project"],
+    ". Elle démarrera lorsque l'environnement sera connecté."
+  ],
+  "6310de4b0aa9e385": ["Discussion démarrée dans ", ["project"], "."],
+  "af14d98ea14638ce": [["title"], ": démarré."],
+  "96443cf98fb8d972": "T3 Code n'a pas pu le faire.",
+  "d1ff4e050cceab22": "Cela a pris trop de temps, donc T3 Code ne l’a pas fait. Réessayez.",
+  "62fbb03140bb2a52": "T3 Code n’a pas pu lire les branches du projet. Réessayez.",
+  "f4b11cba3f95acdb": "Widget de l’écran d’accueil",
+  "3de27c47288a73e8": "Chargement du widget…",
+  "79660b93d914e497": "Ce widget a été supprimé.",
+  "c9dfe145a351c5d0": "Widget de l’écran d’accueil",
+  "2c8c9a369371dbc7": "Les widgets de l’écran d’accueil ne sont pas pris en charge dans cette app.",
+  "6759f4c70136add9": "Ajouter à l’écran d’accueil",
+  "24efeff49e81ac53": [
+    "Maintenez le doigt sur un espace vide de l’écran d’accueil, touchez Modifier, puis Ajouter un widget. Recherchez T3 Code et ajoutez Custom Widget. Maintenez ensuite le doigt dessus, touchez Modifier le widget et choisissez « ",
+    ["title"],
+    " »."
+  ],
+  "4db0f99622091c2c": "Impossible de charger ce widget. Vérifiez que son environnement est connecté.",
+  "443675ffe9650859": [
+    "Maintenez le doigt sur un espace vide de l’écran d’accueil, touchez Widgets et ajoutez Custom Widget de T3 Code. Choisissez ensuite « ",
+    ["title"],
+    " »."
+  ],
+  "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
+  "184a922d82984a2b": "Ces instructions de la compétence rendraient le message trop long pour être envoyé. Raccourcissez le brouillon ou choisissez une compétence plus courte."
 }

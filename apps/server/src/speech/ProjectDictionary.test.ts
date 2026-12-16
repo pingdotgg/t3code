@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { CommandId, ProjectId, TextGenerationError } from "@t3tools/contracts";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import { refreshProjectWords } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -37,22 +38,18 @@ it.effect(
   "refreshes only changed inputs, respecting the daily budget and edits during generation",
   () => {
     let calls = 0;
-    let duringGeneration: Effect.Effect<unknown> = Effect.void;
-    const model = Layer.succeed(TextGeneration.TextGeneration, {
-      generateCommitMessage: () => Effect.die("unexpected commit"),
-      generateBranchName: () => Effect.die("unexpected branch"),
-      generatePrContent: () => Effect.die("unexpected PR"),
-      generateReviewGuide: () => Effect.die("unexpected review"),
-      generateThreadTitle: () => Effect.die("unexpected title"),
-      generateTranscriptionPostProcessing: () =>
+    let duringGeneration: Effect.Effect<unknown, TextGenerationError> = Effect.void;
+    const reply = JSON.stringify({ transcription: "Vercel\nSupabase\nSuperbase\nInvented" });
+    const model = Layer.succeed(
+      TextGeneration.TextGeneration,
+      TextGenerationOperations.fromRunner("Test", (request) =>
         Effect.gen(function* () {
           calls++;
           yield* duringGeneration;
-          if (calls === 3)
-            return yield* new TextGenerationError({ operation: "generate", detail: "unavailable" });
-          return { transcription: "Vercel\nSupabase\nSuperbase\nInvented" };
+          return yield* TextGenerationOperations.decodeJsonReply(request, "Test", reply);
         }),
-    });
+      ),
+    );
     return Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -101,7 +98,12 @@ it.effect(
         { term: "Vercel", aliases: [], learned: true },
       ]);
       const saved = yield* current;
-      duringGeneration = Effect.void;
+      duringGeneration = Effect.fail(
+        new TextGenerationError({
+          operation: "generateTranscriptionPostProcessing",
+          detail: "unavailable",
+        }),
+      );
       yield* fs.writeFileString(readme, "Supabase");
       yield* TestClock.adjust("23 hours");
       yield* dictionary.refreshDue;
