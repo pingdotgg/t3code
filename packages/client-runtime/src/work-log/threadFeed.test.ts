@@ -3738,3 +3738,72 @@ it.each(["hideAll", "hideSuccessful"] as const)(
     expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(false);
   },
 );
+
+describe("active agent count across turns", () => {
+  const run2 = RunId.make("run-2");
+  const at = (second: number) => `2026-12-16T17:00:${String(second).padStart(2, "0")}.000Z`;
+  const item = (id: string, itemRunId: RunId, ordinal: number, second: number) => ({
+    ...base(id, at(second), ordinal),
+    runId: itemRunId,
+  });
+  const user = (id: string, itemRunId: RunId, ordinal: number, second: number) => ({
+    ...item(id, itemRunId, ordinal, second),
+    type: "user_message" as const,
+    messageId: MessageId.make(id),
+    createdBy: "user" as const,
+    creationSource: "mobile" as const,
+    inputIntent: "turn_start" as const,
+    text: `Prompt ${id}`,
+    attachments: [],
+  });
+  const delegate = (
+    id: string,
+    itemRunId: RunId,
+    ordinal: number,
+    second: number,
+  ): OrchestrationV2TurnItem => ({
+    ...item(id, itemRunId, ordinal, second),
+    status: "running",
+    completedAt: null,
+    type: "subagent",
+    subagentId: NodeId.make(id),
+    origin: "app_owned",
+    driver: ProviderDriverKind.make("opencode"),
+    providerInstanceId: ProviderInstanceId.make("opencode"),
+    childThreadId: ThreadId.make(`child-${id}`),
+    prompt: `Work on ${id}`,
+    result: null,
+  });
+
+  // regression: #57621 the latest turn's "N active agents" missed agents an earlier turn launched
+  it("counts agents from earlier turns that are still running on the latest fold", () => {
+    const feed = buildThreadFeed(
+      [
+        user("prompt-1", runId, 1, 0),
+        delegate("agent-a", runId, 2, 1),
+        delegate("agent-b", runId, 3, 2),
+        {
+          ...item("answer-1", runId, 4, 3),
+          type: "assistant_message" as const,
+          messageId: MessageId.make("answer-1"),
+          text: "Started two agents",
+          streaming: false,
+        },
+        user("prompt-2", run2, 5, 30),
+        delegate("agent-c", run2, 6, 31),
+      ].map((entry, index) => projected(entry, index)),
+    );
+    const presented = deriveThreadFeedPresentation(
+      feed,
+      { runId: run2, status: "running", startedAt: at(30), completedAt: null },
+      new Set(),
+      new Set(),
+      at(30),
+      false,
+      undefined,
+      { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+    );
+    const latestFold = presented.findLast((entry) => entry.type === "run-fold");
+    expect(latestFold).toMatchObject({ runId: run2, agents: { active: 3 } });
+  });
+});
