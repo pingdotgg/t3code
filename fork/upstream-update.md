@@ -79,13 +79,37 @@ only commits. `main` stays as it was.
     `publicAccess` patch when the policy forbids public access. `binCli.ts` lists no `connect` (the `cloudEnabled` seam only serves upstream's tests),
     `cli/up.ts` has no `--connect` flag, `cli/auth.ts` does not list `connect-device`, and
     `layerScheduledTaskWebhookOrigin` in `server.ts` reads the public URL instead of the relay.
+    With `allowsConnect` false, upstream's `EnvironmentAuth` startup sweep revokes the sessions and
+    pairing links paired through T3 Connect (subject `cloud-connect`) once. That is intended: they
+    can no longer reach the host through a relay and would otherwise stay valid bearer tokens.
+  - Other upstream server files with small public-access edits: `cli/pair.ts` (public URL by
+    default, `--local`, help without Connect), `cli/workflow.ts` (`t3 workflow hooks` prints full
+    URLs), `cli/environment.ts` (mounts `public-url` and `tunnel`), `cli/up.ts` (help, public-access
+    rows in `t3 status`), `feedback/FeedbackReport.ts`, `scheduledTasks/ScheduledTaskService.ts`
+    (`ScheduledTaskWebhookOriginChanges` re-lists tasks when the public URL changes; `subscribeList`
+    starts listening before the first list), `server.ts` (`layerPublicAccess`,
+    `layerPublicAccessTunnel`, `PublicAccessFeed`, the webhook origin layers), `ws.ts` (reads
+    `PublicAccessFeed`, a `Context.Reference` that defaults to off so upstream's `ws.test.ts` needs
+    no change, and resends the config snapshot when public access changes), `cli/theme.ts` (exports
+    `hasLiveServer` so the CLI ignores a stale tunnel state) and `serverSettings.ts` (refuses and
+    validates `publicAccess` writes).
   - Web, desktop, mobile: `hasCloudPublicConfig` in `apps/web/src/cloud/publicConfig.ts` and
     `apps/mobile/src/features/cloud/publicConfig.ts` is always `false` and ignores `VITE_*`,
-    `EXPO_PUBLIC_*` and the desktop `connectConfig`; `apps/desktop/vite.config.ts` and
-    `apps/web/vite.config.ts` bake empty Clerk and relay values. The settings controls that were not
-    behind that check (the approval settings, "Skip requests older than") carry a small gate.
-    `apps/mobile-nitro` stays on the release-time rebrand; its scheduled-tasks screen still shows
-    "Skip requests older than".
+    `EXPO_PUBLIC_*` and the desktop `connectConfig` (the desktop and web builds get no Clerk or relay
+    value because `loadRepoEnv` strips them). The Connect approval controls that were not behind that
+    check get a `hasCloudPublicConfig()` gate, and "Skip requests older than" is removed from the
+    web and mobile task editors.
+  - Other upstream client files: web `ConnectionsSettings.tsx` (mounts `PublicAccessSection`,
+    pairing links use the public URL, Connect gates), `SavedEnvironmentRows.tsx` (gate, MCP URL from
+    the public URL), `settingsSearch.ts`, `LabsSettingsPanel.tsx` and `guestShareAvailability.ts`
+    (guest links hidden: guests arrive through the relay), `UseInAnotherAppDialog.tsx` (points to the
+    MCP URL and the public URL setting); `packages/client-runtime/src/webhookAddress.ts` (notes
+    without Connect); `applyServerSettingsPatch` in `packages/shared/src/serverSettings.ts`
+    (replaces `publicAccess` whole); the new subpath exports in the `client-runtime` and `shared`
+    `package.json`; mobile `SettingsNotificationsRouteScreen.tsx` (says push is unavailable),
+    `SettingsScheduledTasksRouteScreen.tsx` (field removed), `useCanShareWithGuest.ts` and
+    `state/thread-row-permissions-atom.ts` (guest links hidden), and
+    `widgets/agentActivityWidgetTimeline.ts` (no sign-in prompt). `apps/mobile-nitro` gets the same at release time (see J4 Code Nitro).
   - New fork code (keep): `apps/server/src/publicAccess/` (service, tunnel helpers),
     `cli/publicAccess.ts` (`t3 environment public-url` and `tunnel`, `t3 pair --local`),
     `packages/contracts/src/publicAccess.ts`, `packages/shared/src/publicUrl.ts`,
@@ -111,7 +135,8 @@ only commits. `main` stays as it was.
   at release time only, with patterns that fail when upstream moves what they match. After the
   merge, run `node fork/rebrand.ts source` in a throwaway worktree (never in the checkout you
   commit) and update every pattern that fails. If upstream adds a new T3 Connect entry point
-  (sign-in, account, relay, notifications through the relay) or a new place that names the
+  (sign-in, account, relay, notifications through the relay, guest links, a relay-only task
+  setting) or a new place that names the
   `t3nitro` scheme, `com.t3tools.nitrotrial` or the app group, strip or rename it there and say so in
   the report. A fork feature added to `apps/mobile` must also exist in `apps/mobile-nitro`.
 - **HTML full screen.** A chat link to an `.html` file opens in the HTML render's full screen dialog,

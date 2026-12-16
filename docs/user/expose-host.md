@@ -4,19 +4,21 @@ Pair a phone, a browser, or a webhook sender with a T3 Code host that is not on 
 
 This build does not include T3 Connect, so you bring the network path yourself. T3 Code gives you two pieces:
 
-- **Public access**: one host setting for the public base URL. Pairing links and webhook URLs use it. Set it in **Settings → Sharing & access → Public access**, with `t3 environment public-url https://t3.example.com` (add `--clear` to remove it), or in `settings.json`:
+- **Public access**: one host setting for the public base URL. Pairing links and webhook URLs use it. Set it in **Settings → Sharing & access → Public access**, with `t3 environment public-url https://t3.example.com`, or in `settings.json`:
 
   ```json
   { "publicAccess": { "url": "https://t3.example.com" } }
   ```
 
-- **Tunnel helpers**: T3 Code can start a tunnel CLI you already installed and use the URL it reports. Pick one in **Settings → Sharing & access → Public access**, or run `t3 environment tunnel <tailscale-funnel|zrok|ngrok|cloudflared|off> [--name <reserved name or domain>] [--port <funnel port>]`. In `settings.json`:
+- **Tunnel helpers**: T3 Code can start a tunnel CLI you already installed and use the URL it reports. Pick one in **Settings → Sharing & access → Public access**, or run `t3 environment tunnel <tailscale-funnel|zrok|ngrok|cloudflared>`. `--name` sets a reserved zrok name or an ngrok static domain, and `--port` sets the Tailscale Funnel port. Each flag is refused for the other providers. In `settings.json`:
 
   ```json
-  { "publicAccess": { "tunnel": { "provider": "zrok", "name": "mything", "port": 8443 } } }
+  { "publicAccess": { "tunnel": { "provider": "zrok", "name": "mything" } } }
   ```
 
   Helpers never install a CLI or sign in for you. Install it and sign in once (steps below), then turn the helper on. Check the result with `t3 status`, which shows the public URL and the tunnel state.
+
+To turn public access off, run `t3 environment public-url --clear` or pick **Off** in Settings. `t3 environment tunnel off` removes only the tunnel and keeps a custom URL if you set one.
 
 In the examples, `<port>` is the port your T3 Code server listens on: 3773 by default, or the `--port` you started it with.
 
@@ -65,7 +67,13 @@ Or let T3 Code run it:
 t3 environment tunnel tailscale-funnel --port 8443
 ```
 
-The default Funnel port is 8443, so Funnel can run next to Tailscale HTTPS (which serves on 443). Turning the helper off (`t3 environment tunnel off`) never removes your Tailscale Serve routes. Funnel gives you a stable `https://<machine>.<tailnet>.ts.net:8443` address, which works for webhooks.
+The helper uses port 8443 by default, or 10000 with `--port 10000`. It does not use 443, so Funnel can run next to Tailscale HTTPS (which serves on 443). Funnel gives you a stable `https://<machine>.<tailnet>.ts.net:8443` address, which works for webhooks.
+
+Funnel keeps running in the background on its own. When the server stops, it turns off the Funnel it opened; after a crash, the next start turns it off. It never removes your Tailscale Serve routes. To turn a Funnel off by hand:
+
+```sh
+tailscale funnel --https=8443 off
+```
 
 ## zrok
 
@@ -96,6 +104,8 @@ With the helper:
 t3 environment tunnel zrok                  # ephemeral
 t3 environment tunnel zrok --name mything   # reserved (zrok 2: create the name first)
 ```
+
+With zrok 2, `--name mything` uses the `public` namespace. Pass `--name <namespace>:<name>` for a name in another namespace.
 
 ## ngrok
 
@@ -165,10 +175,10 @@ Ephemeral tunnel URLs (zrok ephemeral, cloudflared quick tunnels, ngrok without 
 - A public URL exposes the login and pairing endpoints to the internet. Pairing codes and sessions are still required to use anything.
 - Treat pairing links and codes as passwords. Don't paste them into chats, logs, or screenshots.
 - The webhook's secret token is part of its path. Where the sender supports it, turn on **Require signature** (HMAC) on the task so a leaked URL alone is not enough. **Rotate** replaces the token.
-- Each webhook task accepts at most 60 requests per minute.
+- Each webhook task accepts at most 60 requests a minute and holds at most 20 deliveries that are waiting or running. Requests over either limit get `HTTP 429`.
 - Revoke devices and sessions you no longer use in **Settings → Sharing & access** (or `t3 auth session revoke <id>`).
 - Prefer HTTPS. Every option above except plain port forwarding gives you it.
-- To stop exposing the host, clear the public URL and turn the tunnel helper off. A [managed policy](./managed-policy.md#clients-and-public-access) can forbid public access with `"connect": false`.
+- To stop exposing the host, run `t3 environment public-url --clear` (or pick **Off** in Settings). A [managed policy](./managed-policy.md#clients-and-public-access) can forbid public access with `"connect": false`.
 
 ## Troubleshooting
 

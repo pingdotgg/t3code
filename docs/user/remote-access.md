@@ -30,7 +30,7 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 
 ### Public access
 
-To reach a host from outside your network, give it a public base URL in **Settings → Sharing & access → Public access** (or `t3 environment public-url https://t3.example.com`; clear it with `--clear`). Pairing links and [webhook](./project-settings.md#webhook-automations) URLs use that address. If you already run a tunnel CLI such as Tailscale Funnel, zrok, ngrok, or cloudflared, T3 Code can start it for you and use its URL. See [Expose this host](./expose-host.md).
+To reach a host from outside your network, give it a public base URL in **Settings → Sharing & access → Public access** (or `t3 environment public-url https://t3.example.com`; `--clear` turns public access off). Pairing links and [webhook](./project-settings.md#webhook-automations) URLs use that address. If you already run a tunnel CLI such as Tailscale Funnel, zrok, ngrok, or cloudflared, T3 Code can start it for you and use its URL. See [Expose this host](./expose-host.md).
 
 ### Balance new threads across machines
 

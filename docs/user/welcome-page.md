@@ -1,6 +1,6 @@
 # Welcome page
 
-The Welcome page runs on a fresh local installation to help you verify an agent, optionally import existing projects and conversations, and connect the mobile app. Only one ready agent is required to start.
+The Welcome page runs on a fresh local installation to help you verify an agent, and optionally import existing projects and conversations. Only one ready agent is required to start.
 
 - Reopen it anytime from **Settings → About → Welcome page → Open**.
 - To import more projects later, open **Settings → Projects → Import projects and their threads**. It scans the environment shown there and opens the full project list; pick another environment in Settings to import from it.
@@ -23,11 +23,11 @@ Codex on another device shows a code instead: copy it, then enter it on the page
 - **Desktop CLI**: Click **Add to PATH** if the `t3` command isn't yet on your shell `PATH`.
 - **From a chat**: When an agent is not installed or not signed in, its banner offers **Set up**, which opens this page with that agent's setup started.
 
-Projects and the phone open once one agent is ready. Click **Start** then, or **Start without an agent** to enter the app immediately.
+Projects open once one agent is ready. Click **Start** then, or **Start without an agent** to enter the app immediately.
 
 ## Phone
 
-Select **Set up** to scan the QR code for iOS or Android and pair the app with this host. To pair from outside your network, see [Expose this host](./expose-host.md). You can also pair with a code from **Settings → Sharing & access**.
+The Welcome page does not set up the mobile app in this build. Install the app on iOS or Android, then pair it with a link from **Settings → Sharing & access**. To pair from outside your network, see [Expose this host](./expose-host.md).
 
 ## Projects and conversation import
 

@@ -103,8 +103,8 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 
 - [Remote access](./remote-access.md) — LAN/Tailscale pairing, public access, desktop SSH, multi-route failover, load balancing, and linked environments.
 - [Expose this host](./expose-host.md) — Copy-paste setups for LAN, Tailscale, Funnel, zrok, ngrok, cloudflared, and port forwarding, plus webhooks.
-- [Mobile notifications](./mobile-notifications.md) — Alerts, iOS Live Activities/widgets, and Android Live Updates (background push is not available).
-- [Guest links](./guest-links.md) — Sharing a live thread with a teammate in their browser (no account needed).
+- [Mobile notifications](./mobile-notifications.md) — Push alerts, Live Activities, and the Agent Activity widget (not available in this build).
+- [Guest links](./guest-links.md) — Not available in this build.
 - [Outside agents](./outside-agents.md) — Connecting Claude Code, Codex, ChatGPT, or bots to T3 Code over MCP, plus `t3 thread` host scripting.
 - [Secrets](./secrets.md) — 1Password CLI references and private in-thread agent secret cards.
 - [1Password service account](./secrets-1password-service-account.md) — Headless 1Password setup with a service account token.
