@@ -8435,6 +8435,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               tasks.push(owed);
             }
           }
+          // A background subagent's notice reaches the agent only through the continuation it
+          // requested, so the thread still has work until that continuation starts.
+          const latch = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
+          if (latch !== undefined && latch.retired === null) {
+            const subagents = yield* Ref.get(sessionSubagentsByTaskId);
+            for (const entry of (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? []) {
+              if (entry.type !== "system" || entry.subtype !== "task_notification") continue;
+              const registered = subagents.get(entry.task_id);
+              if (registered === undefined || tasks.some((owed) => owed.taskId === entry.task_id))
+                continue;
+              // Not "subagent": the Agent has ended, so it must not count as running.
+              tasks.push({
+                taskId: entry.task_id,
+                kind: "background_task",
+                ...(registered.task.title ? { description: registered.task.title } : {}),
+              });
+            }
+          }
           return tasks;
         });
 
@@ -12337,6 +12355,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return;
           }
           yield* offerWakeContinuation(wakeInput.nativeThreadId);
+          // Before the subagent's outcome, so a delegated task waits for the continuation's run.
+          if (isPendingSubagentNotification && (yield* Ref.get(activeTurn)) === null) {
+            yield* emitRosterUpdate(wakeInput.nativeThreadId, null);
+          }
         });
 
         const offerWakeContinuation = Effect.fnUntraced(function* (nativeThreadId: string) {
@@ -16532,6 +16554,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   updated.delete(nativeThreadId);
                   return updated;
                 });
+                // The subagent wakes this continuation owed are now its run's work.
+                const subagents = yield* Ref.get(sessionSubagentsByTaskId);
+                if (
+                  (yield* Ref.get(lastProviderThreadByNativeThread))
+                    .get(nativeThreadId)
+                    ?.pendingBackgroundTasks?.some((task) => subagents.has(task.taskId))
+                ) {
+                  yield* emitRosterUpdate(nativeThreadId, context);
+                }
                 // A root frame clears the absorbed marker, so behind a split it is the later wake's
                 // and stays; the split wake was absorbed when its end is not a result.
                 const wakeAbsorbed = leavesLaterWake
