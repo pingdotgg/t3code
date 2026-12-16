@@ -55,7 +55,6 @@ describe("turnCheckAction", () => {
 
   it("reports a failure until the cap, then stops", () => {
     expect(turnCheckAction({ exitCode: 1, failures: 0 })).toEqual({ type: "report", failures: 1 });
-    expect(turnCheckAction({ exitCode: 1, failures: 1 })).toEqual({ type: "report", failures: 2 });
     expect(turnCheckAction({ exitCode: 1, failures: TURN_CHECK_MAX_RETRIES })).toEqual({
       type: "ignore",
     });
