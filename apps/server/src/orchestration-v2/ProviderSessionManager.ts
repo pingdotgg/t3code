@@ -370,6 +370,7 @@ interface LiveSessionEntry {
   readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly eventSubscribers: Ref.Ref<ReadonlyMap<number, SessionSubscriber>>;
+  readonly preparingCompactions: Ref.Ref<number>;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
   /** Increases with every open, so a late release can tell a replacement took its session id. */
@@ -1999,6 +2000,8 @@ export const layerWithOptions = (
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
+            // Preparing a copy can outlast its turn. A ready copy no longer needs this pin.
+            (yield* Ref.get(entry.preparingCompactions)) > 0 ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
@@ -2825,8 +2828,10 @@ export const layerWithOptions = (
       const decorateRuntime = (
         runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
         eventSubscribers: LiveSessionEntry["eventSubscribers"],
+        preparingCompactions: LiveSessionEntry["preparingCompactions"],
       ): ProviderAdapter.ProviderAdapterSessionRuntime => {
         const providerSessionId = runtime.providerSessionId;
+        const prepareCompaction = runtime.prepareCompaction;
         const subscribeEvents = (accept?: SessionSubscriber["accept"]) =>
           makeEventSubscription(eventSubscribers, accept);
         const turnMetrics = (operation: string, model?: string) =>
@@ -3051,6 +3056,16 @@ export const layerWithOptions = (
                     runtime.compactThread!(input).pipe(
                       turnMetrics("compact", input.modelSelection.model),
                     ),
+                  ),
+              }),
+          ...(prepareCompaction === undefined
+            ? {}
+            : {
+                prepareCompaction: (input) =>
+                  Effect.acquireUseRelease(
+                    Ref.update(preparingCompactions, (count) => count + 1),
+                    () => prepareCompaction(input),
+                    () => Ref.update(preparingCompactions, (count) => count - 1),
                   ),
               }),
           steerTurn: (input) =>
@@ -3750,7 +3765,12 @@ export const layerWithOptions = (
               const eventSubscribers = yield* Ref.make<ReadonlyMap<number, SessionSubscriber>>(
                 new Map(),
               );
-              const exposedRuntime = decorateRuntime(runtime, eventSubscribers);
+              const preparingCompactions = yield* Ref.make(0);
+              const exposedRuntime = decorateRuntime(
+                runtime,
+                eventSubscribers,
+                preparingCompactions,
+              );
               const shared =
                 runtime.providerSession.capabilities.sessions
                   .supportsMultipleProviderThreadsPerSession;
@@ -3766,6 +3786,7 @@ export const layerWithOptions = (
                 runtime,
                 exposedRuntime,
                 eventSubscribers,
+                preparingCompactions,
                 requestEventPermit: yield* Semaphore.make(1),
                 scope: sessionScope,
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
