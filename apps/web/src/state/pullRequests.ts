@@ -923,6 +923,7 @@ export interface EnvironmentQueryTarget<Input> {
 interface EnvironmentQueryError {
   readonly environmentId: EnvironmentId;
   readonly message: string;
+  readonly failure: unknown;
 }
 
 interface MergedEnvironmentQueryView<Input, A> {
@@ -1055,6 +1056,7 @@ function createMergedEnvironmentQuery<Input, A>(
         : {
             environmentId: view.error.environmentId,
             message: formatEnvironmentQueryError(view.error.cause, m),
+            failure: Cause.squash(view.error.cause),
           };
     return { ...view, error, refresh, retry };
   };

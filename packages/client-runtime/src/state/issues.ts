@@ -149,7 +149,13 @@ export function mergeIssueListPage(
   const byKey = new Map<string, IssueListEntry>();
   for (const entry of held) byKey.set(issueEntryKey(entry), entry);
   for (const entry of page) byKey.set(issueEntryKey(entry), entry);
-  return [...byKey.values()].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  if (byKey.size < 2) return [...byKey.values()];
+  return Array.from(byKey.values(), (entry) => ({
+    entry,
+    updatedAt: Date.parse(entry.updatedAt),
+  }))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map(({ entry }) => entry);
 }
 
 /** Older comments go in front: the detail carries the newest page and pages walk backwards. */

@@ -80,10 +80,60 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: mise run github:workflows:relay-preview-cleanup:resolve
 
-  cleanup_pr:
-    name: Tear down relay preview
+  # An unapproved `Deploy relay preview` run waiting for approval holds the
+  # `relay-preview-<n>` concurrency slot for up to 30 days. Cancel it before
+  # `cleanup_pr` requests that lock so teardown never deadlocks behind it.
+  unblock_pr:
+    name: Cancel waiting preview deploy
     needs: resolve
     if: >-
+      github.ref == 'refs/heads/main' &&
+      needs.resolve.outputs.number != '' &&
+      (
+        (
+          needs.resolve.outputs.action == 'unlabeled' &&
+          needs.resolve.outputs.label == 'relay:preview' &&
+          !contains(fromJSON(needs.resolve.outputs.labels), 'relay:preview')
+        ) ||
+        (
+          needs.resolve.outputs.action == 'closed' &&
+          contains(fromJSON(needs.resolve.outputs.labels), 'relay:preview')
+        )
+      )
+    permissions:
+      actions: write
+      pull-requests: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Only the default branch, and only its mise tasks. No PR code is checked out or run here.
+      - name: Checkout trusted tasks
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            .config/mise
+
+      - name: Install mise
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install: false
+          cache: false
+
+      - name: Cancel waiting Deploy relay preview runs for PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBERS: "[${{ needs.resolve.outputs.number }}]"
+        run: mise run github:workflows:relay-preview-cleanup:cancel-waiting-deploys
+
+  cleanup_pr:
+    name: Tear down relay preview
+    needs: [resolve, unblock_pr]
+    if: >-
+      always() &&
+      needs.resolve.result == 'success' &&
+      needs.unblock_pr.result != 'skipped' &&
       github.ref == 'refs/heads/main' &&
       needs.resolve.outputs.number != '' &&
       (
@@ -178,6 +228,10 @@ jobs:
   list_closed_previews:
     name: List closed relay previews
     if: github.ref == 'refs/heads/main' && github.event_name != 'workflow_run'
+    permissions:
+      actions: write
+      issues: read
+      pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -203,6 +257,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: mise run github:workflows:relay-preview-cleanup:list-closed-previews
+
+      # Clear any unapproved `Deploy relay preview` runs holding a closed PR's
+      # concurrency lock before `sweep_pr` queues up.
+      - name: Cancel waiting preview deploys for closed PRs
+        if: steps.list.outputs.numbers != '[]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBERS: ${{ steps.list.outputs.numbers }}
+          SKIP_OPEN: "true"
+        run: mise run github:workflows:relay-preview-cleanup:cancel-waiting-deploys
 
   sweep_pr:
     name: Retry teardown for PR ${{ matrix.number }}
