@@ -2027,9 +2027,8 @@ export const layer: Layer.Layer<
               : {}),
           });
           if (
-            (event.type === "turn.terminal" ||
-              (event.type === "turn_item.updated" && event.turnItem.type === "error")) &&
-            input.session.isUsageLoginCurrent?.() !== false
+            event.type === "turn.terminal" ||
+            (event.type === "turn_item.updated" && event.turnItem.type === "error")
           ) {
             for (const { event: stored } of storedEvents) {
               if (stored.type === "turn-item.updated" && stored.payload.type === "error") {
@@ -2047,6 +2046,7 @@ export const layer: Layer.Layer<
                     : cooldown?.resetAt;
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
                   timedRetries,
+                  isUsageLoginCurrent: input.session.isUsageLoginCurrent,
                   model:
                     (event.type === "turn_item.updated" && event.retryModel) ||
                     input.run.modelSelection.model,

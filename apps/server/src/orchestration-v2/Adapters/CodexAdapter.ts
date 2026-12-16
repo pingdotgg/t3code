@@ -58,6 +58,7 @@ import {
   parseGoalCommand,
   ProviderMcpSignInError,
   ProviderSetupError,
+  type ServerProviderAuth,
   type ServerProviderCompatibilityAdvisory,
   type ServerProviderModel,
   isDelegatedAppThread,
@@ -2391,12 +2392,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     openSession: Effect.fn("CodexAdapter.openSession")(
       function* (input) {
         const usageLogin = adapterOptions.usageLogin?.();
-        const isUsageLoginCurrent = () => {
+        const isUsageLoginCurrent = (retryLogin?: ServerProviderAuth) => {
           const current = adapterOptions.usageLogin?.();
-          return (
-            usageLogin === current ||
-            (!!usageLogin?.account && usageLogin.account === current?.account)
-          );
+          if (usageLogin === current) return true;
+          if (!usageLogin?.account) return false;
+          // During credential renewal a timed retry still belongs to the last
+          // confirmed login. Never use that fallback for terminal or usage data.
+          if (current?.account) return usageLogin.account === current.account;
+          return usageLogin.account === `${retryLogin?.email}\0${retryLogin?.workspaceId}`;
         };
         const scope = yield* Scope.Scope;
         const resolvedRuntime =

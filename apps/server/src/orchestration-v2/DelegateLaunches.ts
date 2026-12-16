@@ -174,6 +174,22 @@ function checkedAt(provider: UsageReport) {
   );
 }
 
+function updateLogin(account: Account, report: UsageReport) {
+  const { auth } = report;
+  if (auth.status !== "authenticated") return;
+  const at = checkedAt(report);
+  const previous = account.login;
+  if (previous && at <= previous.at) return;
+  const switched = previous && loginChanged(previous.auth, auth);
+  if (switched) {
+    delete account.quota;
+    account.modelResets.clear();
+    account.pressure = { phase: "healthy" };
+  }
+  // A failed allowance probe can still confirm the email but omit the workspace.
+  account.login = { auth: switched ? auth : { ...previous?.auth, ...auth }, at };
+}
+
 function reconcileQuota(
   hold: QuotaHold,
   reports: readonly UsageReport[],
@@ -222,6 +238,7 @@ function reconcileQuota(
 }
 
 interface Account {
+  login?: { auth: ServerProvider["auth"]; at: number };
   quota?: QuotaHold;
   pressure: Pressure;
   readonly modelResets: Map<string, QuotaHold>;
@@ -296,6 +313,9 @@ export class DelegateLaunches extends Context.Service<
       item: LimitSignal,
       context?: {
         readonly timedRetries: Map<string, number>;
+        readonly isUsageLoginCurrent?:
+          | ((retryLogin?: ServerProvider["auth"]) => boolean)
+          | undefined;
         readonly model?: string;
         readonly rateLimited?: boolean;
         readonly modelCooldown?:
@@ -502,8 +522,7 @@ const make = Effect.gen(function* () {
     yield* providers.streamChanges.pipe(
       Stream.runForEach((snapshots) =>
         Effect.gen(function* () {
-          if (!accounts.values().some((a) => a.quota || a.modelResets.size || a.pending.size))
-            return;
+          if (!accounts.size) return;
           const now = yield* Clock.currentTimeMillis;
           const { keys, latest } = yield* accountSnapshots(snapshots);
           for (const [key, account] of accounts) {
@@ -523,6 +542,7 @@ const make = Effect.gen(function* () {
           for (const [key, reports] of latest) {
             const account = accounts.get(key);
             if (!account) continue;
+            for (const report of reports) updateLogin(account, report);
             const hold = account.quota;
             reconcileModels(account, reports, now, hold?.at ?? Infinity);
             if (!hold) continue;
@@ -678,19 +698,22 @@ const make = Effect.gen(function* () {
         reset > now ||
         modelCooldown?.accountResetAt === null ||
         (!modelCooldown && "failure" in item && item.failure.class === "usage_limit");
-      if (!checkQuota && !modelCooldown) {
-        limit(accountFor(launchKey(yield* accountKey(instanceId), context?.model)), now, until);
-        return yield* signal;
-      }
       const snapshots = providers ? yield* providers.getProviders : [];
-      const { keys, latest } = yield* accountSnapshots(snapshots);
+      const provider = snapshots.find((snapshot) => snapshot.instanceId === instanceId);
       const restoring = "resetAt" in item;
+      const retryLogin = !restoring && item.status === "running" ? provider?.auth : undefined;
+      if (context?.isUsageLoginCurrent?.(retryLogin) === false) return;
       const key = launchKey(
-        keys.get(instanceId) ?? (yield* accountKey(instanceId)),
+        yield* accountKey(instanceId, provider),
         restoring ? item.model : context?.model,
       );
-      const current = latest.get(key);
-      const provider = snapshots.find((snapshot) => snapshot.instanceId === instanceId);
+      const account = accountFor(key);
+      if (provider) updateLogin(account, provider);
+      if (!checkQuota && !modelCooldown) {
+        limit(account, now, until);
+        return yield* signal;
+      }
+      const current = (yield* accountSnapshots(snapshots)).latest.get(key);
       // Persisted failures identify an instance, not its current login. After a
       // restart only the current account's own exhausted windows can set a deadline.
       const awaitingProbe =
@@ -706,7 +729,6 @@ const make = Effect.gen(function* () {
         at,
         reset: restoring ? 0 : reset,
       };
-      const account = accountFor(key);
       if (modelCooldown) {
         const { model, resetAt } = modelCooldown;
         const end = Date.parse(resetAt);
