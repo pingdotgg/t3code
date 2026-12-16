@@ -974,16 +974,20 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       ) {
         loose = undefined;
       }
-      const first = child.children.find((part) => part.type !== "text" || part.value.trim() !== "");
+      const firstBlock = child.children.find(isElementNode);
       if (
-        isElement(first, "pre") &&
+        isElement(firstBlock, "pre") &&
         recoverIndentedCode(child, listIsLoose, walk, inLink, inCode)
       ) {
         continue;
       }
       // Tight items put the checkbox directly in `<li>`, loose ones inside its first `<p>`.
-      const checkbox = isElement(first, "p") ? first.children[0] : first;
-      if (isElement(checkbox, "input")) {
+      const checkbox = isElement(child.children[0], "input")
+        ? child.children[0]
+        : isElement(firstBlock, "p") && isElement(firstBlock.children[0], "input")
+          ? firstBlock.children[0]
+          : undefined;
+      if (checkbox) {
         props.className = ["task-list-item"];
         const { checked } = checkbox.properties;
         checkbox.properties = { type: "checkbox", checked, disabled: true };
