@@ -997,6 +997,28 @@ const make = Effect.gen(function* () {
         }),
       );
       if (Option.isNone(currentTunnel)) {
+        // A retry after the delete succeeded but its commit failed still owes the released marker.
+        if (input.markReleased === true) {
+          yield* allocations
+            .claimRelease({
+              userId: input.userId,
+              environmentId: input.environmentId,
+              tunnelId,
+              generation: claimedGeneration,
+              markReleased: true,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointDeprovisioningFailed({
+                    ...input,
+                    stage: "claim-release",
+                    tunnelId,
+                    cause,
+                  }),
+              ),
+            );
+        }
         return "gone";
       }
       const inactiveAt =

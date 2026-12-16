@@ -30,8 +30,9 @@ export class ManagedEndpointReleaseQueueSender extends Context.Service<
 
 // A Worker invocation holds at most six connections, shared by Cloudflare API calls and Hyperdrive.
 const RELEASE_CONCURRENCY = 4;
-// Cloudflare's account-wide limit resets over minutes, so a rate-limited batch backs off this long.
-const RATE_LIMITED_RETRY_DELAY_SECONDS = 60;
+// A 429 pauses every Cloudflare call for up to two minutes; a retry inside the pause is refused
+// and spends one of the message's retries.
+const RATE_LIMITED_RETRY_DELAY_SECONDS = 120;
 
 const decodeJob = Schema.decodeUnknownOption(ReleaseJob);
 
