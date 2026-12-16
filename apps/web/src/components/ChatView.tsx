@@ -8,7 +8,10 @@ import {
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  resolveLimitContinuationSelection,
+  resolveNewThreadModelSelection,
+} from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
@@ -46,6 +49,7 @@ import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
+import { useEditClashBannerItem } from "./chat/ComposerEditClash";
 import {
   isThreadEnvironmentLocked,
   resolveDraftHeroState,
@@ -849,6 +853,9 @@ export default function ChatView(props: ChatViewProps) {
       const referenced = new Set(collectInlineContextIds(draft.prompt));
       return draft.threadContexts.filter((record) => referenced.has(record.contextId));
     }),
+  );
+  const composerHasPrompt = useComposerDraftStore(
+    (store) => (store.getComposerDraft(composerDraftTarget)?.prompt.trim().length ?? 0) > 0,
   );
   const composerHasNonPromptContent = useComposerDraftStore((store) => {
     const draft = store.getComposerDraft(composerDraftTarget);
@@ -1846,6 +1853,19 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadLiveTokenUsage,
     activeProviderThread,
   );
+  const composerContextUsage =
+    activeContextWindow?.usedPercentage != null && activeContextWindow.maxTokens != null
+      ? {
+          percent: Math.round(activeContextWindow.usedPercentage),
+          // Quantized to the percent, so a token tick inside it leaves the composer alone.
+          usedTokens: Math.round(
+            (activeContextWindow.maxTokens * Math.round(activeContextWindow.usedPercentage)) / 100,
+          ),
+          maxTokens: activeContextWindow.maxTokens,
+          costAmount: activeContextWindow.cost?.amount ?? null,
+          costCurrency: activeContextWindow.cost?.currency ?? null,
+        }
+      : null;
   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(
     serverProjection,
     serverThreadShell,
@@ -3108,6 +3128,16 @@ export default function ChatView(props: ChatViewProps) {
     );
     return item ? [item] : [];
   });
+  const limitContinuation = supportsProviderSwitchingViaHandoff
+    ? resolveLimitContinuationSelection({
+        currentInstanceId: serverRuntime?.providerInstanceId ?? null,
+        fallbackSelection: settings.fallbackModelSelection,
+        providers: providerStatuses,
+        now: Date.parse(`${nowMinute}:00Z`),
+        settings,
+        projectId: activeProject?.id ?? null,
+      })
+    : null;
   const limitRecoveryBanner = useUsageLimitRecoveryBannerItem(
     limitRecoveryRun !== null && activeThreadShell !== null
       ? {
@@ -3120,6 +3150,31 @@ export default function ChatView(props: ChatViewProps) {
           recovery: activeThreadShell.limitRecovery ?? null,
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
+          ...(limitContinuation
+            ? {
+                continueOn: {
+                  modelName:
+                    providerStatuses
+                      .find((provider) => provider.instanceId === limitContinuation.instanceId)
+                      ?.models.find((model) => model.slug === limitContinuation.model)?.name ??
+                    limitContinuation.model,
+                  onContinue: () => {
+                    onProviderModelSelectStable(
+                      limitContinuation.instanceId,
+                      limitContinuation.model,
+                      {
+                        focusComposer: false,
+                      },
+                    );
+                    void sendStandaloneCommand(
+                      "Continue where you left off.",
+                      gt`Failed to continue on another provider.`,
+                      limitContinuation,
+                    );
+                  },
+                },
+              }
+            : {}),
           onChange: async (limitRecovery) => {
             const result = await updateThreadMetadata({
               environmentId,
@@ -3132,8 +3187,13 @@ export default function ChatView(props: ChatViewProps) {
     messages,
   );
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
+  const editClashBannerItem = useEditClashBannerItem(
+    activeThreadShell,
+    isWorking || composerHasPrompt,
+  );
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
+    const editClashItems = editClashBannerItem === null ? [] : [editClashBannerItem];
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
       draftDefaultModelSelection ??
@@ -3210,6 +3270,7 @@ export default function ChatView(props: ChatViewProps) {
         ...extensionStatusItems,
         ...usageLimitsItems,
         ...projectCloneItems,
+        ...editClashItems,
         ...freshSessionItems,
         ...heldSendItems,
         ...systemComposerBannerItems,
@@ -3223,6 +3284,7 @@ export default function ChatView(props: ChatViewProps) {
       ...extensionStatusItems,
       ...usageLimitsItems,
       ...projectCloneItems,
+      ...editClashItems,
       ...freshSessionItems,
       ...heldSendItems,
       ...systemComposerBannerItems,
@@ -3499,6 +3561,7 @@ export default function ChatView(props: ChatViewProps) {
       composerRef,
       composerDraftTarget,
       setThreadError,
+      canOpenInSplit: !embedded && !poppedOut,
     });
   const onCompactContext = () => {
     if (compactDisabled) return;
@@ -4523,6 +4586,7 @@ export default function ChatView(props: ChatViewProps) {
                                 permissionsShownInStrip={
                                   showComposerContextStrip && !isServerThread
                                 }
+                                contextUsage={composerContextUsage}
                                 promptRef={promptRef}
                                 composerImagesRef={composerImagesRef}
                                 composerFilesRef={composerFilesRef}

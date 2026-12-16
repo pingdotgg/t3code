@@ -21,6 +21,7 @@ import {
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
+  resolveLimitContinuationSelection,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
@@ -105,6 +106,24 @@ describe("new thread model fallback", () => {
         providers: [limited, { ...available, ...overrides }],
       }).selection,
     ).toEqual(selection);
+  });
+  it("continues a limited thread only on another usable instance", () => {
+    const input = {
+      currentInstanceId: selection.instanceId,
+      fallbackSelection: fallback,
+      providers: [limited, available],
+      now,
+    };
+    expect(resolveLimitContinuationSelection(input)).toEqual(fallback);
+    expect(
+      resolveLimitContinuationSelection({ ...input, currentInstanceId: fallback.instanceId }),
+    ).toBeNull();
+    expect(
+      resolveLimitContinuationSelection({
+        ...input,
+        providers: [limited, { ...available, usageLimits: limited.usageLimits }],
+      }),
+    ).toBeNull();
   });
   it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(

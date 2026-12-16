@@ -22,6 +22,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   type EnvironmentId,
+  type ModelSelection,
   type ProviderDriverKind,
   type ScopedThreadRef,
   type ThreadId,
@@ -565,7 +566,12 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     messages,
   );
 
-  const sendStandaloneCommand = async (text: string, failureMessage: string) => {
+  const sendStandaloneCommand = async (
+    text: string,
+    failureMessage: string,
+    // The composer's own selection lags a model pick made in the same tick.
+    modelSelection?: ModelSelection,
+  ) => {
     if (!activeThread || !clientSettingsHydrated || sendInFlightRef.current) return;
     const context = composerRef.current?.getSendContext();
     if (!context?.providerAvailable) return;
@@ -605,7 +611,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             input: {
               threadId,
               message: { messageId, role: "user", text, attachments: [] },
-              modelSelection: context.selectedModelSelection,
+              modelSelection: modelSelection ?? context.selectedModelSelection,
               runtimeMode,
               interactionMode: DEFAULT_INTERACTION_MODE,
               createdAt,

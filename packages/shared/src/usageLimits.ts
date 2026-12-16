@@ -78,6 +78,48 @@ export function exhaustedUsageWindow(
   }
 }
 
+function usableFallbackProvider(input: {
+  readonly fallbackSelection: ModelSelection;
+  readonly providers: readonly ServerProvider[];
+  readonly now: number;
+  readonly settings?: ServerSettings;
+  readonly projectId?: ProjectId | null;
+}) {
+  const fallback = input.providers.find(
+    (entry) => entry.instanceId === input.fallbackSelection.instanceId,
+  );
+  return fallback?.enabled &&
+    fallback.installed &&
+    fallback.auth.status !== "unauthenticated" &&
+    isProviderAvailable(fallback) &&
+    !exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) &&
+    (!input.settings ||
+      resolveProjectProviderInstanceEnabled(
+        input.settings,
+        input.projectId ?? null,
+        fallback.instanceId,
+      ))
+    ? fallback
+    : null;
+}
+
+/** The configured fallback, when a thread stopped on a limit can hand over to it: another provider instance that is usable and not itself limited. */
+export function resolveLimitContinuationSelection(input: {
+  readonly currentInstanceId: ProviderInstanceId | null;
+  readonly fallbackSelection: ModelSelection | null;
+  readonly providers: readonly ServerProvider[];
+  readonly now: number;
+  readonly settings?: ServerSettings;
+  readonly projectId?: ProjectId | null;
+}): ModelSelection | null {
+  const { fallbackSelection } = input;
+  return fallbackSelection &&
+    fallbackSelection.instanceId !== input.currentInstanceId &&
+    usableFallbackProvider({ ...input, fallbackSelection })
+    ? fallbackSelection
+    : null;
+}
+
 export function resolveNewThreadModelSelection(input: {
   readonly defaultSelection: ModelSelection | null;
   readonly explicitSelection?: ModelSelection | null;
@@ -92,25 +134,13 @@ export function resolveNewThreadModelSelection(input: {
   if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   const window = exhaustedUsageWindow(provider, input.now, selection.model);
-  const fallback = input.providers.find(
-    (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
-  );
   if (
     !provider ||
     !window ||
-    !fallback?.enabled ||
-    !fallback.installed ||
-    fallback.auth.status === "unauthenticated" ||
-    !isProviderAvailable(fallback) ||
-    exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) ||
-    (input.settings &&
-      !resolveProjectProviderInstanceEnabled(
-        input.settings,
-        input.projectId ?? null,
-        fallback.instanceId,
-      ))
-  )
+    !usableFallbackProvider({ ...input, fallbackSelection: input.fallbackSelection })
+  ) {
     return unchanged;
+  }
   return {
     selection: input.fallbackSelection,
     fallback: { provider, resetsAt: window.resetsAt ?? null },

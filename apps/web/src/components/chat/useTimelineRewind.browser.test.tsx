@@ -5,6 +5,8 @@ import { useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
+import { EMPTY_LAYOUT, targetKey } from "../../splitView/splitLayout";
+import { useSplitViewStore } from "../../splitView/splitViewStore";
 import { makeThreadFixture } from "../../test-fixtures";
 import { useTimelineRewind } from "./useTimelineRewind";
 
@@ -55,6 +57,7 @@ function ForkButton({ onFinished }: { onFinished: () => void }) {
     composerRef: { current: null },
     composerDraftTarget: routeThreadRef,
     setThreadError: () => {},
+    canOpenInSplit: true,
   });
   return (
     <button
@@ -81,4 +84,10 @@ it("opens the response fork when the user stays in its source chat", async () =>
   expect(screen.router!.state.location.pathname).toBe(
     `/${forkRef.environmentId}/${forkRef.threadId}`,
   );
+  const panes = useSplitViewStore.getState().layout.columns.flatMap((column) => column.panes);
+  expect(panes.map((pane) => pane.target && targetKey(pane.target))).toEqual([
+    scopedThreadKey({ environmentId, threadId: sourceThreadId }),
+    scopedThreadKey(forkRef),
+  ]);
+  useSplitViewStore.setState({ layout: EMPTY_LAYOUT });
 });

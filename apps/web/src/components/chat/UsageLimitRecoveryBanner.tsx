@@ -36,6 +36,8 @@ type RecoveryProps = {
   timestampFormat: TimestampFormat;
   resetPassed?: boolean;
   displayPassed?: boolean;
+  /** Offered when another provider can pick the thread up now. */
+  continueOn?: { modelName: string; onContinue: () => void };
   onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
 };
 
@@ -100,6 +102,18 @@ function usageLimitRecoveryBannerItem(
   const recoveryActions = canSchedule ? (
     <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
   ) : null;
+  const continueAction = props.continueOn ? (
+    <InlineButton touchTarget="padded" onClick={props.continueOn.onContinue}>
+      <ContinueOnLabel modelName={props.continueOn.modelName} />
+    </InlineButton>
+  ) : null;
+  const actions =
+    recoveryActions || continueAction ? (
+      <>
+        {recoveryActions}
+        {continueAction}
+      </>
+    ) : null;
   const resumesUpcoming = resumes && !displayPassed;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const formattedTime = shownAt
@@ -121,7 +135,7 @@ function usageLimitRecoveryBannerItem(
       icon: <GaugeIcon />,
       title: resolve(msg("Usage limit reached")),
       description: resetDescription,
-      actions: recoveryActions,
+      actions,
     };
   }
   // OpenAI's partner guidelines specify this ChatGPT notice and its actions.
@@ -138,7 +152,7 @@ function usageLimitRecoveryBannerItem(
       : resetDescription,
     actions: (
       <>
-        {recoveryActions}
+        {actions}
         {workspaceLimit ? (
           <Button size="xs" variant="ghost" onClick={copyAdminRequest}>
             <T>Copy request for admin</T>
@@ -149,6 +163,11 @@ function usageLimitRecoveryBannerItem(
       </>
     ),
   };
+}
+
+function ContinueOnLabel({ modelName }: { modelName: string }) {
+  const gt = useGT();
+  return gt`Continue on ${{ modelName }}`;
 }
 
 function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: RecoveryProps) {

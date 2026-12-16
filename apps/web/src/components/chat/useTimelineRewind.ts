@@ -24,7 +24,9 @@ import { readLocalApi } from "../../localApi";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { type ChatMessage } from "../../types";
 import { newThreadId } from "~/lib/utils";
-import { buildThreadRouteParams } from "../../threadRoutes";
+import { buildThreadRouteParams, type ThreadRouteTarget } from "../../threadRoutes";
+import { findPaneByTarget, isSplit } from "../../splitView/splitLayout";
+import { useSplitViewStore } from "../../splitView/splitViewStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { threadEnvironment } from "../../state/threads";
 import { waitForThreadShell } from "../../state/entities";
@@ -54,6 +56,8 @@ interface TimelineRewindInput {
   readonly composerRef: ComposerHandleRef;
   readonly composerDraftTarget: ComposerThreadTarget;
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
+  /** False in a pop-out or side chat, which sit outside the main window's split layout. */
+  readonly canOpenInSplit: boolean;
 }
 
 /**
@@ -80,6 +84,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     composerRef,
     composerDraftTarget,
     setThreadError,
+    canOpenInSplit,
   } = input;
   const navigate = useNavigate();
   const router = useRouter();
@@ -226,6 +231,20 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     }
     // The source is the chat on screen; latestLocation also holds a pending navigation away from it.
     if (router.latestLocation.pathname !== sourcePathname) return;
+    if (canOpenInSplit) {
+      const { layout, openAt } = useSplitViewStore.getState();
+      const source: ThreadRouteTarget = { kind: "server", threadRef: routeThreadRef };
+      const sourcePane = findPaneByTarget(layout, source);
+      // The navigation below activates the new pane; a source outside the layout just navigates.
+      if (!isSplit(layout)) {
+        openAt({ single: source, side: "right" }, { kind: "server", threadRef: targetThreadRef });
+      } else if (sourcePane) {
+        openAt(
+          { paneId: sourcePane.id, side: "right" },
+          { kind: "server", threadRef: targetThreadRef },
+        );
+      }
+    }
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(targetThreadRef),
