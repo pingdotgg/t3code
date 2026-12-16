@@ -210,6 +210,17 @@ function skipAccents(characters: ArrayLike<string>, from: number): number {
   return position;
 }
 
+// Where the letter at `at` ends, past its decomposed accents and a kana voicing
+// mark it composes with, which the query folds away: "\u30cf\u309a" reads as "\u30cf".
+function letterEnd(text: string, at: number): number {
+  const end = skipAccents(text, at + 1);
+  return end < text.length &&
+    KANA_VOICING_MARK.test(text[end]!) &&
+    (text[at]! + text[end]).normalize("NFC").length === 1
+    ? end + 1
+    : end;
+}
+
 function foldSearchField(source: string): SearchField {
   const length = source.length;
   const wordStarts = new Uint8Array(length);
@@ -564,7 +575,7 @@ function matchTokenTypo(field: SearchField, token: PreparedToken, isPrimary: boo
     // People rarely mistype the first letter, so a typo keeps it, unless it
     // swaps the first two of a longer word ("ing" is not "nig…").
     const first = text[index];
-    const nextIndex = field.accented ? skipAccents(text, index + 1) : index + 1;
+    const nextIndex = field.accented ? letterEnd(text, index) : index + 1;
     const firstLetterKept =
       first === token.firstChar ||
       (tokenLen > 3 && first === token.secondChar && text[nextIndex] === token.firstChar);
@@ -575,7 +586,7 @@ function matchTokenTypo(field: SearchField, token: PreparedToken, isPrimary: boo
     const ends = [nextIndex];
     for (let at = nextIndex; at < textLen && ALPHANUMERIC.test(text[at]!);) {
       word += text[at];
-      at = field.accented ? skipAccents(text, at + 1) : at + 1;
+      at = field.accented ? letterEnd(text, at) : at + 1;
       ends.push(at);
     }
     const wordLen = word.length;
