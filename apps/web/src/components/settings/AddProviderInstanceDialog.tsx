@@ -67,7 +67,7 @@ import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
-import { instancesUsingSignInHome } from "./sharedSignIn";
+import { signInHomeCollision } from "./sharedSignIn";
 
 const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -251,15 +251,15 @@ export function AddProviderInstanceDialog({
   const environmentProviders = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const locale = useLocale();
   const signInHomeSetting = driverOption.signInHomeSetting;
-  const sharedSignInHome = signInHomeSetting
-    ? instancesUsingSignInHome(
+  const signInHome = signInHomeSetting
+    ? signInHomeCollision(
         environmentProviders,
         settings.providerInstances,
         driver,
         signInHomeSetting,
         typeof configDraft[signInHomeSetting] === "string" ? configDraft[signInHomeSetting] : "",
       )
-    : [];
+    : null;
   const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
   const localCommandPath =
     typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
@@ -773,13 +773,13 @@ export function AddProviderInstanceDialog({
                     }
                     environmentId={environmentId}
                   />
-                  {sharedSignInHome.length > 0 ? (
+                  {signInHome?.kind === "shared" ? (
                     <Alert variant="warning" className="mt-2">
                       <AlertDescription>
                         <T>
                           <Var>
                             {new Intl.ListFormat(locale, { type: "conjunction" }).format(
-                              sharedSignInHome.map(
+                              signInHome.with.map(
                                 (provider) => provider.displayName ?? provider.instanceId,
                               ),
                             )}
@@ -787,6 +787,17 @@ export function AddProviderInstanceDialog({
                           already uses this folder, so they would share one sign-in: signing in on
                           one changes the account for all of them. To use a different account, enter
                           a different folder.
+                        </T>
+                      </AlertDescription>
+                    </Alert>
+                  ) : signInHome?.kind === "default" ? (
+                    <Alert variant="info" className="mt-2">
+                      <AlertDescription>
+                        <T>
+                          Left blank, this instance uses the default folder and shares its sign-in
+                          with any other instance that does too: signing in on one changes the
+                          account for all of them. To use a different account, enter a different
+                          folder.
                         </T>
                       </AlertDescription>
                     </Alert>

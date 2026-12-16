@@ -23675,5 +23675,6 @@
     { "i": 1, "v": "v" },
     " ",
     "ya usa esta carpeta, así que compartirían un inicio de sesión: iniciar sesión en una cambia la cuenta de todas. Para usar otra cuenta, indica otra carpeta."
-  ]
+  ],
+  "e3d81b15d5a51e4b": "Si lo dejas en blanco, esta instancia usa la carpeta predeterminada y comparte su inicio de sesión con cualquier otra instancia que también la use: iniciar sesión en una cambia la cuenta de todas. Para usar otra cuenta, indica otra carpeta."
 }

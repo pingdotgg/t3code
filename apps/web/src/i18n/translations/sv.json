@@ -23512,5 +23512,6 @@
     { "i": 1, "v": "v" },
     " ",
     "använder redan den här mappen, så de skulle dela en inloggning: att logga in på en byter konto för alla. Ange en annan mapp för att använda ett annat konto."
-  ]
+  ],
+  "e3d81b15d5a51e4b": "Lämnas den tom använder instansen standardmappen och delar inloggning med alla andra instanser som också gör det: att logga in på en byter konto för alla. Ange en annan mapp för att använda ett annat konto."
 }

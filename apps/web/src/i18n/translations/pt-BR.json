@@ -23684,5 +23684,6 @@
     { "i": 1, "v": "v" },
     " ",
     "já usa esta pasta, então compartilhariam um login: entrar em uma muda a conta de todas. Para usar outra conta, informe outra pasta."
-  ]
+  ],
+  "e3d81b15d5a51e4b": "Se ficar em branco, esta instância usa a pasta padrão e compartilha o login com qualquer outra instância que também a use: entrar em uma muda a conta de todas. Para usar outra conta, informe outra pasta."
 }

@@ -23783,5 +23783,6 @@
     { "i": 1, "v": "v" },
     " ",
     "utilise déjà ce dossier : ils partageraient donc une seule connexion, et se connecter sur l’un change le compte de tous. Pour utiliser un autre compte, indiquez un autre dossier."
-  ]
+  ],
+  "e3d81b15d5a51e4b": "Laissée vide, cette instance utilise le dossier par défaut et partage sa connexion avec toute autre instance qui l’utilise aussi : se connecter sur l’une change le compte de toutes. Pour utiliser un autre compte, indiquez un autre dossier."
 }

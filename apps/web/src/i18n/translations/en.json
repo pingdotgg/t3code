@@ -23371,5 +23371,6 @@
     { "i": 1, "v": "v" },
     " ",
     "already uses this folder, so they would share one sign-in: signing in on one changes the account for all of them. To use a different account, enter a different folder."
-  ]
+  ],
+  "e3d81b15d5a51e4b": "Left blank, this instance uses the default folder and shares its sign-in with any other instance that does too: signing in on one changes the account for all of them. To use a different account, enter a different folder."
 }

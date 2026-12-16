@@ -25376,5 +25376,6 @@
     { "i": 1, "v": "v" },
     " ",
     "już używa tego folderu, więc miałyby wspólne logowanie: zalogowanie się w jednej zmienia konto we wszystkich. Aby użyć innego konta, podaj inny folder."
-  ]
+  ],
+  "e3d81b15d5a51e4b": "Pozostawiona pusta instancja używa folderu domyślnego i współdzieli logowanie z każdą inną instancją, która też go używa: zalogowanie się w jednej zmienia konto we wszystkich. Aby użyć innego konta, podaj inny folder."
 }

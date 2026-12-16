@@ -1,7 +1,7 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { instancesUsingSignInHome, providerInstanceNames } from "./sharedSignIn";
+import { providerInstanceNames, signInHomeCollision } from "./sharedSignIn";
 
 function provider(instanceId: string, driver: string, displayName?: string): ServerProvider {
   return {
@@ -27,26 +27,30 @@ const work = provider("claude_work", "claudeAgent", "Work");
 const other = provider("codex", "codex");
 const providers = [defaultInstance, second, work, other];
 const instances = {
-  [second.instanceId]: { driver: second.driver },
+  // Its blank folder resolves through this override, which the client cannot see.
+  [second.instanceId]: {
+    driver: second.driver,
+    environment: [{ name: "CLAUDE_CONFIG_DIR", value: "~/.claude-work", sensitive: false }],
+  },
   [work.instanceId]: { driver: work.driver, config: { homePath: "~/.claude_work" } },
 };
 
 // regression: #57581 the wizard let a second instance reuse another instance's sign-in folder silently
-describe("instancesUsingSignInHome", () => {
-  it("treats a blank folder as the default one", () => {
-    expect(instancesUsingSignInHome(providers, instances, driver, "homePath", " ")).toEqual([
-      defaultInstance,
-      second,
-    ]);
+describe("signInHomeCollision", () => {
+  it("gives conditional guidance for a blank folder instead of naming instances", () => {
+    expect(signInHomeCollision(providers, instances, driver, "homePath", " ")).toEqual({
+      kind: "default",
+    });
+    expect(signInHomeCollision([other], {}, driver, "homePath", "")).toBeNull();
   });
 
-  it("matches a folder another instance of the same driver already uses", () => {
+  it("names instances whose filled-in folder is the same", () => {
     expect(
-      instancesUsingSignInHome(providers, instances, driver, "homePath", "~/.claude_work "),
-    ).toEqual([work]);
+      signInHomeCollision(providers, instances, driver, "homePath", "~/.claude_work "),
+    ).toEqual({ kind: "shared", with: [work] });
     expect(
-      instancesUsingSignInHome(providers, instances, driver, "homePath", "~/.claude_new"),
-    ).toEqual([]);
+      signInHomeCollision(providers, instances, driver, "homePath", "~/.claude_new"),
+    ).toBeNull();
   });
 });
 

@@ -23,18 +23,25 @@ function settingValue(
   return typeof value === "string" ? value.trim() : "";
 }
 
-/** Instances of this driver whose sign-in folder setting already has this value; empty is the default folder. */
-export function instancesUsingSignInHome(
+/**
+ * A filled-in folder wins over any environment override, so an equal one is a definite collision.
+ * A blank one resolves through environment overrides the client cannot see, so it only gets guidance.
+ */
+export function signInHomeCollision(
   providers: ReadonlyArray<ServerProvider> | null | undefined,
   instances: ServerSettings["providerInstances"] | undefined,
   driver: ServerProvider["driver"],
   setting: string,
   value: string,
-): ReadonlyArray<ServerProvider> {
+):
+  | { readonly kind: "shared"; readonly with: ReadonlyArray<ServerProvider> }
+  | { readonly kind: "default" }
+  | null {
   const target = value.trim();
-  return (providers ?? []).filter(
-    (provider) =>
-      provider.driver === driver &&
-      settingValue(instances, provider.instanceId, setting) === target,
+  const sameDriver = (providers ?? []).filter((provider) => provider.driver === driver);
+  if (target.length === 0) return sameDriver.length > 0 ? { kind: "default" } : null;
+  const shared = sameDriver.filter(
+    (provider) => settingValue(instances, provider.instanceId, setting) === target,
   );
+  return shared.length > 0 ? { kind: "shared", with: shared } : null;
 }
