@@ -1126,4 +1126,214 @@ describe("MuseAdapter", () => {
       ]);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
+
+  const backgroundCall = (turnId: string, itemId: string, extra: Record<string, unknown> = {}) => ({
+    turnId,
+    item: {
+      itemId,
+      kind: "toolCall",
+      revision: 1,
+      status: "inProgress",
+      turnId,
+      tool: "bash",
+      args: JSON.stringify({ command: "npm test" }),
+      ...extra,
+    },
+  });
+  const runningTasks = (...taskIds: Array<string>) => ({
+    tasks: taskIds.map((taskId) => ({ taskId, kind: "tool.bash", status: "inProgress" })),
+  });
+  const awaitRoster = (
+    harness: AdapterHarness.AdapterHarness,
+    seen: ReadonlySet<unknown>,
+    expected: ReadonlyArray<Record<string, unknown>>,
+  ) =>
+    awaitNext(harness, "provider_thread.updated", seen, (event) => {
+      const roster = event.providerThread.pendingBackgroundTasks ?? [];
+      return JSON.stringify(roster) === JSON.stringify(expected);
+    });
+
+  it.effect(
+    "keeps a command Muse runs past its turn, unawaited until the agent says so, and holds until Muse reports it",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const offered = yield* Deferred.make<void>();
+        const { harness, thread } = yield* openMuse(fake, {
+          adapterOverrides: {
+            continuationRequests: { offer: () => Deferred.succeed(offered, undefined) },
+          },
+        });
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        yield* fake.emit("item/started", backgroundCall(nativeId, "cmd-1"));
+        fake.queueResponse("task/list", runningTasks("cmd-1"));
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+        assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+        const roster = () =>
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks;
+        // A dev server looks the same on the wire, so nothing holds until the agent asks.
+        assert.deepStrictEqual(roster(), [
+          { taskId: "cmd-1", kind: "command", description: "npm test" },
+        ]);
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+        assert.strictEqual(
+          harness.turnItems(turn).find((item) => item.nativeItemRef?.nativeId === "cmd-1")?.status,
+          "running",
+        );
+
+        // T3 offers `t3_background_wait` only to providers that declare this.
+        assert.isTrue(harness.capabilities.tools.supportsBackgroundWait);
+        let seen = new Set(harness.eventsOf("provider_thread.updated"));
+        const marked = yield* harness.session.awaitBackgroundTasks!({
+          providerThread: thread.currentProviderThread(),
+          taskIds: ["cmd-1", "unknown"],
+          awaited: true,
+        });
+        assert.deepStrictEqual(marked.matched, ["cmd-1"]);
+        yield* awaitRoster(harness, seen, [
+          { taskId: "cmd-1", kind: "command", description: "npm test", awaited: true },
+        ]);
+
+        // The result is owed from the moment the command ends, before Muse starts its report turn.
+        seen = new Set(harness.eventsOf("provider_thread.updated"));
+        yield* fake.emit(
+          "item/completed",
+          backgroundCall(nativeId, "cmd-1", { revision: 2, status: "completed", exitCode: 0 }),
+        );
+        const owed = [
+          { taskId: "cmd-1", kind: "background_task" as const, description: "npm test" },
+        ];
+        yield* awaitRoster(harness, seen, owed);
+        yield* fake.emit("turn/started", { turnId: "report-1" });
+        yield* Deferred.await(offered);
+        assert.deepStrictEqual(roster(), owed);
+
+        seen = new Set(harness.eventsOf("provider_thread.updated"));
+        const report = yield* thread.startTurn("", {
+          createdBy: "agent",
+          creationSource: "provider",
+        });
+        yield* awaitRoster(harness, seen, []);
+        yield* fake.emit("turn/completed", { turnId: "report-1", terminal: "completed" });
+        assert.strictEqual((yield* report.awaitTerminal()).status, "completed");
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("keeps an awaited monitor through an unreadable task list and ends it on Stop", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const first = yield* startTurn(thread, fake);
+      yield* fake.emit(
+        "item/completed",
+        backgroundCall(first.nativeId, "mon-1", {
+          status: "completed",
+          tool: "monitor",
+          args: "{}",
+          background: true,
+        }),
+      );
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) => event.turnItem.nativeItemRef?.nativeId === "mon-1",
+      );
+      // The agent asks to wait in the turn that starts the monitor, after its tool call returned.
+      const marked = yield* harness.session.awaitBackgroundTasks!({
+        providerThread: thread.currentProviderThread(),
+        taskIds: ["mon-1"],
+        awaited: true,
+      });
+      assert.deepStrictEqual(marked.matched, ["mon-1"]);
+      fake.queueResponse("task/list", new Error("task/list unavailable"));
+      yield* fake.emit("turn/completed", { turnId: first.nativeId, terminal: "completed" });
+      yield* first.turn.awaitTerminal();
+      const monitor = [
+        {
+          taskId: "mon-1",
+          kind: "monitor" as const,
+          description: "monitor",
+          awaited: true as const,
+        },
+      ];
+      const roster = () =>
+        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks;
+      assert.deepStrictEqual(roster(), monitor);
+
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
+      const second = yield* startTurn(thread, fake);
+      fake.queueResponse("task/list", runningTasks("mon-1"));
+      yield* fake.emit("turn/completed", { turnId: second.nativeId, terminal: "completed" });
+      yield* second.turn.awaitTerminal();
+      assert.deepStrictEqual(roster(), monitor);
+
+      const seen = new Set(harness.eventsOf("provider_thread.updated"));
+      yield* second.turn.interrupt({ requestRuntimeRestart: true });
+      assert.strictEqual((yield* fake.takeCall("task/stop")).params.taskId, "mon-1");
+      yield* awaitRoster(harness, seen, []);
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect(
+    "stops only the background command on an idle Stop and keeps a workflow's pending approval",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake, {
+          runtimePolicy: { runtimeMode: "approval-required" },
+        });
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        yield* fake.emit("item/started", {
+          turnId: nativeId,
+          item: {
+            itemId: "flow-1",
+            kind: "workflow",
+            revision: 1,
+            status: "inProgress",
+            turnId: nativeId,
+            entryId: "release",
+          },
+        });
+        yield* fake.emit("approval/requested", {
+          ...approval("child-run-1"),
+          subagentOrigin: { subagentId: "a7" },
+        });
+        const asked = yield* harness.awaitRequest();
+        yield* fake.emit("item/started", backgroundCall(nativeId, "cmd-1"));
+        fake.queueResponse("task/list", runningTasks("cmd-1"));
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+        yield* turn.awaitTerminal();
+
+        // Muse still runs the workflow, which Stop cannot end, so Stop is refused as before.
+        const seen = new Set(harness.eventsOf("provider_thread.updated"));
+        yield* assertFails(turn.interrupt({ requestRuntimeRestart: true }));
+        yield* awaitRoster(harness, seen, [
+          { taskId: "flow-1", kind: "background_task", description: "release" },
+        ]);
+        assert.deepStrictEqual(
+          fake.calls.flatMap((call) =>
+            call.method.startsWith("task/") || call.method === "turn/interrupt"
+              ? [[call.method, call.params.taskId]]
+              : [],
+          ),
+          [
+            ["task/list", undefined],
+            ["task/stop", "cmd-1"],
+          ],
+        );
+        assert.strictEqual(
+          harness.turnItems(turn).find((item) => item.nativeItemRef?.nativeId === "cmd-1")?.status,
+          "interrupted",
+        );
+        assert.isFalse(
+          harness
+            .eventsOf("runtime_request.updated")
+            .some((event) => event.runtimeRequest.status !== "pending"),
+        );
+        yield* turn.respond({ requestId: asked.id, decision: "decline" });
+        assert.strictEqual((yield* fake.takeCall("approval/decide")).params.choiceId, "deny");
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
 });

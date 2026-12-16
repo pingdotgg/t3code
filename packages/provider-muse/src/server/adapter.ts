@@ -34,6 +34,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -54,6 +55,7 @@ import {
   MuseItemEvent,
   MuseSessionResult,
   MuseSubscriptionUsage,
+  MuseTaskList,
   MuseTokenUsageEvent,
   MuseTodoList,
   MuseRetryScheduled,
@@ -152,6 +154,7 @@ const MuseProviderCapabilities = {
     emitsToolOutput: true,
     supportsMcpTools: true,
     supportsDynamicToolCallbacks: false,
+    supportsBackgroundWait: true,
   },
   approvals: {
     supportsCommandApproval: true,
@@ -258,6 +261,14 @@ interface PendingRequest {
   shown: boolean;
 }
 
+/** A tool call Muse still runs after its turn ended. Its item id is the id `task/list` and `task/stop` use. */
+interface BackgroundTask {
+  /** A command's tool call is still open; a monitor's returned while its watch runs on. */
+  readonly kind: "command" | "monitor";
+  readonly description: string | undefined;
+  readonly owner: ActiveTurn;
+}
+
 // Muse 1.4.4 cannot read/subscribe to inline child sessions; retain prompt, root status, and result here.
 interface ChildContext {
   readonly childSessionId: string;
@@ -277,7 +288,16 @@ const nativeRef = (nativeId: string) => ({
 /** The roster lists a child under its turn item's native id, so readers can pair the two. */
 const backgroundTaskId = (item: MuseItem) =>
   item.kind === "subagent" ? item.childSessionId || item.subagentId || item.itemId : item.itemId;
+const backgroundTaskDescription = (item: MuseItem) => {
+  const shown = museToolPresentation(item);
+  return (shown.type === "command_execution" ? shown.input : shown.title)?.trim() || undefined;
+};
 const recordSchema = Schema.Record(Schema.String, Schema.Unknown);
+/** An open call may be a yielded command; a returned one marked `background` may be a live monitor. */
+const mayOutlive = (item: MuseItem) =>
+  item.kind === "toolCall" &&
+  !TOOLS_WITH_NATIVE_ROWS.has(item.tool ?? "") &&
+  (item.status === "inProgress" || item.background === true);
 const INFORMATIONAL_NOTIFICATIONS = new Set([
   "session/contextUsage",
   "session/tokenUsage",
@@ -372,6 +392,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       const pending = new Map<RuntimeRequestId, PendingRequest>();
       const seenTerminals = new Set<string>();
       const observedChildren = new Map<string, ActiveTurn>();
+      const backgroundTasks = new Map<string, BackgroundTask>();
+      // Tasks the agent said it resumes from, with whether a person has to end them.
+      const awaitedTasks = new Map<string, boolean>();
+      // Commands that ended while idle. Muse reports each in a turn it has yet to start.
+      const owedWakes = new Map<string, string | undefined>();
       const childrenByItemId = new Map<string, ChildContext>();
       const agentTitles = new Map<string, string>();
       const finishedBackground: Array<BackgroundWorkReport> = [];
@@ -773,19 +798,91 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       });
       const syncBackground = Effect.fnUntraced(function* () {
         yield* updateThread({
-          pendingBackgroundTasks: [...observedChildren].flatMap(([itemId, owner]) => {
-            const item = owner.items.get(itemId);
-            const description = item?.objective ?? item?.entryId ?? item?.fallbackText;
-            return [
-              {
+          pendingBackgroundTasks: [
+            ...[...observedChildren].map(([itemId, owner]) => {
+              const item = owner.items.get(itemId);
+              const description = item?.objective ?? item?.entryId ?? item?.fallbackText;
+              return {
                 taskId: item ? backgroundTaskId(item) : itemId,
                 kind:
                   item?.kind === "subagent" ? ("subagent" as const) : ("background_task" as const),
                 ...(description ? { description } : {}),
-              },
-            ];
-          }),
+              };
+            }),
+            // Left unawaited unless the agent says otherwise: a command is as often a dev server.
+            ...[...backgroundTasks].map(([taskId, task]) => ({
+              taskId,
+              kind: task.kind,
+              ...(task.description ? { description: task.description } : {}),
+              ...(awaitedTasks.has(taskId) ? { awaited: true as const } : {}),
+              ...(awaitedTasks.get(taskId) ? { needsUserAction: true as const } : {}),
+            })),
+            ...[...owedWakes].map(([taskId, description]) => ({
+              taskId,
+              kind: "background_task" as const,
+              ...(description ? { description } : {}),
+            })),
+          ],
         });
+      });
+      const dropOwedWakes = Effect.fnUntraced(function* () {
+        if (owedWakes.size === 0) return;
+        owedWakes.clear();
+        yield* syncBackground();
+      });
+      /**
+       * Muse's own list decides which of a finished turn's tool calls still run. It is read
+       * before the turn's terminal so the roster is right when the run settles. An unreadable
+       * list cannot show that a monitor ended, and keeps the calls Muse marked `background` or
+       * the agent waits on, until a readable list or Stop settles them.
+       */
+      const refreshBackgroundTasks = Effect.fnUntraced(function* (turn: ActiveTurn) {
+        if (backgroundTasks.size === 0 && ![...turn.items.values()].some(mayOutlive)) {
+          awaitedTasks.clear();
+          return;
+        }
+        // Not `request`: its timeout closes the host, and this runs inside event handling.
+        const listed = yield* Effect.tryPromise({
+          try: () => host.connection.request("task/list", { sessionId: nativeSessionId }),
+          catch: (cause) => protocolError("Muse task/list failed", cause),
+        }).pipe(
+          Effect.flatMap((value) => decode(MuseTaskList, value)),
+          Effect.timeoutOption("5 seconds"),
+          Effect.catch((cause) =>
+            Effect.as(
+              Effect.logWarning("Could not read Muse's background tasks", cause),
+              Option.none(),
+            ),
+          ),
+        );
+        const running = Option.map(
+          listed,
+          ({ tasks }) =>
+            new Set(tasks.flatMap((task) => (task.status === "inProgress" ? [task.taskId] : []))),
+        );
+        const outlives = (item: MuseItem) =>
+          Option.isSome(running)
+            ? running.value.has(item.itemId)
+            : item.background === true || awaitedTasks.has(item.itemId);
+        let changed = false;
+        if (Option.isSome(running))
+          for (const [taskId, task] of backgroundTasks)
+            if (task.kind === "monitor" && !running.value.has(taskId)) {
+              changed = true;
+              backgroundTasks.delete(taskId);
+            }
+        for (const item of turn.items.values())
+          if (mayOutlive(item) && outlives(item) && !backgroundTasks.has(item.itemId)) {
+            changed = true;
+            backgroundTasks.set(item.itemId, {
+              kind: item.status === "inProgress" ? "command" : "monitor",
+              description: backgroundTaskDescription(item),
+              owner: turn,
+            });
+          }
+        for (const taskId of awaitedTasks.keys())
+          if (!backgroundTasks.has(taskId)) awaitedTasks.delete(taskId);
+        if (changed) yield* syncBackground();
       });
       const publishItem = Effect.fnUntraced(function* (
         turn: ActiveTurn,
@@ -803,6 +900,27 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           return;
         const time = yield* DateTime.now;
         const status = terminal ?? itemStatus(item);
+        const task = item.kind === "toolCall" ? backgroundTasks.get(item.itemId) : undefined;
+        if (task?.kind === "command" && status !== "running") {
+          backgroundTasks.delete(item.itemId);
+          awaitedTasks.delete(item.itemId);
+          // Muse reports the result in a turn of its own; the thread holds until that turn starts.
+          if (!active) {
+            owedWakes.set(item.itemId, task.description);
+            finishedBackground.push({
+              kind: "command",
+              label: task.description,
+              ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }),
+              outcome:
+                status === "completed"
+                  ? "completed"
+                  : status === "cancelled"
+                    ? "cancelled"
+                    : "failed",
+            });
+          }
+          yield* syncBackground();
+        }
         if (item.kind === "subagent" || item.kind === "workflow") {
           const wasRunning = observedChildren.has(item.itemId);
           if (status === "running") observedChildren.set(item.itemId, turn);
@@ -1004,8 +1122,44 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           if (item) yield* publishItem(owner, item, status);
         }
         observedChildren.clear();
+        const tasks = [...backgroundTasks];
+        backgroundTasks.clear();
+        awaitedTasks.clear();
+        owedWakes.clear();
+        for (const [taskId, task] of tasks) {
+          const item = task.owner.items.get(taskId);
+          if (item?.status === "inProgress") yield* publishItem(task.owner, item, status);
+        }
         if (thread?.pendingBackgroundTasks?.length) yield* syncBackground();
         for (const entry of pending.values()) yield* resolvePending(entry, "cancelled");
+      });
+      /** Ends the named commands and monitors, and nothing else Muse runs. */
+      const stopBackgroundTasks = Effect.fnUntraced(function* (taskIds: ReadonlyArray<string>) {
+        let refused = false;
+        for (const taskId of taskIds) {
+          if (!backgroundTasks.has(taskId)) continue;
+          const stopped = yield* request("task/stop", { taskId }).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+          if (!stopped) {
+            refused = true;
+            continue;
+          }
+          yield* eventPermit.withPermits(1)(
+            Effect.gen(function* () {
+              const task = backgroundTasks.get(taskId);
+              if (!task) return;
+              backgroundTasks.delete(taskId);
+              awaitedTasks.delete(taskId);
+              const item = task.owner.items.get(taskId);
+              if (item?.status === "inProgress")
+                yield* publishItem(task.owner, item, "interrupted");
+              yield* syncBackground();
+            }),
+          );
+        }
+        if (refused) return yield* protocolError("Muse did not stop its background work");
       });
       const resolvePending = Effect.fnUntraced(function* (
         entry: PendingRequest,
@@ -1052,10 +1206,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         const completedAt = yield* DateTime.now;
         for (const item of turn.items.values()) {
           if (
-            (item.kind === "subagent" || item.kind === "workflow") &&
             item.status === "inProgress" &&
-            status === "completed" &&
-            disposition === "reusable"
+            disposition === "reusable" &&
+            (backgroundTasks.has(item.itemId) ||
+              ((item.kind === "subagent" || item.kind === "workflow") && status === "completed"))
           )
             continue;
           if (turn.dirty.has(item.itemId) || item.status === "inProgress")
@@ -1441,8 +1595,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           ? (yield* decode(MuseItemEvent, params)).item
           : undefined;
         if (itemEvent) {
-          const owner = observedChildren.get(itemEvent.itemId);
-          if (owner && owner !== active && itemEvent.turnId === owner.nativeId) {
+          const owner =
+            observedChildren.get(itemEvent.itemId) ?? backgroundTasks.get(itemEvent.itemId)?.owner;
+          // A background command can belong to a turn its owner joined.
+          if (owner && owner !== active && itemEvent.turnId && owns(owner, itemEvent.turnId)) {
             const previous = owner.items.get(itemEvent.itemId);
             if (!previous || itemEvent.revision > previous.revision) {
               owner.items.set(itemEvent.itemId, itemEvent);
@@ -1475,9 +1631,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 dispatchIfCurrent: (dispatch) =>
                   wake === held ? Effect.asSome(dispatch) : Effect.succeedNone,
                 clearIfCurrent: () =>
-                  Effect.sync(() => {
-                    if (wake === held) wake = undefined;
-                  }),
+                  Effect.suspend(() => {
+                    if (wake !== held) return Effect.void;
+                    wake = undefined;
+                    return dropOwedWakes();
+                  }).pipe(eventPermit.withPermits(1)),
               });
           }
         }
@@ -1588,6 +1746,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                     ? "interrupted"
                     : "cancelled"
                   : "failed";
+            yield* refreshBackgroundTasks(turn);
             yield* finish(
               turn,
               status,
@@ -2192,6 +2351,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           // Compaction cannot join a running wake, so the wake stays held for its continuation.
           const held = compact ? undefined : wake;
           if (held) wake = undefined;
+          if (!compact) yield* dropOwedWakes();
           if (continuation && !held) return yield* finish(turn, "completed");
           if (held && !continuation) turn.joined.add(held.nativeId);
           for (const [method, data] of held?.events ?? [])
@@ -2316,9 +2476,13 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         providerSession: session,
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
-        // A running workflow or a held Muse turn keeps the host: idle release must wait.
+        // Background work, an owed report or a held Muse turn keeps the host: idle release must wait.
         hasPendingBackgroundWork: Effect.sync(
-          () => observedChildren.size > 0 || wake !== undefined,
+          () =>
+            observedChildren.size > 0 ||
+            backgroundTasks.size > 0 ||
+            owedWakes.size > 0 ||
+            wake !== undefined,
         ),
         ensureThread: (args) =>
           register(args).pipe(
@@ -2400,14 +2564,19 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         interruptTurn: Effect.fn("MuseAdapter.interruptTurn")(
           function* (args) {
             const turn = active;
+            const stopsBackground =
+              args.requestRuntimeRestart === true && validateThread(args.providerThread);
+            if (!turn && stopsBackground) yield* stopBackgroundTasks([...backgroundTasks.keys()]);
             // Recovering an ended turn is done unless Muse still runs work Stop cannot end.
             if (
               !turn &&
               args.requestRuntimeRestart === true &&
               observedChildren.size === 0 &&
               wake === undefined
-            )
+            ) {
+              yield* eventPermit.withPermits(1)(dropOwedWakes());
               return;
+            }
             if (
               !turn ||
               turn.providerTurn.id !== args.providerTurnId ||
@@ -2443,6 +2612,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               Effect.mapError((cause) => protocolError("Muse did not confirm interruption", cause)),
               Effect.onError((cause) => eventPermit.withPermits(1)(failHost(cause))),
             );
+            // A user Stop also ends what the agent left running; a steer leaves it alone.
+            if (stopsBackground) yield* stopBackgroundTasks([...backgroundTasks.keys()]);
           },
           (effect, args) =>
             effect.pipe(
@@ -2457,6 +2628,23 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                   }),
               ),
             ),
+        ),
+        stopTask: ({ taskId }) => stopBackgroundTasks([taskId]).pipe(commands.withPermits(1)),
+        awaitBackgroundTasks: Effect.fn("MuseAdapter.awaitBackgroundTasks")(
+          function* ({ taskIds, awaited, needsUserAction }) {
+            const matched = [...new Set(taskIds)].filter((taskId) => {
+              // The agent marks work before its turn ends, which is before Muse lists it. The
+              // turn's end drops a mark Muse's list does not confirm.
+              const item = active?.items.get(taskId);
+              return backgroundTasks.has(taskId) || (item !== undefined && mayOutlive(item));
+            });
+            for (const taskId of matched)
+              if (awaited) awaitedTasks.set(taskId, needsUserAction === true);
+              else awaitedTasks.delete(taskId);
+            if (matched.some((taskId) => backgroundTasks.has(taskId))) yield* syncBackground();
+            return { matched };
+          },
+          (effect) => effect.pipe(eventPermit.withPermits(1)),
         ),
         respondToRuntimeRequest: Effect.fn("MuseAdapter.respondToRuntimeRequest")(
           function* (args) {
