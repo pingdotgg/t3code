@@ -70,6 +70,13 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
 vi.mock(import("../../state/entities"), () => ({
   useQuietThreadShell: ((ref: { environmentId: EnvironmentId; threadId: ThreadId } | null) =>
     ref ? (state.remoteShells.get(`${ref.environmentId}/${ref.threadId}`) ?? null) : null) as never,
+  useQuietThreadShellSelector: ((
+    ref: { environmentId: EnvironmentId; threadId: ThreadId } | null,
+    select: (shell: { title: string } | null) => unknown,
+  ) =>
+    select(
+      ref ? (state.remoteShells.get(`${ref.environmentId}/${ref.threadId}`) ?? null) : null,
+    )) as never,
   useQuietThreadProjection: ((ref: unknown) =>
     ref === null ? null : { projection: state.projection }) as never,
   useThreadRelationshipShells: (() =>
