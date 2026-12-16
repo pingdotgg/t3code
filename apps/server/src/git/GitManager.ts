@@ -1069,14 +1069,14 @@ export const make = Effect.gen(function* () {
             stagedSummary.split("\n").flatMap((line) => line.split("\t").slice(1)),
           );
           const commitCwd = path.resolve(cwd);
-          const changedRunIds = new Set(
-            allCheckpoints.flatMap((checkpoint) =>
-              checkpoint.runId !== null &&
-              scopeCwds.get(checkpoint.scopeId) === commitCwd &&
-              checkpoint.files.some((file) => staged.has(file.path))
-                ? checkpoint.runId
-                : [],
-            ),
+          const changes = allCheckpoints.flatMap((checkpoint) =>
+            checkpoint.runId !== null && scopeCwds.get(checkpoint.scopeId) === commitCwd
+              ? checkpoint.files.map((file) => ({
+                  runId: checkpoint.runId,
+                  file: file.path,
+                  at: checkpoint.capturedAt,
+                }))
+              : [],
           );
           const edits = visibleTurnItems.flatMap(({ item }) =>
             item.type === "file_change" &&
@@ -1084,7 +1084,7 @@ export const make = Effect.gen(function* () {
             item.runId !== null &&
             !checkpointedRunIds.has(item.runId)
               ? [item.fileName, ...(item.changes ?? []).map((change) => change.path)].map(
-                  (file) => ({ runId: item.runId, file }),
+                  (file) => ({ runId: item.runId, file, at: item.updatedAt }),
                 )
               : [],
           );
@@ -1099,19 +1099,51 @@ export const make = Effect.gen(function* () {
                 timeoutMs: 5_000,
               })
               .pipe(Effect.map((result) => result.stdout.trim()));
-            for (const { runId, file } of edits) {
-              const fromCwd = path.relative(commitCwd, path.resolve(commitCwd, file));
+            for (const edit of edits) {
+              const fromCwd = path.relative(commitCwd, path.resolve(commitCwd, edit.file));
               const fromRoot: Array<string> = [];
               let inRepository = true;
               for (const part of `${prefix}${fromCwd.split(path.sep).join("/")}`.split("/")) {
                 if (part === "..") inRepository &&= fromRoot.pop() !== undefined;
                 else if (part !== "") fromRoot.push(part);
               }
-              if (runId !== null && inRepository && staged.has(fromRoot.join("/"))) {
-                changedRunIds.add(runId);
-              }
+              if (inRepository) changes.push({ ...edit, file: fromRoot.join("/") });
             }
           }
+          const inCommit = changes.filter((change) => staged.has(change.file));
+          if (inCommit.length === 0) return [];
+          // A file committed after a run changed it holds that change already, so a later commit
+          // of the same file is someone else's work. Git dates commits to the second. An unborn
+          // HEAD has no history and prints nothing.
+          const seconds = (at: DateTime.Utc) => Math.floor(DateTime.toEpochMillis(at) / 1000);
+          const history = yield* gitCore.execute({
+            operation: "GitManager.readThreadContext.committedSince",
+            cwd,
+            args: [
+              "-c",
+              "core.quotePath=false",
+              "log",
+              `--since=@${Math.min(...inCommit.map((change) => seconds(change.at)))}`,
+              "--format=@%ct",
+              "--name-only",
+              "HEAD",
+            ],
+            allowNonZeroExit: true,
+            timeoutMs: 5_000,
+          });
+          const committedAt = new Map<string, number>();
+          let commitTime = 0;
+          for (const line of history.stdout.split("\n")) {
+            if (/^@\d+$/.test(line)) commitTime = Number(line.slice(1));
+            else if (line !== "") {
+              committedAt.set(line, Math.max(commitTime, committedAt.get(line) ?? 0));
+            }
+          }
+          const changedRunIds = new Set(
+            inCommit.flatMap((change) =>
+              (committedAt.get(change.file) ?? -1) < seconds(change.at) ? (change.runId ?? []) : [],
+            ),
+          );
           return producers(
             startedRuns.filter((run) => changedRunIds.has(run.id)).map((run) => run.modelSelection),
           );

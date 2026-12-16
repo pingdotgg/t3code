@@ -859,7 +859,7 @@ function makeManager(input?: {
       Effect.provide(layerManager),
       Effect.provideContext(stores),
     );
-    return { manager, providerCalls };
+    return { manager, providerCalls, stores };
   });
 }
 
@@ -3435,62 +3435,66 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       /** What the run's turn-end checkpoint found changed; absent when none was captured. */
       readonly checkpointFiles?: ReadonlyArray<string>;
     }>;
+    /** Adds the runs to a thread seeded earlier that already has this many, at this time. */
+    readonly later?: { readonly after: number; readonly at: string };
   }) {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const { threadId } = input;
-    const createdAt = DateTime.makeUnsafe("2026-09-27T00:00:00.000Z");
+    const createdAt = DateTime.makeUnsafe(input.later?.at ?? "2026-09-27T00:00:00.000Z");
     const modelSelection = input.runs[0]!.modelSelection;
-    yield* store.apply({
-      id: EventId.make(`event:${threadId}:thread`),
-      type: "thread.created",
-      threadId,
-      providerInstanceId: modelSelection.instanceId,
-      occurredAt: createdAt,
-      payload: {
-        createdBy: "user",
-        creationSource: "web",
-        id: threadId,
-        projectId: ProjectId.make("project:pr-thread-model"),
-        title: "PR thread model",
-        providerInstanceId: modelSelection.instanceId,
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: input.worktreePath,
-        activeProviderThreadId: null,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-        forkedFrom: null,
-        createdAt,
-        updatedAt: createdAt,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-        deletedAt: null,
-      },
-    });
-    yield* store.apply({
-      id: EventId.make(`event:${threadId}:scope`),
-      type: "checkpoint-scope.created",
-      threadId,
-      occurredAt: createdAt,
-      payload: {
-        id: CheckpointScopeId.make(`scope:${threadId}`),
+    if (input.later === undefined) {
+      yield* store.apply({
+        id: EventId.make(`event:${threadId}:thread`),
+        type: "thread.created",
         threadId,
-        runId: null,
-        nodeId: NodeId.make(`node:${threadId}:scope`),
-        parentScopeId: null,
-        providerThreadId: null,
-        kind: "root_run",
-        ordinalWithinParent: 0,
-        advancesAppRunCount: true,
-        cwd: input.worktreePath,
-        createdAt,
-      },
-    });
+        providerInstanceId: modelSelection.instanceId,
+        occurredAt: createdAt,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId: ProjectId.make("project:pr-thread-model"),
+          title: "PR thread model",
+          providerInstanceId: modelSelection.instanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: input.worktreePath,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt,
+          updatedAt: createdAt,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make(`event:${threadId}:scope`),
+        type: "checkpoint-scope.created",
+        threadId,
+        occurredAt: createdAt,
+        payload: {
+          id: CheckpointScopeId.make(`scope:${threadId}`),
+          threadId,
+          runId: null,
+          nodeId: NodeId.make(`node:${threadId}:scope`),
+          parentScopeId: null,
+          providerThreadId: null,
+          kind: "root_run",
+          ordinalWithinParent: 0,
+          advancesAppRunCount: true,
+          cwd: input.worktreePath,
+          createdAt,
+        },
+      });
+    }
     for (const [index, spec] of input.runs.entries()) {
-      const ordinal = index + 1;
+      const ordinal = (input.later?.after ?? 0) + index + 1;
       const runId = RunId.make(`run:${threadId}:${ordinal}`);
       const messageId = MessageId.make(`message:${threadId}:${ordinal}`);
       yield* store.apply({
@@ -3692,17 +3696,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const threadId = ThreadId.make("thread:commit-producers");
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
-      const write = (file: string) => {
-        NodeFS.mkdirSync(NodePath.dirname(NodePath.join(repoDir, file)), { recursive: true });
-        NodeFS.writeFileSync(NodePath.join(repoDir, file), `${file}\n`);
-      };
       const prompts: Array<string> = [];
       const writer = fromRunner("test", (request) => {
         prompts.push(request.prompt);
         return decodeJsonReply(request, "test", '{"subject":"Change files","body":""}');
       });
       const claude = (model: string) => ({ instanceId: claudeWorkProvider.instanceId, model });
-      const { manager } = yield* makeManager({
+      const { manager, stores } = yield* makeManager({
         textGeneration: { generateCommitMessage: writer.generateCommitMessage },
         providers: [claudeWorkProvider],
         seed: seedPrThread({
@@ -3748,18 +3748,40 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const producers = (prompt: string | undefined) =>
         (prompt ?? "").match(/^- model .*$/gm) ?? [];
 
+      const write = (file: string, content = file) => {
+        NodeFS.mkdirSync(NodePath.dirname(NodePath.join(repoDir, file)), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(repoDir, file), `${content}\n`);
+      };
       write("src/a.ts");
       write("src/b.ts");
       write("pnpm-lock.yaml");
       yield* commit(["src/a.ts"]);
       yield* commit();
+      // The user edits by hand a file whose agent change is already committed.
+      write("src/a.ts", "by hand");
       write("README.md");
+      yield* commit();
+      // A later run changes that file again; the commits above are dated before it.
+      yield* seedPrThread({
+        threadId,
+        worktreePath: repoDir,
+        later: { after: 4, at: "2099-01-01T00:00:00.000Z" },
+        runs: [
+          {
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-terra" },
+            text: "Change another line of a.ts",
+            checkpointFiles: ["src/a.ts"],
+          },
+        ],
+      }).pipe(Effect.provideContext(stores), Effect.orDie);
+      write("src/a.ts", "by the later run");
       yield* commit();
 
       expect(prompts.map(producers)).toEqual([
         ['- model "claude-opus-5-5", harness Claude'],
         ['- model "gpt-6-luna", harness Codex', '- model "claude-sonnet-5-5", harness Claude'],
         [],
+        ['- model "gpt-6-terra", harness Codex'],
       ]);
       expect(prompts.join("\n")).not.toContain("Co-authored-by");
     }),
