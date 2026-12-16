@@ -64,6 +64,10 @@ const AUDIO_REPLY_WAIT = "45 seconds";
 // Caps the reply wait plus generation, so the shimmer and the regenerate lock clear within a minute.
 const INITIAL_TITLE_DEADLINE = "60 seconds";
 const isAudio = (attachment: ChatAttachment) => /^audio\//i.test(attachment.mimeType);
+const isTitleReply = (
+  message: OrchestrationV2ConversationMessage | undefined,
+): message is OrchestrationV2ConversationMessage =>
+  message?.role === "assistant" && !message.streaming && !!message.text.trim();
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
@@ -181,18 +185,28 @@ const make = Effect.gen(function* () {
       ) {
         return Option.none<OrchestrationV2ConversationMessage>();
       }
-      // Replay also covers replies committed before the title worker claimed the request.
-      return yield* threads.streamStoredEventsFrom({ threadId, eventType: "message.updated" }).pipe(
-        Stream.map(({ event }) => (event.type === "message.updated" ? event.payload : undefined)),
-        Stream.dropWhile((candidate) => candidate?.id !== messageId),
-        Stream.filter(
-          (candidate): candidate is NonNullable<typeof candidate> =>
-            candidate?.role === "assistant" && !candidate.streaming && !!candidate.text.trim(),
-        ),
-        Stream.runHead,
-        Effect.timeoutOption(AUDIO_REPLY_WAIT),
-        Effect.map(Option.flatten),
+      // The opener event can be pruned. Take the cursor first so a reply racing the read is replayed.
+      const afterSequence = yield* threads.getThreadEventSequence(threadId);
+      const current = yield* threads.getThreadRecords(threadId, ["messages"], {
+        messageRoles: ["user", "assistant"],
+      });
+      const openerIndex = current.messages.findIndex((message) => message.id === messageId);
+      if (openerIndex < 0 || current.thread.titleRegeneration?.requestId !== requestId) {
+        return Option.none<OrchestrationV2ConversationMessage>();
+      }
+      const reply = current.messages.find(
+        (message, index) => index > openerIndex && isTitleReply(message),
       );
+      if (reply) return Option.some(reply);
+      return yield* threads
+        .streamStoredEventsFrom({ threadId, afterSequence, eventType: "message.updated" })
+        .pipe(
+          Stream.map(({ event }) => (event.type === "message.updated" ? event.payload : undefined)),
+          Stream.filter(isTitleReply),
+          Stream.runHead,
+          Effect.timeoutOption(AUDIO_REPLY_WAIT),
+          Effect.map(Option.flatten),
+        );
     },
     (effect) => effect.pipe(Effect.orElseSucceed(() => Option.none())),
   );
