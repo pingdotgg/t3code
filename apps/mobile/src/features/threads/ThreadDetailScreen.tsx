@@ -4,11 +4,6 @@ import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
-  leaveWorkspaceThreadPosition,
-  workspaceThreadKeepsPosition,
-  workspaceThreadReturnPosition,
-} from "../layout/workspace/workspace-selection-store";
-import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
@@ -101,7 +96,6 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
-  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -245,7 +239,6 @@ import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
-import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 
 export interface ThreadDetailScreenProps {
@@ -332,7 +325,7 @@ export interface ThreadDetailScreenProps {
   readonly onPickDraftFiles: () => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
   readonly onAttachPreviewFile?: AttachPreviewFile;
-  readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<void>;
+  readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<boolean>;
   readonly onRemoveDraftImage: (imageId: string) => void;
   readonly onStopThread: () => void;
   /** Present while the thread's queue is held. */
@@ -484,7 +477,7 @@ function ThreadDetailBody(
   const navigation = useNavigation();
   const openLinkedThread = useOpenLinkedThread();
   const openInspector = useOpenThreadInspector();
-  const { session: voiceInputSession } = useGlobalVoiceInput();
+  const { session: voiceInputSession, pendingSendOwnerKey } = useGlobalVoiceInput();
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
   const deviceSupportEnabled =
     !props.draftMode && props.serverConfig?.settings.enableDeviceSupport === true;
@@ -589,29 +582,6 @@ function ThreadDetailBody(
     return () => cancelAnimationFrame(frame);
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
-  // The workspace's own return to this chat, from another tab, opens it where it was read.
-  const [resumePosition] = useState(() =>
-    workspaceThreadReturnPosition(props.environmentId, props.selectedThread.id),
-  );
-  const leaveReadingPosition = useEffectEvent(() => {
-    const { environmentId, selectedThread } = props;
-    if (!workspaceThreadKeepsPosition(environmentId, selectedThread.id)) return;
-    const list = listRef.current;
-    const state = list?.getState();
-    const first =
-      !list || !state || state.isFollowingEnd || state.isAtEnd
-        ? undefined
-        : list.anchorVisibleContent({ hold: false });
-    leaveWorkspaceThreadPosition(
-      environmentId,
-      selectedThread.id,
-      first && state
-        ? { rowId: first.key, offsetWithinRow: first.offset, scrollOffset: state.scroll }
-        : undefined,
-    );
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the native list's scroll position when the screen closes; a layout cleanup runs while the list is still attached
-  useLayoutEffect(() => () => leaveReadingPosition(), []);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
     null,
   );
@@ -1525,10 +1495,7 @@ function ThreadDetailBody(
     !composerSlotHidden &&
     !props.isSavingQueuedEdit &&
     !props.draftMode?.interactionLocked &&
-    !(
-      voiceInputSession.ownerKey === props.composerDraftKey &&
-      voiceInputBlocksSubmission(voiceInputSession.controller.currentState)
-    );
+    pendingSendOwnerKey !== props.composerDraftKey;
   const handleCiteAssistantText = (citation: AssistantCitation) => {
     if (!canCiteAssistantText || props.composerDraftKey === null) return;
     const target = captureComposerDraftInsertion(props.composerDraftKey);
@@ -1731,7 +1698,6 @@ function ThreadDetailBody(
                     listRef={listRef}
                     freeze={freeze}
                     anchorMessageId={anchorMessageId}
-                    resumePosition={resumePosition}
                     openAtLastUserMessage={openAtLastUserMessage}
                     jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
                     onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
@@ -2025,6 +1991,7 @@ function ThreadDetailBody(
                             nestedScrollEnabled
                           >
                             <PendingApprovalCard
+                              environmentId={props.environmentId}
                               canOperateThread={props.canOperateThread}
                               approval={props.activePendingApproval}
                               respondingApprovalId={props.respondingApprovalId}

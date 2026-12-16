@@ -1,4 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts";
+import { compareEntryNames, resolveEntryType } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -351,9 +352,13 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     mode: "directory" | "agent-root" | "child" | "manifest",
     filter: SkillEntryFilter = EMPTY_SKILL_FILTER,
     pluginName?: string,
+    entryType: FileSystem.File.Type = "Unknown",
   ): Effect.fn.Return<void, AntigravitySkillsProbeError, FileSystem.FileSystem> {
-    const info = yield* readIfPresent(fileSystem.stat(directory), directory);
-    if (info?.type === "File" && mode === "manifest") {
+    const type = yield* readIfPresent(
+      resolveEntryType(fileSystem, directory, entryType),
+      directory,
+    );
+    if (type === "File" && mode === "manifest") {
       if (budget.remainingEntries === 0) {
         return yield* new AntigravitySkillsProbeError({
           reason: "scan-budget-exhausted",
@@ -366,8 +371,8 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       }
       return;
     }
-    if (info?.type !== "Directory") return;
-    const entries = yield* readIfPresent(fileSystem.readDirectory(directory), directory);
+    if (type !== "Directory") return;
+    const entries = yield* readIfPresent(fileSystem.readDirectoryEntries(directory), directory);
     if (entries === undefined) return;
     if (entries.length > budget.remainingEntries) {
       return yield* new AntigravitySkillsProbeError({
@@ -377,8 +382,8 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     }
     budget.remainingEntries -= entries.length;
 
-    const sortedEntries = entries.toSorted();
-    const skillFileName = sortedEntries.find((entry) => entry.toLowerCase() === "skill.md");
+    const sortedEntries = entries.toSorted(compareEntryNames);
+    const skillFileName = sortedEntries.find(({ name }) => name.toLowerCase() === "skill.md")?.name;
     // agy treats the automatic .agent(s)/skills roots as collections.
     if (skillFileName !== undefined && mode !== "agent-root") {
       if (matchesSkillFilter(path.basename(directory), filter)) {
@@ -388,18 +393,19 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     }
     if (mode !== "child") {
       const children = sortedEntries
-        .filter((entry) => matchesSkillFilter(entry, filter))
-        .map((entry) => ({ entry, sortKey: skillPathSortKey(entry) }))
+        .filter(({ name, type }) => type !== "File" && matchesSkillFilter(name, filter))
+        .map(({ name, type }) => ({ name, type, sortKey: skillPathSortKey(name) }))
         .sort((left, right) =>
           left.sortKey < right.sortKey ? -1 : left.sortKey > right.sortKey ? 1 : 0,
         );
-      for (const { entry } of children) {
+      for (const { name, type } of children) {
         yield* scanDirectory(
-          path.join(directory, entry),
+          path.join(directory, name),
           scope,
           "child",
           EMPTY_SKILL_FILTER,
           pluginName,
+          type,
         );
       }
     }
@@ -537,7 +543,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
 
   const pluginsDirectory = path.join(input.profileDirectory, "config", "plugins");
   const plugins = yield* readIfPresent(
-    fileSystem.readDirectory(pluginsDirectory),
+    fileSystem.readDirectoryEntries(pluginsDirectory),
     pluginsDirectory,
   );
   if (plugins !== undefined && plugins.length > 0) {
@@ -555,12 +561,15 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
         : undefined;
     const preferences = config === undefined ? undefined : decodePluginPreferences(config);
     const pluginPreferences = preferences?._tag === "Some" ? preferences.value.plugins : undefined;
-    for (const plugin of plugins.toSorted()) {
+    for (const { name: plugin, type } of plugins.toSorted(compareEntryNames)) {
       const enabled = pluginPreferences?.[plugin]?.enabled;
       if (enabled === false) continue;
       const pluginDirectory = path.join(pluginsDirectory, plugin);
-      const info = yield* readIfPresent(fileSystem.stat(pluginDirectory), pluginDirectory);
-      if (info?.type !== "Directory") continue;
+      const pluginType = yield* readIfPresent(
+        resolveEntryType(fileSystem, pluginDirectory, type),
+        pluginDirectory,
+      );
+      if (pluginType !== "Directory") continue;
       const manifestSkillPaths = yield* readPluginSkillPaths(pluginDirectory, enabled);
       if (manifestSkillPaths === undefined) continue;
       yield* scanDirectory(
