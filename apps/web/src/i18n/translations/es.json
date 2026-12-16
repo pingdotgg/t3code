@@ -10151,9 +10151,6 @@
     " tokens"
   ],
   "5e304d3afa0b58f1": "Cortado por una redirección",
-  "4e3942af3dfcf2dc": "Sincronizar el minimapa con el audio del sistema",
-  "73b77a70fe8f8de2": "Cuando el minimapa esté visible, seguirá automáticamente todo el audio del dispositivo, incluidas llamadas y alertas. Para empezar se requiere acceso a la pantalla. El vídeo se detiene de inmediato. El audio permanece en el dispositivo y nunca se guarda.",
-  "823d3d690f50920d": "No se pudo iniciar la sincronización con el audio del sistema. Comprueba los permisos de acceso a la pantalla y al audio del sistema.",
   "a060187e70ab99ff": "Modelo nuevo",
   "9c02cb24883723b8": "Nuevo",
   "6be60e9733a1cef6": "Quitar de favoritos",
