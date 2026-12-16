@@ -32,9 +32,6 @@ it.each(["NotFoundError"])("reopens the Linux desktop microphone once after %s",
   const restartAudioService = vi.fn().mockResolvedValue(true);
   using _env = setup({ getUserMedia, restartAudioService });
   expect(await requestMicrophone("")).toBe(stream);
-  expect(getUserMedia.mock.calls).toEqual([
-    [{ audio: { echoCancellation: false } }],
-    [{ audio: { echoCancellation: false } }],
-  ]);
+  expect(getUserMedia.mock.calls).toEqual([[{ audio: true }], [{ audio: true }]]);
   expect(restartAudioService).toHaveBeenCalledOnce();
 });

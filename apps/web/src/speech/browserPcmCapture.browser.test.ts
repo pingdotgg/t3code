@@ -22,7 +22,7 @@ it("records from the chosen microphone, cancels an unanswered prompt, and stops 
   const preparing = capture.recorder.prepareToRecordAsync(abort.signal).catch(rejected);
   await vi.waitFor(() =>
     expect(microphone).toHaveBeenCalledExactlyOnceWith({
-      audio: { deviceId: { exact: "blue-yeti" }, echoCancellation: false },
+      audio: { deviceId: { exact: "blue-yeti" } },
     }),
   );
   abort.abort();
@@ -43,7 +43,7 @@ it("falls back to the system default when the saved microphone is gone, and repo
     .mockRejectedValueOnce(new DOMException("gone", "OverconstrainedError"))
     .mockResolvedValueOnce(media);
   await expect(requestMicrophone("blue-yeti")).resolves.toBe(media);
-  expect(microphone).toHaveBeenLastCalledWith({ audio: { echoCancellation: false } });
+  expect(microphone).toHaveBeenLastCalledWith({ audio: true });
 
   const denied = new DOMException("denied", "NotAllowedError");
   microphone.mockRejectedValueOnce(denied);
