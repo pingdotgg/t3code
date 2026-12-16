@@ -2705,6 +2705,25 @@ describe("orphan worktree reports", () => {
     ),
   );
 
+  it.live("keeps a set-aside folder while the worktree it came from still has its .git", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture();
+        const original = `${fixture.config.worktreesDir}/repository/feature`;
+        const leftover = `${original}.removing-AbC123`;
+        yield* fixture.fs.makeDirectory(`${leftover}/src`, { recursive: true });
+        yield* fixture.fs.makeDirectory(original, { recursive: true });
+        yield* fixture.fs.writeFileString(`${original}/.git`, "gitdir: elsewhere\n");
+        yield* fixture.fs.utimes(leftover, 1, 1);
+
+        const report = yield* fixture.service.runNow;
+
+        expect(report.entries.find((entry) => entry.path === leftover)?.outcome).toBe("kept");
+        expect(yield* fixture.fs.exists(leftover)).toBe(true);
+      }),
+    ),
+  );
+
   it.live("keeps a worktree while its thread's settle script is queued", () =>
     runCleanupTest(
       Effect.gen(function* () {

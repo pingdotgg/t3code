@@ -67,6 +67,7 @@ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import {
   isLinkedWorktree,
+  removeFolder,
   removeLinkedWorktree,
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./vcs/worktreeRemoval.ts";
@@ -119,6 +120,8 @@ const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} 
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
 const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
+// `removeWorktreeContents` moves a worktree into a mkdtemp sibling before deleting it.
+const SET_ASIDE_WORKTREE_SUFFIX = /\.removing-[A-Za-z0-9]{6}$/;
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const REPORT_ENTRY_LIMIT = 200;
@@ -672,11 +675,22 @@ const make = Effect.gen(function* () {
     });
     const now = yield* Clock.currentTimeMillis;
     const reported = new Map<string, { path: string; reason: string }>();
+    const setAside = new Map<string, string>();
+    // Its move finished when the worktree is gone or `.git`, moved last, is inside it.
+    const leftAside = Effect.fnUntraced(
+      function* (folder: string) {
+        if (!SET_ASIDE_WORKTREE_SUFFIX.test(folder)) return false;
+        const original = folder.replace(SET_ASIDE_WORKTREE_SUFFIX, "");
+        return !(yield* fs.exists(original)) || (yield* fs.exists(path.join(folder, ".git")));
+      },
+      Effect.orElseSucceed(() => false),
+    );
     const report = Effect.fnUntraced(
       function* (worktreePath: string, scratch = false) {
         const key = pathKey(worktreePath);
         if (
           reported.has(key) ||
+          setAside.has(key) ||
           referenced.has(key) ||
           referencedAncestors.has(key) ||
           projectRoots.some((root) => pathKey(root) === key || inside(worktreePath, root))
@@ -684,6 +698,10 @@ const make = Effect.gen(function* () {
           return;
         const modified = Option.getOrNull((yield* fs.stat(worktreePath)).mtime);
         if (modified !== null && modified.getTime() > now - ORPHAN_WORKTREE_GRACE_MS) return;
+        if (!scratch && (yield* leftAside(worktreePath))) {
+          setAside.set(key, worktreePath);
+          return;
+        }
         const gitPath = path.join(worktreePath, ".git");
         const linked = (yield* fs.exists(gitPath)) && (yield* isLinkedWorktree(worktreePath));
         reported.set(key, {
@@ -744,6 +762,7 @@ const make = Effect.gen(function* () {
       for (const projectDirectory of yield* directories(root, root)) {
         yield* Effect.gen(function* () {
           if (referenced.has(pathKey(projectDirectory))) return;
+          if (yield* leftAside(projectDirectory)) return yield* report(projectDirectory);
           const gitPath = path.join(projectDirectory, ".git");
           if (yield* fs.exists(gitPath)) {
             if (yield* isLinkedWorktree(projectDirectory)) yield* report(projectDirectory);
@@ -758,6 +777,31 @@ const make = Effect.gen(function* () {
     }
     if (scratchRoot !== null)
       for (const folder of yield* directories(scratchRoot, null)) yield* report(folder, true);
+    for (const [key, folder] of setAside) {
+      const failure = yield* removeFolder(folder).pipe(
+        Effect.catch((error) => Effect.succeed(cleanupFailureReason(error))),
+        Effect.catchDefect((defect) => Effect.succeed(String(defect))),
+      );
+      entries.push({
+        kind: "worktree",
+        outcome: failure === undefined ? "removed" : "failed",
+        reason:
+          failure === undefined
+            ? "Deleted a worktree an earlier removal left behind"
+            : "Could not delete a worktree an earlier removal left behind",
+        path: folder,
+        projectPath: null,
+        threadId: null,
+        threadTitle: null,
+        bytes: failure === undefined ? (orphanSizes.get(key) ?? null) : null,
+        files: null,
+      });
+      if (failure !== undefined)
+        yield* Effect.logWarning("storage cleanup failed for a set-aside worktree", {
+          path: folder,
+          error: failure,
+        });
+    }
 
     // Discovery runs git probes, so the measurement budget starts after it.
     const measurementDeadline = (yield* Clock.currentTimeMillis) + 30_000;
