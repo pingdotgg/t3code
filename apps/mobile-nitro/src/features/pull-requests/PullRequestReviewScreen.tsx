@@ -195,8 +195,7 @@ export function PullRequestReviewScreen() {
           <TextInput
             // Remounts with the saved draft once the file is read.
             key={store.ready ? "ready" : "loading"}
-            {...completions.inputProps}
-            onBeforeTextChange={(edit) => (store.ready ? edit.proposedText : edit.text)}
+            {...(store.ready ? completions.inputProps : { isUserInteractionEnabled: false })}
             multiline
             defaultValue={body}
             placeholder={
