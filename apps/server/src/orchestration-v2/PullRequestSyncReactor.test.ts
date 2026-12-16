@@ -2083,18 +2083,23 @@ describe("PullRequestSyncReactor", () => {
       yield* Effect.gen(function* () {
         yield* startAndSweep(fixture);
         const agent = ThreadId.make("agent");
+        const unread = ThreadId.make("unread");
         yield* Queue.offerAll(fixture.domainEvents, [
           commandRan(agent, "git status && echo 'then git push'", undefined, "status"),
-          // A watch that has not read its checks yet has no answer to forget.
-          commandRan(ThreadId.make("unread"), "git push", undefined, "unread-push"),
+          commandRan(unread, "git push", undefined, "unread-push"),
           commandRan(agent, "cd app && git -C . push --force-with-lease", undefined, "push"),
           commandRan(agent, '/bin/zsh -lc "gh stack submit --auto"', undefined, "stack"),
         ]);
-        for (const item of ["push", "stack"]) {
+        for (const [threadId, item] of [
+          [unread, "unread-push"],
+          [agent, "push"],
+          [agent, "stack"],
+        ] as const) {
           const command = yield* Queue.take(fixture.reopenCommands);
+          assert.isTrue(command.afterPush);
           assert.deepStrictEqual(
             [command.threadId, command.commandId],
-            [agent, `server:pr-push-checks:agent:item:agent:${item}`],
+            [threadId, `server:pr-push-checks:${threadId}:item:${threadId}:${item}`],
           );
         }
       }).pipe(Effect.provide(fixture.layer));
