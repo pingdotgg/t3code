@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -64,6 +65,6 @@ describe("startOpenCodeServerProcess", () => {
 
       expect(server.serverPassword).toMatch(/^[\w-]{43}$/);
       expect(yield* fs.readFileString(receivedPath)).toBe(server.serverPassword);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

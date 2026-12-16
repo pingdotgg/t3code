@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- node:sqlite reads the native session database read-only.
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
@@ -7,7 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { protoFields } from "./AntigravityChildWork.ts";
+import { protoFields } from "./AntigravityConfig.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));

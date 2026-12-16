@@ -422,6 +422,7 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
     attempt: number,
   ) => Stream.Stream<TerminalAttachStreamEvent>;
   readonly onEmit?: (value: unknown) => Effect.Effect<void>;
+  readonly open?: (input: TerminalOpenInput) => Effect.Effect<TerminalSessionSnapshot>;
 }) {
   const attachInputs = yield* Queue.unbounded<TerminalAttachInput>();
   const observeInputs = yield* Queue.unbounded<TerminalObserveInput>();
@@ -430,6 +431,8 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
   let observeAttempt = 0;
   const makeClient = () =>
     ({
+      [WS_METHODS.terminalOpen]: (input: TerminalOpenInput) =>
+        options?.open?.(input) ?? Effect.succeed(makeSnapshot()),
       [WS_METHODS.terminalAttach]: (input: TerminalAttachInput) => {
         const attempt = ++attachAttempt;
         return Stream.fromEffect(Queue.offer(attachInputs, input)).pipe(
@@ -526,6 +529,58 @@ function makeSnapshot(overrides: Partial<TerminalSessionSnapshot> = {}): Termina
     ...overrides,
   };
 }
+
+effectIt.effect("attach waits for a pending open of the same terminal", () =>
+  Effect.gen(function* () {
+    const order: Array<string> = [];
+    const openReceived = yield* Deferred.make<void>();
+    const releaseOpen = yield* Deferred.make<void>();
+    const harness = yield* makeTerminalAtomsHarness({
+      open: () =>
+        Effect.gen(function* () {
+          order.push("open received");
+          yield* Deferred.succeed(openReceived, undefined);
+          yield* Deferred.await(releaseOpen);
+          order.push("open answered");
+          return makeSnapshot();
+        }),
+      attachStream: () => {
+        order.push("attach");
+        return Stream.never;
+      },
+    });
+    const registry = AtomRegistry.make();
+    const opened = runAtomCommand(registry, harness.atoms.open, {
+      environmentId,
+      input: { threadId, terminalId: "term-1", cwd: "/repo" },
+    });
+    yield* Deferred.await(openReceived);
+    const unmount = registry.subscribe(
+      harness.atoms.attach({ environmentId, input: { threadId, terminalId: "term-1" } }),
+      () => {},
+      { immediate: true },
+    );
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        unmount();
+        registry.dispose();
+      }),
+    );
+    // Another terminal's attach is not held, and completes while the open is still pending.
+    const unmountOther = registry.subscribe(
+      harness.atoms.attach({ environmentId, input: { threadId, terminalId: "term-2" } }),
+      () => {},
+      { immediate: true },
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(unmountOther));
+    expect((yield* Queue.take(harness.attachInputs)).terminalId).toBe("term-2");
+
+    yield* Deferred.succeed(releaseOpen, undefined);
+    expect((yield* Effect.promise(() => opened))._tag).toBe("Success");
+    expect((yield* Queue.take(harness.attachInputs)).terminalId).toBe("term-1");
+    expect(order).toEqual(["open received", "attach", "open answered", "attach"]);
+  }),
+);
 
 effectIt.effect(
   "attach resumes cached live sessions incrementally across remounts and stream generations, and clears resume after close",
