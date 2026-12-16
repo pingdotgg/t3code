@@ -3336,3 +3336,105 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("AntigravityAdapter forwarded child tool calls", () => {
+  it.effect(
+    "drops forwarded child tool updates without splitting replies, overwriting plans, or corrupting read repair",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const sharedPath = path.join(process.cwd(), "package.json");
+        const childId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        const rootRead = {
+          toolCallId: "call_root_read",
+          kind: "read",
+          title: "Running client_view_file",
+          locations: [{ path: sharedPath }],
+        } as const;
+        const agy = yield* openAgyHarness({
+          runtime: {
+            onPrompt: Effect.fn("forwardedChild.onPrompt")(function* (_p, _o, ctrl) {
+              const emit = (update: EffectAcpSchema.SessionUpdate) =>
+                ctrl.emitSessionUpdate(
+                  normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+                );
+              const serveRead = () =>
+                ctrl.readTextFile({ sessionId: SESSION_ID, path: sharedPath }).pipe(Effect.orDie);
+
+              // Early child fs/read_text_file arrives before its tool_call announcement.
+              yield* serveRead();
+              yield* emit({
+                sessionUpdate: "tool_call",
+                toolCallId: `${childId}:call_early_read`,
+                kind: "read",
+                title: "Running client_view_file",
+                status: "in_progress",
+                locations: [{ path: sharedPath }],
+              });
+              yield* emit(u.tcu(`${childId}:call_early_read`, "completed"));
+
+              // Parent streams a reply while a background child runs tools, checklist updates, and reads.
+              yield* emit(u.msg("**every "));
+              yield* emit(u.tc(`${childId}:call_edit`, "Edit src/child.ts", "edit", "in_progress"));
+              yield* emit({
+                sessionUpdate: "tool_call_content_chunk",
+                toolCallId: `${childId}:call_edit`,
+                content: { type: "content", content: { type: "text", text: "child patch" } },
+              } as EffectAcpSchema.SessionUpdate);
+              yield* emit(u.tcu(`${childId}:call_edit`, "completed"));
+              yield* emit(
+                u.tc(`${childId}:call_steps`, "Run update_steps", "other", "in_progress", {
+                  steps: [{ title: "Child checklist item", status: "in_progress" }],
+                }),
+              );
+              yield* emit({
+                sessionUpdate: "tool_call",
+                toolCallId: `${childId}:call_read`,
+                kind: "read",
+                title: "Running client_view_file",
+                status: "in_progress",
+                locations: [{ path: sharedPath }],
+              });
+              yield* serveRead();
+              yield* emit(u.tcu(`${childId}:call_read`, "completed"));
+              yield* emit(u.msg("delegated worker**"));
+              yield* emit(AGY_USAGE);
+
+              // Root's own read of the same path must not consume the child's early read outcome.
+              yield* emit({ sessionUpdate: "tool_call", ...rootRead, status: "in_progress" });
+              yield* emit({ sessionUpdate: "tool_call_update", ...rootRead, status: "completed" });
+              return END_TURN;
+            }),
+          },
+        });
+
+        yield* agy.thread.turn("summarize the delegated work");
+        const events = agy.harness.events();
+
+        const completedReplies = events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.status === "completed"
+            ? [event.turnItem.text]
+            : [],
+        );
+        assert.deepEqual(completedReplies, ["**every delegated worker**"]);
+
+        const leakedChildItems = events.filter(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId?.startsWith(`${childId}:`) === true,
+        );
+        assert.deepEqual(leakedChildItems, []);
+        assert.deepEqual(agy.harness.eventsOf("plan.updated"), []);
+
+        const rootReadStatuses = events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === rootRead.toolCallId
+            ? [event.turnItem.status]
+            : [],
+        );
+        assert.deepEqual(rootReadStatuses, ["running", "completed"]);
+      }).pipe(Effect.provide(layerSession)),
+  );
+});
