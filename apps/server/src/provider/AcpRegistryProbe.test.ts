@@ -270,7 +270,7 @@ describe("ACP Registry probe", () => {
     expect(result.models.map((model) => model.id)).toEqual(options.map((option) => option.value));
   });
 
-  it("routes dollar-prefixed and Devin skill-category ACP commands to the provider skill menu", () => {
+  it("routes dollar-prefixed, Devin skill-category, and SKILL.md metadata ACP commands to the provider skill menu", () => {
     expect(
       normalizeAcpRegistryCommands([
         { name: "$workspace-skill", description: "Run the workspace skill" },
@@ -283,6 +283,40 @@ describe("ACP Registry probe", () => {
           _meta: { "cognition.ai/icon": "zap", "cognition.ai/category": "Skills" },
         },
         {
+          name: "animate",
+          description: "Build an animation",
+          _meta: {
+            scope: "user",
+            path: "/home/test/.grok/skills/animate/SKILL.md",
+            bareName: "animate",
+            qualifiedName: "user:animate",
+          },
+        },
+        {
+          name: "workspace-skill",
+          description: "Colliding unprefixed skill",
+          _meta: {
+            scope: "project",
+            path: "/home/test/.grok/skills/workspace-skill/SKILL.md",
+          },
+        },
+        {
+          name: "foo.bar",
+          description: "Dotted skill stays slash command",
+          _meta: {
+            scope: "user",
+            path: "/home/test/.grok/skills/foo.bar/SKILL.md",
+          },
+        },
+        {
+          name: "deep-research",
+          description: "Run workflow",
+          _meta: {
+            workflowSource: "builtin",
+            workflowPath: "/home/test/.grok/bundled/workflows/deep-research.rhai",
+          },
+        },
+        {
           name: "plan",
           description: "Plan first",
           input: { type: "text", hint: "[prompt]" },
@@ -292,14 +326,16 @@ describe("ACP Registry probe", () => {
     ).toEqual({
       slashCommands: [
         { name: "review", description: "Review changes" },
+        { name: "foo.bar", description: "Dotted skill stays slash command" },
+        { name: "deep-research", description: "Run workflow" },
         { name: "plan", description: "Plan first", input: { hint: "[prompt]" } },
       ],
       skills: [
         {
           name: "workspace-skill",
-          description: "Run the workspace skill",
-          path: "acp://skill/workspace-skill",
-          scope: "agent",
+          description: "Colliding unprefixed skill",
+          path: "/home/test/.grok/skills/workspace-skill/SKILL.md",
+          scope: "project",
           enabled: true,
         },
         {
@@ -309,8 +345,29 @@ describe("ACP Registry probe", () => {
           scope: "agent",
           enabled: true,
         },
+        {
+          name: "animate",
+          description: "Build an animation",
+          path: "/home/test/.grok/skills/animate/SKILL.md",
+          scope: "user",
+          enabled: true,
+        },
       ],
+      slashSkillNames: ["full-send", "animate"],
     });
+
+    const dollarCommand = { name: "$workspace-skill", description: "Run the workspace skill" };
+    const fileBackedCommand = {
+      name: "workspace-skill",
+      description: "Colliding unprefixed skill",
+      _meta: {
+        scope: "project",
+        path: "/home/test/.grok/skills/workspace-skill/SKILL.md",
+      },
+    };
+    expect(normalizeAcpRegistryCommands([fileBackedCommand, dollarCommand])).toEqual(
+      normalizeAcpRegistryCommands([dollarCommand, fileBackedCommand]),
+    );
   });
 
   it.effect("preserves edge whitespace in native session directory paths", () =>

@@ -30,6 +30,7 @@ import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import {
   findModelConfigOption,
@@ -202,6 +203,7 @@ export function normalizeAcpRegistryAuthMethods(
 export interface AcpRegistryAvailableCommands {
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
+  readonly slashSkillNames?: ReadonlyArray<string>;
 }
 
 export interface AcpRegistryLiveConfiguration {
@@ -293,12 +295,38 @@ function acpRegistryAdvertisesModelCatalog(
   );
 }
 
+const SKILL_FILE_PATH_PATTERN = /(?:^|[\\/])skill\.md$/iu;
+const MENTIONABLE_SKILL_PATTERN = new RegExp(SKILL_MENTION_PATTERN.source, "u");
+
+function isMentionableSkillName(name: string): boolean {
+  const match = MENTIONABLE_SKILL_PATTERN.exec(`$${name}`);
+  return match !== null && match[0] === `$${name}` && match[2] === name;
+}
+
+function acpCommandSkillPath(meta: EffectAcpSchema.AvailableCommand["_meta"]): string | undefined {
+  if (typeof meta?.path !== "string") return undefined;
+  const trimmed = meta.path.trim();
+  return trimmed.length > 0 && trimmed.length <= 4_096 && SKILL_FILE_PATH_PATTERN.test(trimmed)
+    ? trimmed
+    : undefined;
+}
+
+function acpCommandSkillScope(meta: EffectAcpSchema.AvailableCommand["_meta"]): string {
+  return typeof meta?.scope === "string"
+    ? (boundedOpaqueValue(meta.scope.trim(), MAX_ID_LENGTH) ?? "agent")
+    : "agent";
+}
+
 export function normalizeAcpRegistryCommands(
   commands: ReadonlyArray<EffectAcpSchema.AvailableCommand>,
 ): AcpRegistryAvailableCommands {
   const seen = new Set<string>();
+  const skillIndexByKey = new Map<string, number>();
+  const fileBackedSkillKeys = new Set<string>();
+  const dollarSkillKeys = new Set<string>();
   const slashCommands: Array<ServerProviderSlashCommand> = [];
   const skills: Array<ServerProviderSkill> = [];
+  const slashSkillNames: Array<string> = [];
   for (const command of commands) {
     const name = boundedOpaqueValue(command.name, MAX_ID_LENGTH);
     if (name === undefined) continue;
@@ -308,16 +336,48 @@ export function normalizeAcpRegistryCommands(
     const description = boundedText(command.description, MAX_DESCRIPTION_LENGTH);
     const hint = command.input ? boundedText(command.input.hint, MAX_DESCRIPTION_LENGTH) : "";
     const isDollarSkill = name.startsWith("$");
-    if (isDollarSkill || command._meta?.["cognition.ai/category"] === "Skills") {
+    const skillPath = acpCommandSkillPath(command._meta);
+    const isSlashSkill =
+      !isDollarSkill &&
+      isMentionableSkillName(name) &&
+      (command._meta?.["cognition.ai/category"] === "Skills" || skillPath !== undefined);
+    if (isDollarSkill || isSlashSkill) {
       const skillName = isDollarSkill ? boundedOpaqueValue(name.slice(1), MAX_ID_LENGTH) : name;
       if (skillName === undefined) continue;
-      skills.push({
-        name: skillName,
-        ...(description ? { description } : {}),
-        path: `acp://skill/${encodeURIComponent(skillName)}`,
-        scope: "agent",
-        enabled: true,
-      });
+      const skillKey = skillName.toLowerCase();
+      if (isDollarSkill) dollarSkillKeys.add(skillKey);
+      const existingIndex = skillIndexByKey.get(skillKey);
+      if (existingIndex === undefined) {
+        skillIndexByKey.set(skillKey, skills.length);
+        if (skillPath !== undefined) fileBackedSkillKeys.add(skillKey);
+        skills.push({
+          name: skillName,
+          ...(description ? { description } : {}),
+          path: skillPath ?? `acp://skill/${encodeURIComponent(skillName)}`,
+          scope: skillPath !== undefined ? acpCommandSkillScope(command._meta) : "agent",
+          enabled: true,
+        });
+      } else {
+        const existing = skills[existingIndex]!;
+        if (skillPath !== undefined && !fileBackedSkillKeys.has(skillKey)) {
+          fileBackedSkillKeys.add(skillKey);
+          skills[existingIndex] = {
+            name: skillName,
+            ...(description || existing.description
+              ? { description: description || existing.description }
+              : {}),
+            path: skillPath,
+            scope: acpCommandSkillScope(command._meta),
+            enabled: true,
+          };
+        } else if (existing.description === undefined && description) {
+          skills[existingIndex] = {
+            ...existing,
+            description,
+          };
+        }
+      }
+      if (isSlashSkill) slashSkillNames.push(skillName);
     } else {
       slashCommands.push({
         name,
@@ -326,7 +386,14 @@ export function normalizeAcpRegistryCommands(
       });
     }
   }
-  return { slashCommands, skills };
+  const resolvedSlashSkillNames = slashSkillNames.filter(
+    (name) => !dollarSkillKeys.has(name.toLowerCase()),
+  );
+  return {
+    slashCommands,
+    skills,
+    ...(resolvedSlashSkillNames.length > 0 ? { slashSkillNames: resolvedSlashSkillNames } : {}),
+  };
 }
 
 export function acpRegistryProbeResult(
@@ -413,6 +480,7 @@ export interface AcpRegistryConfigurationProbeResult {
   readonly probe: AcpRegistryProbeResult;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
+  readonly slashSkillNames?: ReadonlyArray<string>;
   readonly modelsFromModelSelect?: boolean;
 }
 
@@ -712,6 +780,9 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         ),
         slashCommands: session.commands.slashCommands,
         skills: session.commands.skills,
+        ...(session.commands.slashSkillNames
+          ? { slashSkillNames: session.commands.slashSkillNames }
+          : {}),
         supportsAudioInput:
           session.started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,
         modelsFromModelSelect: session.liveConfiguration.modelsFromModelSelect === true,

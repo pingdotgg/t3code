@@ -513,6 +513,7 @@ export interface AcpAdapterFlavor {
   readonly rewriteUserText?: (
     text: string,
     turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+    advertisedCommands?: ReadonlyArray<EffectAcpSchema.AvailableCommand>,
   ) => Effect.Effect<string, never, ChildProcessSpawner.ChildProcessSpawner>;
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
@@ -3279,6 +3280,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
         const advertisedCommandNames = yield* SubscriptionRef.make(
           new Map<string, ReadonlySet<string>>(),
+        );
+        const advertisedCommandsBySession = yield* Ref.make(
+          new Map<string, ReadonlyArray<EffectAcpSchema.AvailableCommand>>(),
         );
         const compactsContext =
           flavor.supportsCompaction === true ||
@@ -9871,6 +9875,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (notification.update.sessionUpdate === "available_commands_update") {
                 const sessionId = rawNotification.sessionId;
                 const advertisedCommands = notification.update.availableCommands;
+                yield* Ref.update(advertisedCommandsBySession, (current) => {
+                  const updated = new Map(current);
+                  updated.set(sessionId, advertisedCommands);
+                  return updated;
+                });
                 yield* SubscriptionRef.update(advertisedCommandNames, (current) => {
                   const updated = new Map(current);
                   updated.set(
@@ -12449,11 +12458,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies T3AcpInstructionState;
+          const sessionAdvertisedCommands = (yield* Ref.get(advertisedCommandsBySession)).get(
+            sessionId,
+          );
           const userText =
             flavor.rewriteUserText === undefined
               ? turnInput.message.text
               : yield* flavor
-                  .rewriteUserText(turnInput.message.text, turnInput)
+                  .rewriteUserText(turnInput.message.text, turnInput, sessionAdvertisedCommands)
                   .pipe(
                     Effect.provideService(
                       ChildProcessSpawner.ChildProcessSpawner,
