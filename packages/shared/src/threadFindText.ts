@@ -54,15 +54,18 @@ function assistantTextProcessor(lineBreaks = false, renderInsights = false) {
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
 }
-const assistantProcessor = assistantTextProcessor();
-const assistantBreaksProcessor = assistantTextProcessor(true);
-const insightProcessor = assistantTextProcessor(false, true);
-const insightBreaksProcessor = assistantTextProcessor(true, true);
-const userProcessor = unified()
-  .use(remarkParse)
-  .use(CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS)
-  .use(CHAT_USER_MARKDOWN_REMARK_PLUGINS)
-  .use(remarkRehype, { allowDangerousHtml: true });
+function createUserProcessor() {
+  return unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS)
+    .use(CHAT_USER_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, { allowDangerousHtml: true });
+}
+let assistantProcessor: ReturnType<typeof assistantTextProcessor> | undefined;
+let assistantBreaksProcessor: ReturnType<typeof assistantTextProcessor> | undefined;
+let insightProcessor: ReturnType<typeof assistantTextProcessor> | undefined;
+let insightBreaksProcessor: ReturnType<typeof assistantTextProcessor> | undefined;
+let userProcessor: ReturnType<typeof createUserProcessor> | undefined;
 
 interface TextTree {
   readonly type: string;
@@ -99,16 +102,15 @@ function markdownThreadFindText(
     homeDirectory: string | undefined;
   },
 ): string[] {
-  const processor = userMessage
-    ? userProcessor
-    : lineBreaks
-      ? assistantBreaksProcessor
-      : assistantProcessor;
   const renderer = renderInsights
     ? lineBreaks
-      ? insightBreaksProcessor
-      : insightProcessor
-    : processor;
+      ? (insightBreaksProcessor ??= assistantTextProcessor(true, true))
+      : (insightProcessor ??= assistantTextProcessor(false, true))
+    : userMessage
+      ? (userProcessor ??= createUserProcessor())
+      : lineBreaks
+        ? (assistantBreaksProcessor ??= assistantTextProcessor(true))
+        : (assistantProcessor ??= assistantTextProcessor());
   const tree = renderer.runSync(renderer.parse(markdown), markdown);
   const paths = [
     ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true })).map(

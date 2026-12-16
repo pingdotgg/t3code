@@ -1,3 +1,5 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+
 import {
   CommandId,
   type RunId,
@@ -925,8 +927,6 @@ function stableOperationMessageId(input: {
   );
 }
 
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 function threadTitle(input: {
   readonly parentTitle: string;
   readonly prompt: string | undefined;
@@ -944,7 +944,7 @@ function threadTitle(input: {
   const kept: string[] = [];
   let length = 0;
   let next = "";
-  for (const { segment } of titleGraphemes.segment(detail)) {
+  for (const { segment } of graphemeSegmenter().segment(detail)) {
     if (length + segment.length > 77) {
       next = segment;
       break;

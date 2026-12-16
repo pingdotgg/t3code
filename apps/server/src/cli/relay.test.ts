@@ -12,10 +12,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
 import { afterEach, vi } from "vite-plus/test";
 
-import { makeCli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import * as BootService from "../cloud/bootService.ts";
 
 function generateMintPublicKeyPem(): string {
@@ -142,7 +141,7 @@ describe("t3 relay and t3 up --relay CLI", () => {
   afterEach(() => vi.restoreAllMocks());
 
   const runCliCommand = (args: ReadonlyArray<string>) =>
-    Command.runWith(makeCli(), { version: "0.0.0" })(args).pipe(
+    runCliWith(args, { version: "0.0.0" }).pipe(
       Effect.provideService(HostProcess.Environment, {}),
       Effect.flatMap(() => TestConsole.logLines),
       Effect.map((lines) => lines.map(String)),

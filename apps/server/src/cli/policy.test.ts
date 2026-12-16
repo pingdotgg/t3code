@@ -8,10 +8,9 @@ import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Command } from "effect/cli";
 import * as TestConsole from "effect/testing/TestConsole";
 
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import {
   makePersistedServerRuntimeState,
@@ -79,12 +78,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
         JSON.stringify({ schemaVersion: 1, organization: "Tilde Corp" }),
       );
 
-      yield* Command.runWith(cli, { version: "0.0.0" })([
-        "policy",
-        "templates",
-        "~/out",
-        "--policy=~/policy.json",
-      ]).pipe(
+      yield* runCliWith(["policy", "templates", "~/out", "--policy=~/policy.json"], {
+        version: "0.0.0",
+      }).pipe(
         Effect.provideService(HostProcess.HomeDirectory, home),
         Effect.provide(NetService.layer),
       );
@@ -112,11 +108,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
         );
 
         for (const directory of ["", "   "]) {
-          const result = yield* Command.runWith(cli, { version: "0.0.0" })([
-            "policy",
-            "templates",
-            directory,
-          ]).pipe(Effect.provide(NetService.layer), Effect.result);
+          const result = yield* runCliWith(["policy", "templates", directory], {
+            version: "0.0.0",
+          }).pipe(Effect.provide(NetService.layer), Effect.result);
           assert.strictEqual(result._tag, "Failure");
         }
         assert.deepStrictEqual(yield* fs.readDirectory(cwd), []);
@@ -134,7 +128,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
         JSON.stringify({ schemaVersion: 1, organization: "Tilde Corp" }),
       );
 
-      yield* Command.runWith(cli, { version: "0.0.0" })(["policy", "check", "~/policy.json"]).pipe(
+      yield* runCliWith(["policy", "check", "~/policy.json"], { version: "0.0.0" }).pipe(
         Effect.provideService(HostProcess.HomeDirectory, home),
         Effect.provide(NetService.layer),
       );

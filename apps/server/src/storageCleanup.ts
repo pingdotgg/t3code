@@ -42,7 +42,6 @@ import type { PlatformError } from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { parse as parseYaml } from "yaml";
 
 import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -383,6 +382,7 @@ const make = Effect.gen(function* () {
     function* (root: string) {
       const nodeModules = path.join(root, "node_modules");
       const text = yield* fs.readFileString(path.join(nodeModules, ".modules.yaml"));
+      const { parse: parseYaml } = yield* Effect.promise(() => import("yaml"));
       const manifest = yield* decodePnpmModulesManifest(
         yield* Effect.try({
           try: () => parseYaml(text),

@@ -16,11 +16,10 @@ import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { Command } from "effect/cli";
 import * as TestConsole from "effect/testing/TestConsole";
 import { expect, vi } from "vite-plus/test";
 
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import { buildTriageLaunchPrompt } from "../triage/triagePrompt.ts";
 import { matchAgentAnswer, pickAgent } from "./triage.ts";
 
@@ -224,13 +223,9 @@ it.live("a failed agent launch points at the prompt it could not run", () =>
       }),
     );
 
-    yield* Command.runWith(cli, { version: "0.0.0" })([
-      "triage",
-      "--agent",
-      "codex",
-      "--base-dir",
-      baseDir,
-    ]);
+    yield* runCliWith(["triage", "--agent", "codex", "--base-dir", baseDir], {
+      version: "0.0.0",
+    });
     const output = (yield* TestConsole.logLines).join("\n");
 
     assert.equal(process.exitCode, 1);
@@ -280,13 +275,9 @@ it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         }),
       );
 
-      yield* Command.runWith(cli, { version: "0.0.0" })([
-        "triage",
-        "--agent",
-        "codex",
-        "--base-dir",
-        baseDir,
-      ]);
+      yield* runCliWith(["triage", "--agent", "codex", "--base-dir", baseDir], {
+        version: "0.0.0",
+      });
 
       // The fake agent ran and exited 1, rather than failing to start.
       assert.equal(process.exitCode, 1);
