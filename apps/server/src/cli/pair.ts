@@ -28,7 +28,7 @@ import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag } from "effect/cli";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
@@ -143,6 +143,15 @@ export class TailscaleServeFailedError extends Schema.TaggedError<TailscaleServe
   }
 }
 
+export class TailscaleOperatorRequiredError extends Schema.TaggedError<TailscaleOperatorRequiredError>()(
+  "TailscaleOperatorRequiredError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Tailscale refused the Serve config because this user is not its operator. Run `sudo tailscale set --operator=$USER` once, then run this command again.";
+  }
+}
+
 export class TailscaleServeTargetRefusedError extends Schema.TaggedError<TailscaleServeTargetRefusedError>()(
   "TailscaleServeTargetRefusedError",
   { localHost: Schema.String },
@@ -183,7 +192,7 @@ export class DevServerNotProxiableError extends Schema.TaggedError<DevServerNotP
 const isDevServerNotProxiableError = Schema.is(DevServerNotProxiableError);
 
 /** Publish the single-origin web dev port, which proxies the backend. Serve requires HTTP targets. */
-export const resolveTailscaleLocalTarget = (
+const resolveTailscaleLocalTarget = (
   state: PersistedServerRuntimeState,
 ): { readonly localPort: number; readonly localHost?: string } | DevServerNotProxiableError => {
   if (state.devUrl !== undefined) {
@@ -192,7 +201,7 @@ export const resolveTailscaleLocalTarget = (
       return new DevServerNotProxiableError({ devUrl: state.devUrl });
     }
     const localPort = devUrl.port.length > 0 ? Number.parseInt(devUrl.port, 10) : 80;
-    return isLoopbackHost(devUrl.hostname)
+    return devUrl.hostname !== "[::1]" && isLoopbackHost(devUrl.hostname)
       ? { localPort }
       : { localPort, localHost: devUrl.hostname };
   }
@@ -425,6 +434,7 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
     }
     // The probe above fails whenever this host cannot reach its own MagicDNS name, so the Serve
     // config, not the probe, decides whether the port is free.
+    const platform = yield* HostProcess.Platform;
     const holder = yield* readTailscaleServeRootHolder(input.servePort, {
       host: (localTarget.localHost ?? "127.0.0.1").replace(/^\[|\]$/gu, ""),
       port: localTarget.localPort,
@@ -437,13 +447,18 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
       servePort: input.servePort,
       ...(localTarget.localHost !== undefined ? { localHost: localTarget.localHost } : {}),
     }).pipe(
-      Effect.mapError((cause) =>
-        cause._tag === "TailscaleCommandExitError" &&
-        cause.stderrDiagnostic === "unsupported-target" &&
-        localTarget.localHost !== undefined
-          ? new TailscaleServeTargetRefusedError({ localHost: localTarget.localHost })
-          : new TailscaleServeFailedError({ servePort: input.servePort, cause }),
-      ),
+      Effect.mapError((cause) => {
+        const diagnostic =
+          cause._tag === "TailscaleCommandExitError" ? cause.stderrDiagnostic : undefined;
+        if (diagnostic === "unsupported-target" && localTarget.localHost !== undefined) {
+          return new TailscaleServeTargetRefusedError({ localHost: localTarget.localHost });
+        }
+        // Only Linux tailscaled has an operator; elsewhere a denial needs another fix.
+        if (diagnostic === "permission-denied" && platform === "linux") {
+          return new TailscaleOperatorRequiredError({ cause });
+        }
+        return new TailscaleServeFailedError({ servePort: input.servePort, cause });
+      }),
     );
     notes.push(
       `Tailscale Serve now maps ${baseUrl} to this server and persists across restarts. Remove it with \`tailscale serve --https=${String(input.servePort)} --set-path=/ off\`.`,
@@ -602,6 +617,6 @@ export const pairCommand = Command.make("pair", {
           notes,
         }),
       );
-    }).pipe(Effect.provide(FetchHttpClient.layer)),
+    }),
   ),
 );

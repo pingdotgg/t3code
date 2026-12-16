@@ -23,7 +23,6 @@ import {
   strictEqual,
   throws
 } from "../utils/assert.ts"
-
 describe("SchemaParser", () => {
   describe("synchronous root callback defects", () => {
     const defect = new Error("callback defect")
@@ -112,6 +111,66 @@ describe("SchemaParser", () => {
           }))
       }
     }
+  })
+
+  describe("element reads", () => {
+    it("an array reads its length and each element once, stopping at the first rejected element", () => {
+      const reads: Array<string> = []
+      const tracked = (items: ReadonlyArray<unknown>) =>
+        new Proxy(items, {
+          get: (target, key, receiver) => {
+            reads.push(String(key))
+            return Reflect.get(target, key, receiver)
+          }
+        })
+      const decode = SchemaParser.decodeUnknownSync(Schema.Array(Schema.String))
+
+      const input = tracked(["a", "b"])
+      const output = decode(input)
+      deepStrictEqual(output, ["a", "b"])
+      assertTrue(output !== input)
+      deepStrictEqual(reads, ["length", "0", "1"])
+
+      reads.length = 0
+      throws(() => decode(tracked(["a", 1, "c", 2])), (error) => {
+        assertSchemaIssueError(error, `Expected string\n  at [1]`)
+      })
+      deepStrictEqual(reads, ["length", "0", "1"])
+
+      reads.length = 0
+      throws(() => decode(tracked(["a", 1, "c", 2]), { errors: "all" }), (error) => {
+        assertSchemaIssueError(error, `Expected string\n  at [1]\nExpected string\n  at [3]`)
+      })
+      deepStrictEqual(reads, ["length", "0", "1", "2", "3"])
+    })
+
+    it.effect("an array keeps unchanged, transformed and suspended elements in order", () =>
+      Effect.gen(function*() {
+        const calls: Array<string> = []
+        const element = Schema.String.pipe(
+          Schema.decode({
+            decode: SchemaGetter.transformEffect((value) => {
+              calls.push(value)
+              if (value === "fail") return Effect.fail(new SchemaIssue.InvalidValue())
+              if (value === "upper") return Effect.succeed(value.toUpperCase())
+              return value === "yield" ? Effect.yieldNow.pipe(Effect.as(value)) : Effect.succeed(value)
+            }),
+            encode: SchemaGetter.passthrough()
+          })
+        )
+        const decode = SchemaParser.decodeUnknownEffect(Schema.Array(element))
+
+        const program = decode(["a", "upper", "yield", "upper", "b"])
+        deepStrictEqual(yield* program, ["a", "UPPER", "yield", "UPPER", "b"])
+        // The returned effect runs again from the first element
+        deepStrictEqual(yield* program, ["a", "UPPER", "yield", "UPPER", "b"])
+        deepStrictEqual(calls, ["a", "upper", "yield", "upper", "b", "a", "upper", "yield", "upper", "b"])
+
+        calls.length = 0
+        const issue = yield* Effect.flip(decode(["a", "yield", "fail", "b"]))
+        strictEqual(SchemaIssue.defaultFormatter(issue), `Expected a valid value\n  at [2]`)
+        deepStrictEqual(calls, ["a", "yield", "fail"])
+      }))
   })
 
   describe("product concurrency", () => {
@@ -563,11 +622,29 @@ describe("SchemaParser", () => {
       assertTrue(Object.hasOwn(output, "_tag"))
     })
 
-    it("decodes inherited Object.prototype properties", () => {
-      const output = SchemaParser.decodeUnknownSync(Schema.Struct({ toString: Schema.Unknown }))({})
+    it("requires Object.prototype field names to be own properties", () => {
+      const schema = Schema.Struct({
+        constructor: Schema.optionalKey(Schema.String),
+        toString: Schema.optional(Schema.String),
+        valueOf: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("default")))
+      })
+      // TypeScript sees inherited members, so compare these runtime results as unknown.
+      deepStrictEqual<unknown>(SchemaParser.decodeUnknownSync(schema)({}), { valueOf: "default" })
+      deepStrictEqual<unknown>(SchemaParser.decodeUnknownSync(schema)(Object.create({ constructor: "inherited" })), {
+        valueOf: "default"
+      })
+      const encodingInput = { constructor: "own", valueOf: "default" }
+      deepStrictEqual<unknown>(SchemaParser.encodeUnknownSync(schema)(encodingInput), encodingInput)
+      assertFalse(SchemaParser.is(schema)({}))
+      assertTrue(SchemaParser.is(schema)({ valueOf: "default" }))
+      const own = { constructor: "own", toString: "own", valueOf: "own" }
+      deepStrictEqual(SchemaParser.decodeUnknownSync(schema)(own), own)
+    })
 
-      strictEqual(output.toString, Object.prototype.toString)
-      assertTrue(Object.hasOwn(output, "toString"))
+    it("reports a missing required Object.prototype field", () => {
+      throws(() => SchemaParser.decodeUnknownSync(Schema.Struct({ toString: Schema.String }))({}), (error) => {
+        assertSchemaIssueError(error, `Missing key\n  at ["toString"]`)
+      })
     })
 
     it("requires __proto__ to be an own property", () => {

@@ -1,6 +1,13 @@
 import type { ProjectId } from "@t3tools/contracts";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
+import {
+  generateSpreadPinOrderKeys,
+  LEADING_ORDER_TIER,
+  pinOrderKeyBetween,
+} from "@t3tools/shared/pinOrderKey";
 import type { EnvironmentThreadShell } from "./models.ts";
+
+export { generateSpreadPinOrderKeys, pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
 
 export interface ThreadSortInput {
   readonly createdAt: string;
@@ -180,78 +187,15 @@ export function getLatestThreadForProject<
   return latest;
 }
 
-const PIN_ORDER_DIGITS = "abcdefghijklmnopqrstuvwxyz";
-
-function isValidPinOrderKey(key: string): boolean {
-  if (key.length === 0) return false;
-  for (const char of key) {
-    if (!PIN_ORDER_DIGITS.includes(char)) return false;
-  }
-  // A trailing minimum digit would leave no room to sort a key immediately
-  // before this one; generators never produce it, so treat it as corrupt.
-  return key.at(-1) !== PIN_ORDER_DIGITS[0];
-}
-
-/** Midpoint of two digit strings interpreted as fractions in (0, 1).
-    "" stands for the open bound on either side. Requires a < b. */
-function pinOrderMidpoint(a: string, b: string): string {
-  if (b !== "" && a >= b) throw new Error("pinOrderMidpoint: bounds out of order");
-  if (b !== "") {
-    let n = 0;
-    while ((a.charAt(n) || PIN_ORDER_DIGITS[0]) === b.charAt(n)) n += 1;
-    if (n > 0) return b.slice(0, n) + pinOrderMidpoint(a.slice(n), b.slice(n));
-  }
-  const digitA = a === "" ? 0 : PIN_ORDER_DIGITS.indexOf(a.charAt(0));
-  const digitB = b === "" ? PIN_ORDER_DIGITS.length : PIN_ORDER_DIGITS.indexOf(b.charAt(0));
-  if (digitB - digitA > 1) {
-    return PIN_ORDER_DIGITS.charAt(Math.round((digitA + digitB) / 2));
-  }
-  if (b.length > 1) return b.charAt(0);
-  return PIN_ORDER_DIGITS.charAt(digitA) + pinOrderMidpoint(a.slice(1), "");
-}
-
-/** Key that sorts strictly between two neighbors; null bounds mean "top of
-    the pinned block" / "bottom of the keyed run". Returns null instead of
-    throwing when existing keys are corrupt or out of order — callers fall
-    back to rewriting the section. */
-export function pinOrderKeyBetween(before: string | null, after: string | null): string | null {
-  const a = before ?? "";
-  const b = after ?? "";
-  if (a !== "" && !isValidPinOrderKey(a)) return null;
-  if (b !== "" && !isValidPinOrderKey(b)) return null;
-  if (b !== "" && a >= b) return null;
-  return pinOrderMidpoint(a, b);
-}
-
-export function generateSpreadPinOrderKeys(count: number): string[] {
-  let width = 2;
-  let space = PIN_ORDER_DIGITS.length ** width;
-  while (space <= (count + 1) * 2) {
-    width += 1;
-    space *= PIN_ORDER_DIGITS.length;
-  }
-  const step = space / (count + 1);
-  const keys: string[] = [];
-  for (let i = 0; i < count; i += 1) {
-    let value = Math.round(step * (i + 1));
-    if (value % PIN_ORDER_DIGITS.length === 0) value += 1;
-    let key = "";
-    for (let digit = 0; digit < width; digit += 1) {
-      key = PIN_ORDER_DIGITS.charAt(value % PIN_ORDER_DIGITS.length) + key;
-      value = Math.floor(value / PIN_ORDER_DIGITS.length);
-    }
-    keys.push(key);
-  }
-  return keys;
-}
-
 export function planPinnedReorder(input: {
   readonly orderedIds: readonly string[];
   /** Include retained keys from hidden rows; only orderedIds receive writes. */
   readonly keysById: ReadonlyMap<string, string | null | undefined>;
   readonly movedId: string;
+  readonly writableIds?: ReadonlySet<string>;
+  readonly topKey?: string | null;
 }): ReadonlyArray<{ readonly id: string; readonly orderKey: string }> {
-  const { orderedIds, keysById, movedId } = input;
+  const { orderedIds, keysById, movedId, writableIds, topKey } = input;
   const visibleIds = new Set(orderedIds);
   const reservedKeys = new Set(
     [...keysById].flatMap(([id, key]) => (!visibleIds.has(id) && key != null ? [key] : [])),
@@ -264,10 +208,43 @@ export function planPinnedReorder(input: {
   const afterKey = afterId != null ? (keysById.get(afterId) ?? null) : null;
   const beforeUsable = beforeId === null || beforeKey != null;
   const afterUsable = afterId === null || afterKey != null;
+  const between = (before: string | null, after: string | null) => {
+    const lower = before === null && topKey && (after === null || topKey < after) ? topKey : before;
+    let key = pinOrderKeyBetween(lower, after);
+    while (key !== null && reservedKeys.has(key)) key = pinOrderKeyBetween(key, after);
+    return key;
+  };
   if (beforeUsable && afterUsable) {
-    let key = pinOrderKeyBetween(beforeKey, afterKey);
-    while (key !== null && reservedKeys.has(key)) key = pinOrderKeyBetween(key, afterKey);
+    const key = between(beforeKey, afterKey);
     if (key !== null) return [{ id: movedId, orderKey: key }];
+  }
+  // Independent environments can give their pins the same key. Split just the smaller
+  // writable side of that tie, so an unrelated offline row can't block the move.
+  if (writableIds && beforeKey !== null && beforeKey === afterKey) {
+    const at = (index: number) => keysById.get(orderedIds[index]!) ?? null;
+    let left = movedIndex - 1;
+    let right = movedIndex + 1;
+    while (left > 0 && at(left - 1) === beforeKey) left--;
+    while (right + 1 < orderedIds.length && at(right + 1) === beforeKey) right++;
+    const sides = [
+      { start: left, end: movedIndex },
+      { start: movedIndex, end: right },
+    ];
+    if (right - movedIndex < movedIndex - left) sides.reverse();
+    for (const { start, end } of sides) {
+      let lower = start === 0 ? null : at(start - 1);
+      const upper = end + 1 === orderedIds.length ? null : at(end + 1);
+      const assignments = [];
+      for (let i = start; i <= end; i++) {
+        const id = orderedIds[i]!;
+        if (!writableIds.has(id)) break;
+        const orderKey = between(lower, upper);
+        if (orderKey === null) break;
+        assignments.push({ id, orderKey });
+        lower = orderKey;
+      }
+      if (assignments.length === end - start + 1) return assignments;
+    }
   }
   const keys = generateSpreadPinOrderKeys(orderedIds.length + reservedKeys.size)
     .filter((key) => !reservedKeys.has(key))
@@ -287,61 +264,221 @@ export function sortPinnedThreadsByOrderKey<
         block merges environments — the tiebreak needs both parts or two
         clients could render equal-key threads in stream-arrival order. */
     readonly environmentId?: string | undefined;
-  },
+  } & GroupedOrderRow,
 >(threads: readonly T[]): T[] {
   if (threads.length < 2) return [...threads];
+  const memberKeys = groupMemberKeys(threads, threads, (thread) => thread.pinOrderKey ?? null);
+  const keyOf = (thread: T) =>
+    memberKeys.has(thread) ? memberKeys.get(thread)! : (thread.pinOrderKey ?? null);
   const keyed: T[] = [];
   const keyless: T[] = [];
+  const keys = new Map<T, string>();
   for (const thread of threads) {
-    (thread.pinOrderKey != null ? keyed : keyless).push(thread);
+    const key = keyOf(thread);
+    if (key === null) keyless.push(thread);
+    else {
+      keys.set(thread, key);
+      keyed.push(thread);
+    }
   }
   const identityTiebreak = (left: T, right: T) =>
     left.id.localeCompare(right.id) ||
     (left.environmentId ?? "").localeCompare(right.environmentId ?? "");
   keyed.sort((left, right) => {
-    const leftKey = left.pinOrderKey!;
-    const rightKey = right.pinOrderKey!;
+    const leftKey = keys.get(left)!;
+    const rightKey = keys.get(right)!;
     return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : identityTiebreak(left, right);
   });
   const timestamps = new Map(
     keyless.map((thread) => [thread, toSortableTimestamp(thread.createdAt) ?? 0]),
   );
+  // Newest first, but a group's keyless members list oldest first at its oldest member's place.
+  const groupTimes = new Map<string, number>();
+  for (const thread of keyless) {
+    if (thread.group)
+      groupTimes.set(
+        thread.group.id,
+        Math.min(groupTimes.get(thread.group.id) ?? Infinity, timestamps.get(thread)!),
+      );
+  }
+  const placeOf = (thread: T) =>
+    thread.group ? groupTimes.get(thread.group.id)! : timestamps.get(thread)!;
   keyless.sort(
     (left, right) =>
-      timestamps.get(right)! - timestamps.get(left)! || identityTiebreak(left, right),
+      placeOf(right) - placeOf(left) ||
+      (left.group?.id ?? "").localeCompare(right.group?.id ?? "") ||
+      timestamps.get(left)! - timestamps.get(right)! ||
+      identityTiebreak(left, right),
   );
   return [...keyed, ...keyless];
 }
 
-export function sortActiveThreadsByOrderKey<
-  T extends {
-    readonly id: string;
-    readonly createdAt: string;
-    readonly unsettledAt?: string | null | undefined;
-    readonly activeOrderKey?: string | null | undefined;
-    readonly environmentId?: string | undefined;
-  },
->(threads: readonly T[]): T[] {
-  if (threads.length < 2) return [...threads];
-  const timestamps = new Map<T, number>();
-  for (const thread of threads) {
-    if (thread.activeOrderKey == null) {
-      timestamps.set(thread, activeThreadAnchorTimestampMs(thread));
+interface GroupedOrderRow {
+  readonly id: string;
+  readonly environmentId?: string | undefined;
+  readonly createdAt: string;
+  readonly archivedAt?: string | null | undefined;
+  readonly group?: { readonly id: string } | null | undefined;
+}
+
+/**
+ * Keys that hold each group at its first member's place. A member without its own key lists below
+ * members created before it and members moved before it was created, so a later move does not
+ * drag it along. `context` adds members outside `threads`, so one that leaves does not move them.
+ */
+function groupMemberKeys<T extends GroupedOrderRow>(
+  threads: readonly T[],
+  context: readonly T[],
+  /** `formedAt` is set for a group's first member: when its second member was created. */
+  ownKey: (thread: T, formedAt?: number) => string | null,
+  firstKey: (thread: T, formedAt: number) => string | null = ownKey,
+  ownKeyAt: (thread: T) => number = () => -Infinity,
+): Map<T, string | null> {
+  const keys = new Map<T, string | null>();
+  if (!threads.some((thread) => thread.group)) return keys;
+  const rowKey = (thread: T) => `${thread.environmentId ?? ""}:${thread.id}`;
+  // A listed copy wins over its context copy: it can carry an unsaved group change.
+  const rows = new Map<string, T>();
+  for (const thread of context)
+    if (thread.group && thread.archivedAt == null) rows.set(rowKey(thread), thread);
+  for (const thread of threads) rows.set(rowKey(thread), thread);
+  const groups = new Map<string, T[]>();
+  for (const thread of rows.values()) {
+    if (!thread.group) continue;
+    const members = groups.get(thread.group.id);
+    if (members) members.push(thread);
+    else groups.set(thread.group.id, [thread]);
+  }
+  const listed = new Set(threads);
+  const createdAt = (thread: T) => toSortableTimestamp(thread.createdAt) ?? 0;
+  const later = (left: string | null, right: string | null) =>
+    left === null || (right !== null && right > left) ? right : left;
+  for (const members of groups.values()) {
+    if (!members.some((thread) => listed.has(thread))) continue;
+    members.sort(
+      (left, right) =>
+        createdAt(left) - createdAt(right) ||
+        left.id.localeCompare(right.id) ||
+        (left.environmentId ?? "").localeCompare(right.environmentId ?? ""),
+    );
+    const first = members[0]!;
+    const formedAt = members.length > 1 ? createdAt(members[1]!) : Number.POSITIVE_INFINITY;
+    const own = members.flatMap((thread) => {
+      const key = thread === first ? ownKey(thread, formedAt) : ownKey(thread);
+      return key === null ? [] : [{ thread, key, at: ownKeyAt(thread) }];
+    });
+    const firstPlace = firstKey(first, formedAt);
+    let floor = own.some((row) => row.thread === first)
+      ? own.reduce((min, row) => (row.key < min ? row.key : min), firstPlace!)
+      : firstPlace;
+    for (const thread of members) {
+      let key = thread === first ? firstPlace : ownKey(thread);
+      // A first member with no place of its own lists like the rest: below the keyed members.
+      if (key === null) {
+        const base = own
+          .filter((row) => row.at < createdAt(thread))
+          .reduce((max, row) => later(max, row.key), floor);
+        // "n" sorts the key just after `base`, with room on both sides for a later drop.
+        key = floor = base === null ? null : `${base}n`;
+      }
+      if (listed.has(thread)) keys.set(thread, key);
     }
   }
+  return keys;
+}
+
+const IMPLIED_KEY_WIDTH = 10;
+const IMPLIED_KEY_MAX_MS = 26 ** IMPLIED_KEY_WIDTH - 1;
+
+/**
+ * Sort key for the Active section. A thread nobody arranged takes an implied key from its
+ * anchor time, newest first, in a tier ahead of every arranged key. A move then only writes
+ * the moved thread, even beside threads whose server is offline.
+ */
+export function activeThreadSortKey(thread: {
+  readonly createdAt: string;
+  readonly unsettledAt?: string | null | undefined;
+  readonly activeOrderKey?: string | null | undefined;
+}): string {
+  if (thread.activeOrderKey != null) return thread.activeOrderKey;
+  return activeOrderKeyAt(activeThreadAnchorTimestampMs(thread));
+}
+
+export function activeOrderKeyAt(timestamp: number): string {
+  let value = IMPLIED_KEY_MAX_MS - Math.min(Math.max(timestamp, 0), IMPLIED_KEY_MAX_MS);
+  let digits = "";
+  for (let index = 0; index < IMPLIED_KEY_WIDTH; index += 1) {
+    digits = String.fromCharCode(97 + (value % 26)) + digits;
+    value = Math.floor(value / 26);
+  }
+  // A trailing "a" leaves no room to place a thread directly above this one.
+  return `${LEADING_ORDER_TIER}${digits}n`;
+}
+
+type ActiveOrderRow = GroupedOrderRow & {
+  readonly unsettledAt?: string | null | undefined;
+  readonly activeOrderKey?: string | null | undefined;
+  readonly activeOrderAt?: string | null | undefined;
+};
+
+/** How a shelf mode places Active threads. */
+export interface ActiveOrder<T> {
+  /** The sort key of an ungrouped thread. */
+  readonly key: (thread: T) => string;
+  /** The place a user gave this thread, or null when none still holds at `since`. */
+  readonly arrangedKey: (thread: T, since: number) => string | null;
+  /** When a group's first thread last returned, as seen when its group formed at `formedAt`. */
+  readonly originAt?: (thread: T, formedAt: number) => number;
+}
+
+const ACTIVE_ORDER: ActiveOrder<ActiveOrderRow> = {
+  key: activeThreadSortKey,
+  arrangedKey: (thread) => thread.activeOrderKey ?? null,
+};
+
+/**
+ * Sort keys for the Active section. A group sits at its first thread's place and does not follow
+ * its members' runs, or move when a member joins. Drop and move planners read these keys so that
+ * they match the listed order. `context` adds the visible threads of other sections, so a member
+ * that settles or snoozes still holds the group's place.
+ */
+export function activeSortKeys<T extends ActiveOrderRow>(
+  threads: readonly T[],
+  order: ActiveOrder<T> = ACTIVE_ORDER,
+  context: readonly T[] = threads,
+): Map<T, string> {
+  // A first thread's return before its group formed supersedes a move saved before that return.
+  const placedAt = (thread: T, formedAt?: number) =>
+    Math.max(
+      activeThreadAnchorTimestampMs(thread),
+      formedAt === undefined ? 0 : (order.originAt?.(thread, formedAt) ?? 0),
+    );
+  const arranged = (thread: T, formedAt?: number) =>
+    order.arrangedKey(thread, placedAt(thread, formedAt));
+  const memberKeys = groupMemberKeys(
+    threads,
+    context,
+    arranged,
+    (thread, formedAt) =>
+      arranged(thread, formedAt) ?? activeOrderKeyAt(placedAt(thread, formedAt)),
+    // A key saved without a time came from before stamps; treat it as older than every member.
+    (thread) => toSortableTimestamp(thread.activeOrderAt ?? undefined) ?? -Infinity,
+  );
+  return new Map(threads.map((thread) => [thread, memberKeys.get(thread) ?? order.key(thread)]));
+}
+
+export function sortActiveThreadsByOrderKey<T extends ActiveOrderRow>(
+  threads: readonly T[],
+  order?: ActiveOrder<T>,
+  context?: readonly T[],
+): T[] {
+  if (threads.length < 2) return [...threads];
+  const keys = activeSortKeys(threads, order, context);
   return [...threads].sort((left, right) => {
-    const leftKey = left.activeOrderKey;
-    const rightKey = right.activeOrderKey;
-    if (leftKey == null && rightKey != null) return -1;
-    if (leftKey != null && rightKey == null) return 1;
-    let order = 0;
-    if (leftKey != null && rightKey != null) {
-      order = leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-    } else {
-      order = timestamps.get(right)! - timestamps.get(left)!;
-    }
+    const leftKey = keys.get(left)!;
+    const rightKey = keys.get(right)!;
     return (
-      order ||
+      (leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0) ||
       left.id.localeCompare(right.id) ||
       (left.environmentId ?? "").localeCompare(right.environmentId ?? "")
     );

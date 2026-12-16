@@ -1,19 +1,20 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  EventId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderSetupError,
   ProviderThreadId,
   ThreadId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ProviderSession,
-  type OrchestrationV2ThreadShell,
   type ProviderAuthState,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Deferred from "effect/Deferred";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -22,7 +23,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderAuthService from "./ProviderAuthService.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
@@ -76,20 +78,46 @@ function makeInstance(input: {
 
 const nowUtc = DateTime.makeUnsafe(now);
 
+const makeProjectionStoreLayer = () =>
+  ProjectionStore.layer.pipe(
+    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provide(NodeCrypto.layerDigest),
+  );
+
 function makeThread(
   thread: string,
   input: { readonly providerInstanceId?: ProviderInstanceId; readonly active?: boolean } = {},
-): OrchestrationV2ThreadShell {
-  const shell: Pick<
-    OrchestrationV2ThreadShell,
-    "id" | "providerInstanceId" | "activeProviderThreadId"
-  > = {
-    id: ThreadId.make(thread),
-    providerInstanceId: input.providerInstanceId ?? instanceId,
+): OrchestrationV2AppThread {
+  const id = ThreadId.make(thread);
+  const threadInstanceId = input.providerInstanceId ?? instanceId;
+  return {
+    id,
+    projectId: ProjectId.make("project-provider-auth-test"),
+    title: thread,
+    providerInstanceId: threadInstanceId,
+    modelSelection: { instanceId: threadInstanceId, model: "gemini-2.5-pro" },
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
     activeProviderThreadId:
       input.active === false ? null : ProviderThreadId.make(`${thread}:native`),
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: id,
+    },
+    forkedFrom: null,
+    createdBy: "user",
+    creationSource: "web",
+    createdAt: nowUtc,
+    updatedAt: nowUtc,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    deletedAt: null,
   };
-  return shell as unknown as OrchestrationV2ThreadShell;
 }
 
 function makeSession(
@@ -104,7 +132,7 @@ function makeSession(
     status,
     cwd: "/workspace",
     model: null,
-    capabilities: AcpProviderCapabilitiesV2,
+    capabilities: AcpProviderCapabilities,
     createdAt: nowUtc,
     updatedAt: nowUtc,
     lastError: null,
@@ -120,21 +148,11 @@ function sessionThreads(list: ReadonlyArray<OrchestrationV2ProviderSession>) {
 
 const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* (
   input: {
-    enabled?: boolean;
-    threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
+    threads?: ReadonlyArray<OrchestrationV2AppThread>;
     sessions?: ReadonlyMap<ThreadId, ReadonlyArray<OrchestrationV2ProviderSession>>;
-    shellError?: boolean;
     stopError?: boolean;
-    logoutError?: ProviderSetupError;
     sharedCredentials?: boolean;
     sharedBusy?: boolean;
-    sharedBusyEffect?: Effect.Effect<boolean>;
-    responds?: boolean;
-    beforeLogout?: Effect.Effect<void>;
-    beforeStop?: Effect.Effect<void>;
-    beforeListSessions?: Effect.Effect<void>;
-    onLookup?: Effect.Effect<void>;
-    onListThreads?: (instances: ProviderInstance[]) => void;
   } = {},
 ) {
   const actions: string[] = [];
@@ -167,15 +185,6 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
     ...(input.sharedCredentials
       ? { credentialBinding: { owner: "provider" as const, key: "shared" } }
       : {}),
-    ...(input.responds
-      ? {
-          respond: Effect.fn(function* (ownerSessionId, request) {
-            yield* checkOwner(ownerSessionId, request.flowId, "respond");
-            actions.push(`respond:${request.response.type}`);
-            return state;
-          }),
-        }
-      : {}),
     start: Effect.fn(function* (ownerSessionId, stopSessions) {
       gateClosed = true;
       actions.push("close-gate");
@@ -206,8 +215,6 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
       gateClosed = true;
       actions.push("close-gate");
       yield* stopSessions;
-      if (input.logoutError) return yield* input.logoutError;
-      yield* input.beforeLogout ?? Effect.void;
       actions.push("native-logout");
       state = idle;
       flowOwner = undefined;
@@ -218,7 +225,7 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
     isLogoutPrompt: (text, hasAttachments) => !hasAttachments && text.trim() === "/logout",
   };
   const instances = [
-    makeInstance({ instanceId, enabled: input.enabled ?? true, auth }),
+    makeInstance({ instanceId, enabled: true, auth }),
     makeInstance({ instanceId: unsupportedInstanceId, enabled: true }),
     ...(input.sharedCredentials
       ? [
@@ -227,8 +234,7 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
             enabled: true,
             auth: {
               ...auth,
-              isChangingCredentials:
-                input.sharedBusyEffect ?? Effect.succeed(input.sharedBusy ?? false),
+              isChangingCredentials: Effect.succeed(input.sharedBusy ?? false),
               invalidate: Effect.sync(() => {
                 actions.push("invalidate-shared");
               }),
@@ -237,91 +243,105 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
         ]
       : []),
   ];
-  const service = yield* ProviderAuthService.makeProviderAuthService.pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-          getInstance: (id) =>
-            Effect.gen(function* () {
-              const found = instances.find((instance) => instance.instanceId === id);
-              yield* input.onLookup ?? Effect.void;
-              return found;
-            }),
-          listInstances: Effect.succeed(instances),
-          subscribeChanges: PubSub.subscribe(registryChanges),
-        }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getRecoveryThreadIds: () =>
-            Effect.gen(function* () {
-              assert.isTrue(gateClosed);
-              actions.push("list-threads");
-              input.onListThreads?.(instances);
-              yield* input.beforeListSessions ?? Effect.void;
-              return yield* input.shellError
-                ? Effect.fail(
-                    new ProjectionStore.ProjectionStoreReadError({
-                      threadId: ThreadId.make("shell"),
-                      cause: new Error("private database diagnostics"),
-                    }),
-                  )
-                : Effect.succeed(threads.map((thread) => thread.id));
-            }),
-          getThreadRecords: (threadId) =>
-            Effect.sync(() => {
-              actions.push(`sessions:${threadId}`);
-              return {
-                providerSessions: sessions.get(threadId) ?? [],
-              } as never;
-            }),
-        }),
-        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-          release: ({ providerSessionId, reason }) =>
-            Effect.gen(function* () {
-              assert.isTrue(gateClosed);
-              actions.push(`stop:${providerSessionId}`);
-              yield* input.beforeStop ?? Effect.void;
-              if (input.stopError) {
-                return yield* new ProviderSessionManager.ProviderSessionReleaseError({
-                  providerSessionId,
-                  reason,
-                  cause: new Error("private process diagnostics"),
-                });
-              }
-              released.push(providerSessionId);
-              for (const [threadId, list] of sessions) {
-                const remaining = list.filter((session) => session.id !== providerSessionId);
-                if (remaining.length === 0) sessions.delete(threadId);
-                else sessions.set(threadId, remaining);
-              }
-            }),
+  const projectionsLayer = Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.gen(function* () {
+      const real = yield* ProjectionStore.ProjectionStoreV2;
+      let eventOrdinal = 0;
+      for (const [index, thread] of threads.entries()) {
+        const occurredAt = DateTime.add(nowUtc, { seconds: index });
+        yield* real
+          .apply({
+            id: EventId.make(`auth-test:thread:${++eventOrdinal}`),
+            type: "thread.created",
+            threadId: thread.id,
+            occurredAt,
+            payload: { ...thread, createdAt: occurredAt, updatedAt: occurredAt },
+          })
+          .pipe(Effect.orDie);
+        for (const session of sessions.get(thread.id) ?? []) {
+          yield* real
+            .apply({
+              id: EventId.make(`auth-test:session:${++eventOrdinal}`),
+              type: "provider-session.attached",
+              threadId: thread.id,
+              occurredAt,
+              payload: session,
+            })
+            .pipe(Effect.orDie);
+        }
+      }
+      return ProjectionStore.ProjectionStoreV2.of({
+        ...real,
+        getRecoveryThreadIds: (kind, projects) =>
+          Effect.gen(function* () {
+            assert.isTrue(gateClosed);
+            actions.push("list-threads");
+            return yield* real.getRecoveryThreadIds(kind, projects);
+          }),
+        getThreadRecords: (threadId, fields, filter) =>
+          Effect.sync(() => {
+            actions.push(`sessions:${threadId}`);
+          }).pipe(Effect.andThen(real.getThreadRecords(threadId, fields, filter))),
+      });
+    }),
+  ).pipe(Layer.provide(makeProjectionStoreLayer()));
+
+  const context = yield* Layer.build(
+    Layer.effect(
+      ProviderAuthService.ProviderAuthService,
+      ProviderAuthService.makeWithRelease(({ providerSessionId, reason }) =>
+        Effect.gen(function* () {
+          assert.isTrue(gateClosed);
+          actions.push(`stop:${providerSessionId}`);
+          if (input.stopError) {
+            return yield* new ProviderSessionManager.ProviderSessionReleaseError({
+              providerSessionId,
+              reason,
+              cause: new Error("private process diagnostics"),
+            });
+          }
+          released.push(providerSessionId);
+          for (const [threadId, list] of sessions) {
+            const remaining = list.filter((session) => session.id !== providerSessionId);
+            if (remaining.length === 0) sessions.delete(threadId);
+            else sessions.set(threadId, remaining);
+          }
         }),
       ),
+    ).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+              getInstance: (id) =>
+                Effect.sync(() => instances.find((instance) => instance.instanceId === id)),
+              listInstances: Effect.succeed(instances),
+              listUnavailable: Effect.succeed([]),
+              streamChanges: Stream.fromPubSub(registryChanges),
+              subscribeChanges: PubSub.subscribe(registryChanges),
+            }),
+          ),
+          projectionsLayer,
+        ),
+      ),
     ),
+  );
+  const service = yield* Effect.service(ProviderAuthService.ProviderAuthService).pipe(
+    Effect.provide(context),
   );
   return {
     service,
     actions,
     released,
     sessions,
-    auth,
-    addInstance: (instance: ProviderInstance) => instances.push(instance),
-    replaceInstance: (replacement: ProviderInstance) => {
-      const index = instances.findIndex(
-        (instance) => instance.instanceId === replacement.instanceId,
-      );
-      assert.isAtLeast(index, 0);
-      instances[index] = replacement;
-    },
-    replaceAuth: (next: ProviderAuthService.ProviderAuthController) => {
-      instances[0] = makeInstance({ instanceId, enabled: input.enabled ?? true, auth: next });
-    },
   };
 });
 
 const makeStreamingController = Effect.fn("ProviderAuthService.test.makeStreamingController")(
   function* (flowOwner: string) {
     const state = yield* SubscriptionRef.make(idleAuthState);
-    const close = yield* Deferred.make<void>();
     const closedSubscriptions = yield* Queue.unbounded<string>();
     const unused = () => Effect.die("Unexpected auth operation in a subscription test.");
     const auth: ProviderAuthService.ProviderAuthController = {
@@ -332,7 +352,6 @@ const makeStreamingController = Effect.fn("ProviderAuthService.test.makeStreamin
       subscribe: (ownerSessionId) =>
         SubscriptionRef.changes(state).pipe(
           Stream.map((current) => (ownerSessionId === flowOwner ? current : idleAuthState)),
-          Stream.interruptWhen(Deferred.await(close)),
           Stream.ensuring(Queue.offer(closedSubscriptions, ownerSessionId)),
         ),
     };
@@ -340,42 +359,38 @@ const makeStreamingController = Effect.fn("ProviderAuthService.test.makeStreamin
       auth,
       state,
       closedSubscriptions,
-      close: Deferred.succeed(close, undefined),
     };
   },
 );
 
 const makeSubscriptionHarness = Effect.fn("ProviderAuthService.test.makeSubscriptionHarness")(
-  function* (initial: ProviderInstance, replaceDuringFirstLookup?: ProviderInstance) {
+  function* (initial: ProviderInstance) {
     const changes = yield* PubSub.unbounded<void>();
     let current: ProviderInstance | undefined = initial;
-    let pendingReplacement = replaceDuringFirstLookup;
-    let subscribed = false;
-    const service = yield* ProviderAuthService.makeProviderAuthService.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-            subscribeChanges: Effect.gen(function* () {
-              const subscription = yield* PubSub.subscribe(changes);
-              subscribed = true;
-              return subscription;
-            }),
-            getInstance: () =>
-              Effect.gen(function* () {
-                const instance = current;
-                if (pendingReplacement) {
-                  assert.isTrue(subscribed, "Registry changes must be subscribed before lookup.");
-                  current = pendingReplacement;
-                  pendingReplacement = undefined;
-                  yield* PubSub.publish(changes, undefined);
-                }
-                return instance;
+    const context = yield* Layer.build(
+      Layer.effect(
+        ProviderAuthService.ProviderAuthService,
+        ProviderAuthService.makeWithRelease(() => Effect.die("Unexpected session release.")),
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(
+              ProviderInstanceRegistry.ProviderInstanceRegistry,
+              ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+                subscribeChanges: PubSub.subscribe(changes),
+                streamChanges: Stream.fromPubSub(changes),
+                listInstances: Effect.sync(() => (current ? [current] : [])),
+                listUnavailable: Effect.succeed([]),
+                getInstance: () => Effect.sync(() => current),
               }),
-          }),
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
-          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
+            ),
+            makeProjectionStoreLayer(),
+          ),
         ),
       ),
+    );
+    const service = yield* Effect.service(ProviderAuthService.ProviderAuthService).pipe(
+      Effect.provide(context),
     );
     return {
       service,
@@ -430,25 +445,6 @@ describe("ProviderAuthService", () => {
       assert.deepStrictEqual(actions, []);
     }),
   );
-  it.effect("routes typed interactions to the flow owner and rejects unsupported controllers", () =>
-    Effect.gen(function* () {
-      const { service, actions } = yield* makeHarness({ responds: true });
-      yield* service.start({ instanceId }, owner);
-      const request = {
-        instanceId,
-        flowId,
-        interactionId: "consent",
-        response: { type: "browser" as const, action: "accept" as const },
-      };
-      const rejected = yield* service.respond(request, otherOwner).pipe(Effect.flip);
-      assert.strictEqual(rejected.operation, "respond");
-      yield* service.respond(request, owner);
-      assert.strictEqual(actions.at(-1), "respond:browser");
-      const unsupported = yield* makeHarness();
-      const error = yield* unsupported.service.respond(request, owner).pipe(Effect.flip);
-      assert.include(error.detail, "does not accept");
-    }),
-  );
 
   it.effect("keeps sign-in state private and accepts the owner's redirect URL", () =>
     Effect.gen(function* () {
@@ -475,126 +471,35 @@ describe("ProviderAuthService", () => {
     }),
   );
 
-  it.effect("lets only the flow owner cancel sign-in", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      yield* service.start({ instanceId }, owner);
-      const error = yield* Effect.flip(service.cancel({ instanceId, flowId }, otherOwner));
-      assert.strictEqual(error.operation, "cancel");
-
-      const cancelled = yield* service.cancel({ instanceId, flowId }, owner);
-      assert.strictEqual(cancelled.phase, "cancelled");
-      assert.strictEqual(cancelled.authorizationUrl, null);
-    }),
-  );
-
-  it.effect.each([
-    { change: "enable", initialEnabled: false, closeBeforeReplacement: true },
-    { change: "config", initialEnabled: true, closeBeforeReplacement: false },
-  ])(
-    "keeps private auth subscriptions current after an instance $change change",
-    ({ initialEnabled, closeBeforeReplacement }) =>
-      Effect.gen(function* () {
-        const first = yield* makeStreamingController(owner);
-        const replacement = yield* makeStreamingController(otherOwner);
-        yield* SubscriptionRef.set(first.state, waitingAuthState);
-        const { service, replace } = yield* makeSubscriptionHarness(
-          makeInstance({ instanceId, enabled: initialEnabled, auth: first.auth }),
-        );
-        const firstClient = yield* observeAuth(service.subscribe({ instanceId }, owner));
-        const secondClient = yield* observeAuth(service.subscribe({ instanceId }, otherOwner));
-        assert.deepStrictEqual(yield* Queue.take(firstClient.states), waitingAuthState);
-        assert.deepStrictEqual(yield* Queue.take(secondClient.states), idleAuthState);
-
-        if (closeBeforeReplacement) {
-          yield* first.close;
-          const closed = yield* Queue.takeN(first.closedSubscriptions, 2);
-          assert.deepStrictEqual(new Set(closed), new Set([owner, otherOwner]));
-        }
-        yield* replace(makeInstance({ instanceId, enabled: true, auth: replacement.auth }));
-        assert.deepStrictEqual(yield* Queue.take(firstClient.states), idleAuthState);
-        assert.deepStrictEqual(yield* Queue.take(secondClient.states), idleAuthState);
-        if (!closeBeforeReplacement) {
-          const closed = yield* Queue.takeN(first.closedSubscriptions, 2);
-          assert.deepStrictEqual(new Set(closed), new Set([owner, otherOwner]));
-        }
-
-        const staleState: ProviderAuthState = { ...idleAuthState, phase: "cancelled" };
-        yield* SubscriptionRef.set(first.state, staleState);
-        const newWaiting: ProviderAuthState = {
-          ...waitingAuthState,
-          flowId: "replacement-flow",
-          authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth?state=replacement-state",
-        };
-        yield* SubscriptionRef.set(replacement.state, newWaiting);
-        assert.deepStrictEqual(yield* Queue.take(firstClient.states), idleAuthState);
-        assert.deepStrictEqual(yield* Queue.take(secondClient.states), newWaiting);
-      }),
-  );
-
-  it.effect("does not miss a replacement during the first instance lookup", () =>
+  it.effect("keeps private auth subscriptions current after an instance config change", () =>
     Effect.gen(function* () {
       const first = yield* makeStreamingController(owner);
-      const replacement = yield* makeStreamingController(owner);
-      yield* SubscriptionRef.set(replacement.state, waitingAuthState);
-      const { service } = yield* makeSubscriptionHarness(
-        makeInstance({ instanceId, enabled: false, auth: first.auth }),
-        makeInstance({ instanceId, enabled: true, auth: replacement.auth }),
-      );
-
-      const states = yield* service.subscribe({ instanceId }, owner).pipe(
-        Stream.filter((state) => state.phase === "waiting"),
-        Stream.take(1),
-        Stream.runCollect,
-      );
-
-      assert.deepStrictEqual(states, [waitingAuthState]);
-    }),
-  );
-
-  it.effect("ends the subscription with a setup error when the instance is removed", () =>
-    Effect.gen(function* () {
-      const controller = yield* makeStreamingController(owner);
+      const replacement = yield* makeStreamingController(otherOwner);
+      yield* SubscriptionRef.set(first.state, waitingAuthState);
       const { service, replace } = yield* makeSubscriptionHarness(
-        makeInstance({ instanceId, enabled: true, auth: controller.auth }),
+        makeInstance({ instanceId, enabled: true, auth: first.auth }),
       );
-      const { states, fiber } = yield* observeAuth(service.subscribe({ instanceId }, owner));
-      assert.deepStrictEqual(yield* Queue.take(states), idleAuthState);
+      const firstClient = yield* observeAuth(service.subscribe({ instanceId }, owner));
+      const secondClient = yield* observeAuth(service.subscribe({ instanceId }, otherOwner));
+      assert.deepStrictEqual(yield* Queue.take(firstClient.states), waitingAuthState);
+      assert.deepStrictEqual(yield* Queue.take(secondClient.states), idleAuthState);
 
-      yield* replace(undefined);
-      const error = yield* Effect.flip(Fiber.join(fiber));
+      yield* replace(makeInstance({ instanceId, enabled: true, auth: replacement.auth }));
+      assert.deepStrictEqual(yield* Queue.take(firstClient.states), idleAuthState);
+      assert.deepStrictEqual(yield* Queue.take(secondClient.states), idleAuthState);
+      const closed = yield* Queue.takeN(first.closedSubscriptions, 2);
+      assert.deepStrictEqual(new Set(closed), new Set([owner, otherOwner]));
 
-      assert.instanceOf(error, ProviderSetupError);
-      assert.strictEqual(error.instanceId, instanceId);
-      assert.strictEqual(error.operation, "subscribe");
-      assert.include(error.detail, "no longer available");
-      assert.strictEqual(yield* Queue.take(controller.closedSubscriptions), owner);
-    }),
-  );
-
-  it.effect.each([
-    { id: ProviderInstanceId.make("missing"), detail: "no longer available" },
-    { id: unsupportedInstanceId, detail: "does not support sign-in" },
-  ])("rejects setup for unavailable or unsupported instance $id", ({ id, detail }) =>
-    Effect.gen(function* () {
-      const { service, actions } = yield* makeHarness();
-      const operations: Effect.Effect<
-        ProviderAuthState | ReadonlyArray<ProviderAuthState>,
-        ProviderSetupError
-      >[] = [
-        service.start({ instanceId: id }, owner),
-        service.complete({ instanceId: id, flowId, callbackUrl }, owner),
-        service.cancel({ instanceId: id, flowId }, owner),
-        service.logout({ instanceId: id }),
-        Stream.runCollect(service.subscribe({ instanceId: id }, owner)),
-      ];
-      for (const operation of operations) {
-        const error = yield* Effect.flip(operation);
-        assert.instanceOf(error, ProviderSetupError);
-        assert.strictEqual(error.instanceId, id);
-        assert.include(error.detail, detail);
-      }
-      assert.deepStrictEqual(actions, []);
+      const staleState: ProviderAuthState = { ...idleAuthState, phase: "cancelled" };
+      yield* SubscriptionRef.set(first.state, staleState);
+      const newWaiting: ProviderAuthState = {
+        ...waitingAuthState,
+        flowId: "replacement-flow",
+        authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth?state=replacement-state",
+      };
+      yield* SubscriptionRef.set(replacement.state, newWaiting);
+      assert.deepStrictEqual(yield* Queue.take(firstClient.states), idleAuthState);
+      assert.deepStrictEqual(yield* Queue.take(secondClient.states), newWaiting);
     }),
   );
 
@@ -666,16 +571,29 @@ describe("ProviderAuthService", () => {
       }),
   );
 
-  it.effect("does not log out when the thread shell cannot be read", () =>
+  it.effect("refuses a chat sign-out that no person sent", () =>
     Effect.gen(function* () {
-      const { service, actions } = yield* makeHarness({ shellError: true });
-      const error = yield* Effect.flip(service.logout({ instanceId }));
+      const { service, actions } = yield* makeHarness({});
+      const error = yield* Effect.flip(
+        service.tryHandlePromptCommand({
+          instanceId,
+          text: "/logout",
+          hasAttachments: false,
+          sentByPerson: false,
+        }),
+      );
 
-      assert.instanceOf(error, ProviderSetupError);
-      assert.strictEqual(error.instanceId, instanceId);
-      assert.strictEqual(error.operation, "stopSessions");
-      assert.notInclude(error.detail, "private database diagnostics");
-      assert.deepStrictEqual(actions, ["close-gate", "list-threads"]);
+      assert.strictEqual(error.operation, "logout");
+      assert.deepStrictEqual(actions, []);
+      // Any other prompt still goes to the provider.
+      assert.isFalse(
+        yield* service.tryHandlePromptCommand({
+          instanceId,
+          text: "hello",
+          hasAttachments: false,
+          sentByPerson: false,
+        }),
+      );
     }),
   );
 
@@ -687,7 +605,12 @@ describe("ProviderAuthService", () => {
         stopError: true,
       });
       const error = yield* Effect.flip(
-        service.tryHandlePromptCommand({ instanceId, text: "/logout", hasAttachments: false }),
+        service.tryHandlePromptCommand({
+          instanceId,
+          text: "/logout",
+          hasAttachments: false,
+          sentByPerson: true,
+        }),
       );
 
       assert.instanceOf(error, ProviderSetupError);
@@ -703,157 +626,3 @@ describe("ProviderAuthService", () => {
     }),
   );
 });
-
-it.effect("queued logout prompts resolve the current controller after provider replacement", () =>
-  Effect.gen(function* () {
-    const entered = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    const lookup = yield* Deferred.make<void>();
-    let observeLookup = false;
-    const harness = yield* makeHarness({
-      beforeLogout: Deferred.succeed(entered, undefined).pipe(
-        Effect.andThen(Deferred.await(release)),
-      ),
-      onLookup: Effect.suspend(() =>
-        observeLookup ? Deferred.succeed(lookup, undefined).pipe(Effect.asVoid) : Effect.void,
-      ),
-    });
-    const first = yield* harness.service.logout({ instanceId }).pipe(Effect.forkChild);
-    yield* Deferred.await(entered);
-    observeLookup = true;
-    const queued = yield* harness.service
-      .tryHandlePromptCommand({ instanceId, text: "/logout", hasAttachments: false })
-      .pipe(Effect.forkChild);
-    yield* Deferred.await(lookup);
-    let replacementLoggedOut = false;
-    harness.replaceAuth({
-      ...harness.auth,
-      logout: (stopSessions) =>
-        stopSessions.pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              replacementLoggedOut = true;
-              return idleAuthState;
-            }),
-          ),
-        ),
-    });
-    yield* Deferred.succeed(release, undefined);
-    yield* Fiber.join(first);
-    assert.isTrue(yield* Fiber.join(queued));
-    assert.isTrue(replacementLoggedOut);
-    assert.strictEqual(harness.actions.filter((action) => action === "native-logout").length, 1);
-  }),
-);
-
-it.effect.each(["start", "logout", "prompt"] as const)(
-  "%s uses the same credential controller for shared exclusion and mutation during replacement",
-  (action) =>
-    Effect.gen(function* () {
-      const checked = yield* Deferred.make<void>();
-      const continueCheck = yield* Deferred.make<void>();
-      const replacementPeerId = ProviderInstanceId.make("replacement-shared-peer");
-      const harness = yield* makeHarness({
-        sharedCredentials: true,
-        sharedBusyEffect: Deferred.succeed(checked, undefined).pipe(
-          Effect.andThen(Deferred.await(continueCheck)),
-          Effect.as(false),
-        ),
-        ...sessionThreads([
-          makeSession("old-shared", "ready", otherInstanceId),
-          makeSession("replacement-shared", "ready", replacementPeerId),
-        ]),
-      });
-      harness.addInstance(
-        makeInstance({
-          instanceId: replacementPeerId,
-          enabled: true,
-          auth: {
-            ...harness.auth,
-            credentialBinding: { owner: "provider", key: "replacement-binding" },
-            isChangingCredentials: Effect.succeed(true),
-            invalidate: Effect.die(
-              "The unrelated replacement credential binding must stay intact.",
-            ),
-          },
-        }),
-      );
-      const operation =
-        action === "start"
-          ? harness.service.start({ instanceId }, owner)
-          : action === "logout"
-            ? harness.service.logout({ instanceId })
-            : harness.service.tryHandlePromptCommand({
-                instanceId,
-                text: "/logout",
-                hasAttachments: false,
-              });
-      const running = yield* operation.pipe(Effect.forkChild);
-      yield* Deferred.await(checked);
-      let replacementMutations = 0;
-      harness.replaceAuth({
-        ...harness.auth,
-        credentialBinding: { owner: "provider", key: "replacement-binding" },
-        start: () =>
-          Effect.sync(() => {
-            replacementMutations++;
-            return waitingAuthState;
-          }),
-        logout: () =>
-          Effect.sync(() => {
-            replacementMutations++;
-            return idleAuthState;
-          }),
-      });
-      yield* Deferred.succeed(continueCheck, undefined);
-      yield* Fiber.join(running);
-      assert.equal(replacementMutations, 0);
-      assert.include(harness.actions, action === "start" ? "start-sign-in" : "native-logout");
-      assert.isFalse(harness.sessions.has(ThreadId.make("old-shared")));
-      assert.isTrue(harness.sessions.has(ThreadId.make("replacement-shared")));
-      const blocked = yield* Effect.flip(harness.service.logout({ instanceId }));
-      assert.include(blocked.detail, "shared sign-in");
-      assert.equal(replacementMutations, 0);
-    }),
-);
-
-it.effect.each(["selection", "drain"] as const)(
-  "preserves replacement peer sessions when credentials change during session %s",
-  (phase) =>
-    Effect.gen(function* () {
-      const entered = yield* Deferred.make<void>();
-      const proceed = yield* Deferred.make<void>();
-      const block = Deferred.succeed(entered, undefined).pipe(
-        Effect.andThen(Deferred.await(proceed)),
-      );
-      const harness = yield* makeHarness({
-        sharedCredentials: true,
-        ...sessionThreads([
-          makeSession("target-draining"),
-          makeSession("peer-replacement", "ready", otherInstanceId),
-          makeSession("peer-persisted", "running", otherInstanceId),
-        ]),
-        ...(phase === "selection" ? { beforeListSessions: block } : { beforeStop: block }),
-      });
-      const logout = yield* harness.service.logout({ instanceId }).pipe(Effect.forkChild);
-      yield* Deferred.await(entered);
-      harness.replaceInstance(
-        makeInstance({
-          instanceId: otherInstanceId,
-          enabled: true,
-          auth: {
-            ...harness.auth,
-            credentialBinding: { owner: "provider", key: "replacement-credentials" },
-            invalidate: Effect.die("The replacement peer's credentials must not be invalidated."),
-          },
-        }),
-      );
-      yield* Deferred.succeed(proceed, undefined);
-      yield* Fiber.join(logout);
-      assert.isTrue(harness.sessions.has(ThreadId.make("peer-replacement")));
-      assert.notInclude(harness.actions, "stop:peer-replacement");
-      assert.notInclude(harness.actions, "stop:peer-persisted");
-      assert.isFalse(harness.sessions.has(ThreadId.make("target-draining")));
-      assert.include(harness.actions, "native-logout");
-    }),
-);

@@ -1,22 +1,24 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadTitleRegenerationOutcome } from "@t3tools/contracts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { type M, msg, plural, part } from "gt-react";
 
 import { stackedThreadToast } from "./ui/toast";
 
 type TitleRegenerationResult = AtomCommandResult<ThreadTitleRegenerationOutcome | null, unknown>;
 
-function failureMessage(result: TitleRegenerationResult): string | null {
+function failureMessage(result: TitleRegenerationResult, m: M): string | null {
   if (result._tag === "Failure") {
     if (isAtomCommandInterrupted(result)) return null;
     const error = squashAtomCommandFailure(result);
-    return error instanceof Error ? error.message : "An error occurred.";
+    return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
   }
   return result.value?.status === "failed"
-    ? (result.value.message ?? "Title generation failed.")
+    ? (result.value.message ?? m(msg("Title generation failed.")))
     : null;
 }
 
@@ -24,9 +26,9 @@ function isKept(result: TitleRegenerationResult): boolean {
   return result._tag === "Success" && result.value?.status === "unchanged";
 }
 
-export function titleRegenerationToast(results: ReadonlyArray<TitleRegenerationResult>) {
+export function titleRegenerationToast(results: ReadonlyArray<TitleRegenerationResult>, m: M) {
   const failures = results.flatMap((result) => {
-    const message = failureMessage(result);
+    const message = failureMessage(result, m);
     return message === null ? [] : [message];
   });
   if (failures.length > 0) {
@@ -34,8 +36,16 @@ export function titleRegenerationToast(results: ReadonlyArray<TitleRegenerationR
       type: "error",
       title:
         results.length === 1
-          ? "Failed to regenerate thread title"
-          : `Failed to regenerate ${failures.length} of ${results.length} thread titles`,
+          ? m(msg("Failed to regenerate thread title"))
+          : m(
+              msg`${plural(
+                { total: results.length },
+                {
+                  one: part`Failed to regenerate ${{ failed: failures.length }} of ${{ total: results.length }} thread titles`,
+                  other: part`Failed to regenerate ${{ failed: failures.length }} of ${{ total: results.length }} thread titles`,
+                },
+              )}`,
+            ),
       description: failures[0],
     });
   }
@@ -44,16 +54,27 @@ export function titleRegenerationToast(results: ReadonlyArray<TitleRegenerationR
   if (results.length === 1) {
     return stackedThreadToast({
       type: "info",
-      title: "Title kept",
-      description: "The current title already fits this thread.",
+      title: m(msg("Title kept")),
+      description: m(msg("The current title already fits this thread.")),
     });
   }
   return stackedThreadToast({
     type: "info",
-    title: kept === results.length ? "Titles kept" : `Kept ${kept} of ${results.length} titles`,
+    title:
+      kept === results.length
+        ? m(msg("Titles kept"))
+        : m(
+            msg`${plural(
+              { total: results.length },
+              {
+                one: part`Kept ${{ kept }} of ${{ total: results.length }} titles`,
+                other: part`Kept ${{ kept }} of ${{ total: results.length }} titles`,
+              },
+            )}`,
+          ),
     description:
       kept === results.length
-        ? "The current titles already fit these threads."
-        : "Those titles already fit their threads.",
+        ? m(msg("The current titles already fit these threads."))
+        : m(msg("Those titles already fit their threads.")),
   });
 }

@@ -96,6 +96,29 @@ export const IssueState = Schema.Literals(["CLOSED", "OPEN"])
 export type IssueState = typeof IssueState.Type
 
 /**
+ * The possible state reasons of an issue.
+ *
+ * - `COMPLETED`: An issue that has been closed as completed
+ * - `DUPLICATE`: An issue that has been closed as a duplicate.
+ * - `NOT_PLANNED`: An issue that has been closed as not planned
+ * - `REOPENED`: An issue that has been reopened
+ */
+export const IssueStateReason = Schema.Literals(["COMPLETED", "DUPLICATE", "NOT_PLANNED", "REOPENED"])
+export type IssueStateReason = typeof IssueStateReason.Type
+
+/**
+ * The possible states for a merge queue entry.
+ *
+ * - `AWAITING_CHECKS`: The entry is currently waiting for checks to pass.
+ * - `LOCKED`: The entry is currently locked.
+ * - `MERGEABLE`: The entry is currently mergeable.
+ * - `QUEUED`: The entry is currently queued.
+ * - `UNMERGEABLE`: The entry is currently unmergeable.
+ */
+export const MergeQueueEntryState = Schema.Literals(["AWAITING_CHECKS", "LOCKED", "MERGEABLE", "QUEUED", "UNMERGEABLE"])
+export type MergeQueueEntryState = typeof MergeQueueEntryState.Type
+
+/**
  * Detailed status information about a pull request merge.
  *
  * - `BEHIND`: The head ref is out of date.
@@ -119,6 +142,16 @@ export type MergeStateStatus = typeof MergeStateStatus.Type
  */
 export const MergeableState = Schema.Literals(["CONFLICTING", "MERGEABLE", "UNKNOWN"])
 export type MergeableState = typeof MergeableState.Type
+
+/**
+ * Array of allowed merge methods. Allowed values include `merge`, `squash`, and `rebase`. At least one option must be enabled.
+ *
+ * - `MERGE`: Add all commits from the head branch to the base branch with a merge commit.
+ * - `REBASE`: Add all commits from the head branch onto the base branch individually.
+ * - `SQUASH`: Combine all commits from the head branch into a single commit in the base branch.
+ */
+export const PullRequestAllowedMergeMethods = Schema.Literals(["MERGE", "REBASE", "SQUASH"])
+export type PullRequestAllowedMergeMethods = typeof PullRequestAllowedMergeMethods.Type
 
 /**
  * The possible methods for updating a pull request's head branch with the base branch.
@@ -191,13 +224,55 @@ export type ReactionContent = typeof ReactionContent.Type
  *
  * - `ADMIN`: Can read, clone, and push to this repository. Can also manage issues, pull requests, and repository settings, including adding collaborators
  * - `MAINTAIN`: Can read, clone, and push to this repository. They can also manage issues, pull requests, and some repository settings
+ * - `MODERATE`: Can read and clone this repository. Can also moderate and edit issues and manage pull requests without write access
  * - `READ`: Can read and clone this repository. Can also open and comment on issues and pull requests
  * - `TRIAGE`: Can read and clone this repository. Can also manage issues and pull requests
- * - `TRIAGE_PLUS`: Can read and clone this repository. Can also manage issues and pull requests, plus additional triage abilities
+ * - `TRIAGE_PLUS`: Can read and clone this repository. Can also moderate and edit issues and manage pull requests without write access Deprecated: TRIAGE_PLUS has been renamed to MODERATE. Use MODERATE instead. Removal on 2027-04-01 UTC.
  * - `WRITE`: Can read, clone, and push to this repository. Can also manage issues and pull requests
  */
-export const RepositoryPermission = Schema.Literals(["ADMIN", "MAINTAIN", "READ", "TRIAGE", "TRIAGE_PLUS", "WRITE"])
+export const RepositoryPermission = Schema.Literals(["ADMIN", "MAINTAIN", "MODERATE", "READ", "TRIAGE", "TRIAGE_PLUS", "WRITE"])
 export type RepositoryPermission = typeof RepositoryPermission.Type
+
+/**
+ * The rule types supported in rulesets
+ *
+ * - `AUTHORIZATION`: Authorization
+ * - `BRANCH_NAME_PATTERN`: Branch name pattern
+ * - `CODE_COVERAGE`: Enforce minimum line coverage thresholds on pull requests. This rule evaluates uploaded coverage data but does not wait for coverage uploads. To ensure coverage is evaluated before merging, make each status check associated with a coverage upload a required status check.
+ * - `CODE_QUALITY`: Choose which severity levels of code quality results should block pull request merges. When configured, a code quality analysis must be done on the pull request before the changes can be merged.
+ * - `CODE_SCANNING`: Choose which tools must provide code scanning results before the reference is updated. When configured, code scanning must be enabled and have results for both the commit and the reference being updated.
+ * - `COMMITTER_EMAIL_PATTERN`: Committer email pattern
+ * - `COMMIT_AUTHOR_EMAIL_PATTERN`: Commit author email pattern
+ * - `COMMIT_MESSAGE_PATTERN`: Commit message pattern
+ * - `COPILOT_CODE_REVIEW`: Request Copilot code review for new pull requests automatically if the author has access to Copilot code review and AI credits.
+ * - `CREATION`: Only allow users with bypass permission to create matching refs.
+ * - `DELETION`: Only allow users with bypass permissions to delete matching refs.
+ * - `FILE_EXTENSION_RESTRICTION`: Prevent commits that include files with specified file extensions from being pushed to the commit graph.
+ * - `FILE_PATH_RESTRICTION`: Prevent commits that include changes in specified file and folder paths from being pushed to the commit graph. This includes absolute paths that contain file names.
+ * - `LICENSE_COMPLIANCE_SCANNING`: Enforce any added or changed dependencies to comply with the organization's license policy.
+ * - `LOCK_BRANCH`: Branch is read-only. Users cannot push to the branch.
+ * - `MAX_FILE_PATH_LENGTH`: Prevent commits that include file paths that exceed the specified character limit from being pushed to the commit graph.
+ * - `MAX_FILE_SIZE`: Prevent commits with individual files that exceed the specified limit from being pushed to the commit graph.
+ * - `MAX_REF_UPDATES`: Max ref updates
+ * - `MERGE_QUEUE`: Merges must be performed via a merge queue.
+ * - `MERGE_QUEUE_LOCKED_REF`: Merge queue locked ref
+ * - `NON_FAST_FORWARD`: Prevent users with push access from force pushing to refs.
+ * - `PULL_REQUEST`: Require all commits be made to a non-target branch and submitted via a pull request before they can be merged.
+ * - `REQUIRED_DEPLOYMENTS`: Choose which environments must be successfully deployed to before refs can be pushed into a ref that matches this rule.
+ * - `REQUIRED_LINEAR_HISTORY`: Prevent merge commits from being pushed to matching refs.
+ * - `REQUIRED_REVIEW_THREAD_RESOLUTION`: When enabled, all conversations on code must be resolved before a pull request can be merged into a branch that matches this rule.
+ * - `REQUIRED_SIGNATURES`: Commits pushed to matching refs must have verified signatures.
+ * - `REQUIRED_STATUS_CHECKS`: Choose which status checks must pass before the ref is updated. When enabled, commits must first be pushed to another ref where the checks pass.
+ * - `REQUIRED_WORKFLOW_STATUS_CHECKS`: Require all commits be made to a non-target branch and submitted via a pull request and required workflow checks to pass before they can be merged.
+ * - `SECRET_SCANNING`: Secret scanning
+ * - `TAG`: Tag
+ * - `TAG_NAME_PATTERN`: Tag name pattern
+ * - `UPDATE`: Only allow users with bypass permission to update matching refs.
+ * - `WORKFLOWS`: Require all changes made to a targeted branch to pass the specified workflows before they can be merged.
+ * - `WORKFLOW_UPDATES`: Workflow files cannot be modified.
+ */
+export const RepositoryRuleType = Schema.Literals(["AUTHORIZATION", "BRANCH_NAME_PATTERN", "CODE_COVERAGE", "CODE_QUALITY", "CODE_SCANNING", "COMMITTER_EMAIL_PATTERN", "COMMIT_AUTHOR_EMAIL_PATTERN", "COMMIT_MESSAGE_PATTERN", "COPILOT_CODE_REVIEW", "CREATION", "DELETION", "FILE_EXTENSION_RESTRICTION", "FILE_PATH_RESTRICTION", "LICENSE_COMPLIANCE_SCANNING", "LOCK_BRANCH", "MAX_FILE_PATH_LENGTH", "MAX_FILE_SIZE", "MAX_REF_UPDATES", "MERGE_QUEUE", "MERGE_QUEUE_LOCKED_REF", "NON_FAST_FORWARD", "PULL_REQUEST", "REQUIRED_DEPLOYMENTS", "REQUIRED_LINEAR_HISTORY", "REQUIRED_REVIEW_THREAD_RESOLUTION", "REQUIRED_SIGNATURES", "REQUIRED_STATUS_CHECKS", "REQUIRED_WORKFLOW_STATUS_CHECKS", "SECRET_SCANNING", "TAG", "TAG_NAME_PATTERN", "UPDATE", "WORKFLOWS", "WORKFLOW_UPDATES"])
+export type RepositoryRuleType = typeof RepositoryRuleType.Type
 
 /**
  * The possible commit status states.
@@ -232,6 +307,12 @@ export const EnablePullRequestAutoMergeInput = Schema.Struct({
   /** The expected head OID of the pull request. */
   expectedHeadOid: Schema.optional(Schema.NullOr(GitObjectID)),
   /**
+   * Enable auto-merge for this pull request and any eligible pull requests below it in the stack.
+   *
+   * @default false
+   */
+  includeStack: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /**
    * The merge method to use. If omitted, defaults to `MERGE`. NOTE: when merging
    * with a merge queue any input value for merge method is ignored.
    *
@@ -242,6 +323,19 @@ export const EnablePullRequestAutoMergeInput = Schema.Struct({
   pullRequestId: ID
 })
 export interface EnablePullRequestAutoMergeInput extends Schema.Struct.Type<typeof EnablePullRequestAutoMergeInput.fields> {}
+
+/** Autogenerated input type of EnqueuePullRequest */
+export const EnqueuePullRequestInput = Schema.Struct({
+  /** A unique identifier for the client performing the mutation. */
+  clientMutationId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The expected head OID of the pull request. */
+  expectedHeadOid: Schema.optional(Schema.NullOr(GitObjectID)),
+  /** Add the pull request to the front of the queue. */
+  jump: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** The ID of the pull request to enqueue. */
+  pullRequestId: ID
+})
+export interface EnqueuePullRequestInput extends Schema.Struct.Type<typeof EnqueuePullRequestInput.fields> {}
 
 /** Autogenerated input type of MergePullRequest */
 export const MergePullRequestInput = Schema.Struct({
@@ -298,10 +392,26 @@ export interface UpdateRefsInput extends Schema.Struct.Type<typeof UpdateRefsInp
 export declare namespace Typename {
   /** Every possible `__typename` of interface `Actor`. */
   export type Actor = "Bot" | "EnterpriseUserAccount" | "Mannequin" | "Organization" | "User"
+  /** Every possible `__typename` of union `Assignee`. */
+  export type Assignee = "Bot" | "Mannequin" | "Organization" | "User"
   /** Every possible `__typename` of interface `GitObject`. */
   export type GitObject = "Blob" | "Commit" | "Tag" | "Tree"
   /** Every possible `__typename` of union `IssueOrPullRequest`. */
   export type IssueOrPullRequest = "Issue" | "PullRequest"
+  /** Every possible `__typename` of union `IssueTimelineItems`. */
+  export type IssueTimelineItems =
+    | "AddedToProjectEvent" | "AddedToProjectV2Event" | "AssignedEvent" | "BlockedByAddedEvent"
+    | "BlockedByRemovedEvent" | "BlockingAddedEvent" | "BlockingRemovedEvent" | "ClosedEvent" | "CommentDeletedEvent"
+    | "ConnectedEvent" | "ConvertedFromDraftEvent" | "ConvertedNoteToIssueEvent" | "ConvertedToDiscussionEvent"
+    | "CrossReferencedEvent" | "DemilestonedEvent" | "DisconnectedEvent" | "IssueComment" | "IssueCommentPinnedEvent"
+    | "IssueCommentUnpinnedEvent" | "IssueFieldAddedEvent" | "IssueFieldChangedEvent" | "IssueFieldRemovedEvent"
+    | "IssueTypeAddedEvent" | "IssueTypeChangedEvent" | "IssueTypeRemovedEvent" | "LabeledEvent" | "LockedEvent"
+    | "MarkedAsDuplicateEvent" | "MentionedEvent" | "MilestonedEvent" | "MovedColumnsInProjectEvent"
+    | "ParentIssueAddedEvent" | "ParentIssueRemovedEvent" | "PinnedEvent" | "ProjectV2ItemStatusChangedEvent"
+    | "ReferencedEvent" | "RemovedFromProjectEvent" | "RemovedFromProjectV2Event" | "RenamedTitleEvent"
+    | "ReopenedEvent" | "SubIssueAddedEvent" | "SubIssueRemovedEvent" | "SubscribedEvent" | "TransferredEvent"
+    | "UnassignedEvent" | "UnlabeledEvent" | "UnlockedEvent" | "UnmarkedAsDuplicateEvent" | "UnpinnedEvent"
+    | "UnsubscribedEvent" | "UserBlockedEvent"
   /** Every possible `__typename` of interface `Node`. */
   export type Node =
     | "AddedToMergeQueueEvent" | "AddedToProjectEvent" | "AddedToProjectV2Event" | "AddedToStackEvent" | "App"
@@ -345,7 +455,7 @@ export declare namespace Typename {
     | "OrganizationInvitation" | "OrganizationMigration" | "Package" | "PackageFile" | "PackageTag" | "PackageVersion"
     | "ParentIssueAddedEvent" | "ParentIssueRemovedEvent" | "PendingAssigneeSuggestion" | "PendingCloseSuggestion"
     | "PendingFieldSuggestion" | "PendingLabelSuggestion" | "PendingTypeSuggestion" | "PinnedDiscussion"
-    | "PinnedEnvironment" | "PinnedEvent" | "PinnedIssue" | "PinnedIssueComment"
+    | "PinnedEnvironment" | "PinnedEvent" | "PinnedIssue" | "PinnedIssueComment" | "PlanningStatus"
     | "PrivateRepositoryForkingDisableAuditEntry" | "PrivateRepositoryForkingEnableAuditEntry" | "Project"
     | "ProjectCard" | "ProjectColumn" | "ProjectV2" | "ProjectV2Field" | "ProjectV2Item" | "ProjectV2ItemFieldDateValue"
     | "ProjectV2ItemFieldIterationValue" | "ProjectV2ItemFieldMultiSelectValue" | "ProjectV2ItemFieldNumberValue"
@@ -403,10 +513,20 @@ export declare namespace Typename {
     | "PullRequestReview" | "PullRequestReviewComment" | "Release"
   /** Every possible `__typename` of union `Reactor`. */
   export type Reactor = "Bot" | "Mannequin" | "Organization" | "User"
+  /** Every possible `__typename` of union `ReferencedSubject`. */
+  export type ReferencedSubject = "Issue" | "PullRequest"
   /** Every possible `__typename` of interface `RepositoryOwner`. */
   export type RepositoryOwner = "Organization" | "User"
   /** Every possible `__typename` of union `RequestedReviewer`. */
   export type RequestedReviewer = "Bot" | "EnterpriseTeam" | "Mannequin" | "Team" | "User"
+  /** Every possible `__typename` of union `RuleParameters`. */
+  export type RuleParameters =
+    | "BranchNamePatternParameters" | "CodeCoverageParameters" | "CodeQualityParameters" | "CodeScanningParameters"
+    | "CommitAuthorEmailPatternParameters" | "CommitMessagePatternParameters" | "CommitterEmailPatternParameters"
+    | "CopilotCodeReviewParameters" | "FileExtensionRestrictionParameters" | "FilePathRestrictionParameters"
+    | "MaxFilePathLengthParameters" | "MaxFileSizeParameters" | "MergeQueueParameters" | "PullRequestParameters"
+    | "RequiredDeploymentsParameters" | "RequiredStatusChecksParameters" | "TagNamePatternParameters"
+    | "UpdateParameters" | "WorkflowsParameters"
   /** Every possible `__typename` of union `SearchResultItem`. */
   export type SearchResultItem =
     | "App" | "Discussion" | "Issue" | "MarketplaceListing" | "Organization" | "PullRequest" | "Repository" | "User"
