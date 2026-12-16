@@ -221,16 +221,7 @@ function serializeList(list: Element, ordered: boolean, inTableCell: boolean): s
 }
 
 function serializeQuoteBody(quote: Element, inTableCell: boolean): string {
-  let content = "";
-  for (const child of quote.childNodes) {
-    // A callout's rendered label stands for the marker its serializer writes.
-    if (child.nodeType === Node.ELEMENT_NODE && (child as Element).hasAttribute(ALERT_LABEL)) {
-      continue;
-    }
-    const next = serializeNode(child, inTableCell);
-    if (next && content && !content.endsWith("\n") && startsLine(child)) content += "\n\n";
-    content += next;
-  }
+  let content = serializeChildren(quote, inTableCell);
   if (!inTableCell) content = escapeBlockStarts(content);
   return outsideCode(content, (prose) => prose.replace(/\n{3,}/g, "\n\n")).trim();
 }
@@ -439,7 +430,7 @@ function markdownAnchor(label: string, href: string, inTableCell: boolean): stri
   return `[${text}](${destination})`;
 }
 
-function serializeAnchor(anchor: Element, inTableCell: boolean): string {
+function serializeAnchor(anchor: Element, inTableCell: boolean, following: string): string {
   if (anchor.hasAttribute("data-footnote-backref")) return "";
   const markdownCopy = anchor.getAttribute("data-markdown-copy");
   if (markdownCopy !== null) return escapeTablePipes(markdownCopy, inTableCell);
@@ -456,23 +447,7 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   if (fragment || label !== content) return markdownAnchor(content, href, inTableCell);
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
-  const bare =
-    !/&#?[A-Za-z0-9]+;/.test(href) &&
-    autolinksBare(shown, href, () => {
-      let after = "";
-      let node: Node = anchor;
-      for (;;) {
-        // Chat wraps a link and its punctuation in a span, leaving the rest of "?q" outside it.
-        while (!node.nextSibling && node.parentElement?.tagName === "SPAN")
-          node = node.parentElement;
-        const next = node.nextSibling;
-        if (!next || (next.nodeType !== Node.COMMENT_NODE && next.nodeType !== Node.TEXT_NODE))
-          return after;
-        after += serializeNode(next, inTableCell);
-        if (/[ \t\r\n</]/.test(after)) return after;
-        node = next;
-      }
-    });
+  const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href, () => following);
   if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
@@ -514,10 +489,22 @@ const startsLine = (node: Node) =>
     (node as Element).hasAttribute("data-language") ||
     (node as Element).classList.contains("chat-markdown-table-container"));
 
-function serializeChildren(node: Node, inTableCell = false): string {
+function serializeChildren(node: Node, inTableCell = false, following = ""): string {
+  // A bare URL can absorb the next link or emphasis marker. Serialize right to left
+  // so Words sees the actual Markdown that follows, without reserializing siblings.
+  const parts: string[] = [];
+  for (let i = node.childNodes.length - 1; i >= 0; i--) {
+    const child = node.childNodes[i]!;
+    const next = serializeNode(child, inTableCell, following);
+    parts.push(next);
+    if (!next) continue;
+    if (startsLine(child)) following = "";
+    else following = /[ \t\r\n</]/.test(next) ? next : next + following;
+  }
+
   let out = "";
   for (const child of node.childNodes) {
-    const next = serializeNode(child, inTableCell);
+    const next = parts.pop()!;
     if (next && out && !out.endsWith("\n") && startsLine(child)) out += "\n\n";
     // Text ending in an unescaped `!` would turn a following link into an image.
     if ((next.startsWith("[") || next.startsWith(`${CODE_BOUNDARY}[`)) && out.endsWith("!")) {
@@ -530,7 +517,7 @@ function serializeChildren(node: Node, inTableCell = false): string {
   return out;
 }
 
-function serializeNode(node: Node, inTableCell = false): string {
+function serializeNode(node: Node, inTableCell: boolean, following: string): string {
   if (node.nodeType === Node.TEXT_NODE) {
     let text = node.textContent ?? "";
     // A <br> already wrote the line ending that follows it.
@@ -540,6 +527,9 @@ function serializeNode(node: Node, inTableCell = false): string {
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
   const element = node as Element;
+  // A callout's rendered label stands for the marker its serializer writes.
+  if (element.hasAttribute(ALERT_LABEL) && element.parentElement?.hasAttribute(ALERT_ATTRIBUTE))
+    return "";
   if (element.hasAttribute("data-markdown-details")) {
     return escapeTablePipes(serializeDetails(element), inTableCell);
   }
@@ -601,7 +591,10 @@ function serializeNode(node: Node, inTableCell = false): string {
     case "S":
       return wrapInlineMarker(serializeChildren(element, inTableCell), "~~");
     case "A":
-      return serializeAnchor(element, inTableCell);
+      return serializeAnchor(element, inTableCell, following);
+    case "SPAN":
+      // Chat can wrap a link and its punctuation in a span, with the rest of "?q" outside.
+      return serializeChildren(element, inTableCell, following);
     case "IMG": {
       const alt = escapeTablePipes(element.getAttribute("alt") ?? "", inTableCell);
       const src = escapeTablePipes(element.getAttribute("src") ?? "", inTableCell);
