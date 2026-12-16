@@ -323,6 +323,16 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["deploy.sh:2: command not found: foo_missing_cmd", "deploy.sh:2"],
+    ["build.zsh:2: parse error near `\\n'", "build.zsh:2"],
+    ["setup.bash:2: command not found: foo_missing_cmd", "setup.bash:2"],
+  ])("opens the zsh script in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
     ["scanner.l:2: unrecognized rule", "scanner.l:2"],
     ["lexer.ll:3: undefined definition {nodef}", "lexer.ll:3"],
   ])("opens the flex scanner in %j at its line", (line, text) => {
@@ -662,6 +672,12 @@ describe("extractTerminalLinks", () => {
       "src/Program.fs:10:5",
     ],
     ["src/Module.vb(10,5)", ": error BC30451: 'x' is not declared.", "src/Module.vb:10:5"],
+    [
+      "Program.cs(12,5)",
+      ": warning CA1822: Member 'Run' does not access instance data",
+      "Program.cs:12:5",
+    ],
+    ["src/Foo.cs(3,1)", ": warning IDE0005: Using directive is unnecessary.", "src/Foo.cs:3:1"],
     ["main.d(12,5)", ": Error: undefined identifier `x`", "main.d:12:5"],
     ["source/app.d(3)", ": Deprecation: use `y` instead", "source/app.d:3"],
     ["main.pas(12,5)", ' Error: Identifier not found "x"', "main.pas:12:5"],
