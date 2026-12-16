@@ -113,7 +113,20 @@ it.effect(
           settledOverride: ["settled", "archived"].includes(fixture.id) ? "settled" : null,
           settledAt: fixture.id === "auto-settled" ? archivedAt : null,
           ...(fixture.id === "side-chat" ? { lineage: { sideChat: true } } : {}),
-          pullRequests: [{ ...fixture, linkedAt: createdAt, snapshot: null, stack: null }],
+          pullRequests: [
+            { ...fixture, linkedAt: createdAt, snapshot: null, stack: null },
+            ...(fixture.id === "active"
+              ? [
+                  {
+                    ...fixture,
+                    repository: "ACME/web",
+                    linkedAt: createdAt,
+                    snapshot: null,
+                    stack: null,
+                  },
+                ]
+              : []),
+          ],
         });
         yield* sql`
         INSERT INTO orchestration_v2_projection_threads (

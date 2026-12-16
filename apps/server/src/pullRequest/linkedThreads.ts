@@ -59,7 +59,7 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
         END
       ORDER BY "updatedAt" DESC, id ASC
     `.pipe(NodeSqliteClient.readOnly);
-    // Older threads can link the same PR through both a repository and its private companion.
+    // A thread can hold several links that normalize to this one pull request.
     const matching = new Map(
       rows.filter((row) => threadPullRequestKeysEqual(row, key)).map((row) => [row.id, row]),
     );
