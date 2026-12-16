@@ -3643,26 +3643,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     event.stopPropagation();
     if (speechInput.freezesEditor) return true;
     const draftKey = attachmentTargetKeyRef.current;
-    pendingDraftWork.begin(draftKey);
     const questionPreparation = questionAttachmentTarget
       ? holdQuestionAttachmentPreparation(questionAttachmentTarget)
       : null;
-    void delivery
-      .then(async (mail) => {
-        if (!composerMountedRef.current || attachmentTargetKeyRef.current !== draftKey) return;
-        if (questionPreparation && !questionPreparation.owns()) return;
+    void pendingDraftWork
+      .stageAttachment(draftKey, async () => {
+        const mail = await delivery;
+        if (!composerMountedRef.current || attachmentTargetKeyRef.current !== draftKey)
+          return false;
+        if (questionPreparation && !questionPreparation.owns()) return false;
         if (!mail) {
           toastManager.add({ type: "error", title: gt`Unable to add to chat` });
-          return;
+          return false;
         }
-        await addComposerAttachments([
+        const { staged } = await stageComposerAttachments([
           new File([mail.bytes], mail.name, { type: "message/rfc822" }),
         ]);
+        return staged > 0;
       })
-      .finally(() => {
-        questionPreparation?.release();
-        pendingDraftWork.end(draftKey);
-      });
+      .finally(() => questionPreparation?.release());
     return true;
   };
 
