@@ -580,6 +580,7 @@ export function createPreviewFramePainter(
   let needKeyFrame = true;
   let keyFrameRequested = false;
   let timestamp = 0;
+  let preferSoftware = true;
   const askForKeyFrame = () => {
     needKeyFrame = true;
     if (keyFrameRequested) return;
@@ -588,8 +589,10 @@ export function createPreviewFramePainter(
   };
   const openDecoder = (config: PreviewStreamVideoConfig) => {
     if (decoder && decoder.state !== "closed") decoder.close();
+    let decoded = false;
     decoder = new VideoDecoder({
       output: (frame) => {
+        decoded = true;
         if (stopped || !context) {
           frame.close();
           return;
@@ -604,6 +607,8 @@ export function createPreviewFramePainter(
       },
       error: () => {
         decoder = null;
+        // A browser without a software decoder fails before its first frame; use any decoder.
+        if (!decoded) preferSoftware = false;
         askForKeyFrame();
       },
     });
@@ -612,6 +617,8 @@ export function createPreviewFramePainter(
       codedWidth: config.width,
       codedHeight: config.height,
       optimizeForLatency: true,
+      // Chrome's GPU decoders (picked for large frames) shift the encoder's full-range colours.
+      ...(preferSoftware ? { hardwareAcceleration: "prefer-software" as const } : {}),
     });
     needKeyFrame = true;
   };

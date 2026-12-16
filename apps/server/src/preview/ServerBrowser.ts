@@ -449,7 +449,7 @@ export class ServerBrowser extends Context.Service<
     readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
 
     readonly openVideoEncoder?: (
-      bitrates: ServerBrowserVideo.VideoBitrates,
+      bitrate: number,
     ) => Effect.Effect<ServerBrowserVideo.LiveVideoEncoder, ServerBrowserLaunchError, Scope.Scope>;
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
@@ -4331,11 +4331,11 @@ const make = Effect.gen(function* () {
       catch: (cause) => new PreviewClearProfileError({ profileId, cause }),
     });
 
-  const openVideoEncoder: NonNullable<ServerBrowser["Service"]["openVideoEncoder"]> = (bitrates) =>
+  const openVideoEncoder: NonNullable<ServerBrowser["Service"]["openVideoEncoder"]> = (bitrate) =>
     Effect.acquireRelease(
       Effect.tryPromise({
         try: async () =>
-          ServerBrowserVideo.openLiveVideoEncoder(await contexts.scratchPage(), bitrates),
+          ServerBrowserVideo.openLiveVideoEncoder(await contexts.scratchPage(), bitrate),
         catch: (cause) => new ServerBrowserLaunchError({ cause }),
       }),
       (encoder) => Effect.promise(() => encoder.close().catch(constVoid)),
