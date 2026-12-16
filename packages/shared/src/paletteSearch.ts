@@ -12,6 +12,7 @@ const SPACELESS = /[\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF]/;
 const LOWERCASE = /\p{Ll}/u;
 const UPPERCASE = /\p{Lu}/u;
 const DIGIT = /\p{N}/u;
+const ALL_DIGITS = /^\p{N}+$/u;
 const LETTER = /\p{L}/u;
 const COMBINING_MARKS = /\p{M}/gu;
 // Accents with no composed form ("ẹ́", "е́") survive NFC; Indic and Thai vowel signs are not among them.
@@ -296,6 +297,7 @@ interface TokenMatch extends SearchRange {
 
 /**
  * Mid-word hits need four or more characters and `midWord`, so "del" does not find "model".
+ * Primary names also match the trailing three or more digits of a number ("120" in "33120").
  * Typos preserve the first letter except for swaps; short tokens allow fewer edits to limit noise.
  * Numbers never match with a typo because different pull request numbers must stay distinct.
  */
@@ -340,7 +342,14 @@ function matchToken(
         best = { score, start: index, end };
       }
       if (score === WHOLE_WORD) return best;
-    } else if (midWord && token.length >= 4 && best === null) {
+    } else if (
+      best === null &&
+      ((midWord && token.length >= 4) ||
+        (isPrimary &&
+          token.length >= 3 &&
+          ALL_DIGITS.test(token) &&
+          (end >= field.text.length || !DIGIT.test(field.text[end]!))))
+    ) {
       best = { score: MID_WORD, start: index, end };
     }
   }

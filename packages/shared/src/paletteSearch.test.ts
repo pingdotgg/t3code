@@ -102,6 +102,12 @@ describe("scoreThreadSearch", () => {
     ]);
     // Short tokens never match mid-word.
     expect(scoreThreadSearch("ci", thread("Decision log"), NOW)).toBeNull();
+    // Primary names match the trailing three or more digits of a number, not mid-number slices.
+    expect(scoreSearchTerms("120", ["33120"])?.ranges).toEqual([{ start: 2, end: 5 }]);
+    expect(scoreSearchTerms("120", ["33120-labs"])?.ranges).toEqual([{ start: 2, end: 5 }]);
+    expect(scoreSearchTerms("312", ["33120"])).toBeNull();
+    expect(scoreSearchTerms("20", ["33120"])).toBeNull();
+    expect(scoreSearchTerms("120", ["Other", "33120"])).toBeNull();
     // A vowel sign belongs to its letter, so "ताब" is inside "किताब", not a word of its own.
     expect(scoreThreadSearch(foldSearchQuery("ताब"), thread("किताब सूची"), NOW)).toBeNull();
   });
