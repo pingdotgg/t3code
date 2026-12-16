@@ -171,7 +171,7 @@ final class KeyboardInsetHostView: UIView {
     let gap = bounds.height - (composer.center.y + composer.bounds.height / 2)
     if hasChatEditor, let bottom = ComposeTab.sidebarTabBottom(in: self) {
       // Give back the drop as the keyboard crosses the safe area, before the normal lift starts.
-      return min(gap - bottom, safeAreaInsets.bottom - tracker.frame.height)
+      return max(0, min(gap - bottom, safeAreaInsets.bottom - tracker.frame.height))
     }
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {
