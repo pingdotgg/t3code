@@ -100,6 +100,7 @@ const SearchRow = Schema.Struct({
   projectId: ProjectId,
   source: OrchestrationThreadSearchSource,
   text: Schema.String,
+  hasSearchText: Schema.Number,
   messageCreatedAt: Schema.NullOr(IsoDateTime),
 });
 
@@ -366,8 +367,7 @@ export const messageHitsQuery = (
         AND projects.deleted_at IS NULL
         ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
-    )
-    ${
+    )${
       match === null
         ? sql`
           SELECT
@@ -376,7 +376,8 @@ export const messageHitsQuery = (
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
-            json_extract(messages.payload_json, '$.text') AS text,
+            COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
+            messages.search_text IS NOT NULL AS "hasSearchText",
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_projection_messages AS messages
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
@@ -386,27 +387,27 @@ export const messageHitsQuery = (
               SELECT coalesce(max(rowid), 0) FROM orchestration_v2_projection_messages
             ) - ${MESSAGE_SCAN_LIMIT}
         `
-        : sql`
+        : sql`,
+          fts_hits AS (
+            SELECT orchestration_v2_message_search.rowid AS rowid
+            FROM orchestration_v2_message_search
+            WHERE orchestration_v2_message_search MATCH ${match}
+            ORDER BY orchestration_v2_message_search.rowid DESC
+            LIMIT ${MESSAGE_CANDIDATE_LIMIT}
+          )
           SELECT
-            orchestration_v2_message_search.rowid AS "messageRowid",
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
-            json_extract(messages.payload_json, '$.text') AS text,
+            COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
+            messages.search_text IS NOT NULL AS "hasSearchText",
             messages.created_at AS "messageCreatedAt"
-          FROM orchestration_v2_message_search
-          INNER JOIN orchestration_v2_projection_messages AS messages
-            ON messages.rowid = orchestration_v2_message_search.rowid
+          FROM fts_hits
+          CROSS JOIN orchestration_v2_projection_messages AS messages
+            ON messages.rowid = fts_hits.rowid
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
-          WHERE orchestration_v2_message_search MATCH ${match}
-            AND orchestration_v2_message_search.rowid >= coalesce((
-              SELECT orchestration_v2_message_search.rowid FROM orchestration_v2_message_search
-              WHERE orchestration_v2_message_search MATCH ${match}
-              ORDER BY orchestration_v2_message_search.rowid DESC
-              LIMIT 1 OFFSET ${MESSAGE_CANDIDATE_LIMIT - 1}
-            ), 0)
-            AND ${nonPlaceholderMessageCondition(sql)}
+          WHERE ${nonPlaceholderMessageCondition(sql)}
         `
     }
       -- Answers to an agent's question show inside its question card, where
@@ -470,7 +471,7 @@ export const messageHitsQuery = (
       }
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
-    ORDER BY "messageRowid" DESC
+    ORDER BY ${match === null ? sql`messages.rowid` : sql`fts_hits.rowid`} DESC
     LIMIT ${hitLimit}
   `;
 
@@ -642,12 +643,6 @@ export const make = Effect.gen(function* () {
       readonly quality: number;
       readonly offset: number;
     };
-    const newer = (left: Hit, right: Hit) =>
-      (right.row.messageCreatedAt ?? "").localeCompare(left.row.messageCreatedAt ?? "");
-    const compareHits = (left: Hit, right: Hit) =>
-      right.quality - left.quality ||
-      Number(left.row.source !== "user") - Number(right.row.source !== "user") ||
-      newer(left, right);
     const rows = yield* read(
       Effect.gen(function* () {
         const index = yield* sql`
@@ -673,17 +668,27 @@ export const make = Effect.gen(function* () {
     for (const row of rows) {
       // A thread shows a link as its text, so messages are matched as they read. Webhook URL
       // tokens are withheld before matching, so a snippet cut inside the URL has none.
-      const text = withoutWebhookUrlToken(plainSearchText(row.text));
+      // search_text is already the readable text; streaming rows have none yet.
+      const readable = row.hasSearchText === 1 ? row.text : plainSearchText(row.text);
+      const text = readable.includes("/hooks/") ? withoutWebhookUrlToken(readable) : readable;
       const match = matchMessage(text);
       if (match === null) continue;
-      const hit = { row, text, ...match };
       const current = best.get(row.threadId);
-      if (current === undefined || hit.quality > current.quality) {
+      if (current === undefined || match.quality > current.quality) {
         hitCounts.set(row.threadId, 1);
-      } else if (hit.quality === current.quality) {
+        best.set(row.threadId, { row, text, quality: match.quality, offset: match.offset });
+      } else if (match.quality === current.quality) {
         hitCounts.set(row.threadId, hitCount(row.threadId) + 1);
+        const hitIsUser = row.source === "user";
+        const currentIsUser = current.row.source === "user";
+        if (
+          (hitIsUser && !currentIsUser) ||
+          (hitIsUser === currentIsUser &&
+            (current.row.messageCreatedAt ?? "").localeCompare(row.messageCreatedAt ?? "") < 0)
+        ) {
+          best.set(row.threadId, { row, text, quality: match.quality, offset: match.offset });
+        }
       }
-      if (current === undefined || compareHits(hit, current) < 0) best.set(row.threadId, hit);
     }
     // Ranked as clients rank them, with picks and use, before the limit cuts:
     // a thread picked for this query must come back even when it only
