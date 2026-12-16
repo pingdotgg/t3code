@@ -49,6 +49,7 @@ const refOf = (item: MoorageWorkItem): WorkItemRef => ({
 });
 
 const CHANGED_PARTS = [
+  ["parent", "the parent"],
   ["title", "the title"],
   ["area", "the area"],
   ["priority", "the priority"],

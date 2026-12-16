@@ -15,7 +15,7 @@ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 import { buildOf, milestoneWork } from "../panel/milestone";
 import { pretend } from "../panel/pretend";
-import { itemKey, itemName, linesToAgree } from "../panel/workItem";
+import { isPlanning, itemKey, itemName, linesToAgree } from "../panel/workItem";
 import type { MilestoneView as MilestoneEntry, WorkRowView } from "../products/model";
 import { itemStatus, KIND_ICON, STATUS_LOOK } from "../shared/look";
 import { StatusBadge } from "../shared/WorkItemRow";
@@ -166,13 +166,13 @@ function RunQuestion({
 }) {
   const { rows, toAccept, toStart, building } = milestoneWork(milestone);
   const accepts = toAccept.length;
-  const starts = toStart.length + toAccept.filter((row) => row.kind !== "feature").length;
+  const starts = toStart.length + toAccept.filter((row) => !isPlanning(row)).length;
   const does = [
     ...(accepts > 0 ? [`accepts ${counted(accepts)}`] : []),
     ...(starts > 0 ? [`starts ${counted(starts)}`] : []),
   ].join(" and ");
   const openFeature = rows.some(
-    (row) => row.kind === "feature" && (row.state === "proposed" || row.state === "accepted"),
+    (row) => isPlanning(row) && (row.state === "proposed" || row.state === "accepted"),
   );
   return (
     <>
@@ -189,7 +189,7 @@ function RunQuestion({
         <RunGroup title="Already running" rows={building} />
         {openFeature ? (
           <p className="text-xs text-muted-foreground">
-            A Feature is built through its Stories, so it never starts by itself.
+            An Epic or Feature is built through the items under it, so it never starts by itself.
           </p>
         ) : null}
       </DialogPanel>

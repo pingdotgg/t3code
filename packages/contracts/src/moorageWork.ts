@@ -507,6 +507,8 @@ export const MoorageWorkUpdateInput = Schema.Struct({
   number: MoorageWorkNumber,
   /** The `revision` the change was made from. */
   expectedRevision: PositiveInt,
+  /** Null takes it out from under its parent. */
+  parent: Schema.optionalKey(Schema.NullOr(MoorageWorkNumber)),
   ...ContentParts,
 });
 export type MoorageWorkUpdateInput = typeof MoorageWorkUpdateInput.Type;

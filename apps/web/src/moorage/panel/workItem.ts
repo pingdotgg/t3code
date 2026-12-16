@@ -2,7 +2,13 @@
 import type { ProductEntry, ProjectEntry } from "../products/data";
 import type { WorkRowView } from "../products/model";
 
-export const KIND_LABEL = { story: "Story", bug: "Bug", feature: "Feature", task: "Task" } as const;
+export const KIND_LABEL = {
+  story: "Story",
+  bug: "Bug",
+  feature: "Feature",
+  epic: "Epic",
+  task: "Task",
+} as const;
 
 export const itemName = (row: Pick<WorkRowView, "kind" | "number">) =>
   `${KIND_LABEL[row.kind]} ${row.number}`;
@@ -49,11 +55,21 @@ export function findItem(products: ReadonlyArray<ProductEntry>, key: string) {
   return project && projectItem(project, Number(number));
 }
 
-/** The Stories and Bugs under a Feature. */
-export const itemsUnder = (feature: WorkRowView): ReadonlyArray<WorkRowView> =>
-  feature.project.items
-    .filter((row) => row.record.feature === feature.number)
-    .map((row) => ({ ...row, project: feature.project }));
+/** An Epic or Feature: planned, accepted and done through the items under it, never built itself. */
+export const isPlanning = ({ kind }: Pick<WorkRowView, "kind">) =>
+  kind === "epic" || kind === "feature";
+
+/** The kind that goes under a Story or Bug, or under a Feature. */
+export const parentKindOf = (kind: WorkRowView["kind"]) =>
+  kind === "feature" ? "epic" : kind === "epic" ? null : "feature";
+
+/** The Stories and Bugs under a Feature, or the Features under an Epic. */
+export const itemsUnder = (parent: WorkRowView): ReadonlyArray<WorkRowView> =>
+  parent.project.items
+    .filter(
+      (row) => (parent.kind === "epic" ? row.record.epic : row.record.feature) === parent.number,
+    )
+    .map((row) => ({ ...row, project: parent.project }));
 
 /** Counted as a Milestone counts: only Done is done, and rejected items are left out. */
 function countUnder(rows: ReadonlyArray<WorkRowView>) {
@@ -100,7 +116,8 @@ export function provedLines({ detail, record }: WorkRowView) {
 /** Nobody has built anything yet, so nothing can be proved. */
 export const notStarted = ({ state }: WorkRowView) => state === "proposed" || state === "accepted";
 
-export const isFinished = ({ state }: WorkRowView) => state === "done" || state === "rejected";
+export const isFinished = ({ state }: Pick<WorkRowView, "state">) =>
+  state === "done" || state === "rejected";
 
 /** The rules a person agrees to by accepting. The strip shows them beside Accept. */
 export const linesToAgree = ({ state, record }: WorkRowView) =>
@@ -117,8 +134,18 @@ const NOTHING_TO_DO = "Nothing for you to do";
 
 function readyFeature(row: WorkRowView): NextStep {
   const under = itemsUnder(row);
-  if (under.length === 0) return { title: "Accepted", note: "It has no Stories yet", actions: [] };
-  const noun = under.every((entry) => entry.kind === "story") ? "Stories" : "Stories and Bugs";
+  const epic = row.kind === "epic";
+  if (under.length === 0)
+    return {
+      title: "Accepted",
+      note: `It has no ${epic ? "Features" : "Stories"} yet`,
+      actions: [],
+    };
+  const noun = epic
+    ? "Features"
+    : under.every((entry) => entry.kind === "story")
+      ? "Stories"
+      : "Stories and Bugs";
   const { done, total } = countUnder(under);
   if (total === 0)
     return {
@@ -128,7 +155,7 @@ function readyFeature(row: WorkRowView): NextStep {
     };
   if (done === total)
     return {
-      title: "Is this Feature done?",
+      title: `Is this ${KIND_LABEL[row.kind]} done?`,
       note: `All its ${noun} are done`,
       actions: ["mark-done"],
     };
@@ -154,6 +181,12 @@ function readyFeature(row: WorkRowView): NextStep {
 
 function proposed(row: WorkRowView): NextStep {
   const title = row.kind === "bug" ? "Do you want this fixed?" : "Do you want this built?";
+  if (row.kind === "epic")
+    return {
+      title: "Do you want this planned?",
+      note: "Its Features are planned after you accept it",
+      actions: ["accept", "reject"],
+    };
   if (row.kind === "feature")
     return {
       title,
@@ -189,7 +222,7 @@ function stepOf(row: WorkRowView): NextStep {
     case "proposed":
       return proposed(row);
     case "accepted":
-      return row.kind === "feature"
+      return isPlanning(row)
         ? readyFeature(row)
         : {
             title: row.kind === "bug" ? "Ready to fix" : "Ready to build",

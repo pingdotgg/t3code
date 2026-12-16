@@ -26,7 +26,7 @@ import { toastManager } from "~/components/ui/toast";
 import type { ProjectEntry } from "../products/data";
 import type { WorkRowView } from "../products/model";
 import { useProducts } from "../products/store";
-import { itemName, KIND_LABEL } from "./workItem";
+import { isFinished, isPlanning, itemName, KIND_LABEL, parentKindOf } from "./workItem";
 import {
   addNote,
   createItem,
@@ -105,6 +105,36 @@ const areaOptions = (areas: ReadonlyArray<string>) => [
   { value: "", label: "No area" },
   ...areas.map((area) => ({ value: area, label: area })),
 ];
+
+/** The open items of the kind this one may go under, and the one it is under now. */
+function ParentChoice({
+  kind,
+  rows,
+  value,
+  onChange,
+}: {
+  readonly kind: WorkRowView["kind"];
+  readonly rows: ProjectEntry["items"];
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+}) {
+  const parentKind = parentKindOf(kind);
+  const parents = rows.filter(
+    (row) => row.kind === parentKind && (String(row.number) === value || !isFinished(row)),
+  );
+  if (parentKind === null || (parents.length === 0 && value === "")) return null;
+  return (
+    <Choice
+      label={KIND_LABEL[parentKind]}
+      value={value}
+      options={[
+        { value: "", label: "None" },
+        ...parents.map((row) => ({ value: String(row.number), label: row.title })),
+      ]}
+      onChange={onChange}
+    />
+  );
+}
 
 /** Accept or Reject, with the person's words. Accepting needs them. */
 export function DecideDialog({
@@ -193,6 +223,8 @@ export async function confirmDone(row: WorkRowView) {
 }
 
 interface Draft {
+  /** The parent's number, or "" for none. */
+  readonly parent: string;
   readonly title: string;
   readonly area: string;
   readonly priority: MoorageWorkItem["priority"];
@@ -205,6 +237,7 @@ interface Draft {
 }
 
 const draftOf = (item: MoorageWorkItem): Draft => ({
+  parent: item.parent === null ? "" : String(item.parent),
   title: item.title,
   area: item.area ?? "",
   priority: item.priority,
@@ -262,7 +295,9 @@ function changeOf(item: MoorageWorkItem, draft: Draft) {
       ? { id: before.id, text, covers: before.covers.filter((id) => kept.has(id)) }
       : { text, covers: [] };
   });
+  const parent = draft.parent === "" ? null : Number(draft.parent);
   return {
+    ...(parent === item.parent ? {} : { parent }),
     title: draft.title.trim(),
     area: draft.area === "" ? null : draft.area,
     priority: draft.priority,
@@ -330,6 +365,12 @@ export function EditDialog({
                 />
               )}
             </Field>
+            <ParentChoice
+              kind={row.kind}
+              rows={row.project.items}
+              value={shown.parent}
+              onChange={(parent) => set({ parent })}
+            />
             <div className="grid gap-3 sm:grid-cols-3">
               <Choice
                 label="Area"
@@ -377,7 +418,7 @@ export function EditDialog({
                 />
               )}
             </Field>
-            {row.kind === "feature" ? null : (
+            {isPlanning(row) ? null : (
               <Field
                 label={row.kind === "bug" ? "Fixed when, one a line" : "Finished when, one a line"}
               >
@@ -447,6 +488,7 @@ const KINDS = [
   { value: "story", label: KIND_LABEL.story },
   { value: "bug", label: KIND_LABEL.bug },
   { value: "feature", label: KIND_LABEL.feature },
+  { value: "epic", label: KIND_LABEL.epic },
 ] as const;
 
 /** A new item in one of the Projects shown. It starts as Proposed and takes the next number. */
@@ -464,7 +506,7 @@ export function NewItemDialog({
   const products = useProducts();
   const [kind, setKind] = useState<(typeof KINDS)[number]["value"]>("story");
   const [projectSlug, setProjectSlug] = useState("");
-  const [feature, setFeature] = useState("");
+  const [parent, setParent] = useState("");
   const [title, setTitle] = useState("");
   const [statement, setStatement] = useState("");
   const [area, setArea] = useState("");
@@ -472,13 +514,10 @@ export function NewItemDialog({
   const [sending, setSending] = useState(false);
   const project = projects.find((entry) => entry.slug === projectSlug) ?? projects[0];
   const areas = products.find((product) => product.name === project?.product)?.areas ?? [];
-  const features = (project?.items ?? []).filter(
-    (row) => row.kind === "feature" && row.state !== "done" && row.state !== "rejected",
-  );
   const close = () => {
     setTitle("");
     setStatement("");
-    setFeature("");
+    setParent("");
     setProblem(null);
     onClose();
   };
@@ -489,7 +528,7 @@ export function NewItemDialog({
       project: project.slug,
       kind,
       title: title.trim(),
-      ...(feature !== "" && kind !== "feature" ? { parent: Number(feature) } : {}),
+      ...(parent === "" ? {} : { parent: Number(parent) }),
       ...(area === "" ? {} : { area }),
       ...(statement.trim() === ""
         ? {}
@@ -510,7 +549,15 @@ export function NewItemDialog({
         <DialogPanel>
           <div className="flex flex-col gap-3">
             <div className="grid grid-cols-2 gap-3">
-              <Choice label="Kind" value={kind} options={KINDS} onChange={setKind} />
+              <Choice
+                label="Kind"
+                value={kind}
+                options={KINDS}
+                onChange={(next) => {
+                  setKind(next);
+                  setParent("");
+                }}
+              />
               {projects.length > 1 ? (
                 <Choice
                   label="Project"
@@ -518,7 +565,7 @@ export function NewItemDialog({
                   options={projects.map((entry) => ({ value: entry.slug, label: entry.name }))}
                   onChange={(slug) => {
                     setProjectSlug(slug);
-                    setFeature("");
+                    setParent("");
                     setArea("");
                   }}
                 />
@@ -540,17 +587,12 @@ export function NewItemDialog({
             {projects.length > 1 ? (
               <Choice label="Area" value={area} options={areaOptions(areas)} onChange={setArea} />
             ) : null}
-            {kind !== "feature" && features.length > 0 ? (
-              <Choice
-                label="Feature"
-                value={feature}
-                options={[
-                  { value: "", label: "None" },
-                  ...features.map((row) => ({ value: String(row.number), label: row.title })),
-                ]}
-                onChange={setFeature}
-              />
-            ) : null}
+            <ParentChoice
+              kind={kind}
+              rows={project?.items ?? []}
+              value={parent}
+              onChange={setParent}
+            />
             <Field label={kind === "bug" ? "What happens" : "Why"}>
               {(id) => (
                 <Textarea

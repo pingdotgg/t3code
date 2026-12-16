@@ -17,7 +17,7 @@ import { StateDot, WorkRowView } from "./WorkRows";
 import { findProject } from "./work";
 import { addItemNote, decideItem, markItemDone, useMayChangeWork, useWholeRow } from "./workServer";
 
-const KIND = { story: "Story", bug: "Bug", feature: "Feature" };
+const KIND = { story: "Story", bug: "Bug", feature: "Feature", epic: "Epic" };
 const DONE_FROM: ReadonlyArray<WorkRow["state"]> = ["landed", "on_dev", "released"];
 
 /** Shows what a change said when it was not kept. */
@@ -227,7 +227,7 @@ export function WorkItemScreen({
             fullWidth
             onPress={() => void markItemDone(row).then(told)}
           />
-        ) : row.kind === "feature" ? null : row.state === "accepted" ? (
+        ) : row.kind === "feature" || row.kind === "epic" ? null : row.state === "accepted" ? (
           <Button
             label="Start"
             icon="play.fill"
