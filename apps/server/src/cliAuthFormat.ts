@@ -150,7 +150,10 @@ export function formatIssuedSession(
 }
 
 export function formatSessionList(
-  sessions: ReadonlyArray<AuthClientSession>,
+  /** `connected` is null when the running server could not be asked. */
+  sessions: ReadonlyArray<
+    Omit<AuthClientSession, "connected"> & { readonly connected: boolean | null }
+  >,
   options?: {
     readonly json?: boolean;
   },
@@ -181,7 +184,13 @@ export function formatSessionList(
     sessions
       .map((session) =>
         [
-          `${session.sessionId}${session.connected ? " connected" : ""}`,
+          `${session.sessionId}${
+            session.connected === null
+              ? " connection unknown"
+              : session.connected
+                ? " connected"
+                : ""
+          }`,
           `  scopes: ${session.scopes.join(" ")}`,
           `  method: ${session.method}`,
           `  subject: ${session.subject}`,
