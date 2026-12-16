@@ -182,6 +182,7 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
           baseBranch: null,
           startFromOrigin: null,
           repositories: null,
+          createdAt: new Date().toISOString(),
         },
         text: request.text,
         attachments: [],

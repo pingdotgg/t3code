@@ -5,6 +5,10 @@ import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
+import { clearDraftAttachments } from "../../state/composerAttachments.ts";
+import { clearComposerDraft } from "../../state/composerDrafts.ts";
+import { forgetNewChatDraft, reopenNewChatDraft } from "../../state/newChat.ts";
 import {
   holdQueuedChat,
   type PendingTask,
@@ -19,6 +23,7 @@ import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
+import type { DraftTask, UnsentTask } from "./draftTasks.ts";
 import { ENVIRONMENT_MACHINE_SYMBOLS, themeRowStyles } from "./ThreadListRow.tsx";
 
 const TITLE_LINE_HEIGHT = 23;
@@ -43,6 +48,25 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
   } finally {
     release();
   }
+}
+
+/** apps/mobile's confirmation before an unsent draft's text and attachments are dropped. */
+async function confirmDiscard(task: DraftTask): Promise<boolean> {
+  const confirmed = await confirmAlert({
+    title: mNow(msg("Discard draft?")),
+    message: mNow(msg`“${{ title: task.title }}” will be removed.`),
+    confirmTitle: mNow(msg({ context: "verb, discards a draft" })`Discard`),
+    destructive: true,
+  });
+  if (!confirmed) return false;
+  clearComposerDraft(task.composerKey);
+  clearDraftAttachments(task.composerKey, task.environmentId);
+  forgetNewChatDraft(task.draft.threadId);
+  return true;
+}
+
+function openDraft(task: DraftTask) {
+  if (reopenNewChatDraft(task.draft.threadId)) openNewChatWithDraft();
 }
 
 async function openTask(task: PendingTask, environmentLabel: string | null) {
@@ -111,7 +135,7 @@ function UnsentDivider(props: { readonly sidebarPane: boolean }) {
  * environment reconnects, or one the server refused, which waits for Retry or Delete.
  */
 export function PendingTaskRow(props: {
-  readonly task: PendingTask;
+  readonly task: UnsentTask;
   readonly showDivider: boolean;
   readonly environmentLabel: string | null;
   readonly machine: EnvironmentMachineKind | undefined;
@@ -132,23 +156,30 @@ export function PendingTaskRow(props: {
       projectId: task.projectId,
     }),
   );
-  const failed = task.failure !== undefined;
+  const isDraft = task.kind === "draft";
+  const failure = isDraft ? undefined : task.failure;
+  const failed = failure !== undefined;
+  const branch = isDraft ? null : task.branch;
+  const deleteTitle = isDraft
+    ? m(msg({ context: "verb, thread action" })`Discard`)
+    : m(msg({ context: "verb, thread action" })`Delete`);
   const menu: MenuEntry[] = [
     ...(failed ? [{ id: "retry", title: m(msg("Retry")), systemImage: "arrow.clockwise" }] : []),
-    {
-      id: "delete",
-      title: m(msg({ context: "verb, thread action" })`Delete`),
-      systemImage: "trash",
-      destructive: true,
-    },
+    { id: "delete", title: deleteTitle, systemImage: "trash", destructive: true },
   ];
   const handleAction = (id: string): Promise<boolean> =>
-    id === "retry" ? retryQueuedChat(task.messageId).then(() => true) : confirmDelete(task);
+    task.kind === "draft"
+      ? confirmDiscard(task)
+      : id === "retry"
+        ? retryQueuedChat(task.messageId).then(() => true)
+        : confirmDelete(task);
 
   const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (
     <Pressable
-      onPress={() => void openTask(task, props.environmentLabel)}
+      onPress={() =>
+        task.kind === "draft" ? openDraft(task) : void openTask(task, props.environmentLabel)
+      }
       style={sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
     >
       <View
@@ -185,7 +216,21 @@ export function PendingTaskRow(props: {
           >
             {task.title}
           </Text>
-          {failed ? (
+          {isDraft ? (
+            <View
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                minHeight: TITLE_LINE_HEIGHT,
+              }}
+            >
+              <Icon name="square.and.pencil" size={13} color={theme.draft} />
+              <Text fontSize={13} fontWeight="bold" color={theme.draft}>
+                {m(msg("Draft"))}
+              </Text>
+            </View>
+          ) : failed ? (
             <View
               layout={{
                 flexDirection: "row",
@@ -201,15 +246,17 @@ export function PendingTaskRow(props: {
             </View>
           ) : null}
         </View>
-        <Text
-          fontSize={13}
-          color={failed ? theme.danger : tone.tertiary}
-          numberOfLines={failed ? 2 : 1}
-          layout={{ marginTop: 4, marginLeft: titleInset }}
-        >
-          {task.failure ?? m(msg("Sends on reconnect"))}
-        </Text>
-        {task.branch !== null || props.environmentLabel !== null ? (
+        {isDraft ? null : (
+          <Text
+            fontSize={13}
+            color={failed ? theme.danger : tone.tertiary}
+            numberOfLines={failed ? 2 : 1}
+            layout={{ marginTop: 4, marginLeft: titleInset }}
+          >
+            {failure ?? m(msg("Sends on reconnect"))}
+          </Text>
+        )}
+        {branch !== null || props.environmentLabel !== null ? (
           <View
             layout={{
               marginTop: 4,
@@ -233,7 +280,7 @@ export function PendingTaskRow(props: {
               iosRenderer="label"
               layout={{ flexShrink: 1 }}
             >
-              {[task.branch, props.environmentLabel].filter((part) => part !== null).join("  ·  ")}
+              {[branch, props.environmentLabel].filter((part) => part !== null).join("  ·  ")}
             </Text>
           </View>
         ) : null}
@@ -248,13 +295,15 @@ export function PendingTaskRow(props: {
         actions={[
           {
             id: "delete",
-            title: m(msg({ context: "verb, thread action" })`Delete`),
-            accessibilityLabel: m(msg`Delete ${{ title: task.title }}`),
+            title: deleteTitle,
+            accessibilityLabel: isDraft
+              ? m(msg`Discard ${{ title: task.title }}`)
+              : m(msg`Delete ${{ title: task.title }}`),
             systemImage: "trash",
             tone: "danger",
           },
         ]}
-        resetKey={`${task.key}:${task.failure ?? ""}`}
+        resetKey={`${task.key}:${failure ?? ""}`}
         background={sidebarPane ? theme.drawer : theme.screen}
         {...(sidebarPane
           ? { layout: { marginLeft: 8, marginRight: 8 }, style: rowStyles.sidebarSwipe }

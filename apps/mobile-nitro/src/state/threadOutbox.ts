@@ -158,14 +158,14 @@ export const launchingChatsAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
 
-export type PendingTask = QueuedNewChat & { readonly key: string };
+export type PendingTask = QueuedNewChat & { readonly kind: "pending"; readonly key: string };
 
 /** apps/mobile's "Unsent" rows: queued chats not being sent, newest first. */
 export const pendingTasksAtom = Atom.make((get): ReadonlyArray<PendingTask> => {
   const sending = new Set(get(launchingChatsAtom).map((chat) => chat.messageId));
   return get(threadOutboxAtom)
     .filter((chat) => !sending.has(chat.messageId))
-    .map((chat) => ({ ...chat, key: `pending-task:${chat.messageId}` }))
+    .map((chat) => ({ ...chat, kind: "pending" as const, key: `pending-task:${chat.messageId}` }))
     .toSorted((left, right) => right.createdAt.localeCompare(left.createdAt));
 }).pipe(Atom.withLabel("nitro:thread-outbox:pending-tasks"));
 

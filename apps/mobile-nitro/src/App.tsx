@@ -55,7 +55,7 @@ import {
 import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
 import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
-import { beginNewChat } from "./state/newChat.ts";
+import { beginNewChat, loadSavedNewChatDrafts } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
@@ -159,10 +159,11 @@ const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
 };
 
 export function App() {
-  // Restore unsent threads once navigation mounts.
+  // Restore unsent threads and new-chat drafts once navigation mounts.
   useEffect(() => {
     installAppLinks();
     void startThreadOutbox();
+    void loadSavedNewChatDrafts();
     const stopShortcuts = installAppShortcuts();
     const stopIntents = installAppIntents();
     const stopShares = installIncomingShareRuntime();

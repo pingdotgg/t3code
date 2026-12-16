@@ -6,6 +6,17 @@ import {
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
+const { appStateListeners, writeCacheFile } = vi.hoisted(() => ({
+  appStateListeners: new Set<(state: string) => void>(),
+  writeCacheFile: vi.fn(async (_name: string, _contents: string) => {}),
+}));
+
+vi.mock("../platform/deviceSignals.ts", () => ({
+  onAppStateChange: (listener: (state: string) => void) => {
+    appStateListeners.add(listener);
+    return () => appStateListeners.delete(listener);
+  },
+}));
 vi.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
     readCacheFile: async () =>
@@ -17,7 +28,7 @@ vi.mock("../platform/native.ts", () => ({
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
       }),
-    writeCacheFile: async () => {},
+    writeCacheFile,
   }),
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
@@ -70,4 +81,23 @@ it("returns an edit left open at quit to its thread's composer only when that is
   expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
   expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
+});
+
+it("saves a draft typed just before the app goes to the background", async () => {
+  vi.useFakeTimers();
+  try {
+    await waitForComposerDraftsLoaded();
+    writeCacheFile.mockClear();
+    setComposerDraftText("env:backgrounded", "Typed right before leaving");
+
+    for (const listener of appStateListeners) listener("background");
+    // The save waits only on the already-read file, so a few microtasks drain it.
+    for (let tick = 0; tick < 5; tick++) await Promise.resolve();
+
+    expect(writeCacheFile).toHaveBeenCalledTimes(1);
+
+    expect(writeCacheFile.mock.calls[0]![1]).toContain("Typed right before leaving");
+  } finally {
+    vi.useRealTimers();
+  }
 });

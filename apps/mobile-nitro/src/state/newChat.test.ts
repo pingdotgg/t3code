@@ -9,7 +9,15 @@ const { enqueueNewChat } = vi.hoisted(() => ({
   })),
 }));
 
-vi.mock("../platform/native.ts", () => ({ randomUUID: () => "thread" }));
+let uuids = 0;
+vi.mock("../platform/native.ts", () => ({
+  randomUUID: () => `uuid-${++uuids}`,
+  t3Platform: () => ({
+    readCacheFile: async () => undefined,
+    writeCacheFile: async () => {},
+  }),
+}));
+vi.mock("../platform/deviceSignals.ts", () => ({ onAppStateChange: () => () => {} }));
 vi.mock("../features/modelPicker/modelOptions.ts", () => ({}));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
@@ -31,8 +39,11 @@ vi.mock("./threads.ts", () => ({
 }));
 
 import {
+  beginNewChat,
   beginNewChatFromPullRequest,
   newChatDraftAtom,
+  reopenNewChatDraft,
+  resetNewChat,
   startNewChat,
   updateNewChat,
 } from "./newChat.ts";
@@ -106,4 +117,16 @@ it("keeps the pull request chip for retry when the outbox could not be read", as
   expect((await send()).failure).toEqual(expect.any(String));
   expect((await send()).failure).toBeNull();
   expect(enqueueNewChat.mock.calls[1]?.[0].context?.records).toEqual([chip]);
+});
+
+it("keeps an unsent draft reachable after another new chat opens, until it is sent", () => {
+  const unsent = appAtomRegistry.get(newChatDraftAtom)!;
+  beginNewChat();
+  expect(appAtomRegistry.get(newChatDraftAtom)?.threadId).not.toBe(unsent.threadId);
+
+  expect(reopenNewChatDraft(unsent.threadId)).toBe(true);
+  expect(appAtomRegistry.get(newChatDraftAtom)).toEqual(unsent);
+
+  resetNewChat(unsent);
+  expect(reopenNewChatDraft(unsent.threadId)).toBe(false);
 });

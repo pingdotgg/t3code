@@ -151,10 +151,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
   const environmentReady = environmentId !== null && readEnvironmentReady(environmentId);
   const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
-  // The model chip and picker read the draft's project for its default model.
+  // The model chip and picker read the draft's project for its default model. Its environment is
+  // kept with it, so the draft lists under Unsent with the composer text saved under that key.
   useEffect(() => {
     if (draft.projectId === null && fallbackProject !== null) {
-      updateNewChat({ projectId: fallbackProject.id });
+      updateNewChat({
+        environmentId: fallbackProject.environmentId,
+        projectId: fallbackProject.id,
+      });
     }
   }, [draft.projectId, fallbackProject]);
 

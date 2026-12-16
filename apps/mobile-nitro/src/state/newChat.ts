@@ -17,13 +17,15 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
 import { buildModelOptions, findModelOption } from "../features/modelPicker/modelOptions.ts";
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { m as mNow } from "../i18n/messages.ts";
-import { randomUUID } from "../platform/native.ts";
+import { randomUUID, t3Platform } from "../platform/native.ts";
 import type { DraftAttachment } from "./composerAttachments.ts";
+import { readComposerDraft, waitForComposerDraftsLoaded } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -51,6 +53,7 @@ export type NewChatDraft = {
   readonly repositories: ReadonlyArray<string> | null;
   /** A pull request the thread starts from, in its own worktree at the PR's head. */
   readonly pullRequestReference?: string;
+  readonly createdAt: string;
 };
 
 const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
@@ -61,6 +64,7 @@ const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
   baseBranch: null,
   startFromOrigin: null,
   repositories: null,
+  createdAt: new Date().toISOString(),
 });
 
 /** Points the draft at another project; its branch and repository picks belonged to the old one. */
@@ -74,11 +78,108 @@ export const newChatDraftAtom = Atom.make<NewChatDraft | null>(null).pipe(
   Atom.withLabel("nitro:new-chat-draft"),
 );
 
+const SAVED_DRAFTS_FILE = "new-chat-drafts.json";
+const SavedDraftsDocument = Schema.Struct({
+  version: Schema.Literal(1),
+  drafts: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      environmentId: Schema.NullOr(EnvironmentId),
+      projectId: Schema.NullOr(ProjectId),
+      workspaceMode: Schema.NullOr(Schema.Literals(["local", "worktree"])),
+      baseBranch: Schema.NullOr(Schema.String),
+      startFromOrigin: Schema.NullOr(Schema.Boolean),
+      repositories: Schema.NullOr(Schema.Array(Schema.String)),
+      pullRequestReference: Schema.optionalKey(Schema.String),
+      createdAt: Schema.String,
+    }),
+  ),
+});
+const decodeSavedDrafts = Schema.decodeUnknownOption(Schema.fromJsonString(SavedDraftsDocument));
+const encodeSavedDrafts = Schema.encodeUnknownSync(Schema.fromJsonString(SavedDraftsDocument));
+
+/**
+ * Every new-chat draft by thread id, so one left unsent lists under Unsent (its text lives in the
+ * composer drafts under its thread key) and survives a relaunch.
+ */
+export const savedNewChatDraftsAtom = Atom.make<Readonly<Record<string, NewChatDraft>>>({}).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:new-chat-drafts"),
+);
+
+let loadingSavedDrafts: Promise<void> | undefined;
+let savedDraftWrites: Promise<void> = Promise.resolve();
+
+export function loadSavedNewChatDrafts(): Promise<void> {
+  // The Unsent list reads each draft's text from the composer drafts.
+  void waitForComposerDraftsLoaded();
+  loadingSavedDrafts ??= Promise.resolve()
+    .then(() => t3Platform().readCacheFile(SAVED_DRAFTS_FILE))
+    .catch(() => undefined)
+    .then((raw) => {
+      const document = raw === undefined ? undefined : decodeSavedDrafts(raw);
+      const saved = document?._tag === "Some" ? document.value.drafts : [];
+      // Drafts opened before the file was read win over what it holds.
+      appAtomRegistry.set(savedNewChatDraftsAtom, {
+        ...Object.fromEntries(saved.map((draft) => [draft.threadId, draft])),
+        ...appAtomRegistry.get(savedNewChatDraftsAtom),
+      });
+    });
+  return loadingSavedDrafts;
+}
+
+export const newChatComposerKey = (draft: NewChatDraft) =>
+  draft.environmentId === null ? null : `${draft.environmentId}:${draft.threadId}`;
+
+function setSavedDrafts(drafts: Readonly<Record<string, NewChatDraft>>) {
+  appAtomRegistry.set(savedNewChatDraftsAtom, drafts);
+  savedDraftWrites = savedDraftWrites
+    .then(() => Promise.all([loadSavedNewChatDrafts(), waitForComposerDraftsLoaded()]))
+    .then(() => {
+      // Attachments do not outlive the app, so a draft without text is not worth reopening.
+      const open = appAtomRegistry.get(newChatDraftAtom)?.threadId;
+      const kept = Object.values(appAtomRegistry.get(savedNewChatDraftsAtom)).filter((draft) => {
+        const key = newChatComposerKey(draft);
+        return (
+          draft.threadId === open || (key !== null && readComposerDraft(key).text.trim() !== "")
+        );
+      });
+      return t3Platform().writeCacheFile(
+        SAVED_DRAFTS_FILE,
+        encodeSavedDrafts({ version: 1, drafts: kept }),
+      );
+    })
+    // A failed write leaves the drafts in memory; the next change writes again.
+    .catch(() => undefined);
+}
+
+function openDraft(draft: NewChatDraft) {
+  appAtomRegistry.set(newChatDraftAtom, draft);
+  setSavedDrafts({ ...appAtomRegistry.get(savedNewChatDraftsAtom), [draft.threadId]: draft });
+}
+
+/** Reopens a draft left unsent; false when it is gone. */
+export function reopenNewChatDraft(threadId: ThreadId): boolean {
+  const draft = appAtomRegistry.get(savedNewChatDraftsAtom)[threadId];
+  if (draft === undefined) return false;
+  appAtomRegistry.set(newChatDraftAtom, draft);
+  return true;
+}
+
+/** Drops a draft once sent or discarded; an open one is replaced, so the screen never shows blank. */
+export function forgetNewChatDraft(threadId: ThreadId): void {
+  const { [threadId]: forgotten, ...rest } = appAtomRegistry.get(savedNewChatDraftsAtom);
+  if (forgotten !== undefined) setSavedDrafts(rest);
+  const open = appAtomRegistry.get(newChatDraftAtom);
+  if (open?.threadId !== threadId) return;
+  openDraft(readPreferences().useLastProjectForNewThreads ? freshDraft(open) : freshDraft());
+}
+
 /** Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled. */
 export function beginNewChat(): void {
   const preferences = readPreferences();
   if (!preferences.useLastProjectForNewThreads) {
-    appAtomRegistry.set(newChatDraftAtom, freshDraft());
+    openDraft(freshDraft());
     return;
   }
   const previous = appAtomRegistry.get(newChatDraftAtom);
@@ -92,7 +193,7 @@ export function beginNewChat(): void {
       : previous !== null
         ? { environmentId: previous.environmentId, projectId: previous.projectId }
         : undefined;
-  appAtomRegistry.set(newChatDraftAtom, {
+  openDraft({
     ...freshDraft(),
     ...(seed === undefined ? {} : seed),
   });
@@ -111,7 +212,7 @@ export function beginNewChatFromPullRequest(input: {
     workspaceMode: "worktree",
     pullRequestReference: input.pullRequestReference,
   };
-  appAtomRegistry.set(newChatDraftAtom, draft);
+  openDraft(draft);
   return draft;
 }
 
@@ -123,7 +224,7 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
-  appAtomRegistry.set(newChatDraftAtom, {
+  openDraft({
     ...rest,
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...patch,
@@ -295,9 +396,5 @@ export async function startNewChat(input: {
 /** Starts the next draft once the sent one has left the screen, so it never shows blank. */
 export function resetNewChat(sent: NewChatDraft): void {
   // A draft opened since is the user's next thread; only the one sent is replaced.
-  if (appAtomRegistry.get(newChatDraftAtom)?.threadId !== sent.threadId) return;
-  appAtomRegistry.set(
-    newChatDraftAtom,
-    readPreferences().useLastProjectForNewThreads ? freshDraft(sent) : freshDraft(),
-  );
+  forgetNewChatDraft(sent.threadId);
 }
