@@ -67,7 +67,8 @@ export function providerInstanceInitials(label: string): string {
 
 /**
  * Disambiguates colliding badge initials among sibling instances that share a provider icon
- * (e.g. "Job Harness · Owen" and "Job Harness · Angel" -> "OW" and "AN" instead of both "JH").
+ * (e.g. "Job Harness · Owen" and "Job Harness · Angel" -> "OW" and "AN" instead of both "JH"),
+ * while avoiding collisions with other same-icon siblings' existing initials.
  */
 export function resolveProviderInstanceInitials(
   entry: {
@@ -86,6 +87,7 @@ export function resolveProviderInstanceInitials(
   const base = providerInstanceInitials(entry.displayName);
   if (!base) return "";
   const colliding: Array<ReadonlyArray<string>> = [];
+  const otherInitials = new Set<string>();
   for (const candidate of entries) {
     if (candidate.driverKind !== entry.driverKind) continue;
     if (entry.enabled && !candidate.enabled) continue;
@@ -95,8 +97,11 @@ export function resolveProviderInstanceInitials(
     ) {
       continue;
     }
-    if (providerInstanceInitials(candidate.displayName) === base) {
+    const candidateInitials = providerInstanceInitials(candidate.displayName);
+    if (candidateInitials === base) {
       colliding.push(providerInstanceWords(candidate.displayName));
+    } else if (candidateInitials) {
+      otherInitials.add(candidateInitials);
     }
   }
   if (colliding.length <= 1) return base;
@@ -114,7 +119,21 @@ export function resolveProviderInstanceInitials(
   if (commonPrefix === 0) return base;
   const suffix = entryWords.slice(commonPrefix);
   if (suffix.length === 0) return base;
-  return providerInstanceInitials(suffix.join(" ")) || base;
+
+  const firstGlyph = (word: string | undefined) =>
+    word ? (providerInstanceGlyphs(word)[0]?.toUpperCase() ?? "") : "";
+  const suffixFirst = firstGlyph(suffix[0]);
+  const candidates = [
+    providerInstanceInitials(suffix.join(" ")),
+    firstGlyph(entryWords[0]) + suffixFirst,
+    firstGlyph(entryWords[commonPrefix - 1]) + suffixFirst,
+  ];
+  for (const candidate of candidates) {
+    if (candidate && candidate !== base && !otherInitials.has(candidate)) {
+      return candidate;
+    }
+  }
+  return base;
 }
 
 export function normalizeProviderAccentColor(value: string | undefined): string | undefined {
