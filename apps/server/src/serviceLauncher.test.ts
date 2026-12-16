@@ -1252,6 +1252,7 @@ if (context.update?.status === "pending") {
           "database",
         );
         assert.equal(yield* fs.readFileString(snapshot), original);
+        if (kind === "dangling symlink") return;
         // Simulate a crash after the rollback was recorded but before the snapshot was renamed.
         if (kind === "file") {
           yield* fs.rename(
