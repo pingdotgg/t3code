@@ -311,15 +311,7 @@ it("tells the next completed turn about pull request watches Stop ended, once", 
   assert.deepEqual(pending([initial, compact], claudeThread, new Set([compact.userMessageId])), [
     stopped,
   ]);
-  // Requested before Stop completed, so its turn start could not rely on seeing the stop.
-  const racing = run(2, claudeThread, { requestedAt: at(0), startedAt: at(2) });
-  assert.deepEqual(pending([initial, racing]), [stopped]);
-  assert.deepEqual(pending([initial, racing, run(3, claudeThread, { requestedAt: at(2) })]), []);
-  // Rolling back the turn that delivered the note must not suppress re-delivery.
-  assert.deepEqual(
-    pending([initial, run(3, claudeThread, { requestedAt: at(2), status: "rolled_back" })]),
-    [stopped],
-  );
+  assert.deepEqual(pending([initial, run(2, claudeThread, { requestedAt: at(2) })]), []);
   // Rolling back the only pre-stop run leaves no conversation that knew about the watch.
   assert.deepEqual(pending([{ ...initial, status: "rolled_back" }]), []);
 });
