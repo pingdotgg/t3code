@@ -586,6 +586,24 @@ describe("extractTerminalLinks", () => {
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
   });
+
+  it.each([
+    [
+      '[!] RollupError: src/main.js (1:9): "nope" is not exported by "src/b.js", imported by "src/main.js".',
+      "src/main.js",
+      "1",
+    ],
+    ["src/main.js (1:9)", "src/main.js", "1"],
+    ["src/main.js (1:9) later", "src/main.js", null],
+  ])("opens the module in the Rollup error %j at its line", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)[0]).toEqual({
+      kind: "path",
+      text: row ? `${path}:${row}` : path,
+      start,
+      end: start + path.length,
+    });
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {
