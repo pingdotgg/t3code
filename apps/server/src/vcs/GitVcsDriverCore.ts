@@ -4473,11 +4473,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const statusCacheKey = repositoryPaths?.gitCommonDir;
     const refsGeneration =
       statusCacheKey === undefined ? undefined : currentListRefsGeneration(statusCacheKey);
-    const readStatus = (env: NodeJS.ProcessEnv | undefined, timeoutMs?: number) =>
+    const readStatus = (env: NodeJS.ProcessEnv | undefined) =>
       executeGitWithStableDiagnostics("GitVcsDriver.statusDetails.status", cwd, statusArgs, {
         allowNonZeroExit: true,
         maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-        timeoutMs,
         ...(env ? { env } : {}),
       }).pipe(
         Effect.catchTags({
@@ -4486,7 +4485,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
       );
     // Porcelain diff rewrites indexes despite GIT_OPTIONAL_LOCKS=0; plumbing with -M preserves rename detection.
-    const readNumstat = (env: NodeJS.ProcessEnv | undefined, timeoutMs?: number) => (ref: string) =>
+    const readNumstat = (env: NodeJS.ProcessEnv | undefined) => (ref: string) =>
       executeGitWithStableDiagnostics(
         "GitVcsDriver.statusDetails.numstat",
         cwd,
@@ -4494,18 +4493,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         {
           allowNonZeroExit: true,
           maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-          timeoutMs,
           ...(env ? { env } : {}),
         },
       );
-    const readWorkingTree = (ref: string, env: NodeJS.ProcessEnv | undefined, timeoutMs?: number) =>
-      readNumstat(
-        env,
-        timeoutMs,
-      )(ref).pipe(
+    const readWorkingTree = (ref: string, env: NodeJS.ProcessEnv | undefined) =>
+      readNumstat(env)(ref).pipe(
         Effect.filterOrElse(
           (result) => result.exitCode === 0 || !isUnbornHeadStderr(result.stderr),
-          () => Effect.flatMap(readEmptyTreeHash(cwd), readNumstat(env, timeoutMs)),
+          () => Effect.flatMap(readEmptyTreeHash(cwd), readNumstat(env)),
         ),
         Effect.flatMap((result) => {
           if (result.exitCode === 0) {
@@ -4555,9 +4550,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
       );
     // Each reader re-hashes every stat-stale file itself, so the refresh saves the hashes first.
-    // The readers get the time it left, so a scan that hangs still ends at one timeout.
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
-    const scanStartedAt = yield* Clock.currentTimeMillis;
     const [[statusResult, numstatResult], [hasPrimaryRemote, defaultBranch]] =
       yield* withPrivateLfs((env) =>
         Effect.all(
@@ -4566,14 +4559,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env)
               : Effect.void
             ).pipe(
-              Effect.andThen(Clock.currentTimeMillis),
-              Effect.map((now) => Math.max(0, DEFAULT_TIMEOUT_MS - (now - scanStartedAt))),
-              Effect.flatMap((timeoutMs) =>
+              Effect.andThen(
                 Effect.all(
                   [
-                    readStatus(env, timeoutMs),
+                    readStatus(env),
                     (includeNumstat
-                      ? readWorkingTree(pinnedHead ?? "HEAD", env, timeoutMs)
+                      ? readWorkingTree(pinnedHead ?? "HEAD", env)
                       : Effect.succeed([])
                     ).pipe(Effect.result),
                   ],
