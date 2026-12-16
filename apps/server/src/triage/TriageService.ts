@@ -142,10 +142,10 @@ const make = Effect.gen(function* () {
   // Commits with a clone running, so sessions started meanwhile share it.
   const cloning = new Set<string>();
 
-  // The playbook's prune rule, since agents reuse our clone and never reach it:
-  // other commits' clones go once nothing in them is uncommitted, unpushed or
-  // stashed. Excluding the folder's own commit covers our clones, which have no
-  // remote refs. The flag overrides a status.showUntrackedFiles=no config.
+  // The playbook's prune rule (agents reuse our clone, so never reach it): keep
+  // anything uncommitted, or committed under any ref, reflog or worktree but not
+  // pushed; our clones have no remote refs, hence excluding the folder's commit.
+  // Linked worktrees share this .git. The flag beats status.showUntrackedFiles=no.
   const isCleanClone = (directory: string, commit: string) =>
     Effect.all([
       runGit(
@@ -154,15 +154,20 @@ const make = Effect.gen(function* () {
         ["status", "--porcelain", "--untracked-files=normal"],
         10_000,
       ),
-      runGit("checkStaleSourceStash", directory, ["for-each-ref", "refs/stash"], 10_000),
       runGit(
         "checkStaleSourceCommits",
         directory,
-        ["rev-list", "HEAD", "--branches", "--not", "--remotes", commit, "--"],
+        ["rev-list", "--all", "--reflog", "--not", "--remotes", commit, "--"],
         10_000,
       ),
+      runGit("checkStaleSourceWorktrees", directory, ["worktree", "list", "--porcelain"], 10_000),
     ]).pipe(
-      Effect.map((results) => results.every((result) => result.stdout.trim() === "")),
+      Effect.map(
+        ([status, commits, worktrees]) =>
+          status.stdout.trim() === "" &&
+          commits.stdout.trim() === "" &&
+          worktrees.stdout.split("\n").filter((line) => line.startsWith("worktree ")).length <= 1,
+      ),
       Effect.orElseSucceed(() => false),
     );
 

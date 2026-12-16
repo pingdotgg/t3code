@@ -135,7 +135,7 @@ it.effect("removes clean clones of earlier builds from the source cache", () =>
   }).pipe(Effect.provide(TestLayer)),
 );
 
-it.effect("keeps clones of earlier builds with stashed or untracked work", () =>
+it.effect("keeps clones of earlier builds that hold local work", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const config = yield* ServerConfig.ServerConfig;
@@ -166,9 +166,9 @@ it.effect("keeps clones of earlier builds with stashed or untracked work", () =>
       yield* fs.writeFileString(`${staging}/file.txt`, name);
       yield* run(staging, "add", "file.txt");
       yield* run(staging, "commit", "--quiet", "-m", "a");
-      yield* setup(staging);
       const commit = yield* run(staging, "rev-parse", "HEAD");
       yield* fs.rename(staging, `${source}/${commit}`);
+      yield* setup(`${source}/${commit}`);
       return commit;
     });
     yield* fs.makeDirectory(source, { recursive: true });
@@ -180,10 +180,23 @@ it.effect("keeps clones of earlier builds with stashed or untracked work", () =>
         Effect.andThen(fs.writeFileString(`${cwd}/repro.txt`, "x")),
       ),
     );
+    const tagged = yield* makeClone("tagged", (cwd) =>
+      run(cwd, "checkout", "--quiet", "--detach").pipe(
+        Effect.andThen(run(cwd, "commit", "--quiet", "--allow-empty", "-m", "repro")),
+        Effect.andThen(run(cwd, "tag", "repro")),
+        Effect.andThen(run(cwd, "checkout", "--quiet", "-")),
+      ),
+    );
+    const linked = `${config.baseDir}/linked`;
+    const withWorktree = yield* makeClone("worktree", (cwd) =>
+      run(cwd, "worktree", "add", "--quiet", "--detach", linked).pipe(
+        Effect.andThen(run(linked, "commit", "--quiet", "--allow-empty", "-m", "repro")),
+      ),
+    );
     yield* makeClone("clean", () => Effect.void);
     yield* fs.makeDirectory(`${source}/${RELEASE_COMMIT}/.git`, { recursive: true });
     const { triage } = yield* makeTriage((command, input) =>
-      ["status", "for-each-ref", "rev-list"].includes(command)
+      ["status", "rev-list", "worktree"].includes(command)
         ? git.execute(input).pipe(Effect.map((result) => result.stdout))
         : Effect.succeed(
             command === "ls-remote"
@@ -196,7 +209,8 @@ it.effect("keeps clones of earlier builds with stashed or untracked work", () =>
 
     assert.deepEqual(
       (yield* fs.readDirectory(source)).toSorted(),
-      [RELEASE_COMMIT, stashed, untracked].toSorted(),
+      [RELEASE_COMMIT, stashed, untracked, tagged, withWorktree].toSorted(),
     );
+    assert.notEqual(yield* run(linked, "rev-parse", "HEAD"), withWorktree);
   }).pipe(Effect.provide(TestLayer)),
 );
