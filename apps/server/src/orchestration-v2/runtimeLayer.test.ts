@@ -3398,6 +3398,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         ThreadId.make("lifecycle-sleeper-20"),
       )).thread;
       const subagentId = ThreadId.make("lifecycle-sleeper-subagent");
+      const subagentRunId = RunId.make("lifecycle-sleeper-subagent-run");
       yield* (yield* EventSink.EventSinkV2).write({
         events: [
           {
@@ -3417,8 +3418,44 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               },
             },
           },
+          {
+            id: EventId.make("lifecycle-sleeper-subagent-run"),
+            type: "run.created",
+            threadId: subagentId,
+            runId: subagentRunId,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              id: subagentRunId,
+              threadId: subagentId,
+              ordinal: 1,
+              providerInstanceId: modelSelection.instanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("lifecycle-sleeper-subagent-message"),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: yield* DateTime.now,
+              startedAt: yield* DateTime.now,
+              completedAt: yield* DateTime.now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
         ],
       });
+      // Nor does a fork of it join that stale group.
+      const subagentForkId = ThreadId.make("lifecycle-sleeper-subagent-fork");
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("lifecycle-sleeper-subagent-fork"),
+        sourceThreadId: subagentId,
+        targetThreadId: subagentForkId,
+        sourcePoint: { type: "run", runId: subagentRunId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      assert.isNull((yield* orchestrator.getThreadProjection(subagentForkId)).thread.group ?? null);
       const joinerId = ThreadId.make("lifecycle-joiner");
       yield* orchestrator.dispatch({
         ...create,
