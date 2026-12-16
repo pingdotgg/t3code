@@ -18,6 +18,7 @@ import * as NodeHttp from "node:http";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
@@ -54,10 +55,10 @@ import { fixPath } from "./os-jank.ts";
 import * as Ws from "./ws.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
-import * as AsarSafeFileSystem from "./AsarSafeFileSystem.ts";
 import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as SpawnWorker from "./process/SpawnWorker.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
+import * as SidecarPtyAdapter from "./terminal/SidecarPtyAdapter.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
 import * as PreviewHttp from "./preview/http.ts";
 import * as ThreadBrowser from "./preview/ThreadBrowser.ts";
@@ -319,7 +320,9 @@ const layerProviderEventLoggers = Layer.effect(
   }),
 );
 
-const layerPtyAdapter = NodePtyAdapter.layer;
+// sidecar is opt-in while it proves parity; node-pty stays the default.
+const layerPtyAdapter =
+  process.env["T3_PTY_ADAPTER"] === "sidecar" ? SidecarPtyAdapter.layer : NodePtyAdapter.layer;
 
 const layerServerSettings = ServerSettings.layer.pipe(
   Layer.provide(ServerSecretStore.layer),
@@ -408,7 +411,7 @@ const layerRelayClient = Layer.unwrap(
 // NodeServices and NodeHttpServer each output Node's own spawner and file system, so each is
 // followed by these.
 const layerSpawner = SpawnWorker.layerServer.pipe(Layer.provide(NodeServices.layer));
-const layerFileSystem = AsarSafeFileSystem.layer.pipe(Layer.provide(NodeServices.layer));
+const layerFileSystem = NodeFileSystem.layer;
 
 const layerHttpServer = Layer.unwrap(
   Effect.gen(function* () {

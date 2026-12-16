@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import -- selecting a sibling worker is a one-time packaged-runtime boundary.
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
@@ -6,6 +7,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 import * as NonBlockingSpawner from "./NonBlockingSpawner.ts";
 
@@ -28,10 +31,17 @@ const make = Effect.fn("ProcessLauncher.make")(function* (responseTimeout?: Dura
   ).pipe(Context.add(ProcessLauncher, { currentPid: Effect.undefined }));
   if ((yield* HostProcess.Platform) !== "linux") return fallback;
 
+  const executable = yield* HostProcess.ExecutablePath;
+  const isExecutable = yield* HostProcess.IsExecutable;
+  const nativeExecutable = NodePath.join(
+    NodePath.dirname(executable),
+    "process-launcher-worker-native",
+  );
+  const useNativeWorker = isExecutable && NodeFS.existsSync(nativeExecutable);
   const helper = NodeChildProcessSpawner.layerProxyProcess({
-    executable: yield* HostProcess.ExecutablePath,
+    executable: useNativeWorker ? nativeExecutable : executable,
     // A single executable cannot run `-e`, so it hosts the helper as a hidden subcommand of bin.ts.
-    args: (yield* HostProcess.IsExecutable) ? ["__process-launcher"] : undefined,
+    args: useNativeWorker ? [] : isExecutable ? ["__process-launcher"] : undefined,
     env: {
       ...(yield* HostProcess.Environment),
       ELECTRON_RUN_AS_NODE: "1",
@@ -40,6 +50,15 @@ const make = Effect.fn("ProcessLauncher.make")(function* (responseTimeout?: Dura
       WATCH_REPORT_DEPENDENCIES: undefined,
     },
     responseTimeout,
+    canHandle: useNativeWorker
+      ? (_command, _args, options) =>
+          Array.isArray(options.stdio) &&
+          options.stdio.length === 3 &&
+          options.stdio.every(
+            (mode) => mode === undefined || mode === "overlapped" || mode === "pipe",
+          ) &&
+          (options.shell === undefined || options.shell === false)
+      : undefined,
   });
   // The trampoline keeps a hung cwd or PATH entry from stalling the helper, and with it every command.
   // Fresh: the server has already built this layer around the forking spawner.

@@ -574,6 +574,9 @@ export const layerServer = Layer.unwrap(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
     if (platform === "win32") return layer;
+    // Packaged island children cannot use Node's IPC channel, so the proxy launcher
+    // falls back. Keep fork latency off the server event loop in that fallback.
+    if (yield* HostProcess.IsExecutable) return layer;
     if (platform === "linux" && !(yield* Effect.promise(supportsEnvChdir))) return layer;
     return NodeChildProcessSpawner.layer;
   }),

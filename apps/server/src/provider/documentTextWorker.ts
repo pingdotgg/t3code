@@ -1,7 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- isolated CLI worker; no server runtime is loaded here.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import * as NodeStreamConsumers from "node:stream/consumers";
 import * as NodeUtil from "node:util";
 import { characterEntities } from "character-entities";
 import { SaxesParser, type SaxesTagPlain } from "saxes";
@@ -396,32 +395,44 @@ function xml(
   const openTags: SaxesTagPlain[] = [];
   const nodeLimit = new Truncation("XML node limit");
   const parser = new SaxesParser();
-  if (extension === ".epub") Object.assign(parser.ENTITIES, characterEntities);
+  if (extension === ".epub") {
+    // saxes' entity table inherits from the built-in XML entities, so it is not
+    // a plain object in the scriptc island. Replace it instead of mutating it.
+    const entities: Record<string, string> = {
+      amp: "&",
+      gt: ">",
+      lt: "<",
+      quot: '"',
+      apos: "'",
+    };
+    for (const [name, value] of Object.entries(characterEntities)) entities[name] = value;
+    parser.ENTITIES = entities;
+  }
   parser.on("opentag", (tag) => {
     if (stack.length > 128) throw new Truncation("XML structure limit");
     if (++nodes > 200_000) throw nodeLimit;
     openTags.push(tag);
     rootTagName ??= tag.name;
     const name = tag.name.split(":").at(-1)!;
+    const attrs: Record<string, string> = {};
+    for (const [key, value] of Object.entries(tag.attributes)) {
+      const local = key.split(":").at(-1)!;
+      const stringValue = String(value);
+      attrs[key] = stringValue;
+      // A foreign attribute must not shadow an XHTML table span, a PowerPoint start number,
+      // or a namespace declaration.
+      if (!(
+        (extension === ".epub" &&
+          (local === "colspan" || local === "rowspan" || local === "xmlns")) ||
+        (extension === ".pptx" && local === "firstSlideNum") ||
+        ((odf || xlsx || extension === ".docx") && local === "xmlns") ||
+        (xlsx && name === "col")
+      ))
+        attrs[local] = stringValue;
+    }
     const node: XmlNode = {
       name,
-      attrs: Object.fromEntries(
-        Object.entries(tag.attributes).flatMap(([key, value]) => {
-          const local = key.split(":").at(-1)!;
-          // A foreign attribute must not shadow an XHTML table span, a PowerPoint start number,
-          // or a namespace declaration.
-          return (extension === ".epub" &&
-            (local === "colspan" || local === "rowspan" || local === "xmlns")) ||
-            (extension === ".pptx" && local === "firstSlideNum") ||
-            ((odf || xlsx || extension === ".docx") && local === "xmlns") ||
-            (xlsx && name === "col")
-            ? [[key, String(value)]]
-            : [
-                [key, String(value)],
-                [local, String(value)],
-              ];
-        }),
-      ),
+      attrs,
       children: [],
     };
     if (extension === ".epub" && node.name === "table") node.epubTable = true;
@@ -688,7 +699,7 @@ function xml(
     if (
       extension === ".odp" &&
       node.name === "page-name" &&
-      node.children.join("") === "<slide-name>"
+      node.children.filter((child) => typeof child === "string").join("") === "<slide-name>"
     ) {
       const namespace = namespaceOf(tag.name, [...stack, node]);
       node.odfSlideNameField = namespace === ODF_TEXT_NS || namespace === ODF_LOEXT_NS;
@@ -1244,9 +1255,19 @@ function withoutNotesPagePlaceholders(node: XmlNode): XmlNode {
       .map((child) => (typeof child === "string" ? child : withoutNotesPagePlaceholders(child))),
   };
 }
-function* inCell(parts: Iterable<TextPart>): Generator<TextPart, void> {
+function* inCellParts(parts: ReadonlyArray<TextPart>): Generator<TextPart, void> {
   yield CELL_START;
-  yield* parts;
+  for (const part of parts) yield part;
+  yield CELL_END;
+}
+function* inCellStrings(parts: Generator<string, void>): Generator<TextPart, void> {
+  yield CELL_START;
+  for (const part of parts) yield part;
+  yield CELL_END;
+}
+function* inCellText(parts: Generator<TextPart, void>): Generator<TextPart, void> {
+  yield CELL_START;
+  for (const part of parts) yield part;
   yield CELL_END;
 }
 // Table repeats are positiveInteger; a space count (`text:c`) is nonNegativeInteger.
@@ -1470,7 +1491,24 @@ async function readArchiveParts(zip: Yauzl.ZipFile, extension: string) {
       throw new Truncation("Archive limit");
     expanded += entry.uncompressedSize;
     if (expanded > MAX_EXPANDED) throw new Truncation("Expanded byte limit");
-    const data = await NodeStreamConsumers.buffer(await zip.openReadStreamPromise(entry));
+    // yauzl runs in a Node island under scriptc; its stream must stay dynamic.
+    const stream: any = await zip.openReadStreamPromise(entry);
+    const data = await new Promise<Buffer>((resolve, reject) => {
+      const chunks: any[] = [];
+      stream.on("data", (chunk: any) => chunks.push(chunk));
+      stream.once("error", reject);
+      stream.once("end", () => {
+        let size = 0;
+        for (const chunk of chunks) size += chunk.length;
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) {
+          for (let index = 0; index < chunk.length; index++) bytes[offset + index] = chunk[index];
+          offset += chunk.length;
+        }
+        resolve(Buffer.from(bytes.buffer, 0, size));
+      });
+    });
     // XML's BOM and initial '<' bytes distinguish both UTF-16 byte orders.
     const encoding =
       (data[0] === 0xff && data[1] === 0xfe) || (data[0] === 0x3c && data[1] === 0)
@@ -1665,7 +1703,7 @@ function rtfGroupEnd(source: string, start: number, outerDepth: number) {
     } else if (token[1] === "bin") {
       const size = Number(token[2]);
       if (!Number.isSafeInteger(size) || size < 0) return;
-      structure.lastIndex += size;
+      structure.lastIndex = structure.lastIndex + size;
     }
   }
 }
@@ -1964,11 +2002,12 @@ function* rtfParts(
 async function* document(path: string, extension: string): AsyncGenerator<TextPart, void> {
   if ((await NodeFSP.stat(path)).size > MAX_INPUT) throw new Truncation("Input byte limit");
   if (extension === ".ipynb") {
-    yield* notebook(await NodeFSP.readFile(path, "utf8"));
+    for (const documentPart of notebook(await NodeFSP.readFile(path, "utf8"))) yield documentPart;
     return;
   }
   if (extension === ".rtf") {
-    yield* rtf((await NodeFSP.readFile(path)).toString("latin1"));
+    for (const documentPart of rtf((await NodeFSP.readFile(path)).toString("latin1")))
+      yield documentPart;
     return;
   }
   const zip = await Yauzl.openPromise(path, {
@@ -2066,11 +2105,13 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         notesCut ||= notes.truncated === true;
         for (const note of all(notes, kind)) {
           omitWordFieldCodes(note);
-          const body = Array.from(wordNoteParagraphs(note), (paragraph) =>
-            [...text(paragraph)].filter((part) => typeof part === "string").join(""),
-          )
-            .join("\n")
-            .trim();
+          const paragraphs: Array<string> = [];
+          for (const paragraph of wordNoteParagraphs(note)) {
+            const parts: Array<string> = [];
+            for (const part of text(paragraph)) if (typeof part === "string") parts.push(part);
+            paragraphs.push(parts.join(""));
+          }
+          const body = paragraphs.join("\n").trim();
           if (note.attrs.id !== undefined && body) bodies.set(note.attrs.id, body);
         }
         for (const reference of all(doc, `${kind}Reference`)) {
@@ -2105,7 +2146,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             }
           }
       }
-      yield* paragraphs(doc);
+      for (const documentPart of paragraphs(doc)) yield documentPart;
       endIfCut(doc);
       if (notesCut) throw new Truncation("XML node limit");
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
@@ -2136,9 +2177,10 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       }
       const content = readText("content.xml", undefined, odfTextStyles, odfHiddenLayers);
       if (extension === ".odt")
-        yield* paragraphs(
+        for (const documentPart of paragraphs(
           children(children(content)[0]).find((child) => child.name === "body") ?? content,
-        );
+        ))
+          yield documentPart;
       else {
         let index = 0;
         for (const part of all(content, extension === ".ods" ? "table" : "page")) {
@@ -2146,25 +2188,30 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             ? `\n\n## Sheet: ${part.attrs.name?.trim() ? part.attrs.name : "Untitled"}\n`
             : `\n\n## Slide ${++index}\n`;
           if (extension === ".ods") {
-            yield* table(part);
+            for (const documentPart of table(part)) yield documentPart;
             continue;
           }
           // Impress saves slide fields as placeholders and names an untitled slide "pageN".
           const name = part.odfSlideName;
           for (const field of all(part, ["page-number", "page-name"])) {
-            if (field.name === "page-number" && field.children.join("") === "<number>")
+            if (
+              field.name === "page-number" &&
+              field.children.filter((child) => typeof child === "string").join("") === "<number>"
+            )
               field.children = [String(index)];
             if (field.odfSlideNameField)
               field.children = [name && name !== `page${index}` ? name : `Slide ${index}`];
           }
+
           const notes = children(part).find((child) => child.name === "notes");
-          yield* paragraphs({
+          for (const documentPart of paragraphs({
             ...part,
             children: part.children.filter((child) => child !== notes),
-          });
+          }))
+            yield documentPart;
           if (notes && hasCellText(notes)) {
             yield "\nNotes:\n";
-            yield* paragraphs(notes);
+            for (const documentPart of paragraphs(notes)) yield documentPart;
           }
         }
       }
@@ -2268,13 +2315,19 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             const raw = value?.children.find((child) => typeof child === "string") ?? "";
             if (cell.attrs.t === "s") {
               const shared = strings[Number(raw)];
-              if (shared) yield* inCell(xstringText(shared));
-            } else if (cell.attrs.t === "inlineStr") yield* inCell(xstringText(cell));
+              if (shared)
+                for (const documentPart of inCellStrings(xstringText(shared))) yield documentPart;
+            } else if (cell.attrs.t === "inlineStr")
+              for (const documentPart of inCellStrings(xstringText(cell))) yield documentPart;
             else if (cell.attrs.t === "b" && (raw.trim() === "0" || raw.trim() === "1"))
-              yield* inCell([raw.trim() === "1" ? "true" : "false"]);
+              for (const documentPart of inCellParts([raw.trim() === "1" ? "true" : "false"]))
+                yield documentPart;
             else {
-              if (value && hasXstringText(value)) yield* inCell(xstringText(value));
-              else for (const formula of all(cell, "f")) yield* inCell(text(formula));
+              if (value && hasXstringText(value))
+                for (const documentPart of inCellStrings(xstringText(value))) yield documentPart;
+              else
+                for (const formula of all(cell, "f"))
+                  for (const documentPart of inCellText(text(formula))) yield documentPart;
               const style = cell.attrs.s ?? rowStyle ?? columnStyles[column] ?? 0;
               const formatId = formats[Number(style)];
               const format = formatId ? customFormats.get(formatId) : undefined;
@@ -2316,9 +2369,12 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         for (const field of all(slidePart, "fld"))
           if (field.attrs.type === "slidenum")
             for (const run of children(field))
-              if (run.name === "t" && run.children.join("") === "<number>")
+              if (
+                run.name === "t" &&
+                run.children.filter((child) => typeof child === "string").join("") === "<number>"
+              )
                 run.children = [String(index + slideNumberOffset)];
-        yield* paragraphs(slidePart);
+        for (const documentPart of paragraphs(slidePart)) yield documentPart;
         endIfCut(slidePart);
         const slideRels = partRels(name);
         if (!has(slideRels)) continue;
@@ -2335,7 +2391,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           );
           if (!hasCellText(notesPage)) continue;
           yield "Notes:\n";
-          yield* paragraphs(notesPage);
+          for (const documentPart of paragraphs(notesPage)) yield documentPart;
         }
       }
     } else if (extension === ".epub") {
@@ -2343,7 +2399,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       let rootfile = rootfileAttrs?.["full-path"];
       if (!rootfile) {
         if (!notes.length) skip("EPUB package");
-        yield* notes;
+        for (const documentPart of notes) yield documentPart;
         return;
       }
       const mediaType = rootfileAttrs?.["media-type"]?.trim().toLowerCase();
@@ -2396,11 +2452,11 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         );
         if (isTextDocument) await loadEpubTextPart(name);
         const chapter = readText(name);
-        yield* paragraphs(chapter);
+        for (const documentPart of paragraphs(chapter)) yield documentPart;
         endIfCut(chapter);
       }
     } else throw new Error("Unsupported document");
-    yield* notes;
+    for (const documentPart of notes) yield documentPart;
   } finally {
     zip.close();
   }

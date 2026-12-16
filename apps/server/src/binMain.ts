@@ -17,6 +17,16 @@ export async function runCliCommand() {
     await import("./outboundHttp.ts");
   ignoreMacosTypeOfServiceEinval();
   extendConnectionAttemptTimeout();
+  if (command === "__process-launcher") {
+    const { run } = await import("@effect/platform-node-shared/NodeChildProcessProxy");
+    run();
+    return;
+  }
+  if (command === "__claude-history") {
+    const { runClaudeHistoryWorker } = await import("./claudeHistoryWorker.ts");
+    await runClaudeHistoryWorker(process.argv[3]!, process.argv[4]!, process.argv[5]);
+    return;
+  }
   if (command === "__remove-worktree-contents") {
     const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
     removeWorktreeContents(process.argv[3]!);

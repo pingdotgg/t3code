@@ -1,0 +1,337 @@
+// oxlint-disable effecttsgo/node-builtin-import -- the sidecar adapter owns a long-lived raw stdio protocol outside Effect child processes.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+
+// Delegates terminal ownership to a ptylib sidecar over framed stdio, keeping native
+// addons out of the server executable. node-pty stays the default; select this with
+// T3_PTY_ADAPTER=sidecar and T3_PTY_SIDECAR.
+
+// plain object rather than an enum: enums are not erasable, and the server
+// runs type-stripped in dev and single-file in distribution.
+const FrameType = {
+  Spawn: 1,
+  Write: 2,
+  Resize: 3,
+  Kill: 4,
+  ClosePty: 5,
+  Spawned: 65,
+  SpawnError: 66,
+  Data: 67,
+  Exit: 68,
+  PtyError: 69,
+} as const;
+type FrameType = (typeof FrameType)[keyof typeof FrameType];
+
+const SIGNALS: Record<string, number> = {
+  SIGHUP: 1,
+  SIGINT: 2,
+  SIGQUIT: 3,
+  SIGKILL: 9,
+  SIGTERM: 15,
+};
+
+function encodeFrame(type: FrameType, payload: Uint8Array): Uint8Array {
+  const out = new Uint8Array(5 + payload.length);
+  new DataView(out.buffer).setUint32(0, payload.length + 1, true);
+  out[4] = type;
+  out.set(payload, 5);
+  return out;
+}
+
+function encodeJson(type: FrameType, value: unknown): Uint8Array {
+  return encodeFrame(type, new TextEncoder().encode(JSON.stringify(value)));
+}
+
+interface Frame {
+  type: FrameType;
+  payload: Uint8Array;
+}
+
+class FrameDecoder {
+  private pending = new Uint8Array(0);
+
+  feed(chunk: Uint8Array): Array<Frame> {
+    const merged = new Uint8Array(this.pending.length + chunk.length);
+    merged.set(this.pending, 0);
+    merged.set(chunk, this.pending.length);
+    const frames: Array<Frame> = [];
+    let offset = 0;
+    for (;;) {
+      if (merged.length - offset < 5) break;
+      const length = new DataView(merged.buffer, merged.byteOffset + offset).getUint32(0, true);
+      if (merged.length - offset < 4 + length) break;
+      frames.push({
+        type: merged[offset + 4] as FrameType,
+        payload: merged.slice(offset + 5, offset + 4 + length),
+      });
+      offset += 4 + length;
+    }
+    this.pending = merged.slice(offset);
+    return frames;
+  }
+}
+
+interface LiveSession {
+  dataCallbacks: Array<(data: string) => void>;
+  exitCallbacks: Array<(event: PtyAdapter.PtyExitEvent) => void>;
+  exitEvent: PtyAdapter.PtyExitEvent | null;
+}
+
+class SidecarConnection {
+  private child: NodeChildProcess.ChildProcess | null = null;
+  private decoder = new FrameDecoder();
+  private textDecoder = new TextDecoder();
+  private encoder = new TextEncoder();
+  private nextId = 1;
+  private sessions = new Map<number, LiveSession>();
+  private spawnWaiters = new Map<
+    number,
+    {
+      resolve: (value: { pid: number }) => void;
+      reject: (error: Error) => void;
+    }
+  >();
+
+  private readonly binaryPath: string;
+
+  constructor(binaryPath: string) {
+    this.binaryPath = binaryPath;
+  }
+
+  private ensureChild(): NodeChildProcess.ChildProcess {
+    if (this.child) return this.child;
+    const child = NodeChildProcess.spawn(this.binaryPath, [], {
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    child.stdout?.on("data", (chunk: Buffer) => this.onChunk(chunk));
+    // If the sidecar dies, every live terminal is over: report exit so
+    // consumers clean up instead of hanging on a dead pipe.
+    child.on("exit", (code) => {
+      for (const session of this.sessions.values()) {
+        for (const callback of session.exitCallbacks) {
+          callback({ exitCode: code ?? 1, signal: null });
+        }
+        session.exitCallbacks.length = 0;
+      }
+      this.sessions.clear();
+      for (const waiter of this.spawnWaiters.values()) {
+        waiter.reject(new Error("pty sidecar exited before spawn completed"));
+      }
+      this.spawnWaiters.clear();
+      this.child = null;
+    });
+    this.child = child;
+    return child;
+  }
+
+  private send(bytes: Uint8Array): void {
+    this.ensureChild().stdin?.write(bytes);
+  }
+
+  private onChunk(chunk: Uint8Array): void {
+    for (const frame of this.decoder.feed(chunk)) {
+      if (frame.type === FrameType.Spawned) {
+        const message = JSON.parse(this.textDecoder.decode(frame.payload)) as {
+          id: number;
+          pid: number;
+        };
+        const waiter = this.spawnWaiters.get(message.id);
+        if (waiter) {
+          this.spawnWaiters.delete(message.id);
+          waiter.resolve({ pid: message.pid });
+        }
+      } else if (frame.type === FrameType.SpawnError) {
+        const message = JSON.parse(this.textDecoder.decode(frame.payload)) as {
+          id: number;
+          message: string;
+        };
+        const waiter = this.spawnWaiters.get(message.id);
+        if (waiter) {
+          this.spawnWaiters.delete(message.id);
+          waiter.reject(new Error(message.message));
+        }
+      } else if (frame.type === FrameType.Data) {
+        const id = new DataView(frame.payload.buffer, frame.payload.byteOffset).getUint32(0, true);
+        const session = this.sessions.get(id);
+        if (session) {
+          const text = this.textDecoder.decode(frame.payload.slice(4));
+          for (const callback of session.dataCallbacks) callback(text);
+        }
+      } else if (frame.type === FrameType.Exit) {
+        const view = new DataView(frame.payload.buffer, frame.payload.byteOffset);
+        const id = view.getUint32(0, true);
+        const session = this.sessions.get(id);
+        if (session) {
+          this.sessions.delete(id);
+          const event: PtyAdapter.PtyExitEvent = {
+            exitCode: view.getInt32(4, true),
+            signal: view.getInt32(8, true) || null,
+          };
+          session.exitEvent = event;
+          for (const callback of session.exitCallbacks) callback(event);
+          session.exitCallbacks.length = 0;
+        }
+      }
+    }
+  }
+
+  spawnProcess(
+    input: PtyAdapter.PtySpawnInput,
+    callbacks: { session: LiveSession },
+  ): Promise<{ id: number; pid: number }> {
+    const id = this.nextId++;
+    this.sessions.set(id, callbacks.session);
+    const env: Record<string, string> = {};
+    for (const key of Object.keys(input.env)) {
+      const value = input.env[key];
+      if (value !== undefined) env[key] = value;
+    }
+    const spawned = new Promise<{ pid: number }>((resolve, reject) => {
+      this.spawnWaiters.set(id, { resolve, reject });
+    });
+    this.send(
+      encodeJson(FrameType.Spawn, {
+        id,
+        shell: input.shell,
+        args: input.args ?? [],
+        cwd: input.cwd,
+        cols: input.cols,
+        rows: input.rows,
+        env,
+      }),
+    );
+    return spawned.then(({ pid }) => ({ id, pid }));
+  }
+
+  write(id: number, data: string | Buffer): void {
+    const bytes = typeof data === "string" ? this.encoder.encode(data) : new Uint8Array(data);
+    const payload = new Uint8Array(4 + bytes.length);
+    new DataView(payload.buffer).setUint32(0, id, true);
+    payload.set(bytes, 4);
+    this.send(encodeFrame(FrameType.Write, payload));
+  }
+
+  resize(id: number, cols: number, rows: number): void {
+    const payload = new Uint8Array(12);
+    const view = new DataView(payload.buffer);
+    view.setUint32(0, id, true);
+    view.setUint32(4, cols, true);
+    view.setUint32(8, rows, true);
+    this.send(encodeFrame(FrameType.Resize, payload));
+  }
+
+  kill(id: number, signal?: string): void {
+    const sig = SIGNALS[signal ?? "SIGTERM"] ?? 15;
+    const payload = new Uint8Array(8);
+    const view = new DataView(payload.buffer);
+    view.setUint32(0, id, true);
+    view.setUint32(4, sig, true);
+    this.send(encodeFrame(FrameType.Kill, payload));
+  }
+}
+
+// Resolution mirrors resourceTelemetry/ResourceMonitorBinary: env override
+// first, then the per-platform binary bundled beside the executable, then
+// the ptylib checkout layout for dev.
+// oxlint-disable-next-line t3code/no-global-process-runtime -- binary selection runs before the Effect layer is constructed.
+const sidecarBinaryName = process.platform === "win32" ? "ptylib-sidecar.exe" : "ptylib-sidecar";
+
+const sidecarCandidates = (): Array<string> => {
+  const candidates: Array<string> = [];
+  const fromEnv = process.env["T3_PTY_SIDECAR"];
+  if (fromEnv && fromEnv.length > 0) candidates.push(fromEnv);
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- binary selection runs before the Effect layer is constructed.
+  const platformKey = `${process.platform}-${process.arch}`;
+  const exeDir = NodePath.dirname(process.execPath);
+  candidates.push(
+    NodePath.join(exeDir, "ptylib-sidecar", platformKey, sidecarBinaryName),
+    NodePath.join(exeDir, "ptylib-sidecar", sidecarBinaryName),
+    NodePath.resolve(import.meta.dirname, "ptylib-sidecar", platformKey, sidecarBinaryName),
+    NodePath.resolve(import.meta.dirname, "../ptylib-sidecar", sidecarBinaryName),
+  );
+  return candidates;
+};
+
+const resolveSidecarPath = (): string | null => {
+  for (const candidate of sidecarCandidates()) {
+    try {
+      if (NodeFS.existsSync(candidate)) return candidate;
+    } catch {
+      // unreadable candidate behaves as absent
+    }
+  }
+  return null;
+};
+
+const make = Effect.sync(() => {
+  const binaryPath = resolveSidecarPath();
+  if (!binaryPath) {
+    return {
+      spawn: (input: PtyAdapter.PtySpawnInput) =>
+        Effect.fail(
+          new PtyAdapter.PtySpawnError({
+            adapter: "sidecar",
+            shell: input.shell,
+            cause: new Error(
+              "no ptylib sidecar binary found (T3_PTY_SIDECAR unset, nothing bundled)",
+            ),
+          }),
+        ),
+    };
+  }
+
+  const connection = new SidecarConnection(binaryPath);
+
+  return {
+    spawn: (input: PtyAdapter.PtySpawnInput) =>
+      Effect.tryPromise({
+        try: async () => {
+          const session: LiveSession = {
+            dataCallbacks: [],
+            exitCallbacks: [],
+            exitEvent: null,
+          };
+          const { id, pid } = await connection.spawnProcess(input, { session });
+          const process: PtyAdapter.PtyProcess = {
+            pid,
+            write: (data) => connection.write(id, data),
+            resize: (cols, rows) => connection.resize(id, cols, rows),
+            kill: (signal) => connection.kill(id, signal),
+            onData: (callback) => {
+              session.dataCallbacks.push(callback);
+              return () => {
+                const index = session.dataCallbacks.indexOf(callback);
+                if (index >= 0) session.dataCallbacks.splice(index, 1);
+              };
+            },
+            onExit: (callback) => {
+              if (session.exitEvent) {
+                callback(session.exitEvent);
+                return () => {};
+              }
+              session.exitCallbacks.push(callback);
+              return () => {
+                const index = session.exitCallbacks.indexOf(callback);
+                if (index >= 0) session.exitCallbacks.splice(index, 1);
+              };
+            },
+          };
+          return process;
+        },
+        catch: (cause) =>
+          new PtyAdapter.PtySpawnError({
+            adapter: "sidecar",
+            shell: input.shell,
+            cause,
+          }),
+      }),
+  };
+});
+
+export const layer = Layer.effect(PtyAdapter.PtyAdapter, make);

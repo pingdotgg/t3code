@@ -25,6 +25,7 @@ import {
   NodeRuntimeUnavailableError,
   nodeRuntimeUnavailableMessage,
   resolveNodeExecutable,
+  resolvePackagedSiblingInvocation,
   resolveSelfInvocation,
 } from "@t3tools/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -405,6 +406,7 @@ export const AntigravityDriver: ProviderDriver<
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const host = yield* ProviderHost.ProviderHost;
     const selfInvocation = yield* resolveSelfInvocation();
+    const mcpCallInvocation = yield* resolvePackagedSiblingInvocation("acp-mcp-call-worker-native");
     const driverScope = yield* Effect.scope;
     const installation = yield* AntigravityInstallation.AntigravityInstallation;
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
@@ -1176,6 +1178,7 @@ export const AntigravityDriver: ProviderDriver<
     const orchestrationAdapter = yield* makeAntigravityAdapter({
       instanceId,
       selfInvocation,
+      mcpCallInvocation,
       makeRuntime,
       withProcess: authFlow.withProcess,
       defaultModel,

@@ -115,7 +115,8 @@ export const InvokedAs = Context.Reference<string>("@t3tools/shared/HostProcess/
 });
 
 export const IsExecutable = Context.Reference<boolean>("@t3tools/shared/HostProcess/IsExecutable", {
-  defaultValue: () => NodeSea.isSea(),
+  // scriptc's island runtime rewrites argv[0] for embedded Node; the executable is the program.
+  defaultValue: () => NodeSea.isSea() || process.argv[0] === "scriptc",
 });
 
 export class HostnameLookupError extends Schema.TaggedError<HostnameLookupError>()(

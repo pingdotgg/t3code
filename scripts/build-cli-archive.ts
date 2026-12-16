@@ -446,7 +446,9 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
         entry.endsWith(".node") ||
         entry.endsWith(".dylib") ||
         entry.endsWith("spawn-helper") ||
-        entry.endsWith("t3-resource-monitor"),
+        entry.endsWith("t3-resource-monitor") ||
+        entry.endsWith("ptylib-sidecar") ||
+        entry.endsWith("ptylib-sidecar.exe"),
     )
     .map((entry) => path.join(input.contentDir, entry));
 
@@ -604,6 +606,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly version: string;
   readonly outputDir: string;
   readonly resourceMonitorDir: Option.Option<string>;
+  readonly ptySidecarDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -650,6 +653,14 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
+  const ptySidecarDir = Option.getOrElse(input.ptySidecarDir, () =>
+    path.join(serverDir, "dist/ptylib-sidecar"),
+  );
+  // Optional on purpose: the sidecar adapter is opt-in, so an archive without
+  // the binaries is still complete for the default node-pty backend.
+  if (yield* fs.exists(ptySidecarDir)) {
+    yield* fs.copy(ptySidecarDir, path.join(contentDir, "ptylib-sidecar"));
+  }
   yield* stageRuntimeExternals({
     repoRoot,
     stageDir: contentDir,
@@ -735,6 +746,12 @@ const command = Command.make(
     resourceMonitorDir: Flag.String("resource-monitor-dir").pipe(
       Flag.withDescription(
         "Directory laid out like dist/resource-monitor (defaults to apps/server/dist/resource-monitor).",
+      ),
+      Flag.optional,
+    ),
+    ptySidecarDir: Flag.String("pty-sidecar-dir").pipe(
+      Flag.withDescription(
+        "Directory laid out like dist/ptylib-sidecar (defaults to apps/server/dist/ptylib-sidecar); staged only when present, since the sidecar adapter is opt-in.",
       ),
       Flag.optional,
     ),

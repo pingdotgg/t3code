@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- native inference and IPC cleanup need killable Promise boundaries outside the Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeSea from "node:sea";
+import { provisionIslandModule } from "@t3tools/shared/islandDeps";
 import {
   bindAudioCpp,
   type AudioCppAlignedWord,
@@ -15,6 +16,8 @@ import {
   splitAtPunctuation,
   wavAudio,
 } from "./synthesisAudio.ts";
+
+const isExecutableHost = () => NodeSea.isSea() || process.argv[0] === "scriptc";
 
 // Inlined like the dictation worker, so packaged builds need no separate worker artifact.
 const entry = `
@@ -152,7 +155,7 @@ export async function runLocalSynthesisWorker() {
 }
 
 const workerArgs = () =>
-  NodeSea.isSea()
+  isExecutableHost()
     ? ["__speech-worker", "synthesis"]
     : ["--input-type=module", "-e", `const baseUrl = ${JSON.stringify(import.meta.url)};${entry}`];
 
@@ -192,6 +195,7 @@ type WorkerOptions = {
 /** An isolated worker process that answers one request at a time; aborting `signal` kills it. */
 function startWorker(options: WorkerOptions) {
   options.signal.throwIfAborted();
+  provisionIslandModule("@breezystack/lamejs");
   const child = NodeChildProcess.spawn(process.execPath, workerArgs(), {
     stdio: ["ignore", "ignore", "inherit", "ipc"],
     serialization: "advanced",
