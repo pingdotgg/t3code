@@ -3580,7 +3580,9 @@ function subagentLink(
         h.span
           .attr("aria-hidden", "true")
           .class("flex size-6 shrink-0 items-center justify-center")
-          .children(subagentMark(h, brand, { size: 16, badge: "initials" })),
+          .children(
+            subagentMark(h, brand, { size: 16, badge: "initials", surface: "var(--background)" }),
+          ),
         h.span
           .class("flex min-w-0 flex-1 items-baseline gap-2 text-secondary-label")
           .children(

@@ -2,6 +2,7 @@ import {
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
   providerInstanceInitials,
+  providerInstanceTabMetrics,
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -123,7 +124,17 @@ export const providersOf = (config: ServerConfig | undefined): ReadonlyArray<Ser
 export function subagentMark<Msg>(
   h: Html.H<Msg>,
   brand: SubagentBrand,
-  options: { readonly size: number; readonly badge: "initials" | "dot" },
+  options: {
+    readonly size: number;
+    readonly badge: "initials" | "dot";
+    /**
+     * Where the initials tab sits: over the logo's corner (default), or hanging outside it, for
+     * round avatar slots.
+     */
+    readonly placement?: "overlap" | "corner";
+    /** The surface behind the mark, which rings the tab off the logo. */
+    readonly surface?: string;
+  },
 ) {
   const accent = brand.accentColor;
   const icon =
@@ -143,8 +154,13 @@ export function subagentMark<Msg>(
             .class("flex text-muted-foreground")
             .children(LucideIcon(h, Bot, { size: options.size }));
   if (!brand.showBadge || brand.driver === "openaiCompatible") return icon;
+  const corner = options.placement === "corner";
   return h.span
-    .class("relative isolate inline-flex shrink-0 items-center justify-center overflow-visible")
+    .class(
+      "relative isolate inline-flex shrink-0 items-center justify-center overflow-visible",
+      // A work row clips its icon to 1.5rem, and the tab would end 0.0625rem past that.
+      options.badge === "initials" && !corner ? "right-0.25 whitespace-nowrap" : "",
+    )
     .attr(
       "style",
       accent === undefined
@@ -153,21 +169,53 @@ export function subagentMark<Msg>(
     )
     .children(
       icon,
-      h.span
-        .attr("aria-hidden", "true")
-        .class(
-          "pointer-events-none absolute z-10 flex items-center justify-center rounded-full border border-background leading-none font-semibold shadow-sm",
-          accent === undefined
-            ? "bg-card text-muted-foreground"
-            : "bg-(--provider-accent) text-(--provider-accent-foreground)",
-          options.badge === "dot"
-            ? "right-[-0.1875rem] bottom-[-0.1875rem] size-2"
-            : "right-[-0.1875rem] bottom-[-0.1875rem] h-3 min-w-3 px-0.5 text-5xs",
-        )
-        .children(
-          options.badge === "initials" ? providerInstanceInitials(brand.displayName) : null,
-        ),
+      options.badge === "dot"
+        ? h.span
+            .attr("aria-hidden", "true")
+            .class(
+              "pointer-events-none absolute right-[-0.1875rem] bottom-[-0.1875rem] z-10 flex size-2 rounded-full border border-background shadow-sm",
+              accent === undefined ? "bg-card" : "bg-(--provider-accent)",
+            )
+        : initialsTab(h, brand.displayName, accent !== undefined, {
+            corner,
+            surface: options.surface ?? "var(--card)",
+          }),
     );
+}
+
+const rem = (px: number) => `${px / 16}rem`;
+
+/** apps/web ProviderInstanceIcon's account tab at its compact size: initials readable at 9px. */
+function initialsTab<Msg>(
+  h: Html.H<Msg>,
+  displayName: string,
+  accented: boolean,
+  options: { readonly corner: boolean; readonly surface: string },
+) {
+  const tab = providerInstanceTabMetrics(14);
+  return h.span
+    .attr("aria-hidden", "true")
+    .class(
+      "pointer-events-none absolute z-30 flex shrink-0 items-center justify-center font-bold leading-none tracking-wide",
+      accented ? "bg-(--provider-accent) text-(--provider-accent-foreground)" : "text-foreground",
+    )
+    .attr(
+      "style",
+      [
+        `height:${rem(tab.height)}`,
+        options.corner ? `width:${rem(tab.cornerWidth)}` : `padding:0 ${rem(2.5)}`,
+        `border-radius:${rem(tab.borderRadius)}`,
+        `font-size:${rem(tab.fontSize)}`,
+        `box-shadow:0 0 0 ${rem(tab.ring)} ${options.surface}`,
+        accented ? "" : "background:color-mix(in srgb, var(--foreground) 24%, var(--background))",
+        options.corner
+          ? `left:calc(100% - ${rem(tab.overlap)});bottom:${rem(-tab.drop)}`
+          : `right:${rem(-5)};bottom:${rem(-4)}`,
+      ]
+        .filter(Boolean)
+        .join(";"),
+    )
+    .children(providerInstanceInitials(displayName));
 }
 
 export function subagentStatusDot(status: OrchestrationV2TurnItemStatus) {
@@ -202,9 +250,11 @@ export function subagentAvatar<Msg>(
     .attr("aria-hidden", "true")
     .class(
       "relative inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted ring-2 ring-background",
+      // Room for the account tab, so the next stacked avatar does not cover it.
+      brand.driver !== null && brand.showBadge ? "mr-5" : "",
     )
     .children(
-      subagentMark(h, brand, { size: 14, badge: "initials" }),
+      subagentMark(h, brand, { size: 14, badge: "initials", placement: "corner" }),
       withStatus &&
         h.span.class(
           "absolute -right-px size-2 rounded-full ring-2 ring-background",
