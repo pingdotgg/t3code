@@ -1,4 +1,5 @@
 import { Component, UiSchema } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Html } from "effect/ui/html";
 import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
 import {
@@ -258,6 +259,7 @@ export const WatchedPullRequests = Html.component({
                             .class(
                               `min-w-0 max-sm:line-clamp-2 max-sm:leading-4 max-sm:[overflow-wrap:anywhere] max-sm:whitespace-normal sm:truncate ${LABEL}`,
                             )
+                            .attr("dir", textDirection(title))
                             .children(title),
                           showRepository &&
                             pr.title !== undefined &&

@@ -1,4 +1,5 @@
 import { Mount, type View } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { localeOf } from "../../i18n/messages.ts";
 import { identity } from "effect/Function";
 import {
@@ -361,33 +362,30 @@ function CommitRow(h: DetailH, commit: PullRequestCommit, m: M) {
     )
     .children(
       actorMarker(h, commit.authors?.[0], Icons.gitCommit(h, 14)),
-      h.div
-        .class("flex min-w-0 items-center gap-2.5 py-1.5")
-        .children(
+      h.div.class("flex min-w-0 items-center gap-2.5 py-1.5").children(
+        h.div.class("min-w-0 flex-1").children(
           h.div
-            .class("min-w-0 flex-1")
+            .class(
+              "truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary",
+            )
+            .attr("dir", commit.messageHeadline ? textDirection(commit.messageHeadline) : undefined)
+            .children(commit.messageHeadline || m(msg("Untitled commit"))),
+          h.div
+            .class(`mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-3xs ${MUTED}`)
             .children(
-              h.div
-                .class(
-                  "truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary",
-                )
-                .children(commit.messageHeadline || m(msg("Untitled commit"))),
-              h.div
-                .class(`mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-3xs ${MUTED}`)
-                .children(
-                  h.code.class("font-mono").children(commit.oid.slice(0, 7)),
-                  h.span.children(relative(commit.committedDate, m)),
-                ),
+              h.code.class("font-mono").children(commit.oid.slice(0, 7)),
+              h.span.children(relative(commit.committedDate, m)),
             ),
-          commit.additions !== undefined && commit.deletions !== undefined
-            ? DiffStat(
-                h,
-                m,
-                { additions: commit.additions, deletions: commit.deletions },
-                "ml-auto shrink-0 font-mono text-3xs",
-              )
-            : null,
         ),
+        commit.additions !== undefined && commit.deletions !== undefined
+          ? DiffStat(
+              h,
+              m,
+              { additions: commit.additions, deletions: commit.deletions },
+              "ml-auto shrink-0 font-mono text-3xs",
+            )
+          : null,
+      ),
     );
 }
 
