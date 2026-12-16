@@ -43,6 +43,9 @@ export function collapseBinaryFormatPatches(output: string): string {
       skipping = false;
     } else if (skipping) {
       continue;
+    } else if (inHeader && /^(?:index .*|(?:new|deleted) file mode) 120000$/.test(line)) {
+      // A symlink's hunk is its target path, even when the link is named like an image.
+      inHeader = false;
     } else if (line.startsWith("@@")) {
       inHeader = false;
     } else if (inHeader && line.startsWith("--- ") && lines[index + 1]?.startsWith("+++ ")) {
