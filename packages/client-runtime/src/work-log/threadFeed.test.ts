@@ -1302,6 +1302,54 @@ describe("buildThreadFeed", () => {
     ]);
   });
 
+  it("presents T3 computer tools as actions in the app they target", () => {
+    const computerTool = (
+      id: string,
+      ordinal: number,
+      toolName: string,
+      input: unknown,
+    ): OrchestrationV2TurnItem => ({
+      ...base(id, `2026-06-20T00:00:0${ordinal}.000Z`, ordinal),
+      type: "dynamic_tool",
+      toolName,
+      input,
+    });
+    const at = "2026-06-20T00:00:01.000Z";
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(computerTool("look", 1, "mcp__t3-code__computer_snapshot", { app: "Spotify" }), 1),
+      projected(
+        computerTool("click", 2, "t3-code_computer_act", {
+          app: "Spotify",
+          actions: [{ kind: "click", ref: "e3" }],
+        }),
+        2,
+      ),
+    ]);
+    const rows = (expanded: ReadonlySet<string>) =>
+      deriveThreadFeedPresentation(
+        feed,
+        { runId, status: "running", startedAt: at, completedAt: null },
+        new Set(),
+        expanded,
+        at,
+      );
+    const header = rows(new Set()).find((row) => row.type === "work-toggle");
+    if (header?.type !== "work-toggle") throw new Error("Expected a work group");
+    expect(header).toMatchObject({
+      toolSurface: "computer",
+      toolIcon: { _tag: "native-app", app: { _tag: "display-name", displayName: "Spotify" } },
+    });
+    const entries = rows(new Set([header.groupId])).flatMap((row) =>
+      row.type === "activity-group" ? row.activities.map((activity) => activity.workEntry) : [],
+    );
+    expect(entries.map((entry) => workEntryRowLabel(entry))).toEqual([
+      "Looked at Spotify",
+      "Clicked in Spotify",
+    ]);
+    expect(summarizeToolGroup(entries).summary).toBe("Used Spotify");
+  });
+
   it("splits a settled turn's work fold at a steer", () => {
     const steer = {
       ...userMessage("2026-06-20T00:00:04.000Z"),

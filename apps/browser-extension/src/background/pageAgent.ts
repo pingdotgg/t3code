@@ -10,6 +10,7 @@ export interface ElementTarget {
 
 export type PageCommand =
   | { readonly kind: "snapshot" }
+  | { readonly kind: "measure" }
   | { readonly kind: "locate"; readonly target: ElementTarget }
   | {
       readonly kind: "pointer";
@@ -67,7 +68,17 @@ export type PageResult =
       readonly selected?: ReadonlyArray<string>;
       /** `waitFor` only. */
       readonly matched?: boolean;
+      /** `scroll` only: where the page, and the element that took the delta, are scrolled to. */
+      readonly scroll?: PageScroll;
     };
+
+export interface PageScroll {
+  /** Whether anything moved. */
+  readonly scrolled: boolean;
+  readonly scrollX: number;
+  readonly scrollY: number;
+  readonly container?: { readonly scrollLeft: number; readonly scrollTop: number };
+}
 
 /** `origin` is the site the thread may act on; a document of any other refuses the command. */
 export function pageAgent(command: PageCommand, origin: string): PageResult {
@@ -516,9 +527,21 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
     }
 
     case "scroll": {
+      const page = () => ({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) });
+      // "instant" overrides a page's `scroll-behavior: smooth`, so the position read after is
+      // the one the scroll ends at.
+      const delta = { left: command.deltaX, top: command.deltaY, behavior: "instant" as const };
+      const before = page();
       if (command.target === undefined) {
-        window.scrollBy(command.deltaX, command.deltaY);
-        return done();
+        window.scrollBy(delta);
+        const after = page();
+        return done({
+          scroll: {
+            scrolled: after.x !== before.x || after.y !== before.y,
+            scrollX: after.x,
+            scrollY: after.y,
+          },
+        });
       }
       const found = find(command.target);
       if (!(found instanceof Element)) return found;
@@ -533,12 +556,30 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
         if (scrolls) break;
         scroller = scroller.parentElement;
       }
-      (scroller ?? document.scrollingElement ?? document.documentElement).scrollBy(
-        command.deltaX,
-        command.deltaY,
-      );
-      return done();
+      const target = scroller ?? document.scrollingElement ?? document.documentElement;
+      const from = { left: target.scrollLeft, top: target.scrollTop };
+      target.scrollBy(delta);
+      const after = page();
+      const container = {
+        scrollLeft: Math.round(target.scrollLeft),
+        scrollTop: Math.round(target.scrollTop),
+      };
+      return done({
+        scroll: {
+          scrolled:
+            after.x !== before.x ||
+            after.y !== before.y ||
+            target.scrollLeft !== from.left ||
+            target.scrollTop !== from.top,
+          scrollX: after.x,
+          scrollY: after.y,
+          ...(scroller === null ? {} : { container }),
+        },
+      });
     }
+
+    case "measure":
+      return done();
 
     case "select": {
       const found = find(command.target);

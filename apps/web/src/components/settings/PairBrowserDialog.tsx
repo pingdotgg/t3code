@@ -2,10 +2,11 @@ import type {
   BrowserImportSource,
   EnvironmentId,
   ExternalBrowserHostSummary,
+  ExternalBrowserOfflineHost,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT } from "gt-react";
 import { SearchIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { useOpenInSystemBrowser } from "~/browser/useOpenInSystemBrowser";
 
@@ -33,9 +34,48 @@ function isSameBrowser(installedName: string, pairedBrowserName: string): boolea
   return installed.includes(paired) || paired.includes(installed);
 }
 
+/** A browser an environment knows: connected, or paired and not running. */
+export type PairedHost = ExternalBrowserHostSummary | ExternalBrowserOfflineHost;
+
 export interface BrowserConnection {
   readonly environmentId: EnvironmentId;
-  readonly host: ExternalBrowserHostSummary;
+  readonly host: PairedHost;
+}
+
+export const isConnectedHost = (host: PairedHost): host is ExternalBrowserHostSummary =>
+  "connectedAt" in host;
+
+export const isSafariBrowser = (name: string) => /^safari\b/i.test(name);
+
+// Safari unloads its extension when idle; its one-minute alarm reconnects it.
+const SAFARI_RECONNECT_WINDOW_MS = 120_000;
+
+/** Whether a Safari among these offline hosts went away recently enough to come back on its own. */
+function useSafariReconnecting(hosts: ReadonlyArray<PairedHost>): boolean {
+  const until = Math.max(
+    -Infinity,
+    ...hosts.flatMap((host) =>
+      isConnectedHost(host) || !isSafariBrowser(host.browserName)
+        ? []
+        : [Date.parse(host.lastSeenAt) + SAFARI_RECONNECT_WINDOW_MS],
+    ),
+  );
+  const [now, setNow] = useState(() => Date.now());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the clock again when Safari's reconnect window ends
+  useEffect(() => {
+    if (!Number.isFinite(until)) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, until - Date.now()));
+    return () => clearTimeout(timer);
+  }, [until]);
+  return until > now;
+}
+
+/** The status line of a browser that is paired but not connected. */
+export function OfflineSummary({ hosts }: { readonly hosts: ReadonlyArray<PairedHost> }) {
+  const gt = useGT();
+  return useSafariReconnecting(hosts)
+    ? gt`Paired · reconnects within a minute`
+    : gt`Paired · not running`;
 }
 
 /** One browser, wherever it is connected. */
@@ -54,10 +94,11 @@ export interface BrowserEnvironmentHosts {
   /** Runs on this computer, where a local browser connects over loopback. */
   readonly local: boolean;
   readonly hosts: ReadonlyArray<ExternalBrowserHostSummary>;
+  /** Paired there, and not connected now. */
+  readonly offline?: ReadonlyArray<ExternalBrowserOfflineHost>;
 }
 
-const hostIdentity = (host: ExternalBrowserHostSummary) =>
-  `${host.label}\n${host.browserName}\n${host.os}`;
+const hostIdentity = (host: PairedHost) => `${host.label}\n${host.browserName}\n${host.os}`;
 
 /**
  * Merges this computer's installed browsers with the browsers each environment reports. On this
@@ -70,14 +111,19 @@ export function groupBrowsers(
   environments: ReadonlyArray<BrowserEnvironmentHosts>,
 ): ReadonlyArray<BrowserEntry> {
   const claimed = new Set<string>();
-  const claim = (environmentId: EnvironmentId, host: ExternalBrowserHostSummary) =>
+  const claim = (environmentId: EnvironmentId, host: PairedHost) =>
     claimed.add(`${environmentId}\n${host.clientId}`);
-  const isClaimed = (environmentId: EnvironmentId, host: ExternalBrowserHostSummary) =>
+  const isClaimed = (environmentId: EnvironmentId, host: PairedHost) =>
     claimed.has(`${environmentId}\n${host.clientId}`);
+  const paired = environments.map(({ environmentId, local, hosts, offline = [] }) => ({
+    environmentId,
+    local,
+    hosts: [...hosts, ...offline] as ReadonlyArray<PairedHost>,
+  }));
 
   const installed = sources.map((source): BrowserEntry => {
     const identities = new Set(
-      environments.flatMap(({ local, hosts }) =>
+      paired.flatMap(({ local, hosts }) =>
         local
           ? hosts
               .filter((host) => host.loopbackShared && isSameBrowser(source.name, host.browserName))
@@ -85,7 +131,7 @@ export function groupBrowsers(
           : [],
       ),
     );
-    const connections = environments.flatMap(({ environmentId, local, hosts }) =>
+    const connections = paired.flatMap(({ environmentId, local, hosts }) =>
       hosts
         .filter(
           (host) =>
@@ -106,7 +152,7 @@ export function groupBrowsers(
   });
 
   const others = new Map<string, BrowserEntry>();
-  for (const { environmentId, hosts } of environments) {
+  for (const { environmentId, hosts } of paired) {
     for (const host of hosts) {
       if (isClaimed(environmentId, host)) continue;
       const key = `host:${hostIdentity(host)}`;
@@ -282,6 +328,7 @@ function BrowserEnvironmentsPopup({
       (connection) => connection.environmentId === environment.environmentId,
     );
     const connected = connections.length > 0;
+    const online = connections.filter((connection) => isConnectedHost(connection.host));
     const pairable = launchable && environment.blocked === null && !connected;
     // The page opens from this computer, so it always pairs here. Set up offers every other
     // environment it may pair; once the browser is paired somewhere, the user picks additions.
@@ -289,7 +336,7 @@ function BrowserEnvironmentsPopup({
       pairable &&
       (environment.local ||
         (picked.get(environment.environmentId) ?? browser.connections.length === 0));
-    return { environment, connections, connected, pairable, checked };
+    return { environment, connections, connected, online, pairable, checked };
   });
   const localRow = rows.find((row) => row.environment.local);
   const extra = rows.filter((row) => !row.environment.local && row.checked);
@@ -363,7 +410,7 @@ function BrowserEnvironmentsPopup({
             aria-label={gt`Environments`}
             className="max-h-80 divide-y overflow-y-auto rounded-lg border"
           >
-            {visible.map(({ environment, connections, connected, pairable, checked }) => (
+            {visible.map(({ environment, connections, connected, online, pairable, checked }) => (
               <li
                 key={environment.environmentId}
                 className="flex items-start gap-2.5 px-3 py-2 text-sm"
@@ -384,8 +431,10 @@ function BrowserEnvironmentsPopup({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">{environment.label}</span>
                   <span className="block text-xs text-muted-foreground">
-                    {connected ? (
-                      <ConnectedSummary connections={connections} />
+                    {online.length > 0 ? (
+                      <ConnectedSummary connections={online} />
+                    ) : connected ? (
+                      <OfflineSummary hosts={connections.map((connection) => connection.host)} />
                     ) : environment.blocked !== null ? (
                       environment.blocked
                     ) : environment.local && launchable ? (
@@ -454,7 +503,10 @@ function ConnectedSummary({
   readonly connections: ReadonlyArray<BrowserConnection>;
 }) {
   const gt = useGT();
-  const count = connections.reduce((total, connection) => total + connection.host.tabs.length, 0);
+  const count = connections.reduce(
+    (total, { host }) => total + (isConnectedHost(host) ? host.tabs.length : 0),
+    0,
+  );
   const tabs = gt`${plural(
     { count },
     {

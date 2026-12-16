@@ -513,6 +513,18 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
 
+/**
+ * A Computer Use approval the thread's run waits on. Those approvals live in the server's memory,
+ * so this mirrors one for thread lists and notifications; it counts only while its run is active.
+ */
+export const OrchestrationV2PendingComputerApproval = Schema.Struct({
+  requestId: RuntimeRequestId,
+  runId: RunId,
+  createdAt: IsoDateTime,
+});
+export type OrchestrationV2PendingComputerApproval =
+  typeof OrchestrationV2PendingComputerApproval.Type;
+
 export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
   runId: RunId,
   resetAt: IsoDateTime,
@@ -643,6 +655,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
+  pendingComputerApproval: Schema.optional(Schema.NullOr(OrchestrationV2PendingComputerApproval)),
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -4323,6 +4336,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
     secretStatus: OrchestrationV2SecretRequestStatus,
+  }),
+  /** Internal: only the Computer Use service knows which approvals are waiting. */
+  Schema.Struct({
+    type: Schema.Literal("thread.computer-approval.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    approval: Schema.NullOr(OrchestrationV2PendingComputerApproval),
   }),
   /** Internal so no client can mark a report sent without it being stored and sent. */
   Schema.Struct({

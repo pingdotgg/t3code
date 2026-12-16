@@ -67,6 +67,10 @@ import {
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
+import {
+  ComputerImageToolkit,
+  ComputerStandardToolkit,
+} from "../../apps/server/src/mcp/toolkits/computer/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
 import {
@@ -339,6 +343,8 @@ const McpToolUseWorld = Schema.StructWithRest(
     deviceAgentAccess: Schema.optional(Schema.Boolean),
     /** false: agent browser access is off. T3 denies every preview call and drops its browser text. */
     browserAgentAccess: Schema.optional(Schema.Boolean),
+    /** true: Computer Use is on, so T3 lists its `computer_*` tools. */
+    computerUse: Schema.optional(Schema.Boolean),
     /** The Agent feedback mode; absent is off. On, T3 lists its tools and its text has the mode's line. */
     agentFeedback: Schema.optional(Contracts.AgentFeedbackMode),
     /** Every capture reaches T3 with adb screencap's warning ahead of the PNG: T3 reports 0×0. */
@@ -433,7 +439,18 @@ export const McpToolUseCase = Schema.Struct({
   /** Empty to resume a top-level thread without side-chat context after its last tool result. */
   prompt: Schema.String,
   /** Records for the context chips `prompt` links, projected as T3 sends them. */
-  promptContext: Schema.optional(Schema.Struct({ records: Schema.Array(ComposerContextRecord) })),
+  promptContext: Schema.optional(
+    Schema.Struct({
+      records: Schema.Array(ComposerContextRecord),
+      /** The thread's machine and the names of linked ones, for app mentions on another machine. */
+      machines: Schema.optional(
+        Schema.Struct({
+          environmentId: Schema.String,
+          linked: Schema.Record(Schema.String, Schema.String),
+        }),
+      ),
+    }),
+  ),
   expect: McpToolUseExpect,
   /**
    * The checks for `--arm raw`, when its right outcome differs, as when only T3 can watch a PR.
@@ -562,6 +579,8 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   DeviceToolkit,
   HtmlToolkit,
   MessageToolkit,
+  ComputerStandardToolkit,
+  ComputerImageToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const t3InputDecoders = new Map(
@@ -620,6 +639,11 @@ const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents
 const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedbackOff);
 // T3 lists PR and CI tools only to a thread whose project is on a forge it reads.
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
+// T3 lists Computer Use tools only while Computer Use is on.
+const hiddenWithoutComputerUse = new Set([
+  ...enabledWhen(McpInvocationContext.computerToolsEnabled),
+  ...enabledWhen(McpInvocationContext.localComputerToolsEnabled),
+]);
 /**
  * `tools` is T3 as shipped. `raw` takes away T3's PR, CI and issue tools and their instructions,
  * so the agent works the forge with CLIs alone, to measure what the tools save.
@@ -637,6 +661,7 @@ const forArm = (value: string, arm: Arm | undefined) =>
 const visibleT3Tools = (options: {
   readonly subagent?: boolean;
   readonly forge?: boolean;
+  readonly computerUse?: boolean;
   readonly agentFeedback?: Contracts.AgentFeedbackMode;
   readonly arm?: Arm;
 }) =>
@@ -645,6 +670,7 @@ const visibleT3Tools = (options: {
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
       ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
+      (options.computerUse === true || !hiddenWithoutComputerUse.has(tool.name)) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
   );
 
@@ -760,6 +786,16 @@ const NATIVE_SCHEMAS: Readonly<Record<string, Omit<ApiTool, "name">>> = {
   },
 };
 
+// Claude names deferred tools without schemas. Use the known web schemas and
+// accept an open object for other tools whose only evidence is a name.
+const deferredTool = (name: string): ApiTool => ({
+  name,
+  ...(NATIVE_SCHEMAS[name] ?? {
+    description: name,
+    input_schema: { type: "object", additionalProperties: true },
+  }),
+});
+
 /** Rebuilds the parts of a captured request that every case shares. */
 export const buildBase = (
   template: typeof MessagesRequest.Type,
@@ -776,6 +812,8 @@ export const buildBase = (
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
+    /** true: Computer Use is on, so T3 lists its `computer_*` tools. */
+    readonly computerUse?: boolean;
     readonly arm?: Arm;
   },
 ) => {
@@ -829,11 +867,6 @@ export const buildBase = (
   );
   // gitStatus names a real repo state. Each case gets one built from its fake world instead.
   const gitStatusAt = reminders.findIndex((value) => value.includes("# gitStatus"));
-  // Claude Code sends no schema for tools it only names. Web tools get their usual one, the
-  // rest load open.
-  const open = { type: "object", additionalProperties: true };
-  const nativeSchema = (name: string) =>
-    NATIVE_SCHEMAS[name] ?? { description: name, input_schema: open };
   return {
     model,
     system: system.map(text),
@@ -851,7 +884,7 @@ export const buildBase = (
     ],
     /** Tools ToolSearch loads: T3 tools from source, and native tools the template only names. */
     t3,
-    deferred: [...t3, ...nativeDeferred.map((name) => ({ name, ...nativeSchema(name) }))],
+    deferred: [...t3, ...nativeDeferred.map(deferredTool)],
   };
 };
 
@@ -876,6 +909,8 @@ const buildCodexBase = (
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
+    /** true: Computer Use is on, so T3 lists its `computer_*` tools. */
+    readonly computerUse?: boolean;
     readonly arm?: Arm;
   },
 ): Base => {
@@ -1160,12 +1195,13 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
 /**
  * A `{"$sequence": [...]}` mock answers its nth call with the nth result, then repeats the last.
  * A `{"$byArgs": [{"args": {...}, "result": ...}]}` mock answers with the first entry whose `args`
- * match the call partially, as `expect` matches them; with none, the runner's default.
+ * match the call partially, as `expect` matches them; with none, the runner's default. An entry's
+ * result may be a `$sequence`, counted across all of the tool's sequenced calls.
  */
-const nextMock = (sample: Sample, name: string, mock: unknown, input: unknown) => {
+const nextMock = (sample: Sample, name: string, mock: unknown, input: unknown): unknown => {
   if (isRecord(mock) && Array.isArray(mock.$byArgs)) {
     const hit = mock.$byArgs.find((entry) => isRecord(entry) && matches(entry.args ?? {}, input));
-    return isRecord(hit) ? hit.result : undefined;
+    return isRecord(hit) ? nextMock(sample, name, hit.result, input) : undefined;
   }
   if (!isRecord(mock) || !Array.isArray(mock.$sequence) || mock.$sequence.length === 0) return mock;
   const n = sample.mockCalls.get(name) ?? 0;
@@ -1247,9 +1283,15 @@ const gitStatus = ({ setup }: McpToolUseCase) => {
   ].join("\n");
 };
 
-const findTool = (base: Base, bare: string) =>
-  [...base.nativeTools, ...base.deferred].find((tool) => normalizeToolName(tool.name) === bare) ??
-  (base.codex ? { name: bare } : undefined);
+const findTool = (base: Base, name: string) => {
+  const tool = [...base.nativeTools, ...base.deferred].find(
+    (tool) => tool.name === name || normalizeToolName(tool.name) === name,
+  );
+  if (tool) return tool;
+  if (base.codex) return { name };
+  // A prior turn can include another MCP server absent from the trimmed capture.
+  return /^mcp__.+__.+$/.test(name) && !isT3Name(name) ? deferredTool(name) : undefined;
+};
 
 /** Adds deferred schemas to `tools` and returns the ToolSearch result Claude Code sends. */
 const loadTools = (tools: Array<ApiTool>, id: string, found: ReadonlyArray<ApiTool>): Block => {
@@ -1335,7 +1377,22 @@ export const buildMessages = (sample: Sample) => {
   const userText =
     testCase.promptContext === undefined
       ? testCase.prompt
-      : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
+      : projectComposerContextForProvider({
+          text: testCase.prompt,
+          records: testCase.promptContext.records,
+          machines:
+            testCase.promptContext.machines === undefined
+              ? undefined
+              : {
+                  environmentId: EnvironmentId.make(testCase.promptContext.machines.environmentId),
+                  linked: new Map(
+                    Object.entries(testCase.promptContext.machines.linked).map(([id, label]) => [
+                      EnvironmentId.make(id),
+                      label,
+                    ]),
+                  ),
+                },
+        });
   const scheduled = testCase.setup.precedingScheduledResponse;
   const prompt = withInlineContext(
     sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),
@@ -3615,6 +3672,7 @@ const main = Effect.gen(function* () {
     browserAccess: boolean,
     forge: boolean,
     agentFeedback: Contracts.AgentFeedbackMode = "off",
+    computerUse = false,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3628,6 +3686,7 @@ const main = Effect.gen(function* () {
               deviceAccess,
               browserAccess,
               agentFeedback,
+              computerUse,
               arm: flags.arm,
             }),
           ),
@@ -3643,6 +3702,7 @@ const main = Effect.gen(function* () {
               deviceAccess,
               browserAccess,
               agentFeedback,
+              computerUse,
               arm: flags.arm,
             });
             return role === "native-subagent"
@@ -3654,14 +3714,15 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}:${setup.world?.computerUse === true}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([["top:true:true:true:off", base]]);
+  const bases = new Map<string, Base>([["top:true:true:true:off:false", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role, device, browser, forge, feedback] = key.split(":") as [
+    const [role, device, browser, forge, feedback, computerUse] = key.split(":") as [
       McpToolUseCase["setup"]["role"],
+      string,
       string,
       string,
       string,
@@ -3675,6 +3736,7 @@ const main = Effect.gen(function* () {
         browser === "true",
         forge === "true",
         feedback as Contracts.AgentFeedbackMode,
+        computerUse === "true",
       ),
     );
   }

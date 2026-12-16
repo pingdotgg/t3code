@@ -14,7 +14,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ChatAttachment,
   type ComposerContextRecord,
-  type EnvironmentContextRecord,
+  type MachineMentionRecord,
   type ResponseContextRecord,
   type EnvironmentId,
   type MessageId,
@@ -113,7 +113,7 @@ interface QueuedRunEditContent {
   readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
-  readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly environmentContexts: ReadonlyArray<MachineMentionRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
 
@@ -354,7 +354,10 @@ export function useQueuedRunEdit(input: {
     );
     store.setEnvironmentContexts(
       target,
-      records.filter((record): record is EnvironmentContextRecord => record.kind === "environment"),
+      records.filter(
+        (record): record is MachineMentionRecord =>
+          record.kind === "environment" || record.kind === "app",
+      ),
     );
     if (reply) store.setReplyTo(target, reply);
     const threadRef = { environmentId, threadId: activeThreadId };

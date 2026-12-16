@@ -1,7 +1,9 @@
 import {
   AgentToolsListError,
+  ComputerControlError,
   GitCommandError,
   OrchestrationDispatchCommandError,
+  SurfaceError,
 } from "@t3tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -260,6 +262,8 @@ import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as ExternalBrowserGateway from "./preview/ExternalBrowserGateway.ts";
 import * as ExternalBrowserInstaller from "./preview/ExternalBrowserInstaller.ts";
+import * as ComputerControlService from "./computer/ComputerControlService.ts";
+import * as SurfacePolicy from "./surface/SurfacePolicy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
 import {
@@ -3408,6 +3412,23 @@ const layerWsRpc = (
         const previewManager = yield* PreviewManager.PreviewManager;
         const externalBrowserGateway = yield* ExternalBrowserGateway.ExternalBrowserGateway;
         const externalBrowserInstaller = yield* ExternalBrowserInstaller.ExternalBrowserInstaller;
+        const computerControlOption = yield* Effect.serviceOption(
+          ComputerControlService.ComputerControlService,
+        );
+        const surfacePolicyOption = yield* Effect.serviceOption(SurfacePolicy.SurfacePolicyService);
+        const requireComputerControl = Effect.fromOption(
+          computerControlOption,
+          () =>
+            new ComputerControlError({
+              code: "unavailable",
+              detail: "Computer Control service is unavailable on this server.",
+            }),
+        );
+        const requireSurfacePolicy = Effect.fromOption(
+          surfacePolicyOption,
+          () =>
+            new SurfaceError({ detail: "Surface Policy service is unavailable on this server." }),
+        );
         const portDiscovery = yield* PortScanner.PortDiscovery;
         const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
         const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -4922,6 +4943,53 @@ const layerWsRpc = (
             externalBrowserInstaller.install(input.target),
           [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
           [WS_METHODS.subscribeExternalBrowserEvents]: (_input) => externalBrowserGateway.events,
+          [WS_METHODS.computerStatus]: (_input) =>
+            requireComputerControl.pipe(Effect.flatMap((service) => service.snapshotState)),
+          [WS_METHODS.computerInstall]: (input) =>
+            requireComputerControl.pipe(Effect.flatMap((service) => service.installDriver(input))),
+          [WS_METHODS.computerListApps]: (_input) =>
+            requireComputerControl.pipe(Effect.flatMap((service) => service.listApps)),
+          [WS_METHODS.computerControl]: (input) =>
+            requireComputerControl.pipe(Effect.flatMap((service) => service.control(input))),
+          [WS_METHODS.computerResolveApproval]: (input) =>
+            requireComputerControl.pipe(
+              Effect.flatMap((service) => service.resolveApproval(input)),
+            ),
+          [WS_METHODS.subscribeComputerEvents]: (_input) =>
+            Option.match(computerControlOption, {
+              onNone: () => Stream.empty,
+              onSome: (service) => service.events,
+            }),
+          [WS_METHODS.surfaceGrant]: (input) =>
+            requireSurfacePolicy.pipe(
+              Effect.flatMap((service) =>
+                Effect.gen(function* () {
+                  const denied =
+                    input.surface === "browser"
+                      ? yield* service.checkHardDenyUrl(input.target)
+                      : SurfacePolicy.checkHardDeny({
+                          surface: input.surface,
+                          target: input.target,
+                          targetLabel: input.targetLabel,
+                        });
+                  if (denied !== null) {
+                    return yield* new SurfaceError({ detail: denied });
+                  }
+                  return yield* service.grant({
+                    surface: input.surface,
+                    target: input.target,
+                    ...(input.targetLabel !== undefined ? { targetLabel: input.targetLabel } : {}),
+                    tier: input.tier,
+                    scope: "always",
+                  });
+                }),
+              ),
+            ),
+          [WS_METHODS.surfaceRevokeGrant]: (input) =>
+            requireSurfacePolicy.pipe(
+              Effect.flatMap((service) => service.revoke(input.grantId)),
+              Effect.asVoid,
+            ),
           [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
             threadViewers.watchPreviewTheme(threadId, theme),
           [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),

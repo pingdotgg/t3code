@@ -8,6 +8,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { HostPowerSnapshot } from "./background.ts";
+import { DesktopCuaDriverReport, DesktopCuaDriverRequest } from "./cua.ts";
 import { DesktopUpdateChannelSchema, DesktopUpdateStateSchema } from "./ipc.ts";
 
 export const RESOURCE_MONITOR_PROTOCOL_VERSION = 3 as const;
@@ -501,6 +502,7 @@ export const DesktopShellEnvironmentSnapshot = Schema.Struct({
 export type DesktopShellEnvironmentSnapshot = typeof DesktopShellEnvironmentSnapshot.Type;
 
 export const DesktopHostTelemetryMessage = Schema.Union([
+  DesktopCuaDriverReport,
   DesktopHostTelemetryHello,
   DesktopShellEnvironmentSnapshot,
   DesktopHostTelemetrySnapshot,
@@ -566,6 +568,7 @@ export const DesktopTelemetryRevealItemInFolder = Schema.Struct({
 export const DesktopTelemetryControlMessage = Schema.Union([
   DesktopTelemetryServerReady,
   DesktopTelemetryRevealItemInFolder,
+  DesktopCuaDriverRequest,
   DesktopTelemetrySetDiagnosticsDemand,
   DesktopTelemetrySetHostPowerIntervals,
   DesktopTelemetryRequestDesktopUpdate,

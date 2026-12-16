@@ -830,6 +830,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "link_request.record":
     case "feedback_request.record":
     case "handoff_request.record":
+    case "thread.computer-approval.set":
       return command.threadId;
     case "thread.fork":
     case "thread.merge_back":
@@ -12548,6 +12549,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const dispatchComputerApprovalSet = Effect.fn("orchestrationV2.dispatch.computerApprovalSet")(
+    function* (
+      command: Extract<
+        OrchestrationV2InternalCommand,
+        { readonly type: "thread.computer-approval.set" }
+      >,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const thread = yield* projectionStore
+        .getThread(command.threadId)
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          ),
+        );
+      const current = thread.pendingComputerApproval ?? null;
+      if (thread.deletedAt !== null || current?.requestId === command.approval?.requestId) return;
+      // Leaves updatedAt alone: an approval is not new activity, and its run already touched it.
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: yield* DateTime.now,
+        payload: { ...thread, pendingComputerApproval: command.approval },
+      });
+    },
+  );
+
   /** Records or updates the card for a feedback report the user asked the agent to send. */
   const dispatchFeedbackRequestRecord = Effect.fn("orchestrationV2.dispatch.feedbackRequestRecord")(
     function* (
@@ -18673,6 +18705,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "feedback_request.record":
         yield* dispatchFeedbackRequestRecord(command, events);
+        break;
+      case "thread.computer-approval.set":
+        yield* dispatchComputerApprovalSet(command, events);
         break;
       case "handoff_request.record":
         yield* dispatchHandoffRequestRecord(command, events);

@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   AuthAccessTokenType,
   EnvironmentId,
@@ -25,7 +26,9 @@ import { TestClock } from "effect/testing";
 import { PopupRpcs, type PopupSnapshot } from "../shared/PopupRpc.ts";
 import * as Background from "./Background.ts";
 import * as DpopKeyStore from "./DpopKeyStore.ts";
+import { evaluateInPage } from "./PageEngineDom.ts";
 import { networkResourceTypes, privateNetworkRules } from "./PagePolicy.ts";
+import { pageShim } from "./pageShim.ts";
 import * as Storage from "./Storage.ts";
 import type { HudCommand } from "./pageHud.ts";
 import { type MessageSender, PageMessages, WebExtension } from "./WebExtension.ts";
@@ -127,6 +130,7 @@ const makeFakeBrowser = () => {
   let nextTabId = 100;
   const onUpdated = makeEvent<[number, { status?: string; url?: string }, FakeTab]>();
   const onRemoved = makeEvent<[number, { windowId: number; isWindowClosing: boolean }]>();
+  let reloads = 0;
 
   // A load finishes at once: the returned tab already reads "complete", and the event follows
   // in a microtask, as Chrome reports it after the call that started it.
@@ -189,6 +193,7 @@ const makeFakeBrowser = () => {
       getURL: (path: string) => `chrome-extension://${EXTENSION_ID}/${path.replace(/^\//, "")}`,
       getManifest: () => ({ name: "T3 Code", version: "0.1.0", manifest_version: 3 }),
       getPlatformInfo: () => Promise.resolve({ os: "linux", arch: "x86-64" }),
+      reload: () => void reloads++,
       onConnect: makeEvent<[unknown]>(),
       onMessage: makeEvent<[unknown, MessageSender]>(),
       onInstalled: makeEvent<[unknown]>(),
@@ -217,9 +222,15 @@ const makeFakeBrowser = () => {
       updateSessionRules: (_options: object) => Promise.resolve(),
       getSessionRules: () => Promise.resolve([]),
     },
+    management: { getSelf: () => Promise.resolve({ installType: "development" }) },
   };
 
-  return { api, hud, tabs: () => [...tabs.values()].map((tab) => ({ ...tab })) };
+  return {
+    api,
+    hud,
+    tabs: () => [...tabs.values()].map((tab) => ({ ...tab })),
+    reloads: () => reloads,
+  };
 };
 
 interface RecordedRequest {
@@ -704,6 +715,42 @@ it.effect("a revoked session shows as revoked and stops dialing", () =>
   }),
 );
 
+it.effect("reloads once for each newer build its local environment keeps", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    yield* pairAndConnect(worker);
+    /** Drops the socket, and welcomes the redial with the build the environment keeps. */
+    const reconnect = (extensionVersion: string) =>
+      Effect.gen(function* () {
+        worker.dials.at(-1)?.serverClose(1001);
+        yield* snapshotWhere(worker, (snapshot) => connectionOf(snapshot) === "offline");
+        yield* TestClock.adjust("1 second");
+        const socket = yield* Queue.take(worker.sockets);
+        yield* nextMessage(socket, "hello");
+        socket.serverSend({
+          type: "welcome",
+          protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+          environmentId: "env-work",
+          sessionId: "session-1",
+          extensionVersion,
+        });
+        // Frames are handled in order, so the pong follows the welcome's handling.
+        socket.serverSend({ type: "ping" });
+        yield* nextMessage(socket, "pong");
+        return worker.browser.reloads();
+      });
+
+    assert.strictEqual(worker.browser.reloads(), 0);
+    assert.strictEqual(yield* reconnect("0.2.0"), 1);
+    // The reload left it at 0.1.0, so the browser loads some other folder: no second try.
+    assert.strictEqual(yield* reconnect("0.2.0"), 1);
+    assert.strictEqual(yield* reconnect("0.3.0-nightly.1"), 2);
+    // Another environment that keeps an older build does not take a turn.
+    assert.strictEqual(yield* reconnect("0.2.0"), 2);
+    assert.strictEqual(yield* reconnect("0.1.0"), 2);
+  }),
+);
+
 it.effect("an address that claims a paired environment's name does not take its place", () =>
   Effect.gen(function* () {
     const worker = yield* startWorker;
@@ -742,5 +789,73 @@ it("blocks an agent tab's own navigation to the local network, not only what its
     for (const rule of privateNetworkRules([7], networkResourceTypes(netRequest))) {
       assert.includeMembers([...(rule.condition.resourceTypes ?? [])], ["main_frame", "sub_frame"]);
     }
+  }
+});
+
+it("a script run without the debugger answers its last statement's value, and runs once", async () => {
+  vi.stubGlobal("location", { origin: "https://example.com" });
+  try {
+    const run = (script: string) => evaluateInPage(script, "https://example.com", true);
+    assert.deepStrictEqual(await run("const a = 1;\nconst b = 2;\na + b"), { ok: true, value: 3 });
+    assert.deepStrictEqual(await run("await Promise.resolve(4)"), { ok: true, value: 4 });
+    assert.deepStrictEqual(await run("return 5;"), { ok: true, value: 5 });
+    // A script that throws a SyntaxError of its own is not run again in another form.
+    const runs = await run(
+      "globalThis.__t3Runs = (globalThis.__t3Runs ?? 0) + 1;\nJSON.parse('{')",
+    );
+    assert.isFalse(runs.ok);
+    assert.strictEqual((globalThis as { __t3Runs?: number }).__t3Runs, 1);
+    assert.deepStrictEqual(await evaluateInPage("1", "https://other.example", true), {
+      ok: false,
+      moved: true,
+    });
+  } finally {
+    delete (globalThis as { __t3Runs?: number }).__t3Runs;
+    vi.unstubAllGlobals();
+  }
+});
+
+it("an agent tab's dialogs never block it: each gets the answer the agent set, once", () => {
+  const nativeConfirm = vi.fn(() => true);
+  vi.stubGlobal("alert", vi.fn());
+  vi.stubGlobal("confirm", nativeConfirm);
+  vi.stubGlobal(
+    "prompt",
+    vi.fn(() => "typed"),
+  );
+  vi.stubGlobal("location", { origin: "https://example.com" });
+  const host = globalThis as unknown as {
+    confirm: (message: string) => boolean;
+    prompt: (message: string, value?: string) => string | null;
+  };
+  try {
+    assert.deepStrictEqual(pageShim({ kind: "install", native: false }), { installed: true });
+    // Unanswered, a question is dismissed, and kept for the agent with what the page got.
+    assert.isFalse(host.confirm("Delete it?"));
+    assert.deepStrictEqual(pageShim({ kind: "dialog" }), {
+      dialog: {
+        type: "confirm",
+        message: "Delete it?",
+        defaultValue: "",
+        answered: { accept: false },
+      },
+    });
+    pageShim({ kind: "answer", accept: true });
+    assert.deepStrictEqual(pageShim({ kind: "dialog" }), {});
+    assert.isTrue(host.confirm("Delete it?"));
+    assert.isFalse(host.confirm("And this?"));
+    pageShim({ kind: "answer", accept: true, promptText: "Ada" });
+    pageShim({ kind: "answer", accept: true, promptText: "Ada" });
+    assert.strictEqual(host.prompt("Name?", "x"), "Ada");
+    assert.strictEqual(nativeConfirm.mock.calls.length, 0);
+    // The user holding the tab sees the browser's own dialogs.
+    pageShim({ kind: "install", native: true });
+    assert.isTrue(host.confirm("Yours?"));
+    assert.strictEqual(nativeConfirm.mock.calls.length, 1);
+    pageShim({ kind: "remove" });
+    assert.strictEqual(host.confirm, nativeConfirm);
+  } finally {
+    pageShim({ kind: "remove" });
+    vi.unstubAllGlobals();
   }
 });

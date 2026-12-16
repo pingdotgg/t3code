@@ -12,6 +12,7 @@ import {
   type PreviewAutomationOperation,
   PreviewAutomationPressInput,
   type PreviewAutomationRequest,
+  PreviewAutomationResizeInput,
   PreviewAutomationScrollInput,
   PreviewAutomationSelectInput,
   PreviewAutomationSetColorSchemeInput,
@@ -34,6 +35,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
 
 import type { ElementTarget } from "./pageAgent.ts";
 import {
@@ -101,6 +103,7 @@ const inputs = {
   waitFor: decodeInput(PreviewAutomationWaitForInput),
   setColorScheme: decodeInput(PreviewAutomationSetColorSchemeInput),
   dialog: decodeInput(PreviewAutomationDialogInput),
+  resize: decodeInput(PreviewAutomationResizeInput),
   handoff: decodeInput(PreviewAutomationHandoffInput),
 };
 
@@ -430,7 +433,15 @@ export const layer = Layer.effect(
     // records are of this run of the browser only, so an id that exists is still that tab.
     yield* Effect.forEach(
       (yield* state.get).tabs,
-      (tab) => browserTab(tab).pipe(Effect.andThen(drawHud(tab.tabId)), Effect.ignore),
+      (tab) =>
+        browserTab(tab).pipe(
+          Effect.andThen(drawHud(tab.tabId)),
+          // A tab the user handed over is left alone until a thread takes it.
+          Effect.andThen(
+            tab.threadId === null ? Effect.void : engine.prepare(tab.browserTabId, withUser(tab)),
+          ),
+          Effect.ignore,
+        ),
       { discard: true },
     );
     // The rules outlive the worker and its listeners do not, so the tabs they name are
@@ -471,11 +482,24 @@ export const layer = Layer.effect(
                     ...(tab.favIconUrl === undefined ? {} : { favicon: tab.favIconUrl }),
                   },
             ).pipe(
-              // Each page the tab loads starts without the badge.
-              Effect.andThen(change.status === "complete" ? state.get : Effect.succeed(null)),
+              Effect.andThen(change.status === undefined ? Effect.succeed(null) : state.get),
               Effect.flatMap((current) => {
                 const loaded = current?.tabs.find((known) => known.browserTabId === browserTabId);
-                return loaded === undefined ? Effect.void : drawHud(loaded.tabId);
+                if (loaded === undefined || loaded.threadId === null) {
+                  return change.status === "complete" && loaded !== undefined
+                    ? drawHud(loaded.tabId)
+                    : Effect.void;
+                }
+                // Each document the tab holds starts without the badge, or the engine's hooks.
+                // Not waited on: the page may still be loading.
+                return engine
+                  .prepare(browserTabId, withUser(loaded))
+                  .pipe(
+                    Effect.forkIn(scope, { startImmediately: true }),
+                    Effect.andThen(
+                      change.status === "complete" ? drawHud(loaded.tabId) : Effect.void,
+                    ),
+                  );
               }),
             ),
       ),
@@ -731,7 +755,10 @@ export const layer = Layer.effect(
             },
           ] as const;
         }));
-      if (tab.threadId === null && owner === request.threadId) yield* drawHud(tab.tabId);
+      if (tab.threadId === null && owner === request.threadId) {
+        yield* engine.adopt(tab.browserTabId);
+        yield* drawHud(tab.tabId);
+      }
       if (owner !== request.threadId) {
         return yield* new AutomationFailure({
           tag: "PreviewAutomationControlInterruptedError",
@@ -787,6 +814,7 @@ export const layer = Layer.effect(
       yield* unlessWithUser(tab.tabId);
       const { url } = yield* judge(yield* state.get, environment, rawUrl);
       yield* admit(environment, request, tab.tabId, url);
+      yield* engine.adopt(tab.browserTabId);
       yield* load(tab.browserTabId, url, waitForLoad);
       // The page that answered may be one that stops the tab.
       yield* unlessStopped(tab.tabId);
@@ -860,6 +888,7 @@ export const layer = Layer.effect(
         Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.void }),
         Effect.ignore,
       );
+      yield* engine.adopt(browserTabId);
       if (url !== BLANK_PAGE) yield* load(browserTabId, url, true);
       yield* unlessStopped(tabId);
       return tab;
@@ -899,6 +928,7 @@ export const layer = Layer.effect(
       const waiting = handBacks.get(tabId);
       handBacks.delete(tabId);
       if (waiting !== undefined) yield* Deferred.succeed(waiting, undefined);
+      yield* engine.prepare(tab.browserTabId, false);
       yield* drawHud(tabId);
     });
 
@@ -928,6 +958,7 @@ export const layer = Layer.effect(
           ...current,
           handoff: { reason, returned: false },
         }));
+        yield* engine.prepare(tab.browserTabId, true);
         yield* drawHud(tab.tabId);
         // Shown once: a user who went elsewhere meanwhile is not pulled back by each repeat.
         if (known?.handoff === undefined) yield* focusTab(tab.tabId);
@@ -1061,6 +1092,7 @@ export const layer = Layer.effect(
           const read = yield* engine.run(page, { kind: "snapshot" });
           const wantsPixels = input.pixelsRequired !== false || input.fullScreenshot === true;
           const size = { width: read.width, height: read.height };
+          const diagnostics = yield* engine.diagnostics(page);
           const live = yield* browserTab(tab);
           return {
             result: {
@@ -1069,8 +1101,7 @@ export const layer = Layer.effect(
               loading: live.status === "loading",
               visibleText: read.visibleText ?? "",
               accessibilityTree: read.accessibilityTree ?? "",
-              consoleEntries: [],
-              networkEntries: [],
+              ...diagnostics,
               actionTimeline: [],
               // A capture that cannot be taken, as in a browser that captures only what its
               // window shows, leaves the picture out; what was read of the page still answers.
@@ -1144,13 +1175,30 @@ export const layer = Layer.effect(
         }
         case "scroll": {
           const input = yield* inputs.scroll(request.input);
-          yield* engine.run(page, {
+          const scrolled = yield* engine.run(page, {
             kind: "scroll",
             ...elementTarget(input),
             deltaX: input.deltaX ?? 0,
             deltaY: input.deltaY ?? 0,
           });
-          return yield* acted(tab);
+          // Where the scroll ended, so the agent can tell it moved the page.
+          return yield* acted(tab, scrolled.scroll ?? {});
+        }
+        case "resize": {
+          const input = yield* inputs.resize(request.input);
+          const setting = resolvePreviewViewport(input);
+          yield* engine.resize(browserTabId, setting);
+          const measured = yield* engine.run(page, { kind: "measure" }).pipe(Effect.option);
+          return {
+            result: {
+              tabId: tab.tabId,
+              setting,
+              ...Option.match(measured, {
+                onNone: () => ({}),
+                onSome: ({ width, height }) => ({ viewport: { width, height } }),
+              }),
+            },
+          };
         }
         case "select": {
           const input = yield* inputs.select(request.input);

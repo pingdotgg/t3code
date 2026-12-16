@@ -370,7 +370,7 @@ export function floatPanelSurfaceOnClose(
   if (!options.autoShowFloatingPreview) return;
   if (source.kind === "browser") {
     floatBrowserSurface(threadRef, source.tabId, options.previewState);
-  } else {
+  } else if (source.kind === "device") {
     floatDeviceSurface(threadRef, source, options.deviceState);
   }
 }

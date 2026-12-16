@@ -1,5 +1,9 @@
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
-import { COMPUTER_USE_TOOL_SOURCE, dynamicToolSurface } from "@t3tools/shared/toolActivity";
+import {
+  COMPUTER_USE_TOOL_SOURCE,
+  describeComputerToolCall,
+  dynamicToolSurface,
+} from "@t3tools/shared/toolActivity";
 import type {
   ToolActivityIcon,
   ToolActivityNativeAppReference,
@@ -112,6 +116,23 @@ export function extractToolActivityPresentation(
   payloadValue: unknown,
 ): ExtractedToolActivityPresentation {
   const payload = asRecord(payloadValue);
+  const computerCall =
+    payload?.type === "dynamic_tool" && typeof payload.toolName === "string"
+      ? describeComputerToolCall(payload.toolName, payload.input)
+      : undefined;
+  if (computerCall) {
+    const viewedImagePath = viewedImagePreviewPath(payload?.viewedImagePath);
+    const app = computerCall.app;
+    const icon = app ? ({ _tag: "native-app", app: app.reference } as const) : undefined;
+    return {
+      toolSurface: "computer",
+      ...(icon ? { toolIcon: icon } : {}),
+      toolSource: app
+        ? { key: `computer-use:${app.name.toLowerCase()}`, name: app.name, kind: "computer", icon }
+        : COMPUTER_USE_TOOL_SOURCE,
+      ...(viewedImagePath ? { viewedImagePath } : {}),
+    };
+  }
   const retainedSource = activitySource(payload?.toolSource);
   const toolSurface =
     payload?.toolSurface === "browser" || payload?.toolSurface === "computer"

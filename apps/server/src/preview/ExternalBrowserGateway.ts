@@ -10,6 +10,9 @@ import {
   ExternalBrowserHostNotConnectedError,
   ExternalBrowserWsClientMessage,
   ExternalBrowserWsServerMessage,
+  PreviewTabId,
+  decodeExternalBrowserFrame,
+  externalBrowserStreamId,
   type ExternalBrowserBindThreadInput,
   type ExternalBrowserEvent,
   type ExternalBrowserHostSummary,
@@ -44,13 +47,17 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ExternalBrowserInstaller from "./ExternalBrowserInstaller.ts";
 import { appOwningLoopbackPeer } from "./localBrowserApp.ts";
+import * as SurfaceMediaHub from "../surface/SurfaceMediaHub.ts";
 
 // A snapshot result may carry a screenshot; nothing else a browser sends comes close.
 const MAX_INBOUND_FRAME_BYTES = 6 * 1024 * 1024;
 // Every state frame is passed on to each subscribed client, so it stays small. The extension
 // bounds what it sends to fit: its pending approvals, then as many agent tabs as there is room for.
 const MAX_STATE_FRAME_BYTES = 64 * 1024;
+// A picture of a tab, already scaled down by the browser. A larger one is not passed on.
+const MAX_PICTURE_BYTES = 1024 * 1024;
 // A page that rewrites its title many times a second costs each client a few snapshots a second.
 const SNAPSHOT_INTERVAL = "250 millis";
 // A browser that stops reading is cut off at either bound instead of growing server memory.
@@ -110,9 +117,17 @@ const toSummary = ({
 
 const toSnapshot = (
   hosts: ReadonlyMap<string, ConnectedHost>,
+  paired: ReadonlyArray<PreviewAutomationBroker.PairedExternalBrowser>,
   threadBindings: ReadonlyArray<ExternalBrowserThreadBinding>,
 ): ExternalBrowserStateSnapshot => ({
   hosts: Array.from(hosts.values(), toSummary),
+  // What the sockets here say wins, so a browser is never both connected and offline.
+  offlineHosts: paired.flatMap(
+    ({ clientId, sessionId, label, browserName, os, loopbackShared, lastSeenAt }) =>
+      hosts.has(clientId)
+        ? []
+        : [{ clientId, sessionId, label, browserName, os, loopbackShared, lastSeenAt }],
+  ),
   threadBindings,
 });
 
@@ -141,8 +156,8 @@ export class ExternalBrowserGateway extends Context.Service<
     readonly clearThread: (threadId: ThreadId) => Effect.Effect<void>;
     /**
      * Unbinds every thread from the browsers of sessions other than these, the ones still
-     * alive. Their ids came from their session, so they can never connect again; a browser
-     * that is only offline stays bound.
+     * alive, and forgets those browsers. Their ids came from their session, so they can never
+     * connect again; a browser that is only offline stays bound and listed.
      */
     readonly keepSessions: (sessionIds: ReadonlyArray<string>) => Effect.Effect<void>;
     readonly resolveOriginApproval: (
@@ -164,6 +179,8 @@ const make = Effect.gen(function* () {
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   const digest = yield* Digest.Digest;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+  const mediaHub = yield* SurfaceMediaHub.SurfaceMediaHub;
+  const installer = yield* ExternalBrowserInstaller.ExternalBrowserInstaller;
   const hosts = yield* SubscriptionRef.make<ReadonlyMap<string, ConnectedHost>>(new Map());
 
   const requireHost = Effect.fnUntraced(function* (clientId: string) {
@@ -189,6 +206,7 @@ const make = Effect.gen(function* () {
     "ExternalBrowserGateway.keepSessions",
   )(
     function* (sessionIds) {
+      yield* broker.keepPairedSessions(sessionIds);
       const prefixes = yield* Effect.forEach(sessionIds, sessionHostPrefix);
       // A browser that paired and connected after the sessions were listed is connected here.
       const connected = yield* SubscriptionRef.get(hosts);
@@ -235,6 +253,64 @@ const make = Effect.gen(function* () {
       let lastState = "";
       let stateTooLarge = false;
       let lastSeenMs = yield* Clock.currentTimeMillis;
+      // The browser captures a tab only while someone watches it. Each tab a thread has there
+      // is listened on for viewers; `streaming` holds the ones the browser was asked to send.
+      const watched = new Map<PreviewTabId, () => void>();
+      const streaming = new Set<PreviewTabId>();
+      const viewerChanges = yield* Queue.unbounded<{
+        readonly tabId: PreviewTabId;
+        readonly count: number;
+      }>();
+      const streamOf = (tabId: PreviewTabId) =>
+        externalBrowserStreamId(host?.clientId ?? "", tabId);
+
+      const setStreaming = Effect.fnUntraced(function* (tabId: PreviewTabId, wanted: boolean) {
+        if (wanted === streaming.has(tabId)) return;
+        if (wanted) streaming.add(tabId);
+        else streaming.delete(tabId);
+        yield* send(link, { type: "stream", tabId, enabled: wanted });
+        // The next viewer starts from the tab as it is then, not from the last picture of it.
+        if (!wanted) yield* mediaHub.endStream(streamOf(tabId));
+      });
+
+      const watchTabs = Effect.fnUntraced(function* (tabs: ConnectedHost["tabs"]) {
+        // A tab no thread has taken is the user's own still, and is not shown to anyone.
+        const open = new Set(tabs.flatMap((tab) => (tab.threadId === null ? [] : [tab.tabId])));
+        for (const [tabId, stop] of watched) {
+          if (open.has(tabId)) continue;
+          stop();
+          watched.delete(tabId);
+          if (streaming.delete(tabId)) yield* mediaHub.endStream(streamOf(tabId));
+        }
+        for (const tabId of open) {
+          if (watched.has(tabId)) continue;
+          const streamId = streamOf(tabId);
+          watched.set(
+            tabId,
+            yield* mediaHub.onSubscribers(
+              streamId,
+              (count) => void Queue.offerUnsafe(viewerChanges, { tabId, count }),
+            ),
+          );
+          yield* setStreaming(tabId, (yield* mediaHub.subscriberCount(streamId)) > 0);
+        }
+      });
+
+      const followViewers = Queue.take(viewerChanges).pipe(
+        Effect.flatMap(({ tabId, count }) =>
+          watched.has(tabId) ? setStreaming(tabId, count > 0) : Effect.void,
+        ),
+        Effect.forever,
+      );
+
+      yield* Effect.addFinalizer(() =>
+        Effect.suspend(() => {
+          for (const stop of watched.values()) stop();
+          return Effect.forEach(streaming, (tabId) => mediaHub.endStream(streamOf(tabId)), {
+            discard: true,
+          });
+        }),
+      );
 
       yield* Effect.addFinalizer(() =>
         SubscriptionRef.update(hosts, (current) => {
@@ -277,6 +353,7 @@ const make = Effect.gen(function* () {
         const appName =
           hello.named === true || localAppName === undefined ? undefined : yield* localAppName;
         const external = {
+          sessionId,
           label: appName === undefined ? hello.label : `${appName} on ${hello.os}`,
           browserName: appName ?? hello.browserName,
           os: hello.os,
@@ -316,11 +393,13 @@ const make = Effect.gen(function* () {
           }),
         );
         previous?.close();
+        const extensionVersion = yield* installer.installedVersion;
         yield* send(link, {
           type: "welcome",
           protocolVersion: Math.min(hello.protocolVersion, EXTERNAL_BROWSER_PROTOCOL_VERSION),
           environmentId,
           sessionId,
+          ...(extensionVersion === undefined ? {} : { extensionVersion }),
         });
       });
 
@@ -329,6 +408,34 @@ const make = Effect.gen(function* () {
         const byteLength = typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.byteLength;
         if (byteLength > MAX_INBOUND_FRAME_BYTES) return yield* reject("frame_too_large");
         lastSeenMs = yield* Clock.currentTimeMillis;
+        const picture = typeof chunk === "string" ? undefined : decodeExternalBrowserFrame(chunk);
+        if (picture !== undefined) {
+          // Only a tab that is being watched has pictures to pass on; any other is dropped here.
+          const tabId = PreviewTabId.make(picture.tabId);
+          if (!streaming.has(tabId)) return;
+          yield* send(link, { type: "frameAck", tabId });
+          if (
+            picture.jpeg.byteLength > MAX_PICTURE_BYTES ||
+            picture.width === 0 ||
+            picture.height === 0
+          ) {
+            return;
+          }
+          const streamId = streamOf(tabId);
+          yield* mediaHub.publishImageFrame(
+            streamId,
+            {
+              version: 1,
+              surface: "browser",
+              streamId,
+              codec: "jpeg",
+              width: picture.width,
+              height: picture.height,
+            },
+            picture.jpeg,
+          );
+          return yield* mediaHub.publishStatus(streamId, { state: "live" });
+        }
         const frame = typeof chunk === "string" ? chunk : textDecoder.decode(chunk);
         const message = Option.getOrUndefined(decodeClientMessage(frame));
         if (message === undefined) {
@@ -360,6 +467,13 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.ignore);
         }
+        if (message.type === "streamStatus") {
+          if (!streaming.has(message.tabId)) return;
+          return yield* mediaHub.publishStatus(streamOf(message.tabId), {
+            state: message.state,
+            ...(message.detail === undefined ? {} : { detail: message.detail }),
+          });
+        }
         // Browsers resend their state freely; only a change is worth a snapshot to every client.
         if (frame === lastState) return;
         // Clients keep the last state that fit; the log says why theirs stopped moving.
@@ -388,7 +502,8 @@ const make = Effect.gen(function* () {
             ? new Map(connected).set(next.clientId, next)
             : connected,
         );
-        yield* broker.setHandedTabs(next, next.tabs);
+        yield* broker.setTabs(next, next.tabs);
+        yield* watchTabs(next.tabs);
       });
 
       const receiveLoop = reader.pull.pipe(
@@ -418,6 +533,7 @@ const make = Effect.gen(function* () {
         receiveLoop,
         helloDeadline,
         heartbeat,
+        followViewers,
         Deferred.await(brokerGone),
       ]).pipe(
         Effect.catchTags({
@@ -445,20 +561,28 @@ const make = Effect.gen(function* () {
     (served) => served.pipe(Effect.scoped, Effect.ignore),
   );
 
-  const snapshot = Effect.zipWith(
+  const snapshot = Effect.all([
     SubscriptionRef.get(hosts),
+    broker.listPairedHosts,
     broker.listThreadBindings,
-    toSnapshot,
+  ]).pipe(
+    Effect.map(([connected, paired, threadBindings]) =>
+      toSnapshot(connected, paired, threadBindings),
+    ),
   );
 
   return ExternalBrowserGateway.of({
     snapshot,
     events: Stream.zipLatestWith(
-      SubscriptionRef.changes(hosts),
+      Stream.zipLatestWith(
+        SubscriptionRef.changes(hosts),
+        broker.pairedHostChanges,
+        (connected, paired) => [connected, paired] as const,
+      ),
       broker.threadBindingChanges,
-      (connected, threadBindings) => ({
+      ([connected, paired], threadBindings) => ({
         type: "snapshot" as const,
-        snapshot: toSnapshot(connected, threadBindings),
+        snapshot: toSnapshot(connected, paired, threadBindings),
       }),
     ).pipe(
       Stream.buffer({ capacity: 1, strategy: "sliding" }),

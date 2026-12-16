@@ -1,9 +1,16 @@
-import type { PreviewAutomationColorScheme, PreviewAutomationOperation } from "@t3tools/contracts";
+import type {
+  PreviewAutomationColorScheme,
+  PreviewAutomationConsoleEntry,
+  PreviewAutomationNetworkEntry,
+  PreviewAutomationOperation,
+  PreviewViewportSetting,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Base64 from "effect/encoding/Base64";
 
 import type { PageCommand, PageResult } from "./pageAgent.ts";
@@ -103,7 +110,35 @@ export interface PageDialog {
   readonly type: string;
   readonly message: string;
   readonly defaultValue: string;
+  /** Set where the page could not be held on the dialog: what it got, and went on with. */
+  readonly answered?: { readonly accept: boolean; readonly promptText?: string };
 }
+
+/** What a page logged and loaded, as the built-in browser reports it in a snapshot. */
+export interface PageDiagnostics {
+  readonly consoleEntries: ReadonlyArray<PreviewAutomationConsoleEntry>;
+  readonly networkEntries: ReadonlyArray<PreviewAutomationNetworkEntry>;
+}
+
+export const NO_DIAGNOSTICS: PageDiagnostics = { consoleEntries: [], networkEntries: [] };
+
+/** The built-in browser's caps, so a snapshot from either reads the same. */
+export const DIAGNOSTIC_LIMIT = 200;
+export const DIAGNOSTIC_TEXT_LIMIT = 2_000;
+export const DIAGNOSTIC_URL_LIMIT = 2_048;
+
+export const pushBounded = <A>(buffer: Array<A>, entry: A) => {
+  buffer.push(entry);
+  if (buffer.length > DIAGNOSTIC_LIMIT) buffer.splice(0, buffer.length - DIAGNOSTIC_LIMIT);
+};
+
+/** A `data:` URL carries its whole content; only its media type is kept. */
+export const withoutDataPayload = (url: string) => {
+  const parsed = /^\s*data:([^,;]*)/i.exec(url);
+  if (parsed === null) return url.slice(0, DIAGNOSTIC_URL_LIMIT);
+  const type = (parsed[1] ?? "").trim();
+  return `data:${/^[\w.+-]{1,64}\/[\w.+-]{1,64}$/.test(type) ? type : ""},\u2026`;
+};
 
 /** A PNG states its size in its header: width at byte 16, height at byte 20. */
 const pngSize = (base64: string) =>
@@ -154,6 +189,45 @@ export interface Screenshot {
   readonly height: number;
 }
 
+/** One picture of a tab for whoever watches it, no wider than `LIVE_MAX_WIDTH`. */
+export interface LivePicture {
+  readonly width: number;
+  readonly height: number;
+  readonly jpeg: Uint8Array;
+}
+
+export const LIVE_MAX_WIDTH = 1280;
+export const LIVE_JPEG_QUALITY = 60;
+
+/** A tab being watched. Nothing is captured between two `next`s. */
+export interface LiveCapture {
+  /** The shortest wait between two pictures. */
+  readonly intervalMs: number;
+  /**
+   * The tab as it looks now, or `hidden` when its window shows another tab. Where the browser
+   * says when a page changes, this waits for the change.
+   */
+  readonly next: Effect.Effect<LivePicture | "hidden", AutomationFailure>;
+}
+
+/** A JPEG states its size in its frame header, the first `SOF` segment. */
+export const jpegSize = (bytes: Uint8Array) => {
+  for (let at = 2; at + 9 < bytes.length;) {
+    if (bytes[at] !== 0xff) return undefined;
+    const marker = bytes[at + 1] ?? 0;
+    const isFrameHeader =
+      marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (isFrameHeader) {
+      return {
+        height: ((bytes[at + 5] ?? 0) << 8) | (bytes[at + 6] ?? 0),
+        width: ((bytes[at + 7] ?? 0) << 8) | (bytes[at + 8] ?? 0),
+      };
+    }
+    at += 2 + (((bytes[at + 2] ?? 0) << 8) | (bytes[at + 3] ?? 0));
+  }
+  return undefined;
+};
+
 /**
  * What differs between browsers when driving a page. Chromium sends real input over the
  * debugger protocol; Firefox and Safari have no such protocol, so the page is scripted.
@@ -191,19 +265,35 @@ export class PageEngine extends Context.Service<
       tabId: number,
       colorScheme: PreviewAutomationColorScheme,
     ) => Effect.Effect<void, AutomationFailure>;
-    /** The `alert`, `confirm` or `prompt` the page is blocked on. */
+    /** The `alert`, `confirm` or `prompt` the page is blocked on, or last showed unanswered. */
     readonly dialog: (tabId: number) => Effect.Effect<Option.Option<PageDialog>>;
     readonly answerDialog: (
       tabId: number,
       accept: boolean,
       promptText: string | undefined,
     ) => Effect.Effect<void, AutomationFailure>;
+    /** Emulates a viewport size in the page, never the window's; `fill` clears it. */
+    readonly resize: (
+      tabId: number,
+      setting: PreviewViewportSetting,
+    ) => Effect.Effect<void, AutomationFailure>;
+    /** An agent starts driving the tab, or is about to load a page in it. */
+    readonly adopt: (tabId: number) => Effect.Effect<void>;
+    /**
+     * Readies the document an agent tab holds: on each load, when the worker wakes, and when
+     * the tab passes between the agent and the user, who then has the page as it would be.
+     */
+    readonly prepare: (tabId: number, userHas: boolean) => Effect.Effect<void>;
+    /** What the tab's pages logged and loaded, while the extension could see it. */
+    readonly diagnostics: (page: PageTarget) => Effect.Effect<PageDiagnostics>;
+    /** Starts watching a tab for a viewer, until the scope closes. */
+    readonly watch: (tabId: number) => Effect.Effect<LiveCapture, AutomationFailure, Scope.Scope>;
     /** Lets go of a tab that closed. */
     readonly release: (tabId: number) => Effect.Effect<void>;
   }
 >()("@t3tools/browser-extension/background/PageEngine") {}
 
-/** What every browser can do. The debugger protocol adds colour scheme emulation and dialogs. */
+/** What every browser can do. The debugger protocol adds colour scheme and viewport emulation. */
 export const SCRIPTED_OPERATIONS = [
   "status",
   "open",
@@ -219,4 +309,5 @@ export const SCRIPTED_OPERATIONS = [
   "waitFor",
   "close",
   "handoff",
+  "dialog",
 ] as const satisfies ReadonlyArray<PreviewAutomationOperation>;

@@ -1205,4 +1205,55 @@ describe("DesktopBrowserHost", () => {
         expect(debuggee.methods).not.toContain("Page.handleJavaScriptDialog");
       }).pipe(Effect.scoped),
   );
+
+  it.effect("holds a page's prompt for the agent driving it, which Electron never shows", () =>
+    Effect.gen(function* () {
+      const host = yield* DesktopBrowserHost.make;
+      const debuggee = makeDebuggee({ answer: () => ({}) });
+      host.attach(key, debuggee.tab);
+      const dialogEvents: Array<string> = [];
+      yield* host.events.pipe(
+        Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
+        Stream.runForEach((event) =>
+          Effect.sync(() => {
+            if (event.type !== "cdp") return;
+            const { method, sessionId } = decodeCdpMessage(event.message);
+            if (method?.includes("Dialog") && sessionId === "t3-preview-page") {
+              dialogEvents.push(method.slice("Page.javascriptDialog".length));
+            }
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      yield* Effect.yieldNow;
+      const raw = (message: Record<string, unknown>) =>
+        host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+      yield* raw({ id: 1, method: "Target.setAutoAttach", params: {} });
+      yield* raw({ id: 2, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
+      yield* settle;
+      const ask = () => Effect.promise(() => host.promptPage(debuggee.tab.webContents, "x", "d"));
+
+      // Nobody at the window can answer it.
+      expect(yield* ask()).toBeNull();
+
+      yield* host.handleCommandLine(
+        encodeJson({ type: "turn", threadId: key.threadId, active: true }),
+      );
+      yield* command(host, 10, "Runtime.evaluate");
+      yield* settle;
+      const answered = yield* Effect.forkScoped(ask());
+      yield* settle;
+      expect(dialogEvents).toEqual(["Opening"]);
+      yield* raw({
+        id: 11,
+        method: "Page.handleJavaScriptDialog",
+        params: { accept: true, promptText: "typed" },
+        sessionId: "t3-preview-page",
+      });
+      expect(yield* Fiber.join(answered)).toBe("typed");
+      yield* settle;
+      expect(dialogEvents).toEqual(["Opening", "Closed"]);
+      expect(debuggee.methods).not.toContain("Page.handleJavaScriptDialog");
+    }).pipe(Effect.scoped),
+  );
 });

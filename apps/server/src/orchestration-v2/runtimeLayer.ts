@@ -448,6 +448,8 @@ export const layerProduction = Layer.mergeAll(
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
+  // Turn starts name the machine an app mention is on; tests leave it out.
+  Layer.provide(PeerLinks.layerAppMentionMachines.pipe(Layer.provide(PeerLinks.layer))),
   Layer.provideMerge(layerLeaves),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),

@@ -195,6 +195,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.REQUEST_SNAP_SHOT_PERMISSIONS_CHANNEL, includeAccessibility),
   getSnapShotState: () => ipcRenderer.invoke(IpcChannels.GET_SNAP_SHOT_STATE_CHANNEL),
   setupSnapShot: (action) => ipcRenderer.invoke(IpcChannels.SETUP_SNAP_SHOT_CHANNEL, action),
+  restartCuaDriver: () => ipcRenderer.invoke(IpcChannels.RESTART_CUA_DRIVER_CHANNEL, undefined),
+  getMacPermissionStates: () =>
+    ipcRenderer.invoke(IpcChannels.GET_MAC_PERMISSION_STATES_CHANNEL, undefined),
+  relaunchForMacPermissions: () =>
+    ipcRenderer.invoke(IpcChannels.RELAUNCH_FOR_MAC_PERMISSIONS_CHANNEL, undefined),
   previewSnapShotConfig: (request) =>
     ipcRenderer.invoke(IpcChannels.PREVIEW_SNAP_SHOT_CONFIG_CHANNEL, request),
   applySnapShotConfig: (id) => ipcRenderer.invoke(IpcChannels.APPLY_SNAP_SHOT_CONFIG_CHANNEL, id),

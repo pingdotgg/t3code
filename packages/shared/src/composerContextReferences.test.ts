@@ -358,6 +358,37 @@ describe("provider projection", () => {
     expect(projected).not.toMatch(/https?:/);
   });
 
+  it("tells the agent which machine a mentioned app runs on", () => {
+    const record = {
+      version: 1,
+      kind: "app",
+      contextId: ctx("app_spotify"),
+      label: "Spotify",
+      environmentId: "env-mac" as never,
+      name: "Spotify",
+      bundleId: "com.spotify.client",
+    } as const;
+    const project = (
+      machines?: Parameters<typeof projectComposerContextForProvider>[0]["machines"],
+    ) =>
+      projectComposerContextForProvider({
+        text: "use [Spotify](t3-context://v1/app/app_spotify)",
+        records: [record],
+        machines,
+      });
+    expect(project()).toContain(
+      'this computer. Use the computer_* tools with app "com.spotify.client"',
+    );
+    const linked = {
+      environmentId: "env-linux" as never,
+      linked: new Map([["env-mac" as never, "MacBook"]]),
+    };
+    expect(project(linked)).toContain(
+      'on MacBook. Use the computer_* tools with environmentId "env-mac" and app "com.spotify.client"',
+    );
+    expect(project({ ...linked, linked: new Map() })).toContain("not linked to");
+  });
+
   it("keeps fenced context link examples literal while projecting prose references", () => {
     const link = "[example](t3-context://v1/file/demo)";
     const fenced = `\`\`\`md\n${link}\n\`\`\``;

@@ -233,6 +233,7 @@ import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ExternalBrowserCard } from "../browser/ExternalBrowserCard";
+import { ComputerCard } from "../computer/ComputerCard";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
@@ -1888,6 +1889,12 @@ function ThreadDetailBody(
                     />
                     {props.selectedThreadDetailRef === null ? null : (
                       <ExternalBrowserCard threadRef={props.selectedThreadDetailRef} />
+                    )}
+                    {props.draftMode ? null : (
+                      <ComputerCard
+                        environmentId={props.environmentId}
+                        threadId={props.selectedThread.id}
+                      />
                     )}
                     {props.sideChats?.length ? (
                       <ThreadSideChatsRow

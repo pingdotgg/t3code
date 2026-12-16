@@ -53,6 +53,7 @@ const makeHost = (overrides: Partial<PreviewAutomationHost> = {}): PreviewAutoma
 });
 
 const EXTERNAL_HOST = {
+  sessionId: "session-1",
   label: "Chrome on Linux",
   browserName: "Chrome",
   os: "Linux",

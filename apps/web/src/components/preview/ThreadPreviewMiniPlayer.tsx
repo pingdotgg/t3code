@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { formatCleanAppName, type ScopedThreadRef } from "@t3tools/contracts";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
-import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
+import { MonitorIcon, PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -46,7 +46,11 @@ import {
 } from "~/previewMiniPlayerStore";
 import { whenPreviewTabKnown } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { useComputerThreadSummary } from "~/state/computer";
 import { useDeviceState } from "~/state/device";
+
+import { useComputerMediaStream } from "../computer/useComputerMediaStream";
+import { NativeAppIcon } from "../NativeAppChip";
 
 import { deviceStreamScreenAtom } from "../device/deviceStreamScreen";
 import { DeviceStreamView } from "../device/DeviceStreamView";
@@ -66,6 +70,7 @@ import {
   resolveDeviceMiniPlayerSourceSize,
 } from "./previewMiniPlayerLayout";
 import {
+  COMPUTER_DEFAULT_SOURCE_SIZE,
   miniPlayerDeviceViewId,
   streamedSourceKey,
   useBrowserMiniPlayerSource,
@@ -97,20 +102,108 @@ const RESIZE_HANDLES: ReadonlyArray<{
 
 export function ThreadPreviewMiniPlayer({ threadRef, miniPlayer }: Props) {
   const { source } = miniPlayer;
-  return source.kind === "browser" ? (
-    <BrowserMiniPlayer
-      key={source.tabId}
+  switch (source.kind) {
+    case "browser":
+      return (
+        <BrowserMiniPlayer
+          key={source.tabId}
+          threadRef={threadRef}
+          tabId={source.tabId}
+          miniPlayer={miniPlayer}
+        />
+      );
+    case "device":
+      return (
+        <DeviceMiniPlayer
+          key={previewMiniPlayerSourceKey(source)}
+          threadRef={threadRef}
+          source={source}
+          miniPlayer={miniPlayer}
+        />
+      );
+    case "computer":
+      return <ComputerMiniPlayer threadRef={threadRef} miniPlayer={miniPlayer} />;
+  }
+}
+
+/** A view-only live picture of the app the agent drives; the Computer panel holds the controls. */
+function ComputerMiniPlayer({ threadRef, miniPlayer }: Props) {
+  const gt = useGT();
+  const { enabled, control } = useComputerThreadSummary(threadRef.environmentId);
+  const hasActiveTarget = Boolean(control?.activeApp || control?.activeWindowId);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const { mediaConfig, mediaStatus, hasFrame } = useComputerMediaStream(
+    threadRef.environmentId,
+    canvasRef,
+    enabled && hasActiveTarget,
+  );
+  const sourceSize = mediaConfig
+    ? { width: mediaConfig.width, height: mediaConfig.height }
+    : COMPUTER_DEFAULT_SOURCE_SIZE;
+  const viewportKey = streamedSourceKey(threadRef, previewMiniPlayerSourceKey(miniPlayer.source));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Publishes the stream's size to the store the chat canvas lays this player out from.
+  useEffect(() => {
+    useStreamedSourceSize.setState(
+      (state) =>
+        state?.key === viewportKey &&
+        state.viewport.width === sourceSize.width &&
+        state.viewport.height === sourceSize.height
+          ? state
+          : { key: viewportKey, viewport: { width: sourceSize.width, height: sourceSize.height } },
+      true,
+    );
+  }, [viewportKey, sourceSize.width, sourceSize.height]);
+
+  const activeApp = mediaStatus?.activeApp ?? control?.activeApp;
+  const appName = formatCleanAppName(activeApp ?? gt`Desktop`);
+  const windowTitle = mediaStatus?.activeWindowTitle ?? control?.activeWindowTitle;
+  const caption = windowTitle && windowTitle !== appName ? `${appName} · ${windowTitle}` : appName;
+  const waitingDetail = !hasActiveTarget
+    ? gt`Waiting for the agent to pick an app…`
+    : mediaStatus?.state === "unavailable" && mediaStatus.detail
+      ? mediaStatus.detail
+      : gt`Waiting for a window to appear…`;
+
+  return (
+    <MiniPlayerShell
       threadRef={threadRef}
-      tabId={source.tabId}
       miniPlayer={miniPlayer}
-    />
-  ) : (
-    <DeviceMiniPlayer
-      key={previewMiniPlayerSourceKey(source)}
-      threadRef={threadRef}
-      source={source}
-      miniPlayer={miniPlayer}
-    />
+      sourceSize={sourceSize}
+      label={gt`Floating computer view`}
+      onOpenInPanel={() => useRightPanelStore.getState().open(threadRef, "computer")}
+    >
+      {() => (
+        <div
+          className="pointer-events-auto absolute inset-0 overflow-hidden rounded-[inherit] bg-muted"
+          style={{ zIndex: PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX }}
+        >
+          <canvas
+            ref={canvasRef}
+            aria-label={caption}
+            className={cn("block size-full object-contain", !hasFrame && "invisible")}
+          />
+          {hasFrame && mediaStatus?.state !== "unavailable" ? null : (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
+              <MonitorIcon className="size-5 text-muted-foreground/60" />
+              <p className="line-clamp-3 text-xs text-muted-foreground">{waitingDetail}</p>
+            </div>
+          )}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-gradient-to-t from-background/85 to-background/0 px-2.5 pt-5 pb-2 text-2xs text-foreground">
+            {activeApp ? (
+              <NativeAppIcon
+                app={{ name: activeApp }}
+                environmentId={threadRef.environmentId}
+                className="size-3.5"
+                fallback={<MonitorIcon className="size-full text-muted-foreground" />}
+              />
+            ) : (
+              <MonitorIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <span className="truncate">{caption}</span>
+          </div>
+        </div>
+      )}
+    </MiniPlayerShell>
   );
 }
 

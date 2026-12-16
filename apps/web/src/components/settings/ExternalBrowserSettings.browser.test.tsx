@@ -2,6 +2,7 @@ import {
   type BrowserImportSource,
   EnvironmentId,
   type ExternalBrowserHostSummary,
+  type ExternalBrowserOfflineHost,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -134,10 +135,29 @@ const browsers = groupBrowsers(
   ],
 );
 
-function renderView(props: { readonly onDisconnect?: () => Promise<void> } = {}) {
+const offline = (
+  clientId: string,
+  browserName: string,
+  lastSeenAt: string,
+): ExternalBrowserOfflineHost => ({
+  clientId,
+  sessionId: `session-${clientId}`,
+  label: `${browserName} on macOS`,
+  browserName,
+  os: "macOS",
+  loopbackShared: true,
+  lastSeenAt,
+});
+
+function renderView(
+  props: {
+    readonly onDisconnect?: () => Promise<void>;
+    readonly browsers?: ReturnType<typeof groupBrowsers>;
+  } = {},
+) {
   return render(
     <YourBrowsersView
-      browsers={browsers}
+      browsers={props.browsers ?? browsers}
       environments={environments}
       launchable
       loading={false}
@@ -180,6 +200,41 @@ describe("YourBrowsersView", () => {
 
     await userEvent.click(rows.nth(1).getByRole("button", { name: "Disconnect" }));
     expect(onDisconnect).toHaveBeenCalledWith({ environmentId: nucbox, host: host("b") });
+  });
+
+  it("keeps a paired browser that is not running paired, and says when Safari will be back", async () => {
+    vi.setSystemTime(new Date("2026-12-14T00:01:00.000Z"));
+    const onDisconnect = vi.fn(async () => {});
+    const closed = offline("h", "Helium", "2026-12-01T00:00:00.000Z");
+    await using screen = await renderView({
+      onDisconnect,
+      browsers: groupBrowsers(
+        [source("helium", "Helium"), source("safari", "Safari")],
+        [
+          {
+            environmentId: local,
+            local: true,
+            hosts: [],
+            offline: [closed, offline("s", "Safari", "2026-12-14T00:00:30.000Z")],
+          },
+        ],
+      ),
+    });
+
+    const rows = screen.getByRole("list", { name: "Your browsers" }).getByRole("listitem");
+    await expect.element(rows.nth(0)).toMatchTextContent("Paired · not running");
+    await expect.element(rows.nth(1)).toMatchTextContent("SafariBeta");
+    await expect.element(rows.nth(1)).toMatchTextContent("Paired · reconnects within a minute");
+
+    await userEvent.click(rows.nth(0).getByRole("button", { name: "Manage" }));
+    const dialog = page.getByRole("dialog", { name: "Manage Helium" });
+    const environmentRows = dialog
+      .getByRole("list", { name: "Environments" })
+      .getByRole("listitem");
+    await expect.element(environmentRows.nth(0)).toMatchTextContent("Paired · not running");
+    await userEvent.click(environmentRows.nth(0).getByRole("button", { name: "Disconnect" }));
+    expect(onDisconnect).toHaveBeenCalledWith({ environmentId: local, host: closed });
+    vi.useRealTimers();
   });
 
   it("offers a pairing link per environment for a browser on another machine", async () => {

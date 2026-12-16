@@ -52,6 +52,11 @@ import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
+import {
+  isMacPermissionAllowed,
+  isMacPermissionGranted,
+  requestMacPermission,
+} from "../../permissions/macPermissionStatus.ts";
 import { safariPermissionCheck } from "../../preview/BrowserImport/SafariPermission.ts";
 import { m } from "../../i18n/messages.ts";
 import { pickCustomFrontend } from "../../window/DesktopFrontendPicker.ts";
@@ -548,10 +553,16 @@ export const openSystemSettings = DesktopIpc.makeIpcMethod({
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     if (environment.platform !== "darwin") return false;
     const owner = Electron.BrowserWindow.getFocusedWindow();
+    // Let macOS list the app in the pane before the user lands there.
+    if (pane !== "full-disk-access") yield* Effect.promise(() => requestMacPermission(pane));
     const opened = yield* shell.openSystemSettings(pane);
     if (opened && environment.isPackaged) {
       const permissions = yield* MacPermissions.MacPermissions;
-      const isGranted = yield* safariPermissionCheck;
+      // A grant that needs a restart still finishes the helper; the caller shows the restart.
+      const isGranted =
+        pane === "full-disk-access"
+          ? yield* safariPermissionCheck
+          : () => isMacPermissionAllowed(pane);
       yield* permissions.showHelper(pane, owner, isGranted);
     }
     return opened;
@@ -742,9 +753,10 @@ export const checkSystemPermission = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL,
   payload: SystemSettingsPaneSchema,
   result: Schema.Boolean,
-  handler: Effect.fn("desktop.ipc.window.checkSystemPermission")(function* () {
+  handler: Effect.fn("desktop.ipc.window.checkSystemPermission")(function* (pane) {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     if (environment.platform !== "darwin") return false;
+    if (pane !== "full-disk-access") return isMacPermissionGranted(pane);
     const check = yield* safariPermissionCheck;
     return yield* Effect.promise(check);
   }),

@@ -10588,6 +10588,60 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("counts a Computer Use approval only while the run that asked is active", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const suffix = "shell-computer-approval";
+      const threadId = yield* addRolledBackRecoveryCandidate(suffix);
+      const runId = RunId.make(`run:${suffix}:rolled-back`);
+      const requestId = RuntimeRequestId.make(`computer:${suffix}`);
+      yield* sql`
+        UPDATE orchestration_v2_projection_runs
+        SET status = 'running', payload_json = json_set(payload_json, '$.status', 'running')
+        WHERE run_id = ${runId}
+      `;
+      const setApproval = (id: string, approvalRunId: RunId | null) =>
+        Effect.gen(function* () {
+          const { thread } = yield* projectionStore.getThreadProjection(threadId);
+          yield* projectionStore.apply({
+            id: EventId.make(`event:${suffix}:${id}`),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              ...thread,
+              pendingComputerApproval:
+                approvalRunId === null
+                  ? null
+                  : { requestId, runId: approvalRunId, createdAt: "2026-12-14T00:00:00.000Z" },
+            },
+          });
+          const sqlShell = yield* projectionStore.getThreadShell(threadId);
+          const memoryShell = ProjectionStore.threadShellFromProjection(
+            yield* projectionStore.getThreadProjection(threadId),
+          );
+          return [sqlShell?.pendingRuntimeRequest ?? null, memoryShell.pendingRuntimeRequest];
+        });
+
+      const pending = {
+        id: requestId,
+        kind: "permission" as const,
+        createdAt: DateTime.makeUnsafe("2026-12-14T00:00:00.000Z"),
+        blocking: true,
+        userOnly: true,
+      };
+      assert.deepEqual(yield* setApproval("open", runId), [pending, pending]);
+      // Left behind by a restart: the run that asked is no longer the active one.
+      assert.deepEqual(yield* setApproval("stale", RunId.make(`run:${suffix}:previous`)), [
+        null,
+        null,
+      ]);
+      yield* setApproval("reopen", runId);
+      assert.deepEqual(yield* setApproval("answered", null), [null, null]);
+    }),
+  );
+
   it.effect("counts history inherited by fork shells, but not by side chats", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;

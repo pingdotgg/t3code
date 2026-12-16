@@ -38,6 +38,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
+import type { NativeAppMentionMachines } from "@t3tools/shared/nativeAppMentions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -873,3 +874,26 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(PeerLinks, make);
+
+/**
+ * This environment and the machines it links to, so an app mention in a prompt names the machine
+ * the app is on. Unset in tests that leave links out, where every app reads as this machine's.
+ */
+export const AppMentionMachines = Context.Reference<
+  Effect.Effect<NativeAppMentionMachines | undefined>
+>("t3/peer/PeerLinks/AppMentionMachines", { defaultValue: () => Effect.undefined });
+
+export const layerAppMentionMachines = Layer.effect(
+  AppMentionMachines,
+  Effect.gen(function* () {
+    const links = yield* PeerLinks;
+    const environment = yield* ServerEnvironment.ServerEnvironment;
+    return Effect.gen(function* () {
+      const names = yield* links.names.pipe(Effect.orElseSucceed(() => []));
+      return {
+        environmentId: yield* environment.getEnvironmentId,
+        linked: new Map(names.map((name) => [name.environmentId, name.label])),
+      };
+    });
+  }),
+);

@@ -22,7 +22,7 @@ describe("createPermissionPoller", () => {
     granted = true;
     await vi.advanceTimersByTimeAsync(1500);
     expect(check).toHaveBeenCalledTimes(2);
-    expect(poller.getSnapshot()).toEqual({ status: { screen: true }, error: null });
+    expect(poller.getSnapshot()).toEqual({ status: { screen: true }, error: null, checked: true });
     expect(onChange).toHaveBeenCalledTimes(2);
 
     stop();

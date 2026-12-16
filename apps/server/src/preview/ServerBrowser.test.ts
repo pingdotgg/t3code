@@ -942,6 +942,39 @@ it.effect("saves a large recording as a binary download and removes its staged f
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("stamps each checkpoint at the moment it was marked", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      let elapsedMs = 0;
+      const sandbox = NodeVM.createContext({
+        __t3Recorder: { frame: async () => true, elapsedMs: () => elapsedMs },
+      });
+      encoderPageOverride = {
+        ...makeContext().page,
+        evaluate: async (script: string | ((arg: unknown) => unknown), arg?: unknown) =>
+          typeof script === "function"
+            ? NodeVM.runInContext(`(${script.toString()})`, sandbox)(arg)
+            : undefined,
+      } as unknown as Page;
+
+      yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+      const offsets: number[] = [];
+      for (const at of [10_000, 12_500]) {
+        elapsedMs = at;
+        const marked = yield* broker.invoke<{ offsetMs: number }>({
+          scope,
+          tabId,
+          operation: "recordingCheckpoint",
+          input: { title: `Step at ${at}` },
+        });
+        offsets.push(marked.offsetMs);
+      }
+      expect(offsets).toEqual([10_000, 12_500]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("saves the last page state when stopping a recording", () =>
   Effect.scoped(
     Effect.gen(function* () {

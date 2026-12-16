@@ -5,7 +5,7 @@ Import cookies from another browser into the desktop app's [preview browser](./b
 ## Import a profile
 
 1. Close the source browser.
-2. Open **Settings → Browser → Browser profiles → Add profile** and choose a browser under **Import from**.
+2. Open **Settings → Control → Browser → Browser profiles → Add profile** and choose a browser under **Import from**.
 3. Allow any OS keyring unlock prompt.
 
 This is a one-time copy—later login changes stay separate, and some sites may still require signing in again.
