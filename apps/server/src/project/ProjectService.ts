@@ -1148,7 +1148,7 @@ export const make = Effect.gen(function* () {
   );
 
   const enrichShell = (shell: OrchestrationProjectShell) =>
-    projectEnrichment.getAvailable(shell.workspaceRoot).pipe(
+    projectEnrichment.getAvailable(shell.workspaceRoot, { includeFavicon: false }).pipe(
       Effect.map((enrichment) => ({
         ...shell,
         repositoryIdentity: enrichment.repositoryIdentity,

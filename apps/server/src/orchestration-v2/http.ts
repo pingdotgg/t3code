@@ -82,7 +82,7 @@ export const layer = HttpApiBuilder.group(
           projects,
           (project) =>
             // Use available enrichment only; git probes can take a minute and exceed shell-snapshot budgets.
-            projectEnrichment.getAvailable(project.workspaceRoot).pipe(
+            projectEnrichment.getAvailable(project.workspaceRoot, { includeFavicon: false }).pipe(
               Effect.map((enrichment) => ({
                 ...project,
                 repositoryIdentity: enrichment.repositoryIdentity,

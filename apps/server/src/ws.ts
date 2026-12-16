@@ -1366,7 +1366,7 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
       Effect.forEach(
         projects,
         (project) =>
-          projectEnrichment.getAvailable(project.workspaceRoot).pipe(
+          projectEnrichment.getAvailable(project.workspaceRoot, { includeFavicon: false }).pipe(
             Effect.map((enrichment) => ({
               project: {
                 ...project,

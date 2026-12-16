@@ -22,7 +22,7 @@ const DEFAULT_CACHE_CAPACITY = 512;
 const DEFAULT_MAX_PENDING = 512;
 const DEFAULT_CONCURRENCY = 4;
 const DEFAULT_SUCCESS_TTL = Duration.minutes(1);
-// Frequent shell reads scan ~20 files per project; icons change rarely, so cache longer than identities.
+// Favicon probes scan ~20 files per project; icons change rarely, so cache longer than identities.
 const DEFAULT_FAVICON_TTL = Duration.minutes(15);
 const DEFAULT_FAILURE_TTL = Duration.seconds(5);
 
@@ -60,8 +60,14 @@ export class ProjectEnrichmentService extends Context.Service<
   ProjectEnrichmentService,
   {
     readonly peek: (workspaceRoot: string) => Effect.Effect<ProjectEnrichment>;
-    readonly request: (workspaceRoot: string) => Effect.Effect<void>;
-    readonly getAvailable: (workspaceRoot: string) => Effect.Effect<ProjectEnrichment>;
+    readonly request: (
+      workspaceRoot: string,
+      options?: { readonly includeFavicon?: boolean },
+    ) => Effect.Effect<void>;
+    readonly getAvailable: (
+      workspaceRoot: string,
+      options?: { readonly includeFavicon?: boolean },
+    ) => Effect.Effect<ProjectEnrichment>;
     readonly readRepositoryIdentity: (
       workspaceRoot: string,
       mode?: "remoteOnly",
@@ -321,7 +327,13 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   );
 
   const request: ProjectEnrichmentService["Service"]["request"] = Effect.fnUntraced(
-    function* (workspaceRoot) {
+    function* (workspaceRoot, options) {
+      if (options?.includeFavicon === false) {
+        if (!(yield* Cache.has(repositoryIdentityCache, workspaceRoot))) {
+          yield* requestLane(repositoryIdentityLane, workspaceRoot, "repositoryIdentity");
+        }
+        return;
+      }
       const [hasRepositoryIdentity, hasFaviconPath] = yield* Effect.all(
         [Cache.has(repositoryIdentityCache, workspaceRoot), Cache.has(faviconCache, workspaceRoot)],
         { concurrency: "unbounded" },
@@ -339,9 +351,9 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   );
 
   const getAvailable: ProjectEnrichmentService["Service"]["getAvailable"] = Effect.fnUntraced(
-    function* (workspaceRoot) {
+    function* (workspaceRoot, options) {
       const available = yield* peek(workspaceRoot);
-      yield* request(workspaceRoot);
+      yield* request(workspaceRoot, options);
       return available;
     },
   );
