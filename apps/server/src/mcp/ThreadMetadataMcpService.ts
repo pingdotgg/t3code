@@ -1,6 +1,7 @@
 import {
   CommandId,
   OrchestratorMcpFailure,
+  type MessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2Command,
   type ThreadMetadataMcpAction,
@@ -63,9 +64,17 @@ function commandId(input: {
 function metadataCommand(input: {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
+  readonly messageId: MessageId | null;
   readonly update: ThreadMetadataMcpUpdateInput;
 }): Extract<OrchestrationV2Command, { readonly type: "thread.metadata.update" }> {
   switch (input.update.action) {
+    case "purpose":
+      return {
+        type: "thread.metadata.update",
+        commandId: input.commandId,
+        threadId: input.threadId,
+        purpose: { type: "agent", value: input.update.purpose!, messageId: input.messageId },
+      };
     case "rename":
       return {
         type: "thread.metadata.update",
@@ -89,7 +98,7 @@ function resultFromThread(input: {
   readonly sequence: number;
   readonly thread: Pick<
     OrchestrationV2AppThread,
-    "id" | "title" | "titleRegeneration" | "linkedPullRequest" | "updatedAt"
+    "purpose" | "id" | "title" | "titleRegeneration" | "linkedPullRequest" | "updatedAt"
   >;
 }): ThreadMetadataMcpUpdateResult {
   return {
@@ -98,6 +107,7 @@ function resultFromThread(input: {
     commandId: input.commandId,
     sequence: input.sequence,
     title: input.thread.title,
+    ...(input.action === "purpose" ? { purpose: input.thread.purpose } : {}),
     titleRegeneration:
       input.thread.titleRegeneration === undefined || input.thread.titleRegeneration === null
         ? null
@@ -150,6 +160,14 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} was not found.`,
       );
     }
+    const runId = shell.activeRunId ?? shell.latestRunId;
+    const messageId =
+      input.action === "purpose" && runId
+        ? ((yield* threadManagement
+            .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
+            .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error)))))
+            .runs[0]?.userMessageId ?? null)
+        : null;
     const requestKey =
       input.clientRequestId === undefined ? yield* random.uuidV4() : input.clientRequestId;
     const updateCommandId = commandId({
@@ -163,6 +181,7 @@ const make = Effect.gen(function* () {
         metadataCommand({
           commandId: updateCommandId,
           threadId,
+          messageId,
           update: input,
         }),
       )
@@ -181,9 +200,10 @@ const make = Effect.gen(function* () {
     const thread =
       metadataEvent?.event.type === "thread.metadata-updated"
         ? metadataEvent.event.payload
-        : yield* threadManagement
-            .getThreadShell(threadId)
-            .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
+        : yield* threadManagement.getThreadRecords(threadId, []).pipe(
+            Effect.map((records) => records.thread),
+            Effect.mapError((error) => failure("orchestration_error", errorMessage(error))),
+          );
     if (thread === null) {
       return yield* failure(
         "orchestration_error",

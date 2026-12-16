@@ -222,7 +222,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               link: McpInvocationContext.threadLinkFor(scope, threadId),
             }),
         lastRunStatus:
-          task.lastRunQueued && task.lastRunStatus === "succeeded" ? "running" : task.lastRunStatus,
+          task.lastRunStatus === "succeeded" && (task.lastRunQueued || task.lastRunInProgress)
+            ? "running"
+            : task.lastRunStatus,
         ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
         lastRunError: task.lastRunError,
         runCount: task.runCount,
@@ -314,6 +316,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         } = yield* readThread(input.threadId);
         return {
           threadId: thread.id,
+          purpose: thread.purpose,
           modelSelection: thread.modelSelection,
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,

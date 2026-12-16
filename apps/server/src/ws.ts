@@ -4127,7 +4127,7 @@ const layerWsRpc = (
           [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
           [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
           [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
-          [WS_METHODS.mcpGatewayServers]: () => mcpSignIn.gatewayServers,
+          [WS_METHODS.mcpGatewayServers]: (input) => mcpSignIn.gatewayServers(input),
           [WS_METHODS.mcpServerIcons]: () => mcpSignIn.serverIcons,
           [WS_METHODS.mcpGatewaySignInStart]: (input) => mcpSignIn.gatewaySignInStart(input),
           [WS_METHODS.mcpGatewaySignInComplete]: (input) => mcpSignIn.gatewaySignInComplete(input),
@@ -4477,6 +4477,8 @@ const layerWsRpc = (
             sourceControlRepositories.lookupRepository(input),
           [WS_METHODS.sourceControlCloneRepository]: (input) =>
             sourceControlRepositories.cloneRepository(input),
+          [WS_METHODS.sourceControlPublishHost]: (input) =>
+            sourceControlRepositories.publishHost(input),
           [WS_METHODS.sourceControlSignInStart]: (input) => sourceControlSignIn.start(input),
           [WS_METHODS.sourceControlSignInWait]: (input) => sourceControlSignIn.wait(input),
           [WS_METHODS.sourceControlSignInCancel]: (input) => sourceControlSignIn.cancel(input),

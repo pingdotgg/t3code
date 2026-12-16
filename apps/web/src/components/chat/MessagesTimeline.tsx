@@ -267,6 +267,8 @@ interface MessagesTimelineProps {
   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
   canOperateThread?: boolean;
   onRespondToApproval?: TimelineRowSharedState["onRespondToApproval"];
+  purposeJump?: { readonly messageId: MessageId } | null;
+  onPurposeJump?: (found: boolean) => void;
   citationRequest?: AssistantCitationRequest | null;
   citationHistory?: CitedHistory;
   onCiteAssistantText?: (
@@ -410,6 +412,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
   canOperateThread = false,
   onRespondToApproval,
+  purposeJump,
+  onPurposeJump,
   citationRequest = null,
   citationHistory = CITED_HISTORY_LOADING,
   onCiteAssistantText,
@@ -656,7 +660,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const toolCallVisibility =
     findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
-  const revealedMessageId = citationRequest?.citation.messageId ?? null;
+  const revealedMessageId = purposeJump?.messageId ?? citationRequest?.citation.messageId ?? null;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
     ? timelineTurnFoldRunIdsByEntryId(
@@ -892,6 +896,26 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // release follow where nothing listens.
   const [attachedViewport, setAttachedViewport] = useState<TimelineViewport | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The history store can settle before the virtual list receives its new rows.
+  useEffect(() => {
+    if (!purposeJump || !listRef.current) return;
+    const id = purposeJump.messageId;
+    const index = rows.findIndex((row) => row.kind === "message" && row.message.id === id);
+    if (
+      index < 0 &&
+      !timelineEntries.some((entry) => entry.kind === "message" && entry.message.id === id)
+    )
+      return;
+    if (index >= 0) {
+      viewportRef.current?.navigate({ releasesFollow: true });
+      void listRef.current.scrollToIndex({
+        index,
+        animated: false,
+        viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+      });
+    }
+    onPurposeJump?.(index >= 0);
+  }, [purposeJump, rows, timelineEntries, listRef, onPurposeJump]);
   const restoreReady = restoringThreadPosition && rows.length > 0;
   const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
   const [heldOpeningTarget, setHeldOpeningTarget] = useState<{

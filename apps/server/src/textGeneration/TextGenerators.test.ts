@@ -1,3 +1,10 @@
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Exercise the real Unix socket transport.
+import * as NodeHttp from "node:http";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
@@ -16,6 +23,7 @@ import { expect, vi } from "vite-plus/test";
 import * as ServerSettings from "../serverSettings.ts";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import * as TextGenerators from "./TextGenerators.ts";
+import { evaluateThreadPurpose } from "./ThreadPurpose.ts";
 
 const ID = ProviderInstanceId.make("router");
 
@@ -173,6 +181,18 @@ it.effect("checks unsaved settings, keeping the saved key behind a redaction mar
         ),
       ),
     );
+    const denied = yield* Effect.flip(
+      managed.classifyPurpose(
+        { socketPath: "unused" },
+        {
+          focus: "Compare pianos",
+          paused: null,
+          history: [],
+          latest: "Draft credits",
+        },
+      ),
+    );
+    expect(denied.detail).toBe("Text generators disabled.");
     const requestsBefore = seen.length;
     const refused = yield* managed
       .listModels({
@@ -189,4 +209,193 @@ it.effect("checks unsaved settings, keeping the saved key behind a redaction mar
     expect(refused.detail).toContain("policy");
     expect(seen).toHaveLength(requestsBefore);
   }),
+);
+
+it.effect("thread purpose only sends requests to an enabled loopback generator", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async (_url, init) => {
+      expect(init?.redirect).toBe("error");
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        model: "qwen",
+        chat_template_kwargs: { enable_thinking: false },
+        messages: [
+          { role: "system", content: "instructions" },
+          { role: "user", content: "input" },
+        ],
+      });
+      return Response.json({ choices: [{ message: { content: "ok" } }] });
+    });
+    const generate = (config: Partial<TextGeneratorConfig>) =>
+      TextGenerators.TextGenerators.pipe(
+        Effect.flatMap((service) => service.localQwen(ID, "qwen", "instructions", "input")),
+        Effect.provide(layer(config)),
+        Effect.provideService(FetchHttpClient.Fetch, upstream),
+      );
+    const baseUrl = "http://127.0.0.1:17549/v1";
+    yield* Effect.flip(generate({ baseUrl: "https://127.0.0.1.example.com/v1" }));
+    yield* Effect.flip(generate({ baseUrl, enabled: false }));
+    expect(upstream).not.toHaveBeenCalled();
+    expect(yield* generate({ baseUrl })).toBe("ok");
+    expect(upstream).toHaveBeenCalledTimes(1);
+  }),
+);
+
+it.effect("Jev selects the transition, and only local Qwen writes the card", () =>
+  Effect.gen(function* () {
+    const jev = ProviderInstanceId.make("jev");
+    const target = { id: ID, model: "local" };
+    const config = TextGenerators.layer.pipe(
+      Layer.provide(
+        ServerSettings.layerTest({
+          textGenerators: {
+            [ID]: { kind: "openaiCompatible", baseUrl: "http://127.0.0.1:17549/v1" },
+            [jev]: {
+              kind: "openaiCompatible",
+              baseUrl: "https://api.typesafe.ai/v1",
+              apiKey: "test-only",
+            },
+          },
+        }),
+      ),
+      Layer.provide(FetchHttpClient.layer),
+      Layer.provide(NodeServices.layer),
+      Layer.provide(NodeCrypto.layer),
+    );
+    const card = {
+      summary: { text: "Organize a walk", scope: [] },
+      focus: { text: "Choose a route", messageId: null },
+      paused: null,
+      pinned: { text: "Pin stays local", scope: [] },
+    };
+    const requests = ["Plan the menu"];
+    const upstream = vi.fn<typeof fetch>();
+    for (const existing of [card, { ...card, paused: card.focus }]) {
+      const withoutJev = yield* evaluateThreadPurpose(target, existing, requests).pipe(
+        Effect.provide(config),
+        Effect.provideService(FetchHttpClient.Fetch, upstream),
+      );
+      expect(withoutJev).toBeNull();
+    }
+    expect(upstream).not.toHaveBeenCalled();
+    const run = evaluateThreadPurpose(target, card, requests, jev).pipe(
+      Effect.provide(config),
+      Effect.provideService(FetchHttpClient.Fetch, upstream),
+    );
+    const reply = (choice: string, confidence: number) =>
+      Response.json({ answers: { transition: { type: "choice", choice, confidence } } });
+    upstream.mockResolvedValueOnce(reply("pause", 0.9)).mockResolvedValueOnce(
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: card.summary,
+                focus: "Plan the menu",
+                previous: "clear",
+              }),
+            },
+          },
+        ],
+      }),
+    );
+    expect((yield* run)?.previous).toBe("pause");
+    const [url, init] = upstream.mock.calls[0]!;
+    const [writer] = upstream.mock.calls[1]!;
+    expect(String(url)).toBe("https://api.typesafe.ai/v1/systemone");
+    expect(init?.redirect).toBe("error");
+    expect(JSON.parse(String(init?.body)).state).toEqual({
+      focus: card.focus.text,
+      paused: null,
+      history: [],
+      latest: requests[0],
+    });
+    expect(String(writer)).toBe("http://127.0.0.1:17549/v1/chat/completions");
+    upstream
+      .mockResolvedValueOnce(reply("unsure", 0.9))
+      .mockResolvedValueOnce(reply("pause", 0.2))
+      .mockResolvedValueOnce(reply("unchanged", 0.9))
+      .mockResolvedValueOnce(reply("resume", 0.99))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    expect(yield* run).toBeNull();
+    expect(yield* run).toBeNull();
+    expect(yield* run).toBeNull();
+    yield* Effect.flip(run);
+    yield* Effect.flip(run);
+    expect(upstream).toHaveBeenCalledTimes(7);
+    const resumed = evaluateThreadPurpose(
+      target,
+      { ...card, focus: { text: "Plan the menu", messageId: null }, paused: card.focus },
+      ["The bridge is open, which route now?"],
+      jev,
+    ).pipe(Effect.provide(config), Effect.provideService(FetchHttpClient.Fetch, upstream));
+    upstream.mockResolvedValueOnce(reply("resume", 0.91)).mockResolvedValueOnce(
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: { text: "Changed", scope: [] },
+                focus: "Pick a route across the bridge",
+              }),
+            },
+          },
+        ],
+      }),
+    );
+    expect(yield* resumed).toEqual({
+      previous: "clear",
+      summary: card.summary,
+      focus: "Pick a route across the bridge",
+    });
+    const writerRequest = JSON.parse(String(upstream.mock.calls[8]![1]?.body));
+    expect(JSON.parse(writerRequest.messages[1].content)).toEqual({
+      subject: card.focus.text,
+      latest: "The bridge is open, which route now?",
+    });
+    upstream.mockClear();
+    upstream
+      .mockResolvedValueOnce(reply("resume", 0.2))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    expect(yield* resumed).toBeNull();
+    yield* Effect.flip(resumed);
+    expect(upstream).toHaveBeenCalledTimes(2);
+  }),
+);
+
+it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "uses the Jev socket without a T3 key and reports an offline socket",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const socketPath = (yield* Path.Path).join(yield* fs.makeTempDirectoryScoped(), "j");
+      const service = yield* TextGenerators.TextGenerators;
+      const classify = service.classifyPurpose(
+        { socketPath },
+        { focus: "Compare piano rentals", paused: null, history: [], latest: "Draft the playbill" },
+      );
+      const calls: unknown[] = [];
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const route = HttpRouter.add(
+            "POST",
+            "/v1/systemone",
+            Effect.gen(function* () {
+              const req = yield* HttpServerRequest.HttpServerRequest;
+              calls.push([req.method, req.url, req.headers.authorization]);
+              return HttpServerResponse.jsonUnsafe({
+                answers: { transition: { type: "choice", choice: "pause", confidence: 0.9 } },
+              });
+            }),
+          );
+          yield* Layer.build(
+            HttpRouter.serve(route, { disableListenLog: true }).pipe(
+              Layer.provide(NodeHttpServer.layer(NodeHttp.createServer, { path: socketPath })),
+            ),
+          );
+          expect((yield* classify).choice).toBe("pause");
+        }),
+      );
+      expect(calls).toEqual([["POST", "/v1/systemone", undefined]]);
+      expect((yield* Effect.flip(classify)).detail).toContain("Couldn't reach Jev");
+    }).pipe(Effect.provide(Layer.merge(layer({}), NodeServices.layer))),
 );

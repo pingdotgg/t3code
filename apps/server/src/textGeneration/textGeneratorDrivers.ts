@@ -76,7 +76,7 @@ const endpoint = (connection: TextGeneratorConnection, path: string) => {
 };
 
 /** Sends a request and decodes a 2xx JSON body; anything else becomes a readable error. */
-const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema.Top>(
+export const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema.Top>(
   label: string,
   request: HttpClientRequest.HttpClientRequest,
   schema: S,
@@ -147,30 +147,46 @@ const OpenAIModelList = Schema.Struct({
   data: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.String) })),
 });
 
+export const generateChatCompletion = (
+  connection: TextGeneratorConnection,
+  model: string,
+  prompt: string,
+  qwenSystemPrompt?: string,
+) => {
+  const { label } = connection;
+  let request = HttpClientRequest.post(endpoint(connection, "/chat/completions")).pipe(
+    HttpClientRequest.bodyJsonUnsafe({
+      model,
+      ...(qwenSystemPrompt
+        ? { temperature: 0, max_tokens: 450, chat_template_kwargs: { enable_thinking: false } }
+        : {}),
+      messages: [
+        ...(qwenSystemPrompt ? [{ role: "system", content: qwenSystemPrompt }] : []),
+        { role: "user", content: prompt },
+      ],
+    }),
+  );
+  if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
+  return sendJson(label, request, ChatCompletion).pipe(
+    Effect.flatMap((completion) => {
+      const choice = completion.choices[0];
+      const text = choice?.message.content?.trim();
+      if (choice?.finish_reason === "length") {
+        return Effect.fail(
+          new TextGeneratorRequestError({ detail: `${label} reached its output limit.` }),
+        );
+      }
+      return text
+        ? Effect.succeed(text)
+        : Effect.fail(new TextGeneratorRequestError({ detail: `${label} returned no text.` }));
+    }),
+    withTimeout(label, GENERATE_TIMEOUT),
+  );
+};
+
 const openAICompatible: TextGeneratorDriver = {
   kind: "openaiCompatible",
-  generate: (connection, model, prompt) => {
-    const { label } = connection;
-    let request = HttpClientRequest.post(endpoint(connection, "/chat/completions")).pipe(
-      HttpClientRequest.bodyJsonUnsafe({ model, messages: [{ role: "user", content: prompt }] }),
-    );
-    if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
-    return sendJson(label, request, ChatCompletion).pipe(
-      Effect.flatMap((completion) => {
-        const choice = completion.choices[0];
-        const text = choice?.message.content?.trim();
-        if (choice?.finish_reason === "length") {
-          return Effect.fail(
-            new TextGeneratorRequestError({ detail: `${label} reached its output limit.` }),
-          );
-        }
-        return text
-          ? Effect.succeed(text)
-          : Effect.fail(new TextGeneratorRequestError({ detail: `${label} returned no text.` }));
-      }),
-      withTimeout(label, GENERATE_TIMEOUT),
-    );
-  },
+  generate: generateChatCompletion,
   listModels: (connection) => {
     const { label } = connection;
     let request = HttpClientRequest.get(endpoint(connection, "/models"));

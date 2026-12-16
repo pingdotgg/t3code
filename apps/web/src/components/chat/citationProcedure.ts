@@ -23,7 +23,7 @@ export type CitationPhase =
   | { readonly _tag: "failed" };
 
 export interface CitedThreadSnapshot {
-  readonly message: "assistant" | "other" | null;
+  readonly message: "assistant" | "user" | null;
   readonly hasMoreHistory: boolean;
   /** Loaded deferred turn folds; a page that opens one made progress toward the response. */
   readonly deferredTurnFolds: number;
@@ -65,6 +65,7 @@ const UNAVAILABLE = {
  */
 export async function loadCitedHistory(input: {
   readonly signal: AbortSignal;
+  readonly userMessage?: boolean;
   readonly readThread: () => Promise<CitedThreadSnapshot | null>;
   readonly loadThrough: () => Promise<HistoryPageResult>;
 }): Promise<CitedHistoryOutcome> {
@@ -74,8 +75,11 @@ export async function loadCitedHistory(input: {
     const thread = await input.readThread();
     if (thread === null || input.signal.aborted) return { _tag: "aborted" };
     if (thread.loadFailed) return COULD_NOT_LOAD;
+    if (input.userMessage && thread.message !== null) {
+      return thread.message === "user" ? { _tag: "found" } : UNAVAILABLE;
+    }
     if (thread.message === "assistant") return { _tag: "found" };
-    if (thread.message === "other") {
+    if (thread.message === "user") {
       return {
         _tag: "failed",
         title: msg("The citation does not refer to an assistant response"),
@@ -163,7 +167,7 @@ export function citedThreadSnapshot(input: {
     (row) => row.item.deferredWork?.deferredTurn === true,
   ).length;
   return {
-    message: item === undefined ? null : item.type === "user_message" ? "other" : "assistant",
+    message: item === undefined ? null : item.type === "user_message" ? "user" : "assistant",
     // A message the thread lacks can also sit in a gap a jump left or inside a deferred turn fold.
     hasMoreHistory:
       input.history.hasMoreHistory ||
@@ -174,6 +178,7 @@ export function citedThreadSnapshot(input: {
 }
 
 interface CitedHistoryKey {
+  readonly userMessage?: boolean;
   readonly key: string;
   readonly environmentId: AssistantCitationRequest["citation"]["environmentId"];
   readonly threadId: AssistantCitationRequest["citation"]["threadId"];
@@ -212,7 +217,7 @@ function waitForSettledThread(
  * Plain-object keys compare structurally, so one activation is one procedure.
  */
 const citedHistoryAtom = Atom.family(
-  ({ key, environmentId, threadId, messageId }: CitedHistoryKey) => {
+  ({ key, environmentId, threadId, messageId, userMessage = false }: CitedHistoryKey) => {
     const ref = { environmentId, threadId };
     const threadAtom = environmentThreadDetails.quietThreadAtom(ref);
     const historyAtom = environmentThreadDetails.historyAtom(ref);
@@ -231,6 +236,7 @@ const citedHistoryAtom = Atom.family(
       const controller = new AbortController();
       get.addFinalizer(() => controller.abort());
       void loadCitedHistory({
+        userMessage,
         signal: controller.signal,
         readThread: () => waitForSettledThread(get.registry, settledThreadAtom, controller.signal),
         loadThrough: async () => {
@@ -246,7 +252,7 @@ const citedHistoryAtom = Atom.family(
         },
       }).then(async (outcome) => {
         if (outcome._tag === "aborted") return;
-        if (outcome._tag === "failed") {
+        if (!userMessage && outcome._tag === "failed") {
           const m = await getMessages();
           if (controller.signal.aborted) return;
           toastManager.add({
@@ -263,6 +269,12 @@ const citedHistoryAtom = Atom.family(
 );
 
 const NO_CITED_HISTORY_ATOM = Atom.make<CitedHistory>({ _tag: "loading" });
+
+export function useUserMessageHistory(request: CitedHistoryKey | null): CitedHistory {
+  return useAtomValue(
+    request ? citedHistoryAtom({ ...request, userMessage: true }) : NO_CITED_HISTORY_ATOM,
+  );
+}
 
 export function useCitedHistory(request: AssistantCitationRequest | null): CitedHistory {
   return useAtomValue(
