@@ -1775,6 +1775,9 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       yield* planner("First");
       yield* TestClock.adjust("2 minutes");
       assert.equal(yield* next, "2 minutes");
+      // An ACP delta rearms the timer between transcript samples.
+      yield* agy.send(u.msg("Still checking."));
+      yield* Queue.clear(agy.scheduledFinalizes);
       // At minute 18 the planner is 16 minutes old, but the same step has grown.
       yield* planner("First, then second");
       yield* TestClock.adjust("2 minutes");

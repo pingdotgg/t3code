@@ -2253,6 +2253,8 @@ interface ActiveAcpTurn {
   readonly promptStarted: Deferred.Deferred<void, never>;
   promptUsage: EffectAcpSchema.Usage | undefined;
   backgroundFinalizeGeneration: number;
+  /** A streaming delta can rearm the timer between samples of the same native reply. */
+  deferredReplyProgress: DeferredReplyProgress | undefined;
   unsettledReplyVerifyGeneration: number;
   unsettledReplyVerifyFiber: Fiber.Fiber<void> | undefined;
   /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
@@ -3832,10 +3834,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (context?.nativeThreadId === notification.sessionId) context.contextUsage = usage;
           if (live) yield* publishProviderThreadState(notification.sessionId, context);
         });
-        let scheduleDeferredFinalize: (
-          context: ActiveAcpTurn,
-          previous?: DeferredReplyProgress,
-        ) => Effect.Effect<void> = () => Effect.void;
+        let scheduleDeferredFinalize: (context: ActiveAcpTurn) => Effect.Effect<void> = () =>
+          Effect.void;
         let scheduleUnsettledReplyVerification: (
           context: ActiveAcpTurn,
         ) => Effect.Effect<void> = () => Effect.void;
@@ -11619,7 +11619,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Deferred.succeed(context.completed, undefined).pipe(Effect.ignore);
         });
 
-        scheduleDeferredFinalize = Effect.fn("scheduleDeferredFinalize")(function* (context, prev) {
+        scheduleDeferredFinalize = Effect.fn("scheduleDeferredFinalize")(function* (context) {
           if (!defersFinalizeForBackgroundWork) return;
           if (!context.promptSettled || context.finalized || context.interrupted) return;
           if (hasDeferredBackgroundWork(context)) return;
@@ -11637,12 +11637,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (!stillCurrent()) return;
             const now = yield* Clock.currentTimeMillis;
             const inactivityCutoff = now - (promptInactivityTimeoutMillis ?? 0);
+            const previous = context.deferredReplyProgress;
             let progress: DeferredReplyProgress | undefined;
             const pendingReply =
               flavor.hasPendingReply !== undefined
                 ? yield* flavor.hasPendingReply(context.nativeThreadId, {
                     observeProgress: (key, size) => {
-                      const prior = prev?.key === key ? prev : undefined;
+                      const prior = previous?.key === key ? previous : undefined;
                       progress =
                         prior && size <= prior.size
                           ? prior
@@ -11658,12 +11659,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   })
                 : false;
             if (!stillCurrent()) return;
+            context.deferredReplyProgress = progress;
             if (pendingReply) {
               if (!replyOpen) {
                 context.replyOpen = true;
                 context.steerBoundary?.onReplyResumed?.();
               }
-              yield* scheduleDeferredFinalize(context, progress);
+              yield* scheduleDeferredFinalize(context);
               return;
             }
             const status = context.promptSettledStatus ?? "completed";
@@ -12872,6 +12874,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               promptStarted,
               promptUsage: undefined,
               backgroundFinalizeGeneration: 0,
+              deferredReplyProgress: undefined,
               unsettledReplyVerifyGeneration: 0,
               unsettledReplyVerifyFiber: undefined,
               replyOpen: false,
