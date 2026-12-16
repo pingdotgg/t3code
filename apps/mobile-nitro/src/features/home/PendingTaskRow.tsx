@@ -181,7 +181,7 @@ export function PendingTaskRow(props: {
             fontWeight="medium"
             color={tone.foreground}
             numberOfLines={2}
-            layout={metrics.cardTitle}
+            layout={{ flex: 1 }}
           >
             {task.title}
           </Text>
@@ -238,7 +238,7 @@ export function PendingTaskRow(props: {
               {...metrics.label}
               color={tone.muted}
               numberOfLines={1}
-              iosRenderer="core-text"
+              iosRenderer="label"
               layout={{ flexShrink: 1 }}
             >
               {[task.branch, props.environmentLabel].filter((part) => part !== null).join("  ·  ")}

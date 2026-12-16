@@ -922,13 +922,15 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
       error={threadCardError(thread, card.status, theme, tone)}
       belowTitle={
         context.searchMatch === undefined ? undefined : (
-          <SearchMatchExcerpt
-            match={context.searchMatch}
-            query={context.searchQuery}
-            label={metrics.label}
-            tone={tone}
-            style={fadeStyle}
-          />
+          <View layout={project === null ? SEARCH_FLUSH_LAYOUT : metrics.searchInset}>
+            <SearchMatchExcerpt
+              match={context.searchMatch}
+              query={context.searchQuery}
+              label={metrics.label}
+              tone={tone}
+              style={fadeStyle}
+            />
+          </View>
         )
       }
     />
@@ -1181,7 +1183,7 @@ function defaultThreadCard(
             />
             {provider.nameLabel === null ? null : (
               <Text
-                {...metrics.label}
+                {...metrics.caption}
                 color={tone.tertiary}
                 numberOfLines={1}
                 iosRenderer="core-text"
@@ -1541,15 +1543,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const renderSelectionCheckbox = (matchProjectIcon: boolean) =>
     selectionMode ? (
       <View
-        layout={
-          matchProjectIcon
-            ? {
-                ...SELECTION_CHECKBOX_LAYOUT,
-                width: metrics.projectIconSize,
-                height: metrics.projectIconSize,
-              }
-            : SELECTION_CHECKBOX_LAYOUT
-        }
+        layout={matchProjectIcon ? metrics.selectionIconCheckbox : SELECTION_CHECKBOX_LAYOUT}
         style={{
           cornerRadius: matchProjectIcon ? metrics.projectIconSize / 2 : 11,
           background: multiSelected ? theme.primary : undefined,
@@ -1679,7 +1673,7 @@ function ThreadListRowView(props: ThreadRowData) {
             m,
           )}
           {snoozedRow && item.snoozeWakeLabelText ? (
-            <Text {...metrics.label} numberOfLines={1} iosRenderer="core-text" color={tone.muted}>
+            <Text {...metrics.caption} numberOfLines={1} iosRenderer="core-text" color={tone.muted}>
               {item.snoozeWakeLabelText}
             </Text>
           ) : null}

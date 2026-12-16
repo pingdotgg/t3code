@@ -19,7 +19,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon, type ProjectFaviconSource } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
-import { readThreadRowMetrics, type ThreadRowMetrics } from "./threadRowMetrics.ts";
+import type { ThreadRowMetrics } from "./threadRowMetrics.ts";
 
 const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
   server: "server.rack",
@@ -182,7 +182,7 @@ export function renderThreadRowToken(
   token: SidebarRowToken,
   content: ThreadRowItemContent,
   theme: Theme,
-  metrics: ThreadRowMetrics = readThreadRowMetrics(),
+  metrics: ThreadRowMetrics,
 ): ReactNode {
   const fade = content.fade === true;
   const opacity = fade ? FADE_OPACITY : 1;
@@ -236,7 +236,7 @@ export function renderThreadRowToken(
       if (!content.project?.title) return null;
       return (
         <Text
-          {...metrics.label}
+          {...metrics.labelLine}
           color={tertiary}
           numberOfLines={1}
           iosRenderer="core-text"
@@ -260,7 +260,7 @@ export function renderThreadRowToken(
         <View layout={INLINE_ROW_LAYOUT}>
           <Icon name={iconName} size={metrics.machineIconSize} color={tertiary} opacity={opacity} />
           <Text
-            {...metrics.label}
+            {...metrics.labelLine}
             color={tertiary}
             numberOfLines={1}
             iosRenderer="core-text"
@@ -290,7 +290,7 @@ export function renderThreadRowToken(
         <View layout={INLINE_ROW_LAYOUT}>
           {branchIcon}
           <Text
-            {...metrics.label}
+            {...metrics.labelLine}
             color={tertiary}
             numberOfLines={1}
             iosRenderer="core-text"
@@ -310,7 +310,7 @@ export function renderThreadRowToken(
         <View layout={INLINE_ROW_LAYOUT}>
           <Icon name={pr.icon} size={12} color={pr.color} opacity={opacity} />
           <Text
-            {...metrics.label}
+            {...metrics.labelLine}
             numberOfLines={1}
             iosRenderer="core-text"
             color={pr.color}
@@ -330,7 +330,7 @@ export function renderThreadRowToken(
         <View layout={INLINE_ROW_LAYOUT}>
           <Icon name="git.issue" size={12} color={tertiary} opacity={opacity} />
           <Text
-            {...metrics.label}
+            {...metrics.labelLine}
             color={tertiary}
             numberOfLines={1}
             iosRenderer="core-text"
@@ -370,7 +370,7 @@ export function renderThreadRowToken(
           />
           {nameLabel === null ? null : (
             <Text
-              {...metrics.label}
+              {...metrics.caption}
               color={tertiary}
               numberOfLines={1}
               iosRenderer="core-text"
@@ -390,7 +390,7 @@ export function renderThreadRowToken(
         <View layout={INLINE_ROW_LAYOUT}>
           <Icon name="robot" size={12} color={tertiary} opacity={opacity} />
           <Text
-            {...metrics.label}
+            {...metrics.labelLine}
             numberOfLines={1}
             iosRenderer="core-text"
             color={tertiary}
@@ -404,7 +404,7 @@ export function renderThreadRowToken(
     case "time":
       return (
         <Text
-          {...metrics.label}
+          {...metrics.labelLine}
           color={content.tone?.time ?? theme.tertiary}
           numberOfLines={1}
           iosRenderer="core-text"
@@ -534,7 +534,7 @@ export function ThreadRowLines(props: {
               {line === errorLine && props.error ? (
                 <>
                   <Text
-                    {...metrics.label}
+                    {...metrics.labelLine}
                     color={props.error.color}
                     numberOfLines={1}
                     iosRenderer="core-text"
@@ -558,11 +558,7 @@ export function ThreadRowLines(props: {
                 </View>
               ) : null}
             </View>
-            {isTitleLine && props.belowTitle ? (
-              <View layout={hasLeadingProjectIcon ? metrics.searchInset : { marginTop: 4 }}>
-                {props.belowTitle}
-              </View>
-            ) : null}
+            {isTitleLine && props.belowTitle ? props.belowTitle : null}
           </View>
         );
       })}

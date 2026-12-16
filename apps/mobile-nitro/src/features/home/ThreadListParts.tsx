@@ -193,7 +193,7 @@ export function ThreadGroupHeader(props: {
             <View layout={GROUP_WAKE_LAYOUT}>
               <Icon name="clock" size={11} color={theme.working} />
               <Text
-                {...metrics.label}
+                {...metrics.caption}
                 color={theme.working}
                 numberOfLines={1}
                 iosRenderer="core-text"
@@ -205,13 +205,18 @@ export function ThreadGroupHeader(props: {
           {heading.pullRequestCount > 0 ? (
             <View layout={GROUP_PR_LAYOUT}>
               <Icon name="pull-request" size={11} color={mutedColor} />
-              <Text {...metrics.label} color={mutedColor} numberOfLines={1} iosRenderer="core-text">
+              <Text
+                {...metrics.caption}
+                color={mutedColor}
+                numberOfLines={1}
+                iosRenderer="core-text"
+              >
                 {pullRequestLabel}
               </Text>
             </View>
           ) : null}
           <Text
-            {...metrics.label}
+            {...metrics.caption}
             color={mutedColor}
             textAlign="center"
             numberOfLines={1}
@@ -280,11 +285,11 @@ export function ProjectFolderHeader(props: {
           fallbackProjects={groupIconFallbacks(props.scope.projects, project)}
         />
         <Text
-          {...metrics.body}
+          fontSize={metrics.body.fontSize}
           fontWeight="medium"
           color={titleColor}
           numberOfLines={1}
-          iosRenderer="core-text"
+          iosRenderer="label"
           layout={{ flex: 1 }}
         >
           {props.scope.title}
@@ -296,7 +301,7 @@ export function ProjectFolderHeader(props: {
           />
         ) : null}
         {props.collapsed && props.hiddenCount > 0 ? (
-          <Text {...metrics.label} color={mutedColor} numberOfLines={1} iosRenderer="core-text">
+          <Text {...metrics.caption} color={mutedColor} numberOfLines={1} iosRenderer="core-text">
             {String(props.hiddenCount)}
           </Text>
         ) : null}
