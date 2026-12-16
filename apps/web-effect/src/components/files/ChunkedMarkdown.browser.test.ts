@@ -137,6 +137,22 @@ it.live("draws a large Markdown file in pieces, and finds a word in a piece not 
   }).pipe(Effect.provide(TestLayer)),
 );
 
+it.live("arrow and page keys scroll the preview opening the file focuses, as apps/web", () =>
+  Effect.gen(function* () {
+    const { container } = yield* mountPreview(text);
+    const target = container.querySelector<HTMLElement>("[data-file-content-focus]");
+    expect(target?.matches("[data-workspace-focus-default][data-virtual-list-viewport]")).toBe(
+      true,
+    );
+    target?.focus();
+    expect(document.activeElement).toBe(target);
+    yield* Effect.promise(() => userEvent.keyboard("{PageDown}"));
+    yield* Effect.promise(() =>
+      expectElement.poll(() => target?.scrollTop ?? 0).toBeGreaterThan(0),
+    );
+  }).pipe(Effect.provide(TestLayer)),
+);
+
 it.live("a #heading link scrolls to its heading, in a piece not drawn too, as apps/web", () =>
   Effect.gen(function* () {
     const headed = [

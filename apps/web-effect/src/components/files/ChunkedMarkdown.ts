@@ -32,6 +32,7 @@ import {
 } from "../../lib/wordsMarkdown.ts";
 import { MarkdownHostPaths } from "../../lib/markdown/serverOrigin.ts";
 import { Spinner, VirtualList } from "../../ui/index.ts";
+import { FILE_CONTENT_FOCUS_ATTRIBUTE } from "./editableFile.ts";
 import { selectAllWithin } from "./openXml/workerClient.ts";
 import { type FindRows, RenderedMarkdownFind } from "./RenderedMarkdownFind.ts";
 
@@ -504,6 +505,11 @@ export const ChunkedMarkdown = Html.component({
             h.div
               // Space scrolls the preview rather than typing into the composer.
               .attr("aria-keyshortcuts", "Space Shift+Space")
+              // Keyboard scrolling only moves the focused element, and clicks keep Select All
+              // inside the preview; F6 and opening the file (from the tree too) land here.
+              .attr("tabindex", "-1")
+              .attr("data-workspace-focus-default", "")
+              .attr(FILE_CONTENT_FOCUS_ATTRIBUTE, "")
               .class("scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto outline-none")
               .onMount(
                 MountChunkedScroller({

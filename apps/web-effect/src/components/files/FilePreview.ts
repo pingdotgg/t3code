@@ -734,6 +734,15 @@ const fileCommentGroupView = (
     );
 
 /** apps/web's FileSelectionToolbar: Quote and Comment beside a text selection in the file. */
+/** apps/web's ChunkedMarkdown list: arrow and page keys scroll the focused preview, which F6 and
+ * opening the file land on. */
+const markdownScroller = (h: Html.H<FilePreviewMessage>) =>
+  h.div
+    .attr("tabindex", "-1")
+    .attr("data-workspace-focus-default", "")
+    .attr(FILE_CONTENT_FOCUS_ATTRIBUTE, "")
+    .class("min-h-0 flex-1 overflow-y-auto outline-none");
+
 const fileSelectionToolbar = (h: Html.H<FilePreviewMessage>, m: M, placement: SelectionPlacement) =>
   h.div
     .key("file-selection-toolbar")
@@ -1776,7 +1785,7 @@ export const FilePreviewNoDeps = Html.component({
       }
       if (rendered === "markdown" && !sourceShown) {
         return withFind(
-          h.div.class("min-h-0 flex-1 overflow-y-auto").children(
+          markdownScroller(h).children(
             ChatMarkdown(h, {
               key: "undecoded-markdown",
               props: {
@@ -1863,7 +1872,7 @@ export const FilePreviewNoDeps = Html.component({
                             })
                           : markdown && !sourceShown
                             ? withFind(
-                                h.div.class("min-h-0 flex-1 overflow-y-auto").children(
+                                markdownScroller(h).children(
                                   // Workspace-relative links and images resolve against the checkout.
                                   ChatMarkdown(h, {
                                     key: "markdown",
