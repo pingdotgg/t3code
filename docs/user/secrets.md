@@ -25,3 +25,12 @@ When an agent calls `request_secret`, T3 Code displays a private card in the thr
 
 - Enter a value (or pick a 1Password reference if configured and permitted) and click **Save securely**, or **Decline**.
 - Values never appear in conversation history. For T3 tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
+
+## When you paste an API key
+
+When you paste something that is clearly an API key (for example an OpenRouter, Anthropic, OpenAI or GitHub key) into the message box on web or desktop, T3 Code asks before it goes into your message.
+
+- **Save securely** writes the key to a private file that this thread's agent can read for 24 hours. Your message gets the key's name and that file's path instead of the key, so the key never appears in the conversation. Edit the name first if you want a different one.
+- **Paste as is** inserts the key like any other paste.
+- Closing the dialog inserts nothing; the key is still on your clipboard.
+- To skip the question, paste with **Ctrl+Shift+V** (**Cmd+Shift+V** on macOS).

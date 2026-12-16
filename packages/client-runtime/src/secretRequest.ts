@@ -359,3 +359,103 @@ export function secretRequestFailureMessage(failure: unknown, resolve: M = mSour
   }
   return resolve(msg("Could not answer the request. Try again."));
 }
+
+interface PastedKeyShape {
+  readonly name: string;
+  /** Group 1 is the prefix kept visible when the key is masked. */
+  readonly pattern: RegExp;
+  /** Random base62 bodies have both letter cases and a digit; words and slugs rarely do. */
+  readonly mixed: boolean;
+}
+
+// Whole-token matches on documented prefixes and lengths only: a false positive interrupts an
+// ordinary paste, so an unlisted key shape is left alone.
+const PASTED_KEY_SHAPES: ReadonlyArray<PastedKeyShape> = [
+  { name: "OPENROUTER_API_KEY", pattern: /^(sk-or-v1-)[0-9a-f]{64}$/, mixed: false },
+  {
+    name: "ANTHROPIC_API_KEY",
+    pattern: /^(sk-ant-(?:api03|admin01)-)[A-Za-z0-9_-]{80,120}$/,
+    mixed: true,
+  },
+  {
+    name: "CLAUDE_CODE_OAUTH_TOKEN",
+    pattern: /^(sk-ant-oat01-)[A-Za-z0-9_-]{80,120}$/,
+    mixed: true,
+  },
+  {
+    name: "OPENAI_API_KEY",
+    pattern: /^(sk-(?:proj|svcacct|admin)-)[A-Za-z0-9_-]{40,200}$/,
+    mixed: true,
+  },
+  { name: "OPENAI_API_KEY", pattern: /^(sk-)[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}$/, mixed: true },
+  { name: "GITHUB_TOKEN", pattern: /^(gh[pousr]_)[A-Za-z0-9]{36}$/, mixed: true },
+  { name: "GITHUB_TOKEN", pattern: /^(github_pat_)[A-Za-z0-9]{22}_[A-Za-z0-9]{59}$/, mixed: true },
+  { name: "GOOGLE_API_KEY", pattern: /^(AIza)[0-9A-Za-z_-]{35}$/, mixed: true },
+  { name: "GROQ_API_KEY", pattern: /^(gsk_)[A-Za-z0-9]{52}$/, mixed: true },
+  { name: "XAI_API_KEY", pattern: /^(xai-)[A-Za-z0-9]{80}$/, mixed: true },
+  { name: "HF_TOKEN", pattern: /^(hf_)[A-Za-z0-9]{34}$/, mixed: true },
+  { name: "PERPLEXITY_API_KEY", pattern: /^(pplx-)[A-Za-z0-9]{48}$/, mixed: true },
+  { name: "REPLICATE_API_TOKEN", pattern: /^(r8_)[A-Za-z0-9]{37}$/, mixed: true },
+  {
+    name: "STRIPE_SECRET_KEY",
+    pattern: /^((?:sk|rk)_(?:live|test)_)[A-Za-z0-9]{24,247}$/,
+    mixed: true,
+  },
+  { name: "NPM_TOKEN", pattern: /^(npm_)[A-Za-z0-9]{36}$/, mixed: true },
+  { name: "LINEAR_API_KEY", pattern: /^(lin_api_)[A-Za-z0-9]{40}$/, mixed: true },
+  {
+    name: "SENDGRID_API_KEY",
+    pattern: /^(SG\.)[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/,
+    mixed: true,
+  },
+  {
+    name: "SLACK_TOKEN",
+    pattern: /^(xox[bp]-)\d{6,}-\d{6,}(?:-\d{6,})?-[A-Za-z0-9]{24,64}$/,
+    mixed: false,
+  },
+];
+
+const PASTED_ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]{0,63})=(["']?)([^\s"']+)\2$/;
+const PASTED_SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
+export interface PastedSecret {
+  /** The key alone, without a `NAME=` the paste carried. */
+  readonly value: string;
+  /** The paste's own name, or one guessed from the key's shape. */
+  readonly name: string;
+  /** The shape's prefix, dots, and the last four characters. */
+  readonly masked: string;
+}
+
+function matchPastedKey(value: string) {
+  for (const shape of PASTED_KEY_SHAPES) {
+    const match = shape.pattern.exec(value);
+    if (match === null) continue;
+    if (shape.mixed && !(/[a-z]/.test(value) && /[A-Z]/.test(value) && /\d/.test(value))) {
+      return null;
+    }
+    return { name: shape.name, prefix: match[1] ?? "" };
+  }
+  return null;
+}
+
+/** The key when the whole paste is one known API key shape, optionally as a single `NAME=value`. */
+export function detectPastedSecret(text: string): PastedSecret | null {
+  const trimmed = text.trim();
+  if (trimmed.length === 0 || trimmed.length > 512) return null;
+  const assignment = PASTED_ASSIGNMENT.exec(trimmed);
+  const value = assignment?.[3] ?? trimmed;
+  const key = matchPastedKey(value);
+  if (key === null) return null;
+  return {
+    value,
+    name: assignment?.[1] ?? key.name,
+    masked: `${key.prefix}${"•".repeat(8)}${value.slice(-4)}`,
+  };
+}
+
+export const isPastedSecretName = (name: string) => PASTED_SECRET_NAME.test(name);
+
+/** What the message carries in place of a stored key; the file path is all the agent needs. */
+export const pastedSecretReference = (name: string, file: string) =>
+  `${name} (saved in \`${file}\`; read it inside commands and never print it)`;

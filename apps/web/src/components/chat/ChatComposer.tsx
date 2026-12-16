@@ -76,6 +76,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
+import { detectPastedSecret, type PastedSecret } from "@t3tools/client-runtime/secret-request";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isTriggerAtPromptStart, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import {
@@ -332,6 +333,7 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
+import { PastedSecretDialog, useCanStorePastedSecrets } from "./PastedSecretDialog";
 import {
   useHasSoftwareKeyboard,
   useSoftwareKeyboardOpen,
@@ -1364,6 +1366,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const footerStopRef = useRef<ComposerStopHandle>(null);
   const collapsedStopRef = useRef<ComposerStopHandle>(null);
   const pasteAsTextShortcutUntilRef = useRef(0);
+  const canStorePastedSecrets = useCanStorePastedSecrets(environmentId) && canOperateThread;
+  const [pastedSecret, setPastedSecret] = useState<{
+    readonly secret: PastedSecret;
+    readonly text: string;
+    readonly prompt: string;
+    readonly selection: { readonly start: number; readonly end: number };
+  } | null>(null);
   const composerFormRef = useRef<HTMLFormElement>(null);
   const composerAttachInputRef = useRef<HTMLInputElement>(null);
   const composerSurfaceRef = useRef<HTMLDivElement>(null);
@@ -3853,6 +3862,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const pickComposerFolderStable = useStableCallback(pickComposerFolder);
 
+  // The key is held here until the user chooses, so it never reaches the draft unless they paste it.
+  const offerToStorePastedSecret = (
+    text: string,
+    selection: { readonly start: number; readonly end: number },
+  ): boolean => {
+    if (!canStorePastedSecrets || pastedSecret !== null) return false;
+    const secret = detectPastedSecret(text);
+    if (secret === null) return false;
+    setPastedSecret({ secret, text, prompt: promptRef.current, selection });
+    return true;
+  };
+  const finishPastedSecret = (text: string | null) => {
+    const pending = pastedSecret;
+    setPastedSecret(null);
+    if (pending === null || text === null) return;
+    // Edits made while the dialog was open move the caret; insert there instead.
+    if (promptRef.current !== pending.prompt) {
+      insertComposerText(text, "cursor");
+      return;
+    }
+    applyPromptReplacement(pending.selection.start, pending.selection.end, text);
+  };
+
   /** Attaches what a paste carries as files; `handled` means nothing is left to insert as text. */
   const routeClipboardFiles = (
     clipboardData: DataTransfer,
@@ -3943,6 +3975,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (routed.paste.context?.records.length) return;
+    if (!bypassAutoAttachment && offerToStorePastedSecret(routed.paste.text, readLiveComposerSelection())) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (!foldPastedText(routed.paste.text, bypassAutoAttachment)) {
       return;
     }
@@ -4268,6 +4305,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           return insertComposerTextAtEndStable(paste.text, { clipboardPaste: paste });
         }
         const promptLength = promptRef.current.length;
+        if (
+          !bypassAutoAttachment &&
+          offerToStorePastedSecret(paste.text, { start: promptLength, end: promptLength })
+        ) {
+          return true;
+        }
         if (
           foldPastedText(paste.text, bypassAutoAttachment, {
             start: promptLength,
@@ -5194,6 +5237,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             }
           />
         </Suspense>
+      ) : null}
+      {pastedSecret !== null ? (
+        <PastedSecretDialog
+          environmentId={environmentId}
+          threadId={activeThreadId ?? routeThreadRef.threadId}
+          secret={pastedSecret.secret}
+          pastedText={pastedSecret.text}
+          onClose={finishPastedSecret}
+        />
       ) : null}
     </>
   );

@@ -8,6 +8,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  detectPastedSecret,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -231,5 +232,44 @@ describe("secretRequestSources", () => {
         { type: "reference", source, reference: "op://vault/item/field" },
       ),
     ).toBeNull();
+  });
+});
+
+describe("detectPastedSecret", () => {
+  const hex = (length: number) => "0123456789abcdef".repeat(8).slice(0, length);
+  const base62 = (length: number) => "aB3dE5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(8).slice(0, length);
+
+  it("names a known key shape and masks all but its prefix and last four characters", () => {
+    const key = `sk-or-v1-${hex(64)}`;
+    expect(detectPastedSecret(`${key}\n`)).toEqual({
+      value: key,
+      name: "OPENROUTER_API_KEY",
+      masked: `sk-or-v1-••••••••${key.slice(-4)}`,
+    });
+    expect(detectPastedSecret(`ghp_${base62(36)}`)?.name).toBe("GITHUB_TOKEN");
+    expect(detectPastedSecret(`sk-ant-api03-${base62(95)}`)?.name).toBe("ANTHROPIC_API_KEY");
+    expect(detectPastedSecret(`sk-proj-${base62(120)}`)?.name).toBe("OPENAI_API_KEY");
+  });
+
+  it("keeps the name of a single NAME=value line", () => {
+    const key = `gsk_${base62(52)}`;
+    expect(detectPastedSecret(`MY_GROQ="${key}"`)).toMatchObject({ value: key, name: "MY_GROQ" });
+  });
+
+  it("leaves prose, hashes, ids, links, code and unknown shapes alone", () => {
+    for (const text of [
+      "a7f3c9e1b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2",
+      "3f2b8c1e-9d4a-4b7e-8f6c-2a1d0e9b7c5f",
+      "https://openrouter.ai/keys",
+      "Here is my key: sk-or-v1-" + hex(64),
+      `sk-or-v1-${hex(64)} sk-or-v1-${hex(64)}`,
+      "const key = process.env.OPENROUTER_API_KEY;",
+      "sk-proj-this-is-the-name-of-a-very-long-project-slug",
+      `ghp_${"a".repeat(36)}`,
+      `API_KEY=${hex(40)}`,
+      base62(48),
+    ]) {
+      expect(detectPastedSecret(text), text).toBeNull();
+    }
   });
 });
