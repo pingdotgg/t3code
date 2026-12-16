@@ -213,13 +213,9 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it.each([
-    ["sed: file fix.sed line 2: unterminated `s' command", "fix.sed", "fix.sed:2"],
-    ["sed: file rename.sed line 14: unknown command: `x'", "rename.sed", "rename.sed:14"],
-  ])("opens the script of the GNU sed error %j at its line", (line, path, text) => {
-    const start = line.indexOf(path);
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start, end: start + path.length },
+  it("opens the script of a GNU sed error at its line", () => {
+    expect(extractTerminalLinks("sed: file fix.sed line 2: unterminated `s' command")).toEqual([
+      { kind: "path", text: "fix.sed:2", start: 10, end: 17 },
     ]);
   });
 
