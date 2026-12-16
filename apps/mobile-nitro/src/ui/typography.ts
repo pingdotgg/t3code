@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { T3UIKit } from "app-t3uikit";
+import { Atom } from "effect/reactivity";
 import { Platform } from "nitro-ui-core";
 
 import { DEFAULT_BASE_FONT_SIZE, normalizeBaseFontSize } from "../state/preferences.logic.ts";
@@ -15,6 +18,18 @@ const TEXT_ROLES = {
 } as const;
 
 export type TextRole = keyof typeof TEXT_ROLES;
+
+const systemFontScaleAtom = Atom.make((get) => {
+  if (Platform.OS !== "ios") return 1;
+  const native = new T3UIKit();
+  get.addFinalizer(() => native.setOnSystemFontScaleChanged(undefined));
+  return native.setOnSystemFontScaleChanged((scale) => get.setSelf(scale));
+}).pipe(Atom.withLabel("nitro:system-font-scale"));
+
+/** For layout and custom editors. Text and TextInput already apply this scale natively. */
+export function useSystemFontScale(): number {
+  return useAtomValue(systemFontScaleAtom);
+}
 
 /** A role's size at `baseFontSize`, scaled and rounded like apps/mobile's text variables. */
 export function textRoleSize(role: TextRole, baseFontSize: number): number {

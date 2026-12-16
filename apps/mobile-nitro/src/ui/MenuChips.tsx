@@ -18,14 +18,19 @@ import { MenuOverlay } from "./MenuButton.tsx";
 import type { FilterGroup } from "./NavigationBar.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { type Theme, useTheme } from "./theme.ts";
+import { useSystemFontScale } from "./typography.ts";
 
-// apps/mobile's Chip: a 32 pt pill, footnote medium in the muted foreground.
+// The horizontal list needs a height even when its chips grow with Dynamic Type.
 const CHIP_HEIGHT = 32;
+const CHIP_LINE_HEIGHT = 17;
+const CHIP_PADDING = 5;
 const CHIP_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
   gap: 6,
-  height: CHIP_HEIGHT,
+  ...(Platform.OS === "ios"
+    ? { minHeight: CHIP_HEIGHT, paddingVertical: CHIP_PADDING }
+    : { height: CHIP_HEIGHT }),
   paddingLeft: 12,
   paddingRight: 12,
   borderWidth: 1,
@@ -85,6 +90,7 @@ export function FilterMenuChip(props: {
       {icon ? <Icon name={icon} size={15} color={tint} /> : null}
       <Text
         fontSize={13}
+        lineHeight={Platform.OS === "ios" ? CHIP_LINE_HEIGHT : undefined}
         fontWeight="medium"
         color={active ? theme.primaryForeground : theme.muted}
         numberOfLines={1}
@@ -148,6 +154,7 @@ export function ButtonChip(props: { readonly chip: ChipButton }) {
       ) : null}
       <Text
         fontSize={13}
+        lineHeight={Platform.OS === "ios" ? CHIP_LINE_HEIGHT : undefined}
         fontWeight="medium"
         color={active ? theme.primaryForeground : theme.muted}
         numberOfLines={1}
@@ -207,6 +214,8 @@ function flattenChipChildren(children: ReactNode, prefix = ""): ReactNode[] {
  * because Starlight alpha.17 constrains ScrollViewContent to the viewport width.
  */
 export function ChipRow(props: { readonly children: ReactNode; readonly inset?: number }) {
+  const lineHeight = Math.ceil(CHIP_LINE_HEIGHT * useSystemFontScale());
+  const height = Math.max(CHIP_HEIGHT, lineHeight + 2 * (CHIP_PADDING + CHIP_LAYOUT.borderWidth));
   const inset = props.inset ?? 16;
   const items = flattenChipChildren(props.children);
   const entries = items.map((node, index) => ({
@@ -248,7 +257,7 @@ export function ChipRow(props: { readonly children: ReactNode; readonly inset?: 
         renderers={chipRenderers}
         estimatedItemSize={96}
         contentPadding={{ left: inset, right: inset }}
-        layout={CHIP_ROW_LAYOUT}
+        layout={height === CHIP_HEIGHT ? CHIP_ROW_LAYOUT : { ...CHIP_ROW_LAYOUT, height }}
       />
     </ChipNodesContext.Provider>
   );

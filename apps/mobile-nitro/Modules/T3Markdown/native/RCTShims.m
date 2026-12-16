@@ -36,8 +36,11 @@ static UIFontWeight T3FontWeightOf(UIFont *font)
                variant:(NSArray *)variant
        scaleMultiplier:(CGFloat)scaleMultiplier
 {
-  CGFloat multiplier = (isnan(scaleMultiplier) || scaleMultiplier <= 0) ? 1 : scaleMultiplier;
-  CGFloat pointSize = size != nil ? size.doubleValue * multiplier : (font != nil ? font.pointSize : 14 * multiplier);
+  CGFloat pointSize = size != nil ? size.doubleValue : (font != nil ? font.pointSize : 14);
+  // React Native's RCTFont rounds scaled sizes, but preserves fractional sizes at the default scale.
+  if (scaleMultiplier > 0 && scaleMultiplier != 1) {
+    pointSize = round(pointSize * scaleMultiplier);
+  }
   UIFontWeight fontWeight = weight.length > 0 ? ENRMFontWeightFromString(weight)
                                               : (font != nil ? T3FontWeightOf(font) : UIFontWeightRegular);
   UIFontDescriptorSymbolicTraits currentTraits = font.fontDescriptor.symbolicTraits;

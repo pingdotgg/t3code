@@ -1338,6 +1338,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   }
 
 
+  // Android text and the composer already use scaled pixels.
+  override fun setOnSystemFontScaleChanged(listener: Callback<(scale: Double) -> Unit>?): Double = 1.0
+
   override fun chromePosture(): String = "phone"
 
   override fun setOnChromePostureChanged(listener: Callback<(posture: String) -> Unit>?) {

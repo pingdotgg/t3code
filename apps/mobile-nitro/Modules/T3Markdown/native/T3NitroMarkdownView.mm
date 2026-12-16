@@ -39,7 +39,6 @@
 #if ENRICHED_MARKDOWN_VIDEO
 #import "ENRMVideoContainerView.h"
 #endif
-#import <React/RCTUtils.h>
 #import <os/signpost.h>
 #include <vector>
 
@@ -359,7 +358,7 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 #endif
 }
 
-+ (nullable instancetype)styleForJSON:(NSString *)json
++ (nullable instancetype)styleForJSON:(NSString *)json fontScale:(CGFloat)fontScale
 {
   static NSCache<NSString *, T3MarkdownStyle *> *styles;
   static dispatch_once_t once;
@@ -367,7 +366,6 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
     styles = [NSCache new];
     styles.countLimit = 16;
   });
-  CGFloat fontScale = RCTFontSizeMultiplier();
   NSString *cacheKey = [NSString stringWithFormat:@"%.4f\x1F%@", fontScale, json];
   T3MarkdownStyle *cached = [styles objectForKey:cacheKey];
   if (cached != nil) {
@@ -497,7 +495,6 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 @implementation T3NitroMarkdownView {
   ENRMMarkdownParser *_parser;
   ENRMMd4cFlags *_flags;
-  NSString *_styleJSON;
   T3MarkdownStyle *_style;
   NSString *_linksJSON;
   NSString *_linkMenusJSON;
@@ -693,10 +690,6 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
                            : NSWritingDirectionLeftToRight;
     self.backgroundColor = UIColor.clearColor;
     [self configureRegistry];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(contentSizeCategoryDidChange:)
-                                                 name:UIContentSizeCategoryDidChangeNotification
-                                               object:nil];
   }
   return self;
 }
@@ -777,18 +770,6 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   _segmentLayoutWidth = 0;
   [self setNeedsLayout];
   if (self.onContentSizeInvalidated) {
-    self.onContentSizeInvalidated();
-  }
-}
-
-- (void)contentSizeCategoryDidChange:(NSNotification *)notification
-{
-  if (_styleJSON.length == 0) {
-    return;
-  }
-  T3MarkdownStyle *previous = _style;
-  [self applyStyleJSON:_styleJSON];
-  if (_style != previous && self.onContentSizeInvalidated) {
     self.onContentSizeInvalidated();
   }
 }
@@ -1549,10 +1530,9 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   }
 }
 
-- (void)applyStyleJSON:(NSString *)json
+- (void)applyStyleJSON:(NSString *)json fontScale:(CGFloat)fontScale
 {
-  _styleJSON = [json copy];
-  T3MarkdownStyle *style = [T3MarkdownStyle styleForJSON:json];
+  T3MarkdownStyle *style = [T3MarkdownStyle styleForJSON:json fontScale:fontScale];
   if (style == nil || style == _style) {
     return;
   }
@@ -2119,6 +2099,7 @@ static NSMutableSet<NSString *> *sPrewarmInFlightKeys;
 
 + (void)prewarmMarkdown:(NSString *)markdown
               styleJSON:(NSString *)styleJSON
+              fontScale:(CGFloat)fontScale
               linksJSON:(NSString *)linksJSON
                   width:(CGFloat)width
                  isIdle:(BOOL (^)(void))isIdle
@@ -2128,7 +2109,7 @@ static NSMutableSet<NSString *> *sPrewarmInFlightKeys;
   if (markdown.length == 0 || styleJSON.length == 0) {
     return;
   }
-  T3MarkdownStyle *style = [T3MarkdownStyle styleForJSON:styleJSON];
+  T3MarkdownStyle *style = [T3MarkdownStyle styleForJSON:styleJSON fontScale:fontScale];
   if (style == nil) {
     return;
   }

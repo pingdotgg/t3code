@@ -4,7 +4,7 @@ internal import NitroUIRenderer
 internal import T3MarkdownCore
 internal import UIKit
 
-final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
+final class HybridT3MarkdownView: HybridT3MarkdownViewSpec, SystemFontScaleObserver {
   typealias AllowedChildrenType = Never
 
   let view = T3NitroMarkdownView(frame: .zero)
@@ -27,6 +27,7 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     view.onContentSizeInvalidated = { [weak self] in
       self?.handleContentSizeInvalidated()
     }
+    SystemFontScale.shared.add(self)
   }
 
   deinit {
@@ -44,9 +45,15 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
   var styleJson: String = "" {
     didSet {
       guard styleJson != oldValue else { return }
-      view.applyStyleJSON(styleJson)
+      view.applyStyleJSON(styleJson, fontScale: SystemFontScale.shared.value)
       NLMarkDirty(layoutNode.ref)
     }
+  }
+
+  func systemFontScaleDidChange(_ scale: Double) {
+    guard !styleJson.isEmpty else { return }
+    view.applyStyleJSON(styleJson, fontScale: scale)
+    handleContentSizeInvalidated()
   }
 
   var streaming: Bool = false {
@@ -136,6 +143,7 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     T3NitroMarkdownView.prewarm(
       markdown: markdown,
       styleJSON: styleJson,
+      fontScale: SystemFontScale.shared.value,
       linksJSON: linksJson,
       width: CGFloat(width),
       isIdle: { ListScrollActivity.phase == nil }
