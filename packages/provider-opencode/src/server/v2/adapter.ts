@@ -355,6 +355,7 @@ interface ThreadState {
   publishedBackgroundWork?: boolean;
   sessionScopedBackground?: boolean;
   readonly scriptJobs: Set<string>;
+  scriptsFinishedDuringResume?: Set<string>;
   readonly imageJobs: Map<
     string,
     {
@@ -3514,6 +3515,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const id = stringField(payload.metadata, "jobID");
         if (id === undefined) return;
         state.scriptJobs.delete(id);
+        state.scriptsFinishedDuringResume?.add(id);
         state.reports.set(inboxId, {
           inboxId,
           childId: id,
@@ -4137,24 +4139,49 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
-    const recoverScripts = Effect.fn("OpenCode2Adapter.recoverScripts")(function* (
-      state: ThreadState,
-    ) {
-      const { data } = yield* connection
-        .runningScripts(state.sessionId)
-        .pipe(Effect.timeout(INVENTORY_TIMEOUT));
-      const running = new Set(
-        data.filter((job) => job.sessionID === state.sessionId).map((job) => job.id),
-      );
-      yield* lock.withPermit(
-        Effect.gen(function* () {
-          for (const id of state.scriptJobs) {
-            if (!running.has(id)) state.scriptJobs.delete(id);
-          }
-          yield* syncRosterAncestors(state);
-        }),
-      );
-    });
+    const recoverScripts = Effect.fn("OpenCode2Adapter.recoverScripts")(
+      function* (state: ThreadState, mode: "resume" | "reconnect") {
+        // Reports can arrive while the resume request is in flight. A stale list must not revive a finished script.
+        if (mode === "resume") state.scriptsFinishedDuringResume = new Set();
+        const { data } = yield* connection
+          .runningScripts(state.sessionId)
+          .pipe(
+            Effect.timeout(INVENTORY_TIMEOUT),
+            Effect.retry({ times: 1, while: (error) => !isPermanentRecoveryError(error) }),
+          );
+        const running = new Set(
+          data.filter((job) => job.sessionID === state.sessionId).map((job) => job.id),
+        );
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            if (mode === "resume") {
+              for (const id of state.scriptsFinishedDuringResume ?? []) running.delete(id);
+              if (running.size === 0) return;
+              if (state.active === undefined && !hasBackground(state)) {
+                state.sessionScopedBackground = true;
+                delete state.publishedBackgroundWork;
+              }
+              for (const id of running) state.scriptJobs.add(id);
+            } else {
+              for (const id of state.scriptJobs) {
+                if (!running.has(id)) state.scriptJobs.delete(id);
+              }
+            }
+            yield* syncRosterAncestors(state);
+          }),
+        );
+      },
+      (effect, state, mode) =>
+        mode === "resume"
+          ? effect.pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  delete state.scriptsFinishedDuringResume;
+                }),
+              ),
+            )
+          : effect,
+    );
 
     const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* () {
       // Read deepest sessions first; subagent turns end before their waiting parents.
@@ -4218,7 +4245,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       for (const state of threads.values()) {
         if (state.scriptJobs.size > 0) {
-          yield* recoverScripts(state).pipe(Effect.ignore({ log: true }));
+          yield* recoverScripts(state, "reconnect").pipe(Effect.ignore({ log: true }));
         }
         yield* lock
           .withPermit(recoverImages(state).pipe(Effect.timeout(INVENTORY_TIMEOUT)))
@@ -5559,6 +5586,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             );
           }
           if (!loaded) yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
+          if (!loaded && compareSemverVersions(connection.version, "2.3.1") >= 0) {
+            yield* recoverScripts(state, "resume").pipe(Effect.ignore({ log: true }));
+          }
           yield* writeRules(state, threadInput.runtimePolicy ?? state.policy);
           if (cwd != null && native.location.directory !== cwd) {
             yield* client.session.move({

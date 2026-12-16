@@ -1990,6 +1990,61 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("restores running scripts and retries a failed inventory after reconnect", () =>
+    Effect.gen(function* () {
+      const query = { sessionID: SESSION, kind: "codemode", status: "running" };
+      const job = { kind: "codemode", sessionID: SESSION, status: "running" };
+      const gate = makeProviderReplayGate(["disconnect"]);
+      const inventory = [
+        ...req("rpc.call", "<any>", { output: null }),
+        ...reqData("job.list", { kind: "shell" }, []),
+      ];
+      const harness = yield* openHarness(
+        [
+          ...opening,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests(),
+          ...inventory,
+          ...reqData("job.list", query, [
+            { ...job, id: "cm_done" },
+            { ...job, id: "cm_running" },
+            { ...job, id: "cm_other", sessionID: CHILD },
+          ]),
+          ev("session.inbox.delivered", { sessionID: SESSION, inboxID: "msg_prior" }, "disconnect"),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...inventory,
+          ...activeSeq(),
+          ...req("job.list", query, { status: 503, body: {} }),
+          ...reqData("job.list", query, [{ ...job, id: "cm_running" }]),
+          ...req("job.cancel", { id: "cm_running" }),
+        ],
+        { version: "2.3.1", replayGate: gate },
+      );
+      const { session } = harness;
+      const thread = yield* harness.ensureThread({
+        existingProviderThread: baseProviderThread(yield* DateTime.now),
+      });
+      const providerThread = thread.currentProviderThread();
+      assert.deepEqual(
+        providerThread.pendingBackgroundTasks?.map((t) => t.taskId),
+        ["cm_done", "cm_running"],
+      );
+      yield* session.unloadThread!({ providerThread });
+      assert.isTrue(yield* session.hasPendingBackgroundWork!);
+      gate.release("disconnect");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) =>
+          event.sessionScoped === true &&
+          event.providerThread.pendingBackgroundTasks?.length === 1 &&
+          event.providerThread.pendingBackgroundTasks[0]?.taskId === "cm_running",
+      );
+      yield* session.stopTask!({ providerThread, taskId: "cm_running" });
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
+  );
+
   it.effect("keeps a rejected steer unconfirmed through Stop", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
