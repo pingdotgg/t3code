@@ -16,6 +16,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
+  Automations,
   EXECUTION_ENDS,
   imagePreviewMime,
   NativeImageJob,
@@ -246,6 +247,12 @@ export const make: Effect.Effect<OpenCode2Client["Service"], never, HttpClient.H
                 .post(`${baseUrl}/api/experimental/job/${encodeURIComponent(id)}/cancel`)
                 .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.asVoid);
             }),
+            automations: authenticated
+              .get(`${baseUrl}/api/experimental/automation`)
+              .pipe(
+                Effect.flatMap(HttpClientResponse.filterStatusOk),
+                Effect.flatMap(HttpClientResponse.schemaBodyJson(Automations)),
+              ),
             imageJobs: (sessionID: string) =>
               authenticated
                 .get(`${baseUrl}/api/experimental/job`, {

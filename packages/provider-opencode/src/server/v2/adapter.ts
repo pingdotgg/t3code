@@ -5384,7 +5384,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       },
       events: Stream.fromQueue(events),
       // Idle release must wait for background children and held wakes after parent settlement.
-      hasPendingBackgroundWork: Effect.sync(() => [...threads.values()].some(owesWork)),
+      // A managed OpenCode server runs its automations only while it is up.
+      hasPendingBackgroundWork: Effect.suspend(() =>
+        [...threads.values()].some(owesWork)
+          ? Effect.succeed(true)
+          : connection.external || compareSemverVersions(connection.version, "2.4.0") < 0
+            ? Effect.succeed(false)
+            : connection.automations.pipe(
+                Effect.timeout(INVENTORY_TIMEOUT),
+                Effect.map((page) =>
+                  page.data.some((automation) => automation.status === "active"),
+                ),
+                Effect.orElseSucceed(() => false),
+              ),
+      ),
       hasPendingBackgroundWorkForThread: (providerThread) =>
         Effect.sync(() => {
           const nativeId = providerThread.nativeThreadRef?.nativeId;

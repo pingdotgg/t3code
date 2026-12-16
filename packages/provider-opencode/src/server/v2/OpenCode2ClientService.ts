@@ -67,6 +67,10 @@ export const ScriptJobs = Schema.Struct({
   ),
 });
 
+export const Automations = Schema.Struct({
+  data: Schema.Array(Schema.Struct({ status: Schema.String })),
+});
+
 export class OpenCode2ImageError extends Schema.TaggedError<OpenCode2ImageError>()(
   "OpenCode2ImageError",
   { cause: Schema.Defect() },
@@ -103,6 +107,10 @@ export interface OpenCode2Api {
     sessionID: string,
   ) => Effect.Effect<typeof ScriptJobs.Type, HttpClientError.HttpClientError | Schema.SchemaError>;
   readonly cancelScript: (id: string) => Effect.Effect<void, HttpClientError.HttpClientError>;
+  readonly automations: Effect.Effect<
+    typeof Automations.Type,
+    HttpClientError.HttpClientError | Schema.SchemaError
+  >;
   readonly imageJobs: (
     sessionID: string,
   ) => Effect.Effect<ReadonlyArray<typeof NativeImageJob.Type>, OpenCode2ImageError>;
