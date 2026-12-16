@@ -49,6 +49,7 @@ interface Props {
   deviceToolbarVisible: boolean;
   onToggleDeviceToolbar: () => void;
   poppedOut: boolean;
+  reloadDisabled: boolean;
   onWatchVideo?: (() => void) | undefined;
   onToggleWindow: () => void;
   profileName: string | undefined;
@@ -56,10 +57,12 @@ interface Props {
   move?: { readonly label: string; readonly onMove: () => void };
 }
 
-const MenuTriggerButton = () => {
+const MenuTriggerButton = ({ poppedOut }: { poppedOut: boolean }) => {
   const gt = useGT();
   return (
     <SharedTooltipTrigger
+      side={poppedOut ? "left" : "top"}
+      collisionAvoidance={poppedOut ? { align: "none" } : undefined}
       render={
         <MenuTrigger
           render={
@@ -86,6 +89,7 @@ export function PreviewMoreMenu({
   deviceToolbarVisible,
   onToggleDeviceToolbar,
   poppedOut,
+  reloadDisabled,
   onWatchVideo,
   onToggleWindow,
   profileName,
@@ -98,7 +102,7 @@ export function PreviewMoreMenu({
   const disabled = !enabled;
   return (
     <Menu>
-      <MenuTriggerButton />
+      <MenuTriggerButton poppedOut={poppedOut} />
       <MenuPopup align="end" sideOffset={6}>
         {actions.find ? (
           <MenuItem onClick={actions.find} disabled={disabled}>
@@ -106,7 +110,7 @@ export function PreviewMoreMenu({
             {findShortcutLabel ? <MenuShortcut>{findShortcutLabel}</MenuShortcut> : null}
           </MenuItem>
         ) : null}
-        <MenuItem onClick={actions.hardReload} disabled={disabled}>
+        <MenuItem onClick={actions.hardReload} disabled={disabled || reloadDisabled}>
           <T>Hard reload</T>
         </MenuItem>
         {actions.openDevTools ? (

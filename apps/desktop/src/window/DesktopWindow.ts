@@ -1509,9 +1509,10 @@ export const make = Effect.gen(function* () {
             win.setAspectRatio(0);
             win.setContentSize(nextWidth, nextHeight);
           }
-          // Linux window managers apply the ratio to the entire window, ignoring extraSize.
-          if (environment.platform === "linux") win.setAspectRatio(nextWidth / nextHeight);
-          else win.setAspectRatio(aspectRatio, { width: 0, height: extra });
+          // Only macOS subtracts extraSize when constraining a manual resize.
+          if (environment.platform === "darwin")
+            win.setAspectRatio(aspectRatio, { width: 0, height: extra });
+          else win.setAspectRatio(nextWidth / nextHeight);
         }),
     ),
     revealThreadPopout: Effect.fn("desktop.window.revealThreadPopout")(function* (name) {

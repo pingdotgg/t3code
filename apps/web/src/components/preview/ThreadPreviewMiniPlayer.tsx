@@ -172,8 +172,7 @@ function BrowserMiniPlayer({
         popout ? (
           <button
             type="button"
-            className="pointer-events-auto absolute inset-0 overflow-hidden rounded-[inherit]"
-            style={{ zIndex: PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX }}
+            className="pointer-events-auto absolute inset-0 z-[48] overflow-hidden rounded-[inherit]"
             onClick={popout.reveal}
           >
             <span className="sr-only">

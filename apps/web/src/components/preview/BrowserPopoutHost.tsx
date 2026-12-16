@@ -1,4 +1,5 @@
 import { AuthPreviewOperateScope } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense, useEffect } from "react";
 import { createPortal } from "react-dom";
 
@@ -6,6 +7,7 @@ import { ComposerHandleContext } from "~/composerHandleContext";
 import {
   type BrowserPopout,
   closeAllBrowserPopouts,
+  useBrowserPopoutChats,
   useBrowserPopouts,
 } from "~/browser/browserPopoutStore";
 import { useRendersServerTabNatively } from "~/browser/previewRuntime";
@@ -18,6 +20,7 @@ import { PortalContainerContext } from "../ui/portal-container";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 
 import { dispatchPreviewAction, type PreviewAction } from "./previewActionBus";
+import { getConfiguredPreviewUrls } from "./previewEmptyStateLogic";
 
 const PreviewView = lazy(() =>
   import("./PreviewView").then(({ PreviewView }) => ({ default: PreviewView })),
@@ -25,6 +28,8 @@ const PreviewView = lazy(() =>
 
 function BrowserPopoutWindow({ popout }: { popout: BrowserPopout }) {
   const { threadRef, tabId } = popout;
+  const key = scopedThreadKey(threadRef);
+  const chat = useBrowserPopoutChats((chats) => chats.get(key));
   const state = useThreadPreviewState(threadRef);
   const snapshot = state.sessions[tabId];
   const hostedOnDesktop = useRendersServerTabNatively(threadRef.environmentId, snapshot);
@@ -79,8 +84,22 @@ function BrowserPopoutWindow({ popout }: { popout: BrowserPopout }) {
           >
             <title>{nav._tag === "Idle" ? "T3 Code" : nav.title || nav.url}</title>
             <Suspense fallback={null}>
-              <ComposerHandleContext value={popout.composer}>
-                <PreviewView threadRef={threadRef} tabId={tabId} visible />
+              <ComposerHandleContext value={chat?.composer ?? null}>
+                <PreviewView
+                  threadRef={threadRef}
+                  tabId={tabId}
+                  visible
+                  configuredUrls={getConfiguredPreviewUrls(chat?.scripts)}
+                  {...(chat
+                    ? {
+                        onSendAnnotation: (annotation, image) =>
+                          useBrowserPopoutChats
+                            .getState()
+                            .get(key)
+                            ?.onSendAnnotation(annotation, image),
+                      }
+                    : {})}
+                />
               </ComposerHandleContext>
             </Suspense>
           </div>

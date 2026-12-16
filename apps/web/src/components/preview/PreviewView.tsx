@@ -433,6 +433,7 @@ function BrowserView({
   };
 
   const handleStopLoading = () => {
+    if (serverInputDisabled) return;
     if (isServerTab) serverSurfaceRef.current?.stopLoading();
     else if (previewBridge && runtimeTabId) void previewBridge.stopLoading(runtimeTabId);
   };
@@ -528,11 +529,13 @@ function BrowserView({
   };
 
   const handleBack = () => {
+    if (serverInputDisabled) return;
     if (isServerTab) serverSurfaceRef.current?.history(-1);
     else if (previewBridge && runtimeTabId) void previewBridge.goBack(runtimeTabId);
   };
 
   const handleForward = () => {
+    if (serverInputDisabled) return;
     if (isServerTab) serverSurfaceRef.current?.history(1);
     else if (previewBridge && runtimeTabId) void previewBridge.goForward(runtimeTabId);
   };
@@ -1136,6 +1139,7 @@ function BrowserView({
               deviceToolbarVisible={viewport._tag !== "fill"}
               onToggleDeviceToolbar={handleToggleDeviceToolbar}
               poppedOut={popout !== undefined}
+              reloadDisabled={serverInputDisabled}
               onToggleWindow={popout?.close ?? openPopout}
               onWatchVideo={
                 popout?.watchVideo &&
@@ -1190,7 +1194,7 @@ function BrowserView({
                 popout={popout}
                 desktopTabId={serverOwnsRendering ? undefined : runtimeTabId}
                 onAnnotationInput={
-                  hostedOnDesktop && annotationVoice
+                  hasDesktopTools && annotationVoice
                     ? (input) => {
                         void previewBridge?.pictureInPicture
                           .input(runtimeTabId, input, annotationVoice.sessionId)

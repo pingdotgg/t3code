@@ -2031,13 +2031,15 @@ describe("PreviewManager", () => {
       withManager((manager) =>
         Effect.gen(function* () {
           const send = vi.fn();
-          const capturePage = vi.fn(async () => makeStillImage());
+          const image = { ...makeStillImage(), toBitmap: () => Buffer.from("same pixels") };
+          const capturePage = vi.fn(async () => image);
           const host = { ...makeTestHostWebContents(), send, setBackgroundThrottling: vi.fn() };
           const contents = makeTestStillImageWebContents(capturePage, 42, host);
+          let zoom = 1;
           Object.assign(contents, {
             once: vi.fn(),
             openDevTools: vi.fn(),
-            getZoomFactor: () => 1.25,
+            getZoomFactor: () => zoom,
           });
           fromId.mockReturnValue(contents);
           yield* manager.setMainWindow({
@@ -2057,6 +2059,12 @@ describe("PreviewManager", () => {
           );
 
           yield* manager.openPictureInPicture(tabId);
+          yield* TestClock.adjust(200);
+          expect(send).toHaveBeenCalledExactlyOnceWith(
+            "desktop:preview-pip-frame",
+            expect.objectContaining({ width: 50, height: 40 }),
+          );
+          zoom = 1.25;
           yield* TestClock.adjust(100);
           expect(send).toHaveBeenCalledWith(
             "desktop:preview-pip-frame",
@@ -2085,6 +2093,80 @@ describe("PreviewManager", () => {
           expect(capturePage).toHaveBeenCalledTimes(capturesAfterClose);
         }),
       ),
+  );
+
+  effectIt.effect("releases capture and permits a retry after pop-out input setup times out", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { wc, capturePage } = yield* setupStill(manager);
+        const attaching = yield* Deferred.make<void>();
+        const first = Promise.withResolvers<void>();
+        vi.mocked(wc.debugger.sendCommand).mockImplementation(async (method, params) => {
+          if (method === "Target.setAutoAttach" && params?.autoAttach) {
+            Deferred.doneUnsafe(attaching, Effect.void);
+            return first.promise;
+          }
+        });
+        const open = manager.openPictureInPicture("tab_still");
+        const opening = yield* open.pipe(Effect.exit, Effect.forkChild);
+        yield* Deferred.await(attaching);
+        yield* TestClock.adjust(1_001);
+        first.resolve();
+        expect(Exit.isFailure(yield* Fiber.join(opening))).toBe(true);
+        capturePage.mockClear();
+        yield* TestClock.adjust(200);
+        expect(capturePage).not.toHaveBeenCalled();
+        yield* open;
+        yield* TestClock.adjust(100);
+        expect(capturePage).toHaveBeenCalledOnce();
+        yield* manager.closePictureInPicture("tab_still");
+      }),
+    ),
+  );
+
+  effectIt.effect("a paste waits for the pop-out click that focuses its field", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { wc } = yield* setupStill(manager);
+        yield* manager.openPictureInPicture("tab_still");
+        const pressed = yield* Deferred.make<void>();
+        const focus = Promise.withResolvers<void>();
+        let field = "previous";
+        const typed: string[] = [];
+        vi.mocked(wc.debugger.sendCommand).mockImplementation(async (method) => {
+          if (method === "Input.dispatchMouseEvent") {
+            Deferred.doneUnsafe(pressed, Effect.void);
+            await focus.promise;
+            field = "clicked";
+          }
+          if (method === "Input.insertText") typed.push(field);
+        });
+        const click = yield* manager
+          .pictureInPictureInput("tab_still", {
+            type: "mouse",
+            action: "down",
+            x: 10,
+            y: 20,
+            button: "left",
+            buttons: 1,
+            clickCount: 1,
+            modifiers: 0,
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(pressed);
+        const paste = yield* manager
+          .pictureInPictureInput("tab_still", {
+            type: "text",
+            text: "pasted",
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        focus.resolve();
+        yield* Fiber.join(click);
+        yield* Fiber.join(paste);
+        expect(typed).toEqual(["clicked"]);
+        yield* manager.closePictureInPicture("tab_still");
+      }),
+    ),
   );
 
   effectIt.effect("keeps element picking active during subframe navigation", () =>
@@ -2196,6 +2278,21 @@ describe("PreviewManager", () => {
           text: input.text,
         });
 
+        const probing = yield* Deferred.make<void>();
+        const focus = Promise.withResolvers<void>();
+        const insertText = vi.fn();
+        Object.assign(contents, { focusedFrame: null, insertText });
+        vi.mocked(contents.debugger.sendCommand).mockImplementation(async (method) => {
+          if (method === "Runtime.evaluate") {
+            Deferred.doneUnsafe(probing, Effect.void);
+            await focus.promise;
+            return { result: { type: "object", subtype: "null" } };
+          }
+        });
+        const pending = yield* manager
+          .pictureInPictureInput("tab_1", input, sessionId)
+          .pipe(Effect.ignore, Effect.forkChild);
+        yield* Deferred.await(probing);
         const rect = { x: 10, y: 10, width: 100, height: 80 };
         ipc.emit(
           ELEMENT_PICKED_CHANNEL,
@@ -2216,6 +2313,9 @@ describe("PreviewManager", () => {
           "attach",
         );
         expect((yield* Fiber.join(pick))?.annotation.comment).toBe("Check this section");
+        focus.resolve();
+        yield* Fiber.join(pending);
+        expect(insertText).not.toHaveBeenCalled();
         vi.mocked(contents.debugger.sendCommand).mockClear();
         yield* manager.pictureInPictureInput("tab_1", input, sessionId);
         expect(contents.debugger.sendCommand).not.toHaveBeenCalledWith(

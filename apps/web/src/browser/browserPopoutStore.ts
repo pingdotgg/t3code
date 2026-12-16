@@ -1,6 +1,9 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { PreviewAnnotationPayload, ProjectScript, ScopedThreadRef } from "@t3tools/contracts";
+import { useLayoutEffect } from "react";
 import { create } from "zustand";
 
+import type { ComposerImageAttachment } from "~/composerDraftStore";
 import type { ComposerHandleRef } from "~/composerHandleContext";
 import { createPopoutContainer, preparePopoutDocument } from "~/threadPopoutStore";
 
@@ -9,7 +12,6 @@ interface BrowserPopoutSource {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string;
   readonly floatHost: ScopedThreadRef;
-  readonly composer: ComposerHandleRef | null;
 }
 
 export interface BrowserPopout extends BrowserPopoutSource {
@@ -62,7 +64,8 @@ function createMirror() {
       stopVideo !== null || [...canvases].some((canvas) => !canvas.ownerDocument.hidden),
     // Browsers with video-only PiP can still pin the page above the interactive window.
     async watchVideo() {
-      if (!frame || stopVideo) return;
+      if (stopVideo) return;
+      if (!frame) throw new Error("The preview has no frame to show.");
       const element = frame.ownerDocument.createElement("video");
       element.className = "sr-only";
       element.muted = true;
@@ -124,6 +127,38 @@ interface DocumentPiP {
 }
 
 export const useBrowserPopouts = create<readonly BrowserPopout[]>(() => []);
+
+interface BrowserChat {
+  readonly composer: ComposerHandleRef;
+  readonly scripts: ReadonlyArray<ProjectScript>;
+  readonly onSendAnnotation: (
+    annotation: PreviewAnnotationPayload,
+    image: ComposerImageAttachment | null,
+  ) => void;
+}
+
+export const useBrowserPopoutChats = create<ReadonlyMap<string, BrowserChat>>(() => new Map());
+
+export function useBindBrowserPopoutChat(threadRef: ScopedThreadRef | null, chat: BrowserChat) {
+  const key = threadRef && scopedThreadKey(threadRef);
+  const open = useBrowserPopouts((windows) =>
+    windows.some((popout) => scopedThreadKey(popout.threadRef) === key),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register this chat's composer only while its thread is mounted, since the pop-out can outlive it
+  useLayoutEffect(() => {
+    if (!open || !key) return;
+    useBrowserPopoutChats.setState((chats) => new Map(chats).set(key, chat), true);
+    return () => {
+      useBrowserPopoutChats.setState((chats) => {
+        if (chats.get(key) !== chat) return chats;
+        const next = new Map(chats);
+        next.delete(key);
+        return next;
+      }, true);
+    };
+  }, [chat, key, open]);
+}
+
 const opening = new Map<string, string>();
 let nextWindow = 0;
 
