@@ -18,6 +18,7 @@ import {
   type SignalExport,
 } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { type ReleaseChannel, releaseResourceAttributes } from "@t3tools/shared/releaseResource";
 import packageJson from "../package.json" with { type: "json" };
 
@@ -283,7 +284,7 @@ export const layerTest = (cwd: string, baseDirOrPrefix: string | { readonly pref
   Layer.effect(ServerConfig, makeTest(cwd, baseDirOrPrefix));
 
 export const resolveStaticDir = Effect.fn(function* () {
-  const { join, resolve } = yield* Path.Path;
+  const { dirname, join, resolve } = yield* Path.Path;
   const { exists } = yield* FileSystem.FileSystem;
   const bundledClient = resolve(join(import.meta.dirname, "client"));
   const bundledStat = yield* exists(join(bundledClient, "index.html")).pipe(
@@ -291,6 +292,17 @@ export const resolveStaticDir = Effect.fn(function* () {
   );
   if (bundledStat) {
     return bundledClient;
+  }
+
+  // scriptc's module-resolution guard keeps modules inside the extraction, but static files
+  // are plain reads: serve the client shipped beside the executable without copying it.
+  const executablePath = yield* HostProcess.ExecutablePath;
+  const islandClient = resolve(join(dirname(executablePath), "island-deps", "client"));
+  const islandStat = yield* exists(join(islandClient, "index.html")).pipe(
+    Effect.orElseSucceed(() => false),
+  );
+  if (islandStat) {
+    return islandClient;
   }
 
   const monorepoClient = resolve(join(import.meta.dirname, "../../web/dist"));

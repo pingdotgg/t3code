@@ -52,6 +52,21 @@ export const selfInvocationArgs = (
 ): ReadonlyArray<string> =>
   invocation.entrypoint === undefined ? args : [invocation.entrypoint, ...args];
 
+/** A packaged sibling executable keeps the same argv contract but skips the host CLI bootstrap. */
+export const resolvePackagedSiblingInvocation = Effect.fn(
+  "nodeRuntime.resolvePackagedSiblingInvocation",
+)(function* (name: string) {
+  const invocation = yield* resolveSelfInvocation();
+  if (invocation.entrypoint !== undefined) return invocation;
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const sibling = path.join(path.dirname(invocation.command), name);
+  const exists = yield* fs.exists(sibling).pipe(Effect.orElseSucceed(() => false));
+  return exists
+    ? ({ command: sibling, entrypoint: undefined } satisfies SelfInvocation)
+    : invocation;
+});
+
 export const resolveNodeExecutable = Effect.fn("nodeRuntime.resolveNodeExecutable")(function* (
   feature: typeof NodeRuntimeFeature.Type,
   environment?: NodeJS.ProcessEnv,

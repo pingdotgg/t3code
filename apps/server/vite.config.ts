@@ -112,7 +112,7 @@ export default mergeConfig(
       sourcemap: !packExecutable,
       // V8 keeps every loaded module's source resident.
       minify: true,
-      clean: true,
+      clean: process.env.T3_PACK_CLEAN !== "0",
       outputOptions: {
         // One non-ASCII character makes V8 store a chunk's whole source as UTF-16.
         charset: "ascii",

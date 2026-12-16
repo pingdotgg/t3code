@@ -1,12 +1,20 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- the lookup worker process is an external runtime boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeDns from "node:dns";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import type * as NodeNet from "node:net";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
 import * as Context from "effect/Context";
 import type * as Undici from "undici";
+
+// scriptc drops these members resolving them through undici's barrel
+// (vercel-labs/scriptc#5497); the parameter extraction reaches the same types.
+type UndiciFetch = (typeof import("undici"))["fetch"];
+type UndiciRequestInfo = Parameters<UndiciFetch>[0];
+type UndiciRequestInit = Parameters<UndiciFetch>[1];
 
 import { loadUndici, makeHttp1Dispatcher } from "../outboundHttp.ts";
 import type { PeerNameLookupReply, PeerNameLookupRequest } from "./peerNameLookupWorker.ts";
@@ -107,9 +115,16 @@ export const makeWorkerResolver = (host: {
   };
 
   const start = (): RunningWorker => {
+    // The compatibility server executable boots its whole module graph even
+    // for this stdin/stdout worker. Prefer the sibling native lowering when
+    // the packaged server ships it; the wire protocol is unchanged.
+    const nativeWorker = host.isExecutable
+      ? NodePath.join(NodePath.dirname(host.executable), "peer-name-lookup-worker-native")
+      : undefined;
+    const useNativeWorker = nativeWorker !== undefined && NodeFS.existsSync(nativeWorker);
     const started = NodeChildProcess.spawn(
-      host.executable,
-      [...(host.isExecutable ? [] : [entry]), "__peer-name-lookup"],
+      useNativeWorker ? nativeWorker : host.executable,
+      useNativeWorker ? [] : [...(host.isExecutable ? [] : [entry]), "__peer-name-lookup"],
       {
         stdio: ["pipe", "pipe", "ignore"],
         windowsHide: true,
@@ -288,8 +303,8 @@ export const makeFetch = (
   const dispatcher = makeHttp1Dispatcher(undici, { connect: { lookup } }, proxy);
   const fetch = ((input, init) =>
     undici.fetch(
-      input as Undici.RequestInfo,
-      { ...init, dispatcher } as Undici.RequestInit,
+      input as UndiciRequestInfo,
+      { ...init, dispatcher } as UndiciRequestInit,
     )) as typeof globalThis.fetch;
   return { fetch, close: () => dispatcher.destroy() };
 };

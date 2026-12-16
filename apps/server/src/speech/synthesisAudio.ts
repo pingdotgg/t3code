@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import { provisionIslandModule } from "@t3tools/shared/islandDeps";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
@@ -11,6 +12,8 @@ import * as Stream from "effect/Stream";
 let lamejs: Promise<typeof import("@breezystack/lamejs")> | undefined;
 const loadLamejs = () =>
   (lamejs ??= (async () => {
+    // Cloud speech encodes here without ever starting the local synthesis worker.
+    provisionIslandModule("@breezystack/lamejs");
     const packagePath = NodeModule.findPackageJSON("@breezystack/lamejs", import.meta.url);
     if (!packagePath) throw new Error("The MP3 encoder package is unavailable.");
     const { module } = JSON.parse(await NodeFSP.readFile(packagePath, "utf8"));

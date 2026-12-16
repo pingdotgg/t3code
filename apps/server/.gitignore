@@ -1,1 +1,3 @@
 tmp/
+.scriptc-island/
+.scriptc-worker-*/
