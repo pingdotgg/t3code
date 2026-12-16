@@ -13627,9 +13627,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     const target = projection.runs.find((run) => run.id === command.targetRunId);
+    if (
+      target === undefined ||
+      !isLiveRun(target) ||
+      (yield* stopReachedRun(command, command.threadId, target.id))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Target run ${command.targetRunId} is no longer active. The message stays queued.`,
+      });
+    }
     const selection = queuedRunModelSelection(projection, queuedRun);
     const modelSelection =
-      command.unattended !== true && target && target.providerInstanceId !== selection.instanceId
+      command.unattended !== true && target.providerInstanceId !== selection.instanceId
         ? target.modelSelection
         : selection;
     const deliveryRun = {
@@ -13644,7 +13655,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? null
         : parsedGoalCommand;
     const targetMessage = projection.messages.find(
-      (message) => message.id === target?.userMessageId,
+      (message) => message.id === target.userMessageId,
     );
     const unattendedRefusal = new OrchestratorDispatchError({
       commandId: command.commandId,
@@ -13666,11 +13677,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* unattendedRefusal;
     }
     // A compacting turn cannot take steering input, so steering skips the compaction instead.
-    if (
-      target !== undefined &&
-      targetMessage !== undefined &&
-      isCompactionCommandMessage(targetMessage)
-    ) {
+    if (targetMessage !== undefined && isCompactionCommandMessage(targetMessage)) {
       if (goalCommand !== null) {
         yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
       }
@@ -13683,15 +13690,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: { ...deliveryRun, queuePosition: 1 },
       });
-      const stops =
-        isLiveRun(target) && !(yield* stopReachedRun(command, command.threadId, target.id));
       return yield* stopRunForQueuedCommand({
         command,
         events,
         effects,
         projection,
         queuedRunId: queuedRun.id,
-        targetRunId: stops ? target.id : undefined,
+        targetRunId: target.id,
         reason: "Skipped compaction to send a queued message",
         now,
       });
@@ -13715,36 +13720,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A steered command replaces the turn's task, so promoting one only moves it first.
     const isCommand = goalCommand !== null || isSlashCommand(queuedMessage);
     // The agent would decline this steer and queue it again, so it runs next like a command.
-    const needsOwnTurn =
-      !isCommand && target !== undefined && isLiveRun(target)
-        ? yield* providerAdapters.get(target.providerInstanceId).pipe(
-            Effect.flatMap(
-              (adapter) =>
-                (target.providerThreadId === null
-                  ? undefined
-                  : adapter.needsOwnTurn?.({
-                      text: queuedMessage.text,
-                      providerThreadId: target.providerThreadId,
-                    })) ?? Effect.succeed(false),
-            ),
-            Effect.orElseSucceed(() => false),
-          )
-        : false;
+    const needsOwnTurn = !isCommand
+      ? yield* providerAdapters.get(target.providerInstanceId).pipe(
+          Effect.flatMap(
+            (adapter) =>
+              (target.providerThreadId === null
+                ? undefined
+                : adapter.needsOwnTurn?.({
+                    text: queuedMessage.text,
+                    providerThreadId: target.providerThreadId,
+                  })) ?? Effect.succeed(false),
+          ),
+          Effect.orElseSucceed(() => false),
+        )
+      : false;
     if (isCommand || needsOwnTurn) {
       if (command.unattended === true) return yield* unattendedRefusal;
       if (goalCommand !== null) {
         yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
       }
       const goal = projection.providerThreads.find(
-        (candidate) => candidate.id === target?.providerThreadId,
+        (candidate) => candidate.id === target.providerThreadId,
       )?.goal;
       const stops =
         goalCommand !== null &&
-        target !== undefined &&
-        isLiveRun(target) &&
         goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
-        (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
-        !(yield* stopReachedRun(command, command.threadId, target.id));
+        (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage));
       const alreadyFirst =
         queuedRunsInDeliveryOrder(projection).find(
           (run) => !isAutomaticCompletionRun(projection, run),
@@ -13783,13 +13784,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (
-      (target?.status === "preparing" ||
-        target?.status === "starting" ||
-        (target?.status === "running" &&
-          !projection.providerTurns.some(
-            (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
-          ))) &&
-      !(yield* stopReachedRun(command, command.threadId, target.id))
+      target.status === "preparing" ||
+      target.status === "starting" ||
+      (target.status === "running" &&
+        !projection.providerTurns.some(
+          (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
+        ))
     ) {
       if (yield* limitForbidsParkedSteer) {
         return yield* new OrchestratorDispatchError({
