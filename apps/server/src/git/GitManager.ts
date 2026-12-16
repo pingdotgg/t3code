@@ -340,7 +340,12 @@ const PR_LOOKUP_GIT_STATE_TTL = Duration.minutes(5);
 const LOCAL_STATUS_GIT_READS_HANDOFF_TTL = Duration.seconds(5);
 const SETTLED_PR_LOOKUP_RECHECK_INTERVAL = Duration.minutes(15);
 const PR_THREAD_CONTEXT_BYTES = 16_000;
-const NO_THREAD_CONTEXT = { history: undefined, producedBy: undefined };
+const NO_THREAD_CONTEXT = { history: undefined, producedBy: undefined, changedBy: undefined };
+// What these harnesses sign their own commits with. Others are credited only on request.
+const HARNESS_CO_AUTHORS: Partial<Record<ProviderDriverKind, string>> = {
+  [ProviderDriverKind.make("claudeAgent")]: "Claude <noreply@anthropic.com>",
+  [ProviderDriverKind.make("codex")]: "Codex <noreply@openai.com>",
+};
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 
 /**
@@ -1003,7 +1008,8 @@ export const make = Effect.gen(function* () {
   const readThreadContext = Effect.fnUntraced(
     function* (threadId: ThreadId | undefined) {
       if (threadId === undefined) return NO_THREAD_CONTEXT;
-      const { thread, runs, visibleTurnItems } = yield* threads.getThreadProjection(threadId);
+      const { thread, runs, checkpoints, visibleTurnItems } =
+        yield* threads.getThreadProjection(threadId);
       const selected = selectHistory({
         messages: visibleTurnItems.flatMap(
           ({ item }) => historicalMessage(limitCommandOutput(item)) ?? [],
@@ -1019,34 +1025,52 @@ export const make = Effect.gen(function* () {
           visibleTurnItems.flatMap(({ item }) => (item.threadId === threadId ? [] : item.threadId)),
         ),
         (ancestorId) =>
-          threads.getThreadRecords(ancestorId, ["runs"]).pipe(
-            Effect.map((records) => records.runs),
-            Effect.orElseSucceed(() => []),
-          ),
+          threads
+            .getThreadRecords(ancestorId, ["runs", "checkpoints"])
+            .pipe(Effect.orElseSucceed(() => ({ runs: [], checkpoints: [] }))),
       );
+      // A commit credits only runs that changed a file: the turn-end checkpoint lists what a run
+      // changed however it did so, and a completed edit covers a checkpoint not captured yet.
+      // A declined or failed edit is neither.
+      const changedRunIds = new Set([
+        ...[checkpoints, ...ancestorRuns.map((records) => records.checkpoints)]
+          .flat()
+          .flatMap((checkpoint) => (checkpoint.files.length > 0 ? (checkpoint.runId ?? []) : [])),
+        ...visibleTurnItems.flatMap(({ item }) =>
+          item.type === "file_change" && item.status === "completed" ? (item.runId ?? []) : [],
+        ),
+      ]);
       // Visibility already hides local rollbacks; an ancestor's later rollback leaves the fork's
       // inherited work in place. A queued run shows its message before it starts.
-      const runSelections = [...runs, ...ancestorRuns.flat()]
-        .filter((run) => visibleRunIds.has(run.id) && run.startedAt !== null)
-        .map((run) => run.modelSelection);
+      const startedRuns = [...runs, ...ancestorRuns.flatMap((records) => records.runs)].filter(
+        (run) => visibleRunIds.has(run.id) && run.startedAt !== null,
+      );
       const providers = yield* providerRegistry.getProviders;
-      const producedBy = Arr.dedupeWith(
-        (runSelections.length > 0 ? runSelections : [thread.modelSelection]).map(
-          ({ instanceId, model }) => {
+      const producers = (selections: ReadonlyArray<ModelSelection>) =>
+        Arr.dedupeWith(
+          selections.map(({ instanceId, model }) => {
             // The instance's displayName is a user label (often an account), not the harness.
             // Default instances are named after their driver; a removed custom one names nothing.
-            const harness =
-              PROVIDER_DISPLAY_NAMES[
-                providers.find((provider) => provider.instanceId === instanceId)?.driver ??
-                  ProviderDriverKind.make(instanceId)
-              ];
-            return harness === undefined ? { model } : { model, harness };
-          },
-        ),
-        (left, right) => left.model === right.model && left.harness === right.harness,
-      );
+            const driver =
+              providers.find((provider) => provider.instanceId === instanceId)?.driver ??
+              ProviderDriverKind.make(instanceId);
+            return {
+              model,
+              harness: PROVIDER_DISPLAY_NAMES[driver],
+              coAuthor: HARNESS_CO_AUTHORS[driver],
+            };
+          }),
+          (left, right) => left.model === right.model && left.harness === right.harness,
+        );
       return {
-        producedBy,
+        producedBy: producers(
+          startedRuns.length > 0
+            ? startedRuns.map((run) => run.modelSelection)
+            : [thread.modelSelection],
+        ),
+        changedBy: producers(
+          startedRuns.filter((run) => changedRunIds.has(run.id)).map((run) => run.modelSelection),
+        ),
         history:
           selected.messages.length === 0
             ? undefined
@@ -2907,6 +2931,7 @@ export const make = Effect.gen(function* () {
       includeBranch?: boolean;
       filePaths?: readonly string[];
       settings: SourceControlTextGenerationSettings;
+      threadContext: ReturnType<typeof readThreadContext>;
     }) {
       const customCommit = parseCustomCommitMessage(input.commitMessage ?? "");
       const context = yield* gitCore.prepareCommitContext(input.cwd, input.filePaths, {
@@ -2928,6 +2953,7 @@ export const make = Effect.gen(function* () {
       }
 
       const policy = yield* resolveStylePolicy(input.cwd, input.settings);
+      const { changedBy } = yield* input.threadContext;
 
       const generated = yield* textGeneration
         .generateCommitMessage({
@@ -2936,6 +2962,7 @@ export const make = Effect.gen(function* () {
           stagedSummary: limitContext(context.stagedSummary, 8_000),
           stagedPatch: limitContext(context.stagedPatch, 50_000),
           ...(input.includeBranch ? { includeBranch: true } : {}),
+          producedBy: changedBy,
           ...(policy ? { policy } : {}),
           modelSelection: input.settings.modelSelection,
           projectId: input.settings.projectId,
@@ -2957,6 +2984,7 @@ export const make = Effect.gen(function* () {
 
   const runCommitStep = Effect.fn("runCommitStep")(function* (
     settings: SourceControlTextGenerationSettings,
+    threadContext: ReturnType<typeof readThreadContext>,
     cwd: string,
     action: "commit" | "commit_push" | "commit_push_pr",
     branch: string | null,
@@ -2999,6 +3027,7 @@ export const make = Effect.gen(function* () {
         ...(commitMessage ? { commitMessage } : {}),
         ...(filePaths ? { filePaths } : {}),
         settings,
+        threadContext,
       });
     }
     if (!suggestion) {
@@ -3324,7 +3353,7 @@ export const make = Effect.gen(function* () {
     settings: SourceControlTextGenerationSettings,
     cwd: string,
     fallbackBranch: string | null,
-    threadId: ThreadId | undefined,
+    threadContext: ReturnType<typeof readThreadContext>,
     emit: GitActionProgressEmitter,
     pushRemoteRef: { readonly remoteName: string; readonly upstreamRef: string } | undefined,
     expectedBranch: string | undefined,
@@ -3353,7 +3382,7 @@ export const make = Effect.gen(function* () {
                   yield* provider.readChangeRequestTemplate({ cwd, treeish: baseRangeRef }),
                 )
               : undefined;
-          const { history: threadContext, producedBy } = yield* readThreadContext(threadId);
+          const { history, producedBy } = yield* threadContext;
 
           return yield* textGeneration.generatePrContent({
             cwd,
@@ -3363,7 +3392,7 @@ export const make = Effect.gen(function* () {
             diffSummary: limitContext(rangeContext.diffSummary, 20_000),
             diffPatch: limitContext(rangeContext.diffPatch, 60_000),
             ...(changeRequestTemplate ? { changeRequestTemplate } : {}),
-            ...(threadContext ? { threadContext } : {}),
+            ...(history ? { threadContext: history } : {}),
             producedBy,
             ...(policy ? { policy } : {}),
             modelSelection: settings.modelSelection,
@@ -4810,6 +4839,7 @@ export const make = Effect.gen(function* () {
 
   const runFeatureBranchStep = Effect.fn("runFeatureBranchStep")(function* (
     settings: SourceControlTextGenerationSettings,
+    threadContext: ReturnType<typeof readThreadContext>,
     cwd: string,
     branch: string | null,
     recordCheckout: (branch: string) => Effect.Effect<void>,
@@ -4835,6 +4865,7 @@ export const make = Effect.gen(function* () {
       ...(filePaths ? { filePaths } : {}),
       includeBranch: true,
       settings,
+      threadContext,
     });
     if (!suggestion) {
       return yield* new GitManagerError({
@@ -4891,6 +4922,8 @@ export const make = Effect.gen(function* () {
       const wantsPr = input.action === "create_pr" || input.action === "commit_push_pr";
       // A feature branch moves the checkout on purpose; otherwise later steps keep the same branch.
       const stepBranch = input.featureBranch ? undefined : input.expectedBranch;
+      // Read at most once per action, and only when a writer needs it.
+      const threadContext = yield* Effect.cached(readThreadContext(input.threadId));
 
       const prepare = Effect.fn("runStackedAction.prepare")(function* () {
         const initialStatus = yield* gitCore.statusDetails(input.cwd, { includeNumstat: false });
@@ -4987,6 +5020,7 @@ export const make = Effect.gen(function* () {
           });
           const result = yield* runFeatureBranchStep(
             textGenerationSettings,
+            threadContext,
             input.cwd,
             initialStatus.branch,
             (branch) => Ref.set(createdBranch, branch),
@@ -5019,6 +5053,7 @@ export const make = Effect.gen(function* () {
               Effect.flatMap(() =>
                 runCommitStep(
                   textGenerationSettings,
+                  threadContext,
                   input.cwd,
                   commitAction,
                   currentBranch,
@@ -5090,7 +5125,7 @@ export const make = Effect.gen(function* () {
                     textGenerationSettings,
                     input.cwd,
                     currentBranch,
-                    input.threadId,
+                    threadContext,
                     progress.emit,
                     "pushRemote" in push && push.pushRemote && push.upstreamBranch
                       ? { remoteName: push.pushRemote, upstreamRef: push.upstreamBranch }

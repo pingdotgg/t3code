@@ -18,6 +18,8 @@ export interface CommitMessageGenerationInput {
   stagedSummary: string;
   stagedPatch: string;
   includeBranch?: boolean;
+  /** The models whose runs changed files in the thread being committed. */
+  producedBy?: ReadonlyArray<ChangeProducer> | undefined;
   policy?: TextGenerationPolicy | undefined;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;
