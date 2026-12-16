@@ -201,7 +201,7 @@ const BotKillSwitchTool = Tool.make(BOT_KILL_SWITCH_TOOL, {
 
 const BotRequestSecretTool = Tool.make(BOT_REQUEST_SECRET_TOOL, {
   description:
-    "Ask your owner for a credential in TruCode's secret card. Never ask for secrets in chat.",
+    "Ask your owner for a credential in TruHub's secret card. Never ask for secrets in chat.",
   parameters: Schema.Struct({
     keyName: TrimmedNonEmptyString,
     serviceTitle: TrimmedNonEmptyString,

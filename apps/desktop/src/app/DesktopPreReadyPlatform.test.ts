@@ -128,7 +128,7 @@ describe("DesktopPreReadyPlatform", () => {
         assert.equal(identity.desktopName, "com.trulyfree.TruCode.desktop");
         assert.include(identity.desktopEntry ?? "", "Exec=/xdg/com.trulyfree.TruCode/open-url %U");
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
-        assert.include(identity.desktopEntry ?? "", "Name=TruCode (Beta)");
+        assert.include(identity.desktopEntry ?? "", "Name=TruHub (Beta)");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/trucode;");
         assert.include(
           identity.desktopEntry ?? "",

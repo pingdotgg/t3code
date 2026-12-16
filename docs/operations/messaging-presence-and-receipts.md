@@ -7,7 +7,7 @@ new systems; keep it in step when a decision below changes.
 
 ## Boundaries
 
-- **TruCode server** (`apps/server/src/teamRelay/`) is the only party with the person's Nostr
+- **TruHub server** (`apps/server/src/teamRelay/`) is the only party with the person's Nostr
   key. It signs and sends presence, typing and receipt events, receives other people's from the
   relay, and forwards decoded state to its clients over the existing chat subscription. Clients
   never see the key or raw events.
@@ -17,7 +17,7 @@ new systems; keep it in step when a decision below changes.
   computation live in `packages/client-runtime` so mobile can use them unchanged.
 - **Team Relay** (separate repo, `Truly-Free-Inc/team-relay`) decides who may send and read each
   event. It needs the changes in [Relay work](#relay-work-not-in-this-repo) before any of this is
-  visible to anyone; until then TruCode notices the refusal and stops sending.
+  visible to anyone; until then TruHub notices the refusal and stops sending.
 - **TruSphere** owns the people directory. See [Org info](#org-info-blocked-on-trusphere).
 
 ## Event kinds
@@ -94,7 +94,7 @@ receipts and forwards none, so you can't see others' receipts either.
 
 The relay refuses every kind not in `CHANNEL_CONTENT_KINDS` (`apps/relay/src/ingest.ts`), and
 `isEphemeralKind` is defined but unused. Until the relay changes, all three features are inert
-in production; TruCode treats an `OK false` for each kind as "unsupported" for the rest of the
+in production; TruHub treats an `OK false` for each kind as "unsupported" for the rest of the
 session and sends nothing more. The relay needs:
 
 1. **Ephemeral fan-out.** For kinds 20000–29999: authenticate as today, never `insertEvent`,
@@ -112,11 +112,11 @@ session and sends nothing more. The relay needs:
 
 ## Org info (blocked on TruSphere)
 
-TruSphere has the directory (title, department, manager, photo), but nothing a TruCode server can
+TruSphere has the directory (title, department, manager, photo), but nothing a TruHub server can
 call for another person:
 
 - Every people route (`/api/v1/users/:id/profile-card`, `/users/:id/avatar`, `/orgchart/*`) uses
-  session auth (`requireAuth` / `requirePermission`). TruCode servers authenticate with NIP-98
+  session auth (`requireAuth` / `requirePermission`). TruHub servers authenticate with NIP-98
   plus a Kev binding (`requireNip98` + `requireKevPerson`), which only the Kev, connectors, bot
   broker and bot Slack routes accept.
 - Nothing maps a Nostr pubkey to a TruSphere user except `kev_key_bindings`, which is internal and
@@ -124,7 +124,7 @@ call for another person:
 - The `User` model has no timezone. `bambooHrLocation` is free text, not an IANA zone, so local
   time can't be derived.
 
-What TruSphere would need to add, so TruCode can enrich people without holding a token in the
+What TruSphere would need to add, so TruHub can enrich people without holding a token in the
 client:
 
 - `POST /api/v1/trucode/people/cards`, NIP-98 + `requireKevPerson`, body `{ "pubkeys": [...] }`
@@ -132,10 +132,10 @@ client:
   organization: `{ pubkey, name, title, department: { name }, manager: { name, title } | null,
   timeZone | null, avatarUrl | null }`. Unknown pubkeys are left out, not errors.
 - An IANA `timeZone` on `User` (synced from BambooHR or set by the person).
-- An avatar URL a TruCode server can fetch with the same NIP-98 auth (or a short-lived signed URL
+- An avatar URL a TruHub server can fetch with the same NIP-98 auth (or a short-lived signed URL
   in the card), since `/users/:id/avatar` needs a session.
 
-Once those exist, the TruCode server adds a cached lookup (TTL about 1 hour, fail soft to
+Once those exist, the TruHub server adds a cached lookup (TTL about 1 hour, fail soft to
 relay-only names when TruSphere is down or the binding is missing) and the profile popover and DM
 header show the extra lines. This change ships the popover with what the relay already knows
 (name, picture, presence, bot) so the org fields have a place to land.

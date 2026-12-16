@@ -136,12 +136,12 @@ function FocusFlow() {
             ) : stage.kind === "focus" ? (
               <>
                 <h1 className="text-3xl font-semibold tracking-tight text-foreground">
-                  <T>What will you do most in TruCode?</T>
+                  <T>What will you do most in TruHub?</T>
                 </h1>
                 <p className="mt-2.5 text-sm text-muted-foreground">
                   {connected && status?.identity
-                    ? gt`Signed in as ${{ name: status.identity.displayName }}. This picks where TruCode opens; Code, Messaging and Bots stay one click away. Change it any time in Settings → General.`
-                    : gt`This picks where TruCode opens; Code, Messaging and Bots stay one click away. Change it any time in Settings → General.`}
+                    ? gt`Signed in as ${{ name: status.identity.displayName }}. This picks where TruHub opens; Code, Messaging and Bots stay one click away. Change it any time in Settings → General.`
+                    : gt`This picks where TruHub opens; Code, Messaging and Bots stay one click away. Change it any time in Settings → General.`}
                 </p>
                 <RadioGroup
                   className="mt-6"
@@ -306,12 +306,12 @@ function ReadyStage({
       </h1>
       <p className="mt-2.5 text-sm text-muted-foreground">
         {profile === "employee"
-          ? gt`TruCode opens on Messaging. Your channels and direct messages are there.`
+          ? gt`TruHub opens on Messaging. Your channels and direct messages are there.`
           : profile === "bot_builder"
-            ? gt`TruCode opens on Bots, where you build bots, run them on this computer or on TruSphere, and watch them work.`
+            ? gt`TruHub opens on Bots, where you build bots, run them on this computer or on TruSphere, and watch them work.`
             : profile === "org_admin"
-              ? gt`TruCode opens on Messaging → People, with invites and team bot approvals.`
-              : gt`TruCode opens on Messaging → Compliance. Holds, searches and the audit log stay locked until you verify your identity again there.`}
+              ? gt`TruHub opens on Messaging → People, with invites and team bot approvals.`
+              : gt`TruHub opens on Messaging → Compliance. Holds, searches and the audit log stay locked until you verify your identity again there.`}
       </p>
       {suggests === "org-bots" || suggests === "create-bot" ? (
         <OrgBotSuggestions environmentId={environmentId} />

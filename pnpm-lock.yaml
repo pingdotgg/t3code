@@ -2988,6 +2988,9 @@ importers:
       jszip:
         specifier: 3.10.1
         version: 3.10.1
+      magic-string:
+        specifier: 0.30.21
+        version: 0.30.21
       typescript-legacy:
         specifier: npm:typescript@~6.0.3
         version: typescript@6.0.3

@@ -8,6 +8,7 @@ import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import { teamRelayBuildDefines } from "../../scripts/lib/team-relay-build-defaults.ts";
 import { extensionSlotPlugin } from "../../scripts/lib/extension-slot.ts";
+import { installIdentityBrandingTransform } from "../../scripts/lib/install-identity-branding.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
@@ -98,6 +99,7 @@ export default mergeConfig(
     pack: {
       plugins: [
         extensionSlot,
+        installIdentityBrandingTransform(),
         {
           // Every server module reads its version from this manifest import.
           name: "t3code:build-version",

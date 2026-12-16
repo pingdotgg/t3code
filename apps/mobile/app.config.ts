@@ -1,6 +1,6 @@
 import type { ExpoConfig } from "expo/config";
 
-import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+import { brandText, INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
@@ -113,7 +113,7 @@ function resolveAppVariant(value: string | undefined): AppVariant {
   }
 }
 
-// ── TruCode identity (fork): overlays upstream's VARIANT_CONFIG and `config` so merges stay easy.
+// ── TruHub identity (fork): overlays upstream's VARIANT_CONFIG and `config` so merges stay easy.
 // Extension and App Group IDs derive from the bundle ID. Builds run in TruSphere, not EAS: no
 // Expo owner or project, no OTA updates. Push config (APNs, google-services.json) is injected
 // at build time; nothing secret lives here.
@@ -172,10 +172,26 @@ function withTruCodeVariant(upstream: (typeof VARIANT_CONFIG)[AppVariant]) {
   };
 }
 
+/** Copy the OS shows from the config (permission prompts, widget descriptions). */
+function brandNativeCopy<T>(value: T): T {
+  if (typeof value === "string") return brandText(value) as T;
+  if (Array.isArray(value)) return value.map(brandNativeCopy) as T;
+  if (
+    value !== null &&
+    typeof value === "object" &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, brandNativeCopy(entry)]),
+    ) as T;
+  }
+  return value;
+}
+
 function withTruCodeIdentity(upstream: ExpoConfig): ExpoConfig {
   const { owner: _upstreamOwner, ...rest } = upstream;
   const { projectId: _upstreamProjectId, ...eas } = upstream.extra?.eas ?? {};
-  return {
+  return brandNativeCopy({
     ...rest,
     version: TRUCODE_APP_VERSION ?? upstream.version,
     updates: { enabled: false },
@@ -189,12 +205,12 @@ function withTruCodeIdentity(upstream: ExpoConfig): ExpoConfig {
       ...(TRUCODE_BUILD_NUMBER ? { versionCode: Number(TRUCODE_BUILD_NUMBER) } : {}),
     },
     extra: { ...upstream.extra, eas },
-  };
+  });
 }
-// ── end TruCode identity ────────────────────────────────────────────────────────────────────
+// ── end TruHub identity ────────────────────────────────────────────────────────────────────
 
 const variant = withTruCodeVariant(VARIANT_CONFIG[APP_VARIANT]);
-// TruCode's own scheme per variant, for TruSphere's code-only sign-in return
+// TruHub's own scheme per variant, for TruSphere's code-only sign-in return
 // (`<scheme>://auth/trusphere-return?code=&state=`). Upstream's stays first: native code reads it.
 const TRUCODE_SCHEME = {
   development: INSTALL_IDENTITY.devUrlScheme,

@@ -575,7 +575,7 @@ export default defineConfig({
           "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
           "apps/server/src/orchestration-v2/story/**/*.{ts,tsx}",
         ],
-        // TruCode's bot suites predate the rule; see docs/operations/06_trucode-fork.md.
+        // TruHub's bot suites predate the rule; see docs/operations/06_trucode-fork.md.
         excludeFiles: [...legacyMockSoupAllowlist, ...forkMockSoupAllowlist],
         rules: { "t3code/no-mock-soup-in-tests": "error" },
       },

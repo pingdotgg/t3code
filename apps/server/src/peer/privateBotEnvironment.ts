@@ -129,19 +129,19 @@ export const checkPrivateEnvironmentAccess = Effect.fn("privateBotEnvironment.ch
         return {
           definitive: true,
           code: "capability_denied",
-          message: `Unable to verify the owner of this private machine: TruCode is signed in to a different TruSphere account. Sign in with the assigned owner account in TruCode and try again. ${NO_COPY_OR_FALLBACK}`,
+          message: `Unable to verify the owner of this private machine: TruHub is signed in to a different TruSphere account. Sign in with the assigned owner account in TruHub and try again. ${NO_COPY_OR_FALLBACK}`,
         };
       case "signed_out":
         return {
           definitive: true,
           code: "capability_denied",
-          message: `Unable to verify the owner of this private machine: TruSphere sign-in is missing or revoked. Sign in to TruSphere in TruCode and try again. ${NO_COPY_OR_FALLBACK}`,
+          message: `Unable to verify the owner of this private machine: TruSphere sign-in is missing or revoked. Sign in to TruSphere in TruHub and try again. ${NO_COPY_OR_FALLBACK}`,
         };
       case "unverified":
         return {
           definitive: status.reason === "relay_unavailable",
           code: status.reason === "relay_unavailable" ? "capability_denied" : "orchestration_error",
-          message: `Unable to verify the owner of this private machine. Check your TruSphere sign-in and connection in TruCode and try again. ${NO_COPY_OR_FALLBACK}`,
+          message: `Unable to verify the owner of this private machine. Check your TruSphere sign-in and connection in TruHub and try again. ${NO_COPY_OR_FALLBACK}`,
         };
     }
   },

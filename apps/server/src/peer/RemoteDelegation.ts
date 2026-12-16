@@ -285,7 +285,7 @@ const make = Effect.gen(function* () {
         (requireAuth && provider.authStatus !== "authenticated"));
     const signInMessage = (providerLabel: string, outdated: boolean) =>
       outdated
-        ? `Sign in to the provider on the linked machine (${targetLabel}: update TruCode there if needed, then sign in under Settings → Providers for ${providerLabel}) and try again. Never copy credentials from here and do not fall back to a local or shared machine.`
+        ? `Sign in to the provider on the linked machine (${targetLabel}: update TruHub there if needed, then sign in under Settings → Providers for ${providerLabel}) and try again. Never copy credentials from here and do not fall back to a local or shared machine.`
         : `Sign in to the provider on the linked machine (${targetLabel}: Settings → Providers for ${providerLabel}) and try again. Never copy credentials from here and do not fall back to a local or shared machine.`;
     if (requested.providerInstanceId !== undefined || requested.driverKind === undefined) {
       const instanceId = requested.providerInstanceId ?? requested.inheritedInstanceId;
@@ -405,7 +405,7 @@ const make = Effect.gen(function* () {
       if (storedLink === undefined && isBot) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
-          message: `This environment is not linked to ${target.environmentId}. Check t3_environment_links and have the owner connect their private machine in TruCode if missing. Never copy credentials from here and do not fall back to a local or shared machine.`,
+          message: `This environment is not linked to ${target.environmentId}. Check t3_environment_links and have the owner connect their private machine in TruHub if missing. Never copy credentials from here and do not fall back to a local or shared machine.`,
         });
       }
       if (storedLink !== undefined) {
@@ -413,7 +413,7 @@ const make = Effect.gen(function* () {
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
             message: isBot
-              ? `The link to ${targetLabel} expired. Have the owner reconnect ${targetLabel} in TruCode and try again. Never copy credentials from here and do not fall back to a local or shared machine.`
+              ? `The link to ${targetLabel} expired. Have the owner reconnect ${targetLabel} in TruHub and try again. Never copy credentials from here and do not fall back to a local or shared machine.`
               : `The link to ${targetLabel} expired. Link it again with a new pairing code from ${targetLabel}.`,
           });
         }
@@ -421,7 +421,7 @@ const make = Effect.gen(function* () {
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
             message: isBot
-              ? `Linked environment "${targetLabel}" has read-only access and cannot run delegated tasks. Have the owner re-link ${targetLabel} with auto or full-access in TruCode and try again. Never copy credentials from here and do not fall back to a local or shared machine.`
+              ? `Linked environment "${targetLabel}" has read-only access and cannot run delegated tasks. Have the owner re-link ${targetLabel} with auto or full-access in TruHub and try again. Never copy credentials from here and do not fall back to a local or shared machine.`
               : `Linked environment "${targetLabel}" was linked with read-only access, so delegated tasks cannot run there. Link it again with auto or full-access.`,
           });
         }

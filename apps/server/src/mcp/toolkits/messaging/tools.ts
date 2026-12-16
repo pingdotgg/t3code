@@ -59,7 +59,7 @@ const dependencies = [
 ];
 
 const ContactsTool = Tool.make(MESSAGING_CONTACTS_TOOL, {
-  description: `Find people, DMs and channels in TruCode Messaging, the team chat, to message a teammate. Search by name with \`query\`. When \`ambiguous\` is true, several people match: ask the user which one rather than guessing. Then call ${MESSAGING_SEND_TOOL} with the \`personId\` or \`conversationId\`.`,
+  description: `Find people, DMs and channels in TruHub Messaging, the team chat, to message a teammate. Search by name with \`query\`. When \`ambiguous\` is true, several people match: ask the user which one rather than guessing. Then call ${MESSAGING_SEND_TOOL} with the \`personId\` or \`conversationId\`.`,
   parameters: Schema.Struct({
     query: Schema.optionalKey(
       Schema.String.check(Schema.isMaxLength(100)).annotate({
@@ -84,7 +84,7 @@ const ContactsTool = Tool.make(MESSAGING_CONTACTS_TOOL, {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
 const SendTool = Tool.make(MESSAGING_SEND_TOOL, {
-  description: `Send a TruCode Messaging message as the user, to a person (\`personId\`, opening a DM if needed) or a DM or channel they belong to (\`conversationId\`). Give exactly one. Resolve names with ${MESSAGING_CONTACTS_TOOL} first. Only send what the user asked you to send. The message is labeled as sent by an agent. Returns the message id; read replies with ${MESSAGING_READ_TOOL}.`,
+  description: `Send a TruHub Messaging message as the user, to a person (\`personId\`, opening a DM if needed) or a DM or channel they belong to (\`conversationId\`). Give exactly one. Resolve names with ${MESSAGING_CONTACTS_TOOL} first. Only send what the user asked you to send. The message is labeled as sent by an agent. Returns the message id; read replies with ${MESSAGING_READ_TOOL}.`,
   parameters: Schema.Struct({
     personId: Schema.optionalKey(PersonId),
     conversationId: Schema.optionalKey(ConversationId),
@@ -110,7 +110,7 @@ const SendTool = Tool.make(MESSAGING_SEND_TOOL, {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
 const ReadTool = Tool.make(MESSAGING_READ_TOOL, {
-  description: `Read recent TruCode Messaging messages in a DM or channel (\`conversationId\`), or the DM with a person (\`personId\`), oldest first. Pass \`afterMessageId\` (such as the id ${MESSAGING_SEND_TOOL} returned) for only newer messages, and \`waitForReplySeconds\` (up to ${MESSAGING_MAX_WAIT_SECONDS}) to wait for someone else to answer.`,
+  description: `Read recent TruHub Messaging messages in a DM or channel (\`conversationId\`), or the DM with a person (\`personId\`), oldest first. Pass \`afterMessageId\` (such as the id ${MESSAGING_SEND_TOOL} returned) for only newer messages, and \`waitForReplySeconds\` (up to ${MESSAGING_MAX_WAIT_SECONDS}) to wait for someone else to answer.`,
   parameters: Schema.Struct({
     personId: Schema.optionalKey(PersonId),
     conversationId: Schema.optionalKey(ConversationId),

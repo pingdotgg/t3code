@@ -53,6 +53,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Files marked merge=ours in .gitattributes (README, brand assets) keep the fork's copy.
+          git config merge.ours.driver true
           git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
           git fetch --no-tags upstream "$UPSTREAM_BRANCH"
           behind=$(git rev-list --count HEAD..upstream/"$UPSTREAM_BRANCH")
@@ -113,6 +115,7 @@ jobs:
           \`\`\`sh
           git fetch origin && git fetch upstream
           git switch -C ${SYNC_BRANCH} origin/${BASE}
+          git config merge.ours.driver true
           git merge upstream/${UPSTREAM_BRANCH}
           # resolve, then: vp run check:changed
           git push --force origin ${SYNC_BRANCH}

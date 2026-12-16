@@ -11,7 +11,7 @@ import { BotId, BotKind } from "./bots.ts";
 import type { RuntimeMode } from "./providerPolicy.ts";
 
 /**
- * Bot hosting, review and lifecycle contracts shared by the TruCode server, TruSphere and the
+ * Bot hosting, review and lifecycle contracts shared by the TruHub server, TruSphere and the
  * Bots UI. Types only: the RPCs and TruSphere endpoints that carry them land with WS-05/06/07.
  */
 const Pubkey = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
@@ -45,7 +45,7 @@ export const botRefKey = (ref: BotRef): string =>
     ? `local:${ref.environmentId}:${ref.botId}`
     : `trusphere:${ref.trusphereBotId}`;
 
-/** Where a bot runs: a named TruCode server, or TruSphere's always-on host. */
+/** Where a bot runs: a named TruHub server, or TruSphere's always-on host. */
 export const BotHost = Schema.Struct({
   kind: Schema.Literals(["local", "trusphere"]),
   /** The host's relay pubkey, as `TeamRelayBot.host` reports it. */

@@ -363,6 +363,24 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  // Installs named TruCode update in place: only the shown name and file names say TruHub.
+  it.effect("names the app TruHub and keeps the bundle id installs update from", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.3.2",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.equal(config.productName, "TruHub (Beta)");
+      assert.equal(config.artifactName, "TruHub-${version}-${arch}.${ext}");
+      assert.equal(config.appId, "com.trulyfree.trucode");
+    }),
+  );
+
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
     Effect.gen(function* () {
       const fuses = (platform: "mac" | "linux" | "win", target: string, signed: boolean) =>

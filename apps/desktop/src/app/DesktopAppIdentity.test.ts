@@ -176,9 +176,9 @@ describe("DesktopAppIdentity", () => {
 
           const runtimeName = calls.setName[0];
           assert.isDefined(runtimeName);
-          assert.equal(runtimeName, `TruCode ${stage}`);
+          assert.equal(runtimeName, `TruHub ${stage}`);
           assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
-          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `TruCode (${stage})`);
+          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `TruHub (${stage})`);
         }),
         { calls, environment },
       );
