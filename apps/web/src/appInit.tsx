@@ -147,13 +147,13 @@ function startDocumentTitle(router: AppRouter): void {
   let openThreadRef = readOpenThreadRef(router);
   let onGuestPage = readOnGuestPage();
   const write = async () => {
-    const m = await getMessages();
     if (getClientSettings().broadcastMode) {
       if (document.title !== APP_DISPLAY_NAME) document.title = APP_DISPLAY_NAME;
       return;
     }
+    const m = await getMessages();
     // GuestPage titles the tab after the shared thread.
-    if (onGuestPage) return;
+    if (onGuestPage || getClientSettings().broadcastMode) return;
     const thread =
       openThreadRef === null
         ? null

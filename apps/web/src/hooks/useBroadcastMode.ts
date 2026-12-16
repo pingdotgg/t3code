@@ -3,6 +3,27 @@ import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { useLayoutEffect } from "react";
 import { useClientSettings } from "./useSettings";
 
+const textBlock = "p, .line, [data-line], li, td, th, h1, h2, h3, h4, h5, h6, blockquote";
+
+function inlineText(root: Node) {
+  const parts: Array<{ node: Node; start: number; end: number }> = [];
+  let text = "";
+  function collect(node: Node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const start = text.length;
+      text += node.nodeValue;
+      parts.push({ node, start, end: text.length });
+    } else if (node !== root && isElementOfAnyWindow(node) && node.matches(textBlock)) {
+      // A nested block owns its own ranges and must not join the text on either side.
+      text += "\n";
+    } else {
+      for (let child = node.firstChild; child; child = child.nextSibling) collect(child);
+    }
+  }
+  collect(root);
+  return { text, parts };
+}
+
 const sensitive = new RegExp(
   [
     /[\w.+%-]{1,64}@[\w.-]+\.[a-z]{2,}/,
@@ -36,7 +57,7 @@ export function maskBroadcastText(doc: Document) {
   const dirty = new Set<Node>();
   function queue(node: Node) {
     if (ranges.has(node)) dirty.add(node);
-    dirty.add(node.parentElement?.closest("p, .line, [data-line]") ?? node);
+    dirty.add(node.parentElement?.closest(textBlock) ?? node);
   }
 
   function flush() {
@@ -44,7 +65,6 @@ export function maskBroadcastText(doc: Document) {
       for (const range of ranges.get(root) ?? []) mask?.delete(range);
       ranges.delete(root);
       if (!root.isConnected) continue;
-      const text = root.textContent ?? "";
       if (!mask) {
         const element = isElementOfAnyWindow(root) ? root : root.parentElement;
         element?.toggleAttribute(
@@ -53,28 +73,28 @@ export function maskBroadcastText(doc: Document) {
         );
         continue;
       }
-      if (text.search(sensitive) < 0) continue;
-      const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      let node = root.nodeType === Node.TEXT_NODE ? root : walker.nextNode();
-      let offset = 0;
+      if (root.nodeType === Node.TEXT_NODE && (root.nodeValue ?? "").search(sensitive) < 0)
+        continue;
+      const { text, parts } = inlineText(root);
       const painted: StaticRange[] = [];
+      let index = 0;
       for (const match of text.matchAll(sensitive)) {
         const end = match.index + match[0].length;
-        while (node && offset < end) {
-          const length = node.nodeValue?.length ?? 0;
-          if (offset + length > match.index && length > 0) {
+        while (index < parts.length) {
+          const part = parts[index]!;
+          if (part.start >= end) break;
+          if (part.end > match.index && part.end > part.start) {
             const range = new StaticRange({
-              startContainer: node,
-              startOffset: Math.max(0, match.index - offset),
-              endContainer: node,
-              endOffset: Math.min(length, end - offset),
+              startContainer: part.node,
+              startOffset: Math.max(0, match.index - part.start),
+              endContainer: part.node,
+              endOffset: Math.min(part.end, end) - part.start,
             });
             mask.add(range);
             painted.push(range);
           }
-          if (offset + length >= end) break;
-          offset += length;
-          node = walker.nextNode();
+          if (part.end >= end) break;
+          index++;
         }
       }
       if (painted.length) ranges.set(root, painted);
@@ -119,7 +139,7 @@ export function maskBroadcastText(doc: Document) {
       else if (change.type === "attributes") scanField(change.target);
       else {
         if (isElementOfAnyWindow(change.target)) {
-          const group = change.target.closest("p, .line, [data-line]");
+          const group = change.target.closest(textBlock);
           if (group) dirty.add(group);
         }
         change.removedNodes.forEach(visit);
