@@ -2,6 +2,7 @@ import {
   IssueOperationError,
   threadIssueKeysEqual,
   type IssueDetail,
+  type IssueError,
   type IssueRef,
   type OrchestrationV2ThreadShell,
   type ProjectId,
@@ -147,22 +148,35 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The thread's link to the target. A Linear or Jira key names its own team or project, but one
-   * linked by key before that was honored may have been stored under the project's.
+   * The thread's link to the target. A link's identity does not name a standalone tracker's
+   * workspace, where team keys repeat, so its stored URL must name the target's. A key linked
+   * before its own team was honored may be stored under the project's.
    */
-  const findLink = (thread: Pick<OrchestrationV2ThreadShell, "issues">, target: ResolvedTarget) => {
+  const findLink = Effect.fn("IssuesToolkit.findLink")(function* (
+    thread: Pick<OrchestrationV2ThreadShell, "issues">,
+    target: ResolvedTarget,
+    targetUrl: Effect.Effect<string, IssueError>,
+  ) {
     const links = thread.issues ?? [];
-    return (
-      links.find((link) => threadIssueKeysEqual(link, target)) ??
-      links.find(
+    const candidates = [
+      ...links.filter((link) => threadIssueKeysEqual(link, target)),
+      ...links.filter(
         (link) =>
           link.tracker === target.tracker &&
           link.host === target.host &&
           link.key === target.key &&
+          !threadIssueKeysEqual(link, target) &&
           link.key.toLowerCase().startsWith(`${target.scope.toLowerCase()}-`),
-      )
+      ),
+    ];
+    if (candidates.length === 0) return undefined;
+    const stored = yield* Effect.forEach(candidates, (link) =>
+      issues.issueWorkspace(link.tracker, link.url),
     );
-  };
+    if (stored.every((workspace) => workspace === undefined)) return candidates[0];
+    const workspace = yield* issues.issueWorkspace(target.tracker, yield* targetUrl);
+    return candidates.find((_, index) => workspace !== undefined && stored[index] === workspace);
+  });
 
   const readIssue = (target: ResolvedTarget) =>
     target.issue === undefined ? issues.detail(refOf(target)) : Effect.succeed(target.issue);
@@ -299,13 +313,13 @@ const make = Effect.gen(function* () {
             detail: `Project ${projectId} has no ${target.host} issue tracker for ${target.scope}.`,
           });
         }
-        const existing = findLink(thread, target);
-        if (existing !== undefined) {
-          return { ...identityOf(target), url: existing.url, alreadyLinked: true };
-        }
         // Reading the issue proves it exists and names it for the thread's row.
         const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
         const url = target.url ?? issue.url;
+        const existing = yield* findLink(thread, target, Effect.succeed(url));
+        if (existing !== undefined) {
+          return { ...identityOf(target), url: existing.url, alreadyLinked: true };
+        }
         const { alreadyLinked } = yield* threadIssues
           .link({
             threadId: thread.id,
@@ -326,7 +340,13 @@ const make = Effect.gen(function* () {
           ...input,
           projectId: input.projectId ?? thread.projectId,
         });
-        const existing = findLink(thread, target);
+        const existing = yield* findLink(
+          thread,
+          target,
+          target.url === null
+            ? issues.linkMetadata(refOf(target)).pipe(Effect.map((issue) => issue.url))
+            : Effect.succeed(target.url),
+        );
         if (existing === undefined) return { ...identityOf(target), wasLinked: false };
         const { wasLinked } = yield* threadIssues
           .unlink({ threadId: thread.id, key: existing })

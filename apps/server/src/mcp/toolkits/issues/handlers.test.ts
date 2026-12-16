@@ -573,34 +573,51 @@ describe("issue toolkit handlers", () => {
   );
 
   describe("an unbound Linear team issue", () => {
-    const url = "https://linear.app/acme/issue/OPS-7/outage";
+    const issueUrl = (workspace: string) => `https://linear.app/${workspace}/issue/OPS-7/outage`;
+    /** The project's account reaches workspace `b`; links from `a` are another account's. */
+    const linear = makeLinearTracker({
+      parseIssueUrl: (link) => {
+        const workspace = /^https:\/\/linear\.app\/([^/]+)\/issue\/OPS-7\//.exec(link.href)?.[1];
+        return workspace === undefined
+          ? null
+          : { host: "linear.app", workspace, scope: "OPS", key: "OPS-7" };
+      },
+      getIssue: ({ key }) =>
+        key === "OPS-7"
+          ? Effect.succeed({ ...detail, reactions: [], key, displayKey: key, url: issueUrl("b") })
+          : Effect.fail(
+              new IssueTrackerError({
+                tracker: LINEAR,
+                operation: "getIssue",
+                reason: "not-found",
+                detail: "Not found",
+              }),
+            ),
+    });
+    const storedLink = (scope: string, workspace: string) => ({
+      tracker: LINEAR,
+      host: "linear.app",
+      scope,
+      key: "OPS-7",
+      projectId: PROJECT_ID,
+      url: issueUrl(workspace),
+      source: "agent" as const,
+      linkedAt: "2026-08-10T00:00:00.000Z",
+      displayKey: "OPS-7",
+      title: "Outage",
+    });
+    const harnessWith = (issues: ReadonlyArray<ReturnType<typeof storedLink>>) =>
+      makeHarness({
+        trackers: [linear],
+        binding: { tracker: LINEAR, scope: "ENG" },
+        issueOverrides: null,
+        issues,
+      });
 
     it.effect("links it by key under its own team, so its URL finds the link", () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const linear = makeLinearTracker({
-            parseIssueUrl: (link) =>
-              link.href === url
-                ? { host: "linear.app", workspace: "acme", scope: "OPS", key: "OPS-7" }
-                : null,
-            getIssue: ({ key }) =>
-              key === "OPS-7"
-                ? Effect.succeed({ ...detail, reactions: [], key, displayKey: key, url })
-                : Effect.fail(
-                    new IssueTrackerError({
-                      tracker: LINEAR,
-                      operation: "getIssue",
-                      reason: "not-found",
-                      detail: "Not found",
-                    }),
-                  ),
-          });
-          const harness = yield* makeHarness({
-            trackers: [linear],
-            binding: { tracker: LINEAR, scope: "ENG" },
-            issueOverrides: null,
-          });
-
+          const harness = yield* harnessWith([]);
           expect((yield* harness.call("link_issue", { key: "OPS-7" })).alreadyLinked).toBe(false);
           const found = yield* harness.threadIssues.linkedThreads({
             tracker: LINEAR,
@@ -609,37 +626,35 @@ describe("issue toolkit handlers", () => {
             key: "OPS-7",
           });
           expect(found.threads.map((thread) => thread.id)).toEqual([THREAD_ID]);
+          const url = issueUrl("b");
           expect((yield* harness.call("link_issue", { url })).alreadyLinked).toBe(true);
           expect((yield* harness.call("unlink_issue", { url })).wasLinked).toBe(true);
         }),
       ),
     );
 
-    it.effect("finds a link stored under the bound team by an earlier version", () =>
+    it.effect("finds a link an earlier version stored under the bound team", () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const harness = yield* makeHarness({
-            trackers: [makeLinearTracker({})],
-            binding: { tracker: LINEAR, scope: "ENG" },
-            issueOverrides: null,
-            issues: [
-              {
-                tracker: LINEAR,
-                host: "linear.app",
-                scope: "ENG",
-                key: "OPS-7",
-                projectId: PROJECT_ID,
-                url,
-                source: "agent",
-                linkedAt: "2026-08-10T00:00:00.000Z",
-                displayKey: "OPS-7",
-                title: "Outage",
-              },
-            ],
-          });
+          const harness = yield* harnessWith([storedLink("ENG", "b")]);
           expect((yield* harness.call("link_issue", { key: "OPS-7" })).alreadyLinked).toBe(true);
           expect((yield* harness.call("unlink_issue", { key: "OPS-7" })).wasLinked).toBe(true);
           expect((yield* harness.call("list_thread_issues", {})).issues).toEqual([]);
+        }),
+      ),
+    );
+
+    it.effect.each([
+      ["stored under the bound team, named by URL", "ENG", { url: issueUrl("b") }],
+      ["stored under its own team, named by key", "OPS", { key: "OPS-7" }],
+    ] as const)("leaves another workspace's link %s", ([, scope, target]) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* harnessWith([storedLink(scope, "a")]);
+          expect((yield* harness.call("unlink_issue", target)).wasLinked).toBe(false);
+          expect((yield* harness.call("list_thread_issues", {})).issues).toMatchObject([
+            { url: issueUrl("a") },
+          ]);
         }),
       ),
     );
