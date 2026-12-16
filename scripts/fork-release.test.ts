@@ -13,6 +13,7 @@ const workflowStep = Schema.Struct({
   id: Schema.optional(Schema.String),
   name: Schema.optional(Schema.String),
   if: Schema.optional(Schema.String),
+  "timeout-minutes": Schema.optional(Schema.Number),
   uses: Schema.optional(Schema.String),
   with: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   run: Schema.optional(Schema.String),
@@ -775,8 +776,10 @@ it("enables macOS self-signed signing and updater artifacts only for nightly rel
     (step) => step.name === "Remove macOS signing material",
   );
   assert.equal(cleanupStep?.if, "always()");
-  assert.include(cleanupStep?.run ?? "", "sudo security remove-trusted-cert -d");
+  assert.equal(cleanupStep?.["timeout-minutes"], 2);
+  assert.include(cleanupStep?.run ?? "", "t3-fork-macos-signing.p12");
   assert.include(cleanupStep?.run ?? "", "security delete-keychain");
+  assert.notInclude(cleanupStep?.run ?? "", "remove-trusted-cert");
 
   // Execute the real macos_signing shell script for stable skip and nightly fallback paths.
   for (const [channel, expectSummary] of [
