@@ -182,23 +182,21 @@ it("shows the files a patch changed, created, moved and deleted", () => {
   assert.isBelow(prompt.length, 6_000);
 });
 
-it("shows a command's whole output while it runs, then its exit code", () => {
+it("streams a command's output as it comes, then its exit code", () => {
   const translate = makeCopilotSdkEventTranslator();
   const output = (toolCallId: string, text: string) =>
     translate(event("tool.shell_output", { toolCallId, text }));
-  const shown = (toolCallId: string, text: string) => [
-    {
-      sessionUpdate: "tool_call_update" as const,
-      toolCallId,
-      content: [{ type: "content" as const, content: { type: "text" as const, text } }],
-    },
-  ];
   translate(event("tool.execution_start", { toolCallId: "a", toolName: "bash" }));
   translate(event("tool.execution_start", { toolCallId: "b", toolName: "bash" }));
-  output("a", "one");
-  output("b", "other");
-  output("a", "\n");
-  assert.deepEqual(output("a", "two"), shown("a", "one\ntwo"));
+  translate(event("tool.execution_start", { toolCallId: "child", toolName: "bash" }, "agent-a"));
+  assert.deepEqual(output("a", "\n"), [
+    {
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: "a",
+      content: { type: "content", content: { type: "text", text: "\n" } },
+    },
+  ]);
+  assert.deepEqual(output("child", "stored with its result"), []);
 
   const marker = "<shellId: 0 completed with exit code 3>";
   const [done] = translate(
@@ -212,6 +210,16 @@ it("shows a command's whole output while it runs, then its exit code", () => {
   );
   assert.deepInclude(done, { rawOutput: { content: marker, exitCode: 3 } });
   assert.deepEqual(output("a", "late"), []);
+
+  const [failed] = translate(
+    event("tool.execution_complete", {
+      toolCallId: "b",
+      success: false,
+      shellExecution: { exitCode: 4 },
+      error: { message: "It broke." },
+    }),
+  );
+  assert.deepInclude(failed, { rawOutput: { message: "It broke.", exitCode: 4 } });
 });
 
 it("fails the main agent's running tools on abort and leaves agent tools alone", () => {

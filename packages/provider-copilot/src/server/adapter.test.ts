@@ -547,18 +547,39 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
           });
           assert.include(fake.calls, "cancel:task-1");
 
+          // Output goes to open rows as it comes; a command killed without a result keeps it.
+          const command = { toolCallId: "cmd-1" };
+          fake.emit(
+            event("tool.execution_start", {
+              ...command,
+              toolName: "bash",
+              arguments: { command: "make" },
+            }),
+          );
+          fake.emit(event("tool.shell_output", { ...command, text: "one\n" }));
+          fake.emit(event("tool.shell_output", { ...command, text: "two" }));
+          fake.emit(event("tool.execution_complete", { ...command, success: false }));
+
           // Finish the turn cleanly and verify terminal completion arrives.
           fake.emit(event("assistant.message_delta", { deltaContent: "done" }));
           fake.emit(event("assistant.idle"));
           fake.emit(event("session.idle"));
           let terminalStatus: string | undefined;
+          const liveOutput: Array<string> = [];
+          const storedOutput: Array<string | undefined> = [];
           while (terminalStatus === undefined) {
             const next = yield* Queue.take(received);
+            if (next.type === "command_output.delta") liveOutput.push(next.chunk);
+            if (next.type === "turn_item.updated" && next.turnItem.type === "command_execution") {
+              storedOutput.push(next.turnItem.output);
+            }
             if (next.type === "turn.terminal") {
               terminalStatus = next.status;
             }
           }
           assert.strictEqual(terminalStatus, "completed");
+          assert.deepEqual(liveOutput, ["one\n", "two"]);
+          assert.deepEqual(storedOutput, [undefined, "one\ntwo"]);
 
           // Exercise compaction through typed CopilotSdkControls.
           const compact = Effect.fnUntraced(function* (ordinal: number, stopAfter?: Promise<void>) {

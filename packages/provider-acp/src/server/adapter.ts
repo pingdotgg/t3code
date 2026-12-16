@@ -97,6 +97,7 @@ import {
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
   acpContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
+  boundToolCallOutputText,
   extractMcpToolCallIdentity,
   findModelConfigOption,
   makeAcpUnreadToolCalls,
@@ -1555,7 +1556,11 @@ export function acpUnfinishedStopMessage(
   }
 }
 
-function appendToolContentText(content: unknown, text: string): unknown[] {
+function appendToolContentText(
+  content: unknown,
+  text: string,
+  bound = (output: string) => output,
+): unknown[] {
   const next: unknown[] = Array.isArray(content) ? [...content] : [];
   const last = unknownRecord(next.at(-1));
   const lastContent = unknownRecord(last?.content);
@@ -1566,10 +1571,10 @@ function appendToolContentText(content: unknown, text: string): unknown[] {
   ) {
     next[next.length - 1] = {
       ...last,
-      content: { ...lastContent, text: `${lastContent.text}${text}` },
+      content: { ...lastContent, text: bound(`${lastContent.text}${text}`) },
     };
   } else {
-    next.push({ type: "content", content: { type: "text", text } });
+    next.push({ type: "content", content: { type: "text", text: bound(text) } });
   }
   return next;
 }
@@ -8435,6 +8440,38 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               // A diff chunk names files the call changes; the tracked call keeps them for policy.
               const chunkPaths = acpChangedPathsOfToolCall({ content: [update.content] });
               const namesPaths = chunkPaths === "unknown" || chunkPaths.length > 0;
+              const running = context.tools.get(update.toolCallId);
+              if (
+                text !== undefined &&
+                update.content.type === "content" &&
+                running?.kind === "execute" &&
+                running.data.rawOutput === undefined &&
+                running.status !== "completed" &&
+                running.status !== "failed" &&
+                extractMcpToolCallIdentity(running) === undefined
+              ) {
+                // Stored once, when the command ends; a snapshot per chunk grows quadratically.
+                context.tools.set(update.toolCallId, {
+                  ...running,
+                  data: {
+                    ...running.data,
+                    content: appendToolContentText(
+                      running.data.content,
+                      text,
+                      boundToolCallOutputText,
+                    ),
+                  },
+                });
+                yield* emitProviderEvent({
+                  type: "command_output.delta",
+                  driver,
+                  threadId: context.input.threadId,
+                  itemId: providerTurnItemId(`${context.nativeThreadId}:tool:${update.toolCallId}`),
+                  chunk: text,
+                });
+                yield* rearmDeferredFinalize(context);
+                break;
+              }
               if (text !== undefined || namesPaths) {
                 const stored: AcpToolCallState = context.tools.get(update.toolCallId) ?? {
                   toolCallId: update.toolCallId,

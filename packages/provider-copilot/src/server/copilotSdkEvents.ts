@@ -75,6 +75,7 @@ const TOOL_KINDS: ReadonlyMap<string, AcpSchema.ToolKind> = new Map<string, AcpS
   ["view", "read"],
   ["web_fetch", "fetch"],
   ["write_bash", "execute"],
+  ["write_powershell", "execute"],
 ]);
 
 export const PERMISSION_OPTIONS = [
@@ -190,12 +191,12 @@ function toolMeta(
   return Object.keys(meta).length === 0 ? {} : { _meta: meta };
 }
 
-// The shared adapter shows less than this; the bound only keeps a chatty command out of memory.
-const MAX_LIVE_OUTPUT = 16_000;
-
 /** Copilot closes a command's output with this line, which its own terminal hides. */
 const withoutExitMarker = (text: string, exitCode: number) =>
-  text.replace(new RegExp(`\\n?<shellId: [^>\\n]* completed with exit code ${exitCode}>\\s*$`), "");
+  text.replace(
+    new RegExp(`(?:^|\\r?\\n)<shellId: [^>\\n]* completed with exit code ${exitCode}>\\s*$`),
+    "",
+  );
 
 interface FileDiff {
   readonly change: Extract<
@@ -269,7 +270,6 @@ function copilotEditContent(
 /** Remembers each tool's input so a completed edit can report the same diff ACP does. */
 export function makeCopilotSdkEventTranslator() {
   const toolInputs = new Map<string, Record<string, unknown>>();
-  const liveOutput = new Map<string, string>();
   const openMainTools = new Set<string>();
   const toolIdentities = new Map<string, ToolIdentity>();
 
@@ -319,27 +319,20 @@ export function makeCopilotSdkEventTranslator() {
       }
       case "tool.shell_output": {
         const { toolCallId } = event.data;
-        // Output can trail in after the tool ended, and would replace its result.
-        if (!toolInputs.has(toolCallId)) return [];
-        // Copilot sends only what is new, while an ACP update replaces the tool's content.
-        const text = `${liveOutput.get(toolCallId) ?? ""}${event.data.text}`.slice(
-          -MAX_LIVE_OUTPUT,
-        );
-        liveOutput.set(toolCallId, text);
-        if (event.data.text.trim() === "") return [];
+        // Output can trail in after the tool ended. An agent's rows have no live view, so each
+        // piece would be stored; its result brings the output.
+        if (!openMainTools.has(toolCallId)) return [];
         return [
           {
-            sessionUpdate: "tool_call_update",
+            sessionUpdate: "tool_call_content_chunk",
             toolCallId,
-            content: [{ type: "content", content: { type: "text", text } }],
-            ...toolMeta(event.agentId, toolIdentities.get(toolCallId)),
+            content: { type: "content", content: { type: "text", text: event.data.text } },
           },
         ];
       }
       case "tool.execution_complete": {
         const input = toolInputs.get(event.data.toolCallId);
         toolInputs.delete(event.data.toolCallId);
-        liveOutput.delete(event.data.toolCallId);
         openMainTools.delete(event.data.toolCallId);
         const path = stringField(input, "path");
         const newText = stringField(input, "new_str");
@@ -389,7 +382,12 @@ export function makeCopilotSdkEventTranslator() {
               ? { locations: event.data.fileEdits.map(({ path }) => ({ path })) }
               : {}),
             ...(content.length === 0 ? {} : { content: [...content] }),
-            rawOutput: event.data.result === undefined ? (event.data.error ?? null) : rawOutput,
+            rawOutput:
+              event.data.result !== undefined
+                ? rawOutput
+                : exitCode === undefined
+                  ? (event.data.error ?? null)
+                  : { ...event.data.error, exitCode },
             ...toolMeta(event.agentId, identity, uiResource),
           },
         ];
@@ -411,7 +409,6 @@ export function makeCopilotSdkEventTranslator() {
         openMainTools.clear();
         return interrupted.map((toolCallId) => {
           toolInputs.delete(toolCallId);
-          liveOutput.delete(toolCallId);
           const identity = toolIdentities.get(toolCallId);
           toolIdentities.delete(toolCallId);
           return {
