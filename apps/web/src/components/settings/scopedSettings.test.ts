@@ -939,6 +939,41 @@ describe("model selections across environments", () => {
     ]);
   });
 
+  it("does not send a queued model choice after the destination account disappears", async () => {
+    const write = createScopedSettingsWriter(() => DEFAULT_SERVER_SETTINGS);
+    const blocked = Promise.withResolvers<{ _tag: "Success" }>();
+    const first = write(
+      environments,
+      (current) => planScopedSettingsPatch(named, current, { defaultAutoPull: true }),
+      () => blocked.promise,
+      vi.fn(),
+    );
+    const providers = [remote];
+    const patch = { defaultModelSelection: selection };
+    const sent: EnvironmentId[] = [];
+    const result = await write(
+      environments,
+      (current) => planScopedSettingsPatch(all, current, patch, options(providers)),
+      async ({ environmentId }) => {
+        sent.push(environmentId);
+        // Server loses the account after Laptop saves, before its own queue advances.
+        providers.length = 0;
+        blocked.resolve({ _tag: "Success" });
+        return { _tag: "Success" };
+      },
+      vi.fn(),
+    );
+    await first;
+    expect(sent).toEqual([laptop.environmentId]);
+    expect(result.savedEnvironments).toMatchObject([{ environmentId: laptop.environmentId }]);
+    expect(result.failedEnvironments).toMatchObject([
+      {
+        environmentId: server.environmentId,
+        message: expect.stringContaining("unavailable on Server"),
+      },
+    ]);
+  });
+
   it("maps each project member even when the representative is not the first member", () => {
     const plan = planScopedSettingsPatch(
       project,

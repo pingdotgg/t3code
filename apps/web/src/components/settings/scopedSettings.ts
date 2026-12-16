@@ -121,20 +121,22 @@ export function applyPendingScopedWrites<T extends ScopedSettingsEnvironment>(
   return environments.map((environment) => {
     const config = environment.serverConfig;
     if (config === null) return environment;
-    const settings = writes.reduce(
-      (current, write) =>
-        write.environmentId === environment.environmentId &&
-        pendingWriteApplies(write, config.settings)
-          ? applyServerSettingsPatch(
-              current,
-              write
-                .plan?.([{ ...environment, serverConfig: { ...config, settings: current } }])
-                .serverWrites.find((next) => next.environmentId === write.environmentId)?.patch ??
-                write.patch,
-            )
-          : current,
-      config.settings,
-    );
+    const settings = writes.reduce((current, write) => {
+      if (
+        write.environmentId !== environment.environmentId ||
+        !pendingWriteApplies(write, config.settings)
+      ) {
+        return current;
+      }
+      const replanned = write.plan?.([
+        { ...environment, serverConfig: { ...config, settings: current } },
+      ]);
+      if (replanned?.unavailableReason) return current;
+      const patch = replanned?.serverWrites.find(
+        (next) => next.environmentId === write.environmentId,
+      )?.patch;
+      return applyServerSettingsPatch(current, patch ?? write.patch);
+    }, config.settings);
     if (settings === config.settings) return environment;
     // Legacy servers read `compactIdleThreads`, so project the mode back onto it.
     const { idleCompaction: _mode, ...legacy } = settings;
@@ -748,6 +750,7 @@ export function createScopedSettingsWriter(
     plan: (environments: readonly ScopedSettingsEnvironment[]) => ScopedSettingsPlan,
     persistServer: ScopedSettingsPersistServer,
     persistClient: (patch: ClientSettingsPatch) => void,
+    onRejected?: (environmentId: EnvironmentId) => void,
   ) =>
     persistScopedSettingsPlan(
       plan(environments),
@@ -771,6 +774,7 @@ export function createScopedSettingsWriter(
           const settings = continues ? response.settings : copy;
           const replanned =
             settings === null ? null : plan(withSettings(environments, environmentId, settings));
+          if (replanned?.unavailableReason) throw new Error(replanned.unavailableReason);
           const write =
             replanned?.serverWrites.find((next) => next.environmentId === environmentId) ?? planned;
           const result = await persistServer({ environmentId, input: { patch: write.patch } });
@@ -793,7 +797,7 @@ export function createScopedSettingsWriter(
         });
         queues.set(
           environmentId,
-          save.catch(() => undefined),
+          save.catch(() => onRejected?.(environmentId)),
         );
         return save;
       },

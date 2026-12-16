@@ -114,14 +114,12 @@ function useRunScopedPlan() {
                 }),
               ),
             )
-          : await persistServer(request).catch((error: unknown) => {
-              settle(request.environmentId);
-              throw error;
-            });
+          : await persistServer(request);
         settle(request.environmentId, result._tag === "Success" ? result.value : undefined);
         return result;
       },
       persistClientSettingsPatch,
+      settle,
     ).then(({ failedEnvironments, savedEnvironments, savedEnvironmentCount }) => {
       if (failedEnvironments.length === 0) return;
       onFailed?.();
