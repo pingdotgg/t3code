@@ -6,6 +6,11 @@ import {
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
 import { KnownWorkflowRuns, makeChecksRevalidator } from "./gitHubConditionalChecks.ts";
 import { runGitHubStackAction, type GitHubStackActionError } from "./githubStackActions.ts";
+import {
+  linkGitHubPullRequestStack,
+  type GitHubStackBranchedError,
+  type GitHubStackTooTallError,
+} from "./githubStackLink.ts";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -345,6 +350,8 @@ export type GitHubPullRequestApiError =
   | GitHubBranchDeletionRefusedError
   | GitHubMergeMethodUnavailableError
   | GitHubStackActionError
+  | GitHubStackBranchedError
+  | GitHubStackTooTallError
   | GitHubRequestPolicy.GitHubApiError
   | GitHubPullRequestReadError
   | GitHubDiffCursorError
@@ -446,12 +453,13 @@ interface GitHubPullRequestListPage<Item = GitHubPullRequestListItem> {
 }
 
 /**
- * Pages of up to a hundred until `rows` have arrived or GitHub has no more. Each page asks
- * for only the rows still missing, so the last one does not overshoot.
+ * Pages of up to a hundred until `rows` have arrived, `enough` holds, or GitHub has no more.
+ * Each page asks for only the rows still missing, so the last one does not overshoot.
  */
 const collect = Effect.fn("GitHubPullRequestApi.collect")(function* <Item, E>(
   rows: number,
   page: (after: string | null, rows: number) => Effect.Effect<GitHubPullRequestListPage<Item>, E>,
+  enough: (items: ReadonlyArray<Item>) => boolean = () => false,
 ) {
   const countRows = (pages: ReadonlyArray<GitHubPullRequestListPage<Item>>) =>
     pages.reduce((total, read) => total + read.rawCount, 0);
@@ -465,7 +473,7 @@ const collect = Effect.fn("GitHubPullRequestApi.collect")(function* <Item, E>(
     const next = read.endCursor;
     if (next === null) break;
     // `truncated` also covers a cursor GitHub repeated before `rows` arrived.
-    if (seen.has(next) || countRows(pages) >= rows) {
+    if (seen.has(next) || countRows(pages) >= rows || enough(pages.flatMap((read) => read.items))) {
       truncated = true;
       break;
     }
@@ -682,6 +690,13 @@ export class GitHubPullRequestApi extends Context.Service<
     readonly getPullRequestStack: (input: {
       readonly cwd: string;
       readonly includeDetails?: boolean;
+      readonly repository: string;
+      readonly host: string;
+      readonly number: number;
+    }) => Effect.Effect<GitHubPullRequestStack | null, GitHubPullRequestApiError>;
+
+    /** Null when nothing open sits below it to stack on, or the host has no stacks. */
+    readonly linkPullRequestStack: (input: {
       readonly repository: string;
       readonly host: string;
       readonly number: number;
@@ -2176,62 +2191,58 @@ export const make = Effect.gen(function* () {
       const seenAt = new Set(input.cursor?.seenAt ?? []);
       const isSeen = (item: GitHubPullRequestListItem) =>
         item.updatedAt === input.cursor?.updatedBefore && seenAt.has(item.number);
-      // Stack badges come from their own batched read below, for the rows that stay.
+      const matches = (items: ReadonlyArray<GitHubPullRequestListItem>) =>
+        items.filter((item) => matchesUnsortedListing(item, input));
+      // Stack badges come from their own batched read below, for the rows that stay. The listing
+      // cannot filter, so it pages on past unmatched rows, up to the fallback cap.
       const read = (
         continues: boolean,
-        requestedRows = input.limit + 1 + (continues ? seenAt.size : 0),
-      ): Effect.Effect<GitHubPullRequestListBatch, GitHubPullRequestApiError> =>
-        collect(requestedRows, (after, rows) =>
-          (continues
-            ? client
-                .PullRequestSearch({
-                  q: query,
-                  first: pageRows(rows),
-                  after,
-                  stats: true,
-                })
-                .pipe(Effect.map((result) => toPage(toPullRequestRows(result.search))))
-            : client
-                .PullRequestList({
-                  owner,
-                  name,
-                  states: LIST_STATES[input.state],
-                  first: pageRows(rows),
-                  after,
-                  stats: true,
-                })
-                .pipe(
-                  Effect.map((result) =>
-                    toPage(toPullRequestRows(result.repository?.pullRequests)),
-                  ),
-                )
-          ).pipe(graphql(target)),
+      ): Effect.Effect<GitHubPullRequestListBatch, GitHubPullRequestApiError> => {
+        const requestedRows = input.limit + 1 + (continues ? seenAt.size : 0);
+        return collect(
+          continues ? requestedRows : fallbackMaxRows,
+          (after, rows) =>
+            (continues
+              ? client
+                  .PullRequestSearch({
+                    q: query,
+                    first: pageRows(rows),
+                    after,
+                    stats: true,
+                  })
+                  .pipe(Effect.map((result) => toPage(toPullRequestRows(result.search))))
+              : client
+                  .PullRequestList({
+                    owner,
+                    name,
+                    states: LIST_STATES[input.state],
+                    first: pageRows(after === null ? Math.min(rows, requestedRows) : rows),
+                    after,
+                    stats: true,
+                  })
+                  .pipe(
+                    Effect.map((result) =>
+                      toPage(toPullRequestRows(result.repository?.pullRequests)),
+                    ),
+                  )
+            ).pipe(graphql(target)),
+          (items) => !continues && matches(items).length >= input.limit,
         ).pipe(
-          Effect.flatMap(({ items: rawItems, rawCount, truncated: cutShort }) => {
-            const items = continues
-              ? rawItems.filter((item) => !isSeen(item))
-              : rawItems.filter((item) => matchesUnsortedListing(item, input));
-            if (
-              !continues &&
-              items.length < input.limit &&
-              rawCount >= requestedRows &&
-              requestedRows < fallbackMaxRows
-            ) {
-              const nextRows = Math.min(requestedRows * 2, fallbackMaxRows);
-              if (nextRows > requestedRows) return read(false, nextRows);
-            }
-            return Effect.succeed({
+          Effect.map(({ items: rawItems, rawCount, truncated: cutShort }) => {
+            const items = continues ? rawItems.filter((item) => !isSeen(item)) : matches(rawItems);
+            return {
               items: items.slice(0, input.limit),
               // Probe one raw row past the limit; malformed rows must not prematurely end paging.
               truncated:
                 cutShort ||
                 (continues
                   ? rawCount - (rawItems.length - items.length) > input.limit
-                  : items.length > input.limit || rawCount >= requestedRows),
+                  : items.length > input.limit),
               continues,
-            });
+            };
           }),
         );
+      };
       // Unindexed repositories silently return no search rows, and search can fail while the
       // listing answers. The listing cannot apply a text query or an `updated:<=` cursor.
       const listingServes = input.cursor === undefined && (input.query?.trim().length ?? 0) === 0;
@@ -2463,6 +2474,10 @@ export const make = Effect.gen(function* () {
         }),
       );
     }),
+
+    linkPullRequestStack: Effect.fn("GitHubPullRequestApi.linkPullRequestStack")((input) =>
+      linkGitHubPullRequestStack(input).pipe(Effect.provideService(GitHubRest.GitHubRest, api)),
+    ),
 
     getPullRequestConversation: Effect.fn("GitHubPullRequestApi.getPullRequestConversation")(
       function* (input, cursor) {
