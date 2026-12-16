@@ -24,12 +24,12 @@ const links = vi.hoisted(() => ({
   openChangeRequestLink: vi.fn(() => false),
   openIssueLink: vi.fn(() => true),
 }));
-const assetUrl = vi.hoisted(() => ({ current: "", lifeMs: 60 * 60_000 }));
+const assetUrl = vi.hoisted(() => ({ current: "" }));
 vi.mock("~/assets/longLivedAssetUrls", () => ({
   useLongLivedAssetUrl: () => ({
     _tag: "Success",
     url: assetUrl.current,
-    expiresAt: Date.now() + assetUrl.lifeMs,
+    expiresAt: Date.now() + 60 * 60_000,
   }),
 }));
 vi.mock("~/assets/assetUrls", () => ({
@@ -429,6 +429,20 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
     );
     if (frameCase.containScroll) expect(scroller.scrollTop).toBe(scrollTop);
     else expect(scroller.scrollTop).toBeLessThan(scrollTop);
+
+    // The same page, moved to the expanded view, scrolls its host as the browser would.
+    await screen.rerender(
+      <>
+        <div style={{ height: 600 }} />
+        <HtmlRenderDocument src={src} title="Index" onContentHeight={contentHeight} />
+        <div style={{ height: 100 }} />
+      </>,
+    );
+    await vi.waitFor(() => {
+      scroller.scrollTop = scrollTop;
+      frame.contentWindow?.postMessage({ type: "scroll-into-view", id: "top" }, "*");
+      expect(scroller.scrollTop).toBeLessThan(scrollTop);
+    });
   },
 );
 
@@ -455,34 +469,74 @@ describe("HtmlRenderFrame", () => {
     expect(livePages).toHaveLength(1);
   });
 
-  it("reloads the inline page from a fresh URL when full screen closes after the first expired", async () => {
-    const first = URL.createObjectURL(new Blob(["<p>Counter</p>"], { type: "text/html" }));
-    const fresh = URL.createObjectURL(new Blob(["<p>Counter</p>"], { type: "text/html" }));
-    using _urls = {
-      [Symbol.dispose]: () => {
-        URL.revokeObjectURL(first);
-        URL.revokeObjectURL(fresh);
-        assetUrl.lifeMs = 60 * 60_000;
+  it("keeps the page running through full screen and back", async () => {
+    const html =
+      injectHtmlRenderBootstrap(`<!doctype html><html><body><script>
+      let bumps = 0;
+      addEventListener("message", (event) => {
+        if (event.data === "bump") parent.postMessage({ bumps: ++bumps }, "*");
+      });
+    </script></body></html>`) + HTML_RENDER_ESCAPE_SCRIPT;
+    // A blob URL does not load with the query the frame adds; a data URL ignores it.
+    assetUrl.current = `data:text/html,${encodeURIComponent(html)}`;
+    const bumped = vi.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener(
+      "message",
+      (event) => {
+        if (typeof event.data?.bumps === "number") bumped(event.data.bumps);
       },
-    };
-    assetUrl.current = first;
-    assetUrl.lifeMs = 60_000;
+      { signal: listener.signal },
+    );
     await using screen = await render(
       <HtmlRenderFrame
         environmentId={EnvironmentId.make("environment")}
-        htmlRender={{ attachmentId: "counter", title: "Counter", height: 120 }}
+        htmlRender={{ attachmentId: "bumps", title: "Bumps", height: 120 }}
         threadRef={undefined}
       />,
     );
-    await screen.getByRole("button", { name: "Open full screen" }).click();
-    await expect.element(page.getByRole("dialog").getByTitle("Counter")).toBeInTheDocument();
+    const frame = screen.getByTitle("Bumps").element() as HTMLIFrameElement;
+    const bump = async (count: number) => {
+      await vi.waitFor(() => {
+        frame.contentWindow?.postMessage("bump", "*");
+        expect(bumped).toHaveBeenCalled();
+      });
+      expect(bumped).toHaveBeenLastCalledWith(count);
+      bumped.mockClear();
+    };
+    await bump(1);
 
-    assetUrl.current = fresh;
-    await page.getByRole("button", { name: "Close" }).click();
+    await screen.getByRole("button", { name: "Open full screen" }).click();
+    await expect.element(page.getByRole("dialog").getByTitle("Bumps")).toHaveFocus();
+    expect(page.getByRole("dialog").getByTitle("Bumps").element()).toBe(frame);
+    await bump(2);
+
+    await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-    const frames = [...document.querySelectorAll("iframe")];
-    expect(frames).toHaveLength(1);
-    expect(frames[0]?.src.startsWith(fresh)).toBe(true);
+    expect(screen.getByTitle("Bumps").element()).toBe(frame);
+    await bump(3);
+  });
+
+  it("opens a second copy of a page whose scroll containment cannot be switched", async () => {
+    // A page published before the switch existed reports its height and nothing else.
+    assetUrl.current = `data:text/html,${encodeURIComponent(
+      `<script>parent.postMessage(${JSON.stringify(sizeChanged(200))}, "*")</script>`,
+    )}`;
+    await using screen = await render(
+      <HtmlRenderFrame
+        environmentId={EnvironmentId.make("environment")}
+        htmlRender={{ attachmentId: "fixed", title: "Fixed", height: 120 }}
+        threadRef={undefined}
+      />,
+    );
+    const frame = screen.getByTitle("Fixed").element() as HTMLIFrameElement;
+    await vi.waitFor(() => expect(frame.getBoundingClientRect().height).toBe(200));
+
+    await screen.getByRole("button", { name: "Open full screen" }).click();
+    await expect.element(page.getByRole("dialog").getByTitle("Fixed")).toBeInTheDocument();
+    expect(page.getByRole("dialog").getByTitle("Fixed").element()).not.toBe(frame);
+    expect(frame.isConnected).toBe(true);
   });
 });
 

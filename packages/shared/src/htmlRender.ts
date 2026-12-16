@@ -14,6 +14,7 @@ import {
   OPEN_IMAGE_METHOD,
   THEME_FRAGMENT_KEY,
   CONTAIN_SCROLL_FRAGMENT_KEY,
+  CONTAIN_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_METHOD,
   FILE_PREVIEW_RESTORE_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_RESTORED_METHOD,
@@ -297,7 +298,7 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
 
 export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
 
-// Served with the fullscreen document so previously published pages get the bridge too.
+// Served with a document that can be shown full screen, so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;
 
 export function readHtmlRenderContentHeight(data: unknown): number | undefined {
@@ -448,6 +449,17 @@ export function htmlRenderThemeFragment(theme: HtmlRenderTheme): string {
 
 /** Appended after the theme fragment for a frame whose page must not scroll the host. */
 export const HTML_RENDER_CONTAIN_SCROLL_FRAGMENT = `&${CONTAIN_SCROLL_FRAGMENT_KEY}`;
+
+export function htmlRenderContainScrollMessage(contain: boolean) {
+  return { jsonrpc: "2.0", method: CONTAIN_SCROLL_METHOD, params: { contain } } as const;
+}
+
+/** Whether a page announced that the host can switch its scroll containment while it runs. */
+export function isHtmlRenderContainScrollSwitch(data: unknown): boolean {
+  if (typeof data !== "object" || data === null) return false;
+  const { jsonrpc, method } = data as Record<string, unknown>;
+  return jsonrpc === "2.0" && method === CONTAIN_SCROLL_METHOD;
+}
 
 export function htmlRenderThemeMessage(theme: HtmlRenderTheme) {
   return {

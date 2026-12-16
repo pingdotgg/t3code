@@ -8,7 +8,8 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
@@ -32,6 +33,21 @@ function rememberContentHeight(attachmentId: string, height: number) {
   if (measuredContentHeights.size > MAX_MEASURED_CONTENT_HEIGHTS) {
     const oldest = measuredContentHeights.keys().next().value;
     if (oldest !== undefined) measuredContentHeights.delete(oldest);
+  }
+}
+
+function fullscreenAssetUrl(url: string) {
+  const fullscreenUrl = new URL(url, window.location.href);
+  fullscreenUrl.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
+  return fullscreenUrl.href;
+}
+
+// moveBefore keeps the page running; a plain reinsert, the recovery here, loads it again.
+function moveFrame(frameHost: HTMLElement, slot: HTMLElement) {
+  try {
+    slot.moveBefore(frameHost, null);
+  } catch {
+    slot.append(frameHost);
   }
 }
 
@@ -67,16 +83,49 @@ export function HtmlRenderFrame(props: {
   const [loaded, setLoaded] = useState<{ src: string; expiresAt: number } | null>(null);
   const assetUrl = useLongLivedAssetUrl(loaded === null ? props.environmentId : null, resource);
   if (loaded === null && assetUrl._tag === "Success") {
-    setLoaded({ src: assetUrl.url, expiresAt: assetUrl.expiresAt });
+    // The same frame is shown full screen, so it loads the document served for that.
+    setLoaded({ src: fullscreenAssetUrl(assetUrl.url), expiresAt: assetUrl.expiresAt });
   }
   const src = loaded?.src ?? null;
   const failed = loaded === null && assetUrl._tag === "Failure";
   const refresh = useAssetUrlRefresh(props.environmentId, resource);
-  const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
+  // The page's one frame lives in an element that moves between this row and the full-screen
+  // dialog. React renders into it through a portal, so it never makes a second iframe.
+  const [frameHost] = useState(() => {
+    const host = document.createElement("div");
+    host.className = "size-full";
+    return host;
+  });
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const inlineSlot = useRef<HTMLDivElement>(null);
+  const attachInlineSlot = (slot: HTMLDivElement) => {
+    inlineSlot.current = slot;
+    if (frameHost.parentNode === null) slot.append(frameHost);
+    return () => {
+      inlineSlot.current = null;
+    };
+  };
+  // React detaches this ref before it removes the dialog, so the frame leaves while still connected.
+  const attachFullscreenSlot = (slot: HTMLDivElement) => {
+    moveFrame(frameHost, slot);
+    return () => {
+      if (inlineSlot.current?.isConnected) moveFrame(frameHost, inlineSlot.current);
+    };
+  };
+  // A page published before containment could be switched reports a height and no switch, and
+  // would stay contained in the dialog.
+  const [switchesContainment, setSwitchesContainment] = useState(false);
+  const containmentFixed = contentHeight !== undefined && !switchesContainment;
+  // With `src` the dialog loads its own copy; without, this row's frame is moved into it.
+  const [fullscreen, setFullscreen] = useState<
+    { readonly src: string } | { readonly contentHeight: number | undefined } | null
+  >(null);
+  const moved = fullscreen !== null && !("src" in fullscreen);
+  const closeFullscreen = () => setFullscreen(null);
   const { onFullscreenChange } = props;
   // Tied to the viewer's lifetime: unmounting while expanded must still release
   // the timeline's follow pin, which a close handler alone never reaches.
-  const expanded = expandedSrc !== null;
+  const expanded = fullscreen !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the parent's fullscreen pin while expanded and releases it on collapse or unmount
   useEffect(() => {
     if (!expanded) return;
@@ -88,21 +137,30 @@ export function HtmlRenderFrame(props: {
     <div ref={observeBox} className="group/html-render relative" style={{ height }}>
       {src !== null ? (
         <>
-          {/* The dialog loads its own copy, served for full screen, so this one is unloaded
-              while it is open: two copies would run the page's scripts and audio twice. */}
-          {expanded ? null : (
+          <div ref={attachInlineSlot} className="size-full" />
+          {createPortal(
             <HtmlRenderDocument
+              frameRef={frameRef}
               src={src}
               title={title}
               threadRef={props.threadRef}
-              className="block size-full"
-              containScroll
+              className={moved ? "block size-full outline-none" : "block size-full"}
+              containScroll={!moved}
+              onContainScrollSwitch={() => setSwitchesContainment(true)}
               onContentHeight={(height) => {
+                if (moved) {
+                  setFullscreen((current) =>
+                    current === null || "src" in current ? current : { contentHeight: height },
+                  );
+                  return;
+                }
                 rememberContentHeight(attachmentId, height);
                 setContentHeight(height);
               }}
               onFullscreenChange={onFullscreenChange}
-            />
+              onUnhandledEscape={moved ? closeFullscreen : undefined}
+            />,
+            frameHost,
           )}
           <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
             <SharedTooltipTrigger
@@ -112,15 +170,18 @@ export function HtmlRenderFrame(props: {
                   size="icon-xs"
                   variant="glass"
                   onClick={async () => {
+                    // Without moveBefore the page would reload on the way in and out, and a
+                    // fixed containment would follow it, so those keep a second copy.
+                    if (!containmentFixed && "moveBefore" in frameHost) {
+                      setFullscreen({ contentHeight });
+                      return;
+                    }
                     const url =
                       loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
                         ? src
                         : await refresh().catch(() => null);
-                    if (url !== null) {
-                      const fullscreenUrl = new URL(url, window.location.href);
-                      fullscreenUrl.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
-                      setExpandedSrc(fullscreenUrl.href);
-                    } else
+                    if (url !== null) setFullscreen({ src: fullscreenAssetUrl(url) });
+                    else
                       toastManager.add({
                         type: "error",
                         title: gt`Page unavailable`,
@@ -139,19 +200,25 @@ export function HtmlRenderFrame(props: {
               <Maximize2Icon className="size-3.5" />
             </SharedTooltipTrigger>
           </div>
-          {expandedSrc !== null ? (
+          {fullscreen === null ? null : "src" in fullscreen ? (
             <HtmlRenderDialog
-              src={expandedSrc}
+              src={fullscreen.src}
               htmlRender={props.htmlRender}
               threadRef={props.threadRef}
-              onClose={() => {
-                setExpandedSrc(null);
-                // The inline copy loads again now, so it needs a URL that is still valid.
-                if (loaded !== null && loaded.expiresAt - Date.now() <= MIN_URL_LIFE_MS)
-                  setLoaded(null);
-              }}
+              onClose={closeFullscreen}
             />
-          ) : null}
+          ) : (
+            <HtmlRenderDialog
+              frame={{
+                ref: frameRef,
+                slot: attachFullscreenSlot,
+                contentHeight: fullscreen.contentHeight,
+              }}
+              htmlRender={props.htmlRender}
+              threadRef={props.threadRef}
+              onClose={closeFullscreen}
+            />
+          )}
         </>
       ) : failed ? (
         <p className="flex size-full items-center justify-center text-muted-foreground text-xs">

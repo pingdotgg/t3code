@@ -6,7 +6,7 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { useGT } from "gt-react";
 import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { type RefObject, useRef, useState } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { textDirection } from "~/textDirection";
@@ -15,16 +15,26 @@ import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
-export function HtmlRenderDialog(props: {
-  readonly src: string;
-  readonly htmlRender: HtmlRenderReference;
-  readonly threadRef?: ScopedThreadRef | undefined;
-  readonly onClose: () => void;
-}) {
+/** A frame its owner moves into the dialog while it is open, instead of a second copy of the page. */
+export interface HtmlRenderDialogFrame {
+  readonly ref: RefObject<HTMLIFrameElement | null>;
+  readonly slot: (slot: HTMLDivElement) => () => void;
+  readonly contentHeight: number | undefined;
+}
+
+export function HtmlRenderDialog(
+  props: {
+    readonly htmlRender: HtmlRenderReference;
+    readonly threadRef?: ScopedThreadRef | undefined;
+    readonly onClose: () => void;
+  } & ({ readonly src: string } | { readonly frame: HtmlRenderDialogFrame }),
+) {
   const gt = useGT();
   const { title } = props.htmlRender;
   const [zoom, setZoom] = useState(1);
-  const previewRef = useRef<HTMLIFrameElement>(null);
+  const frame = "frame" in props ? props.frame : null;
+  const ownRef = useRef<HTMLIFrameElement>(null);
+  const previewRef = frame?.ref ?? ownRef;
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   // A callback ref, since the popup can mount after this component's first commit.
   const measureBox = (box: HTMLDivElement) => {
@@ -34,7 +44,8 @@ export function HtmlRenderDialog(props: {
       if (entry) setWidth(Math.round(entry.contentRect.width));
     });
   };
-  const [contentHeight, setContentHeight] = useState<number>();
+  const [ownContentHeight, setContentHeight] = useState<number>();
+  const contentHeight = frame === null ? ownContentHeight : frame.contentHeight;
   // Zoom divides the page's layout width, so the page reflows to fill the card
   // at every level, and the frame is as tall as the page so only the card scrolls.
   const height = htmlRenderFrameHeight(props.htmlRender, width / zoom, contentHeight);
@@ -62,16 +73,18 @@ export function HtmlRenderDialog(props: {
           {/* Keep the measured width fixed when a page reflows just enough to toggle the scrollbar. */}
           <div className="max-h-[min(86vh,calc(100vh-160px))] scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70">
             <div ref={measureBox}>
-              <div style={{ zoom, height }}>
-                <HtmlRenderDocument
-                  frameRef={previewRef}
-                  src={props.src}
-                  title={title}
-                  threadRef={props.threadRef}
-                  className="block size-full outline-none"
-                  onContentHeight={setContentHeight}
-                  onUnhandledEscape={props.onClose}
-                />
+              <div ref={frame?.slot} style={{ zoom, height }}>
+                {"src" in props ? (
+                  <HtmlRenderDocument
+                    frameRef={ownRef}
+                    src={props.src}
+                    title={title}
+                    threadRef={props.threadRef}
+                    className="block size-full outline-none"
+                    onContentHeight={setContentHeight}
+                    onUnhandledEscape={props.onClose}
+                  />
+                ) : null}
               </div>
             </div>
           </div>

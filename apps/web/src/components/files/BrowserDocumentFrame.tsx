@@ -14,6 +14,8 @@ import {
   type HtmlRenderShortcut,
   htmlRenderShortcutsMessage,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
+  htmlRenderContainScrollMessage,
+  isHtmlRenderContainScrollSwitch,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   htmlRenderResult,
@@ -352,9 +354,14 @@ export function HtmlRenderDocument(props: {
   readonly className?: string;
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly onContentHeight?: (height: number) => void;
-  readonly onUnhandledEscape?: () => void;
-  /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
+  readonly onUnhandledEscape?: (() => void) | undefined;
+  /**
+   * Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat.
+   * A change after load reaches only pages that report `onContainScrollSwitch`.
+   */
   readonly containScroll?: boolean | undefined;
+  /** The page takes later `containScroll` changes; it says so before it reports a height. */
+  readonly onContainScrollSwitch?: (() => void) | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
 }) {
@@ -372,6 +379,14 @@ export function HtmlRenderDocument(props: {
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the current theme to the sandboxed iframe's window
   useEffect(postTheme, [theme]);
+  const containScroll = props.containScroll === true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the sandboxed iframe's page whether its view is still the contained one
+  useEffect(() => {
+    frameRef.current?.contentWindow?.postMessage(
+      htmlRenderContainScrollMessage(containScroll),
+      "*",
+    );
+  }, [containScroll, frameRef]);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const environmentKeybindings = useAtomValue(
     serverEnvironment.configValueAtom(props.threadRef?.environmentId ?? null),
@@ -462,6 +477,10 @@ export function HtmlRenderDocument(props: {
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
+    if (isHtmlRenderContainScrollSwitch(event.data)) {
+      props.onContainScrollSwitch?.();
+      return;
+    }
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
       props.onContentHeight?.(height);

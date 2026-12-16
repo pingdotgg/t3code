@@ -9,6 +9,8 @@ export const OPEN_IMAGE_METHOD = "t3/notifications/open-image";
 export const THEME_FRAGMENT_KEY = "t3-theme";
 
 export const CONTAIN_SCROLL_FRAGMENT_KEY = "t3-contain-scroll";
+// A page posts this once to say it takes the same method, with `params.contain`, from its host.
+export const CONTAIN_SCROLL_METHOD = "t3/notifications/contain-scroll";
 
 export const FILE_PREVIEW_SCROLL_METHOD = "t3/notifications/file-preview-scroll";
 export const FILE_PREVIEW_RESTORE_SCROLL_METHOD = "t3/file-preview/restore-scroll";

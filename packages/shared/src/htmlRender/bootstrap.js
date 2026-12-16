@@ -3,6 +3,7 @@ import { containedScrollIntoView } from "./scrollIntoView.js";
 import { listenForShortcuts } from "./shortcuts.js";
 import {
   CONTAIN_SCROLL_FRAGMENT_KEY,
+  CONTAIN_SCROLL_METHOD,
   HOST_CONTEXT_CHANGED_METHOD,
   OPEN_LINK_METHOD,
   SIZE_CHANGED_METHOD,
@@ -127,7 +128,21 @@ if (sheet) {
     true,
   );
   if (window.parent !== window) {
+    // The host moves an inline frame into its full-screen view and back, and only the inline
+    // view is contained.
+    const nativeScrollIntoView = Element.prototype.scrollIntoView;
     if (containScroll) Element.prototype.scrollIntoView = containedScrollIntoView;
+    window.addEventListener("message", ({ source, data }) => {
+      if (
+        source === window.parent &&
+        data?.jsonrpc === "2.0" &&
+        data.method === CONTAIN_SCROLL_METHOD
+      ) {
+        Element.prototype.scrollIntoView =
+          data.params?.contain === true ? containedScrollIntoView : nativeScrollIntoView;
+      }
+    });
+    window.parent.postMessage({ jsonrpc: "2.0", method: CONTAIN_SCROLL_METHOD }, "*");
     reportHeight();
     listenForImages((message) => window.parent.postMessage(message, "*"));
     listenForShortcuts();
