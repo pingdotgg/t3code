@@ -998,7 +998,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               <ThreadInspectorPreviewContext.Provider
                 value={canUseInspectorColumn ? openInspectorPreview : null}
               >
-                <ThreadAgentsScreen inspector={{ environmentId, threadId }} />
+                <ThreadAgentsScreen
+                  key={`${environmentId}:${threadId}`}
+                  inspector={{ environmentId, threadId }}
+                />
               </ThreadInspectorPreviewContext.Provider>
             ),
           },
