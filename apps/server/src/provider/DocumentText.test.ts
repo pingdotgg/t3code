@@ -585,7 +585,11 @@ describe("DocumentText", () => {
             "OEBPS/book.opf":
               '<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/></manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>',
             "OEBPS/b.xhtml":
-              '<!DOCTYPE html><html><head><title>My Novel</title></head><body><h1>First chapter</h1><p>Map: <img src="map.png" alt="North &amp; south piers"/>.</p><table><tr><th>Heading</th><th>Total</th></tr><tr><td>Value</td><td>731</td></tr></table><p hidden="">Draft note</p><p style="display:none!important">Hidden styled</p><template><p>Template text</p></template></body></html>',
+              '<!DOCTYPE html><html><head><title>My Novel</title></head><body><h1>First chapter</h1><p>Map: <img src="map.png" alt="North &amp; south piers"/>.</p><table><tr><th>Heading</th><th>Total</th></tr><tr><td>Value</td><td>731</td></tr></table><p hidden="">Draft note</p><p style="display:none!important">Hidden styled</p><template><p>Template text</p></template>' +
+              '<p>Use <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mfrac><mn>1</mn><mn>2</mn></mfrac><annotation encoding="application/x-tex">\\frac{1}{2}</annotation></semantics></math> cup per batch.</p>' +
+              '<p>Add <m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mn>2</m:mn><m:mfrac><m:mrow><m:mn>1</m:mn></m:mrow><m:mrow><m:mi>x</m:mi><m:mo>+</m:mo><m:mn>4</m:mn></m:mrow></m:mfrac><m:mtext>kg</m:mtext></m:math>.</p>' +
+              '<p>Choose <math xmlns="http://www.w3.org/1998/Math/MathML"><mo>(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></math> ways.</p>' +
+              "</body></html>",
             "OEBPS/a.xhtml":
               '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p></body></html>',
           },
@@ -595,10 +599,13 @@ describe("DocumentText", () => {
             "Map: North & south piers.",
             "Heading\tTotal",
             "Value\t731",
+            "Use 1/2 cup per batch.",
+            "Add 2 1/(x+4) kg.",
+            "Choose (n, k) ways.",
             "## Chapter 2",
             'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
           ],
-          absent: ["My Novel", "Draft note", "Hidden styled", "Template text"],
+          absent: ["My Novel", "Draft note", "Hidden styled", "Template text", "\\frac{1}{2}"],
         },
         {
           ext: "docx",
@@ -636,9 +643,13 @@ describe("DocumentText", () => {
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
           if (["pptx", "xlsx"].includes(item.ext))
             NodeFS.writeFileSync(path + ".txt", "Stale text");
-          if (item.ext === "epub") NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
-          expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
-          expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(extracted);
+          if (item.ext === "epub") {
+            NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
+            NodeFS.writeFileSync(path + "-v2.txt", "Use 12 cup per batch.");
+          }
+          const sidecar = item.ext === "epub" ? path + "-v3.txt" : extractedTextPath(path);
+          expect(yield* documents.ensure(path)).toBe(sidecar);
+          expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
         }
 
         if (caseIndex === 0) {
