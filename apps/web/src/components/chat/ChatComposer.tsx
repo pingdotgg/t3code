@@ -3892,8 +3892,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const finishPastedSecret = (text: string | null) => {
     const pending = pastedSecret;
     setPastedSecret(null);
-    // Another thread or a new question took the composer meanwhile; the key is still on the clipboard.
-    if (pending === null || text === null || pending.owner !== pastedSecretOwner()) return;
+    // Another thread or a new question took the composer meanwhile, or a save resolved after this
+    // view unmounted (its promptRef is stale); the key is still on the clipboard.
+    if (
+      !composerMountedRef.current ||
+      pending === null ||
+      text === null ||
+      pending.owner !== pastedSecretOwner()
+    ) {
+      return;
+    }
     if (pending.selection === null) {
       // Like a direct paste, a draft ending in a code block takes the text inside the block.
       const data = new DataTransfer();
