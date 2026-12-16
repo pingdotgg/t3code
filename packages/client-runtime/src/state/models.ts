@@ -21,7 +21,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { mFallback, msg, type Msg } from "gt-i18n";
+import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
@@ -505,7 +505,7 @@ export function workingDurationShownMs(elapsedMs: number): number {
 
 export function formatWorkingDurationLabel(
   elapsedMs: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   short = false,
 ): string {
   const seconds = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 1000)) : 0;

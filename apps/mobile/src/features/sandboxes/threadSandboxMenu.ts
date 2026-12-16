@@ -4,10 +4,10 @@ import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { equals } from "effect/Equal";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { sandboxNameScriptAtom } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
@@ -79,6 +79,7 @@ export async function wakeThreadSandbox(environmentId: EnvironmentId) {
   try {
     const result = await wakeSandboxEnvironmentForUnsettle(environmentId);
     if (result.status === "failed" || result.status === "not-wakeable") {
+      const m = await getMessages();
       Dialog.alert(
         m(msg`Could not wake ${{ sandbox: sandbox.label }}`),
         result.status === "failed"

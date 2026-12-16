@@ -106,9 +106,8 @@ function Chip(props: {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{
         height: 32,
         justifyContent: "center",

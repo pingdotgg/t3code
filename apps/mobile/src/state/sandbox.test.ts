@@ -1,8 +1,8 @@
-import { m } from "../i18n/messages";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ProjectId, type SandboxEnsureEvent, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { mSource } from "gt-react-native";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
@@ -380,7 +380,7 @@ describe("sandboxes in direct mode", () => {
         canWake,
         canShowDetails: true,
       });
-      expect(threadSandboxMenuActions(sandbox, m).map((item) => item.id)).toEqual(
+      expect(threadSandboxMenuActions(sandbox, mSource).map((item) => item.id)).toEqual(
         canWake ? ["wake-sandbox", "manage-sandbox"] : ["manage-sandbox"],
       );
       expect(mocks.fetch).not.toHaveBeenCalled();

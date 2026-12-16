@@ -24,8 +24,9 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import { Atom } from "effect/reactivity";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
@@ -50,10 +51,11 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { filterGroup, filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { rem, useTextRoles } from "../../ui/typography.ts";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
-import { Note, SettingsPage } from "./controls.tsx";
+import { Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
 
 const orchestration = createOrchestrationEnvironmentAtoms(connectionAtomRuntime, {
   shellState: environmentShell.stateValueAtom,
@@ -289,9 +291,70 @@ function swipeActions(
   ];
 }
 
+/** A row of an archived project's card, cut at the card's rounded ends. */
+function ArchivedThreadRow(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly environmentLabel: string | undefined;
+  readonly canAct: boolean;
+  readonly first: boolean;
+  readonly last: boolean;
+  readonly nowMs: number;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { thread } = props;
+  const subtitle = [props.environmentLabel, thread.branch].filter((part): part is string =>
+    Boolean(part),
+  );
+  const key = `${thread.environmentId}:${thread.id}`;
+  const row = (
+    <GroupedRow
+      icon="archivebox.fill"
+      iconColor={theme.iconMuted}
+      title={thread.title}
+      {...(subtitle.length === 0 ? {} : { subtitle: subtitle.join(" · ") })}
+      detail={relativeTime(thread.archivedAt ?? thread.updatedAt, props.nowMs)}
+      onPress={() => void openThreadActions(thread)}
+    />
+  );
+  const radius = Platform.OS === "android" ? 28 : 24;
+  return (
+    <View layout={{ paddingBottom: props.last ? SETTINGS_SECTION_GAP : 0 }}>
+      <View
+        layout={{ overflow: "hidden" }}
+        style={{
+          background: theme.groupedCard,
+          cornerRadius: props.first || props.last ? radius : 0,
+          maskedCorners: [
+            ...(props.first ? (["topLeft", "topRight"] as const) : []),
+            ...(props.last ? (["bottomLeft", "bottomRight"] as const) : []),
+          ],
+        }}
+      >
+        {props.canAct ? (
+          <SwipeActions
+            actions={swipeActions(thread, m)}
+            resetKey={key}
+            background={theme.groupedCard}
+            onAction={async (id) => {
+              if (id === "unarchive") return runThreadAction("unarchive", thread);
+              return confirmDelete(thread);
+            }}
+          >
+            {row}
+          </SwipeActions>
+        ) : (
+          row
+        )}
+      </View>
+    </View>
+  );
+}
+
 /** apps/mobile's Archive page: archived threads on every saved environment, with unarchive. */
 export function ArchiveScreen() {
   const theme = useTheme();
+  const size = useTextRoles();
   const m = useMessages();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const script = useAtomValue(sandboxNameScriptAtom);
@@ -388,13 +451,17 @@ export function ArchiveScreen() {
         filters={menu}
       />
       <SettingsPage
+        lazy
+        gap={0}
         refreshControl={{ refreshing: archive.isLoading && groups.length > 0, onRefresh: refresh }}
       >
         {archive.error === null ? null : (
-          <GroupedSection key="error" title={m(msg("Could not load every archive"))}>
-            <GroupedRow title={archive.error} tint={theme.danger} />
-            <GroupedRow icon="arrow.clockwise" title={m(msg("Try again"))} onPress={refresh} />
-          </GroupedSection>
+          <View key="error" layout={{ paddingBottom: SETTINGS_SECTION_GAP }}>
+            <GroupedSection title={m(msg("Could not load every archive"))}>
+              <GroupedRow title={archive.error} tint={theme.danger} />
+              <GroupedRow icon="arrow.clockwise" title={m(msg("Try again"))} onPress={refresh} />
+            </GroupedSection>
+          </View>
         )}
         {groups.length === 0 ? (
           archive.isLoading ? (
@@ -414,53 +481,41 @@ export function ArchiveScreen() {
         ) : (
           groups.map((group) => {
             const environmentLabel = displayLabels.get(group.project.environmentId);
+            // One List cell per row, so a large archive only mounts the rows on screen.
             return (
-              <GroupedSection
-                key={group.key}
-                title={
-                  environmentLabel === undefined
+              <Fragment key={group.key}>
+                <Text
+                  key="title"
+                  fontSize={size("footnote")}
+                  fontWeight="medium"
+                  color={theme.muted}
+                  layout={{
+                    paddingLeft: Platform.OS === "android" ? 16 : rem(0.5),
+                    paddingBottom: rem(0.5),
+                  }}
+                >
+                  {environmentLabel === undefined
                     ? group.project.title
-                    : `${group.project.title} · ${environmentLabel}`
-                }
-              >
-                {group.threads.map((thread) => {
-                  const subtitle = [environmentLabel, thread.branch].filter(
-                    (part): part is string => Boolean(part),
-                  );
-                  const key = `${thread.environmentId}:${thread.id}`;
+                    : `${group.project.title} · ${environmentLabel}`}
+                </Text>
+                {group.threads.map((thread, index) => {
                   const scope = operateScopes.get(thread.environmentId);
                   const canOperate =
                     scope?.canOperate ??
                     readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
-                  const canAct = canOperate || (scope?.canLocalArchiveOrDelete ?? false);
-                  const row = (
-                    <GroupedRow
-                      key={key}
-                      icon="archivebox.fill"
-                      iconColor={theme.iconMuted}
-                      title={thread.title}
-                      {...(subtitle.length === 0 ? {} : { subtitle: subtitle.join(" · ") })}
-                      detail={relativeTime(thread.archivedAt ?? thread.updatedAt, nowMs)}
-                      onPress={() => void openThreadActions(thread)}
+                  return (
+                    <ArchivedThreadRow
+                      key={`${thread.environmentId}:${thread.id}`}
+                      thread={thread}
+                      environmentLabel={environmentLabel}
+                      canAct={canOperate || (scope?.canLocalArchiveOrDelete ?? false)}
+                      first={index === 0}
+                      last={index === group.threads.length - 1}
+                      nowMs={nowMs}
                     />
                   );
-                  if (!canAct) return row;
-                  return (
-                    <SwipeActions
-                      key={key}
-                      actions={swipeActions(thread, m)}
-                      resetKey={key}
-                      background={theme.groupedCard}
-                      onAction={async (id) => {
-                        if (id === "unarchive") return runThreadAction("unarchive", thread);
-                        return confirmDelete(thread);
-                      }}
-                    >
-                      {row}
-                    </SwipeActions>
-                  );
                 })}
-              </GroupedSection>
+              </Fragment>
             );
           })
         )}

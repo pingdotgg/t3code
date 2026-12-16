@@ -9,7 +9,7 @@
     "jose": "catalog:"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20260601.1",
+    "@cloudflare/workers-types": "catalog:",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }

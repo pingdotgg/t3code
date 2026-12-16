@@ -19,6 +19,7 @@ import {
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   sidebarRowItemForms,
+  sidebarRowLayoutEditedAt,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
   type SidebarRowItemForm,
@@ -53,11 +54,11 @@ import {
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
 import {
-  ThreadListV2Row,
+  ThreadListRow,
   threadRowItemNode,
   useThreadRowMetrics,
   type ThreadRowItemContent,
-} from "../threads/thread-list-v2-items";
+} from "../threads/thread-list-items";
 import { resolveThreadProviderInstance } from "../threads/thread-provider-instance";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -213,6 +214,9 @@ function HeightSketch(props: { readonly sameHeight: boolean }) {
   );
 }
 
+const editedAt = (current: { readonly threadRowLayoutSetAt?: string }) =>
+  sidebarRowLayoutEditedAt(current.threadRowLayoutSetAt ?? "", new Date().toISOString());
+
 export function SettingsThreadRowsRouteScreen() {
   const gt = useGT();
   const m = useMessages();
@@ -288,6 +292,7 @@ export function SettingsThreadRowsRouteScreen() {
           ),
           MOBILE_DEFAULT_STORED_LAYOUT,
         ),
+        threadRowLayoutSetAt: editedAt(current),
       }),
     });
   };
@@ -372,7 +377,7 @@ export function SettingsThreadRowsRouteScreen() {
               showsVerticalScrollIndicator
             >
               {samples.map((sample, index) => (
-                <ThreadListV2Row
+                <ThreadListRow
                   key={sample.thread.id}
                   preview
                   thread={sample.thread}
@@ -493,7 +498,12 @@ export function SettingsThreadRowsRouteScreen() {
             fullWidth
             disabled={!ready || isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)}
             onPress={() => {
-              void save({ threadRowLayout: {} });
+              void save({
+                transform: (current) => ({
+                  threadRowLayout: {},
+                  threadRowLayoutSetAt: editedAt(current),
+                }),
+              });
             }}
           />
         </View>
@@ -642,10 +652,10 @@ function ItemFormSheet(props: {
                   >
                     {props.token.id === "title" ? (
                       <View className="flex-1">
-                        {threadRowItemNode({ ...props.token, form }, props.content)}
+                        {threadRowItemNode({ ...props.token, form }, props.content, m)}
                       </View>
                     ) : (
-                      threadRowItemNode({ ...props.token, form }, props.content)
+                      threadRowItemNode({ ...props.token, form }, props.content, m)
                     )}
                   </View>
                 </View>

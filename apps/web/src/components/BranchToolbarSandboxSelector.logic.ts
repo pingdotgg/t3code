@@ -8,11 +8,11 @@ import {
   sandboxNameProblem,
 } from "@t3tools/client-runtime/state/sandbox-logic";
 import { displaySandboxName, type SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
-import { msg } from "gt-react";
+import { msg, mSource } from "gt-react";
 
 import type { DraftSandboxTarget } from "../composerDraftStore";
 import { displaySandboxLabel } from "../state/sandbox.logic";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import type { SandboxDispatchMode, SandboxDispatchPhase } from "./chat/SandboxSetupBanner";
 
 export {
@@ -35,7 +35,7 @@ export function normalizeDraftSandboxTarget(
 
 export function validateDraftSandboxName(
   name: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const problem = sandboxNameProblem(name);
   if (problem === "too-long") {
@@ -85,7 +85,7 @@ export function summarizeSandboxTarget(
     readonly sandboxes: ReadonlyArray<SandboxEntry>;
     readonly defaultProfile: string | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): SandboxTriggerSummary {
   const { target, sandboxes, defaultProfile } = input;
   if (target.mode === "local") {
@@ -201,7 +201,7 @@ export function resolveRunTargetTriggerSummary(
     readonly activeSandboxEnvironmentFallback?: { readonly label: string } | null | undefined;
     readonly sandboxNameScript: SandboxNameScript;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): RunTargetTriggerSummary {
   const {
     target,
@@ -304,7 +304,7 @@ export interface SandboxLaunchTriggerState {
 export function resolveSandboxLaunchTriggerLabel(
   state: SandboxLaunchTriggerState,
   sandboxNameScript: SandboxNameScript,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { readonly label: string; readonly suffix: string | null; readonly tooltip: string } {
   const sandboxName = state.sandboxName?.trim() || null;
   const sandbox = sandboxName ? displaySandboxName(sandboxName, sandboxNameScript) : null;

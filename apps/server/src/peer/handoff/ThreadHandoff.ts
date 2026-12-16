@@ -1019,32 +1019,32 @@ const make = Effect.gen(function* () {
   const start_: ThreadHandoff["Service"]["start_"] = () =>
     forkParked(
       Effect.gen(function* () {
-        const snapshot = yield* projections.getShellSnapshot().pipe(Effect.option);
+        const snapshot = yield* projections.getPendingHandoffSnapshot().pipe(Effect.option);
         // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
         yield* Effect.forEach(
-          Option.match(snapshot, {
-            onNone: () => [],
-            onSome: (shells) =>
-              shells.threads.filter(
-                (shell) =>
-                  shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
-              ),
-          }),
-          (shell) =>
-            shell.handoff?.state === "departing" && shell.handoff.clientBrokered === true
-              ? setHandoff(
-                  shell.id,
-                  "departing",
-                  {
-                    state: "failed",
-                    handoffId: shell.handoff.handoffId,
-                    environmentId: shell.handoff.environmentId,
-                    label: shell.handoff.label,
-                    lastError: "The move was interrupted before finishing. Try moving again.",
-                  },
-                  "interrupted-client-move",
-                ).pipe(Effect.ignoreCause({ log: true }))
-              : settle(shell.id).pipe(Effect.forkIn(handoffs)),
+          Option.getOrUndefined(snapshot)?.threadIds ?? [],
+          (threadId) =>
+            threads.getThreadRecords(threadId, []).pipe(
+              Effect.flatMap(({ thread }) => {
+                const handoff = thread.handoff;
+                return handoff?.state === "departing" && handoff.clientBrokered === true
+                  ? setHandoff(
+                      threadId,
+                      "departing",
+                      {
+                        state: "failed",
+                        handoffId: handoff.handoffId,
+                        environmentId: handoff.environmentId,
+                        label: handoff.label,
+                        lastError: "The move was interrupted before finishing. Try moving again.",
+                      },
+                      "interrupted-client-move",
+                    )
+                  : settle(threadId);
+              }),
+              Effect.ignoreCause({ log: true }),
+              Effect.forkIn(handoffs),
+            ),
           { discard: true },
         );
         // Turns that ended from the snapshot on, during that sweep included, still settle.

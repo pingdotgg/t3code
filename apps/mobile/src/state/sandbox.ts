@@ -59,12 +59,11 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import { fetch as expoFetch, type FetchRequestInit } from "expo/fetch";
-import { msg } from "gt-react-native";
+import { type M, getMessages, msg } from "gt-react-native";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectPairingUrl } from "../connection/onboarding";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { m } from "../i18n/messages";
 import { uuidv4 } from "../lib/uuid";
 import { appAtomRegistry } from "./atom-registry";
 import { waitForProject } from "./entities";
@@ -134,6 +133,7 @@ export async function signInToControlPlane(options: {
 }): Promise<SandboxControlPlaneSignInState> {
   const url = normalizeSandboxControlPlaneUrl(savedPreferences().sandboxControlPlaneUrl);
   if (url === null) {
+    const m = await getMessages();
     throw new SandboxOperationError({
       message: m(msg("Set a control plane in Settings → Sandboxes first.")),
     });
@@ -426,12 +426,14 @@ const controlPlaneFetch: ControlPlaneFetch = (url, init) =>
 async function requireControlPlane(): Promise<SandboxControlPlane> {
   const url = normalizeSandboxControlPlaneUrl(savedPreferences().sandboxControlPlaneUrl);
   if (url === null) {
+    const m = await getMessages();
     throw new SandboxOperationError({
       message: m(msg("Set a control plane in Settings → Sandboxes to manage sandboxes from here.")),
     });
   }
   const controlPlane = await controlPlaneSignIns.controlPlane(url).catch(() => null);
   if (!controlPlane) {
+    const m = await getMessages();
     throw new SandboxOperationError({
       message: m(msg`Sign in to the control plane at ${{ url }} to manage sandboxes from here.`),
     });
@@ -677,6 +679,7 @@ function waitForAtom(atom: Atom.Atom<boolean>, timeoutMs: number): Promise<boole
 function commandFailureMessage(
   result: Parameters<typeof squashAtomCommandFailure>[0],
   fallback: string,
+  m: M,
 ): string {
   return thrownErrorMessage(squashAtomCommandFailure(result), m) ?? fallback;
 }
@@ -691,10 +694,11 @@ function settleSandboxStream<Event extends { readonly stage: string; readonly me
     readonly failed: string;
     readonly incomplete: string;
   },
+  m: M,
 ): Event {
   if (result._tag === "Failure") {
     if (isAtomCommandInterrupted(result) || input.signal?.aborted) throw new SandboxCancelled({});
-    throw new Error(commandFailureMessage(result, input.failed));
+    throw new Error(commandFailureMessage(result, input.failed, m));
   }
   const event = input.ready ?? Option.getOrUndefined(result.value) ?? input.last;
   if (!event) throw new Error(input.incomplete);
@@ -741,13 +745,18 @@ export async function streamSandboxEnsure(input: {
     },
     { label: sandboxEnvironment.ensure.label, reportFailure: false, reportDefect: true },
   );
-  const event = settleSandboxStream(result, {
-    signal: input.signal,
-    ready,
-    last,
-    failed: m(msg("Could not start or connect to the sandbox.")),
-    incomplete: m(msg("The sandbox did not become ready with a connection.")),
-  });
+  const m = await getMessages();
+  const event = settleSandboxStream(
+    result,
+    {
+      signal: input.signal,
+      ready,
+      last,
+      failed: m(msg("Could not start or connect to the sandbox.")),
+      incomplete: m(msg("The sandbox did not become ready with a connection.")),
+    },
+    m,
+  );
   invalidateSandboxStatus(input.environmentId, true);
   if (!event.connection)
     throw new Error(m(msg("The sandbox did not become ready with a connection.")));
@@ -847,7 +856,7 @@ async function reconnectExistingCatalogEntry(input: {
       if (isAtomCommandInterrupted(enabled) || input.signal?.aborted) {
         throw new SandboxCancelled({});
       }
-      throw new Error(commandFailureMessage(enabled, input.retryErrorMessage));
+      throw new Error(commandFailureMessage(enabled, input.retryErrorMessage, await getMessages()));
     }
     return;
   }
@@ -867,7 +876,7 @@ async function reconnectExistingCatalogEntry(input: {
       if (isAtomCommandInterrupted(retried) || input.signal?.aborted) {
         throw new SandboxCancelled({});
       }
-      throw new Error(commandFailureMessage(retried, input.retryErrorMessage));
+      throw new Error(commandFailureMessage(retried, input.retryErrorMessage, await getMessages()));
     }
   }
 }
@@ -903,7 +912,9 @@ async function ensureRelayCatalogConnection(input: {
       if (isAtomCommandInterrupted(registered) || input.signal?.aborted) {
         throw new SandboxCancelled({});
       }
-      throw new Error(commandFailureMessage(registered, input.registerErrorMessage));
+      throw new Error(
+        commandFailureMessage(registered, input.registerErrorMessage, await getMessages()),
+      );
     }
     return;
   }
@@ -933,6 +944,7 @@ async function runWakeExistingSandboxEnvironment(input: {
     },
   });
   const sandboxName = ready.sandboxName ?? input.sandboxName;
+  const m = await getMessages();
 
   let didRelayWake = false;
   if (ready.connection.kind === "relay") {
@@ -963,7 +975,9 @@ async function runWakeExistingSandboxEnvironment(input: {
         { label: connectPairingUrl.label, reportFailure: false, reportDefect: true },
       );
       if (paired._tag !== "Success") {
-        throw new Error(commandFailureMessage(paired, m(msg("Could not pair with the sandbox."))));
+        throw new Error(
+          commandFailureMessage(paired, m(msg("Could not pair with the sandbox.")), m),
+        );
       }
     }
   } else {
@@ -1078,6 +1092,7 @@ async function connectAndPrepareSandboxEnvironment(input: {
 }): Promise<PreparedSandboxWorkspace> {
   const { connection, sandboxName, signal } = input;
   throwIfAborted(signal);
+  const m = await getMessages();
   input.onStage?.(m(msg`Connecting to ${{ sandbox: sandboxDisplayName(sandboxName) }}…`));
 
   const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
@@ -1118,7 +1133,9 @@ async function connectAndPrepareSandboxEnvironment(input: {
         if (isAtomCommandInterrupted(paired) || signal?.aborted) {
           throw new SandboxCancelled({});
         }
-        throw new Error(commandFailureMessage(paired, m(msg("Could not pair with the sandbox."))));
+        throw new Error(
+          commandFailureMessage(paired, m(msg("Could not pair with the sandbox.")), m),
+        );
       }
       environmentId = paired.value;
     } else {
@@ -1201,7 +1218,7 @@ async function connectAndPrepareSandboxEnvironment(input: {
     const raced = findProject();
     if (raced) return { environmentId: connectedEnvironmentId, project: raced, sandboxName };
     throw new Error(
-      commandFailureMessage(created, m(msg("Could not open the workspace inside the sandbox."))),
+      commandFailureMessage(created, m(msg("Could not open the workspace inside the sandbox.")), m),
     );
   }
   const project = await raceWithAbort(
@@ -1284,6 +1301,7 @@ export async function openSandbox(input: {
 }): Promise<PreparedSandboxWorkspace | null> {
   const creating = input.rpcInput.mode === "new";
   const name = input.rpcInput.name ?? null;
+  const m = await getMessages();
   const operation = sandboxOperations.begin({
     kind: creating ? "create" : "open",
     sandboxName: name,
@@ -1326,6 +1344,7 @@ export async function connectAllSandboxes(input: {
   readonly sandboxes: ReadonlyArray<Pick<SandboxEntry, "name" | "profile">>;
 }): Promise<void> {
   const total = input.sandboxes.length;
+  const m = await getMessages();
   const operation = sandboxOperations.begin({
     kind: "connect-all",
     sandboxName: null,

@@ -38,7 +38,7 @@ export class RelayTransactions extends Context.Service<
 // A fork's relay can adopt its own, smaller database; T3 Code's values are the defaults.
 const relayDatabase = {
   name: process.env.RELAY_DATABASE_NAME ?? "t3coderelay",
-  clusterSize: process.env.RELAY_DATABASE_CLUSTER_SIZE ?? "PS_320",
+  clusterSize: process.env.RELAY_DATABASE_CLUSTER_SIZE ?? "PS_640",
   replicas: Number(process.env.RELAY_DATABASE_REPLICAS ?? "2"),
 };
 
@@ -59,7 +59,7 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
           clusterSize: relayDatabase.clusterSize,
           migrations: { dir: schema.out, table: "relay_migrations" },
           replicas: relayDatabase.replicas,
-        }).pipe(RemovalPolicy.retain())
+        }).pipe(RemovalPolicy.protect())
       : yield* Planetscale.PostgresDatabase.ref("RelayPostgresDatabase", {
           stage: "prod",
         });

@@ -67,6 +67,10 @@ const state = vi.hoisted(() => ({
   nextUnsettleError: null as Error | null,
 }));
 
+vi.mock("gt-react-native", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react-native")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useRef: (current: unknown) => ({ current }),

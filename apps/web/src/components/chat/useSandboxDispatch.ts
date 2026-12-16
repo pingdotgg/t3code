@@ -23,7 +23,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { msg, part, plural } from "gt-react";
+import { msg, part, plural, useMessages } from "gt-react";
 import { useLayoutEffect } from "react";
 
 import {
@@ -34,7 +34,7 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { configuredControlPlaneUrl } from "../../state/sandboxControlPlane";
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import {
   awaitAttachmentUploads,
   readAttachmentUpload,
@@ -111,7 +111,11 @@ function setDraftSandboxTargetInStore(
   useComposerDraftStore.getState().setDraftSandboxTarget(threadRef, sandboxTarget);
 }
 
-function formatQueuedPromptPreview(rawText: string, attachmentCount: number): string {
+function formatQueuedPromptPreview(
+  rawText: string,
+  attachmentCount: number,
+  resolve: MessageResolver,
+): string {
   if (rawText !== ATTACHMENT_ONLY_BOOTSTRAP_PROMPT) {
     const singleLine = rawText.replace(/\s+/g, " ").trim();
     if (singleLine.length > 0) {
@@ -119,7 +123,7 @@ function formatQueuedPromptPreview(rawText: string, attachmentCount: number): st
     }
   }
   if (attachmentCount > 0) {
-    return m(
+    return resolve(
       msg`${plural(
         { count: attachmentCount },
         {
@@ -129,7 +133,7 @@ function formatQueuedPromptPreview(rawText: string, attachmentCount: number): st
       )}`,
     );
   }
-  return m(msg("Message queued"));
+  return resolve(msg("Message queued"));
 }
 
 function restoreQueuedPromptIfDraftEmpty(
@@ -237,8 +241,9 @@ async function switchSandboxBranchIfNeeded(input: {
   readonly prepared: PreparedSandboxWorkspace;
   readonly requestedBranch: string;
   readonly signal: AbortSignal;
+  readonly resolve: MessageResolver;
 }): Promise<void> {
-  const { prepared, requestedBranch, signal } = input;
+  const { prepared, requestedBranch, signal, resolve } = input;
   const cwd = prepared.project.workspaceRoot;
   const trimmed = requestedBranch.trim();
   if (trimmed.length === 0) return;
@@ -279,8 +284,8 @@ async function switchSandboxBranchIfNeeded(input: {
   );
   if (switchResult._tag === "Failure") {
     throw new Error(
-      thrownErrorMessage(squashAtomCommandFailure(switchResult), m) ??
-        m(msg`Could not switch branch to ${{ branch: trimmed }} inside sandbox.`),
+      thrownErrorMessage(squashAtomCommandFailure(switchResult), resolve) ??
+        resolve(msg`Could not switch branch to ${{ branch: trimmed }} inside sandbox.`),
     );
   }
 }
@@ -357,6 +362,7 @@ async function ensureAndPrepareSandbox(input: {
   readonly sandboxTarget: DraftSandboxTarget;
   readonly dispatchMode: SandboxDispatchMode;
   readonly controller: AbortController;
+  readonly resolve: MessageResolver;
 }): Promise<PreparedSandboxWorkspace> {
   const {
     ownerKey,
@@ -367,9 +373,10 @@ async function ensureAndPrepareSandbox(input: {
     sandboxTarget,
     dispatchMode,
     controller,
+    resolve,
   } = input;
   if (sandboxTarget.mode === "local") {
-    throw new Error(m(msg("No sandbox selected.")));
+    throw new Error(resolve(msg("No sandbox selected.")));
   }
   const hostServerConfig = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
   const settingsProject =
@@ -500,7 +507,8 @@ async function ensureAndPrepareSandbox(input: {
     );
   }
 
-  const sandboxName = ensureEvent.sandboxName ?? sandboxTarget.sandboxName ?? m(msg("sandbox"));
+  const sandboxName =
+    ensureEvent.sandboxName ?? sandboxTarget.sandboxName ?? resolve(msg("sandbox"));
   const connection = ensureEvent.connection!;
 
   return connectAndPrepareSandboxEnvironment({
@@ -531,8 +539,10 @@ async function dispatchPreparedPromptToSandbox(input: {
   readonly currentBranch: string | null;
   readonly payload: SandboxComposerSendPayload;
   readonly controller: AbortController;
+  readonly resolve: MessageResolver;
 }): Promise<boolean> {
-  const { prepared, ownerKey, entry, draftTarget, currentBranch, payload, controller } = input;
+  const { prepared, ownerKey, entry, draftTarget, currentBranch, payload, controller, resolve } =
+    input;
 
   if (controller.signal.aborted) {
     throw new SandboxCancelledError({});
@@ -544,12 +554,13 @@ async function dispatchPreparedPromptToSandbox(input: {
     preferredDriver: payload.selectedProviderDriverKind,
   };
   if (!areSandboxProvidersSettled(providers, preferredProviderQuery)) {
+    const stageLabel = resolve(
+      msg`Checking providers in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}…`,
+    );
     updateSandboxDispatchState(ownerKey, (previous) => ({
       ...previous,
       phase: "connecting",
-      stageLabel: m(
-        msg`Checking providers in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}…`,
-      ),
+      stageLabel,
       sandboxName: prepared.sandboxName,
       error: null,
     }));
@@ -576,12 +587,13 @@ async function dispatchPreparedPromptToSandbox(input: {
       providerNeedingSignIn.displayName?.trim() ||
       PROVIDER_DISPLAY_NAMES[providerNeedingSignIn.driver] ||
       String(providerNeedingSignIn.instanceId);
+    const stageLabel = resolve(
+      msg`Waiting for ${{ provider: providerLabel }} sign-in in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}…`,
+    );
     updateSandboxDispatchState(ownerKey, (previous) => ({
       ...previous,
       phase: "waiting_auth",
-      stageLabel: m(
-        msg`Waiting for ${{ provider: providerLabel }} sign-in in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}…`,
-      ),
+      stageLabel,
       sandboxName: prepared.sandboxName,
       hasQueuedPrompt: true,
       error: null,
@@ -619,10 +631,13 @@ async function dispatchPreparedPromptToSandbox(input: {
     throw new Error(resolvedModel.error);
   }
 
+  const stageLabel = resolve(
+    msg`Starting thread in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}…`,
+  );
   updateSandboxDispatchState(ownerKey, (previous) => ({
     ...previous,
     phase: "dispatching",
-    stageLabel: m(msg`Starting thread in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}…`),
+    stageLabel,
     sandboxName: prepared.sandboxName,
     hasQueuedPrompt: true,
     error: null,
@@ -703,12 +718,13 @@ async function dispatchPreparedPromptToSandbox(input: {
     | undefined;
 
   if (payload.envMode === "worktree") {
+    const stageLabel = resolve(
+      msg`Preparing worktree in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}…`,
+    );
     updateSandboxDispatchState(ownerKey, (previous) => ({
       ...previous,
       phase: "dispatching",
-      stageLabel: m(
-        msg`Preparing worktree in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}…`,
-      ),
+      stageLabel,
       sandboxName: prepared.sandboxName,
       hasQueuedPrompt: true,
       error: null,
@@ -730,11 +746,12 @@ async function dispatchPreparedPromptToSandbox(input: {
       prepared,
       requestedBranch: explicitSandboxBranch,
       signal: controller.signal,
+      resolve,
     });
   }
 
   if (!readEnvironmentScope(prepared.environmentId, AuthOrchestrationOperateScope)) {
-    throw new Error(m(msg("This connection cannot start threads in the sandbox.")));
+    throw new Error(resolve(msg("This connection cannot start threads in the sandbox.")));
   }
 
   const startResult = await raceWithAbort(
@@ -790,8 +807,8 @@ async function dispatchPreparedPromptToSandbox(input: {
 
   if (startResult._tag === "Failure") {
     throw new Error(
-      thrownErrorMessage(squashAtomCommandFailure(startResult), m) ??
-        m(msg("Could not start thread inside sandbox.")),
+      thrownErrorMessage(squashAtomCommandFailure(startResult), resolve) ??
+        resolve(msg("Could not start thread inside sandbox.")),
     );
   }
 
@@ -814,7 +831,7 @@ async function dispatchPreparedPromptToSandbox(input: {
     if (resolvedModel.fallbackNotice) {
       toastManager.add({
         type: "info",
-        title: m(msg`Started in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}`),
+        title: resolve(msg`Started in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}`),
         description: resolvedModel.fallbackNotice,
       });
     }
@@ -827,12 +844,12 @@ async function dispatchPreparedPromptToSandbox(input: {
     toastManager.add(
       stackedThreadToast({
         type: "success",
-        title: m(msg`Started in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}`),
+        title: resolve(msg`Started in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}`),
         ...(resolvedModel.fallbackNotice ? { description: resolvedModel.fallbackNotice } : {}),
         ...(entry.liveNavigate
           ? {
               actionProps: {
-                children: m(msg("Open")),
+                children: resolve(msg("Open")),
                 onClick: () => {
                   void entry.liveNavigate?.({
                     to: "/$environmentId/$threadId",
@@ -856,9 +873,18 @@ async function applyPreparedSandboxToDraft(input: {
   readonly currentBranch: string | null;
   readonly sandboxTarget: DraftSandboxTarget;
   readonly controller: AbortController;
+  readonly resolve: MessageResolver;
 }): Promise<boolean> {
-  const { prepared, ownerKey, entry, draftTarget, currentBranch, sandboxTarget, controller } =
-    input;
+  const {
+    prepared,
+    ownerKey,
+    entry,
+    draftTarget,
+    currentBranch,
+    sandboxTarget,
+    controller,
+    resolve,
+  } = input;
 
   const initialQueued = entry.queuedPayload;
   if (initialQueued !== null) {
@@ -871,6 +897,7 @@ async function applyPreparedSandboxToDraft(input: {
       currentBranch,
       payload: initialQueued,
       controller,
+      resolve,
     });
   }
 
@@ -909,6 +936,7 @@ async function applyPreparedSandboxToDraft(input: {
         prepared,
         requestedBranch: explicitBranch,
         signal: controller.signal,
+        resolve,
       });
     }
     nextBranch = nextEnvMode === "worktree" ? explicitBranch : null;
@@ -932,6 +960,7 @@ async function applyPreparedSandboxToDraft(input: {
       currentBranch,
       payload: lateQueued,
       controller,
+      resolve,
     });
   }
 
@@ -957,8 +986,8 @@ async function applyPreparedSandboxToDraft(input: {
   updateSandboxDispatchState(ownerKey, IDLE_SANDBOX_DISPATCH_STATE);
   toastManager.add({
     type: "success",
-    title: m(msg`Sandbox ${{ sandbox: shownSandboxName(prepared.sandboxName) }} is ready`),
-    description: m(msg("Prompts sent from this draft will run in this sandbox.")),
+    title: resolve(msg`Sandbox ${{ sandbox: shownSandboxName(prepared.sandboxName) }} is ready`),
+    description: resolve(msg("Prompts sent from this draft will run in this sandbox.")),
   });
   return true;
 }
@@ -972,6 +1001,7 @@ async function executePromptDispatchToSandbox(input: {
   readonly currentBranch: string | null;
   readonly repoUrl: string | undefined;
   readonly initialPayload: SandboxComposerSendPayload;
+  readonly resolve: MessageResolver;
 }): Promise<boolean> {
   const {
     ownerKey,
@@ -982,6 +1012,7 @@ async function executePromptDispatchToSandbox(input: {
     currentBranch,
     repoUrl,
     initialPayload,
+    resolve,
   } = input;
 
   if (entry.inFlight) return false;
@@ -1006,15 +1037,16 @@ async function executePromptDispatchToSandbox(input: {
     phase: reusablePrepared ? "connecting" : "ensuring",
     mode: dispatchMode,
     stageLabel: reusablePrepared
-      ? m(msg`Checking sandbox ${reusablePrepared.sandboxName}…`)
+      ? resolve(msg`Checking sandbox ${reusablePrepared.sandboxName}…`)
       : initialPayload.sandboxTarget.mode === "new"
-        ? m(msg("Creating and booting sandbox…"))
-        : m(msg("Connecting to sandbox…")),
+        ? resolve(msg("Creating and booting sandbox…"))
+        : resolve(msg("Connecting to sandbox…")),
     sandboxName: reusablePrepared?.sandboxName ?? initialPayload.sandboxTarget.sandboxName ?? null,
     hasQueuedPrompt: true,
     queuedPromptPreview: formatQueuedPromptPreview(
       initialPayload.rawMessageText,
       initialPayload.queuedAttachmentCount,
+      resolve,
     ),
     queuedAttachmentCount: initialPayload.queuedAttachmentCount,
   });
@@ -1047,6 +1079,7 @@ async function executePromptDispatchToSandbox(input: {
         sandboxTarget: initialPayload.sandboxTarget,
         dispatchMode,
         controller,
+        resolve,
       });
       entry.preparedByName.set(prepared.sandboxName, prepared);
       promoteNewSandboxTargetToExisting({
@@ -1066,6 +1099,7 @@ async function executePromptDispatchToSandbox(input: {
         currentBranch,
         sandboxTarget: initialPayload.sandboxTarget,
         controller,
+        resolve,
       });
     }
 
@@ -1077,6 +1111,7 @@ async function executePromptDispatchToSandbox(input: {
       currentBranch,
       payload: activePayload,
       controller,
+      resolve,
     });
   } catch (error) {
     if (isSandboxCancelledError(error) || controller.signal.aborted) {
@@ -1096,11 +1131,12 @@ async function executePromptDispatchToSandbox(input: {
     const message =
       error instanceof Error
         ? error.message
-        : m(msg("Could not start or dispatch prompt to sandbox."));
+        : resolve(msg("Could not start or dispatch prompt to sandbox."));
+    const stageLabel = resolve(msg("Sandbox setup failed"));
     updateSandboxDispatchState(ownerKey, (previous) => ({
       ...previous,
       phase: "error",
-      stageLabel: m(msg("Sandbox setup failed")),
+      stageLabel,
       hasQueuedPrompt: false,
       queuedPromptPreview: null,
       queuedAttachmentCount: 0,
@@ -1127,6 +1163,7 @@ async function executeLaunchSandboxNow(input: {
   readonly currentBranch: string | null;
   readonly repoUrl: string | undefined;
   readonly sandboxTarget: DraftSandboxTarget;
+  readonly resolve: MessageResolver;
 }): Promise<boolean> {
   const {
     ownerKey,
@@ -1137,6 +1174,7 @@ async function executeLaunchSandboxNow(input: {
     currentBranch,
     repoUrl,
     sandboxTarget,
+    resolve,
   } = input;
 
   if (entry.inFlight || sandboxTarget.mode === "local") return false;
@@ -1153,8 +1191,8 @@ async function executeLaunchSandboxNow(input: {
     mode: dispatchMode,
     stageLabel:
       sandboxTarget.mode === "new"
-        ? m(msg("Creating and booting sandbox…"))
-        : m(msg("Connecting to sandbox…")),
+        ? resolve(msg("Creating and booting sandbox…"))
+        : resolve(msg("Connecting to sandbox…")),
     sandboxName: sandboxTarget.sandboxName ?? null,
   });
 
@@ -1183,6 +1221,7 @@ async function executeLaunchSandboxNow(input: {
         sandboxTarget,
         dispatchMode,
         controller,
+        resolve,
       });
     }
     if (controller.signal.aborted) {
@@ -1203,6 +1242,7 @@ async function executeLaunchSandboxNow(input: {
       currentBranch,
       sandboxTarget,
       controller,
+      resolve,
     });
   } catch (error) {
     if (isSandboxCancelledError(error) || controller.signal.aborted) {
@@ -1219,11 +1259,13 @@ async function executeLaunchSandboxNow(input: {
     if (pendingPayload !== null) {
       restoreQueuedPromptIfDraftEmpty(draftTarget, pendingPayload);
     }
-    const message = error instanceof Error ? error.message : m(msg("Could not launch sandbox."));
+    const message =
+      error instanceof Error ? error.message : resolve(msg("Could not launch sandbox."));
+    const stageLabel = resolve(msg("Sandbox launch failed"));
     updateSandboxDispatchState(ownerKey, (previous) => ({
       ...previous,
       phase: "error",
-      stageLabel: m(msg("Sandbox launch failed")),
+      stageLabel,
       hasQueuedPrompt: false,
       queuedPromptPreview: null,
       queuedAttachmentCount: 0,
@@ -1309,8 +1351,9 @@ function enqueueOrDispatchSandboxPrompt(input: {
   readonly currentBranch: string | null;
   readonly repoUrl: string | undefined;
   readonly payload: SandboxComposerSendPayload;
+  readonly resolve: MessageResolver;
 }): Promise<boolean> {
-  const { ownerKey, payload } = input;
+  const { ownerKey, payload, resolve } = input;
   const entry = getSandboxDispatchEntry(ownerKey);
   if (entry.inFlight) {
     if (entry.launchInFlight && entry.queuedPayload === null) {
@@ -1322,6 +1365,7 @@ function enqueueOrDispatchSandboxPrompt(input: {
         queuedPromptPreview: formatQueuedPromptPreview(
           payload.rawMessageText,
           payload.queuedAttachmentCount,
+          resolve,
         ),
         queuedAttachmentCount: payload.queuedAttachmentCount,
         error: null,
@@ -1341,6 +1385,7 @@ function enqueueOrDispatchSandboxPrompt(input: {
     currentBranch: input.currentBranch,
     repoUrl: input.repoUrl,
     initialPayload: payload,
+    resolve,
   });
   return Promise.resolve(true);
 }
@@ -1353,9 +1398,18 @@ async function dispatchWakePromptToExistingThread(input: {
   readonly sandboxEnvironmentId: EnvironmentId;
   readonly payload: SandboxWakeSendPayload;
   readonly controller: AbortController;
+  readonly resolve: MessageResolver;
 }): Promise<boolean> {
-  const { ownerKey, entry, draftTarget, sandboxName, sandboxEnvironmentId, payload, controller } =
-    input;
+  const {
+    ownerKey,
+    entry,
+    draftTarget,
+    sandboxName,
+    sandboxEnvironmentId,
+    payload,
+    controller,
+    resolve,
+  } = input;
 
   let providers = readEnvironmentProviders(sandboxEnvironmentId) ?? [];
   const preferredProviderQuery = {
@@ -1386,12 +1440,13 @@ async function dispatchWakePromptToExistingThread(input: {
       providerNeedingSignIn.displayName?.trim() ||
       PROVIDER_DISPLAY_NAMES[providerNeedingSignIn.driver] ||
       String(providerNeedingSignIn.instanceId);
+    const stageLabel = resolve(
+      msg`Waiting for ${{ provider: providerLabel }} sign-in in ${{ sandbox: shownSandboxName(sandboxName) }}…`,
+    );
     updateSandboxDispatchState(ownerKey, (previous) => ({
       ...previous,
       phase: "waiting_auth",
-      stageLabel: m(
-        msg`Waiting for ${{ provider: providerLabel }} sign-in in ${{ sandbox: shownSandboxName(sandboxName) }}…`,
-      ),
+      stageLabel,
       sandboxName,
       hasQueuedPrompt: true,
       error: null,
@@ -1429,10 +1484,11 @@ async function dispatchWakePromptToExistingThread(input: {
     throw new Error(resolvedModel.error);
   }
 
+  const stageLabel = resolve(msg("Sending…"));
   updateSandboxDispatchState(ownerKey, (previous) => ({
     ...previous,
     phase: "dispatching",
-    stageLabel: m(msg("Sending…")),
+    stageLabel,
     sandboxName,
     hasQueuedPrompt: true,
     error: null,
@@ -1494,7 +1550,7 @@ async function dispatchWakePromptToExistingThread(input: {
   );
 
   if (!readEnvironmentScope(sandboxEnvironmentId, AuthOrchestrationOperateScope)) {
-    throw new Error(m(msg("This connection cannot change threads.")));
+    throw new Error(resolve(msg("This connection cannot change threads.")));
   }
 
   const messageContext = payload.buildOutgoingMessageContext(
@@ -1536,8 +1592,8 @@ async function dispatchWakePromptToExistingThread(input: {
 
   if (startResult._tag === "Failure") {
     throw new Error(
-      thrownErrorMessage(squashAtomCommandFailure(startResult), m) ??
-        m(msg("Could not start or dispatch prompt to sandbox.")),
+      thrownErrorMessage(squashAtomCommandFailure(startResult), resolve) ??
+        resolve(msg("Could not start or dispatch prompt to sandbox.")),
     );
   }
 
@@ -1554,8 +1610,9 @@ async function executeWakeExistingSandbox(input: {
   readonly sandboxName: string;
   readonly sandboxEnvironmentId: EnvironmentId;
   readonly payload?: SandboxWakeSendPayload | undefined;
+  readonly resolve: MessageResolver;
 }): Promise<boolean> {
-  const { ownerKey, draftTarget, payload } = input;
+  const { ownerKey, draftTarget, payload, resolve } = input;
   const entry = getSandboxDispatchEntry(ownerKey);
   if (entry.inFlight) {
     if (payload && entry.queuedWakePayload === null) {
@@ -1567,6 +1624,7 @@ async function executeWakeExistingSandbox(input: {
         queuedPromptPreview: formatQueuedPromptPreview(
           payload.rawMessageText,
           payload.queuedAttachmentCount,
+          resolve,
         ),
         queuedAttachmentCount: payload.queuedAttachmentCount,
         error: null,
@@ -1589,11 +1647,11 @@ async function executeWakeExistingSandbox(input: {
     ...IDLE_SANDBOX_DISPATCH_STATE,
     phase: "ensuring",
     mode: "wake",
-    stageLabel: m(msg`Waking sandbox ${{ sandbox: shownSandboxName(input.sandboxName) }}…`),
+    stageLabel: resolve(msg`Waking sandbox ${{ sandbox: shownSandboxName(input.sandboxName) }}…`),
     sandboxName: input.sandboxName,
     hasQueuedPrompt: Boolean(payload),
     queuedPromptPreview: payload
-      ? formatQueuedPromptPreview(payload.rawMessageText, payload.queuedAttachmentCount)
+      ? formatQueuedPromptPreview(payload.rawMessageText, payload.queuedAttachmentCount, resolve)
       : null,
     queuedAttachmentCount: payload?.queuedAttachmentCount ?? 0,
   });
@@ -1630,6 +1688,7 @@ async function executeWakeExistingSandbox(input: {
         sandboxEnvironmentId: input.sandboxEnvironmentId,
         payload: activeWakePayload,
         controller,
+        resolve,
       });
     }
     updateSandboxDispatchState(ownerKey, IDLE_SANDBOX_DISPATCH_STATE);
@@ -1644,11 +1703,13 @@ async function executeWakeExistingSandbox(input: {
       updateSandboxDispatchState(ownerKey, IDLE_SANDBOX_DISPATCH_STATE);
       return false;
     }
-    const message = error instanceof Error ? error.message : m(msg("Could not wake sandbox."));
+    const message =
+      error instanceof Error ? error.message : resolve(msg("Could not wake sandbox."));
+    const stageLabel = resolve(msg("Could not wake sandbox"));
     updateSandboxDispatchState(ownerKey, (previous) => ({
       ...previous,
       phase: "error",
-      stageLabel: m(msg("Could not wake sandbox")),
+      stageLabel,
       hasQueuedPrompt: false,
       queuedPromptPreview: null,
       queuedAttachmentCount: 0,
@@ -1678,6 +1739,7 @@ export function useSandboxDispatch(input: {
   const { environmentId, sourceProject, draftTarget, currentBranch, repoUrl, isCurrentRouteOwner } =
     input;
   const navigate = useNavigate();
+  const messages = useMessages();
   const ownerKey = draftTargetOwnerKey(draftTarget);
   const state = useSandboxDispatchState(ownerKey);
 
@@ -1707,6 +1769,7 @@ export function useSandboxDispatch(input: {
       currentBranch,
       repoUrl,
       payload,
+      resolve: messages,
     });
 
   const launchSandboxNow = (sandboxTarget: DraftSandboxTarget) =>
@@ -1719,6 +1782,7 @@ export function useSandboxDispatch(input: {
       currentBranch,
       repoUrl,
       sandboxTarget,
+      resolve: messages,
     });
 
   const wakeExistingSandbox = (wakeInput: {
@@ -1731,6 +1795,7 @@ export function useSandboxDispatch(input: {
       hostEnvironmentId: environmentId,
       draftTarget,
       ...wakeInput,
+      resolve: messages,
     });
 
   return {

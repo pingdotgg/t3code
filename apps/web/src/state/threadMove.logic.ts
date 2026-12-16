@@ -10,9 +10,9 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { resolveEffectiveDefaultProfile } from "@t3tools/client-runtime/state/sandbox-logic";
-import { msg } from "gt-react";
+import { msg, mSource } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import type { SandboxSleepState } from "./sandbox.logic";
 
 export type ThreadMovePhase =
@@ -136,7 +136,7 @@ export interface ResolveActiveThreadMoveTargetsInput {
 
 export function resolveActiveThreadMoveTargets(
   input: ResolveActiveThreadMoveTargetsInput,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ActiveThreadMoveTargets {
   if (!input.isServerThread) {
     return {

@@ -32,7 +32,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { getMessages, msg, mSource } from "gt-react";
 
 import { openAddProjectToMachine } from "../components/AddProjectToMachineDialog";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
@@ -40,7 +40,6 @@ import { resolveSandboxModelSelection } from "../components/chat/useSandboxDispa
 import { toastManager } from "../components/ui/toast";
 import { stackedThreadToast } from "../components/ui/toastHelpers";
 import { getClientSettings } from "../hooks/useSettings";
-import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { attachmentEnvironment } from "./attachments";
 import { readProject, readProjects, readThreadShell } from "./entities";
@@ -82,6 +81,7 @@ import {
   type ThreadMoveState,
 } from "./threadMove.logic";
 import { environmentThreadDetails } from "./threads";
+import type { MessageResolver } from "../i18n/messages";
 
 const MAX_LOG_LINES = 80;
 
@@ -232,6 +232,7 @@ function readSourceThreadDetails(threadRef: ScopedThreadRef) {
 }
 
 function assertEnvironmentSupportsThreadMove(
+  m: MessageResolver,
   environmentId: EnvironmentId,
   preferredLabel?: string,
 ): void {
@@ -284,6 +285,7 @@ async function runTransferPipeline(input: {
     onOpenThread,
   } = input;
   const threadKey = scopedThreadKey(threadRef);
+  const m = await getMessages();
 
   let exportedHandoffId: string | null = null;
   let sourceBundleAttachmentId: string | null = null;
@@ -292,8 +294,8 @@ async function runTransferPipeline(input: {
 
   try {
     throwIfAborted(signal);
-    assertEnvironmentSupportsThreadMove(threadRef.environmentId);
-    assertEnvironmentSupportsThreadMove(targetEnvironmentId, targetDisplayLabel);
+    assertEnvironmentSupportsThreadMove(m, threadRef.environmentId);
+    assertEnvironmentSupportsThreadMove(m, targetEnvironmentId, targetDisplayLabel);
     updateThreadMoveState(threadKey, (previous) => ({
       ...previous,
       phase: "exporting",
@@ -560,6 +562,7 @@ async function runNewSandboxMove(
 ): Promise<boolean> {
   const { threadRef, sandboxHostEnvironmentId, profile, repo, preferredProvider, onOpenThread } =
     input;
+  const m = await getMessages();
   const threadKey = scopedThreadKey(threadRef);
   const { modelSelection, project } = readSourceThreadDetails(threadRef);
   if (!modelSelection) {
@@ -678,6 +681,7 @@ async function runEnvironmentMove(
     preferredProvider,
     onOpenThread,
   } = input;
+  const m = await getMessages();
   if (targetProjectId === null) {
     throw new Error(m(msg("Add this project to the destination machine first.")));
   }
@@ -783,6 +787,7 @@ async function runWithThreadMoveController(
       updateThreadMoveState(threadKey, IDLE_THREAD_MOVE_STATE);
       return false;
     }
+    const m = await getMessages();
     const message = thrownErrorMessage(error, m) ?? m(msg("Could not move thread."));
     updateThreadMoveState(threadKey, (previous) => ({
       ...previous,
@@ -915,7 +920,10 @@ const EMPTY_QUICK_MOVE_ACTIONS: QuickThreadMoveActions = {
   moveToLocal: NOOP,
 };
 
-export function readQuickThreadMoveActions(threadRef: ScopedThreadRef): QuickThreadMoveActions {
+export function readQuickThreadMoveActions(
+  threadRef: ScopedThreadRef,
+  resolve: MessageResolver = mSource,
+): QuickThreadMoveActions {
   const shell = readThreadShell(threadRef);
   if (!shell || shell.archivedAt !== null || shell.deletedAt !== null) {
     return EMPTY_QUICK_MOVE_ACTIONS;
@@ -1037,8 +1045,8 @@ export function readQuickThreadMoveActions(threadRef: ScopedThreadRef): QuickThr
     canMoveToLocal: isSandboxSource && localTarget !== null && localTarget.disabledReason === null,
     moveToLocalLabel: localTarget
       ? localTarget.isLocal
-        ? m(msg("Move to Local"))
-        : m(msg`Move to ${{ machine: localTarget.label }}`)
+        ? resolve(msg("Move to Local"))
+        : resolve(msg`Move to ${{ machine: localTarget.label }}`)
       : undefined,
     moveToNewSandbox: () => {
       if (!targets.newSandbox || targets.newSandbox.disabledReason !== null) return;

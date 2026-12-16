@@ -99,6 +99,28 @@ import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 
+type ServerBrowserContextsLike = Pick<
+  ServerBrowserContexts,
+  "contextFor" | "scratchPage" | "connectDesktopPage" | "clearProfile" | "close"
+>;
+
+interface ServerBrowserContextsFactory {
+  readonly create: (
+    options: ConstructorParameters<typeof ServerBrowserContexts>[0],
+  ) => ServerBrowserContextsLike;
+  readonly presentAsChrome: typeof presentAsChrome;
+}
+
+export const ServerBrowserContextsProvider = Context.Reference<ServerBrowserContextsFactory>(
+  "t3/preview/ServerBrowser/ServerBrowserContextsProvider",
+  {
+    defaultValue: () => ({
+      create: (options) => new ServerBrowserContexts(options),
+      presentAsChrome,
+    }),
+  },
+);
+
 const SERVER_HOST_CLIENT_ID = SERVER_BROWSER_AUTOMATION_CLIENT_ID;
 // Each client's report is capped, but the saved catalog is their union, so it has no cap.
 const SavedProfilesJson = Schema.fromJsonString(
@@ -464,7 +486,14 @@ interface Recording {
   readonly startedAt: string;
   readonly framesInFlight: Set<Promise<void>>;
   screencastParams: Promise<void>;
+  crashed: boolean;
 }
+
+const recorderCrashed = (stage: string) =>
+  new ServerBrowserPage.ServerBrowserOperationError({
+    tag: "PreviewAutomationExecutionError",
+    message: `The recording encoder crashed ${stage}; the recording was discarded.`,
+  });
 
 interface DialogResponse {
   readonly accept: boolean;
@@ -785,7 +814,8 @@ const make = Effect.gen(function* () {
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
 
-  const contexts = new ServerBrowserContexts({
+  const contextsProvider = yield* ServerBrowserContextsProvider;
+  const contexts = contextsProvider.create({
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
     idleBrowserMs: 5 * 60_000,
     executable: () => runPromise(previewBrowser.executable),
@@ -1231,24 +1261,27 @@ const make = Effect.gen(function* () {
 
   // Closing the session makes the desktop destroy its webview, which drops an unload still in
   // progress, and `runBeforeUnload` resolves before it runs. So wait for the page's `pagehide`.
-  const unloadDesktopPage = async (page: Page) => {
+  // A CDP binding, not `exposeFunction`: Playwright creates that one's disposable under the page,
+  // and when the desktop destroys the webview first, the orphaned create throws uncaught.
+  const unloadDesktopPage = async ({ page, cdp }: ServerTab) => {
     const unloaded = Promise.withResolvers<void>();
     const timeout = setTimeout(unloaded.resolve, PAGE_CLOSE_GRACE_MS);
     const binding = `__t3PreviewUnloaded${NodeCrypto.randomUUID().replaceAll("-", "")}`;
+    const onBinding = ({ name }: { name: string }) => {
+      if (name === binding) unloaded.resolve();
+    };
+    cdp.on("Runtime.bindingCalled", onBinding);
     void (async () => {
-      await page.exposeFunction(binding, unloaded.resolve);
-      await page.evaluate((name) => {
-        const target = globalThis as unknown as {
-          addEventListener: (type: string, listener: () => void) => void;
-        };
-        target.addEventListener("pagehide", () =>
-          Reflect.apply(Reflect.get(target, name), target, []),
-        );
-      }, binding);
+      await cdp.send("Runtime.addBinding", { name: binding });
+      const { exceptionDetails } = await cdp.send("Runtime.evaluate", {
+        expression: `addEventListener("pagehide", () => ${binding}(""))`,
+      });
+      if (exceptionDetails) throw new Error(exceptionDetails.text);
       await page.close({ runBeforeUnload: true });
     })().catch(unloaded.resolve);
     await unloaded.promise;
     clearTimeout(timeout);
+    cdp.off("Runtime.bindingCalled", onBinding);
   };
 
   const unloadingTabs = new WeakMap<ServerTab, Promise<void>>();
@@ -1273,7 +1306,7 @@ const make = Effect.gen(function* () {
           const pending = unloadingTabs.get(tab);
           if (pending) return pending;
           tab.closing = true;
-          const unloading = unloadDesktopPage(tab.page);
+          const unloading = unloadDesktopPage(tab);
           unloadingTabs.set(tab, unloading);
           return unloading;
         }),
@@ -1497,7 +1530,7 @@ const make = Effect.gen(function* () {
     await installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop });
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
-    if (!desktop) await presentAsChrome(cdp, host);
+    if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
     if (!desktop) await recordCopies(cdp);
     cdp.on("Runtime.bindingCalled", ({ name, executionContextId }) => {
       if (name === TITLE_BINDING) return titleChanged(tab, executionContextId);
@@ -1692,7 +1725,7 @@ const make = Effect.gen(function* () {
     if (closedPendingTabs.delete(key)) {
       if (desktop) {
         tab.closing = true;
-        await unloadDesktopPage(page).catch(constVoid);
+        await unloadDesktopPage(tab).catch(constVoid);
       }
       await control.close().catch(constVoid);
       throw new ServerBrowserTabNotFoundError({ threadId: tab.threadId, tabId: tab.tabId });
@@ -2600,9 +2633,21 @@ const make = Effect.gen(function* () {
 
   const startRecording = (tab: ServerTab): Promise<Recording> => {
     const started = withCaptureLock(tab, async () => {
+      if (tab.recording?.crashed) {
+        await retireRecording(tab, tab.recording);
+        throw recorderCrashed("during the recording");
+      }
       if (tab.recording) return tab.recording;
       const encoder = await contexts.scratchPage();
       let session: CDPSession | null = null;
+      let encoderCrashed = false;
+      let recording: Recording | null = null;
+      encoder.once("crash", () => {
+        encoderCrashed = true;
+        if (!recording) return;
+        recording.crashed = true;
+        void recording.session.send("Page.stopScreencast").catch(constVoid);
+      });
       try {
         await encoder.evaluate(ServerBrowserPage.recordingEncoderScript(recordingFrameRate));
         // Seed idle pages before returning so an immediate stop has a frame to encode.
@@ -2646,7 +2691,7 @@ const make = Effect.gen(function* () {
                   (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
                 [next.data, width] as const,
               )
-              .catch(() => true);
+              .catch(() => !encoderCrashed);
             if (!accepted) {
               pendingFrame = null;
               await opened.send("Page.stopScreencast").catch(constVoid);
@@ -2671,19 +2716,21 @@ const make = Effect.gen(function* () {
         });
         await opened.send("Page.startScreencast", RECORDING_SCREENCAST);
         if (tab.closing) throw new Error("The tab closed while the recording started.");
-        const recording: Recording = {
+        if (encoderCrashed) throw recorderCrashed("while the recording started");
+        recording = {
           encoder,
           session: opened,
           startedAt: new Date().toISOString(),
           framesInFlight,
           screencastParams: Promise.resolve(),
+          crashed: false,
         };
         tab.recording = recording;
         return recording;
       } catch (cause) {
         await encoder.close().catch(constVoid);
         await session?.detach().catch(constVoid);
-        throw cause;
+        throw encoderCrashed ? recorderCrashed("while the recording started") : cause;
       }
     }).finally(() => {
       if (tab.recordingStart === started) tab.recordingStart = null;
@@ -2696,7 +2743,8 @@ const make = Effect.gen(function* () {
   // after the snapshot stops waiting for that session.
   const setRecordingScreencast = (tab: ServerTab, recording: Recording, paused: boolean) => {
     recording.screencastParams = recording.screencastParams.then(async () => {
-      if (tab.recording !== recording || (!paused && tab.capturing > 0)) return;
+      if (tab.recording !== recording || recording.crashed || (!paused && tab.capturing > 0))
+        return;
       await recording.session
         .send(
           paused ? "Page.stopScreencast" : "Page.startScreencast",
@@ -2751,7 +2799,9 @@ const make = Effect.gen(function* () {
           message: "No recording is active for this tab.",
         });
       }
+      const crashedBeforeStop = recording.crashed;
       try {
+        if (crashedBeforeStop) throw recorderCrashed("during the recording");
         if (!(await settleScreencasts([setRecordingScreencast(tab, recording, true)]))) {
           throw new ServerBrowserPage.ServerBrowserOperationError({
             tag: "PreviewAutomationExecutionError",
@@ -2836,16 +2886,24 @@ const make = Effect.gen(function* () {
           createdAt: new Date().toISOString(),
           uploadedAttachmentId: pendingId,
         };
+      } catch (cause) {
+        throw !crashedBeforeStop && recording.crashed
+          ? recorderCrashed("while the recording was finishing")
+          : cause;
       } finally {
-        // Retire before cleanup so a late queued restart cannot revive this
-        // recording. Cleanup acknowledgements must not keep the capture lock.
-        tab.recording = null;
-        await settleScreencasts([
-          recording.session.detach().catch(constVoid),
-          recording.encoder.close().catch(constVoid),
-        ]);
+        await retireRecording(tab, recording);
       }
     });
+
+  // Retire before cleanup so a late queued restart cannot revive this
+  // recording. Cleanup acknowledgements must not keep the capture lock.
+  const retireRecording = async (tab: ServerTab, recording: Recording) => {
+    tab.recording = null;
+    await settleScreencasts([
+      recording.session.detach().catch(constVoid),
+      recording.encoder.close().catch(constVoid),
+    ]);
+  };
 
   let pointerSequence = 0;
   const pointerFor =

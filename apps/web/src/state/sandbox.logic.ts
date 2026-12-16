@@ -47,7 +47,7 @@ import {
   type SandboxUsageSummary,
 } from "@t3tools/client-runtime/state/sandbox-logic";
 import { displaySandboxName, type SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
-import { msg } from "gt-react";
+import { msg, mSource } from "gt-react";
 
 import type { DraftSandboxTarget } from "../composerDraftStore";
 import {
@@ -55,7 +55,7 @@ import {
   providerNeedsSignInBeforeSend,
   withPeerFallbackModels,
 } from "../components/chat/providerSignIn.logic";
-import { m } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 export {
   collectMatchedSandboxEnvironmentIds,
@@ -533,7 +533,9 @@ export function shouldSleepSandboxAfterSettlingThread(input: {
   return true;
 }
 
-function fallbackAntigravitySlashCommands(): ReadonlyArray<ServerProviderSlashCommand> {
+function fallbackAntigravitySlashCommands(
+  m: MessageResolver,
+): ReadonlyArray<ServerProviderSlashCommand> {
   return [
     { name: "swarm", description: m(msg("Coordinate a team of agents on a shared board")) },
     { name: "plan", description: m(msg("Plan step by step before executing")) },
@@ -586,12 +588,13 @@ function stripSyntheticSlashCommands(
 function withFallbackSlashCommandDescriptions(
   driver: ServerProvider["driver"],
   commands: ReadonlyArray<ServerProviderSlashCommand>,
+  resolve: MessageResolver,
 ): ReadonlyArray<ServerProviderSlashCommand> {
   if (driver !== "antigravity" || commands.every((command) => command.description !== undefined)) {
     return commands;
   }
   const descriptions = new Map(
-    fallbackAntigravitySlashCommands()
+    fallbackAntigravitySlashCommands(resolve)
       .filter((command) => command.description !== undefined)
       .map((command) => [command.name, command.description!]),
   );
@@ -617,6 +620,7 @@ function collectFallbackSlashCommandsForDriver(input: {
   readonly currentEnvironmentId: EnvironmentId | undefined;
   readonly primaryEnvironmentId: EnvironmentId | null | undefined;
   readonly providersByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>;
+  readonly resolve: MessageResolver;
 }): ReadonlyArray<ServerProviderSlashCommand> {
   for (const envId of orderedPeerEnvironmentIds(input)) {
     const envProviders = input.providersByEnvironment.get(envId);
@@ -636,12 +640,12 @@ function collectFallbackSlashCommandsForDriver(input: {
       if (candidate.driver !== input.driver || hasUnloadedMachineCatalog(candidate)) continue;
       const machineCommands = stripSyntheticSlashCommands(candidate.slashCommands);
       if (machineCommands.length > 0) {
-        return withFallbackSlashCommandDescriptions(input.driver, machineCommands);
+        return withFallbackSlashCommandDescriptions(input.driver, machineCommands, input.resolve);
       }
     }
   }
   if (input.driver === "antigravity") {
-    return fallbackAntigravitySlashCommands();
+    return fallbackAntigravitySlashCommands(input.resolve);
   }
   return [];
 }
@@ -650,13 +654,16 @@ function collectFallbackSlashCommandsForDriver(input: {
  * Fills empty or unloaded slash command catalogs from connected same-driver peers (or Antigravity
  * defaults) so commands like `/swarm` work before login, first session start, or catalog load.
  */
-export function enrichProviderSlashCommandsFromPeers<P extends ServerProvider>(input: {
-  readonly providers: ReadonlyArray<P>;
-  readonly cwd: string | null | undefined;
-  readonly currentEnvironmentId: EnvironmentId | undefined;
-  readonly primaryEnvironmentId: EnvironmentId | null | undefined;
-  readonly providersByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>;
-}): ReadonlyArray<P> {
+export function enrichProviderSlashCommandsFromPeers<P extends ServerProvider>(
+  input: {
+    readonly providers: ReadonlyArray<P>;
+    readonly cwd: string | null | undefined;
+    readonly currentEnvironmentId: EnvironmentId | undefined;
+    readonly primaryEnvironmentId: EnvironmentId | null | undefined;
+    readonly providersByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>;
+  },
+  resolve: MessageResolver = mSource,
+): ReadonlyArray<P> {
   let changed = false;
   const next = input.providers.map((provider) => {
     const matchingSnapshot = input.cwd
@@ -674,6 +681,7 @@ export function enrichProviderSlashCommandsFromPeers<P extends ServerProvider>(i
       currentEnvironmentId: input.currentEnvironmentId,
       primaryEnvironmentId: input.primaryEnvironmentId,
       providersByEnvironment: input.providersByEnvironment,
+      resolve,
     });
     if (fallbackCommands.length === 0) {
       return provider;
@@ -866,6 +874,7 @@ function isConnectedChatThreadRunning(
 function summarizeDraftChatTitle(
   draft: SandboxConnectedChatDraftLike,
   dispatch: SandboxConnectedChatDispatchLike | undefined,
+  resolve: MessageResolver,
 ): string {
   const singleLine = draft.prompt.replace(/\s+/g, " ").trim();
   if (singleLine.length > 0) {
@@ -879,21 +888,24 @@ function summarizeDraftChatTitle(
   if (dispatchStage) {
     return dispatchStage;
   }
-  return m(msg("Unsent draft"));
+  return resolve(msg("Unsent draft"));
 }
 
 /** Collects live threads and drafts targeting a sandbox, ordered by activity and recency. */
-export function collectConnectedChatsForSandbox(input: {
-  readonly sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId"> & {
-    readonly status?: SandboxEntry["status"] | undefined;
-  };
-  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
-  readonly hostEnvironmentId?: EnvironmentId | null;
-  readonly threads: ReadonlyArray<SandboxConnectedChatThreadLike>;
-  readonly drafts?: ReadonlyArray<SandboxConnectedChatDraftLike>;
-  readonly activeDispatches?: ReadonlyMap<string, SandboxConnectedChatDispatchLike>;
-  readonly pendingSignIns?: ReadonlyMap<string, SandboxConnectedChatPendingSignInLike>;
-}): ReadonlyArray<SandboxConnectedChat> {
+export function collectConnectedChatsForSandbox(
+  input: {
+    readonly sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId"> & {
+      readonly status?: SandboxEntry["status"] | undefined;
+    };
+    readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+    readonly hostEnvironmentId?: EnvironmentId | null;
+    readonly threads: ReadonlyArray<SandboxConnectedChatThreadLike>;
+    readonly drafts?: ReadonlyArray<SandboxConnectedChatDraftLike>;
+    readonly activeDispatches?: ReadonlyMap<string, SandboxConnectedChatDispatchLike>;
+    readonly pendingSignIns?: ReadonlyMap<string, SandboxConnectedChatPendingSignInLike>;
+  },
+  resolve: MessageResolver = mSource,
+): ReadonlyArray<SandboxConnectedChat> {
   const sandboxAsleep = input.sandbox.status === "asleep";
   const matchedEnvIds = new Set(
     findMatchingSandboxEnvironmentIds({
@@ -957,7 +969,7 @@ export function collectConnectedChatsForSandbox(input: {
     chats.push({
       kind: "draft",
       key: `draft:${draft.draftId}`,
-      title: summarizeDraftChatTitle(draft, hasActiveDispatch ? dispatch : undefined),
+      title: summarizeDraftChatTitle(draft, hasActiveDispatch ? dispatch : undefined, resolve),
       status: isWaitingAuth ? "waiting_auth" : "draft",
       environmentId: draft.environmentId,
       draftId: draft.draftId,

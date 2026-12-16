@@ -25,6 +25,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
@@ -355,10 +356,15 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
     const installsDirectory = input.toolsDir;
     const packageReceiptsDirectory = path.join(registryDirectory, "package-installs");
     const listDirectories = (directory: string) =>
-      fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed((): Array<string> => []));
+      fileSystem.readDirectoryEntries(directory).pipe(
+        Effect.map(directoryCandidateNames),
+        Effect.orElseSucceed(() => []),
+      );
     const directories: Array<string> = [];
 
-    for (const receiptFile of (yield* listDirectories(packageReceiptsDirectory)).toSorted()) {
+    for (const receiptFile of (yield* fileSystem
+      .readDirectory(packageReceiptsDirectory)
+      .pipe(Effect.orElseSucceed(() => []))).toSorted()) {
       const receipt = yield* fileSystem
         .readFileString(path.join(packageReceiptsDirectory, receiptFile))
         .pipe(
@@ -421,7 +427,10 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
               commandSegments === undefined
                 ? installRoot
                 : path.join(installRoot, ...commandSegments.slice(0, -1));
-            if (yield* fileSystem.exists(directory).pipe(Effect.orElseSucceed(() => false))) {
+            if (
+              directory === installRoot ||
+              (yield* fileSystem.exists(directory).pipe(Effect.orElseSucceed(() => false)))
+            ) {
               directories.push(directory);
             }
           }
@@ -1716,9 +1725,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   const hasInstalledBinaryVersion = Effect.fn("AcpRegistryCatalog.hasInstalledBinaryVersion")(
     function* (agentId: string) {
       const agentRoot = path.join(installsDirectory, agentId);
-      const versions = yield* fileSystem
-        .readDirectory(agentRoot)
-        .pipe(Effect.orElseSucceed((): Array<string> => []));
+      const versions = yield* fileSystem.readDirectoryEntries(agentRoot).pipe(
+        Effect.map(directoryCandidateNames),
+        Effect.orElseSucceed(() => []),
+      );
       for (const version of versions) {
         for (const candidateTarget of resolveAcpRegistryPlatformTargetCandidates(platformTarget)) {
           if (

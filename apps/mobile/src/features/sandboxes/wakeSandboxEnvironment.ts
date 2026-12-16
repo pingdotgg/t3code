@@ -6,10 +6,9 @@ import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/s
 import { extractSandboxNameFromCatalogEntry } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 
 import { environmentCatalog } from "../../connection/catalog";
-import { m } from "../../i18n/messages";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
@@ -206,6 +205,7 @@ export async function wakeSandboxEnvironmentForUnsettle(
     await wakeExistingSandboxEnvironment(target);
     return { status: "woken" };
   } catch (error) {
+    const m = await getMessages();
     return {
       status: "failed",
       sandboxName: target.sandboxName,

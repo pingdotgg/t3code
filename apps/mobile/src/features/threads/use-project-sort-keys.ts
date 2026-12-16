@@ -4,11 +4,11 @@ import { useMemo } from "react";
 
 import { useProjects } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
-import { useThreadListV2ShelfPreferences } from "./use-thread-list-v2-shelf-preferences";
+import { useThreadListShelfPreferences } from "./use-thread-list-shelf-preferences";
 
 /** Each project's sort key while the thread list sorts by project, else null. */
 export function useProjectSortKeys(): ReadonlyMap<string, string> | null {
-  const { sortThreadsByProject, boringSidebarEnabled } = useThreadListV2ShelfPreferences();
+  const { sortThreadsByProject, boringSidebarEnabled } = useThreadListShelfPreferences();
   const projects = useProjects();
   const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
   const enabled = sortThreadsByProject && !boringSidebarEnabled;

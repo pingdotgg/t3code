@@ -1,8 +1,8 @@
-import { msg, part, plural, T } from "gt-react";
+import { msg, mSource, part, plural, T } from "gt-react";
 import { AlertCircleIcon, LoaderCircleIcon } from "lucide-react";
 
 import { displaySandboxName, type SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ComposerBanner } from "./ComposerBanner";
@@ -71,7 +71,7 @@ export function sandboxSetupBannerItem(
     readonly onOpenSignIn?: (() => void) | undefined;
   },
   sandboxNameScript: SandboxNameScript,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem | null {
   if (state.phase === "idle") {
     return null;

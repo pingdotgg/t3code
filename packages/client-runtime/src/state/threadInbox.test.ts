@@ -15,7 +15,7 @@ import {
   resolveThreadListStatus,
   shouldRecedeThreadListRow,
 } from "./threadStatus.ts";
-import { resolveProjectFolderDot } from "./threadListV2.ts";
+import { resolveProjectFolderDot } from "./threadListLayout.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 

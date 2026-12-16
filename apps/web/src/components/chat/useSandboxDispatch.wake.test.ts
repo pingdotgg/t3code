@@ -62,6 +62,10 @@ vi.mock("react", async (original) => ({
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(async () => {}),
 }));
+vi.mock("gt-react", async (original) => {
+  const actual = await original<typeof import("gt-react")>();
+  return { ...actual, useMessages: () => actual.mSource };
+});
 vi.mock("@t3tools/client-runtime/state/runtime", async (original) => ({
   ...(await original<typeof import("@t3tools/client-runtime/state/runtime")>()),
   runAtomCommand: (...args: unknown[]) => mocks.runAtomCommand(...args),

@@ -203,7 +203,7 @@ export function AddProjectScreen() {
         ];
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {selected === null ? <EmptyEnvironmentState key="empty" /> : null}
       {environments.length > 1 || (selected !== null && !connected) ? (
         <EnvironmentChoices
@@ -340,7 +340,7 @@ export function AddProjectRepositoryScreen() {
   };
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -625,7 +625,7 @@ function LocalFolderScreen(props: {
   };
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -840,7 +840,7 @@ export function AddProjectDestinationScreen() {
   };
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -1052,7 +1052,7 @@ export function AddProjectNewScreen() {
   ) : null;
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}

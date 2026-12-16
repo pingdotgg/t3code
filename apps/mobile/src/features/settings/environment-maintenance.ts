@@ -11,9 +11,7 @@ import {
   parseReleaseFeedVersion,
 } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
-import { msg } from "gt-react-native";
-
-import { m } from "../../i18n/messages";
+import { getMessages, msg } from "gt-react-native";
 
 export function canMaintainEnvironment(session: AuthSessionState | null, connected: boolean) {
   return (
@@ -50,7 +48,11 @@ export function canUpdateEnvironmentProvider(provider: ServerProvider) {
 async function fetchReleases(url: string, accept: string, signal: AbortSignal) {
   const response = await fetch(url, { signal, headers: { Accept: accept } });
   if (!response.ok) {
-    throw new Error(m(msg`Could not check releases (${{ status: response.status }}). Try again.`));
+    throw new Error(
+      (await getMessages())(
+        msg`Could not check releases (${{ status: response.status }}). Try again.`,
+      ),
+    );
   }
   return response;
 }
@@ -61,7 +63,7 @@ export async function findEnvironmentUpdate(currentVersion: string, signal: Abor
   const response = await fetchReleases(cliReleaseFeedUrl(), "text/yaml", signal);
   const version = parseReleaseFeedVersion(await response.text());
   if (version === undefined || cliReleaseChannelOf(version) !== channel) {
-    throw new Error(m(msg`No ${{ channel }} release was found.`));
+    throw new Error((await getMessages())(msg`No ${{ channel }} release was found.`));
   }
   return compareSemverVersions(version, currentVersion) > 0 ? version : null;
 }

@@ -21,6 +21,7 @@ import {
   downloadSpeechSynthesisModel,
   getCloudSpeechKeys,
   getSpeechSynthesisModels,
+  isSpeechModelBusyError,
   removeSpeechSynthesisModel,
   setCloudSpeechKey,
 } from "@t3tools/client-runtime/voice-input";
@@ -190,11 +191,13 @@ export function ReadAloudSection() {
     )
       .then(
         () => {},
-        () =>
+        (cause) =>
           setError(
-            action === "download"
-              ? gt`Could not download the model. Check the environment’s connection and disk space.`
-              : gt`Could not change the model. Try again.`,
+            isSpeechModelBusyError(cause)
+              ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
+              : action === "download"
+                ? gt`Could not download the model. Check the environment’s connection and disk space.`
+                : gt`Could not change the model. Try again.`,
           ),
       )
       .finally(() => {

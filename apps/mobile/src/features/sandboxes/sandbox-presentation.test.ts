@@ -1,9 +1,9 @@
 import { RelayConnectionTarget } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, type SandboxEntry } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { mSource } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 
-import { m } from "../../i18n/messages";
 import { CONTROL_PLANE_SANDBOX_HOST, isControlPlaneSandboxHost } from "../../state/sandbox-host";
 import {
   EMPTY_NEW_SANDBOX_DRAFT,
@@ -215,14 +215,14 @@ describe("sandbox labels", () => {
   });
 
   it("adds how long a sandbox has been in its state when the host says", () => {
-    expect(sandboxStatusLabel(sandbox({ name: "a", since: "2h" }), m)).toBe("Awake · 2h");
-    expect(sandboxStatusLabel(sandbox({ name: "a", status: "asleep" }), m)).toBe("Asleep");
+    expect(sandboxStatusLabel(sandbox({ name: "a", since: "2h" }), mSource)).toBe("Awake · 2h");
+    expect(sandboxStatusLabel(sandbox({ name: "a", status: "asleep" }), mSource)).toBe("Asleep");
   });
 
   it("explains a name that cannot be used", () => {
-    expect(sandboxNameError("api-fix", m)).toBeNull();
-    expect(sandboxNameError("Api Fix", m)).toContain("lowercase");
-    expect(sandboxNameError("a".repeat(32), m)).toContain("31");
+    expect(sandboxNameError("api-fix", mSource)).toBeNull();
+    expect(sandboxNameError("Api Fix", mSource)).toContain("lowercase");
+    expect(sandboxNameError("a".repeat(32), mSource)).toContain("31");
   });
 });
 

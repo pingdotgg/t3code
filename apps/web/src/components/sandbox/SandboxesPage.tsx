@@ -29,7 +29,7 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
+import { getMessages, msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
   AlertCircleIcon,
   ArrowUpRightIcon,
@@ -60,7 +60,6 @@ import { environmentCatalog } from "~/connection/catalog";
 import { isElectron } from "~/env";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
-import { m } from "~/i18n/messages";
 import { getClientSettings, updateClientSettings, useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
@@ -731,7 +730,9 @@ async function executeOpenSandboxFlow(input: {
       return;
     }
     const message =
-      error instanceof Error ? error.message : m(msg("Could not open sandbox in S3 Code."));
+      error instanceof Error
+        ? error.message
+        : (await getMessages())(msg("Could not open sandbox in S3 Code."));
     setOperation((previous) => ({
       targetLabel: previous?.targetLabel ?? input.displayLabel,
       stageLabel: input.failedLabel,
@@ -828,7 +829,7 @@ async function executeConnectAllSandboxesFlow(input: {
         });
         connectedCount += 1;
         completed += 1;
-        appendProgress(m(msg`[${{ sandbox: displayName }}] Connected`));
+        appendProgress((await getMessages())(msg`[${{ sandbox: displayName }}] Connected`));
       } catch (error) {
         if (isSandboxCancelledError(error) || controller.signal.aborted) {
           return;
@@ -836,7 +837,9 @@ async function executeConnectAllSandboxesFlow(input: {
         const message = error instanceof Error ? error.message : input.fallbackErrorLabel;
         failures.push({ name: displayName, message });
         completed += 1;
-        appendProgress(m(msg`[${{ sandbox: displayName }}] Failed: ${{ message }}`));
+        appendProgress(
+          (await getMessages())(msg`[${{ sandbox: displayName }}] Failed: ${{ message }}`),
+        );
       }
     }
   };
@@ -1011,15 +1014,18 @@ export function SandboxesPage({
   for (const sandbox of sandboxes) {
     connectedChatsBySandboxName.set(
       sandbox.name,
-      collectConnectedChatsForSandbox({
-        sandbox,
-        catalogEntries,
-        hostEnvironmentId,
-        threads: threadShells,
-        drafts: draftChats,
-        activeDispatches,
-        pendingSignIns,
-      }),
+      collectConnectedChatsForSandbox(
+        {
+          sandbox,
+          catalogEntries,
+          hostEnvironmentId,
+          threads: threadShells,
+          drafts: draftChats,
+          activeDispatches,
+          pendingSignIns,
+        },
+        messages,
+      ),
     );
   }
 
@@ -1271,10 +1277,10 @@ export function SandboxesPage({
     const useTree = Boolean(options?.tree || descendantCount > 0);
     const confirmed = await readLocalApi()?.dialogs.confirm(
       useTree
-        ? m(
+        ? messages(
             msg`Remove sandbox "${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}" and its child sandboxes (${{ count: descendantCount }})? Any unpushed workspace changes inside them may be lost.`,
           )
-        : m(
+        : messages(
             msg`Remove sandbox "${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}"? Any unpushed workspace changes inside the sandbox may be lost.`,
           ),
       { variant: "destructive" },
@@ -1310,7 +1316,7 @@ export function SandboxesPage({
     if (!hostEnvironmentId) return;
     if (action.confirm) {
       const confirmed = await readLocalApi()?.dialogs.confirm(
-        m(
+        messages(
           msg`Run "${{ action: action.label }}" on sandbox "${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}"?`,
         ),
         action.tone === "danger" ? { variant: "destructive" } : undefined,

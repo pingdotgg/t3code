@@ -6,9 +6,9 @@ import type {
   VcsRef,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
-import { msg } from "gt-react";
+import { msg, mSource } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { formatOutgoingPrompt } from "../ChatView.logic";
 import { providerNeedsSignInBeforeSend } from "./providerSignIn.logic";
@@ -174,7 +174,7 @@ export function resolveSandboxModelSelection(
     readonly rawMessageText: string;
     readonly defaultOutgoingText: string;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ResolvedSandboxModelSelection {
   const { providers, preferredSelection, preferredDriver, rawMessageText, defaultOutgoingText } =
     input;

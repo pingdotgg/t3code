@@ -42,7 +42,6 @@ import { isConfirmDialogActive } from "../confirmDialog";
 import { environmentCatalog } from "../connection/catalog";
 import type { AddProjectTarget } from "../hooks/useAddProjectTargets";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
-import { m } from "../i18n/messages";
 import { shortcutLabelForCommand } from "../keybindings";
 import { readLocalApi } from "../localApi";
 import {
@@ -532,7 +531,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   const handleRemoveSandbox = async (sandbox: SandboxEntry) => {
     setOpen(false);
     const confirmed = await readLocalApi()?.dialogs.confirm(
-      m(
+      messages(
         msg`Remove sandbox "${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}"? Unpushed workspace changes inside the sandbox may be lost.`,
       ),
       { variant: "destructive" },

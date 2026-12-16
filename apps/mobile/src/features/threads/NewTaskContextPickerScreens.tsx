@@ -21,7 +21,7 @@ import {
 import * as Haptics from "expo-haptics";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, useMessages, Var } from "gt-react-native";
-import { m } from "../../i18n/messages";
+
 import { useRef, useState, type ReactNode } from "react";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -128,7 +128,6 @@ function EnvironmentPickerRow(props: {
             name="pin"
             size={14}
             tintColorClassName={props.pinned ? "accent-foreground" : "accent-icon-muted"}
-            style={{ opacity: props.pinned ? 1 : 0.45 }}
           />
         </Pressable>
         <Pressable
@@ -357,6 +356,7 @@ export function NewTaskEnvironmentPickerRouteScreen({
 }
 
 export function NewTaskBranchPickerRouteScreen() {
+  const m = useMessages();
   const gt = useGT();
   const flow = useNewTaskFlow();
   const canWriteSourceControl = useEnvironmentScope(
