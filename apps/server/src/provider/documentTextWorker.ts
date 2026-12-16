@@ -1758,11 +1758,14 @@ function* rtfParts(
     encodedLength = 0;
     yield decoder().decode(chunk);
   }
+  // Only \cell emits a column separator inside a table.
+  const textCharacter = (code: number) =>
+    state.inTable && code === 9 ? " " : String.fromCharCode(code);
   function* emitByte(byte: number): Generator<string, void> {
     // No supported multibyte code page uses bytes below 0x30 as trail bytes.
     if ((!encodedLength && byte < 128) || (encodedLength && byte < 0x30)) {
       yield* flushBytes();
-      yield String.fromCharCode(byte);
+      yield textCharacter(byte);
       return;
     }
     // GB18030 spends up to 4 bytes per UTF-16 unit, so a full buffer decodes past MAX_OUTPUT.
@@ -1923,12 +1926,12 @@ function* rtfParts(
             throw new Error("Invalid RTF fallback count");
           state.uc = value;
         } else if (control === "u") {
-          if (!hidden()) yield String.fromCharCode(value < 0 ? value + 65536 : value);
+          if (!hidden()) yield textCharacter(value < 0 ? value + 65536 : value);
           fallback = state.uc;
         } else if (!hidden() && ["par", "line", "sect", "page", "column"].includes(control))
           // A cell's paragraphs share its column, as in DOCX and ODT tables.
           yield state.inTable && (control === "par" || control === "line") ? " " : "\n";
-        else if (!hidden() && control === "tab") yield "\t";
+        else if (!hidden() && control === "tab") yield textCharacter(9);
         // Table structure survives tracked deletions; only the deleted cell text is dropped.
         else if (!state.skip && control === "row") yield "\n";
         else if (!state.skip && control === "cell") yield "\t";
