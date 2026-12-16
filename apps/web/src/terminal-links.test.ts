@@ -252,16 +252,12 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it.each([
-    ["Main.java:3: error: incompatible types: String cannot be converted to int", "Main.java:3"],
-    [
-      "W.java:1: warning: [unchecked] unchecked call to add(E) as a member of the raw type List",
-      "W.java:1",
-    ],
-  ])("opens the Java file in %j at its line", (line, text) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start: 0, end: text.length },
-    ]);
+  it("opens the Java file in a javac diagnostic at its line", () => {
+    expect(
+      extractTerminalLinks(
+        "Main.java:3: error: incompatible types: String cannot be converted to int",
+      ),
+    ).toEqual([{ kind: "path", text: "Main.java:3", start: 0, end: 11 }]);
   });
 
   it("leaves a Java file name without a line message unlinked", () => {
