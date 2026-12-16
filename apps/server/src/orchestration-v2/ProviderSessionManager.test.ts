@@ -3,6 +3,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  MessageId,
+  NodeId,
+  RunId,
   EnvironmentId,
   EventId,
   type ModelSelection,
@@ -33,6 +36,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
@@ -47,6 +51,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as BotGateway from "../bots/BotGateway.ts";
+import { makeBotBrowserGuard } from "../preview/BotBrowserAccess.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
@@ -2593,6 +2598,166 @@ it.effect("ProviderSessionManagerV2 keeps a bot's gateway server out of T3's MCP
       ),
     );
   }),
+);
+
+it.effect(
+  "rechecks private bot browser access and revokes stale credentials on a live session",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const threadId = ThreadId.make("thread:bot:browser");
+      const botId = BotId.make("browser");
+      const toolPolicy = { mcpServers: [], allow: ["mcp__t3-code__preview_*"], deny: [] };
+
+      const settings = ServerSettings.layerTest({
+        enableAgentBrowserAccess: true,
+        enableDeviceSupport: true,
+        enableAgentDeviceAccess: true,
+      });
+      yield* Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const now = yield* DateTime.now;
+        const providerInstanceId = modelSelection.instanceId;
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          threadId,
+          providerInstanceId,
+        });
+        const runId = RunId.make("browser-run");
+        const messageId = MessageId.make("browser-message");
+        const rootNodeId = NodeId.make("browser-node");
+        yield* store.apply(yield* makeThreadCreatedEvent({ idAllocator, threadId, now }));
+        yield* sql`INSERT INTO bot (bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
+          runtime_mode, project_id, workspace_strategy_json, tool_policy_json, wake_json, enabled, created_at, updated_at)
+          VALUES (${botId}, 'Browser', 'personal', 'owner', '', 1, '{}', 'full-access', 'p',
+            '{"type":"root"}', ${JSON.stringify(toolPolicy)}, '{}', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`;
+        const setAsker = (json: string) => sql`INSERT OR REPLACE INTO bot_turn
+          (message_id,bot_id,thread_id,asker_json,created_at) VALUES (${messageId},${botId},${threadId},${json},CURRENT_TIMESTAMP)`;
+        yield* sql`INSERT INTO bot_conversation (bot_id,channel,conversation_key,thread_id,asker_json,created_at)
+        VALUES (${botId},'t3','direct',${threadId},'{}','2026-01-01')`;
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        const open = Effect.gen(function* () {
+          const runtime = yield* manager.open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy: { ...runtimePolicy, bot: { instructions: "", toolPolicy } },
+          });
+          yield* runtime.resumeThread({ providerThread, threadId, modelSelection, runtimePolicy });
+          const session = yield* sessions.read(threadId);
+          assert.isDefined(session);
+          const token = session.authorizationHeader.slice(7);
+          const scope = yield* registry.resolve(token);
+          assert.isTrue(scope?.capabilities.has("bot"));
+          assert.isFalse(scope?.capabilities.has("device"));
+          assert.equal(scope?.capabilities.has("preview"), session.browserToolsAvailable);
+          return { token, browser: session.browserToolsAvailable };
+        });
+        assert.isFalse((yield* open).browser);
+        yield* store.apply({
+          id: EventId.make("browser-message"),
+          type: "message.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: messageId,
+            threadId,
+            runId,
+            nodeId: null,
+            role: "user",
+            text: "Open page",
+            attachments: [],
+            streaming: false,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("browser-run"),
+          type: "run.created",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          driver: CODEX_DRIVER,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: messageId,
+            rootNodeId,
+            activeAttemptId: null,
+            status: "running",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        const guard = yield* makeBotBrowserGuard();
+        const owner = yield* open;
+        assert.isTrue(owner.browser);
+        assert.equal((yield* open).token, owner.token);
+        assert.equal((yield* Ref.get(state)).resumeCount, 2);
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread"]);
+        const session = yield* sessions.read(threadId);
+        assert.isDefined(session);
+        const caller = [session.environmentId, session.providerSessionId, threadId].join("\0");
+        assert.isObject(yield* guard(threadId, caller));
+        assert.isFalse(yield* guard(threadId, "different-session"));
+        yield* setAsker(JSON.stringify(BotThreads.AUTOMATED_OWNER_ASKER));
+        assert.isFalse(yield* guard(threadId, caller));
+        assert.isFalse((yield* open).browser);
+        assert.isUndefined(yield* registry.resolve(owner.token));
+        assert.equal((yield* Ref.get(state)).resumeCount, 3);
+        yield* setAsker(JSON.stringify({ ...BotThreads.T3_OWNER_ASKER, id: "guest" }));
+        assert.isFalse((yield* open).browser);
+        yield* setAsker(JSON.stringify(BotThreads.T3_OWNER_ASKER));
+        const restored = yield* open;
+        assert.isTrue(restored.browser);
+        yield* setAsker("invalid");
+        assert.isFalse((yield* open).browser);
+        assert.isUndefined(yield* registry.resolve(restored.token));
+        yield* setAsker(JSON.stringify(BotThreads.T3_OWNER_ASKER));
+        const preferences = yield* ServerSettings.ServerSettingsService;
+        yield* preferences.updateSettings({ enableAgentBrowserAccess: false });
+        assert.isFalse((yield* open).browser);
+        yield* preferences.updateSettings({ enableAgentBrowserAccess: true });
+        yield* sql`UPDATE bot SET kind = 'team' WHERE bot_id = ${botId}`;
+        assert.isFalse((yield* open).browser);
+        yield* sql`UPDATE bot SET kind = 'personal', tool_policy_json = ${JSON.stringify({ ...toolPolicy, deny: ["mcp__t3-code__preview_open"] })} WHERE bot_id = ${botId}`;
+        assert.isFalse((yield* open).browser);
+        yield* sql`UPDATE bot SET tool_policy_json = ${JSON.stringify(toolPolicy)} WHERE bot_id = ${botId}`;
+        assert.isTrue((yield* open).browser);
+        yield* sql`INSERT INTO team_relay_bot_share (thread_id,person_id) VALUES (${threadId},'other')`;
+        assert.isFalse((yield* open).browser);
+      }).pipe(
+        Effect.provide(
+          layerTest({ state, idleTimeoutMs: 1000, serverSettingsLayer: settings }).pipe(
+            Layer.provideMerge(settings),
+            Layer.provideMerge(BotThreads.layer.pipe(Layer.provide(layerTestStores))),
+            Layer.provideMerge(layerTestDatabase),
+            Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      );
+    }),
 );
 
 it.effect(

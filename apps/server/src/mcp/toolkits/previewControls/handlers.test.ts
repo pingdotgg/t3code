@@ -15,7 +15,7 @@ import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as PreviewControlsHandlers from "./handlers.ts";
 import { PreviewControlsToolkit } from "./tools.ts";
 
-it.effect("list and close require the preview capability before closing a tab", () =>
+it.effect("list and close require the preview capability and a live bot before closing a tab", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("preview-controls-thread");
     const makeScope = (
@@ -73,6 +73,19 @@ it.effect("list and close require the preview capability before closing a tab", 
     for (const result of [
       yield* call("t3_preview_list", {}, []),
       yield* call("t3_preview_close", { tabId: tab.tabId }, []),
+    ]) {
+      expect(result).toMatchObject({
+        _tag: "PreviewAutomationUnavailableError",
+        capability: "preview",
+        threadId,
+      });
+    }
+    expect((yield* manager.list({ threadId })).sessions).toEqual([tab]);
+
+    // A bot credential on a thread that is no longer a bot's must not reach the tabs.
+    for (const result of [
+      yield* call("t3_preview_list", {}, ["preview", "bot"]),
+      yield* call("t3_preview_close", { tabId: tab.tabId }, ["preview", "bot"]),
     ]) {
       expect(result).toMatchObject({
         _tag: "PreviewAutomationUnavailableError",

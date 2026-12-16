@@ -973,8 +973,20 @@ describe("PiAdapter", () => {
         pi.confirm("detached-compaction-dialog", "Continue?"),
       );
       yield* harness.awaitRequest();
+      // A replacement process must pick up the current grant, even if the original had none.
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-pi-mcp"),
+        threadId: THREAD_ID,
+        providerSessionId: "mcp-session-replacement",
+        providerInstanceId: PI_INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer replacement-pi-token",
+        browserToolsAvailable: true,
+      });
       failing.queueState({ sessionFile: "/fake/other-session.jsonl" });
       yield* thread.resume().pipe(Effect.flip);
+
+      assert.equal(replacement.lastSpawn().env.T3_MCP_BEARER_TOKEN, "replacement-pi-token");
 
       const fresh = yield* harness.ensureThread({
         threadId: THREAD_ID,

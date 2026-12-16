@@ -76,6 +76,8 @@ import {
   endBotSecretChunks,
   redactBotSecretChunk,
 } from "../bots/botSecretRedaction.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import { botBrowserAllowed } from "../preview/BotBrowserAccess.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import { agentTools, resolveAgentTools, resolveBotAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
@@ -373,7 +375,10 @@ export class ProviderSessionManagerV2 extends Context.Service<
 
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
-  readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
+  readonly loadedProviderThreadKeyByThread: ReadonlyMap<
+    ThreadId,
+    { readonly key: string; readonly mcpCredentialId: string | undefined }
+  >;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
   readonly supportsMultipleProviderThreads: boolean;
@@ -531,6 +536,7 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
       const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
       const botGateway = yield* Effect.serviceOption(BotGateway.BotGateway);
       const botSecretUse = yield* Effect.serviceOption(BotSecretUse.BotSecretUse);
@@ -609,12 +615,14 @@ export const layerWithOptions = (
        */
       const botTurnToolPolicies = new Map<ThreadId, BotToolPolicy>();
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
-        function* (threadId: ThreadId) {
+        function* (threadId: ThreadId, providerInstanceId: ProviderInstanceId) {
+          const botTurn = botTurnToolPolicies.has(threadId);
           if (Option.isNone(serverSettings))
             return {
               mcpProject: undefined,
-              browser: true,
+              browser: !botTurn && Option.isNone(botThreads),
               device: false,
+              bot: botTurn,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
             };
           let settingsRead: ServerSettingsValue | undefined;
@@ -633,6 +641,18 @@ export const layerWithOptions = (
             const bot = Option.isSome(botThreads)
               ? yield* botThreads.value.forThread(threadId)
               : undefined;
+            if (
+              bot === undefined &&
+              (botTurn || (yield* mcpSessions.read(threadId))?.capabilities?.has("bot"))
+            ) {
+              return {
+                mcpProject: undefined,
+                browser: false,
+                device: false,
+                bot: true,
+                tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+              };
+            }
             if (bot !== undefined) {
               const isHelper = thread.lineage.relationshipToParent === "subagent";
               const turnPolicy = botTurnToolPolicies.get(threadId) ?? bot.toolPolicy;
@@ -645,9 +665,26 @@ export const layerWithOptions = (
                     ),
                   }
                 : turnPolicy;
+              const browser =
+                botTurn &&
+                !isHelper &&
+                Option.isSome(botThreads) &&
+                Option.isSome(sql) &&
+                (yield* botBrowserAllowed({
+                  thread,
+                  bot,
+                  policy: effectivePolicy,
+                  providerInstanceId,
+                  projections: projectionStore,
+                  bots: botThreads.value,
+                  sql: sql.value,
+                  tool: "preview_open",
+                  settings,
+                  projects: projectService,
+                }));
               return {
                 mcpProject,
-                browser: false,
+                browser,
                 device: false,
                 bot: true,
                 tools: yield* withEnvironmentReferences(
@@ -710,7 +747,8 @@ export const layerWithOptions = (
                 );
                 // Servers can be withheld, but skills and the agent's own servers belong to the
                 // provider: every one still known to be off stays off.
-                const lastTools = (yield* mcpSessions.read(threadId))?.tools;
+                const lastSession = yield* mcpSessions.read(threadId);
+                const lastTools = lastSession?.tools;
                 const lastKnown = lastTools?.disabledSkills ?? [];
                 // The agent's own servers turned off don't depend on the project or thread.
                 const serversOff =
@@ -729,6 +767,7 @@ export const layerWithOptions = (
                   browser: false,
                   device: false,
                   mcpProject: undefined,
+                  bot: botTurn || lastSession?.capabilities?.has("bot") === true,
                   tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
                 };
               }),
@@ -775,7 +814,7 @@ export const layerWithOptions = (
         if (pending === undefined || !threadViewers.isViewed(pending.threadId)) return false;
         // A fresh start can leave several native threads attached to the same app thread.
         const loaded = entry.loadedProviderThreadKeyByThread.get(pending.threadId);
-        return loaded !== undefined && isLoadKeyFor(loaded, pending.providerThread);
+        return loaded !== undefined && isLoadKeyFor(loaded.key, pending.providerThread);
       };
       const checkWhenIdle = Effect.fnUntraced(function* (
         runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
@@ -910,30 +949,6 @@ export const layerWithOptions = (
       const botSecretsFor = (threadId: ThreadId) =>
         Option.isNone(botSecretUse) ? {} : { botSecrets: botSecretUse.value.turnSecrets(threadId) };
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
-      /**
-       * A live bot session re-reads its tools every turn: a server added to the owner's gateway
-       * since the session started reaches it, and one this turn's asker may not use leaves it.
-       */
-      const refreshBotSessionTools = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) =>
-        mcpPrepareLock.withLock(
-          threadId,
-          Effect.gen(function* () {
-            const live = yield* mcpSessions.read(threadId);
-            if (live === undefined) return;
-            const access = yield* agentAccessSettings(threadId);
-            if (!("bot" in access) || access.bot !== true) return;
-            yield* mcpSessions.set({
-              ...live,
-              tools: yield* routeThroughGateway(
-                threadId,
-                providerInstanceId,
-                live,
-                access.tools,
-                access.botTurnServer,
-              ),
-            });
-          }),
-        );
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
         threadId: ThreadId,
@@ -943,7 +958,7 @@ export const layerWithOptions = (
           threadId,
           Effect.gen(function* () {
             // Live providers build MCP clients once; reuse credentials across workspace handoffs.
-            const access = yield* agentAccessSettings(threadId);
+            const access = yield* agentAccessSettings(threadId, providerInstanceId);
             const {
               mcpProject,
               browser: browserToolsAvailable,
@@ -2301,18 +2316,21 @@ export const layerWithOptions = (
           return updated;
         });
 
-      const isProviderThreadLoaded = (input: {
+      const providerThreadLoadState = (input: {
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerThreadKey: string;
+        readonly providerThread: Parameters<typeof providerThreadRuntimeKey>[0];
       }) =>
         Ref.get(sessions).pipe(
-          Effect.map(
-            (current) =>
-              current
-                .get(sessionKey(input.providerSessionId))
-                ?.loadedProviderThreadKeyByThread.get(input.threadId) === input.providerThreadKey,
-          ),
+          Effect.map((current) => {
+            const entry = current.get(sessionKey(input.providerSessionId));
+            const loaded = entry?.loadedProviderThreadKeyByThread.get(input.threadId);
+            if (!loaded) return "resume";
+            if (loaded.mcpCredentialId !== entry?.mcpCredentialIdByThread.get(input.threadId))
+              return isLoadKeyFor(loaded.key, input.providerThread) ? "reload" : "resume";
+            return loaded.key === input.providerThreadKey ? "loaded" : "resume";
+          }),
         );
 
       const forgetProviderThreadLoaded = (input: {
@@ -2346,13 +2364,17 @@ export const layerWithOptions = (
             return current;
           }
           const loadedProviderThreadKeyByThread = new Map(entry.loadedProviderThreadKeyByThread);
-          loadedProviderThreadKeyByThread.set(input.threadId, input.providerThreadKey);
+          loadedProviderThreadKeyByThread.set(input.threadId, {
+            key: input.providerThreadKey,
+            mcpCredentialId: entry.mcpCredentialIdByThread.get(input.threadId),
+          });
           const updated = new Map(current);
           updated.set(key, { ...entry, loadedProviderThreadKeyByThread });
           return updated;
         });
 
       const ensureThreadAttached = (input: {
+        readonly refreshBot?: boolean;
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerInstanceId: ProviderInstanceId;
@@ -2374,7 +2396,7 @@ export const layerWithOptions = (
               Effect.tap((runtime) => Effect.sync(() => (attachedTo = runtime))),
               Effect.uninterruptible,
             );
-            if (attached !== undefined) {
+            if (attached !== undefined || input.refreshBot) {
               const prepared = yield* prepareMcpSession(input.threadId, input.providerInstanceId);
               preparedForCleanup = prepared;
               if (prepared.mcpCredentialId !== undefined) {
@@ -2396,6 +2418,7 @@ export const layerWithOptions = (
                   yield* mcpGateway.value.revokeCredential(mcpCredentialId);
                 }
               }
+              if (attached === undefined) return;
               const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
               if (entry !== undefined) {
                 yield* withActivityError(
@@ -2770,7 +2793,7 @@ export const layerWithOptions = (
                   idleThreadUnloads.delete(input.providerThreadId);
                   // A native thread a fresh session replaced is not what the app thread has loaded.
                   const isCurrent = isLoadKeyFor(
-                    latest.loadedProviderThreadKeyByThread.get(input.threadId),
+                    latest.loadedProviderThreadKeyByThread.get(input.threadId)?.key,
                     pending.providerThread,
                   );
                   const loadedProviderThreadKeyByThread = new Map(
@@ -3087,11 +3110,28 @@ export const layerWithOptions = (
                 }),
               ),
               Effect.andThen(
-                isProviderThreadLoaded({ providerSessionId, threadId, providerThreadKey }),
+                providerThreadLoadState({
+                  providerSessionId,
+                  threadId,
+                  providerThreadKey,
+                  providerThread: input.providerThread,
+                }),
               ),
-              Effect.flatMap((loaded) =>
-                loaded ? Effect.succeed(input.providerThread) : runtime.resumeThread(input),
-              ),
+              Effect.flatMap((state) => {
+                if (state === "loaded") return Effect.succeed(input.providerThread);
+                // Codex keeps MCP overrides on an in-place resume. Drop just this native
+                // thread before reloading it with the replacement bearer.
+                if (
+                  state === "reload" &&
+                  runtime.unloadThread !== undefined &&
+                  input.providerThread.nativeThreadRef != null
+                ) {
+                  return runtime
+                    .unloadThread({ providerThread: input.providerThread, awaitClosed: true })
+                    .pipe(Effect.andThen(() => runtime.resumeThread(input)));
+                }
+                return runtime.resumeThread(input);
+              }),
               Effect.tap((providerThread) =>
                 markProviderThreadLoaded({
                   providerSessionId,
@@ -3754,6 +3794,7 @@ export const layerWithOptions = (
           sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
+              const wasBot = botTurnToolPolicies.has(input.threadId);
               if (input.runtimePolicy.bot === undefined) botTurnToolPolicies.delete(input.threadId);
               else botTurnToolPolicies.set(input.threadId, input.runtimePolicy.bot.toolPolicy);
               const cwd = input.runtimePolicy.cwd;
@@ -3791,10 +3832,8 @@ export const layerWithOptions = (
                   providerSessionId: input.providerSessionId,
                   threadId: input.threadId,
                   providerInstanceId: existing.runtime.instanceId,
+                  refreshBot: attached && (wasBot || input.runtimePolicy.bot !== undefined),
                 });
-                if (attached && input.runtimePolicy.bot !== undefined) {
-                  yield* refreshBotSessionTools(input.threadId, existing.runtime.instanceId);
-                }
                 yield* touchActivity(input.providerSessionId);
                 return existing.exposedRuntime;
               }
@@ -4308,7 +4347,7 @@ export const layerWithOptions = (
             // Only the matching load: a different key belongs to a later load of this thread.
             if (
               entry === undefined ||
-              entry.loadedProviderThreadKeyByThread.get(input.threadId) !==
+              entry.loadedProviderThreadKeyByThread.get(input.threadId)?.key !==
                 providerThreadLoadKey({ ...input, runtime: entry.runtime })
             ) {
               return current;

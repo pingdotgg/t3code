@@ -541,7 +541,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         return yield* protocolError("Pi does not support dedicated Plan mode");
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
-      const mcpSession = yield* mcpSessions.read(input.threadId);
       const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
       const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
       const provideCacheFs = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
@@ -597,7 +596,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             launchArgs: resolvedLaunchArgs.args,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
             environment: { ...options.environment, T3CODE_THREAD_ID: input.threadId },
-            mcpSession,
+            // Bot access can rotate the bearer between process launches.
+            mcpSession: yield* mcpSessions.read(input.threadId),
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
@@ -3411,7 +3411,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   ...copyInput.environment,
                   T3CODE_THREAD_ID: input.threadId,
                 },
-                mcpSession,
+                // Bot access can rotate the bearer between process launches.
+                mcpSession: yield* mcpSessions.read(input.threadId),
                 extensionPath,
                 // Approvals would wait on a user no one asks; the guard blocks every call instead.
                 runtimeMode: "full-access" as const,

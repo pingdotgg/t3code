@@ -66,6 +66,7 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { observeResize } from "~/lib/observeResize";
 import ChatView from "../ChatView";
 import { useOpenThreadFamily } from "../ThreadRouteView";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
@@ -237,6 +238,19 @@ function BotHubBody({
     reportFailure: false,
   });
   const [detailsOpen, setDetailsOpen] = useState(true);
+  const [compact, setCompact] = useState(true);
+  const [compactDetailsOpen, setCompactDetailsOpen] = useState(false);
+  // Follow the actual container query, including split panes and sidebar resizing.
+  const observeDetailsLayout = (row: HTMLDivElement | null) => {
+    if (!row) return;
+    const update = () => {
+      const stacked = getComputedStyle(row).flexDirection === "column";
+      setCompact(stacked);
+      if (!stacked) setCompactDetailsOpen(false);
+    };
+    update();
+    return observeResize(row, update);
+  };
   const [detailsPinnedWhilePanelOpen, setDetailsPinnedWhilePanelOpen] = useState(false);
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
   const [chatOverride, setChatOverride] = useState<
@@ -325,7 +339,11 @@ function BotHubBody({
   const botRightPanelOpen = rightPanelState.isOpen && activeBotSurface !== null;
   const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
   const rightPanelMaximized = botRightPanelOpen && rightPanelState.maximized === true;
-  const detailsVisible = botRightPanelOpen ? detailsPinnedWhilePanelOpen : detailsOpen;
+  const detailsVisible = compact
+    ? compactDetailsOpen
+    : botRightPanelOpen
+      ? detailsPinnedWhilePanelOpen
+      : detailsOpen;
 
   const canOpenBrowser = browserAvailable && canOperatePreview;
   const browserDisabledReason = !canOperatePreview
@@ -585,7 +603,9 @@ function BotHubBody({
                 pressed={detailsVisible}
                 onPressedChange={(pressed) => {
                   const next = Boolean(pressed);
-                  if (botRightPanelOpen) {
+                  if (compact) {
+                    setCompactDetailsOpen(next);
+                  } else if (botRightPanelOpen) {
                     setDetailsPinnedWhilePanelOpen(next);
                   } else {
                     setDetailsOpen(next);
@@ -611,8 +631,12 @@ function BotHubBody({
             rightPanelMaximized ? "w-0 flex-none" : "flex-1",
           )}
           inert={rightPanelMaximized}
+          data-bot-pane
         >
-          <div className="flex min-h-0 flex-1 flex-col @[46rem]/bot-pane:flex-row">
+          <div
+            ref={observeDetailsLayout}
+            className="flex min-h-0 flex-1 flex-col @[46rem]/bot-pane:flex-row"
+          >
             {/* Reserve the card's width first. Use spare space on the left to
                 keep the conversation centered in wide panes. */}
             <div
@@ -656,6 +680,7 @@ function BotHubBody({
                 onOpenBrowser={() => void openBotBrowser()}
                 onOpenSubagents={openBotSubagents}
                 onNewChat={() => {
+                  setCompactDetailsOpen(false);
                   setDetailsOpen(false);
                   setDetailsPinnedWhilePanelOpen(false);
                   setChatOverride({ mode: "new" });
