@@ -17513,6 +17513,8 @@
   "7e162f5e585f704e": "Fil : arrêter",
   "fc6b079f314157b8": "Fil : précédent",
   "1c49865d3474a6fc": "Fil : suivant",
+  "b81f5fc9003057ee": "Fil : tour précédent",
+  "173fd40dfa216f55": "Fil : tour suivant",
   "30d79ff11cedf981": "Fil : Basculer entre lu et non lu",
   "f3d8f81de0f3f663": "Fil : clore",
   "81af34b9e2bb4ed7": "Fil : épingler",
@@ -20956,6 +20958,7 @@
     " ; le fichier reste sur le disque"
   ],
   "d810ec7c6078968a": ["Supprimer ", ["name"]],
+  "929573e3cfc82ae9": "Un seul modèle peut être téléchargé ou modifié à la fois. Attendez la fin de l’opération en cours, puis réessayez.",
   "07eef13e9bd59a25": "Ajoutez des mots, séparés par des virgules",
   "79bd76f73cb78738": ["Ajouter un mot ou une expression au ", ["label"]],
   "77c7740b0f77268b": ["Alias de ", ["term"]],
@@ -23764,5 +23767,8 @@
   "08af79b31299d04c": [
     { "i": 1, "v": "v" },
     { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
-  ]
+  ],
+  "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
+  "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
 }

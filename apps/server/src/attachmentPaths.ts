@@ -3,7 +3,12 @@ import * as NodePath from "node:path";
 
 export function hasVersionedText(extension: string) {
   return (
-    extension === ".rtf" || extension === ".odp" || extension === ".ipynb" || extension === ".xlsx"
+    extension === ".rtf" ||
+    extension === ".odp" ||
+    extension === ".ipynb" ||
+    extension === ".xlsx" ||
+    extension === ".docx" ||
+    extension === ".epub"
   );
 }
 
@@ -16,7 +21,7 @@ function textSidecars(path: string): [string, ...string[]] {
   const base = path.slice(0, -extension.length) + extension;
   const v2 = `${base}-v2.txt`;
   return extension === ".rtf"
-    ? [`${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy]
+    ? [`${base}-v6.txt`, `${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy]
     : [v2, legacy];
 }
 

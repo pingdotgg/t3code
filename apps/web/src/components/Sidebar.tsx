@@ -710,7 +710,6 @@ function SidebarVirtualList({
 
   return <SidebarVirtualLeaseBoundary enabled={enabled}>{rendered}</SidebarVirtualLeaseBoundary>;
 }
-
 function scrollSidebarToTop(content: HTMLElement | null) {
   content?.closest("[data-slot=scroll-area-viewport]")?.scrollTo({ top: 0 });
 }
