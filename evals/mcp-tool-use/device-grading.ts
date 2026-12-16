@@ -100,8 +100,15 @@ const launcherOpens = (previous: DeviceRun["calls"]) =>
         typeof agentDevice.session === "string"
           ? agentDevice.session
           : flagValue(["", ...targetArgs], "--session");
+      const target = typeof agentDevice.target === "string" ? agentDevice.target : undefined;
       return [
-        { command: agentDevice.command, hostId: device.hostId, deviceId: device.id, session },
+        {
+          command: agentDevice.command,
+          hostId: device.hostId,
+          deviceId: device.id,
+          session,
+          target,
+        },
       ];
     } catch {
       return [];
@@ -115,15 +122,17 @@ const launcherOpens = (previous: DeviceRun["calls"]) =>
 const launcherTarget = (words: ReadonlyArray<string>, previous: DeviceRun["calls"]) => {
   const id = flagValue(words, "--udid") ?? flagValue(words, "--serial");
   const session = flagValue(words, "--session");
+  const target = flagValue(words, "--t3-target");
   const launched = launcherOpens(previous).filter((open) => open.command === words[0]);
   const candidates = (
     launched.length > 0
       ? launched
-      : openTargets(previous).map((t) => ({ ...t, session: undefined }))
+      : openTargets(previous).map((t) => ({ ...t, session: undefined, target: undefined }))
   ).filter(
     (t) =>
       (id === undefined || t.deviceId === id) &&
-      (session === undefined || t.session === undefined || t.session === session),
+      (session === undefined || t.session === undefined || t.session === session) &&
+      (target === undefined || t.target === undefined || t.target === target),
   );
   return new Set(candidates.map((t) => `${t.hostId}/${t.deviceId}`)).size === 1
     ? candidates.at(-1)
@@ -241,7 +250,7 @@ const deviceArgs = (words: ReadonlyArray<string>) => {
     if (word === "--") return [...args, ...words.slice(i + 1)];
     if (!word.startsWith("-")) args.push(word);
     else if (
-      /^--(?:platform|udid|serial|device|target|level|config|remote-config|session|state-dir|scope|timeout|timeout-ms|wait|metro-port|out|quality)$/.test(
+      /^--(?:platform|udid|serial|device|target|t3-target|level|config|remote-config|session|state-dir|scope|timeout|timeout-ms|wait|metro-port|out|quality)$/.test(
         word,
       )
     )

@@ -117,13 +117,16 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
           (result) => JSON.parse(result.stdout),
         );
       const bound = path.dirname(command);
-      expect(yield* Effect.promise(() => launch(bound, ["snapshot", "-i"]))).toEqual([
-        "snapshot",
-        "-i",
-        ...target,
-      ]);
+      expect(bound).toBe(shared);
+      expect(
+        yield* Effect.promise(() => launch(bound, ["snapshot", "-i", "--t3-target", "t3-a"])),
+      ).toEqual(["snapshot", "-i", ...target]);
       // A flag the agent passes itself wins over the bound one.
-      expect(yield* Effect.promise(() => launch(bound, ["open", "--session", "mine"]))).toEqual([
+      expect(
+        yield* Effect.promise(() =>
+          launch(bound, ["open", "--session", "mine", "--t3-target", "t3-a"]),
+        ),
+      ).toEqual([
         "open",
         "--session",
         "mine",
@@ -134,7 +137,11 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
         "--config",
         "/h.json",
       ]);
-      expect(yield* Effect.promise(() => launch(bound, ["snapshot", "--session=mine"]))).toEqual([
+      expect(
+        yield* Effect.promise(() =>
+          launch(bound, ["snapshot", "--session=mine", "--t3-target=t3-a"]),
+        ),
+      ).toEqual([
         "snapshot",
         "--session=mine",
         "--platform",
@@ -146,13 +153,11 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       ]);
       // After `--` everything is text: no help, no overrides, and bound flags go before it.
       for (const text of [["--help"], ["literal text", "--session", "mine"]]) {
-        expect(yield* Effect.promise(() => launch(bound, ["fill", "@e5", "--", ...text]))).toEqual([
-          "fill",
-          "@e5",
-          ...target,
-          "--",
-          ...text,
-        ]);
+        expect(
+          yield* Effect.promise(() =>
+            launch(bound, ["fill", "@e5", "--t3-target", "t3-a", "--", ...text]),
+          ),
+        ).toEqual(["fill", "@e5", ...target, "--", ...text]);
       }
       expect(
         yield* Effect.promise(() =>
@@ -165,12 +170,16 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
         ).rejects.toThrow("Call device_open first"),
       );
       for (const args of [["help", "gesture"], ["open", "--help"], ["record", "-h"], []]) {
-        expect(yield* Effect.promise(() => launch(bound, args))).toEqual(args);
+        expect(
+          yield* Effect.promise(() => launch(bound, [...args, "--t3-target", "t3-a"])),
+        ).toEqual(args);
         expect(yield* Effect.promise(() => launch(shared, args))).toEqual(args);
       }
       yield* fs.remove(entryPath);
       yield* Effect.promise(() =>
-        expect(launch(bound, ["snapshot"])).rejects.toThrow("Call device_open again"),
+        expect(launch(bound, ["snapshot", "--t3-target", "t3-a"])).rejects.toThrow(
+          "Call device_open again",
+        ),
       );
     }).pipe(
       Effect.scoped,
@@ -210,13 +219,15 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       const bind = (session: string) =>
         bindAgentDeviceLauncher({ entryPath, stateDir, session, targetArgs: [] });
       const kept = yield* bind("t3-open");
-      const ended = yield* bind("t3-closed");
+      yield* bind("t3-closed");
+      const targetsDir = path.join(stateDir, "device", "targets");
       yield* pruneAgentDeviceLaunchers({ stateDir, live: new Set(["t3-open"]) });
       expect(yield* fs.exists(kept)).toBe(true);
-      expect(yield* fs.exists(path.dirname(ended))).toBe(false);
+      expect(yield* fs.exists(path.join(targetsDir, "t3-open.json"))).toBe(true);
+      expect(yield* fs.exists(path.join(targetsDir, "t3-closed.json"))).toBe(false);
       expect(yield* fs.exists(shared)).toBe(true);
       yield* pruneAgentDeviceLaunchers({ stateDir, live: new Set() });
-      expect(yield* fs.readDirectory(path.join(stateDir, "device", "targets"))).toEqual([]);
+      expect(yield* fs.readDirectory(targetsDir)).toEqual([]);
     }).pipe(
       Effect.scoped,
       Effect.provideService(HostProcess.IsExecutable, false),

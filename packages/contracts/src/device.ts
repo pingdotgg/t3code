@@ -664,6 +664,7 @@ export const DeviceToolOpenResult = Schema.Struct({
   device: DeviceSummary,
   agentDevice: Schema.Struct({
     command: Schema.String,
+    target: Schema.String,
     targetArgs: Schema.Array(Schema.String),
     session: Schema.String,
   }),
