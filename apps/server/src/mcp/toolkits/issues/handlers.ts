@@ -146,6 +146,24 @@ const make = Effect.gen(function* () {
     key: target.key,
   });
 
+  /**
+   * The thread's link to the target. A Linear or Jira key names its own team or project, but one
+   * linked by key before that was honored may have been stored under the project's.
+   */
+  const findLink = (thread: Pick<OrchestrationV2ThreadShell, "issues">, target: ResolvedTarget) => {
+    const links = thread.issues ?? [];
+    return (
+      links.find((link) => threadIssueKeysEqual(link, target)) ??
+      links.find(
+        (link) =>
+          link.tracker === target.tracker &&
+          link.host === target.host &&
+          link.key === target.key &&
+          link.key.toLowerCase().startsWith(`${target.scope.toLowerCase()}-`),
+      )
+    );
+  };
+
   const readIssue = (target: ResolvedTarget) =>
     target.issue === undefined ? issues.detail(refOf(target)) : Effect.succeed(target.issue);
 
@@ -281,6 +299,10 @@ const make = Effect.gen(function* () {
             detail: `Project ${projectId} has no ${target.host} issue tracker for ${target.scope}.`,
           });
         }
+        const existing = findLink(thread, target);
+        if (existing !== undefined) {
+          return { ...identityOf(target), url: existing.url, alreadyLinked: true };
+        }
         // Reading the issue proves it exists and names it for the thread's row.
         const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
         const url = target.url ?? issue.url;
@@ -304,10 +326,10 @@ const make = Effect.gen(function* () {
           ...input,
           projectId: input.projectId ?? thread.projectId,
         });
-        const existing = (thread.issues ?? []).find((link) => threadIssueKeysEqual(link, target));
+        const existing = findLink(thread, target);
         if (existing === undefined) return { ...identityOf(target), wasLinked: false };
         const { wasLinked } = yield* threadIssues
-          .unlink({ threadId: thread.id, key: target })
+          .unlink({ threadId: thread.id, key: existing })
           .pipe(Effect.catchCause(linkFailure));
         return { ...identityOf(target), url: existing.url, wasLinked };
       }),

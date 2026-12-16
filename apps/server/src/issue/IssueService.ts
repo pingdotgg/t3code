@@ -893,18 +893,13 @@ const make = Effect.gen(function* () {
     }
     // A standalone tracker's key names its team or project, bound to this project or not.
     const keyScope = /^([a-z][a-z0-9_]*)-[1-9][0-9]*$/i.exec(select?.key?.trim() ?? "")?.[1];
-    if (named === undefined && keyScope !== undefined) {
-      for (const candidate of supported) {
-        const api = yield* registry.get(candidate.tracker);
-        if (api !== null && isStandaloneIssueTracker(api)) {
-          return {
-            projectId,
-            tracker: candidate.tracker,
-            host: candidate.host,
-            scope: keyScope.toUpperCase(),
-          };
-        }
-      }
+    const standalone =
+      named === undefined && keyScope !== undefined
+        ? supported.find((candidate) => registry.standaloneKinds.includes(candidate.tracker))
+        : undefined;
+    if (standalone !== undefined && keyScope !== undefined) {
+      const { tracker, host } = standalone;
+      return { projectId, tracker, host, scope: keyScope.toUpperCase() };
     }
     const own = named === undefined ? supported[0] : undefined;
     if (own === undefined) {
