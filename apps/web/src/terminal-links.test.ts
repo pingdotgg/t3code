@@ -284,6 +284,16 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks('gawk: cmd. line:1: BEGIN { print "x }')).toEqual([]);
   });
 
+  it("opens the script of a psql error at its line", () => {
+    expect(extractTerminalLinks('psql:bad.sql:2: ERROR:  syntax error at or near "selec"')).toEqual(
+      [{ kind: "path", text: "bad.sql:2", start: 5, end: 14 }],
+    );
+  });
+
+  it("leaves a psql location unlinked on a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("psql:bad.sql:2: ERROR:", undefined, true)).toEqual([]);
+  });
+
   it.each([
     ["test_app.py:12: AssertionError", "test_app.py:12"],
     ['app.py:12: error: Name "x" is not defined  [name-defined]', "app.py:12"],
