@@ -4,12 +4,14 @@ import {
   extractEnvironmentValues,
   listExistingPosixCliDirs,
   listLoginShellCandidates,
+  makeWindowsPathReader,
   mergePathEntries,
   mergePathValues,
   readEnvironmentFromLoginShell,
   readPathFromLaunchctl,
   resolveWindowsEnvironment,
   setWindowsPath,
+  WindowsPathRegistry,
   WindowsShellEnvironment,
 } from "@t3tools/shared/shell";
 import * as Context from "effect/Context";
@@ -23,7 +25,14 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the shared login shell probe runs synchronously through execFileSync.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
+
+// A single-executable server resolves packages on disk only through `require`.
+const requireForKoffi = NodeModule.createRequire(import.meta.url);
+const readWindowsPath = makeWindowsPathReader(
+  async () => requireForKoffi("koffi") as typeof import("koffi"),
+);
 
 function logPathHydrationWarning(message: string, error?: unknown): void {
   process.stderr.write(
@@ -174,6 +183,7 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
     // Desktop already populated the child env; repeating PowerShell probes costs seconds.
     if (options?.shellEnvironmentPrepared === true) return;
     const repairedEnvironment = yield* resolveWindowsEnvironment(env).pipe(
+      Effect.provideService(WindowsPathRegistry, readWindowsPath),
       Effect.catchDefect((defect) =>
         Effect.sync(() => {
           logPathHydrationWarning("Failed to hydrate PATH from the user environment.", defect);
@@ -297,7 +307,9 @@ export const refreshWindowsPath = Effect.fn("refreshWindowsPath")(function* () {
   if ((yield* HostProcess.Platform) !== "win32") return false;
   const env = yield* HostProcess.Environment;
   const readEnvironment = yield* WindowsShellEnvironment;
-  const { PATH: registryPath } = yield* readEnvironment(["PATH"], { loadProfile: false });
+  const { PATH: registryPath } = yield* readEnvironment(["PATH"], { loadProfile: false }).pipe(
+    Effect.provideService(WindowsPathRegistry, readWindowsPath),
+  );
   const currentPath = env.PATH ?? env.Path ?? env.path;
   const mergedPath = mergePathValues(currentPath, registryPath, "win32");
   if (!mergedPath || mergedPath === currentPath) return false;

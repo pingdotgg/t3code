@@ -1,4 +1,5 @@
 import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
+import { textDirection } from "~/textDirection";
 import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
@@ -153,7 +154,10 @@ export function V2LifecycleRow(props: {
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/60">
             <MessageSquareIcon className="size-4 text-secondary-label" aria-hidden />
           </span>
-          <span className="min-w-0 flex-1 truncate text-sm font-medium">
+          <span
+            className="min-w-0 flex-1 truncate text-sm font-medium"
+            dir={item.title ? textDirection(item.title) : undefined}
+          >
             {item.title ?? gt`Created thread`}
           </span>
           <Button
@@ -270,6 +274,8 @@ function SubagentAvatar({
       className={cn(
         "relative inline-flex size-6 shrink-0 items-center justify-center",
         !plain && "rounded-full border border-border/70 bg-muted ring-2 ring-background",
+        // Room for the account tab, so the next stacked avatar does not cover it.
+        driver && showBadge && "mr-5",
       )}
     >
       {driver ? (
@@ -279,6 +285,7 @@ function SubagentAvatar({
           accentColor={accentColor}
           acpRegistryIconUrl={iconUrl}
           showBadge={showBadge}
+          badgePlacement="corner"
           size="compact"
           className="z-auto"
           iconClassName={plain ? "size-4" : "size-3.5"}
@@ -589,6 +596,7 @@ function SubagentTimelineLink(props: {
           <span className="flex min-w-0 flex-1 items-baseline gap-2">
             <span
               className={cn("truncate text-foreground", showDetail && "sm:max-w-3/5 sm:shrink-0")}
+              dir={textDirection(props.title)}
             >
               {props.title}
             </span>
@@ -631,16 +639,21 @@ function SubagentTimelineLink(props: {
     ),
     label: (
       <span className="flex min-w-0 items-baseline gap-2">
-        <span className="min-w-0 truncate font-medium text-foreground">{props.title}</span>
+        <span
+          className="min-w-0 truncate font-medium text-foreground"
+          dir={textDirection(props.title)}
+        >
+          {props.title}
+        </span>
         {remote !== undefined ? (
           <span className="max-w-1/3 truncate text-muted-foreground">
             {gt`on ${{ environment: remote.label }}`}
           </span>
         ) : null}
         {attention ? (
-          <span className="shrink-0 text-xs text-warning">{attention}</span>
+          <span className="shrink-0 text-xs text-warning-foreground">{attention}</span>
         ) : detail !== null && detail !== props.title && detail !== statusLabel ? (
-          <span className={cn("min-w-0 flex-1 truncate", failed && "text-destructive")}>
+          <span className={cn("min-w-0 flex-1 truncate", failed && "text-destructive-foreground")}>
             {detail.includes("/") && !detail.includes(" ") ? (
               <MiddleTruncate value={detail} showTitle={false} className="flex" />
             ) : (
@@ -666,7 +679,7 @@ function SubagentTimelineLink(props: {
       <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
         {props.event ? (
           <>
-            <span className={cn(failed && "text-destructive")}>{statusLabel}</span>
+            <span className={cn(failed && "text-destructive-foreground")}>{statusLabel}</span>
             {props.event.timestamp}
           </>
         ) : (
