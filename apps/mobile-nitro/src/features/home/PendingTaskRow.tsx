@@ -107,7 +107,7 @@ function UnsentDivider(props: { readonly sidebarPane: boolean }) {
 }
 
 /**
- * apps/mobile's ThreadListV2PendingRow: a new thread still in the outbox, which sends when its
+ * apps/mobile's ThreadListPendingRow: a new thread still in the outbox, which sends when its
  * environment reconnects, or one the server refused, which waits for Retry or Delete.
  */
 export function PendingTaskRow(props: {

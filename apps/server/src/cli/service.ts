@@ -5,6 +5,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
@@ -20,11 +21,19 @@ import { resolveEntryPath, resolveHostCliHint } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 
 export const layer = (config: ServerConfig.ServerConfig["Service"]) =>
-  BootService.layer({
-    baseDir: config.baseDir,
-    logsDir: config.logsDir,
-    cliVersion: packageJson.version,
-  }).pipe(Layer.provide(ProcessRunner.layer));
+  Layer.unwrap(
+    Effect.map(Effect.serviceOption(BootService.BootService), (existing) =>
+      Option.match(existing, {
+        onSome: (service) => Layer.succeed(BootService.BootService, service),
+        onNone: () =>
+          BootService.layer({
+            baseDir: config.baseDir,
+            logsDir: config.logsDir,
+            cliVersion: packageJson.version,
+          }).pipe(Layer.provide(ProcessRunner.layer)),
+      }),
+    ),
+  );
 
 export type ServiceReconcileResult =
   | {

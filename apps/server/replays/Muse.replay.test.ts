@@ -5,7 +5,7 @@ import { describe } from "@effect/vitest";
 import {
   materializeMuseReplayWorkspace,
   MuseOrchestratorReplayHarness,
-} from "../src/orchestration-v2/Adapters/MuseAdapterV2.testkit.ts";
+} from "../src/orchestration-v2/Adapters/MuseAdapter.testkit.ts";
 import { itRunsReplayFixtures, runReplayFixture } from "../testkit/ProviderReplayFixtures.ts";
 
 describe("Muse replay fixtures", () => {
