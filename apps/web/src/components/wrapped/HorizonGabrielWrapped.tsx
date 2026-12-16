@@ -1043,7 +1043,7 @@ function FleetBeat({ model, vp, onHold }: BeatProps) {
 const CORAL = "#FB7185";
 
 function TimeBeat({ model, vp }: BeatProps) {
-  const { w, h, m, portrait, hy, top, hero, statement } = vp;
+  const { w, h, m, portrait, hy } = vp;
   const heroInfo = formatHoursHero(model.activeAgentSeconds);
   const soloInfo = deriveSoloShare(model.longestTurnSeconds);
   const stops = Math.max(0, model.interruptedRuns);
@@ -1055,10 +1055,8 @@ function TimeBeat({ model, vp }: BeatProps) {
   const ticks: number[] = [];
   for (let i = 0; i <= 24 * sub; i++) ticks.push(i);
 
-  const big = portrait ? clamp(44, w * 0.13, 68) : clamp(54, Math.min(w * 0.062, h * 0.105), 112);
   const solo = portrait ? clamp(34, w * 0.095, 50) : clamp(40, Math.min(w * 0.046, h * 0.078), 78);
   const labelSize = portrait ? "clamp(11px, 2.9cqw, 14px)" : "clamp(14px, 1.15cqw, 17px)";
-  const copyBottom = top + hero + statement * 1.3 + 14;
 
   return (
     <>
@@ -1076,69 +1074,66 @@ function TimeBeat({ model, vp }: BeatProps) {
 
       <div
         className="hz-abs"
-        style={
-          portrait
-            ? { left: m, top: Math.round(copyBottom + 20) }
-            : { right: m, top: Math.round(top + hero * 0.06) }
-        }
-      >
-        <div style={{ display: "flex", alignItems: "baseline", gap: "0.9em" }}>
-          <span
-            className="hz-fade hg-num"
-            style={{
-              fontSize: big,
-              fontWeight: 700,
-              letterSpacing: "-0.055em",
-              lineHeight: 1,
-              color: CORAL,
-              ...d(380),
-            }}
-          >
-            <Count to={stops} ms={420} />×
-          </span>
-          <span className="hz-mono hz-fade" style={{ fontSize: labelSize, ...d(460) }}>
-            <b>Stop pressed</b>
-          </span>
-        </div>
-        {stops === 0 ? (
-          <div className="hz-mono hz-fade" style={{ marginTop: 12, ...d(520) }}>
-            Uninterrupted · let every run finish
-          </div>
-        ) : null}
-      </div>
-
-      <div
-        className="hz-abs"
         style={{
           left: m,
+          right: m,
           bottom: h - hy + 46,
           display: "flex",
           flexDirection: portrait ? "column" : "row",
+          justifyContent: "space-between",
           alignItems: portrait ? "flex-start" : "baseline",
-          gap: portrait ? 8 : "1em",
+          gap: portrait ? 16 : 24,
         }}
       >
-        <span
-          className="hz-fade"
+        <div
           style={{
-            fontSize: solo,
-            fontWeight: 700,
-            letterSpacing: "-0.05em",
-            lineHeight: 1,
-            ...d(760),
+            display: "flex",
+            flexDirection: portrait ? "column" : "row",
+            alignItems: portrait ? "flex-start" : "baseline",
+            gap: portrait ? 6 : "1em",
           }}
         >
-          {soloInfo.durationStr}
-        </span>
-        <span className="hz-mono hz-fade" style={{ fontSize: labelSize, ...d(840) }}>
-          {model.longestTurnSeconds > 0 ? (
-            <>
-              Longest solo run · <b>{soloInfo.pctStr}%</b> of a day
-            </>
-          ) : (
-            "Longest solo run"
-          )}
-        </span>
+          <span
+            className="hz-fade"
+            style={{
+              fontSize: solo,
+              fontWeight: 700,
+              letterSpacing: "-0.05em",
+              lineHeight: 1,
+              ...d(760),
+            }}
+          >
+            {soloInfo.durationStr}
+          </span>
+          <span className="hz-mono hz-fade" style={{ fontSize: labelSize, ...d(840) }}>
+            {model.longestTurnSeconds > 0 ? (
+              <>
+                Longest solo run · <b>{soloInfo.pctStr}%</b> of a day
+              </>
+            ) : (
+              "Longest solo run"
+            )}
+          </span>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "baseline", gap: "0.75em" }}>
+          <span
+            className="hz-fade hg-num"
+            style={{
+              fontSize: solo,
+              fontWeight: 700,
+              letterSpacing: "-0.05em",
+              lineHeight: 1,
+              color: CORAL,
+              ...d(860),
+            }}
+          >
+            <Count to={stops} ms={880} />×
+          </span>
+          <span className="hz-mono hz-fade" style={{ fontSize: labelSize, ...d(920) }}>
+            <b>{stops === 0 ? "Uninterrupted" : "Stop pressed"}</b>
+          </span>
+        </div>
       </div>
 
       <svg
@@ -1509,7 +1504,6 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
     : clamp(20, Math.min(w * 0.023, h * 0.042), 36);
   const ledgerBottom = h - hy + stripH / 2 + (portrait ? 30 : 54);
   const topAccent = topModel ? graphicModelInk(topModel.provider, 0)[1] : TERRACOTTA;
-  const totalModelsCount = model.horizonModels.length || models.length;
 
   const dir = conduit ? (conduit.x2 >= conduit.x1 ? 1 : -1) : 1;
   const conduitPath = conduit
@@ -1520,56 +1514,44 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
     <>
       <div className="hz-copy">
         {topModel ? (
-          <>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: portrait ? "column" : "row",
+              justifyContent: "space-between",
+              alignItems: portrait ? "flex-start" : "baseline",
+              gap: portrait ? 4 : 24,
+            }}
+          >
             <div
               style={{
-                display: "flex",
-                flexDirection: portrait ? "column" : "row",
-                justifyContent: "space-between",
-                alignItems: portrait ? "flex-start" : "baseline",
-                gap: portrait ? 4 : 24,
+                fontSize: leadSize,
+                fontWeight: 700,
+                letterSpacing: "-0.058em",
+                lineHeight: 0.94,
+                marginLeft: "-0.03em",
+                whiteSpace: "nowrap",
+                color: topAccent,
               }}
             >
-              <div
-                style={{
-                  fontSize: leadSize,
-                  fontWeight: 700,
-                  letterSpacing: "-0.058em",
-                  lineHeight: 0.94,
-                  marginLeft: "-0.03em",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                <Mask ms={140}>{topModel.name}</Mask>
-              </div>
-              <div
-                className="hg-num"
-                style={{
-                  fontSize: leadPct,
-                  fontWeight: 700,
-                  letterSpacing: "-0.055em",
-                  lineHeight: 0.94,
-                  whiteSpace: "nowrap",
-                  color: topAccent,
-                }}
-              >
-                <Mask ms={220}>
-                  <Count to={topModel.pct} ms={300} />%
-                </Mask>
-              </div>
+              <Mask ms={140}>{topModel.name}</Mask>
             </div>
-            <p className="hz-statement hz-gap hz-fade" style={d(300)}>
-              {totalModelsCount > 1 ? (
-                <>
-                  your #1 model across <b>{totalModelsCount}</b> in your lineup.
-                </>
-              ) : (
-                <>
-                  your #1 model of <b>{model.year}</b>.
-                </>
-              )}
-            </p>
-          </>
+            <div
+              className="hg-num"
+              style={{
+                fontSize: leadPct,
+                fontWeight: 700,
+                letterSpacing: "-0.055em",
+                lineHeight: 0.94,
+                whiteSpace: "nowrap",
+                color: "#0E1015",
+              }}
+            >
+              <Mask ms={220}>
+                <Count to={topModel.pct} ms={300} />%
+              </Mask>
+            </div>
+          </div>
         ) : (
           <div>
             <div className="hz-headline">
@@ -1609,7 +1591,7 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
                   fontWeight: 700,
                   letterSpacing: "-0.05em",
                   lineHeight: 1,
-                  color: graphicModelInk(entry.provider, idx + 1)[1],
+                  color: "#0E1015",
                 }}
               >
                 <Count to={entry.pct} ms={420 + idx * 75} dur={700} />%
@@ -1620,7 +1602,10 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
                   fontWeight: 600,
                   letterSpacing: "-0.026em",
                   lineHeight: 1.2,
-                  color: entry.provider === null ? "rgba(14,16,21,0.6)" : "#0E1015",
+                  color:
+                    entry.provider === null
+                      ? "rgba(14,16,21,0.58)"
+                      : graphicModelInk(entry.provider, idx + 1)[1],
                   marginTop: portrait ? 5 : 8,
                   whiteSpace: "nowrap",
                   overflow: "hidden",
