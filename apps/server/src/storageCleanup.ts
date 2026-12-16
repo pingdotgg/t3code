@@ -1963,6 +1963,27 @@ const make = Effect.gen(function* () {
             }),
         );
       });
+    const commitPullRequestsByRepositoryCommit = new Map<string, ResolvedBranchPullRequest>();
+    const refreshedCommitPullRequestRepos = new Set<string>();
+    const resolveCommitPullRequest = (repositoryCwd: string, commit: string) =>
+      Effect.suspend(() => {
+        const repoKey = pathKey(repositoryCwd);
+        const key = `${repoKey}\0${commit}`;
+        const cached = commitPullRequestsByRepositoryCommit.get(key);
+        if (cached !== undefined) return Effect.succeed(cached);
+        const refresh = trigger === "manual" && !refreshedCommitPullRequestRepos.has(repoKey);
+        return Effect.tap(
+          gitManager.commitPullRequest(
+            { cwd: repositoryCwd, commit },
+            refresh ? { refresh: true } : undefined,
+          ),
+          (pullRequest) =>
+            Effect.sync(() => {
+              commitPullRequestsByRepositoryCommit.set(key, pullRequest);
+              if (refresh) refreshedCommitPullRequestRepos.add(repoKey);
+            }),
+        );
+      });
     const integrationReason = Effect.fn("StorageCleanup.integrationReason")(function* (
       worktreePath: string,
       repositoryCwd: string,
@@ -2084,10 +2105,7 @@ const make = Effect.gen(function* () {
         remote !== null
       ) {
         // A review checkout sits on the pull request's head, under a branch name of its own.
-        const pullRequest = yield* gitManager.commitPullRequest({
-          cwd: worktreePath,
-          commit: head.commitSha,
-        });
+        const pullRequest = yield* resolveCommitPullRequest(repositoryCwd, head.commitSha);
         if (
           storageCleanupPullRequestMerged(pullRequest, {
             branch: pullRequest?.headRef ?? "",
