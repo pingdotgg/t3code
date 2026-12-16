@@ -23728,5 +23728,8 @@
   "08af79b31299d04c": [
     { "i": 1, "v": "v" },
     { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
-  ]
+  ],
+  "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
+  "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
+  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen."
 }
