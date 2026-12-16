@@ -1711,3 +1711,106 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
+
+const agentScope: Parameters<ThreadHandoff.ThreadHandoff["Service"]["propose"]>[0] = {
+  environmentId: laptop.environmentId,
+  requestNamespace: "test",
+  thread: {
+    threadId,
+    providerSessionId: "session",
+    providerInstanceId: modelSelection.instanceId,
+  },
+  client: undefined,
+  capabilities: new Set(["orchestration"]),
+  issuedAt: 0,
+};
+
+/** The laptop's thread with its agent mid-turn, which `release` ends. */
+const runningThread = (laptopFolder: string, boxFolder: string, root: string) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const b = yield* serveBox(boxFolder, path.join(root, "box-state"), turns);
+    const releases = yield* Queue.unbounded<void>();
+    const a = yield* makeLaptop(laptopFolder, turns, Queue.take(releases));
+    yield* linkTo(a.links, b, "full-access");
+    yield* a.handoff.start_();
+    yield* createThread(a, laptopFolder);
+    yield* a.orchestrator.dispatch({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("command:send:move-me"),
+      threadId,
+      messageId: MessageId.make("message:move-me"),
+      text: "Move this to the box.",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    yield* until(a.orchestrator, threadId, (projection) =>
+      projection.runs.some((run) => run.status === "running"),
+    );
+    return { a, release: Queue.offer(releases, undefined) };
+  });
+
+it.live("an agent asking to move a thread no machine can take hears why", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+      const laptopFolder = path.join(root, "laptop-scratch");
+      const boxFolder = path.join(root, "box-scratch");
+      yield* fileSystem.makeDirectory(laptopFolder);
+      yield* fileSystem.makeDirectory(boxFolder);
+      yield* fileSystem.writeFileString(path.join(laptopFolder, "notes.md"), "# findings\n");
+      const { a } = yield* runningThread(laptopFolder, boxFolder, root);
+
+      const [refusal] = yield* a.handoff.options(threadId);
+      // The picker refuses every machine; the agent's call must say so instead of "proposed".
+      const heard = yield* a.handoff.propose(agentScope, { environmentId: box.environmentId }).pipe(
+        Effect.map((proposed) => JSON.stringify(proposed)),
+        Effect.catch((error) => Effect.succeed(error.message)),
+      );
+      expect(heard).toContain(refusal!.reason);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live(
+  "an agent naming its own machine's project does not get a move that fails once accepted",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const { a, release } = yield* runningThread(laptopRepo, boxRepo, root);
+
+        // The id the agent sees for this thread's project is the laptop's, not the box's.
+        const proposed = yield* Effect.result(
+          a.handoff.propose(agentScope, {
+            environmentId: box.environmentId,
+            projectId: ProjectId.make("project:laptop"),
+          }),
+        );
+        // Either the call refuses the id at once, or the move it offers can land.
+        if (proposed._tag === "Failure") return;
+        const card = yield* a.orchestrator
+          .getThreadProjection(threadId)
+          .pipe(
+            Effect.map((projection) =>
+              projection.turnItems.find((item) => item.type === "handoff_request"),
+            ),
+          );
+        yield* a.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          turnItemId: card!.id,
+        });
+        yield* release;
+        const settled = yield* until(a.orchestrator, threadId, (projection) =>
+          ["departed", "failed"].includes(projection.thread.handoff?.state ?? ""),
+        );
+        expect(settled.thread.handoff).toMatchObject({ state: "departed" });
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
