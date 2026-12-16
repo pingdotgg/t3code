@@ -5,7 +5,9 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
+import { projectRepositoryPage } from "@t3tools/client-runtime/change-request-links";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
@@ -31,7 +33,9 @@ import { Badge } from "../ui/badge";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
-import { readLocalApi } from "~/localApi";
+import { m } from "~/i18n/messages";
+import { ensureLocalApi, readLocalApi } from "~/localApi";
+import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import { useProjects } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
@@ -103,6 +107,12 @@ export const ChatHeader = memo(function ChatHeader({
       : resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
     : undefined;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
+  const repositoryPage = activeProject?.isScratch
+    ? null
+    : projectRepositoryPage(activeProject?.repositoryIdentity);
+  const repositoryHost =
+    repositoryPage === null ? null : getSourceControlPresentationForKind(repositoryPage.provider);
+  const hasRepositoryPage = repositoryPage !== null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
@@ -175,6 +185,7 @@ export const ChatHeader = memo(function ChatHeader({
     parentThreadLink,
     interfaceFont,
     isRenamingTitle,
+    hasRepositoryPage,
   ]);
   const renameCommittedRef = useRef(false);
   const titleButtonRef = useRef<HTMLButtonElement>(null);
@@ -274,6 +285,17 @@ export const ChatHeader = memo(function ChatHeader({
       closeRename();
     }
   };
+  const openRepositoryPage = (url: string) => {
+    ensureLocalApi()
+      .shell.openExternal(url)
+      .catch((error: unknown) =>
+        toastManager.add({
+          type: "error",
+          title: gt`Unable to open in browser`,
+          description: thrownErrorMessage(error, m) ?? String(error),
+        }),
+      );
+  };
   const projectLabel = activeProject ? (
     <>
       <ProjectFavicon project={activeProject} className="size-3.5" />
@@ -301,36 +323,54 @@ export const ChatHeader = memo(function ChatHeader({
         {activeProject ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
-              {onNewThreadInProject === undefined ? (
-                <SharedTooltipTrigger
-                  render={
-                    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted-foreground" />
-                  }
-                  label={activeProjectName}
-                >
-                  {projectLabel}
-                </SharedTooltipTrigger>
-              ) : (
-                <SharedTooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label={gt`New thread in ${{ project: activeProjectName }}`}
-                      onClick={onNewThreadInProject}
-                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    />
-                  }
-                  label={
-                    <>
-                      <T>
-                        New thread in <Var>{activeProjectName}</Var>
-                      </T>
-                    </>
-                  }
-                >
-                  {projectLabel}
-                </SharedTooltipTrigger>
-              )}
+              {/* One child per item: the parent-title collapse measures only the first. */}
+              <span className="flex min-w-0 items-center gap-1.5">
+                {onNewThreadInProject === undefined ? (
+                  <SharedTooltipTrigger
+                    render={
+                      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted-foreground" />
+                    }
+                    label={activeProjectName}
+                  >
+                    {projectLabel}
+                  </SharedTooltipTrigger>
+                ) : (
+                  <SharedTooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={gt`New thread in ${{ project: activeProjectName }}`}
+                        onClick={onNewThreadInProject}
+                        className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      />
+                    }
+                    label={
+                      <>
+                        <T>
+                          New thread in <Var>{activeProjectName}</Var>
+                        </T>
+                      </>
+                    }
+                  >
+                    {projectLabel}
+                  </SharedTooltipTrigger>
+                )}
+                {repositoryPage !== null && repositoryHost !== null ? (
+                  <SharedTooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={gt`Open on ${{ host: repositoryHost.providerName }}`}
+                        onClick={() => openRepositoryPage(repositoryPage.url)}
+                        className="-m-1 inline-flex shrink-0 cursor-pointer items-center rounded-sm p-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      />
+                    }
+                    label={gt`Open on ${{ host: repositoryHost.providerName }}`}
+                  >
+                    <repositoryHost.Icon className="size-3" />
+                  </SharedTooltipTrigger>
+                ) : null}
+              </span>
             </WorkspaceBreadcrumbItem>
             <WorkspaceBreadcrumbSeparator>
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
