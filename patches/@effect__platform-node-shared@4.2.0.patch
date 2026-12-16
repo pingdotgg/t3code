@@ -149,15 +149,6 @@ index aa48151..bfb8c7f 100644
        if (Buffer.byteLength(socketPath) > maxSocketPathLength) {
          throw new Error(`The proxy process socket path ${socketPath} exceeds ${maxSocketPathLength} bytes; set TMPDIR to a shorter directory`);
        }
-@@ -190,7 +203,7 @@ class Proxy {
-       }
-       this.child = NodeChildProcess.spawn(options.executable ?? globalThis.process.execPath, options.args ?? ["--input-type=module", "-e", source], {
-         env,
--        stdio: ["inherit", "inherit", "inherit", "ipc"],
-+        stdio: ["inherit", "ignore", "ignore", "ipc"],
-         windowsHide: true
-       });
-       this.pid = this.child.pid;
 @@ -225,6 +238,9 @@ class Proxy {
      const id = this.nextId;
      this.nextId = (this.nextId + 1) % 0x1_0000_0000;

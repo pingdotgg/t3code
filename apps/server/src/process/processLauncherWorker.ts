@@ -158,6 +158,9 @@ const wirePipe = (
     socket.on("drain", () => readable.resume());
     readable.on("end", () => socket.end());
     readable.on("error", () => socket.destroy());
+    // If the consumer disappears while the pipe is backpressured, discard the
+    // rest so the child is not blocked forever on a full pipe.
+    socket.on("close", () => readable.resume());
   }
   socket.resume();
 };
@@ -180,6 +183,7 @@ const launch = async (socketPath: string, token: string, request: SpawnRequest):
       const socket = await connect(socketPath, token, id, fd);
       pipes.push({ fd, socket });
     }
+    if (!accepting) throw new Error("The process launcher disconnected");
     const child = NodeChildProcess.spawn(request.command, [...request.args], {
       cwd: request.options.cwd,
       env: request.options.env,
@@ -189,6 +193,7 @@ const launch = async (socketPath: string, token: string, request: SpawnRequest):
     });
     let spawned = false;
     let spawnFailed = false;
+    let exitReported = false;
     let released = false;
     activeChildren += 1;
     const releaseChild = () => {
@@ -211,8 +216,12 @@ const launch = async (socketPath: string, token: string, request: SpawnRequest):
       }
       send({ _tag: "Spawned", id, pid: child.pid });
     });
-    child.on("close", (code, signal) => {
+    child.on("exit", (code, signal) => {
+      exitReported = true;
       if (!spawnFailed) send({ _tag: "Exit", id, code, signal });
+    });
+    child.on("close", (code, signal) => {
+      if (!exitReported && !spawnFailed) send({ _tag: "Exit", id, code, signal });
       releaseChild();
     });
   } catch (error) {

@@ -33,11 +33,12 @@ const make = Effect.fn("ProcessLauncher.make")(function* (responseTimeout?: Dura
 
   const executable = yield* HostProcess.ExecutablePath;
   const isExecutable = yield* HostProcess.IsExecutable;
+  const isScriptcIsland = yield* HostProcess.IsScriptcIsland;
   const nativeExecutable = NodePath.join(
     NodePath.dirname(executable),
     "process-launcher-worker-native",
   );
-  const useNativeWorker = isExecutable && NodeFS.existsSync(nativeExecutable);
+  const useNativeWorker = isExecutable && isScriptcIsland && NodeFS.existsSync(nativeExecutable);
   const helper = NodeChildProcessSpawner.layerProxyProcess({
     executable: useNativeWorker ? nativeExecutable : executable,
     // A single executable cannot run `-e`, so it hosts the helper as a hidden subcommand of bin.ts.

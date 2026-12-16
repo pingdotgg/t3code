@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- the sidecar adapter owns a long-lived raw stdio protocol outside Effect child processes.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- the sidecar adapter owns a long-lived raw stdio protocol outside Effect child processes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -112,6 +112,7 @@ class SidecarConnection {
   private encoder = new TextEncoder();
   private nextId = 1;
   private sessions = new Map<number, LiveSession>();
+  private abandonedSpawns = new Set<number>();
   private spawnWaiters = new Map<
     number,
     {
@@ -145,6 +146,7 @@ class SidecarConnection {
         session.exitCallbacks.length = 0;
       }
       this.sessions.clear();
+      this.abandonedSpawns.clear();
       for (const waiter of this.spawnWaiters.values()) waiter.reject(cause);
       this.spawnWaiters.clear();
     };
@@ -152,7 +154,7 @@ class SidecarConnection {
     child.stdin?.on("error", (error) => dropChild(error, null));
     // If the sidecar dies, every live terminal is over: report exit so
     // consumers clean up instead of hanging on a dead pipe.
-    child.on("exit", (code) => {
+    child.on("close", (code) => {
       dropChild(new Error("pty sidecar exited before spawn completed"), code);
     });
     this.child = child;
@@ -178,6 +180,8 @@ class SidecarConnection {
             pid: message.pid,
             device: typeof message.device === "string" ? message.device : ptyDeviceOf(message.pid),
           });
+        } else if (this.abandonedSpawns.delete(message.id)) {
+          this.kill(message.id, "SIGKILL");
         }
       } else if (frame.type === FrameType.SpawnError) {
         const message = JSON.parse(this.textDecoder.decode(frame.payload)) as {
@@ -188,6 +192,8 @@ class SidecarConnection {
         if (waiter) {
           this.spawnWaiters.delete(message.id);
           waiter.reject(new Error(message.message));
+        } else {
+          this.abandonedSpawns.delete(message.id);
         }
       } else if (frame.type === FrameType.Data) {
         const id = new DataView(frame.payload.buffer, frame.payload.byteOffset).getUint32(0, true);
@@ -227,7 +233,24 @@ class SidecarConnection {
       if (value !== undefined) env[key] = value;
     }
     const spawned = new Promise<Spawned>((resolve, reject) => {
-      this.spawnWaiters.set(id, { resolve, reject });
+      let timeout: NodeJS.Timeout | undefined;
+      this.spawnWaiters.set(id, {
+        resolve: (value) => {
+          if (timeout !== undefined) clearTimeout(timeout);
+          resolve(value);
+        },
+        reject: (error) => {
+          if (timeout !== undefined) clearTimeout(timeout);
+          reject(error);
+        },
+      });
+      timeout = setTimeout(() => {
+        if (!this.spawnWaiters.delete(id)) return;
+        this.abandonedSpawns.add(id);
+        this.sessions.delete(id);
+        reject(new Error("pty sidecar spawn timed out"));
+      }, 10_000);
+      timeout.unref();
     });
     this.send(
       encodeJson(FrameType.Spawn, {
