@@ -75,6 +75,16 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindMatchRuns(["I", "\u0307STANBUL"], "İSTANBUL")).toEqual([true, true]);
   });
 
+  it("finds and highlights an accent stored apart from its letter", () => {
+    expect(pdfFindIncludes("Café au lait", "café")).toBe(true);
+    expect(pdfFindMatchRuns(["Cafe", "́ au lait"], "café")).toEqual([true, true]);
+    expect(pdfFindMatchRuns(["résume", "́"], "résumé")).toEqual([true, true]);
+    expect(pdfFindMatchRuns(["Cafe", "́"], "cafe")).toEqual([false, false]);
+    // Two marks split across runs in non-canonical order: ệ is e + dot below + circumflex.
+    expect(pdfFindIncludes("Việt", "việt")).toBe(true);
+    expect(pdfFindMatchRuns(["Viê", "̣t"], "việt")).toEqual([true, true]);
+  });
+
   it("joins Chinese and Japanese words wrapped across lines without a space", () => {
     expect(pdfFindIncludes("季度\n报告", "季度报告")).toBe(true);
     expect(pdfFindIncludes("四半期\nレポート", "四半期レポート")).toBe(true);

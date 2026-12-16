@@ -119,6 +119,15 @@ function pdfFindText(runs: readonly string[]) {
   const chars = runs.flatMap((run, index) =>
     Array.from(foldPdfFindCharacters(run).normalize("NFD"), (char) => ({ char, run: index })),
   );
+  // Marks split across runs keep the PDF's order; put them in canonical order, as the page check's NFC does.
+  for (let index = 1; index < chars.length; index++) {
+    if (!/\p{M}/u.test(chars[index]!.char)) continue;
+    for (let at = index; at > 0; at--) {
+      const [before, after] = [chars[at - 1]!, chars[at]!];
+      if ((before.char + after.char).normalize("NFD") !== after.char + before.char) break;
+      [chars[at - 1], chars[at]] = [after, before];
+    }
+  }
   let text = "";
   let last = "";
   const owner: number[] = [];
