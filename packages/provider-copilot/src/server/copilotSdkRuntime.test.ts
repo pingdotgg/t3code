@@ -139,6 +139,7 @@ function makeFakes() {
     truncate: async (eventId) => {
       calls.push(`truncate:${eventId}`);
     },
+    abortCompaction: async () => undefined,
     compact: async () => {
       calls.push("compact");
       return { success: compactSucceeds };
@@ -570,7 +571,7 @@ it.effect("approves a read-only shell command without asking, and nothing else",
     yield* runtime.handleRequestPermission(() =>
       Effect.sync(() => {
         asked += 1;
-        return { outcome: { outcome: "selected", optionId: "reject_once" } };
+        return { outcome: { outcome: "cancelled" } };
       }),
     );
     yield* runtime.start();
@@ -1656,7 +1657,7 @@ it.effect("reports each permission and question answer as sent, and keeps questi
       ),
     );
 
-    assert.deepEqual(decision, { kind: "reject" });
+    assert.strictEqual(decision.kind, "reject");
     assert.deepEqual(answer, { answer: "red", wasFreeform: false });
     assert.deepEqual(sent, contexts);
     assert.deepEqual(

@@ -147,6 +147,8 @@ export interface CopilotSdkSession {
   readonly history: () => Promise<ReadonlyArray<SessionEvent>>;
   readonly disconnect: () => Promise<void>;
   readonly compact: () => Promise<{ readonly success: boolean }>;
+  /** Ends a running `/compact`, which `abort` leaves alone. */
+  readonly abortCompaction: () => Promise<unknown>;
   /** Removes this event and everything after it. */
   readonly truncate: (eventId: string) => Promise<void>;
   readonly reloadSkills: CopilotSession["rpc"]["skills"]["reload"];
@@ -291,6 +293,7 @@ function wrapSession(session: Awaited<ReturnType<CopilotClient["createSession"]>
     history: () => session.getEvents(),
     disconnect: () => session.disconnect(),
     compact: () => session.rpc.history.compact({ trigger: "manual" }),
+    abortCompaction: () => session.rpc.history.abortManualCompaction(),
     truncate: async (eventId) => {
       await session.rpc.history.truncate({ eventId });
     },
@@ -473,7 +476,12 @@ export async function generateCopilotText(
 
 function definedEnvironment(env: NodeJS.ProcessEnv): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(env).flatMap(([key, value]) => (value === undefined ? [] : [[key, value]])),
+    Object.entries(env).flatMap(([key, value]) =>
+      // Copilot refuses to start with this set outside its own prompt mode.
+      value === undefined || key.toUpperCase() === "COPILOT_ASSISTED_APPROVAL"
+        ? []
+        : [[key, value]],
+    ),
   );
 }
 

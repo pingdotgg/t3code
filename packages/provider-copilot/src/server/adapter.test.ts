@@ -113,6 +113,8 @@ function makeFakeSdkClient() {
   let listener: (next: SessionEvent) => void = () => undefined;
   let sessionConfig: Parameters<CopilotSdkClient["createSession"]>[0] | undefined;
   let connected = true;
+  let compaction = async () => ({ success: true });
+  let abortCompaction = () => undefined;
   let commandsGate: { entered: () => void; released: Promise<void> } | undefined;
   const session: CopilotSdkSession = {
     sessionId: "copilot-session-1",
@@ -148,10 +150,11 @@ function makeFakeSdkClient() {
     truncate: async (eventId) => {
       calls.push(`truncate:${eventId}`);
     },
-    compact: async () => {
+    compact: () => {
       calls.push("compact");
-      return { success: true };
+      return compaction();
     },
+    abortCompaction: async () => abortCompaction(),
     reloadSkills: async () => ({ errors: [], warnings: [] }),
     commands: async () => {
       commandsGate?.entered();
@@ -227,6 +230,26 @@ function makeFakeSdkClient() {
       const released = Promise.withResolvers<void>();
       commandsGate = { entered: entered.resolve, released: released.promise };
       return { entered: entered.promise, release: released.resolve };
+    },
+    refuseCompaction: () => {
+      compaction = async () => {
+        throw new Error("Request session.history.compact failed with message: Nothing to compact.");
+      };
+    },
+    holdCompaction: () => {
+      const entered = Promise.withResolvers<void>();
+      const aborted = Promise.withResolvers<never>();
+      compaction = () => {
+        entered.resolve();
+        return aborted.promise;
+      };
+      abortCompaction = () => {
+        aborted.reject(
+          new Error("Request session.history.compact failed with message: Compaction Cancelled"),
+        );
+        return undefined;
+      };
+      return entered.promise;
     },
     emit: (next: SessionEvent) => listener(next),
     sessionConfig: () => sessionConfig!,
@@ -538,23 +561,49 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
           assert.strictEqual(terminalStatus, "completed");
 
           // Exercise compaction through typed CopilotSdkControls.
-          yield* session.compactThread!(
-            makeTurnInput(threadId, providerThread, RunId.make("run-2"), 2, "/compact"),
-          );
-          let compactTerminalStatus: string | undefined;
-          while (compactTerminalStatus === undefined) {
-            const next = yield* Queue.take(received);
-            if (next.type === "turn.terminal") {
-              compactTerminalStatus = next.status;
+          const compact = Effect.fnUntraced(function* (ordinal: number, stopAfter?: Promise<void>) {
+            yield* session.compactThread!(
+              makeTurnInput(
+                threadId,
+                providerThread,
+                RunId.make(`run-${ordinal}`),
+                ordinal,
+                "/compact",
+              ),
+            );
+            let compacted = false;
+            while (true) {
+              const next = yield* Queue.take(received);
+              if (next.type === "turn_item.updated" && next.turnItem.type === "compaction") {
+                compacted = true;
+              }
+              if (
+                stopAfter !== undefined &&
+                next.type === "provider_turn.updated" &&
+                next.providerTurn.status === "running"
+              ) {
+                yield* Effect.promise(() => stopAfter);
+                yield* session.interruptTurn({
+                  providerThread,
+                  providerTurnId: next.providerTurn.id,
+                });
+              }
+              if (next.type === "turn.terminal") return { status: next.status, compacted };
             }
-          }
-          assert.strictEqual(compactTerminalStatus, "completed");
+          });
+          assert.deepEqual(yield* compact(2), { status: "completed", compacted: true });
+          fake.refuseCompaction();
+          assert.deepEqual(yield* compact(3), { status: "completed", compacted: false });
+          assert.deepEqual(yield* compact(4, fake.holdCompaction()), {
+            status: "interrupted",
+            compacted: false,
+          });
           assert.include(fake.calls, "compact");
 
           // Copilot exiting between turns costs the next message nothing: a new process takes it.
           fake.disconnect();
           yield* session.startTurn(
-            makeTurnInput(threadId, providerThread, RunId.make("run-3"), 3, AFTER_RESTART),
+            makeTurnInput(threadId, providerThread, RunId.make("run-5"), 5, AFTER_RESTART),
           );
           assert.strictEqual(runtimes, 2);
           yield* Deferred.await(fake.sendAfterRestart);

@@ -97,6 +97,15 @@ const requestError = (method: string, cause: unknown) =>
     data: undefined,
   });
 
+const NOTHING_TO_COMPACT = "Nothing to compact.";
+const NOTHING_TO_COMPACT_MESSAGE = {
+  sessionUpdate: "agent_message_chunk",
+  content: { type: "text", text: NOTHING_TO_COMPACT },
+} satisfies AcpSchema.SessionUpdate;
+/** Copilot answers a `/compact` it has no use for with an error. */
+const isNothingToCompact = (error: AcpErrors.AcpRequestError) =>
+  error.errorMessage.endsWith(`failed with message: ${NOTHING_TO_COMPACT}`);
+
 const unsupported = (method: string) =>
   Effect.fail(
     new AcpErrors.AcpRequestError({
@@ -113,7 +122,7 @@ export interface CopilotSdkControls {
     readonly images?: ReadonlyArray<{ readonly data: string; readonly mimeType: string }>;
   }) => Effect.Effect<string, AcpErrors.AcpError>;
   readonly disconnected: () => boolean;
-  readonly compact: Effect.Effect<void, AcpErrors.AcpError>;
+  readonly compact: Effect.Effect<"nothing-to-compact" | void, AcpErrors.AcpError>;
   readonly rollback: (turnEventId: string) => Effect.Effect<void, AcpErrors.AcpError>;
   readonly stopTask: (taskId: string) => Effect.Effect<void, AcpErrors.AcpError>;
   readonly mcpApps: {
@@ -1100,7 +1109,13 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     disconnected: () => !client.connected(),
     compact: Effect.gen(function* () {
       const active = yield* requireSession;
-      const result = yield* sdk("copilot/compact", () => active.compact());
+      const result = yield* sdk("copilot/compact", () => active.compact()).pipe(
+        Effect.catchIf(isNothingToCompact, () => Effect.succeed("nothing-to-compact" as const)),
+      );
+      if (result === "nothing-to-compact") {
+        yield* emit(active.sessionId, NOTHING_TO_COMPACT_MESSAGE);
+        return result;
+      }
       if (!result.success) {
         return yield* requestError(
           "copilot/compact",
@@ -1317,7 +1332,11 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
           if (cancelCount !== cancelsAtStart) return undefined;
           const result = yield* reload
             ? reloadSkills(active)
-            : sdk("session/prompt", () => active.invokeCommand(slash.name, slash.input));
+            : sdk("session/prompt", () => active.invokeCommand(slash.name, slash.input)).pipe(
+                Effect.catchIf(isNothingToCompact, () =>
+                  Effect.succeed({ kind: "text" as const, text: NOTHING_TO_COMPACT }),
+                ),
+              );
           yield* ensurePermissionMode(active);
           return result;
         }),
@@ -1475,7 +1494,15 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
           }
         }),
       ),
-      Effect.flatMap((active) => sdk("session/cancel", () => active.abort())),
+      Effect.flatMap((active) =>
+        Effect.all(
+          [
+            sdk("session/cancel", () => active.abort()),
+            sdk("session/cancel", () => active.abortCompaction()).pipe(Effect.ignore),
+          ],
+          { concurrency: "unbounded", discard: true },
+        ),
+      ),
     ),
     setMode: (nextModeId) => setConfigOption("mode", nextModeId).pipe(Effect.as({})),
     setSessionModel: (nextModelId) => setConfigOption("model", nextModelId).pipe(Effect.as({})),

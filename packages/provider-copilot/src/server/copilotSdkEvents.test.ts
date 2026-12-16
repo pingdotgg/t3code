@@ -368,7 +368,11 @@ it("rejects a permission unless an allow option was selected", () => {
     copilotPermissionDecision({ outcome: { outcome: "selected", optionId } });
   assert.deepEqual(selected("allow_once"), { kind: "approve-once" });
   assert.deepEqual(selected("allow_always"), { kind: "approve-once" });
-  assert.deepEqual(selected("reject_once"), { kind: "reject" });
+  // Without a reason Copilot ends the turn.
+  assert.deepEqual(selected("reject_once"), {
+    kind: "reject",
+    feedback: "Permission was denied.",
+  });
   assert.deepEqual(
     copilotPermissionDecision({
       outcome: { outcome: "selected", optionId: "reject_once" },

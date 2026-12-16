@@ -795,7 +795,7 @@ export interface AcpAdapterV2Flavor {
     readonly compact: (
       runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
       sessionId: string,
-    ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+    ) => Effect.Effect<"nothing-to-compact" | void, EffectAcpErrors.AcpError>;
   };
   readonly runtimeHarness?: string;
   readonly registerExtensions?: (
@@ -2227,6 +2227,8 @@ interface ActiveAcpTurn {
     }
   >;
   interrupted: boolean;
+  /** Set when the agent found nothing to compact, so its context is as it was. */
+  nothingCompacted: boolean;
   finalized: boolean;
   finalizedStatus: "completed" | "interrupted" | "failed" | "cancelled" | null;
   promptSettled: boolean;
@@ -11093,18 +11095,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (settledStatus !== "failed") {
             yield* emitProviderRetry(context, settledStatus);
           }
-          if (
-            compactsContext &&
-            isCompactCommand(context.input.message) &&
-            settledStatus === "completed"
-          ) {
+          const compacted =
+            compactsContext && settledStatus === "completed" && !context.nothingCompacted;
+          if (compacted && isCompactCommand(context.input.message)) {
             yield* markSessionCompacted(context.nativeThreadId);
           }
           const now = yield* DateTime.now;
           if (
-            compactsContext &&
+            compacted &&
             isCompactionMessage(context.input.message) &&
-            settledStatus === "completed" &&
             !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
           ) {
             context.contextUsage = null;
@@ -11972,7 +11971,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   // Grok cancels locally, refusals discard the prompt, and errors need a retry.
                   // Native compaction sends no prompt, and the compacted session needs the notes.
                   if (settle.compactSession !== undefined) {
-                    yield* markSessionCompacted(context.nativeThreadId);
+                    if (!context.nothingCompacted) {
+                      yield* markSessionCompacted(context.nativeThreadId);
+                    }
                   } else if (
                     result.stopReason !== "cancelled" &&
                     result.stopReason !== "refusal" &&
@@ -12470,6 +12471,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptSequence: 0,
               outcomeResumed: false,
               promptSentAt: null,
+              nothingCompacted: false,
               promptStarted,
               promptUsage: undefined,
               backgroundFinalizeGeneration: 0,
@@ -12710,9 +12712,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     )
                   : Deferred.succeed(context.promptDispatched, undefined).pipe(
                       Effect.andThen(compactSession.compact(runtime, requestedSessionId)),
-                      Effect.as({
-                        stopReason: "end_turn",
-                      } satisfies EffectAcpSchema.PromptResponse),
+                      Effect.map((outcome) => {
+                        context.nothingCompacted = outcome === "nothing-to-compact";
+                        return { stopReason: "end_turn" } satisfies EffectAcpSchema.PromptResponse;
+                      }),
                     ),
               {
                 generation: promptGeneration,

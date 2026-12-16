@@ -732,10 +732,15 @@ export function copilotPermissionDecision(
       return { kind: "approve-once" };
     case "allow_always":
       return sessionApproval ?? { kind: "approve-once" };
-    default: {
-      const feedback = stringField(unknownRecord(response._meta), "feedback");
-      return { kind: "reject", ...(feedback === undefined ? {} : { feedback }) };
-    }
+    case "reject_once":
+      // Without a reason Copilot ends the whole turn instead of carrying on.
+      return {
+        kind: "reject",
+        feedback:
+          stringField(unknownRecord(response._meta), "feedback") ?? "Permission was denied.",
+      };
+    default:
+      return { kind: "reject" };
   }
 }
 
