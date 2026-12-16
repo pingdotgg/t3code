@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
@@ -8,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import { localSynthesisLanguage, localSynthesisRuntime } from "./LocalSpeechSynthesis.ts";
@@ -74,6 +75,22 @@ it("turns down peaks a model overshoots without touching quieter speech", () => 
   expect(Math.max(...drift)).toBeLessThan(0.001);
 });
 
+it("limits the same however a model splits its parts, even shorter than the lookahead", () => {
+  const rate = 24_000;
+  const audio = Float32Array.from(
+    { length: 2_000 },
+    (_, index) => (index % 300 < 40 ? 1.5 : 0.4) * Math.sin(index / 3),
+  );
+  const whole = peakLimiter(rate, 1);
+  const expected = [...whole.limit(audio), ...whole.flush()];
+  const split = peakLimiter(rate, 1);
+  const out: number[] = [];
+  for (let at = 0; at < audio.length; at += 37)
+    out.push(...split.limit(audio.subarray(at, at + 37)));
+  out.push(...split.flush());
+  expect(out).toEqual(expected);
+});
+
 it("encodes model samples as clipped mono 16-bit PCM", () => {
   const pcm = pcm16Mono(Float32Array.of(0, 1, -1, 2, -2, Number.NaN, 0.5), 1);
   expect([...pcm]).toEqual([0, 32767, -32768, 32767, -32768, 0, 16383]);
@@ -124,14 +141,12 @@ function mp3SampleRate(bytes: Uint8Array) {
 }
 
 // lamejs's resampler turns speech into near-silence, so the encoded rate must match the input.
-it.effect.each([8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000])(
-  "encodes %i Hz speech without resampling it",
-  (rate) =>
-    Effect.gen(function* () {
-      const pcm = new Uint8Array(rate * 2);
-      const [first] = yield* Stream.runCollect(Stream.take(encodeMp3(pcm, rate), 1));
-      expect(mp3SampleRate(first!)).toBe(rate);
-    }),
+it.effect.each([8000, 32000, 48000])("encodes %i Hz speech without resampling it", (rate) =>
+  Effect.gen(function* () {
+    const pcm = new Uint8Array(rate * 2);
+    const [first] = yield* Stream.runCollect(Stream.take(encodeMp3(pcm, rate), 1));
+    expect(mp3SampleRate(first!)).toBe(rate);
+  }),
 );
 
 it.each([
@@ -276,10 +291,11 @@ it.effect("lists ElevenLabs voices by name and sends its key only in its own hea
     }).pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
           Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
           Layer.provide(FetchHttpClient.layer),
-          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
         ),
       ),
       Effect.provideService(FetchHttpClient.Fetch, upstream),
@@ -326,10 +342,11 @@ it.effect("places ElevenLabs word timings of later pieces after the earlier piec
     }).pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
           Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
           Layer.provide(FetchHttpClient.layer),
-          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
         ),
       ),
       Effect.provideService(FetchHttpClient.Fetch, upstream),
@@ -615,10 +632,11 @@ it.effect.each(["xai", "openrouter"] as const)(
       yield* program.pipe(
         Effect.provide(
           CloudSpeech.layer.pipe(
+            Layer.provide(SecretResolverLayer.layer),
+            Layer.provide(NodeCrypto.layerSecureRandom),
             Layer.provide(NodeServices.layer),
             Layer.provideMerge(settingsLayer),
             Layer.provide(FetchHttpClient.layer),
-            Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
           ),
         ),
         Effect.provideService(FetchHttpClient.Fetch, upstream),

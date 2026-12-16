@@ -1,4 +1,3 @@
-import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
@@ -13,11 +12,11 @@ import {
   extractMarkdownLinkHrefs,
   inlineCodeFilePathCandidate,
   parseMarkdownSandboxFileLink,
+  markdownImageSizeKey,
 } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { unwrapMarkdownCarouselBlocks } from "@t3tools/shared/markdownCarousel";
-import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
-import { isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   AuthFilesystemReadScope,
@@ -53,6 +52,7 @@ import {
   AuthPreviewOperateScope,
   type EditorId,
   type EnvironmentId,
+  type OrchestrationV2MessageMediaSizes,
   type ServerConfig,
   type ScopedThreadRef,
   type ServerProviderSkill,
@@ -183,7 +183,8 @@ import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { projectEnvironment } from "../state/projects";
 import { filesystemEnvironment } from "../state/filesystem";
 import {
-  findAgentDirectoryMatch,
+  findAgentReplyFile,
+  type AgentDirectoryGroup,
   needsWorkspaceBasenameLookup,
   pickProjectLinkMatch,
   pickWorkspaceLinkMatch,
@@ -266,14 +267,17 @@ interface ChatMarkdownProps {
   inline?: boolean;
   text: string;
   cwd: string | undefined;
-  /** Folders the agent worked in before writing `text`, the latest first; read when a link opens. */
-  agentDirectories?: (() => ReadonlyArray<string>) | undefined;
+  /**
+   * Groups of folders the agent's files can be in, searched in order, each the latest first: where
+   * it worked before writing `text`, then its delegates' worktrees. Read when a link opens.
+   */
+  agentDirectories?: (() => ReadonlyArray<AgentDirectoryGroup>) | undefined;
   threadRef?: ScopedThreadRef | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
   environmentId?: EnvironmentId | undefined;
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
   isStreaming?: boolean;
-  /** Identifies a streaming reply across remounts, so text already shown does not fade in again. */
+  /** Identifies a reply to keep its blocks on completion and avoid replaying the fade on remount. */
   streamingId?: string | undefined;
   skills?: ReadonlyArray<ServerProviderSkill>;
   className?: string;
@@ -282,6 +286,8 @@ interface ChatMarkdownProps {
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   onRunShellCommand?: ((command: string) => void) | undefined;
   imageBaseDir?: string | undefined;
+  /** Sizes the server read for this message's local images; placeholders take them before loading. */
+  mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;
   workspaceMutationId?: string | null | undefined;
   onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   /** Keep one object per configuration (a module constant): it keys the shared parse cache. */
@@ -482,6 +488,8 @@ function markdownServerConfigFields(config: ServerConfig | null, serverBrowser: 
     issuesEnabled: config?.environment.capabilities.issues === true,
     serverBrowser,
     isMacOS: config?.environment.platform.os === "darwin",
+    windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
+    homeDirectory: config?.homeDirectory,
     availableEditors: config?.availableEditors ?? NO_MARKDOWN_EDITORS,
     revealInFileManager:
       config?.shellRevealInFileManager === true && config.availableEditors.includes("file-manager")
@@ -499,6 +507,8 @@ function markdownServerConfigFieldsEqual(
     previous.issuesEnabled === next.issuesEnabled &&
     previous.serverBrowser === next.serverBrowser &&
     previous.isMacOS === next.isMacOS &&
+    previous.windowsDrivePaths === next.windowsDrivePaths &&
+    previous.homeDirectory === next.homeDirectory &&
     previous.revealInFileManager === next.revealInFileManager &&
     previous.availableEditors.length === next.availableEditors.length &&
     previous.availableEditors.every((editor, index) => editor === next.availableEditors[index])
@@ -528,6 +538,7 @@ function blockFileLinkSources(
   text: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
+  homeDirectory: string | undefined,
   unwrapCarousels: boolean,
 ): BlockFileLinkSources {
   const unwrap = (markdown: string) =>
@@ -536,9 +547,9 @@ function blockFileLinkSources(
     .filter((href) => !parseComposerContextHref(href))
     .map((href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false))
     .map(normalizeMarkdownLinkHrefKey)
-    .filter((href) => resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd));
+    .filter((href) => resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory));
   const spans = extractInlineCodeSpans(unwrap(text)).filter((span) =>
-    resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd),
+    resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd, homeDirectory),
   );
   return { hrefs, spans };
 }
@@ -552,14 +563,21 @@ function fileLinkSourcesKey(
   text: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
+  homeDirectory: string | undefined,
   streamingBlocks: ReadonlyArray<string> | null,
   unwrapCarousels: boolean,
 ): string {
   if (!streamingBlocks) {
-    const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir, unwrapCarousels);
+    const { hrefs, spans } = blockFileLinkSources(
+      text,
+      cwd,
+      imageBaseDir,
+      homeDirectory,
+      unwrapCarousels,
+    );
     return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
   }
-  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${unwrapCarousels ? "1" : "0"}\u0000`;
+  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000${unwrapCarousels ? "1" : "0"}\u0000`;
   const hrefs = new Set<string>();
   const spans = new Set<string>();
   const last = streamingBlocks.length - 1;
@@ -568,7 +586,7 @@ function fileLinkSourcesKey(
     const key = config + block;
     let sources = index === last ? undefined : finishedBlockFileLinkSources.get(key);
     if (!sources) {
-      sources = blockFileLinkSources(block, cwd, imageBaseDir, unwrapCarousels);
+      sources = blockFileLinkSources(block, cwd, imageBaseDir, homeDirectory, unwrapCarousels);
       if (index !== last) {
         if (cachedBlockChars + key.length > MAX_CACHED_BLOCK_CHARS) {
           finishedBlockFileLinkSources.clear();
@@ -588,21 +606,26 @@ function resolveFileLinkSources(
   key: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
+  homeDirectory: string | undefined,
+  windowsDrivePaths: boolean | undefined,
 ) {
   const [hrefs, spans] = JSON.parse(key) as [string[], string[]];
   const markdownFileLinkMetaByHref = new Map<string, MarkdownFileLinkMeta>();
   for (const href of hrefs) {
-    const meta = resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd);
+    const meta = resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory);
     if (meta) markdownFileLinkMetaByHref.set(href, meta);
   }
   const inlineCodeFileLinkMetaByText = new Map<string, MarkdownFileLinkMeta>();
   for (const span of spans) {
-    const meta = resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd);
+    const meta = resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd, homeDirectory);
     if (meta) inlineCodeFileLinkMetaByText.set(span, meta);
   }
   const fileLinkParentSuffixByPath = buildFileLinkParentSuffixByPath([
     ...[...markdownFileLinkMetaByHref.values()].map((meta) => meta.filePath),
-    ...[...inlineCodeFileLinkMetaByText.values()].map((meta) => meta.filePath),
+    // Inline `C:\x` that MarkdownCode keeps as code is not a chip, so it takes no part in naming.
+    ...[...inlineCodeFileLinkMetaByText.values()].flatMap((meta) =>
+      windowsDrivePaths === false && isWindowsDrivePath(meta.filePath) ? [] : [meta.filePath],
+    ),
   ]);
   return { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath };
 }
@@ -623,6 +646,7 @@ function useChatMarkdownState(
     onUseArtifactTemplate,
     onRunShellCommand,
     imageBaseDir,
+    mediaSizes,
     workspaceMutationId,
     onImageExpand,
     renderContextReference,
@@ -696,24 +720,26 @@ function useChatMarkdownState(
     canUseMarkdownFileShellActions(environmentId, remoteOpen.state.mode, remoteOpen.isResolved);
   const openMarkdownMedia = (
     source: string,
-    resolvedFilePath?: string,
+    resolveFilePath?: () => Promise<string>,
     clickedImage?: HTMLImageElement | null,
   ) => {
     const requestId = ++mediaRequestId.current;
-    void resolveMarkdownMediaPreview({
-      source,
-      resolvedFilePath,
-      cwd,
-      threadRef,
-      // Read the connection on click; reconnect replaces it, and subscriptions would refresh every markdown
-      // context.
-      httpBaseUrl:
-        environmentId === null ? undefined : readPreparedConnection(environmentId)?.httpBaseUrl,
-      createAssetUrl,
-      onOpenFile: threadRef
-        ? (path) => useRightPanelStore.getState().openFile(threadRef, path)
-        : undefined,
-    }).then(
+    const resolvePreview = async () =>
+      resolveMarkdownMediaPreview({
+        source,
+        resolvedFilePath: await resolveFilePath?.(),
+        cwd,
+        threadRef,
+        // Read the connection on click; reconnect replaces it, and subscriptions would refresh every markdown
+        // context.
+        httpBaseUrl:
+          environmentId === null ? undefined : readPreparedConnection(environmentId)?.httpBaseUrl,
+        createAssetUrl,
+        onOpenFile: threadRef
+          ? (path) => useRightPanelStore.getState().openFile(threadRef, path)
+          : undefined,
+      });
+    void resolvePreview().then(
       (preview) => {
         if (preview && mediaRequestId.current === requestId) {
           const selected = preview.images[preview.index];
@@ -727,7 +753,7 @@ function useChatMarkdownState(
       (error: unknown) => {
         if (mediaRequestId.current !== requestId) return;
         let description =
-          thrownErrorMessage(error, m) ??
+          thrownErrorMessage(error, messages) ??
           gt`The file could not be loaded. It may have been moved or deleted.`;
         if (
           isAssetNotFoundError(error) &&
@@ -766,6 +792,8 @@ function useChatMarkdownState(
     revealInFileManager,
     isMacOS,
     serverBrowser,
+    windowsDrivePaths,
+    homeDirectory,
   } = useAtomValue(markdownServerConfigFieldsAtom(environmentId));
   const canPreviewFiles =
     threadRef !== undefined &&
@@ -815,7 +843,7 @@ function useChatMarkdownState(
     });
   };
   const handleCopy = (event: ReactClipboardEvent<HTMLElement>) => {
-    const selection = window.getSelection();
+    const selection = event.currentTarget.ownerDocument.getSelection();
     if (!selection || selection.isCollapsed || !event.clipboardData) return;
     const payload = chatMarkdownClipboardPayload(selection);
     if (!payload) return;
@@ -842,7 +870,7 @@ function useChatMarkdownState(
         stackedThreadToast({
           type: "error",
           title: gt`Unable to open in browser`,
-          description: thrownErrorMessage(cause, m) ?? gt`An error occurred.`,
+          description: thrownErrorMessage(cause, messages) ?? gt`An error occurred.`,
         }),
       );
     });
@@ -854,9 +882,9 @@ function useChatMarkdownState(
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
   const unwrapCarousels = !extensions.userMessage && !extensions.changeRequest;
   // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- the template literal is what lets the React Compiler treat the key as a primitive string, as the comment above says
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null, unwrapCarousels)}`;
+  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, streamingBlocks ?? (isStreaming ? (splitMarkdownBlocks(text) ?? [text]) : null), unwrapCarousels)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
-    resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir);
+    resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir, homeDirectory, windowsDrivePaths);
   const resolveThreadPullRequest = (
     href: string,
   ): (ThreadPullRequestKey & { readonly url: string }) | null => {
@@ -941,15 +969,16 @@ function useChatMarkdownState(
     ) {
       return null;
     }
-    const query = workspaceLinkLookupQuery(workspaceRelativePath, cwd);
-    if (query === null) return null;
+    // A `./` path names its file exactly: never searched for, but an agent's folder can have it.
+    const exactPath = workspaceRelativePath.replace(/^(?:\.[\\/]+)+/, "");
+    if (workspaceLinkLookupQuery(exactPath, cwd) === null) return null;
     const basenameLookup = needsWorkspaceBasenameLookup(workspaceRelativePath);
     // Search can be truncated or still scanning, so it cannot rule out the literal
     // path. A path with a folder opens as written whenever it exists.
     if (!basenameLookup) {
       const metadata = await getFilesystemMetadata({
         environmentId,
-        input: { paths: [resolveWorkspaceFilePath(workspaceRelativePath, cwd)] },
+        input: { paths: [resolveWorkspaceFilePath(exactPath, cwd)] },
       });
       if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
     }
@@ -978,8 +1007,7 @@ function useChatMarkdownState(
         ? [project.workspaceRoot]
         : [],
     );
-    const agentRoots = (agentDirectories?.() ?? []).filter((root) => root !== cwd);
-    if (otherRoots.length === 0 && agentRoots.length === 0) return null;
+    if (otherRoots.length === 0 && !agentDirectories) return null;
     // Another project's file never replaces a thread-local file the search missed.
     if (basenameLookup) {
       const metadata = await getFilesystemMetadata({
@@ -988,20 +1016,29 @@ function useChatMarkdownState(
       });
       if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
     }
-    const projectSearches = await Promise.all(otherRoots.map(searchRoot));
-    const projectMatch = pickProjectLinkMatch(workspaceRelativePath, [own, ...projectSearches]);
-    if (projectMatch !== null || agentRoots.length === 0) return projectMatch;
-    // An unresolved project lookup falls back to the agent's working directories.
-    const agentPaths = agentRoots.map((root) =>
-      resolveWorkspaceFilePath(workspaceRelativePath, root),
-    );
-    const metadata = await getFilesystemMetadata({ environmentId, input: { paths: agentPaths } });
-    if (metadata._tag !== "Success") return null;
-    const literal = agentPaths.find((_, index) => metadata.value.entries[index]?.kind === "file");
-    if (literal !== undefined || !basenameLookup) {
-      return literal ?? null;
+    if (otherRoots.length > 0) {
+      const projectSearches = await Promise.all(otherRoots.map(searchRoot));
+      const projectMatch = pickProjectLinkMatch(workspaceRelativePath, [own, ...projectSearches]);
+      if (projectMatch !== null) return projectMatch;
     }
-    return findAgentDirectoryMatch(workspaceRelativePath, agentRoots, searchRoot);
+    if (!agentDirectories) return null;
+    // An unresolved project lookup falls back to the agent's working directories.
+    const groups = agentDirectories().map(
+      (group) => () =>
+        Promise.resolve()
+          .then(group)
+          .then(
+            (roots) => roots.filter((root) => root !== cwd),
+            () => [],
+          ),
+    );
+    const literalFile = async (roots: ReadonlyArray<string>) => {
+      const paths = roots.map((root) => resolveWorkspaceFilePath(exactPath, root));
+      const metadata = await getFilesystemMetadata({ environmentId, input: { paths } });
+      if (metadata._tag !== "Success") return null;
+      return paths.find((_, index) => metadata.value.entries[index]?.kind === "file") ?? null;
+    };
+    return findAgentReplyFile(workspaceRelativePath, groups, literalFile, searchRoot);
   };
   const threadPanelRoot = (ref: ScopedThreadRef) => {
     const shell = readThreadShell(ref);
@@ -1168,7 +1205,7 @@ function useChatMarkdownState(
         resolveOpenInDiff={() => resolveOpenInDiff(fileLinkMeta)}
         onOpenMedia={
           threadRef && canPreviewMedia
-            ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)
+            ? () => openMarkdownMedia(mediaPath, async () => (await resolveHostPath()).absolutePath)
             : undefined
         }
         openInEditorMenuLabel={canOpenApp ? gt`Open app` : preferredEditorMenuLabel}
@@ -1211,7 +1248,9 @@ function useChatMarkdownState(
     sourceControlMediaRepository,
     renderContextReference,
     headingLevelOffset,
+    homeDirectory,
     imageBaseDir,
+    mediaSizes,
     workspaceMutationId,
     inlineCodeFileLinkMetaByText,
     inline,
@@ -1241,6 +1280,7 @@ function useChatMarkdownState(
     skills,
     threadRef,
     updateThreadPullRequestLink,
+    windowsDrivePaths,
   };
   return {
     componentState,
@@ -1289,15 +1329,25 @@ function MarkdownCode({
   className,
   ...props
 }: ComponentProps<"code"> & { node?: HastElement | undefined }) {
-  const { cwd, imageBaseDir, inlineCodeFileLinkMetaByText, fileLinkChip } = use(
-    ChatMarkdownRendererContext,
-  );
+  const {
+    cwd,
+    homeDirectory,
+    imageBaseDir,
+    inlineCodeFileLinkMetaByText,
+    fileLinkChip,
+    windowsDrivePaths,
+  } = use(ChatMarkdownRendererContext);
   if (node?.properties?.dataInlineCode != null) {
     const codeText = nodeToPlainText(children);
     const fileLinkMeta =
       inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
-      resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd);
-    if (fileLinkMeta) {
+      resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory);
+    // Code is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
+    // file on another machine, so it stays code instead of a chip that opens nothing.
+    if (
+      fileLinkMeta &&
+      (windowsDrivePaths !== false || !isWindowsDrivePath(fileLinkMeta.filePath))
+    ) {
       return fileLinkChip(
         fileLinkMeta,
         `\`${codeText}\``,
@@ -1374,12 +1424,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
       <ol {...props} start={start} style={gutterStyle ? { ...style, ...gutterStyle } : style} />
     );
   },
-  li: function MarkdownListItem({ node, children, ...props }) {
+  li: function MarkdownListItem({ node: _node, children, ...props }) {
     const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
-    // Resolve checkbox markers by offset to avoid rerendering list items on every streamed token.
-    const isTaskItem = String(props.className ?? "").includes("task-list-item");
     return (
-      <li {...props} data-list-item-offset={isTaskItem ? node?.position?.start.offset : undefined}>
+      <li {...props}>
         {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
       </li>
     );
@@ -1400,11 +1448,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
       </td>
     );
   },
-  input: function MarkdownInput({ node: _node, type, checked, disabled: _disabled, ...props }) {
+  input: function MarkdownInput({ node, type, checked, disabled: _disabled, ...props }) {
     const gt = useGT();
     const { onTaskListChange } = use(ChatMarkdownRendererContext);
-    const text = use(ChatMarkdownTextContext);
-    if (type !== "checkbox" || !onTaskListChange) {
+    const markerOffset = node?.position?.start.offset;
+    if (type !== "checkbox" || !onTaskListChange || markerOffset === undefined) {
       return (
         <input
           {...props}
@@ -1423,22 +1471,20 @@ const CHAT_MARKDOWN_COMPONENTS = {
         aria-label={gt`Toggle task`}
         checked={checked === true}
         onChange={(event) => {
-          const listItemStart = Number(event.currentTarget.closest("li")?.dataset.listItemOffset);
-          if (!Number.isSafeInteger(listItemStart)) return;
-          const markerOffset = taskListMarkerOffset(text, listItemStart);
-          if (markerOffset === null) return;
           onTaskListChange({ markerOffset, checked: event.currentTarget.checked });
         }}
       />
     );
   },
   a: function MarkdownAnchor({ node, href, children, title: _title, ...props }) {
+    const m = useMessages();
     const gt = useGT();
     const {
       canOperateHost,
       canOperatePreview,
       cwd,
       environmentId,
+      homeDirectory,
       imageBaseDir,
       markdownFileLinkMetaByHref,
       threadRef,
@@ -1460,6 +1506,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       updateThreadPullRequestLink,
       fileLinkChip,
       renderContextReference,
+      windowsDrivePaths,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
     const citation = href ? parseAssistantCitationHref(href) : null;
@@ -1509,10 +1556,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </Link>
       );
     }
+    // Prose is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
+    // file on another machine, so it stays text instead of a chip that opens nothing.
+    if (windowsDrivePaths === false && "data-bare-drive-path" in props) return children;
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
     const fileLinkMeta = normalizedHref
       ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
-        resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd))
+        resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd, homeDirectory))
       : null;
     if (!fileLinkMeta) {
       const faviconHost = resolveExternalWebLinkHost(href);
@@ -1833,7 +1883,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
       environmentId,
       sourceControlMedia,
       sourceControlMediaRepository,
+      homeDirectory,
       imageBaseDir,
+      mediaSizes,
       threadRef,
       workspaceMutationId,
       renderContextReference,
@@ -1894,7 +1946,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
       );
     }
     if (shouldRenderMarkdownImageAsFileLink(imageSource, mediaKind)) {
-      const fileLinkMeta = resolveMarkdownFileLinkMeta(srcString, cwd, imageBaseDir ?? cwd);
+      const fileLinkMeta = resolveMarkdownFileLinkMeta(
+        srcString,
+        cwd,
+        imageBaseDir ?? cwd,
+        homeDirectory,
+      );
       // A file chip is a link, and a link inside a link is invalid HTML.
       if (fileLinkMeta && insideLink) {
         return <span data-markdown-copy={copyMarkdown}>{altText || fileLinkMeta.basename}</span>;
@@ -2012,6 +2069,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           srcFragment={markdownImageSourceFragment(classifiedSrc)}
           standalone={standalone}
           style={authoredSizeStyle}
+          knownSize={mediaSizes?.[markdownImageSizeKey(classifiedSrc)]}
           workspaceRoot={cwd}
           workspaceMutationId={workspaceMutationId}
           onImageExpand={imageExpand}
@@ -2219,11 +2277,6 @@ function markdownRenderer(markdown: WordsHastOptions) {
 
 type ChatMarkdownComponentState = ReturnType<typeof useChatMarkdownState>["componentState"];
 
-function hastClassName(node: HastElement): string | undefined {
-  const { className } = node.properties;
-  return Array.isArray(className) ? className.join(" ") : (className as string | undefined);
-}
-
 // Paragraphs and list items turn skill and model mentions in their text into chips, except in
 // code and links, as SkillInlineText does.
 function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ServerProviderSkill>): boolean {
@@ -2252,6 +2305,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
   const {
     cwd,
     headingLevelOffset,
+    homeDirectory,
     imageBaseDir,
     inlineCodeFileLinkMetaByText,
     onTaskListChange,
@@ -2279,7 +2333,8 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
           const codeText = hastPlainTextDeep(node);
           return (
             (inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
-              resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd)) != null
+              resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory)) !=
+            null
           );
         }
         case "p":
@@ -2308,10 +2363,6 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
             style: `${authored}${authored ? ";" : ""}--list-gutter:${gutter["--list-gutter"]}`,
           });
         }
-        case "li":
-          return hastClassName(node)?.includes("task-list-item")
-            ? withProperties(node, { dataListItemOffset: node.position?.start.offset })
-            : node;
         case "input":
           return node.properties.type === "checkbox"
             ? withProperties(node, { readOnly: true })
@@ -2327,20 +2378,22 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
 
 const MarkdownSource = memo(function MarkdownSource({
   text,
+  offset,
   markdown,
   cache,
 }: {
   text: string;
+  offset: number;
   markdown: WordsHastOptions;
   /** The text will not change again; streamed text would only fill the cache with prefixes. */
   cache: boolean;
 }) {
   const render = markdownRenderer(markdown);
-  const entry = render.parse(text);
+  const entry = render.parse(text, offset);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Caching during render would make React Compiler rebuild the element when `cache` flips.
   useEffect(() => {
-    if (cache) render.remember(text, entry);
-  }, [render, text, entry, cache]);
+    if (cache) render.remember(entry);
+  }, [render, entry, cache]);
   const islandState = use(ChatMarkdownRendererContext);
   return (
     <ChatMarkdownTextContext value={text}>
@@ -2362,6 +2415,11 @@ function ChatMarkdown({
   ...props
 }: ChatMarkdownProps) {
   const { isStreaming, streamingId } = props;
+  // Merging the blocks at completion would clear the reader's selection and reset code wrapping.
+  const [streamedId, setStreamedId] = useState(isStreaming ? streamingId : undefined);
+  const keepBlocks = isStreaming || (streamingId !== undefined && streamedId === streamingId);
+  const nextId = keepBlocks ? streamingId : undefined;
+  if (streamedId !== nextId) setStreamedId(nextId);
   const [textAtMount] = useState(text);
   const [remounted] = useState(
     () => streamingId !== undefined && shownStreamingIds.has(streamingId),
@@ -2373,7 +2431,7 @@ function ChatMarkdown({
   // Streaming re-renders only the last block; offsets for task edits, and extensions that read
   // the whole message, need the whole text.
   const streamingBlocks =
-    props.isStreaming === true && !inline && extensions === NO_EXTENSIONS && !props.onTaskListChange
+    keepBlocks && !inline && extensions === NO_EXTENSIONS && !props.onTaskListChange
       ? (splitMarkdownBlocks(text) ?? [text])
       : null;
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
@@ -2389,6 +2447,22 @@ function ChatMarkdown({
     insights: renderInsights && text.includes("★ Insight"),
   });
   const blocks = streamingBlocks ?? [text];
+  const sources = [];
+  let offset = 0;
+  for (const [index, source] of blocks.entries()) {
+    sources.push(
+      <MarkdownSource
+        // Blocks only change at the end, so the index keeps every finished block mounted.
+        key={index}
+        text={source}
+        offset={offset}
+        markdown={markdown}
+        // Every block before the last is finished, so its parse can be reused.
+        cache={!props.isStreaming || index < blocks.length - 1}
+      />,
+    );
+    offset += source.length;
+  }
 
   return (
     <Root
@@ -2404,18 +2478,7 @@ function ChatMarkdown({
       }
       onCopy={handleCopy}
     >
-      <ChatMarkdownRendererContext value={componentState}>
-        {blocks.map((source, index) => (
-          <MarkdownSource
-            // oxlint-disable-next-line react/no-array-index-key -- streamed blocks only change at the end
-            key={index}
-            text={source}
-            markdown={markdown}
-            // Every block before the last is finished, so its parse can be reused.
-            cache={!props.isStreaming || index < blocks.length - 1}
-          />
-        ))}
-      </ChatMarkdownRendererContext>
+      <ChatMarkdownRendererContext value={componentState}>{sources}</ChatMarkdownRendererContext>
       {localMediaPreview ? (
         <ExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />
       ) : null}

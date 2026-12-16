@@ -11,7 +11,10 @@ import type { ComposerFileAttachment, ComposerImageAttachment } from "../../comp
 import { fileContextReference, previewAnnotationContextId } from "../../lib/composerContextRecords";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
-import { getOrCreateComposerDraftPayloads, markComposerDraftMounted } from "./composerDraftHistory";
+import {
+  getOrCreateComposerDraftPayloads,
+  markComposerDraftMounted,
+} from "./composerDraftHistoryCache";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./queuedMessageEdit";
 
 interface RetainedPreviewAnnotation {
