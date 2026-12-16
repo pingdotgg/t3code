@@ -2582,6 +2582,12 @@
   "192c9355c404e1c1": "Konfiguriere einen Anbieter mit In-App-Anmeldung in den Einstellungen im Web oder auf dem Desktop.",
   "2c11d08fee52b9e3": "Der Anmeldestatus konnte nicht gelesen werden.",
   "caa7d94f4b91f896": "Anbieter-Anmeldung konnte nicht aktualisiert werden.",
+  "3bc7e30864643d7d": "Konto wechseln?",
+  "bf122f8fcef22a83": [
+    "Jede Instanz auf ",
+    ["environment"],
+    ", die diese Anmeldung teilt, verwendet dann das neue Konto."
+  ],
   "87db335d17f1a59a": "Anmeldemethoden werden ermittelt…",
   "706a381ab54273c1": "Keine In-App-Anmeldung angeboten. Folge der Dokumentation des Anbieters, um die Einrichtung abzuschließen.",
   "5f8eaa146e285169": "Abmelden?",

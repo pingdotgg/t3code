@@ -19536,6 +19536,13 @@
   "21ed11c81a6d836a": "Skopiuj link logowania",
   "d1ed830af3585884": "Nie udało się skopiować linku logowania.",
   "e3149348ae6d1a75": "Anuluj logowanie",
+  "3d7db34a4f9b6b18": [
+    "Zmienić konto ",
+    ["provider"],
+    " w ",
+    ["environment"],
+    "? Każda instancja korzystająca z tego logowania będzie używać nowego konta."
+  ],
   "dee7577532a78229": "Zmień konto",
   "8be9d7f3874364ef": "Ponów logowanie",
   "54696ff0d5fe1b8e": "Połącz",

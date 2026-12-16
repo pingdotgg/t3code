@@ -2720,6 +2720,12 @@
   "192c9355c404e1c1": "Skonfiguruj dostawcę z logowaniem w aplikacji w Ustawieniach webowych lub desktopowych.",
   "2c11d08fee52b9e3": "Could not read the sign-in state.",
   "caa7d94f4b91f896": "Nie udało się zaktualizować logowania dostawcy.",
+  "3bc7e30864643d7d": "Zmienić konto?",
+  "bf122f8fcef22a83": [
+    "Każda instancja korzystająca z tego logowania w ",
+    ["environment"],
+    " będzie używać nowego konta."
+  ],
   "87db335d17f1a59a": "Wykrywanie metod logowania…",
   "706a381ab54273c1": "Brak obsługi logowania w aplikacji. Skorzystaj z dokumentacji dostawcy, aby dokończyć konfigurację.",
   "5f8eaa146e285169": "Wylogować się?",

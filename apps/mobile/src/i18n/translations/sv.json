@@ -2590,6 +2590,12 @@
   "192c9355c404e1c1": "Konfigurera en leverantör med inloggning i appen under Inställningar på webben eller skrivbordet.",
   "2c11d08fee52b9e3": "Kunde inte läsa inloggningsstatusen.",
   "caa7d94f4b91f896": "Kunde inte uppdatera leverantörsinloggningen.",
+  "3bc7e30864643d7d": "Byta konto?",
+  "bf122f8fcef22a83": [
+    "Alla instanser som delar den här inloggningen på ",
+    ["environment"],
+    " använder det nya kontot."
+  ],
   "87db335d17f1a59a": "Söker efter inloggningsmetoder…",
   "706a381ab54273c1": "Ingen inloggning i appen erbjuds. Följ leverantörens dokumentation för att slutföra konfigurationen.",
   "5f8eaa146e285169": "Logga ut?",

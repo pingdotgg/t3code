@@ -307,7 +307,24 @@ function ProviderAccount({
       ]
     : [];
   function startSignIn(methodId?: string) {
-    void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
+    const signIn = () =>
+      void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
+    if (!signedIn) return signIn();
+    // Instances sharing a sign-in (e.g. one Claude config directory) all switch, and the method can
+    // change billing, as Anthropic Console does.
+    Dialog.alert(
+      gt`Change account?`,
+      [
+        gt`Every instance that shares this sign-in on ${{ environment: environment.label }} will use the new account.`,
+        methods.find((method) => method.id === methodId)?.description,
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        { text: gt`Continue`, onPress: signIn },
+      ],
+    );
   }
   function signOut() {
     Dialog.alert(

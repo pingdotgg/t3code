@@ -2616,6 +2616,12 @@
   "192c9355c404e1c1": "Configure um provedor com login no app nas Configurações da web ou do desktop.",
   "2c11d08fee52b9e3": "Não foi possível ler o estado do login.",
   "caa7d94f4b91f896": "Não foi possível atualizar o login do provedor.",
+  "3bc7e30864643d7d": "Trocar de conta?",
+  "bf122f8fcef22a83": [
+    "Todas as instâncias que compartilham este login em ",
+    ["environment"],
+    " usarão a nova conta."
+  ],
   "87db335d17f1a59a": "Descobrindo métodos de login…",
   "706a381ab54273c1": "Nenhum login no app foi anunciado. Siga a documentação do provedor para concluir a configuração.",
   "5f8eaa146e285169": "Sair?",

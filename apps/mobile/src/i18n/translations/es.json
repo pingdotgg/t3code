@@ -2612,6 +2612,12 @@
   "192c9355c404e1c1": "Configura un proveedor con inicio de sesión en la app en los ajustes de la web o el escritorio.",
   "2c11d08fee52b9e3": "No se pudo leer el estado de inicio de sesión.",
   "caa7d94f4b91f896": "No se pudo actualizar el inicio de sesión del proveedor.",
+  "3bc7e30864643d7d": "¿Cambiar de cuenta?",
+  "bf122f8fcef22a83": [
+    "Todas las instancias que comparten este inicio de sesión en ",
+    ["environment"],
+    " usarán la nueva cuenta."
+  ],
   "87db335d17f1a59a": "Buscando métodos de inicio de sesión…",
   "706a381ab54273c1": "No se ofrece inicio de sesión en la app. Sigue la documentación del proveedor para terminar la configuración.",
   "5f8eaa146e285169": "¿Cerrar sesión?",

@@ -17971,6 +17971,13 @@
   "21ed11c81a6d836a": "Kopiera inloggningslänk",
   "d1ed830af3585884": "Kunde inte kopiera inloggningslänken.",
   "e3149348ae6d1a75": "Avbryt inloggning",
+  "3d7db34a4f9b6b18": [
+    "Byta ",
+    ["provider"],
+    "-konto på ",
+    ["environment"],
+    "? Alla instanser som delar den här inloggningen använder det nya kontot."
+  ],
   "dee7577532a78229": "Byt konto",
   "8be9d7f3874364ef": "Försök logga in igen",
   "54696ff0d5fe1b8e": "Anslut",

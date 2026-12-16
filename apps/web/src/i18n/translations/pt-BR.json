@@ -18106,6 +18106,13 @@
   "21ed11c81a6d836a": "Copiar link de login",
   "d1ed830af3585884": "Não foi possível copiar o link de login.",
   "e3149348ae6d1a75": "Cancelar login",
+  "3d7db34a4f9b6b18": [
+    "Trocar a conta do ",
+    ["provider"],
+    " em ",
+    ["environment"],
+    "? Todas as instâncias que compartilham este login usarão a nova conta."
+  ],
   "dee7577532a78229": "Trocar de conta",
   "8be9d7f3874364ef": "Tentar entrar novamente",
   "54696ff0d5fe1b8e": "Conectar",

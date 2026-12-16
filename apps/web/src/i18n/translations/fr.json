@@ -18158,6 +18158,13 @@
   "21ed11c81a6d836a": "Copier le lien de connexion",
   "d1ed830af3585884": "Impossible de copier le lien de connexion.",
   "e3149348ae6d1a75": "Annuler la connexion",
+  "3d7db34a4f9b6b18": [
+    "Changer le compte ",
+    ["provider"],
+    " sur ",
+    ["environment"],
+    " ? Toutes les instances qui partagent cette connexion utiliseront le nouveau compte."
+  ],
   "dee7577532a78229": "Changer de compte",
   "8be9d7f3874364ef": "Réessayer la connexion",
   "54696ff0d5fe1b8e": "Se connecter",

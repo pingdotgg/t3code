@@ -105,7 +105,9 @@ export function ProviderAuthenticationSection({
           : usesCredentials
             ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
             : gt`Sign in on ${{ environment: environmentLabel }}.`;
-  const statusMessage = auth?.phase === "failed" ? auth.message : null;
+  const method = auth?.methods?.find((method) => method.id === methodId);
+  const statusMessage =
+    auth?.phase === "failed" ? auth.message : !active ? (method?.description ?? null) : null;
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
@@ -210,15 +212,12 @@ export function ProviderAuthenticationSection({
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {!active && (auth?.methods?.length ?? 0) > 1 ? (
             <Select
-              value={auth?.methods?.some((method) => method.id === methodId) ? methodId : ""}
+              value={method ? methodId : ""}
               disabled={disabled}
               onValueChange={(value) => setMethodId(value ?? "")}
             >
               <SelectTrigger size="sm" aria-label={gt`Sign-in method`} className="w-44">
-                <SelectValue>
-                  {auth?.methods?.find((method) => method.id === methodId)?.name ??
-                    gt`Provider default`}
-                </SelectValue>
+                <SelectValue>{method?.name ?? gt`Provider default`}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 <SelectItem value="">
@@ -309,20 +308,34 @@ export function ProviderAuthenticationSection({
                 size="sm"
                 variant="outline"
                 disabled={disabled || !provider.enabled || !provider.installed || !auth}
-                onClick={() =>
-                  void run(() =>
-                    start({
-                      environmentId,
-                      input: {
-                        instanceId,
-                        callbackMode: readProviderAuthCallbackMode(environmentId),
-                        ...(methodId && auth?.methods?.some((method) => method.id === methodId)
-                          ? { methodId }
-                          : {}),
-                      },
-                    }),
-                  )
-                }
+                onClick={() => {
+                  const signIn = () =>
+                    void run(() =>
+                      start({
+                        environmentId,
+                        input: {
+                          instanceId,
+                          callbackMode: readProviderAuthCallbackMode(environmentId),
+                          ...(method ? { methodId: method.id } : {}),
+                        },
+                      }),
+                    );
+                  if (!signedIn) return signIn();
+                  // Instances sharing a sign-in (e.g. one Claude config directory) all switch, and the
+                  // method can change billing, as Anthropic Console does.
+                  void ensureLocalApi()
+                    .dialogs.confirm(
+                      [
+                        gt`Change the ${{ provider: provider.displayName ?? provider.driver }} account on ${{ environment: environmentLabel }}? Every instance that shares this sign-in will use the new account.`,
+                        method?.description,
+                      ]
+                        .filter(Boolean)
+                        .join("\n\n"),
+                    )
+                    .then((confirmed) => {
+                      if (confirmed) signIn();
+                    });
+                }}
               >
                 {signedIn
                   ? gt`Change account`

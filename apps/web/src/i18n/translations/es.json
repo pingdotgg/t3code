@@ -18067,6 +18067,13 @@
   "21ed11c81a6d836a": "Copiar enlace de inicio de sesión",
   "d1ed830af3585884": "No se pudo copiar el enlace de inicio de sesión.",
   "e3149348ae6d1a75": "Cancelar inicio de sesión",
+  "3d7db34a4f9b6b18": [
+    "¿Cambiar la cuenta de ",
+    ["provider"],
+    " en ",
+    ["environment"],
+    "? Todas las instancias que comparten este inicio de sesión usarán la nueva cuenta."
+  ],
   "dee7577532a78229": "Cambiar de cuenta",
   "8be9d7f3874364ef": "Reintentar inicio de sesión",
   "54696ff0d5fe1b8e": "Conectar",
