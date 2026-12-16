@@ -123,6 +123,7 @@ function WorkflowMemberRow({
             modelSelection={workflowMemberModelSelection(member, providerInstanceId)}
             provider={provider}
             providers={providers}
+            providerEntries={providerEntries}
             driver={driver}
             elapsed={<WorkflowMemberElapsed member={member} />}
             status={member.status}

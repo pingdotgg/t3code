@@ -52,6 +52,10 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { visibleClock } from "../../lib/visibleClock";
+import {
+  brandProviderInstanceEntries,
+  deriveProviderInstanceEntries,
+} from "../../providerInstances";
 import { useQuietThreadShellSelector, useThreadModelSelection } from "../../state/entities";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { type MessageResolver } from "../../i18n/messages";
@@ -1318,6 +1322,13 @@ function WorkflowBeatRow({
       ? undefined
       : providers.find((candidate) => candidate.instanceId === modelInstanceId),
   );
+  const providerSettings = useAtomValue(serverEnvironment.settingsValueAtom(threadEnvironmentId));
+  const providerEntry = provider
+    ? (providerSettings
+        ? brandProviderInstanceEntries(deriveProviderInstanceEntries([provider]), providerSettings)
+        : deriveProviderInstanceEntries([provider])
+      )[0]
+    : undefined;
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const sessionId = useEnvironmentSessionId(environmentId);
   const wakes = beat.detail === null ? Number.NaN : Date.parse(beat.detail);
@@ -1410,8 +1421,12 @@ function WorkflowBeatRow({
         beat.kind === "agent" && provider !== undefined ? (
           <ProviderInstanceIcon
             driverKind={provider.driver}
-            displayName={provider.displayName ?? provider.instanceId}
-            accentColor={provider.accentColor}
+            displayName={providerEntry?.displayName ?? provider.displayName ?? provider.instanceId}
+            accentColor={providerEntry?.accentColor ?? provider.accentColor}
+            acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
+            acpRegistryIconUrl={
+              providerEntry !== undefined ? providerEntry.acpRegistryIconUrl : provider.iconUrl
+            }
             size="compact"
           />
         ) : beat.kind === "run" ? (
@@ -1804,6 +1819,13 @@ function WorkflowAgentCard({
       ? undefined
       : providers.find((candidate) => candidate.instanceId === modelInstanceId),
   );
+  const providerSettings = useAtomValue(serverEnvironment.settingsValueAtom(threadEnvironmentId));
+  const providerEntry = provider
+    ? (providerSettings
+        ? brandProviderInstanceEntries(deriveProviderInstanceEntries([provider]), providerSettings)
+        : deriveProviderInstanceEntries([provider])
+      )[0]
+    : undefined;
   const length = formatDuration(elapsedOf(beat), m);
   const summary = workflowAgentSummary(beat);
   const start = summary.said === null ? null : workflowSaidStart(summary.said, SAID_SHOWN);
@@ -1837,8 +1859,14 @@ function WorkflowAgentCard({
           ) : (
             <ProviderInstanceIcon
               driverKind={provider.driver}
-              displayName={provider.displayName ?? provider.instanceId}
-              accentColor={provider.accentColor}
+              displayName={
+                providerEntry?.displayName ?? provider.displayName ?? provider.instanceId
+              }
+              accentColor={providerEntry?.accentColor ?? provider.accentColor}
+              acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
+              acpRegistryIconUrl={
+                providerEntry !== undefined ? providerEntry.acpRegistryIconUrl : provider.iconUrl
+              }
               size="compact"
             />
           )
