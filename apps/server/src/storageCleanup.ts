@@ -617,6 +617,16 @@ const make = Effect.gen(function* () {
     return false;
   });
 
+  // Matches orchestration_v2_projection_threads_worktree_path_idx (migration 089).
+  const threadWorktreePaths = sql<{ worktreePath: string }>`
+    SELECT DISTINCT
+      CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END
+        AS "worktreePath"
+    FROM orchestration_v2_projection_threads
+    WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END
+      IS NOT NULL
+  `.pipe(NodeSqliteClient.readOnly);
+
   const reportOrphanWorktrees = Effect.fn("StorageCleanup.reportOrphanWorktrees")(function* (
     roots: ReadonlyArray<string>,
     projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
@@ -624,15 +634,7 @@ const make = Effect.gen(function* () {
     scratchRoot: string | null,
     trigger: StorageCleanupReport["trigger"],
   ) {
-    // Matches orchestration_v2_projection_threads_worktree_path_idx (migration 089).
-    const rows = yield* sql<{ worktreePath: string }>`
-      SELECT DISTINCT
-        CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END
-          AS "worktreePath"
-      FROM orchestration_v2_projection_threads
-      WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END
-        IS NOT NULL
-    `.pipe(NodeSqliteClient.readOnly);
+    const rows = yield* threadWorktreePaths;
     const referenced = new Set<string>();
     for (const row of rows) {
       const resolved = path.resolve(row.worktreePath);
@@ -1426,8 +1428,25 @@ const make = Effect.gen(function* () {
       });
     yield* fs.remove(record);
   });
+  // A leftover someone opened as a project, or a thread works in, is theirs now: Git's view of
+  // it says nothing about the work saved there since.
+  const removalLeftoverUsers = Effect.fn("StorageCleanup.removalLeftoverUsers")(function* () {
+    const used: string[] = [];
+    for (const target of [
+      ...(yield* threadWorktreePaths).map((row) => row.worktreePath),
+      ...(yield* projectStore.listShells()).map((project) => project.workspaceRoot),
+    ]) {
+      const resolved = path.resolve(target);
+      used.push(resolved);
+      if (isWslSharePath(target)) continue;
+      used.push(yield* fs.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved)));
+    }
+    return (aside: string) =>
+      used.some((target) => pathKey(target) === pathKey(aside) || inside(aside, target));
+  });
   const retryRemovals = Effect.fn("StorageCleanup.retryRemovals")(function* (
     now: number,
+    inUse: (aside: string) => boolean,
     entries: StorageCleanupReportEntry[],
   ) {
     const recorded = new Set<string>();
@@ -1442,7 +1461,11 @@ const make = Effect.gen(function* () {
         recorded.add(pathKey(aside));
         const modified = Option.getOrNull((yield* fs.stat(record)).mtime)?.getTime();
         if (modified === undefined || modified > now - REMOVAL_RECORD_GRACE_MS) return;
-        if (path.isAbsolute(aside) && REMOVAL_ASIDE_NAME.test(path.basename(aside)))
+        if (
+          path.isAbsolute(aside) &&
+          REMOVAL_ASIDE_NAME.test(path.basename(aside)) &&
+          !inUse(aside)
+        )
           yield* deleteRecordedAside(record, aside, entries);
         else yield* fs.remove(record);
       }).pipe(
@@ -1503,6 +1526,7 @@ const make = Effect.gen(function* () {
     serverSettings: ServerSettings,
     now: number,
     recorded: ReadonlySet<string>,
+    inUse: (aside: string) => boolean,
     entries: StorageCleanupReportEntry[],
   ) {
     const directories = (parent: string) =>
@@ -1519,7 +1543,11 @@ const make = Effect.gen(function* () {
     for (const root of yield* managedWorktreeRoots(serverSettings))
       for (const parent of [root, ...(yield* directories(root))])
         for (const aside of yield* directories(parent)) {
-          if (!REMOVAL_ASIDE_NAME.test(path.basename(aside)) || recorded.has(pathKey(aside)))
+          if (
+            !REMOVAL_ASIDE_NAME.test(path.basename(aside)) ||
+            recorded.has(pathKey(aside)) ||
+            inUse(aside)
+          )
             continue;
           const verdict = yield* unrecordedAside(aside, now);
           if (verdict === "skip") continue;
@@ -2913,8 +2941,14 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-    yield* retryRemovals(now, entries).pipe(
-      Effect.flatMap((recorded) => adoptUnrecordedRemovals(serverSettings, now, recorded, entries)),
+    yield* removalLeftoverUsers().pipe(
+      Effect.flatMap((inUse) =>
+        retryRemovals(now, inUse, entries).pipe(
+          Effect.flatMap((recorded) =>
+            adoptUnrecordedRemovals(serverSettings, now, recorded, inUse, entries),
+          ),
+        ),
+      ),
       Effect.catch((error) =>
         Effect.gen(function* () {
           entries.push({

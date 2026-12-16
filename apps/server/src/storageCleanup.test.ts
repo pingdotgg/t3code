@@ -2683,7 +2683,18 @@ describe("worktree removal leftovers", () => {
         // A move back that was cut off before `.git`: the other files are in the worktree again.
         const restoring = yield* aside("restoring", "AbC124");
         yield* fs.makeDirectory(path.join(project, "restoring"));
-        for (const folder of [pruned, listed, repaired, restoring]) yield* fs.utimes(folder, 1, 1);
+        // Like `listed` to Git, but opened as a project, or a thread's worktree, to recover files.
+        const opened = yield* aside("opened", "AbC125");
+        const threaded = yield* aside("threaded", "AbC126");
+        // Recorded by its removal, then opened as a project.
+        const reopened = path.join(project, "reopened.removing-AbC127");
+        yield* fs.makeDirectory(reopened);
+        yield* fs.writeFileString(path.join(reopened, "untracked"), "x\n");
+        yield* record(fs, recordsDir(fixture.config), "reopened", reopened);
+        fixture.setProjectRoots([fixture.repo, opened, reopened]);
+        fixture.setStoredWorktreePaths([threaded]);
+        for (const folder of [pruned, listed, repaired, restoring, opened, threaded])
+          yield* fs.utimes(folder, 1, 1);
 
         const report = notKept(yield* fixture.service.runNow);
         expect(report.map((entry) => [entry.outcome, entry.path]).toSorted()).toEqual([
@@ -2698,6 +2709,9 @@ describe("worktree removal leftovers", () => {
         expect(yield* fs.exists(listed)).toBe(false);
         expect(yield* fs.exists(path.join(repaired, "untracked"))).toBe(true);
         expect(yield* fs.exists(path.join(restoring, ".git"))).toBe(true);
+        for (const used of [opened, threaded, reopened])
+          expect(yield* fs.exists(path.join(used, "untracked"))).toBe(true);
+        expect(yield* fs.exists(path.join(opened, ".git"))).toBe(true);
         expect(yield* fs.readDirectory(recordsDir(fixture.config))).toEqual([]);
       }),
     ),
