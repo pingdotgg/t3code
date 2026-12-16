@@ -2088,7 +2088,7 @@ describe("parseAgentSessionTranscript", () => {
     expect(thread?.title).toBe("Rename the fixture constant.");
   });
 
-  it("titles a Pi import after the request, not the skill Pi expanded ahead of it", () => {
+  it("uses the request as the Pi import title after expanded files or skills", () => {
     const skill =
       '<skill name="fixture-review" location="/fixture/skills/fixture-review/SKILL.md">\nReferences are relative to /fixture/skills/fixture-review.\n\nReview the fixture.\n</skill>';
     const parse = (prompt: string) =>
@@ -2110,6 +2110,18 @@ describe("parseAgentSessionTranscript", () => {
       "Rename the fixture constant.",
     );
     expect(parse(skill)?.title).toBe("/skill:fixture-review");
+
+    const prompt = [
+      '<file name="/demo/build.log">',
+      "error TS2322 near <file>",
+      "</file>",
+      '<file name="/demo/shot.png"></file>',
+      "Why did the build fail?",
+      "<file>\nexample\n</file>",
+    ].join("\n");
+    const thread = parse(prompt);
+    expect(thread?.title).toBe("Why did the build fail?");
+    expect(thread?.messages[0]?.text).toBe(prompt);
   });
 
   it("keeps Claude text and titles while dropping malformed and tool records", () => {
