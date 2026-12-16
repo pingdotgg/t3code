@@ -1040,7 +1040,6 @@ describe("PullRequestSyncReactor", () => {
         const agentStack = ThreadId.make("agent-stack");
         yield* Queue.offerAll(fixture.domainEvents, [
           commandRan(agentHeredoc, "git status && echo 'then git push'", undefined, "status"),
-          // A watch that has not read its checks yet has no answer to forget.
           commandRan(ThreadId.make("unread"), "git push", undefined, "unread-push"),
           commandRan(
             agentHeredoc,
@@ -1052,11 +1051,13 @@ describe("PullRequestSyncReactor", () => {
           commandRan(agentStack, '/bin/zsh -lc "gh stack submit --auto"', undefined, "stack"),
         ]);
         for (const [threadId, item] of [
+          [ThreadId.make("unread"), "unread-push"],
           [agentHeredoc, "heredoc"],
           [agentPush, "push"],
           [agentStack, "stack"],
         ] as const) {
           const command = yield* Queue.take(fixture.reopenCommands);
+          assert.isTrue(command.afterPush);
           assert.deepStrictEqual(
             [command.threadId, command.commandId],
             [threadId, `server:pr-push-checks:${threadId}:item:${threadId}:${item}`],
