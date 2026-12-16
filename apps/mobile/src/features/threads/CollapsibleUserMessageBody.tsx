@@ -33,9 +33,9 @@ function recordFoldHeight(
   setMeasurement: (updater: (previous: FoldMeasurement) => FoldMeasurement) => void,
 ): void {
   if (!Number.isFinite(height) || height <= 0) return;
-  if (widthBucket > 0 && width > widthBucket + 2) return;
   const nextTallEnough = isTallEnoughToFold(height);
-  if (cacheKey !== null) {
+  // A row laid out wider than its key's width still gets its fold; only the cache skips it.
+  if (cacheKey !== null && width <= widthBucket + 2) {
     if (!foldDecisionCache.has(cacheKey) && foldDecisionCache.size >= MAX_CACHED_FOLD_DECISIONS) {
       const oldestKey = foldDecisionCache.keys().next().value;
       if (oldestKey !== undefined) foldDecisionCache.delete(oldestKey);
