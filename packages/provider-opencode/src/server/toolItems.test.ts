@@ -80,7 +80,7 @@ describe("openCodeToolTurnItem", () => {
     expect(item).toMatchObject({ type: "file_change", fileName: "src/index.ts", ...expected });
   });
 
-  it("joins the per-file patches and line counts of an OpenCode 2 patch", () => {
+  it("lists the files of an OpenCode 2 patch", () => {
     const patch = (name: string) =>
       `Index: ${name}\n${"=".repeat(67)}\n--- ${name}\n+++ ${name}\n@@ -1,1 +1,2 @@\n keep\n+${name}\n`;
     const item = openCodeToolTurnItem(
@@ -116,9 +116,6 @@ describe("openCodeToolTurnItem", () => {
     expect(item).toMatchObject({
       type: "file_change",
       fileName: "a.ts",
-      diffStr: `${patch("a.ts")}\n${patch("b.ts")}`,
-      additions: 3,
-      deletions: 1,
       changes: [
         { operation: "modified", path: "a.ts" },
         { operation: "added", path: "b.ts" },
@@ -164,6 +161,51 @@ describe("openCodeToolTurnItem", () => {
     const changes = names.map((name) => ({ operation: "add", path: `/workspace/${name}.txt` }));
     expect(item).toMatchObject({ fileName: "/workspace/first.txt", diffStr: diff });
     expect(item.type === "file_change" && item.changes).toEqual(listed ? changes : undefined);
+  });
+
+  it.each([
+    {
+      toolName: "edit",
+      input: { filePath: "sample.txt", oldString: "line6", newString: "line six" },
+    },
+    {
+      toolName: "apply_patch",
+      input: {
+        patchText:
+          "*** Begin Patch\n*** Update File: sample.txt\n@@\n-line6\n+line six\n*** End Patch\n",
+      },
+    },
+  ])("keeps the OpenCode 2 patch of a $toolName call", ({ toolName, input }) => {
+    const patch = `Index: /workspace/sample.txt\n${"=".repeat(67)}\n--- /workspace/sample.txt\n+++ /workspace/sample.txt\n@@ -4,5 +4,5 @@\n line4\n line5\n-line6\n+line six\n line7\n line8\n`;
+    const item = openCodeToolTurnItem(
+      {
+        id: TurnItemId.make("edit-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: toolName,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-12-16T00:00:00Z"),
+      },
+      // Shape captured from OpenCode 2.5.1.
+      {
+        name: toolName,
+        input,
+        output: "Success. Updated the following files:\nM sample.txt",
+        completedMetadata: {
+          files: [{ file: "sample.txt", patch, status: "modified", additions: 1, deletions: 1 }],
+          truncated: false,
+        },
+      },
+    );
+    expect(item).toMatchObject({ type: "file_change", diffStr: patch, additions: 1, deletions: 1 });
   });
 
   it("splits grep output into one result per matched line", () => {
