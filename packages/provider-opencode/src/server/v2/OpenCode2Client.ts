@@ -1,6 +1,7 @@
 import * as Path from "effect/Path";
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
 import { OpenCode, type OpenCodeClient } from "@opencode/client/effect";
+import { Config } from "@opencode/schema/config";
 import { OpenCodeEvent } from "@opencode/protocol/groups/event";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -55,6 +56,40 @@ export type OpenCode2StreamEvent =
   | OpenCode2UnreadableTerminal
   | OpenCode2UnreadableStart;
 
+// Newer servers also accept percentage buffers, which the pinned config decoder rejects.
+const CompactionEntries = Schema.Array(
+  Schema.Union([
+    Config.Directory,
+    Schema.Struct({
+      type: Schema.Literal("document"),
+      info: Schema.Struct({
+        compaction: Schema.optionalKey(
+          Schema.Struct({
+            auto: Schema.optionalKey(Schema.Boolean),
+            buffer: Schema.optionalKey(
+              Schema.Union([
+                Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+                Schema.TemplateLiteral([Schema.Number, "%"]),
+              ]),
+            ),
+          }),
+        ),
+      }),
+    }),
+  ]),
+);
+
+const effectiveCompactionBuffer = (entries: typeof CompactionEntries.Type) => {
+  let enabled = true;
+  let buffer: number | string | undefined;
+  for (const entry of entries) {
+    if (entry.type !== "document" || !entry.info.compaction) continue;
+    enabled = entry.info.compaction.auto ?? enabled;
+    buffer = entry.info.compaction.buffer ?? buffer;
+  }
+  return enabled && typeof buffer === "number" ? buffer : undefined;
+};
+
 const ShellJobs = Schema.Struct({
   data: Schema.Array(
     Schema.Struct({
@@ -96,6 +131,9 @@ const decodeImageJob = Schema.decodeUnknownOption(NativeImageJob);
 /** events resolves on subscription acceptance; subscribe before work because the stream is volatile. */
 export interface OpenCode2Api {
   readonly client: OpenCodeClient;
+  readonly compactionBuffer: (
+    directory: string,
+  ) => Effect.Effect<number | undefined, HttpClientError.HttpClientError | Schema.SchemaError>;
   readonly usageLimits: (
     directory: string | undefined,
   ) => Effect.Effect<import("@t3tools/contracts").ServerProviderUsageLimits | undefined>;
@@ -288,6 +326,16 @@ export const make = Effect.gen(function* () {
         Effect.provideService(HttpClient.HttpClient, fillCompactionRecents(authenticated)),
         Effect.map((client) => ({
           client,
+          compactionBuffer: (directory) =>
+            authenticated
+              .get(`${baseUrl}/api/config`, {
+                urlParams: { "location[directory]": directory },
+              })
+              .pipe(
+                Effect.flatMap(HttpClientResponse.filterStatusOk),
+                Effect.flatMap(HttpClientResponse.schemaBodyJson(CompactionEntries)),
+                Effect.map(effectiveCompactionBuffer),
+              ),
           usageLimits: (directory) =>
             readServerUsageLimits(directory).pipe(
               Effect.provideService(

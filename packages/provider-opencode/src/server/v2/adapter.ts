@@ -871,16 +871,6 @@ const turnTokenUsage = (turn: ActiveTurn, status: OrchestrationV2ProviderTurn["s
       };
 };
 
-const stepTokenUsage = (step: Tokens, maxTokens: number | undefined, updatedAt: DateTime.Utc) => ({
-  usedTokens: step.input + step.cache.read + step.cache.write + step.output,
-  maxTokens: maxTokens ?? null,
-  inputTokens: step.input + step.cache.read + step.cache.write,
-  cachedInputTokens: step.cache.read,
-  outputTokens: step.output,
-  reasoningOutputTokens: step.reasoning,
-  updatedAt: DateTime.formatIso(updatedAt),
-});
-
 export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: ProviderInstanceId) {
   const server = yield* OpenCode2Server.OpenCode2Server;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -944,12 +934,44 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
+    const compactionBuffers = new Map<string, number | undefined>();
+    const compactionReads = new Map<string, Effect.Effect<void>>();
     const modelVariants = new Map<string, Map<string, ReadonlySet<string>>>();
     const directoryOf = (cwd: string | null | undefined) => cwd ?? host.paths.cwd;
     const windowOf = (cwd: string | null | undefined, model: string) =>
       contextWindows.get(directoryKey(directoryOf(cwd)))?.get(model);
-    const listedModelRef = (selection: ModelSelection, cwd: string | null | undefined) =>
-      modelRef(selection, modelVariants.get(directoryKey(directoryOf(cwd)))?.get(selection.model));
+    const stepTokenUsage = (turn: ActiveTurn, step: Tokens, updatedAt: DateTime.Utc) => {
+      const directory = directoryOf(turn.input.runtimePolicy.cwd);
+      const maxTokens = windowOf(directory, turn.input.modelSelection.model);
+      const buffer = compactionBuffers.get(directoryKey(directory));
+      return {
+        usedTokens: step.input + step.cache.read + step.cache.write + step.output,
+        maxTokens: maxTokens ?? null,
+        ...(maxTokens !== undefined && buffer !== undefined && buffer < maxTokens
+          ? { autoCompactThreshold: maxTokens - buffer }
+          : {}),
+        inputTokens: step.input + step.cache.read + step.cache.write,
+        cachedInputTokens: step.cache.read,
+        outputTokens: step.output,
+        reasoningOutputTokens: step.reasoning,
+        updatedAt: DateTime.formatIso(updatedAt),
+      };
+    };
+    const listedModelRef = Effect.fnUntraced(function* (
+      selection: ModelSelection,
+      cwd: string | null | undefined,
+    ) {
+      const directory = directoryKey(directoryOf(cwd));
+      const selected = OpenCodeRuntime.openCodeVariant(selection);
+      let listed = modelVariants.get(directory)?.get(selection.model);
+      let pending = modelRefreshes.get(directory);
+      while (selected !== undefined && pending !== undefined && !listed?.has(selected)) {
+        yield* Deferred.await(pending);
+        listed = modelVariants.get(directory)?.get(selection.model);
+        pending = modelRefreshes.get(directory);
+      }
+      return modelRef(selection, listed);
+    });
     const now = yield* DateTime.now;
     let session: OrchestrationV2ProviderSession = {
       id: input.providerSessionId,
@@ -970,9 +992,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       lastError: null,
     };
     const modelDirectories = new Map<string, string>([[directoryKey(session.cwd), session.cwd]]);
+    const freshModelDirectories = new Set<string>();
     const modelRefreshes = new Map<string, Deferred.Deferred<void>>();
     const modelStale = new Set<string>();
-    const runModelRefresh = Effect.fnUntraced(function* (
+    const runModelRefresh = Effect.fn("OpenCode2Adapter.readModels")(function* (
       key: string,
       directory: string,
       done: Deferred.Deferred<void>,
@@ -980,29 +1003,38 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // A model.updated during a list means the reply may predate discovery; list again.
       while (true) {
         modelStale.delete(key);
-        const currentClient = client;
-        yield* currentClient.model.list({ location: { directory } }).pipe(
+        freshModelDirectories.delete(key);
+        yield* client.model.list({ location: { directory } }).pipe(
           Effect.timeout("5 seconds"),
           Effect.tap((models) =>
             Effect.sync(() => {
               // Cold servers answer with an empty startup snapshot; keep it uncached.
-              if (client !== currentClient || models.data.length === 0) return;
+              const superseded = modelRefreshes.get(key) !== done || modelStale.has(key);
+              if (superseded || models.data.length === 0) {
+                return;
+              }
+              const capsInputWindow = compareSemverVersions(connection.version, "2.2.5") >= 0;
               const windows = new Map<string, number>();
               const variants = new Map<string, ReadonlySet<string>>();
               for (const model of models.data) {
                 const slug = `${model.providerID}/${model.id}`;
-                windows.set(slug, model.limit.input ?? model.limit.context);
+                const { input, context } = model.limit;
+                const window =
+                  capsInputWindow && input && context ? Math.min(input, context) : input || context;
+                windows.set(slug, window);
                 variants.set(slug, new Set(model.variants.map((variant) => variant.id)));
               }
               contextWindows.set(key, windows);
               modelVariants.set(key, variants);
+              freshModelDirectories.add(key);
             }),
           ),
           Effect.ignore({ log: true }),
         );
         // Retire in the same step as the stale check so a later model.updated starts a new list.
+        if (modelRefreshes.get(key) !== done) return;
         if (!modelStale.has(key)) {
-          if (modelRefreshes.get(key) === done) modelRefreshes.delete(key);
+          modelRefreshes.delete(key);
           return;
         }
       }
@@ -1026,18 +1058,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               modelRefreshes.delete(key);
             }).pipe(Effect.andThen(Deferred.succeed(done, undefined))),
           ),
-          Effect.forkIn(sessionScope),
+          Effect.forkIn(sessionScope, { startImmediately: true }),
           Effect.as(done),
         );
       });
     const readModels = (directory: string) =>
       startModelRefresh(directory).pipe(Effect.flatMap(Deferred.await));
-    const readModelsOnce = (cwd: string | null | undefined) => {
-      const directory = directoryOf(cwd);
-      return (contextWindows.get(directoryKey(directory))?.size ?? 0) > 0
-        ? Effect.void
-        : readModels(directory);
-    };
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
     const threads = new Map<string, ThreadState>();
     const childOwners = new Map<string, ThreadState>();
@@ -2709,7 +2735,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         turnTokenUsage: turnTokenUsage(turn, terminal.status),
         ...(lastStep === undefined
           ? {}
-          : { tokenUsage: stepTokenUsage(lastStep, window, completedAt) }),
+          : { tokenUsage: stepTokenUsage(turn, lastStep, completedAt) }),
       });
       // Subagent turns are runless; their calls own settlement.
       if (state.subagent !== undefined) {
@@ -3301,7 +3327,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // A long turn, like a subagent's only one, would otherwise show no context usage until it ends.
           return yield* emitProviderTurn(turn, {
             ...turn.providerTurn,
-            tokenUsage: stepTokenUsage(tokens, stepWindow, yield* DateTime.now),
+            tokenUsage: stepTokenUsage(turn, tokens, yield* DateTime.now),
           });
         }
         case "session.retry.scheduled":
@@ -3632,16 +3658,64 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
-    const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
-      if (event.type === "model.updated") {
-        const target = event.location?.directory;
-        if (target === undefined) {
-          for (const directory of modelDirectories.values()) {
-            yield* startModelRefresh(directory, true);
+    const readCompaction = Effect.fn("OpenCode2Adapter.readCompaction")(function* (
+      directory: string,
+    ) {
+      const key = directoryKey(directory);
+      const cached = compactionReads.get(key);
+      if (cached !== undefined) return yield* cached;
+
+      const read: Effect.Effect<void> = yield* Effect.cached(
+        Effect.gen(function* () {
+          const buffer = yield* connection
+            .compactionBuffer(directory)
+            .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.option);
+          if (compactionReads.get(key) !== read) return;
+          if (Option.isNone(buffer)) {
+            compactionReads.delete(key);
+            return;
           }
-        } else {
-          const directory = modelDirectories.get(directoryKey(target));
-          if (directory !== undefined) yield* startModelRefresh(directory, true);
+          compactionBuffers.set(key, buffer.value);
+        }),
+      );
+      compactionReads.set(key, read);
+      yield* read;
+    });
+
+    const readDirectoryLimitsOnce = Effect.fnUntraced(function* (
+      cwd: string | null | undefined,
+      mode: "initialize" | "background" = "initialize",
+    ) {
+      const directory = directoryOf(cwd);
+      const key = directoryKey(directory);
+      const wait = mode === "initialize";
+      if (!freshModelDirectories.has(key)) {
+        const done = yield* startModelRefresh(directory);
+        if (wait && !contextWindows.has(key)) yield* Deferred.await(done);
+      }
+      if (wait && !compactionBuffers.has(key)) {
+        yield* readCompaction(directory);
+      } else if (!compactionReads.has(key)) {
+        yield* Effect.forkIn(readCompaction(directory), currentScope, { startImmediately: true });
+      }
+    });
+
+    const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
+      if (event.type === "model.updated" || event.type === "config.updated") {
+        const target = event.location?.directory;
+        const directories =
+          target === undefined
+            ? modelDirectories.values()
+            : [modelDirectories.get(directoryKey(target))];
+        for (const directory of directories) {
+          if (directory === undefined) continue;
+          if (event.type === "config.updated") {
+            compactionReads.delete(directoryKey(directory));
+            yield* Effect.forkIn(readCompaction(directory), currentScope, {
+              startImmediately: true,
+            });
+          }
+          yield* startModelRefresh(directory, true);
         }
         return;
       }
@@ -4101,6 +4175,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const [sessionId, state] of running) {
         const turn = state.active;
         if (turn === undefined) continue;
+        // Inventory is optional; backfill keeps its full deadline and can use the last known limits.
+        yield* readDirectoryLimitsOnce(turn.input.runtimePolicy.cwd, "background");
         turn.missedEvents = true;
         const ended = yield* backfill(sessionId, state);
         if (ended?.outcome === "missing") {
@@ -4211,6 +4287,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const previous = currentScope;
       connection = next;
       client = next.client;
+      freshModelDirectories.clear();
+      modelRefreshes.clear();
+      modelStale.clear();
+      compactionReads.clear();
       nativeGoalSupport = supportsNativeGoals();
       session = {
         ...session,
@@ -4319,6 +4399,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* connection.events.pipe(Effect.provideService(Scope.Scope, currentScope)),
     ).pipe(Effect.forkScoped);
 
+    // Start the polling interval before recovery can register shells and read their initial output.
     yield* Effect.gen(function* () {
       const snapshots = yield* lock.withPermit(
         Effect.sync(() =>
@@ -4358,7 +4439,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ),
         { concurrency: 4, discard: true },
       );
-    }).pipe(Effect.repeat(Schedule.spaced("2 seconds")), Effect.forkScoped);
+    }).pipe(
+      Effect.repeat(Schedule.spaced("2 seconds")),
+      Effect.forkScoped({ startImmediately: true }),
+    );
 
     // External servers outlive T3; stop their turns before losing observation.
     if (connection.external) {
@@ -4374,7 +4458,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     }
 
-    yield* readModels(session.cwd);
+    yield* readDirectoryLimitsOnce(session.cwd);
 
     const agentRules = new Map<string, ReadonlyMap<string, ReadonlyArray<Rule>>>();
     const pathsFor = Effect.fnUntraced(function* (
@@ -5377,8 +5461,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               runtimePolicy: threadInput.runtimePolicy,
             });
           }
-          yield* readModelsOnce(threadInput.runtimePolicy.cwd);
-          const model = listedModelRef(threadInput.modelSelection, threadInput.runtimePolicy.cwd);
+          yield* readDirectoryLimitsOnce(threadInput.runtimePolicy.cwd);
+          const model = yield* listedModelRef(
+            threadInput.modelSelection,
+            threadInput.runtimePolicy.cwd,
+          );
           if (model === undefined) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver: OPENCODE_PROVIDER,
@@ -5449,7 +5536,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         function* (threadInput) {
           const sessionId = yield* sessionIdOf(threadInput.providerThread);
           if (threadInput.runtimePolicy !== undefined) {
-            yield* readModelsOnce(threadInput.runtimePolicy.cwd);
+            yield* readDirectoryLimitsOnce(threadInput.runtimePolicy.cwd);
           }
           const native = yield* client.session.get({ sessionID: Session.ID.make(sessionId) });
           const providerThread: OrchestrationV2ProviderThread = {
@@ -5509,6 +5596,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               cause: streamFailure,
             });
           }
+          yield* readDirectoryLimitsOnce(turnInput.runtimePolicy.cwd);
           // Gate checks/setup so rollback/fork sees either no turn or the installed turn; prompt outside it.
           const started = yield* exclusive(turnInput.providerThread)(
             Effect.gen(function* () {
@@ -5554,7 +5642,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }),
                 });
               }
-              const model = listedModelRef(turnInput.modelSelection, turnInput.runtimePolicy.cwd);
+              const model = yield* listedModelRef(
+                turnInput.modelSelection,
+                turnInput.runtimePolicy.cwd,
+              );
               if (model === undefined) {
                 yield* begin;
                 return yield* finishTurn(state, {
