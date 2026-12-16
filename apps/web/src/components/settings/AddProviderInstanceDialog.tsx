@@ -4,8 +4,9 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import {
   deriveAvailableInstanceId,
@@ -32,9 +33,11 @@ import {
 import { cn } from "../../lib/utils";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
+import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
+import { Alert, AlertDescription } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
@@ -64,6 +67,7 @@ import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
+import { claudeInstancesUsingConfigDir, providerInstanceName } from "./claudeSharedSignIn";
 
 const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -244,6 +248,16 @@ export function AddProviderInstanceDialog({
   const previewLabel = label.trim() || gt`${{ provider: driverOption.label }} Workspace`;
 
   const configDraft = configByDriver[driver] ?? EMPTY_CONFIG_DRAFT;
+  const environmentProviders = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
+  const locale = useLocale();
+  const sharedClaudeConfigDir =
+    driver === "claudeAgent"
+      ? claudeInstancesUsingConfigDir(
+          environmentProviders,
+          settings.providerInstances,
+          typeof configDraft.homePath === "string" ? configDraft.homePath : "",
+        )
+      : [];
   const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
   const localCommandPath =
     typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
@@ -757,6 +771,22 @@ export function AddProviderInstanceDialog({
                     }
                     environmentId={environmentId}
                   />
+                  {sharedClaudeConfigDir.length > 0 ? (
+                    <Alert variant="warning" className="mt-2">
+                      <AlertDescription>
+                        <T>
+                          <Var>
+                            {new Intl.ListFormat(locale, { type: "conjunction" }).format(
+                              sharedClaudeConfigDir.map(providerInstanceName),
+                            )}
+                          </Var>{" "}
+                          already uses this CLAUDE_CONFIG_DIR. Instances that share it share one
+                          sign-in and memory, so signing in on one changes the account for all of
+                          them. To use a different account, enter a different folder.
+                        </T>
+                      </AlertDescription>
+                    </Alert>
+                  ) : null}
                 </SettingsGroup>
               ) : !isAcpRegistry && wizardStep === 2 ? (
                 <div className="grid gap-2">

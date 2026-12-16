@@ -23360,5 +23360,16 @@
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
-  "3f03e263cdc77407": "Send again once they appear in the draft."
+  "3f03e263cdc77407": "Send again once they appear in the draft.",
+  "445fa32fa4e49d2b": [
+    { "i": 1, "v": "v" },
+    " ",
+    "already uses this CLAUDE_CONFIG_DIR. Instances that share it share one sign-in and memory, so signing in on one changes the account for all of them. To use a different account, enter a different folder."
+  ],
+  "6c882576bbf5bde6": [
+    "Shares this sign-in with",
+    " ",
+    { "i": 1, "v": "v" },
+    ". Changing it here changes it there too."
+  ]
 }

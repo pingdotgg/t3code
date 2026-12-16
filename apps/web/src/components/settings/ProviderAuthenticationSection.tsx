@@ -13,7 +13,8 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { CopyIcon } from "lucide-react";
 
@@ -30,6 +31,7 @@ import { SettingsRow } from "./settingsLayout";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { readProviderAuthCallbackMode } from "./providerSignInRouting";
+import { claudeInstancesSharingSignIn, providerInstanceName } from "./claudeSharedSignIn";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
 
@@ -48,7 +50,12 @@ export function ProviderAuthenticationSection({
 }) {
   const m = useMessages();
   const gt = useGT();
+  const locale = useLocale();
   const target = { environmentId, input: { instanceId } };
+  const sharedWith = claudeInstancesSharingSignIn(
+    useAtomValue(serverEnvironment.providersValueAtom(environmentId)),
+    provider,
+  );
   const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
   const commands = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, commands);
@@ -200,10 +207,27 @@ export function ProviderAuthenticationSection({
         )
       }
       status={
-        statusMessage ? (
-          <p role="status" className="[overflow-wrap:anywhere]">
-            {statusMessage}
-          </p>
+        statusMessage || sharedWith.length > 0 ? (
+          <>
+            {sharedWith.length > 0 ? (
+              <p>
+                <T>
+                  Shares this sign-in with{" "}
+                  <Var>
+                    {new Intl.ListFormat(locale, { type: "conjunction" }).format(
+                      sharedWith.map(providerInstanceName),
+                    )}
+                  </Var>
+                  . Changing it here changes it there too.
+                </T>
+              </p>
+            ) : null}
+            {statusMessage ? (
+              <p role="status" className="[overflow-wrap:anywhere]">
+                {statusMessage}
+              </p>
+            ) : null}
+          </>
         ) : undefined
       }
       control={

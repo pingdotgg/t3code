@@ -23735,5 +23735,16 @@
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
-  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen."
+  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
+  "445fa32fa4e49d2b": [
+    { "i": 1, "v": "v" },
+    " ",
+    "verwendet dieses CLAUDE_CONFIG_DIR bereits. Instanzen, die es teilen, teilen sich eine Anmeldung und ein Gedächtnis: Eine Anmeldung bei einer ändert das Konto für alle. Gib für ein anderes Konto einen anderen Ordner an."
+  ],
+  "6c882576bbf5bde6": [
+    "Teilt diese Anmeldung mit",
+    " ",
+    { "i": 1, "v": "v" },
+    ". Eine Änderung hier gilt auch dort."
+  ]
 }

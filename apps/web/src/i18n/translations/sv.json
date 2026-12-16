@@ -23501,5 +23501,16 @@
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
-  "3f03e263cdc77407": "Skicka igen när de visas i utkastet."
+  "3f03e263cdc77407": "Skicka igen när de visas i utkastet.",
+  "445fa32fa4e49d2b": [
+    { "i": 1, "v": "v" },
+    " ",
+    "använder redan denna CLAUDE_CONFIG_DIR. Instanser som delar den delar en inloggning och ett minne, så att logga in på en byter konto för alla. Ange en annan mapp för att använda ett annat konto."
+  ],
+  "6c882576bbf5bde6": [
+    "Delar den här inloggningen med",
+    " ",
+    { "i": 1, "v": "v" },
+    ". Att ändra den här ändrar den även där."
+  ]
 }

@@ -23772,5 +23772,16 @@
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
-  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
+  "445fa32fa4e49d2b": [
+    { "i": 1, "v": "v" },
+    " ",
+    "utilise déjà ce CLAUDE_CONFIG_DIR. Les instances qui le partagent partagent une seule connexion et une seule mémoire : se connecter sur l’une change le compte de toutes. Pour utiliser un autre compte, indiquez un autre dossier."
+  ],
+  "6c882576bbf5bde6": [
+    "Partage cette connexion avec",
+    " ",
+    { "i": 1, "v": "v" },
+    ". La modifier ici la modifie aussi là-bas."
+  ]
 }
