@@ -1111,7 +1111,6 @@ export function SummaryTab(
       WorkflowRunsAbout(h, {
         key: `workflow-runs:${detail.url}`,
         props: {
-          environmentId: reference.environmentId,
           item: workflowRunsAboutPullRequest(reference, detail.url),
         },
       }),

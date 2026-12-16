@@ -5,7 +5,7 @@ import {
   groupWorkflowRuns,
   readWorkflowQuestion,
 } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, WorkflowRunsAboutInput } from "@t3tools/contracts";
+import { WorkflowRunsAboutInput } from "@t3tools/contracts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -15,20 +15,31 @@ import { msg } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { GetWorkflowRunsAbout } from "../../queries/GetWorkflowRunsAbout.ts";
+import {
+  type ConnectedEnvironment,
+  LiveConnectedEnvironments,
+} from "../../queries/LiveConnectedEnvironments.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { AppRoute } from "../../routes.ts";
 import { WorkflowChip, WorkflowStateWord } from "./workflowUi.ts";
 
 export const WorkflowRunsAboutProps = Schema.Struct({
-  environmentId: EnvironmentId,
   item: WorkflowRunsAboutInput,
 });
 
 /**
- * apps/web's WorkflowRunsAbout: the workflow runs about an item or that touched it, on that item's
- * own view, each a link to the run on the Workflows page. Nothing shows where workflows are off
- * or no run is about it.
+ * apps/web's WorkflowRunsAbout: the workflow runs about an item or that touched it on any connected
+ * server with workflows on, on that item's own view, each a link to the run on the Workflows page.
+ * Runs are keyed by the item, not a project, so any machine's automations may have touched it.
  */
+const connectedIds = (
+  environments: AsyncResult.AsyncResult<ReadonlyArray<ConnectedEnvironment>, unknown>,
+) =>
+  Option.match(AsyncResult.value(environments), {
+    onNone: () => [],
+    onSome: (entries) => entries.map((entry) => entry.environmentId),
+  });
+
 const WorkflowRunsAboutBase = Html.component({
   name: "WorkflowRunsAbout",
   props: WorkflowRunsAboutProps,
@@ -36,42 +47,61 @@ const WorkflowRunsAboutBase = Html.component({
   message: Schema.Never,
   reads: { i18n: I18n },
   queries: {
-    config: {
-      query: LiveServerConfig,
-      args: ({ props }) => ({ environmentId: props.environmentId }),
+    environments: { query: LiveConnectedEnvironments, args: () => ({}), restore: false },
+    configs: {
+      queryMany: LiveServerConfig,
+      args: ({ queries }) =>
+        connectedIds(queries.environments).map((environmentId) => ({ environmentId })),
       restore: false,
     },
-    about: {
-      query: GetWorkflowRunsAbout,
+    abouts: {
+      queryMany: GetWorkflowRunsAbout,
       args: ({ props, queries }) =>
-        Option.exists(
-          AsyncResult.value(queries.config),
-          (config) => config.settings.workflowsEnabled === true,
-        )
-          ? { environmentId: props.environmentId, item: props.item }
-          : undefined,
+        connectedIds(queries.environments)
+          .filter((environmentId) =>
+            Option.exists(queries.configs.get({ environmentId }), (entry) =>
+              Option.exists(
+                AsyncResult.value(entry.result),
+                (config) => config.settings.workflowsEnabled === true,
+              ),
+            ),
+          )
+          .map((environmentId) => ({ environmentId, item: props.item })),
     },
   },
 }).make({
   init: () => ({}),
   update: ($) => $.model,
   view: (h) => {
-    const about = Option.getOrNull(AsyncResult.value(h.queries.about));
-    if (about === null || about.runs.length === 0) return h.section.attr("hidden", "");
+    const rows = connectedIds(h.queries.environments).flatMap((environmentId) =>
+      Option.match(
+        Option.flatMap(h.queries.abouts.get({ environmentId, item: h.props.item }), (entry) =>
+          AsyncResult.value(entry.result),
+        ),
+        {
+          onNone: () => [],
+          onSome: (about) =>
+            allWorkflowRunNodes(groupWorkflowRuns([], about.runs, about.questions)).map((node) => ({
+              environmentId,
+              node,
+            })),
+        },
+      ),
+    );
+    if (rows.length === 0) return h.section.attr("hidden", "");
     const m = messagesFor(h.reads.i18n.locale);
-    const nodes = allWorkflowRunNodes(groupWorkflowRuns([], about.runs, about.questions));
     return h.section.class("mt-3 space-y-1").children(
       h.h3.class("text-xs font-medium text-muted-foreground").children(m(msg("Workflow runs"))),
       h.ul.class("space-y-0.5").children(
-        nodes.map((node) => {
+        rows.map(({ environmentId, node }) => {
           const question = node.questions[0];
-          return h.li.key(node.run.runId).children(
+          return h.li.key(`${environmentId}:${node.run.runId}`).children(
             h.a
               .attr(
                 "href",
                 AppRoute.print(
                   AppRoute.Workflows({
-                    search: { env: h.props.environmentId, run: node.run.runId },
+                    search: { env: environmentId, run: node.run.runId },
                   }),
                 ),
               )
@@ -96,5 +126,11 @@ const WorkflowRunsAboutBase = Html.component({
 });
 
 export const WorkflowRunsAbout = WorkflowRunsAboutBase.pipe(
-  Component.provide(Layer.mergeAll(GetWorkflowRunsAbout.layer, LiveServerConfig.layer)),
+  Component.provide(
+    Layer.mergeAll(
+      GetWorkflowRunsAbout.layer,
+      LiveServerConfig.layer,
+      LiveConnectedEnvironments.layer,
+    ),
+  ),
 );

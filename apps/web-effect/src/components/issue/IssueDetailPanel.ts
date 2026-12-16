@@ -1450,7 +1450,6 @@ export const IssueDetailPanel = Html.component({
               WorkflowRunsAbout(h, {
                 key: `workflow-runs:${detail.url}`,
                 props: {
-                  environmentId: h.props.reference.environmentId,
                   item: workflowRunsAboutIssue(h.props.reference, detail),
                 },
               }),
