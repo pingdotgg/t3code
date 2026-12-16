@@ -109,17 +109,18 @@ window.addEventListener("message", (event) => {
     if (inactive) CSS.highlights.set("t3-find", inactive);
     if (!active) return;
     if (inactive) CSS.highlights.set("t3-active", new Highlight(active));
-    if (revealed === data.selection) return;
-    revealed = data.selection;
-    for (let p = active.startContainer.parentElement; p; p = p.parentElement) {
-      if (p.scrollHeight <= p.clientHeight && p.scrollWidth <= p.clientWidth) continue;
-      const box = active.getBoundingClientRect();
-      const bounds =
-        p === document.scrollingElement ? { top: 0, left: 0 } : p.getBoundingClientRect();
-      const dy = box.top - bounds.top,
-        dx = box.left - bounds.left;
-      if (dy < 0 || dy + box.height > p.clientHeight) p.scrollTop += dy - p.clientHeight / 2;
-      if (dx < 0 || dx + box.width > p.clientWidth) p.scrollLeft += dx - p.clientWidth / 2;
+    if (revealed !== data.selection) {
+      revealed = data.selection;
+      for (let p = active.startContainer.parentElement; p; p = p.parentElement) {
+        if (p.scrollHeight <= p.clientHeight && p.scrollWidth <= p.clientWidth) continue;
+        const box = active.getBoundingClientRect();
+        const bounds =
+          p === document.scrollingElement ? { top: 0, left: 0 } : p.getBoundingClientRect();
+        const dy = box.top - bounds.top,
+          dx = box.left - bounds.left;
+        if (dy < 0 || dy + box.height > p.clientHeight) p.scrollTop += dy - p.clientHeight / 2;
+        if (dx < 0 || dx + box.width > p.clientWidth) p.scrollLeft += dx - p.clientWidth / 2;
+      }
     }
     const { top, height } = active.getBoundingClientRect();
     port.postMessage({ selection: data.selection, top, height });

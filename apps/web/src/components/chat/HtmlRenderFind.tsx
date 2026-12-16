@@ -173,7 +173,8 @@ export function HtmlRenderFind({
           if (current.active < 0 || top < 0 || top >= frame.clientHeight || height <= 0) return;
           target.style.top = top + "px";
           target.style.height = Math.min(height, frame.clientHeight - top) + "px";
-          target.dataset.findPosition = current.navigationId + ":" + current.active;
+          const position = current.navigationId + ":" + current.active;
+          if (target.dataset.findPosition !== position) target.dataset.findPosition = position;
         }
       });
     };
