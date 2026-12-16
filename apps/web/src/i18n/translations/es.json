@@ -12772,5 +12772,9 @@
   "c92bbabf1eecd3d7": "Solicitudes de acceso a T3 Connect",
   "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
   "01a419e11bbdf6df": "Añadir máquina",
-  "db97f5806fa2df30": "Nombre declarado"
+  "db97f5806fa2df30": "Nombre declarado",
+  "34f05c7cf31db3b3": ["T3 Code guarda los hilos sin proyecto en ", ["baseDir"], ", que está dentro del repositorio Git de ", ["repositoryRoot"], ". Para proteger ese repositorio, estos hilos están desactivados en esta máquina."],
+  "1d72c719e3ff8136": "No se puede iniciar un hilo sin proyecto",
+  "3413968f32a12a5b": "Cómo solucionarlo",
+  "cdd62cfda13b358c": "Cómo solucionarlo"
 }

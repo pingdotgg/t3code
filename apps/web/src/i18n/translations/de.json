@@ -13026,5 +13026,9 @@
   "c92bbabf1eecd3d7": "Beitrittsanfragen für T3 Connect",
   "af82430ae1f4707a": "Benachrichtigen, wenn eine Maschine beitreten möchte. Wenn du die Benachrichtigung schließt oder die Anfrage ablehnst, erhältst du 24 Stunden lang keine neuen Benachrichtigungen.",
   "01a419e11bbdf6df": "Maschine hinzufügen",
-  "db97f5806fa2df30": "Gemeldeter Name"
+  "db97f5806fa2df30": "Gemeldeter Name",
+  "34f05c7cf31db3b3": ["T3 Code legt Threads ohne Projekt in ", ["baseDir"], " ab. Dieser Ordner liegt im Git-Repository unter ", ["repositoryRoot"], ". Zum Schutz dieses Repositorys sind diese Threads auf diesem Rechner deaktiviert."],
+  "1d72c719e3ff8136": "Thread ohne Projekt kann nicht gestartet werden",
+  "3413968f32a12a5b": "So behebst du das",
+  "cdd62cfda13b358c": "So behebst du das"
 }

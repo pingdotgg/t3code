@@ -12841,5 +12841,9 @@
   "c92bbabf1eecd3d7": "Demandes d’accès à T3 Connect",
   "af82430ae1f4707a": "Afficher une notification lorsqu’une machine demande à rejoindre T3 Connect. Fermer la notification ou refuser la demande suspend les notifications pendant 24 heures.",
   "01a419e11bbdf6df": "Ajouter une machine",
-  "db97f5806fa2df30": "Nom déclaré"
+  "db97f5806fa2df30": "Nom déclaré",
+  "34f05c7cf31db3b3": ["T3 Code conserve les fils sans projet dans ", ["baseDir"], ", qui se trouve dans le dépôt Git ", ["repositoryRoot"], ". Pour protéger ce dépôt, ces fils sont désactivés sur cette machine."],
+  "1d72c719e3ff8136": "Impossible de démarrer un fil sans projet",
+  "3413968f32a12a5b": "Comment corriger",
+  "cdd62cfda13b358c": "Comment corriger"
 }

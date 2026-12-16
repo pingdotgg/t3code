@@ -413,7 +413,7 @@ const withLateConfigDiscovery = <E, R>(
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   environmentLabel: Effect.Effect<string>,
-  scratchRoot: Effect.Effect<Option.Option<string>>,
+  scratch: Effect.Effect<ManagedProjectFolders.SettledScratch>,
   options?: { readonly discoveryDeltas?: boolean },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
@@ -470,13 +470,16 @@ const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
-  // A Git check that timed out during the snapshot left scratch off; deliver it once Git answers.
-  const lateScratchRoot =
-    config.scratchWorkspaceRoot === undefined
-      ? Stream.fromEffect(scratchRoot).pipe(
+  // A Git check that timed out during the snapshot left scratch off without a reason; deliver
+  // the scratch root, or the repository that blocks it, once Git answers.
+  const lateScratch =
+    config.scratchWorkspaceRoot === undefined && config.scratchBlockedByRepository === undefined
+      ? Stream.fromEffect(scratch).pipe(
           Stream.catchCause(() => Stream.empty),
-          Stream.filter(Option.isSome),
-          Stream.map((root) => ({ type: "scratchRootResolved" as const, root: root.value })),
+          Stream.filter(
+            (settled) => Option.isSome(settled.root) || Option.isSome(settled.blockedByRepository),
+          ),
+          Stream.map((settled) => ({ type: "scratchResolved" as const, settled })),
         )
       : Stream.empty;
 
@@ -484,7 +487,7 @@ const withLateConfigDiscovery = <E, R>(
     labelledUpdates,
     Stream.merge(
       lateEditorConfig,
-      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratchRoot)),
+      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratch)),
     ),
   ).pipe(
     Stream.mapAccum(
@@ -541,8 +544,18 @@ const withLateConfigDiscovery = <E, R>(
               ],
             ];
           }
-          case "scratchRootResolved": {
-            const next = { ...current, scratchWorkspaceRoot: event.root };
+          case "scratchResolved": {
+            const next = {
+              ...current,
+              ...Option.match(event.settled.root, {
+                onNone: () => ({}),
+                onSome: (root) => ({ scratchWorkspaceRoot: root }),
+              }),
+              ...Option.match(event.settled.blockedByRepository, {
+                onNone: () => ({}),
+                onSome: (blocked) => ({ scratchBlockedByRepository: blocked }),
+              }),
+            };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
@@ -2363,6 +2376,7 @@ export const layerServerConfigWsRpc = (options: {
           environment,
           auth,
           scratchWorkspaceRoot,
+          scratchBlockedByRepository,
           lastEventLoopStall,
         } = yield* Effect.all(
           {
@@ -2380,6 +2394,7 @@ export const layerServerConfigWsRpc = (options: {
             environment: serverEnvironment.getDescriptor,
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
+            scratchBlockedByRepository: managedFolders.scratchBlockedByRepository,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
           },
           { concurrency: "unbounded" },
@@ -2491,6 +2506,10 @@ export const layerServerConfigWsRpc = (options: {
           ...Option.match(scratchWorkspaceRoot, {
             onNone: () => ({}),
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
+          }),
+          ...Option.match(scratchBlockedByRepository, {
+            onNone: () => ({}),
+            onSome: (blocked) => ({ scratchBlockedByRepository: blocked }),
           }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
@@ -2884,7 +2903,7 @@ export const layerServerConfigWsRpc = (options: {
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
                 { resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
-                managedFolders.settledScratchRoot,
+                managedFolders.settledScratch,
                 { discoveryDeltas: input.discoveryDeltas === true },
               );
               const knownConfigMatched =
