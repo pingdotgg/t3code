@@ -889,21 +889,48 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         assert.lengthOf(woken, 1);
         assert.include(woken[0]!.notification?.summary ?? "", "failed");
 
-        // A push clears the watch's checks answer; its queued wakes wait for the read of the new
-        // head, which must come at once rather than on the next sweep.
+        // The push triggers an immediate read, but the host still serves the previous
+        // commit and now reports its checks passing.
         yield* Queue.clear(detailReads);
-        headSha = "bbbbbbbbbb";
+        checks = [
+          { name: "lint", status: "success", description: null, url: null, required: true },
+        ];
         yield* orchestrator.dispatch({
           type: "thread.pull-request-watch.checks-reopen",
           commandId: CommandId.make("pr-watch-host-event-push"),
           threadId,
+          afterPush: true,
         });
         yield* Queue.take(detailReads);
         yield* reactor.sweep;
-        assert.equal(
-          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.headSha,
-          "bbbbbbbbbb",
+        const watch = Effect.map(
+          orchestrator.getThreadShell(threadId),
+          (thread) => thread?.pullRequests?.[0]?.watch,
         );
+        assert.isUndefined((yield* watch)?.checksPending);
+        assert.lengthOf(yield* wakes, 1);
+
+        headSha = "bbbbbbbbbb";
+        checks = [
+          { name: "lint", status: "pending", description: null, url: null, required: true },
+        ];
+        yield* reactor.sweep;
+        assert.equal((yield* watch)?.headSha, headSha);
+        assert.isTrue((yield* watch)?.checksPending);
+
+        // A push to another branch will never change this pull request's head.
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.checks-reopen",
+          commandId: CommandId.make("pr-watch-other-branch"),
+          threadId,
+          afterPush: true,
+        });
+        checks = [
+          { name: "lint", status: "success", description: null, url: null, required: true },
+        ];
+        yield* TestClock.adjust("2 minutes");
+        yield* reactor.sweep;
+        assert.isFalse((yield* watch)?.checksPending);
 
         yield* orchestrator.dispatch({
           type: "thread.pull-request.watch",

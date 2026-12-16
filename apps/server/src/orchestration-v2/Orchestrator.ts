@@ -1032,7 +1032,7 @@ function syncedPullRequestWatch(
   if (command.checksPendingBefore === undefined || existing?.checksPending !== undefined) {
     return watch;
   }
-  return withoutChecksAnswer(watch);
+  return withoutChecksAnswer(watch, existing?.pushedAt);
 }
 
 function withUntil(
@@ -1045,10 +1045,10 @@ function withUntil(
   return rest;
 }
 
-const withoutChecksAnswer = ({
-  checksPending: _answer,
-  ...watch
-}: ThreadPullRequestWatch): ThreadPullRequestWatch => watch;
+const withoutChecksAnswer = (
+  { checksPending: _answer, ...watch }: ThreadPullRequestWatch,
+  pushedAt?: string,
+): ThreadPullRequestWatch => (pushedAt === undefined ? watch : { ...watch, pushedAt });
 
 /**
  * Links stored before a forge's key canonicalization widened (a TanStack Source companion
@@ -6110,12 +6110,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.pull-request-watch.checks-reopen": {
           const linked = threadPullRequestsOf(thread);
           if (!linked.some((link) => link.watch?.checksPending !== undefined)) return thread;
+          const pushedAt = command.afterPush ? DateTime.formatIso(now) : undefined;
           return {
             ...thread,
             pullRequests: linked.map((link) =>
               link.watch?.checksPending === undefined
                 ? link
-                : { ...link, watch: withoutChecksAnswer(link.watch) },
+                : { ...link, watch: withoutChecksAnswer(link.watch, pushedAt) },
             ),
           };
         }
