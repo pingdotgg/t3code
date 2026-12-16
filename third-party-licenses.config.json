@@ -871,6 +871,22 @@
       }
     },
     {
+      "name": "@connectrpc/connect",
+      "version": "2.4.1",
+      "generatedNotice": {
+        "licenseId": "Apache-2.0",
+        "copyrights": ["Copyright 2021-2026 The Connect Authors"]
+      }
+    },
+    {
+      "name": "@connectrpc/connect-web",
+      "version": "2.4.1",
+      "generatedNotice": {
+        "licenseId": "Apache-2.0",
+        "copyrights": ["Copyright 2021-2026 The Connect Authors"]
+      }
+    },
+    {
       "name": "@connectrpc/connect-node",
       "version": "2.2.0",
       "sourceUrl": "https://github.com/connectrpc/connect-es/tree/main/packages/connect-node",
