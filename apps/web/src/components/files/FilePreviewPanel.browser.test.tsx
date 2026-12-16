@@ -1043,7 +1043,7 @@ describe("rendered Markdown keyboard scrolling", () => {
       return first!;
     });
     await userEvent.click(heading);
-    // Keyboard scrolls animate; a second key pressed mid-animation can settle a pixel off.
+    // Space pages with a smooth scroll; a key pressed mid-animation stops short of the edge.
     const scrollEnd = () =>
       new Promise((resolve) => scroller().addEventListener("scrollend", resolve, { once: true }));
     let settled = scrollEnd();
