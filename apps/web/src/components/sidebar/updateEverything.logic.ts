@@ -9,6 +9,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
   type ServerConfig,
+  type ServerProvider,
   type ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
@@ -535,6 +536,18 @@ export function resolveUpdateRunMachineStatus(
     return serverState.stage === "resuming" ? "restarting" : "downloading";
   }
   return "waiting";
+}
+
+/** What each of a machine's in-flight provider updates reports, such as waiting for running turns. */
+export function describeProviderUpdateProgress(
+  providers: ReadonlyArray<Pick<ServerProvider, "driver" | "updateState">>,
+): ReadonlyArray<string> {
+  return providers.flatMap(({ driver, updateState }) =>
+    (updateState?.status === "queued" || updateState?.status === "running") &&
+    updateState.message !== null
+      ? [`${PROVIDER_DISPLAY_NAMES[driver] ?? driver}: ${updateState.message}`]
+      : [],
+  );
 }
 
 /** "current": the server already runs the target, so retrying it only settles the row. */

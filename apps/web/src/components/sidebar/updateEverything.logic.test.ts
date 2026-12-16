@@ -1,10 +1,15 @@
-import { EnvironmentId, type ServerSelfUpdateCapability } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  type ServerSelfUpdateCapability,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectChannelSwitchTargets,
   localSwitchBlockReason,
   collectServerUpdateTargets,
+  describeProviderUpdateProgress,
   describeUpdateCapsule,
   resolveFleetTargetVersion,
   resolveRestoredRetry,
@@ -59,6 +64,31 @@ function withoutDesktopControl(base: UpdateEverythingMachine): UpdateEverythingM
     },
   };
 }
+
+describe("describeProviderUpdateProgress", () => {
+  it("shows why a machine's provider update is still running", () => {
+    const state = (status: "running" | "succeeded", message: string | null) => ({
+      status,
+      startedAt: null,
+      finishedAt: null,
+      message,
+      output: null,
+    });
+    expect(
+      describeProviderUpdateProgress([
+        {
+          driver: ProviderDriverKind.make("codex"),
+          updateState: state("running", "Waiting for running provider work to finish."),
+        },
+        {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          updateState: state("succeeded", "Done."),
+        },
+        { driver: ProviderDriverKind.make("cursor") },
+      ]),
+    ).toEqual(["Codex: Waiting for running provider work to finish."]);
+  });
+});
 
 describe("resolveFleetTargetVersion", () => {
   it("moves servers to a newer release on this app's track only", () => {

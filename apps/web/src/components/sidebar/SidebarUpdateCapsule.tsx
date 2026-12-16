@@ -5,11 +5,13 @@ import { type ReactNode, useSyncExternalStore } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { environmentIdsKey } from "~/state/environmentAtomList";
+import { useEnvironmentProviders } from "~/state/environments";
 import { environmentUpdateStatesAtom } from "~/state/server";
 import { useServerUpdate } from "../ServerUpdateAction";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
+  describeProviderUpdateProgress,
   describeUpdateCapsule,
   formatUpdateElapsed,
   RUN_STATUS_LABELS,
@@ -99,6 +101,7 @@ export function SidebarUpdateCapsule({
   const m = useMessages();
   const view = describeUpdateCapsule(run, machines, local, now, m);
   const updateServer = useServerUpdate();
+  const providersByEnvironment = useEnvironmentProviders();
   const failed = machines.some(({ status }) => status === "failed");
   const settled = !hasActiveMachine && run.localVersion === null;
   const restartSeconds = restartSecondsLeft(run, now);
@@ -221,6 +224,15 @@ export function SidebarUpdateCapsule({
                     : ""}
                 </span>
               </div>
+              {status === "providers"
+                ? describeProviderUpdateProgress(
+                    providersByEnvironment.get(machine.environmentId) ?? [],
+                  ).map((line) => (
+                    <span key={line} className="break-words text-muted-foreground">
+                      {line}
+                    </span>
+                  ))
+                : null}
               {machine.failure !== null ? (
                 <span className="break-words text-muted-foreground">{machine.failure}</span>
               ) : null}
