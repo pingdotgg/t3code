@@ -360,6 +360,17 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     return (yield* isSymlink(managedDirectory)) || (yield* isSymlink(versionsDirectory));
   });
 
+  // install creates versions/ before downloading, so a failed install can leave it empty with nothing to remove.
+  const holdsManagedRuntime = Effect.gen(function* () {
+    if (yield* hasSymlinkedManagedRoot) return true;
+    const entries = yield* fs.readDirectory(managedDirectory).pipe(Effect.orElseSucceed(() => []));
+    if (entries.some((entry) => entry !== "versions")) return true;
+    const versions = yield* fs
+      .readDirectory(versionsDirectory)
+      .pipe(Effect.orElseSucceed(() => []));
+    return versions.length > 0;
+  });
+
   const ensureRealManagedRoot = Effect.fn("AntigravityInstallation.ensureRealManagedRoot")(
     function* (operation: "install" | "activate" | "resolve") {
       if (yield* hasSymlinkedManagedRoot) {
@@ -1775,7 +1786,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   );
 
   yield* Effect.gen(function* () {
-    const canRemove = (yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory));
+    const canRemove = yield* holdsManagedRuntime;
     yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
     if (!(yield* fs.exists(activePath))) return;
     yield* gate.withPermit(
@@ -1783,12 +1794,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         "activate",
         Effect.gen(function* () {
           if (!(yield* fs.exists(activePath))) {
-            const exists =
-              (yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory));
-            yield* SubscriptionRef.update(state, (current) => ({
-              ...current,
-              canRemove: exists,
-            }));
+            const canRemove = yield* holdsManagedRuntime;
+            yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
             return;
           }
           yield* ensureRealManagedRoot("activate");
