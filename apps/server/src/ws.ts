@@ -2597,6 +2597,7 @@ export const layerWsRpc = (
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
             tanstackSource: featureFlags.tanstackSource,
+            desktopControl: featureFlags.desktopControl,
           },
           ...Option.match(scratchWorkspaceRoot, {
             onNone: () => ({}),
