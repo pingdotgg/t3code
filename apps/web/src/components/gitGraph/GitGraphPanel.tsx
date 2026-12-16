@@ -132,7 +132,9 @@ function GitGraphRows({ commits }: { commits: ReadonlyArray<VcsGraphCommit> }) {
               aria-label={`${copyLabel}: ${shortSha}`}
               aria-description={[commit.subject, refs, parentLabel].filter(Boolean).join(" · ")}
               onClick={() =>
-                void copyActiveReference(commitCopyTarget(commit.sha), { notifySuccess: true })
+                void copyActiveReference(commitCopyTarget(commit.sha, messages), {
+                  notifySuccess: true,
+                })
               }
             >
               <CopyIcon

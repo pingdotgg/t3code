@@ -90,6 +90,7 @@ describe("scoreThreadSearch", () => {
     expect(starts("Upgrade to pnpm12", "12")).toEqual([{ start: 15, end: 17 }]);
     expect(starts("Fix JSONSchema parsing", "sch")).toEqual([{ start: 8, end: 11 }]);
     expect(starts("Fix HTTPServer crash", "ser")).toEqual([{ start: 8, end: 11 }]);
+    expect(starts("Add v2API client", "api")).toEqual([{ start: 6, end: 9 }]);
     expect(starts("Rename index.ts", ".ts")).toEqual([{ start: 12, end: 15 }]);
     // A match is whole only where a word ends: "githuba" does not fill "GitHubActions".
     expect(scoreThreadSearch("githuba", thread("GitHubActions setup"), NOW)?.quality).toBeLessThan(
@@ -408,6 +409,18 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(scoreSearchTerms(foldSearchQuery("deploy"), ["De\u0301ploy"])?.ranges).toEqual([
       { start: 0, end: "De\u0301ploy".length },
     ]);
+    // Halfwidth "ｶ" folds to "カ" but never composes with its mark, so the query keeps it.
+    for (const [title, typed] of [
+      ["パッケージ".normalize("NFD"), "パッケージ"],
+      ["ｶ゙イド", "ｶ゙イド"],
+    ] as const) {
+      for (const query of [`"${typed}"`, typed]) {
+        expect(search(query, thread(title))).toMatchObject({
+          quality: 1.5,
+          ranges: [{ start: 0, end: title.length }],
+        });
+      }
+    }
     const nfcPrefix = search("cafe", thread("Caféteria"));
     expect(search("cafe", thread("Cafe\u0301teria"))).toMatchObject({
       wholeWords: false,
