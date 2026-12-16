@@ -98,9 +98,14 @@ export function BotSettingsPanel() {
   if (!settings.botEnabled) {
     return (
       <SettingsPageContainer>
-        <p className="text-sm text-muted-foreground">
-          {gt`Turn on the assistant in Labs to configure it.`}
-        </p>
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-sm text-muted-foreground">
+            {gt`Turn on the assistant in Labs to configure it.`}
+          </p>
+          <Button size="sm" render={<Link to="/settings/labs" hash="bot-beta" />}>
+            {gt`Open Labs settings`}
+          </Button>
+        </div>
       </SettingsPageContainer>
     );
   }
@@ -131,7 +136,7 @@ function BotAgentSettingsSection({
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
   const environmentSettings = useEnvironmentSettings(environmentId);
-  const [saving, setSaving] = useState(false);
+  const [savingKeys, setSavingKeys] = useState<ReadonlySet<string>>(() => new Set());
 
   const [nameDraft, setNameDraft] = useState(settings.botName);
   const [syncedName, setSyncedName] = useState(settings.botName);
@@ -158,14 +163,23 @@ function BotAgentSettingsSection({
     setModelModeDraft(settings.botModelSelection === null ? "auto" : "custom");
   }
 
+  const isSaving = (key: string) => savingKeys.has(key);
+
   const patchSettings = async (patch: ServerSettingsPatch) => {
-    if (!permitted || saving) return;
-    setSaving(true);
+    if (!permitted) return;
+    const keys = Object.keys(patch);
+    if (keys.length === 0 || keys.some((key) => savingKeys.has(key))) return;
+    setSavingKeys((current) => new Set([...current, ...keys]));
     await updateSettings({
       environmentId,
       input: { patch },
+    }).finally(() => {
+      setSavingKeys((current) => {
+        const next = new Set(current);
+        for (const key of keys) next.delete(key);
+        return next;
+      });
     });
-    setSaving(false);
   };
 
   const commitName = () => {
@@ -282,7 +296,7 @@ function BotAgentSettingsSection({
                 maxLength={80}
                 placeholder={DEFAULT_BOT_NAME}
                 aria-label={gt`Assistant name`}
-                disabled={saving || !permitted}
+                disabled={isSaving("botName") || !permitted}
                 onChange={(event) => setNameDraft(event.target.value)}
                 onBlur={commitName}
                 onKeyDown={(event) => {
@@ -324,7 +338,11 @@ function BotAgentSettingsSection({
                     key={iconId}
                     label={label}
                     render={
-                      <Toggle value={iconId} aria-label={label} disabled={saving || !permitted} />
+                      <Toggle
+                        value={iconId}
+                        aria-label={label}
+                        disabled={isSaving("botIcon") || !permitted}
+                      />
                     }
                   >
                     <BotPetIcon icon={iconId} />
@@ -355,7 +373,7 @@ function BotAgentSettingsSection({
             <div className="w-full sm:w-64">
               <Select
                 value={settings.botEntryPlacement}
-                disabled={saving || !permitted}
+                disabled={isSaving("botEntryPlacement") || !permitted}
                 onValueChange={(value) => {
                   if (!isBotEntryPlacement(value) || value === settings.botEntryPlacement) return;
                   void patchSettings({ botEntryPlacement: value });
@@ -399,7 +417,7 @@ function BotAgentSettingsSection({
             <div className="w-full sm:w-64">
               <Select
                 value={settings.botActivityWindow}
-                disabled={saving || !permitted}
+                disabled={isSaving("botActivityWindow") || !permitted}
                 onValueChange={(value) => {
                   if (!isBotActivityWindow(value) || value === settings.botActivityWindow) return;
                   void patchSettings({ botActivityWindow: value });
@@ -451,7 +469,7 @@ function BotAgentSettingsSection({
             <div className="flex w-full flex-col items-stretch gap-2 sm:w-64">
               <Select
                 value={modelModeDraft}
-                disabled={saving || !permitted}
+                disabled={isSaving("botModelSelection") || !permitted}
                 onValueChange={(value) => {
                   if (value !== "auto" && value !== "custom") return;
                   setModelModeDraft(value);
@@ -516,7 +534,7 @@ function BotAgentSettingsSection({
                     triggerDetail={effort.detail}
                     effortColumn={<ComposerEffortColumn traits={traits} />}
                     footer={<ComposerPickerFooter traits={traits} />}
-                    disabled={saving || !permitted}
+                    disabled={isSaving("botModelSelection") || !permitted}
                     onInstanceModelChange={(instanceId, model) => {
                       if (
                         settings.botModelSelection?.instanceId === instanceId &&
@@ -547,7 +565,7 @@ function BotAgentSettingsSection({
             <div className="w-full sm:w-64">
               <Select
                 value={settings.botGlobalSupervision ? "all" : "mentions"}
-                disabled={saving || !permitted}
+                disabled={isSaving("botGlobalSupervision") || !permitted}
                 onValueChange={(value) => {
                   if (value !== "all" && value !== "mentions") return;
                   const nextGlobal = value === "all";
@@ -580,7 +598,7 @@ function BotAgentSettingsSection({
           control={
             <Switch
               checked={settings.botAutoRemediate}
-              disabled={saving || !permitted}
+              disabled={isSaving("botAutoRemediate") || !permitted}
               onCheckedChange={(checked) =>
                 void patchSettings({ botAutoRemediate: Boolean(checked) })
               }
@@ -598,7 +616,7 @@ function BotAgentSettingsSection({
           control={
             <Switch
               checked={settings.botWatchdogSemanticInspection}
-              disabled={saving || !permitted}
+              disabled={isSaving("botWatchdogSemanticInspection") || !permitted}
               onCheckedChange={(checked) =>
                 void patchSettings({ botWatchdogSemanticInspection: Boolean(checked) })
               }
@@ -616,7 +634,7 @@ function BotAgentSettingsSection({
           control={
             <Switch
               checked={settings.botAutoTriageNewIssues}
-              disabled={saving || !permitted}
+              disabled={isSaving("botAutoTriageNewIssues") || !permitted}
               onCheckedChange={(checked) =>
                 void patchSettings({ botAutoTriageNewIssues: Boolean(checked) })
               }
@@ -640,7 +658,7 @@ function BotAgentSettingsSection({
               rows={4}
               placeholder={gt`Add custom instructions for ${{ name: botDisplayName }}…`}
               aria-label={gt`Custom instructions`}
-              disabled={saving || !permitted}
+              disabled={isSaving("botCustomInstructions") || !permitted}
               onChange={(event) => setInstructionsDraft(event.target.value)}
               onBlur={commitInstructions}
             />
@@ -649,13 +667,17 @@ function BotAgentSettingsSection({
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={saving}
+                  disabled={isSaving("botCustomInstructions")}
                   onClick={() => setInstructionsDraft(settings.botCustomInstructions)}
                 >
                   {gt`Discard`}
                 </Button>
-                <Button size="xs" disabled={saving || !permitted} onClick={commitInstructions}>
-                  {saving ? <Spinner /> : null}
+                <Button
+                  size="xs"
+                  disabled={isSaving("botCustomInstructions") || !permitted}
+                  onClick={commitInstructions}
+                >
+                  {isSaving("botCustomInstructions") ? <Spinner /> : null}
                   {gt`Save`}
                 </Button>
               </div>
@@ -668,7 +690,7 @@ function BotAgentSettingsSection({
         botName={botDisplayName}
         botThreadId={settings.botThreadId}
         botWechatEnabled={settings.botWechatEnabled}
-        disabled={saving || !permitted}
+        disabled={isSaving("botWechatEnabled") || !permitted}
         onToggleWechatEnabled={(checked) => void patchSettings({ botWechatEnabled: checked })}
       />
     </>

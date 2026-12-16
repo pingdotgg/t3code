@@ -102,20 +102,20 @@ describe("bot details items", () => {
   it("resolves visibility and stores only non-default overrides", () => {
     const defaults = resolveBotDetailsVisibility({ botDetailsItems: {} });
     expect(defaults).toEqual({
-      instructions: true,
       inbox: true,
       supervisedThreads: true,
-      lineage: true,
       memory: true,
-      tasks: true,
-      machineLoad: true,
+      instructions: false,
+      lineage: false,
+      tasks: false,
+      machineLoad: false,
     });
 
-    const machineLoadItem = BOT_DETAILS_ITEMS.find((item) => item.id === "machineLoad")!;
-    const hidden = setBotDetailsItem({ botDetailsItems: {} }, machineLoadItem, false);
-    expect(hidden).toEqual({ machineLoad: false });
-    expect(resolveBotDetailsVisibility({ botDetailsItems: hidden }).machineLoad).toBe(false);
-    expect(setBotDetailsItem({ botDetailsItems: hidden }, machineLoadItem, true)).toEqual({});
+    const inboxItem = BOT_DETAILS_ITEMS.find((item) => item.id === "inbox")!;
+    const hidden = setBotDetailsItem({ botDetailsItems: {} }, inboxItem, false);
+    expect(hidden).toEqual({ inbox: false });
+    expect(resolveBotDetailsVisibility({ botDetailsItems: hidden }).inbox).toBe(false);
+    expect(setBotDetailsItem({ botDetailsItems: hidden }, inboxItem, true)).toEqual({});
   });
 
   it("orders Bot blocks independently and saves default order as empty", () => {
@@ -124,24 +124,24 @@ describe("bot details items", () => {
         botDetailsOrder: ["machineLoad", "retired", "lineage", "machineLoad"],
       }),
     ).toEqual([
-      "instructions",
       "inbox",
       "supervisedThreads",
+      "memory",
+      "instructions",
       "machineLoad",
       "lineage",
-      "memory",
       "tasks",
     ]);
 
     const order = resolveBotDetailsOrder({ botDetailsOrder: [] });
     const moved = moveBotDetailsBlock(order, "machineLoad", "instructions");
     expect(moved).toEqual([
-      "machineLoad",
-      "instructions",
       "inbox",
       "supervisedThreads",
-      "lineage",
       "memory",
+      "machineLoad",
+      "instructions",
+      "lineage",
       "tasks",
     ]);
     expect(

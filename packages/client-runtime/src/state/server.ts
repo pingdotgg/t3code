@@ -2345,7 +2345,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:bot:router-overview",
       tag: WS_METHODS.botRouterGetOverview,
       refreshTrigger: ({ environmentId }) => botRouterRefreshInputs(environmentId),
-      refreshIntervalMs: 15_000,
     }),
     /** One supervision lane's external task contract (`lanes/<id>.md`). */
     botLaneRead: createEnvironmentRpcQueryAtomFamily(runtime, {

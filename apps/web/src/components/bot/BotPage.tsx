@@ -327,6 +327,9 @@ function BotEnvironmentSession({
         botIcon={botIcon}
         environmentSelector={environmentSelector}
         overview={reconciledOverview}
+        overviewLoading={overviewQuery.isPending}
+        overviewError={overviewQuery.error}
+        onRetryOverview={() => overviewQuery.refresh()}
         inbox={inbox}
         lanes={lanes}
         onOpenLane={openLaneByThreadId}
@@ -380,6 +383,9 @@ function BotRouterView({
   botIcon,
   environmentSelector,
   overview,
+  overviewLoading,
+  overviewError,
+  onRetryOverview,
   inbox,
   lanes,
   onOpenLane,
@@ -391,6 +397,9 @@ function BotRouterView({
   readonly botIcon: Parameters<typeof BotPetIcon>[0]["icon"];
   readonly environmentSelector: React.ReactNode;
   readonly overview: BotRouterOverviewSnapshot | null;
+  readonly overviewLoading: boolean;
+  readonly overviewError: string | null;
+  readonly onRetryOverview: () => void;
   readonly inbox: BotInboxActions;
   readonly lanes: ReadonlyArray<BotSupervisionLaneSummary>;
   readonly onOpenLane: (laneThreadId: ThreadId) => void;
@@ -491,9 +500,12 @@ function BotRouterView({
   const headerTrailing = <BotRouterHeaderTrailing onOpenLedger={onOpenLedger} />;
   const botDetailsRuntime = {
     overview,
+    overviewLoading,
+    overviewError,
     inbox,
     onOpenLane,
     onOpenLedger,
+    onRetryOverview,
   };
 
   return (

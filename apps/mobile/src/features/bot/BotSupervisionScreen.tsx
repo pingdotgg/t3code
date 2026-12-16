@@ -34,15 +34,17 @@ import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useMemo, useState } from "react";
 import { Pressable, TextInput, View } from "react-native";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
 import { uuidv4 } from "../../lib/uuid";
-import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
+import { useProjects, useQuietThreadShells, useServerConfigs } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -195,20 +197,32 @@ export function BotSupervisionScreen({
       : null,
   );
   const projects = useProjects();
-  const threadShells = useThreadShells();
+  const threadShells = useQuietThreadShells();
   const serverConfigs = useServerConfigs();
   const meituanEnabled = isMeituanServiceEnabled(
     serverConfigs.get(environmentId)?.settings,
     "requirements",
   );
-  const environmentProjects = projects.filter(
-    (project) =>
-      project.environmentId === environmentId && !project.isScratch && project.archivedAt === null,
+  const environmentProjects = useMemo(
+    () =>
+      projects.filter(
+        (project) =>
+          project.environmentId === environmentId &&
+          !project.isScratch &&
+          project.archivedAt === null,
+      ),
+    [environmentId, projects],
   );
   // The Todo picker only offers real business repositories, never the Bot's own workspace.
-  const ledgerProjects = filterMobileNonBotProjects(projects, threadShells, serverConfigs).filter(
-    (project) =>
-      project.environmentId === environmentId && !project.isScratch && project.archivedAt === null,
+  const ledgerProjects = useMemo(
+    () =>
+      filterMobileNonBotProjects(projects, threadShells, serverConfigs).filter(
+        (project) =>
+          project.environmentId === environmentId &&
+          !project.isScratch &&
+          project.archivedAt === null,
+      ),
+    [environmentId, projects, serverConfigs, threadShells],
   );
   const [busyId, setBusyId] = useState<string | null>(null);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
@@ -221,29 +235,47 @@ export function BotSupervisionScreen({
     ledgerProjects[0]?.id ??
     null;
   const [nowMs] = useState(() => Date.now());
-  const ledgerItems = workItemsQuery.data?.items ?? [];
+  const ledgerItems = useMemo(() => workItemsQuery.data?.items ?? [], [workItemsQuery.data]);
   const ledger = useMemo(
     () => partitionBotLedgerItems(ledgerItems, { nowMs, includeHistory }),
     [includeHistory, ledgerItems, nowMs],
   );
 
-  const overview = reconcileBotRouterOverviewWithShells(
-    overviewQuery.data,
-    environmentId,
-    threadShells,
+  const overview = useMemo(
+    () => reconcileBotRouterOverviewWithShells(overviewQuery.data, environmentId, threadShells),
+    [environmentId, overviewQuery.data, threadShells],
   );
+  const lanes = useMemo(() => overview?.lanes ?? [], [overview]);
   const watchdog = watchdogQuery.data;
-  const lanes = overview?.lanes ?? [];
-  const targets = rankMobileWatchdogTargets(watchdog?.targets ?? []);
+  const targets = useMemo(() => rankMobileWatchdogTargets(watchdog?.targets ?? []), [watchdog]);
   const botTarget = watchdog?.botTarget ?? null;
-  const allTargets = withMobileBotTarget(botTarget, targets);
-  const attentionCount = countMobileWatchdogAttention(allTargets);
-  const openCircuits = countMobileOpenCircuits(allTargets);
+  const allTargets = useMemo(() => withMobileBotTarget(botTarget, targets), [botTarget, targets]);
+  const attentionCount = useMemo(() => countMobileWatchdogAttention(allTargets), [allTargets]);
+  const openCircuits = useMemo(() => countMobileOpenCircuits(allTargets), [allTargets]);
 
   const refresh = () => {
     overviewQuery.refresh();
     watchdogQuery.refresh();
   };
+
+  const activeQuery =
+    tab === "ledger" ? workItemsQuery : tab === "watchdog" ? watchdogQuery : overviewQuery;
+  const activeRefreshing =
+    tab === "ledger"
+      ? workItemsQuery.isPending && workItemsQuery.data != null
+      : tab === "watchdog"
+        ? watchdogQuery.isPending && watchdogQuery.data != null
+        : overviewQuery.isPending && overviewQuery.data != null;
+  const refreshActiveTab =
+    tab === "ledger"
+      ? workItemsQuery.refresh
+      : tab === "watchdog"
+        ? watchdogQuery.refresh
+        : overviewQuery.refresh;
+  const activeQueryError = activeQuery.error ?? null;
+  const activeQueryLoading = activeQuery.data == null && activeQuery.isPending === true;
+  const activeQueryHidden =
+    activeQueryLoading || (activeQueryError !== null && activeQuery.data == null);
 
   const fail = (title: string, error: unknown) => {
     Dialog.alert(title, errorDisplayMessage(error, m) ?? m(msg("An error occurred.")));
@@ -496,6 +528,7 @@ export function BotSupervisionScreen({
                 "text-sm",
                 tab === candidate ? "font-t3-medium text-foreground" : "text-foreground-muted",
               )}
+              numberOfLines={1}
             >
               {m(TAB_LABELS[candidate])}
             </Text>
@@ -503,8 +536,27 @@ export function BotSupervisionScreen({
         ))}
       </View>
 
-      <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
-        {tab === "router" ? (
+      <ScrollView
+        contentContainerStyle={{ paddingBottom: 32 }}
+        refreshControl={
+          <RefreshControl refreshing={activeRefreshing} onRefresh={refreshActiveTab} />
+        }
+      >
+        {activeQueryError !== null ? (
+          <View className="mx-4 mt-3 flex-row items-center gap-3 rounded-2xl border border-danger-border bg-danger px-3.5 py-3">
+            <Text className="min-w-0 flex-1 text-xs text-danger-foreground">
+              {activeQueryError}
+            </Text>
+            <Button label={gt`Retry`} size="compact" tone="secondary" onPress={refreshActiveTab} />
+          </View>
+        ) : null}
+        {activeQueryLoading ? (
+          <View className="items-center justify-center gap-2 py-10">
+            <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+            <Text className="text-sm text-foreground-muted">{gt`Loading…`}</Text>
+          </View>
+        ) : null}
+        {tab === "router" && !activeQueryHidden ? (
           <View className="gap-5 px-4 pt-3">
             {inbox.items.map((item) => (
               <BotInboxCard
@@ -526,7 +578,7 @@ export function BotSupervisionScreen({
           </View>
         ) : null}
 
-        {tab === "lanes" ? (
+        {tab === "lanes" && !activeQueryHidden ? (
           <View className="px-4 pt-3">
             {lanes.length === 0 ? (
               <Text className="py-3 text-sm text-foreground-muted">{gt`No active lanes.`}</Text>
@@ -546,7 +598,7 @@ export function BotSupervisionScreen({
           </View>
         ) : null}
 
-        {tab === "ledger" ? (
+        {tab === "ledger" && !activeQueryHidden ? (
           <View className="gap-4 px-4 pt-3">
             <View className="flex-row flex-wrap items-center gap-2">
               <Button
@@ -814,7 +866,7 @@ export function BotSupervisionScreen({
           </View>
         ) : null}
 
-        {tab === "watchdog" ? (
+        {tab === "watchdog" && !activeQueryHidden ? (
           <View className="px-4 pt-3">
             <Pressable
               accessibilityRole="button"

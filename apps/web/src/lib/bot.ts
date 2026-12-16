@@ -224,17 +224,16 @@ export function buildBotSupervisionPatch(
 ): Pick<ServerSettings, "botExcludedThreadIds" | "botWatchedThreadIds"> {
   if (action === "pause") {
     const botWatchedThreadIds = settings.botWatchedThreadIds.filter((id) => id !== threadId);
-    const botExcludedThreadIds = settings.botGlobalSupervision
-      ? settings.botExcludedThreadIds.includes(threadId)
-        ? [...settings.botExcludedThreadIds]
-        : [...settings.botExcludedThreadIds, threadId]
-      : [...settings.botExcludedThreadIds];
+    const botExcludedThreadIds = settings.botExcludedThreadIds.includes(threadId)
+      ? [...settings.botExcludedThreadIds]
+      : [...settings.botExcludedThreadIds, threadId];
     return { botExcludedThreadIds, botWatchedThreadIds };
   }
   const botExcludedThreadIds = settings.botExcludedThreadIds.filter((id) => id !== threadId);
-  const botWatchedThreadIds = settings.botWatchedThreadIds.includes(threadId)
-    ? [...settings.botWatchedThreadIds]
-    : [...settings.botWatchedThreadIds, threadId];
+  const botWatchedThreadIds =
+    !settings.botGlobalSupervision && !settings.botWatchedThreadIds.includes(threadId)
+      ? [...settings.botWatchedThreadIds, threadId]
+      : [...settings.botWatchedThreadIds];
   return { botExcludedThreadIds, botWatchedThreadIds };
 }
 
@@ -320,7 +319,7 @@ export function selectBotSupervisedThreads(input: {
     if (!isBotSupervisionEligible(thread, settings)) continue;
     if (isThreadSupervisedByBot(thread.id, settings)) {
       supervised.push(thread);
-    } else if (settings.botGlobalSupervision && settings.botExcludedThreadIds.includes(thread.id)) {
+    } else if (settings.botExcludedThreadIds.includes(thread.id)) {
       paused.push(thread);
     }
   }

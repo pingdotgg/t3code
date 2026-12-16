@@ -50,9 +50,9 @@ export function syncWorkspaceBotEnvironmentId(environmentId: EnvironmentId | nul
 }
 
 /**
- * Picks the Bot tab's target: the explicit override first, then the Home filter, then any connected
- * environment with Bot enabled. Explicit/filter selections tolerate transient reconnects while
- * their cached config still has Bot enabled so the active Bot does not bounce between hosts.
+ * Picks the Bot tab's target: explicit override, Home filter, then any connected environment, each
+ * tolerating transient reconnects for live hosts. Configured offline environments still yield a
+ * target as a last resort so a dropped connection keeps the Bot tab instead of removing it.
  */
 export function resolveActiveBotTarget(input: {
   readonly environments: ReadonlyArray<{
@@ -73,14 +73,16 @@ export function resolveActiveBotTarget(input: {
   }
   const targetFor = (
     environmentId: EnvironmentId | null,
-    allowReconnecting: boolean,
+    states: "connected" | "live" | "any",
   ): ActiveBotTarget | null => {
     if (environmentId === null) return null;
     const connectionState = connectionStateById.get(environmentId);
+    if (connectionState === undefined) return null;
+    if (states === "connected" && connectionState !== "connected") return null;
     if (
-      connectionState === undefined ||
-      (connectionState !== "connected" &&
-        !(allowReconnecting && TRANSIENT_RECONNECT_STATES.has(connectionState)))
+      states === "live" &&
+      connectionState !== "connected" &&
+      !TRANSIENT_RECONNECT_STATES.has(connectionState)
     ) {
       return null;
     }
@@ -93,10 +95,18 @@ export function resolveActiveBotTarget(input: {
     };
   };
   return (
-    targetFor(preferredEnvironmentId, true) ??
-    targetFor(workspaceEnvironmentId, true) ??
+    targetFor(preferredEnvironmentId, "live") ??
+    targetFor(workspaceEnvironmentId, "live") ??
     environments
-      .map((environment) => targetFor(environment.environmentId, false))
+      .map((environment) => targetFor(environment.environmentId, "connected"))
+      .find((target): target is ActiveBotTarget => target !== null) ??
+    environments
+      .map((environment) => targetFor(environment.environmentId, "live"))
+      .find((target): target is ActiveBotTarget => target !== null) ??
+    targetFor(preferredEnvironmentId, "any") ??
+    targetFor(workspaceEnvironmentId, "any") ??
+    environments
+      .map((environment) => targetFor(environment.environmentId, "any"))
       .find((target): target is ActiveBotTarget => target !== null) ??
     null
   );

@@ -314,14 +314,14 @@ it("lists only connected environments with Bot enabled", () => {
   ]);
 });
 
-it("reports the default bot name, icon and disabled state when no connected Bot exists", () => {
+it("reports the default bot name, icon and disabled state when no Bot is configured", () => {
   setEnvironments([
     { environmentId: envA, connectionState: "connected" },
     { environmentId: envB, connectionState: "connecting" },
   ]);
   setConfigs([
     [envA, configFor("无 Bot", { botEnabled: false })],
-    [envB, configFor("未连接", { botEnabled: true, botName: "未连接" })],
+    [envB, configFor("未连接", { botEnabled: false })],
   ]);
 
   expect(appAtomRegistry.get(activeBotTargetsAtom)).toEqual([]);
@@ -329,6 +329,42 @@ it("reports the default bot name, icon and disabled state when no connected Bot 
   expect(appAtomRegistry.get(activeBotEnabledAtom)).toBe(false);
   expect(appAtomRegistry.get(activeBotNameAtom)).toBe(DEFAULT_BOT_NAME);
   expect(appAtomRegistry.get(activeBotIconAtom)).toBe(DEFAULT_BOT_ICON);
+});
+
+it("keeps the configured Bot target while its environment is disconnected", () => {
+  for (const connectionState of ["disconnected", "offline", "error", "connecting"]) {
+    setEnvironments([{ environmentId: envA, connectionState }]);
+    setConfigs([
+      [envA, configFor("Gmac", { botEnabled: true, botName: "哈基米", botIcon: "paw" })],
+    ]);
+
+    expect(appAtomRegistry.get(activeBotTargetAtom)?.environmentId, connectionState).toBe(envA);
+    expect(appAtomRegistry.get(activeBotEnabledAtom), connectionState).toBe(true);
+    expect(appAtomRegistry.get(activeBotNameAtom), connectionState).toBe("哈基米");
+  }
+});
+
+it("keeps a disconnected preferred target over another configured host only after live targets", () => {
+  setConfigs([
+    [envA, configFor("Gmac", { botEnabled: true, botName: "哈基米", botIcon: "paw" })],
+    [envB, configFor("Gmac Air", { botEnabled: true, botName: "七喜", botIcon: "cat" })],
+  ]);
+  setPreferredBotEnvironmentId(envA);
+
+  // Another host connecting wins over the offline override, matching the live-first priority.
+  setEnvironments([
+    { environmentId: envA, connectionState: "offline" },
+    { environmentId: envB, connectionState: "reconnecting" },
+  ]);
+  expect(appAtomRegistry.get(activeBotTargetAtom)?.environmentId).toBe(envB);
+
+  // With every host offline the preferred one stays selected instead of dropping the Bot tab.
+  setEnvironments([
+    { environmentId: envA, connectionState: "offline" },
+    { environmentId: envB, connectionState: "error" },
+  ]);
+  expect(appAtomRegistry.get(activeBotTargetAtom)?.environmentId).toBe(envA);
+  expect(appAtomRegistry.get(activeBotEnabledAtom)).toBe(true);
 });
 
 it("keeps an open Bot screen pinned across disconnects and other hosts reconnecting", () => {

@@ -200,7 +200,7 @@ it("renders Bot details items independently of regular thread details items", as
   });
   setClientSettings({
     threadDetailsItems: { lineage: false, tasks: false, machineLoad: false },
-    botDetailsItems: {},
+    botDetailsItems: { lineage: true, machineLoad: true },
   });
 
   await using _screen = await renderBotDetailsPanel();
@@ -209,6 +209,10 @@ it("renders Bot details items independently of regular thread details items", as
   await expect.element(page.getByTestId("bot-lineage")).toBeVisible();
   await expect.element(page.getByTestId("bot-machine-load")).toBeVisible();
   await expect.element(page.getByRole("region", { name: "Supervised threads" })).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Inbox & work items" })).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Memory" })).toBeVisible();
+  expect(page.getByRole("region", { name: "Standing instructions" }).query()).toBeNull();
+  await expect.element(page.getByRole("button", { name: /Customize/ })).toBeVisible();
 
   const card = document.querySelector("[data-thread-details-card]");
   await act(async () => {
@@ -232,7 +236,7 @@ it("renders Bot details items independently of regular thread details items", as
   expect(page.getByRole("menuitemcheckbox", { name: "Automations" }).query()).toBeNull();
 });
 
-it("offers Choose what to show when every Bot item is hidden and restores one", async () => {
+it("offers Customize when every Bot item is hidden and restores one", async () => {
   setupState({
     ...DEFAULT_SERVER_SETTINGS,
     botEnabled: true,
@@ -252,7 +256,7 @@ it("offers Choose what to show when every Bot item is hidden and restores one", 
 
   await using _screen = await renderBotDetailsPanel();
 
-  const choose = page.getByText("Choose what to show");
+  const choose = page.getByRole("button", { name: "Customize" });
   await expect.element(choose).toBeVisible();
   await choose.click();
 
@@ -289,6 +293,34 @@ it("pauses and resumes supervision from the Bot details card", async () => {
   await page.getByText("Alpha", { exact: true }).hover();
   await expect.element(page.getByRole("button", { name: "Resume Bot supervision" })).toBeVisible();
 
+  await page.getByRole("button", { name: "Resume Bot supervision" }).click();
+  await screen.rerender(<BotSupervisedThreadsPanel environmentId={ENV} />);
+
+  await expect.element(page.getByText("Alpha", { exact: true })).toBeVisible();
+  expect(page.getByRole("button", { name: /Paused/ }).query()).toBeNull();
+});
+
+it("pauses and resumes supervision in mention-only mode from the Bot details card", async () => {
+  setupState({
+    ...DEFAULT_SERVER_SETTINGS,
+    botEnabled: true,
+    botThreadId: null,
+    botGlobalSupervision: false,
+    botExcludedThreadIds: [],
+    botWatchedThreadIds: [ThreadId.make("alpha")],
+  });
+
+  await using screen = await render(<BotSupervisedThreadsPanel environmentId={ENV} />);
+
+  await expect.element(page.getByText("Alpha", { exact: true })).toBeVisible();
+  await page.getByText("Alpha", { exact: true }).hover();
+  await page.getByRole("button", { name: "Pause Bot supervision" }).click();
+  await screen.rerender(<BotSupervisedThreadsPanel environmentId={ENV} />);
+
+  const pausedGroup = page.getByRole("button", { name: /Paused/ });
+  await expect.element(pausedGroup).toBeVisible();
+  await pausedGroup.click();
+  await page.getByText("Alpha", { exact: true }).hover();
   await page.getByRole("button", { name: "Resume Bot supervision" }).click();
   await screen.rerender(<BotSupervisedThreadsPanel environmentId={ENV} />);
 

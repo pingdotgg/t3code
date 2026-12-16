@@ -33,10 +33,12 @@ const { Children, mocks } = vi.hoisted(() => ({
     commands: {} as Record<string, ReturnType<typeof vi.fn>>,
     permissions: true,
     threadShells: [] as ReadonlyArray<unknown>,
+    retryEnvironment: vi.fn(),
   },
 }));
 
 vi.mock("react-native", () => ({
+  Platform: { OS: "ios" },
   View: ({ children, className }: { children?: ReactNode; className?: string }) => (
     <div className={className}>{children}</div>
   ),
@@ -81,30 +83,44 @@ vi.mock("../../state/use-thread-selection", async () => {
   return { ThreadSelectionOverrideContext: createContext(null) };
 });
 vi.mock("../../state/bot", () => {
+  const configuredTargets = () =>
+    mocks.environments.flatMap((environment) => {
+      const config = mocks.serverConfigs.get(environment.environmentId);
+      return config?.settings.botEnabled === true
+        ? [
+            {
+              environmentId: environment.environmentId,
+              label: config.environment.label,
+              settings: config.settings,
+              connectionState: environment.connectionState,
+            },
+          ]
+        : [];
+    });
   const targets = () =>
-    mocks.environments
-      .filter((environment) => environment.connectionState === "connected")
-      .flatMap((environment) => {
-        const config = mocks.serverConfigs.get(environment.environmentId);
-        return config?.settings.botEnabled === true
-          ? [
-              {
-                environmentId: environment.environmentId,
-                label: config.environment.label,
-                settings: config.settings,
-              },
-            ]
-          : [];
-      });
+    configuredTargets()
+      .filter((target) => target.connectionState === "connected")
+      .map(({ connectionState: _connectionState, ...target }) => target);
   const activeTarget = () => {
-    const all = targets();
-    return (
+    const all = configuredTargets();
+    const live = (state: string) =>
+      state === "connected" || state === "connecting" || state === "reconnecting";
+    const chosen =
+      (mocks.preferredEnvironmentId !== null
+        ? all.find(
+            (target) =>
+              target.environmentId === mocks.preferredEnvironmentId && live(target.connectionState),
+          )
+        : undefined) ??
+      all.find((target) => target.connectionState === "connected") ??
+      all.find((target) => live(target.connectionState)) ??
       (mocks.preferredEnvironmentId !== null
         ? all.find((target) => target.environmentId === mocks.preferredEnvironmentId)
         : undefined) ??
-      all[0] ??
-      null
-    );
+      all[0];
+    if (chosen === undefined) return null;
+    const { connectionState: _connectionState, ...target } = chosen;
+    return target;
   };
   return {
     useActiveBotTargets: targets,
@@ -167,6 +183,9 @@ vi.mock("../../state/use-atom-command", () => ({
     mocks.commands[resource.kind ?? ""] ?? vi.fn(),
 }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "uuid" }));
+vi.mock("../connection/useRetryEnvironment", () => ({
+  useRetryEnvironment: () => mocks.retryEnvironment,
+}));
 vi.mock("../layout/workspace/useAndroidWorkspaceNavigation", () => ({
   useAndroidWorkspaceBack: () => () => {},
 }));
@@ -176,7 +195,11 @@ vi.mock("../threads/ThreadRouteScreen", () => ({
     return null;
   },
 }));
-vi.mock("../../components/LoadingScreen", () => ({ LoadingScreen: () => null }));
+vi.mock("../../components/LoadingScreen", () => ({
+  LoadingScreen: ({ message }: { message: string }) => (
+    <div data-testid="loading-screen">{message}</div>
+  ),
+}));
 vi.mock("../../components/ui/AppBar", () => ({
   AppBar: ({
     title,
@@ -237,8 +260,23 @@ vi.mock("../../components/ui/Button", () => ({
   ),
 }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
-vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
-vi.mock("../../components/ui/ScreenContent", () => ({ ScreenContent: Children }));
+vi.mock("../../components/ui/EmptyState", () => ({
+  EmptyState: ({
+    title,
+    detail,
+    action,
+  }: {
+    title: string;
+    detail: string;
+    action?: ReactNode;
+  }) => (
+    <div data-testid="empty-state">
+      <span>{title}</span>
+      <span>{detail}</span>
+      {action}
+    </div>
+  ),
+}));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children, ...props }: { children?: ReactNode; "data-privacy"?: string }) => (
@@ -246,6 +284,7 @@ vi.mock("../../components/ui/AppText", () => ({
   ),
 }));
 
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { ComposerKeyboardVisibleContext } from "../threads/composerKeyboardContext";
 import { BotRouteScreen, BotTabThreadScreen } from "./BotTabScreen";
 
@@ -259,6 +298,23 @@ const renderScreen = (environmentId?: string) =>
           } as never
         }
       />,
+    ),
+  );
+
+const renderScreenContent = (environmentId?: string) =>
+  act(() =>
+    root.render(
+      <NativeWorkspaceTabActivityContext
+        value={{ active: true, isActive: () => true, headerOnly: false }}
+      >
+        <BotRouteScreen
+          route={
+            {
+              params: environmentId === undefined ? undefined : { environmentId },
+            } as never
+          }
+        />
+      </NativeWorkspaceTabActivityContext>,
     ),
   );
 
@@ -280,6 +336,7 @@ beforeEach(() => {
   mocks.commands = {};
   mocks.permissions = true;
   mocks.threadShells = [];
+  mocks.retryEnvironment.mockClear();
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -1210,4 +1267,54 @@ it("keeps the dock dot and copy aligned on a failed lane over a running one", ()
   expect(slot.host.textContent).not.toContain("lanes running");
   expect(laneDotIn(trigger)).toContain("bg-danger-foreground");
   slot.dispose();
+});
+
+it("shows the unavailable state instead of spinning when the connection cannot start the Bot", () => {
+  mocks.environments = [{ environmentId: "env", connectionState: "connected" }];
+  mocks.serverConfigs.set("env", {
+    settings: { ...DEFAULT_SERVER_SETTINGS, botEnabled: true, botName: "Bot" },
+    environment: { label: "Machine" },
+  });
+  mocks.permissions = false;
+
+  renderScreenContent();
+
+  expect(container.textContent).toContain("Bot is unavailable");
+  expect(container.textContent).toContain(
+    "This connection does not have permission to start Bot on this environment.",
+  );
+  expect(container.textContent).not.toContain("Starting Bot");
+});
+
+it("keeps the Bot screen reachable when its environment is offline and offers reconnect", () => {
+  mocks.environments = [{ environmentId: "env", connectionState: "offline" }];
+  mocks.serverConfigs.set("env", {
+    settings: { ...DEFAULT_SERVER_SETTINGS, botEnabled: true, botName: "七喜" },
+    environment: { label: "Gmac Air" },
+  });
+
+  renderScreenContent();
+
+  expect(container.textContent).toContain("Can't reach Gmac Air");
+  expect(container.textContent).not.toContain("Assistant unavailable");
+  expect(container.textContent).not.toContain("Starting 七喜");
+  const button = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+    (candidate) => candidate.textContent?.trim() === "Reconnect",
+  );
+  expect(button).toBeDefined();
+  act(() => button!.click());
+  expect(mocks.retryEnvironment).toHaveBeenCalledWith("env");
+});
+
+it("shows a connecting state while the Bot environment reconnects", () => {
+  mocks.environments = [{ environmentId: "env", connectionState: "reconnecting" }];
+  mocks.serverConfigs.set("env", {
+    settings: { ...DEFAULT_SERVER_SETTINGS, botEnabled: true, botName: "七喜" },
+    environment: { label: "Gmac Air" },
+  });
+
+  renderScreenContent();
+
+  expect(container.textContent).toContain("Connecting to Gmac Air");
+  expect(container.textContent).not.toContain("Starting 七喜");
 });

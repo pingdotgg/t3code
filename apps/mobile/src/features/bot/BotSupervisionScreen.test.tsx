@@ -21,8 +21,16 @@ const { Children, mocks } = vi.hoisted(() => ({
     })),
     refresh: vi.fn(),
     overview: null as unknown,
+    overviewPending: false,
+    overviewError: null as string | null,
+    watchdog: null as unknown,
+    watchdogPending: false,
+    watchdogError: null as string | null,
     projects: [] as ReadonlyArray<unknown>,
     workItems: [] as ReadonlyArray<unknown>,
+    workItemsPending: false,
+    workItemsError: null as string | null,
+    workItemsData: undefined as unknown,
     threadShells: [] as ReadonlyArray<unknown>,
     serverConfigs: new Map() as ReadonlyMap<string, { readonly settings: unknown }>,
     onOpenThread: vi.fn(),
@@ -46,6 +54,7 @@ vi.mock("react-native", () => ({
     <div className={className}>{children}</div>
   ),
   TextInput: () => <input />,
+  ActivityIndicator: () => <span data-testid="activity-indicator" />,
   Pressable: ({
     children,
     onPress,
@@ -59,7 +68,27 @@ vi.mock("react-native", () => ({
       {children}
     </button>
   ),
-  ScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  ScrollView: ({
+    children,
+    refreshControl,
+  }: {
+    children?: ReactNode;
+    refreshControl?: ReactNode;
+  }) => (
+    <div>
+      {refreshControl}
+      {children}
+    </div>
+  ),
+  RefreshControl: ({ refreshing, onRefresh }: { refreshing?: boolean; onRefresh?: () => void }) => (
+    <button
+      data-testid="refresh-control"
+      data-refreshing={String(refreshing === true)}
+      onClick={onRefresh}
+    >
+      refresh
+    </button>
+  ),
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => true }));
@@ -91,23 +120,54 @@ vi.mock("../../components/ui/Button", () => ({
 }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: mocks.alert }));
 vi.mock("../../components/ui/ScreenContent", () => ({ ScreenContent: Children }));
-vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
+vi.mock("../../components/ui/ScreenScrollView", () => ({
+  ScreenScrollView: ({
+    children,
+    refreshControl,
+  }: {
+    children?: ReactNode;
+    refreshControl?: ReactNode;
+  }) => (
+    <div>
+      {refreshControl}
+      {children}
+    </div>
+  ),
+}));
 vi.mock("../../lib/cn", () => ({ cn: (...values: unknown[]) => values.filter(Boolean).join(" ") }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "receipt-1" }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => mocks.projects,
-  useThreadShells: () => mocks.threadShells,
+  useQuietThreadShells: () => mocks.threadShells,
   useServerConfigs: () => mocks.serverConfigs,
 }));
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: (atom: { readonly kind?: string } | null) => {
     if (atom?.kind === "overview") {
-      return { data: mocks.overview, refresh: mocks.refresh };
+      return {
+        data: mocks.overview,
+        refresh: mocks.refresh,
+        isPending: mocks.overviewPending,
+        error: mocks.overviewError,
+      };
     }
     if (atom?.kind === "workItems") {
-      return { data: { items: mocks.workItems }, refresh: mocks.refresh };
+      return {
+        data: mocks.workItemsData === undefined ? { items: mocks.workItems } : mocks.workItemsData,
+        refresh: mocks.refresh,
+        isPending: mocks.workItemsPending,
+        error: mocks.workItemsError,
+      };
     }
-    return { data: null, refresh: mocks.refresh };
+    if (atom?.kind === "watchdog") {
+      return {
+        data: mocks.watchdog,
+        refresh: mocks.refresh,
+        isPending: mocks.watchdogPending,
+        error: mocks.watchdogError,
+      };
+    }
+    return { data: null, refresh: mocks.refresh, isPending: false, error: null };
   },
 }));
 vi.mock("../../state/use-composer-drafts", () => ({
@@ -222,8 +282,16 @@ beforeEach(() => {
   mocks.actOnTriage.mockClear();
   mocks.refresh.mockClear();
   mocks.overview = overview;
+  mocks.overviewPending = false;
+  mocks.overviewError = null;
+  mocks.watchdog = null;
+  mocks.watchdogPending = false;
+  mocks.watchdogError = null;
   mocks.projects = [];
   mocks.workItems = [];
+  mocks.workItemsPending = false;
+  mocks.workItemsError = null;
+  mocks.workItemsData = undefined;
   mocks.threadShells = [];
   mocks.serverConfigs = new Map([
     [
@@ -848,5 +916,84 @@ describe("BotSupervisionScreen delivery release actions", () => {
     await act(async () =>
       resolveRefresh({ _tag: "Success", value: { item: { delivery: { syncError: null } } } }),
     );
+  });
+});
+
+describe("BotSupervisionScreen query states", () => {
+  it("shows a loading state instead of an empty Router inbox while the overview is pending", () => {
+    mocks.overview = null;
+    mocks.overviewPending = true;
+    renderScreen();
+
+    expect(container.textContent).toContain("Loading…");
+    expect(container.textContent).not.toContain("Nothing needs your attention.");
+  });
+
+  it("shows the overview error with a working Retry instead of a fake empty state", () => {
+    mocks.overview = null;
+    mocks.overviewError = "Overview failed";
+    renderScreen();
+
+    expect(container.textContent).toContain("Overview failed");
+    expect(container.textContent).not.toContain("Nothing needs your attention.");
+    act(() => buttonByLabel("Retry")!.click());
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not show a fake empty Lanes tab while the overview is pending", () => {
+    mocks.overview = null;
+    mocks.overviewPending = true;
+    renderScreen();
+
+    act(() => buttonByLabel("Lanes")!.click());
+
+    expect(container.textContent).toContain("Loading…");
+    expect(container.textContent).not.toContain("No active lanes.");
+  });
+
+  it("shows a loading state and error retry for the Watchdog tab", () => {
+    mocks.watchdogPending = true;
+    renderScreen();
+    act(() => buttonByLabel("Watchdog")!.click());
+    expect(container.textContent).toContain("Loading…");
+    expect(container.textContent).not.toContain("No supervised threads yet.");
+
+    mocks.watchdogPending = false;
+    mocks.watchdogError = "Watchdog failed";
+    renderScreen();
+    expect(container.textContent).toContain("Watchdog failed");
+    act(() => buttonByLabel("Retry")!.click());
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a loading state and error retry for the Ledger tab", () => {
+    mocks.workItemsData = null;
+    mocks.workItemsPending = true;
+    renderScreen();
+    act(() => buttonByLabel("Ledger")!.click());
+    expect(container.textContent).toContain("Loading…");
+    expect(container.textContent).not.toContain("No active deliveries.");
+
+    mocks.workItemsPending = false;
+    mocks.workItemsError = "Ledger failed";
+    renderScreen();
+    expect(container.textContent).toContain("Ledger failed");
+    act(() => buttonByLabel("Retry")!.click());
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes the active tab from pull-to-refresh", () => {
+    renderScreen();
+    act(() =>
+      container.querySelector<HTMLButtonElement>('[data-testid="refresh-control"]')!.click(),
+    );
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+
+    mocks.refresh.mockClear();
+    act(() => buttonByLabel("Ledger")!.click());
+    act(() =>
+      container.querySelector<HTMLButtonElement>('[data-testid="refresh-control"]')!.click(),
+    );
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
   });
 });

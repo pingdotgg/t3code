@@ -40,6 +40,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ThreadSelectionOverrideContext } from "../../state/use-thread-selection";
 import { useQuietThreadShell, useQuietThreadShells } from "../../state/entities";
+import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { useAndroidWorkspaceBack } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { ThreadRouteScreen, type BotTabChromeProps } from "../threads/ThreadRouteScreen";
 import { BotQueueDock } from "./BotQueueDock";
@@ -126,7 +127,10 @@ export function BotRouteScreen({
     activeTarget !== null ? effectiveBotName(activeTarget.settings.botName) : fallbackBotName;
 
   const activeEnvironmentId = activeTarget?.environmentId ?? null;
+  const activeEnvironment = useBotEnvironmentSnapshot(activeEnvironmentId);
+  const activeConnectionState = activeEnvironment?.connectionState ?? null;
   const wechatEnabled = activeTarget?.settings.botWechatEnabled === true;
+  const retryEnvironment = useRetryEnvironment();
 
   const canEnsureBot = useAtomValue(
     activeEnvironmentId === null
@@ -214,6 +218,7 @@ export function BotRouteScreen({
     !headerOnly &&
     tabActive &&
     activeEnvironmentId !== null &&
+    activeConnectionState === "connected" &&
     !shellReady &&
     canEnsureBot &&
     ensureFailure?.environmentId !== activeEnvironmentId;
@@ -497,6 +502,9 @@ export function BotRouteScreen({
 
   if (!shellReady || activeThreadId === null) {
     const failed = ensureFailure?.environmentId === activeEnvironmentId;
+    const connecting =
+      activeConnectionState === "connecting" || activeConnectionState === "reconnecting";
+    const offline = activeConnectionState !== null && activeConnectionState !== "connected";
     return (
       <View className="flex-1 bg-screen">
         <AppBar
@@ -524,6 +532,32 @@ export function BotRouteScreen({
                     }}
                   />
                 }
+              />
+            </View>
+          ) : offline ? (
+            <View className="flex-1 items-center justify-center px-8">
+              <EmptyState
+                icon={connecting ? "clock" : "wifi.slash"}
+                title={
+                  connecting
+                    ? gt`Connecting to ${{ environment: activeTarget.label }}`
+                    : gt`Can't reach ${{ environment: activeTarget.label }}`
+                }
+                detail={gt`Your assistant opens once the connection returns.`}
+                action={
+                  <Button
+                    label={gt`Reconnect`}
+                    onPress={() => retryEnvironment(activeEnvironmentId)}
+                  />
+                }
+              />
+            </View>
+          ) : !canEnsureBot ? (
+            <View className="flex-1 items-center justify-center px-8">
+              <EmptyState
+                icon="exclamationmark.triangle"
+                title={gt`${{ name: botName }} is unavailable`}
+                detail={gt`This connection does not have permission to start Bot on this environment.`}
               />
             </View>
           ) : (

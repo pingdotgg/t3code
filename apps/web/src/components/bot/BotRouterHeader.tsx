@@ -8,7 +8,8 @@ import {
 } from "@t3tools/client-runtime/bot-inbox";
 import type { BotSupervisionLaneSummary, ThreadId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, BookMarkedIcon } from "lucide-react";
+import { ArrowLeftIcon, BookMarkedIcon, SettingsIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 
 import { BOT_LANE_DOT_CLASS, botLaneDotClass } from "../../lib/bot";
 import { cn } from "../../lib/utils";
@@ -91,6 +92,7 @@ export function BotRouterHeaderAddon({
 
 export function BotRouterHeaderTrailing({ onOpenLedger }: { readonly onOpenLedger: () => void }) {
   const gt = useGT();
+  const navigate = useNavigate();
   return (
     <span className="flex min-w-0 shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
       <SharedTooltipTrigger
@@ -107,6 +109,22 @@ export function BotRouterHeaderTrailing({ onOpenLedger }: { readonly onOpenLedge
           onClick={onOpenLedger}
         >
           <BookMarkedIcon className="size-4" aria-hidden strokeWidth={1.5} />
+        </Button>
+      </SharedTooltipTrigger>
+      <SharedTooltipTrigger
+        label={gt`Bot settings`}
+        side="bottom"
+        render={<span className="flex shrink-0" />}
+      >
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="shrink-0 [-webkit-app-region:no-drag]"
+          aria-label={gt`Bot settings`}
+          onClick={() => void navigate({ to: "/settings/bot" })}
+        >
+          <SettingsIcon className="size-4" aria-hidden strokeWidth={1.5} />
         </Button>
       </SharedTooltipTrigger>
     </span>
