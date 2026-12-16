@@ -950,7 +950,7 @@ const make = Effect.gen(function* () {
     if (link.watch?.until !== "merged" || thread.activeRunId === null) return;
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
     if (scope.thread?.threadId !== thread.id || scope.thread.subagent) return;
-    yield* engine
+    const result = yield* engine
       .dispatch({
         type: "thread.pull-request.watch",
         commandId: yield* commandId("mcp-pr-relink", thread.id),
@@ -963,7 +963,11 @@ const make = Effect.gen(function* () {
         relinkRunId: thread.activeRunId,
       })
       .pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError)));
+    return result.storedEvents.length > 0;
   });
+
+  const relinkHint = (urls: readonly string[]) =>
+    `Re-linking changed the wait to checks only for ${urls.join(", ")}. If you still own a merge, call watch_pull_request with until: "merged" for that PR.`;
 
   const linkToThread = Effect.fn("PullRequestsToolkit.linkToThread")(function* (
     thread: OrchestrationV2ThreadShell,
@@ -1004,8 +1008,12 @@ const make = Effect.gen(function* () {
           threadPullRequestKeysEqual(link, target),
         );
         if (existing && existing.source !== "stack-dismissed") {
-          yield* relinkWatched(thread, existing);
-          return { ...target, alreadyLinked: true, ...next };
+          const released = yield* relinkWatched(thread, existing);
+          return {
+            ...target,
+            alreadyLinked: true,
+            ...(released ? { next: relinkHint([target.url]) } : next),
+          };
         }
         const alreadyLinked = yield* engine
           .dispatch({
@@ -1044,9 +1052,10 @@ const make = Effect.gen(function* () {
           );
         const fresh = targets.filter((target) => !isLinked(target));
         const alreadyLinked = targets.filter(isLinked);
+        const released: string[] = [];
         for (const link of visibleThreadPullRequests(links)) {
           if (alreadyLinked.some((target) => threadPullRequestKeysEqual(link, target))) {
-            yield* relinkWatched(thread, link);
+            if (yield* relinkWatched(thread, link)) released.push(link.url);
           }
         }
         yield* Effect.forEach(fresh, (target) =>
@@ -1076,7 +1085,9 @@ const make = Effect.gen(function* () {
           ...(invalidUrls.length > 0 ? { invalidUrls } : {}),
           ...(thread.lineage.relationshipToParent === "subagent"
             ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
-            : {}),
+            : released.length
+              ? { next: relinkHint(released) }
+              : {}),
         };
       }),
     ),
