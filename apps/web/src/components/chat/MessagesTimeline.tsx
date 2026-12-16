@@ -61,10 +61,12 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
   type ComponentRef,
   type ReactNode,
+  type Ref,
   type SyntheticEvent,
 } from "react";
 import {
@@ -103,11 +105,9 @@ import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setu
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
   resolveTimelineIsAtEnd,
-  resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapCurrentIndex,
   isTimelineMinimapTurnVisible,
   resolveTimelineMinimapVisibleRange,
-  resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
@@ -154,13 +154,16 @@ import {
   ProposedPlanTimelineRow,
   HtmlRenderTimelineRow,
   SentMessageTimelineRow,
+  HomeWidgetTimelineRow,
   McpAppTimelineRow,
 } from "./TimelineAssistantRows";
 import { V2EventTimelineRow } from "./TimelineV2EventRow";
 import {
   lastUserMessageRowIndex,
   resolveTimelineOpeningTarget,
+  holdTimelineRowTarget,
   startTimelinePositionRestore,
+  type TimelineRowTarget,
 } from "./useTimelinePositionRestore";
 import {
   attachTimelineViewport,
@@ -379,6 +382,12 @@ interface MessagesTimelineProps {
   findQuery?: string;
   activeFindMatch?: ThreadFindMatch | null;
   findNavigationId?: number;
+  turnNavigationRef?: Ref<TimelineTurnNavigation>;
+}
+
+export interface TimelineTurnNavigation {
+  /** Jumps like the minimap arrows; false when there is no turn that way. */
+  step(direction: "previous" | "next"): boolean;
 }
 
 export function MessagesTimeline(props: MessagesTimelineProps) {
@@ -440,6 +449,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   findQuery = "",
   activeFindMatch = null,
   findNavigationId = 0,
+  turnNavigationRef,
   latestRun,
   announcedRun = null,
   detailBehindShell = false,
@@ -487,6 +497,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   topFadeEnabled = false,
   historyControls,
 }: MessagesTimelineProps) {
+  const m = useMessages();
   const windowsHost =
     useAtomValue(serverEnvironment.configValueAtom(activeThreadEnvironmentId))?.environment.platform
       .os === "windows";
@@ -657,15 +668,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const revealedMessageId = citationRequest?.citation.messageId ?? null;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
-    ? timelineTurnFoldRunIdsByEntryId({
-        timelineEntries,
-        latestRun,
-        runningRunId,
-        isWorking,
-        runlessWorkActive,
-        toolCallVisibility,
-        revealedMessageId,
-      })
+    ? timelineTurnFoldRunIdsByEntryId(
+        {
+          timelineEntries,
+          latestRun,
+          runningRunId,
+          isWorking,
+          runlessWorkActive,
+          toolCallVisibility,
+          revealedMessageId,
+        },
+        m,
+      )
     : null;
   const activeFindRunId =
     findActive && activeFindMatch ? findFoldRunIds?.get(activeFindMatch.entryId) : undefined;
@@ -702,15 +716,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
   if (citationRequest && citedEntry) {
     const citedRunId = (
       findFoldRunIds ??
-      timelineTurnFoldRunIdsByEntryId({
-        timelineEntries,
-        latestRun,
-        runningRunId,
-        isWorking,
-        runlessWorkActive,
-        toolCallVisibility,
-        revealedMessageId,
-      })
+      timelineTurnFoldRunIdsByEntryId(
+        {
+          timelineEntries,
+          latestRun,
+          runningRunId,
+          isWorking,
+          runlessWorkActive,
+          toolCallVisibility,
+          revealedMessageId,
+        },
+        m,
+      )
     ).get(citedEntry.id);
     setCitationExpandedFor(citationRequest.key);
     if (citedRunId) {
@@ -886,6 +903,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   const restoreReady = restoringThreadPosition && rows.length > 0;
   const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
+  const [heldOpeningTarget, setHeldOpeningTarget] = useState<{
+    readonly identity: string;
+    readonly target: TimelineRowTarget;
+  } | null>(null);
+  // Another thread, a sent message or a citation jump owns the position from then on.
+  if (
+    heldOpeningTarget &&
+    (heldOpeningTarget.identity !== listIdentityKey ||
+      anchorMessageId !== null ||
+      citationRequest !== null)
+  ) {
+    setHeldOpeningTarget(null);
+  }
   // Z: syncs LegendList's scroll position with which thread it shows. The list
   // is not keyed per thread and reports no "new data" event, and the restore
   // must land before paint, after LegendList's own layout effects applied the
@@ -906,6 +936,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       citationPending: citationRequest !== null,
       releaseForFind: findOpenAtOpening,
       onLeftEnd: reportLeftEnd,
+      onAnchored: (target) => setHeldOpeningTarget({ identity: listIdentityKey, target }),
       onAligned: () => setAlignedThreadKey(listIdentityKey),
       onPositioned: setPositionedThreadKey,
     });
@@ -921,6 +952,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
     reportLeftEnd,
     restoreReady,
   ]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the opening user message in place as LegendList's rows resize after the restore
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const viewport = attachedViewport;
+    if (!heldOpeningTarget || heldOpeningTarget.identity !== listIdentityKey || !list || !viewport)
+      return;
+    return holdTimelineRowTarget({
+      list,
+      viewport,
+      target: heldOpeningTarget.target,
+      onDone: () => setHeldOpeningTarget(null),
+    });
+  }, [attachedViewport, heldOpeningTarget, listIdentityKey, listRef]);
 
   const [timelineViewportElement, setTimelineViewportElement] = useState<HTMLDivElement | null>(
     null,
@@ -948,7 +992,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onCitationListLoad();
     setFindListReady(true);
   };
-  const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
   // Every full-screen viewer reports false when it unmounts, so a row that leaves the list
   // while full screen releases its pin too.
   const onAppFullscreenChange = (rowId: string, fullscreen: boolean) => {
@@ -979,8 +1022,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
           ...(alwaysRenderIndices.length === 0 ? {} : { indices: alwaysRenderIndices }),
           ...(alwaysRenderKeys.length === 0 ? {} : { keys: alwaysRenderKeys }),
         };
-  const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
+  const [minimapGutter, setMinimapGutter] = useState(0);
   const minimapRef = useRef<ComponentRef<typeof TimelineMinimap>>(null);
+  useImperativeHandle(turnNavigationRef, () => ({
+    step: (direction) => minimapRef.current?.step(direction) ?? false,
+  }));
   const handleAnchorReady = (info: { anchorIndex: number | undefined }) => {
     if (anchorMessageId !== null && info.anchorIndex !== undefined) {
       onAnchorReady(anchorMessageId, info.anchorIndex);
@@ -1313,16 +1359,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const sideGutter = lane
       ? lane.getBoundingClientRect().left - viewportElement.getBoundingClientRect().left
       : 0;
-    const nextHasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(sideGutter);
-    setMinimapHasPersistentGutter((current) =>
-      current === nextHasPersistentGutter ? current : nextHasPersistentGutter,
-    );
-    const nextHitStrip = resolveTimelineMinimapHitStrip(sideGutter);
-    setMinimapHitStrip((current) =>
-      current.left === nextHitStrip.left && current.width === nextHitStrip.width
-        ? current
-        : nextHitStrip,
-    );
+    setMinimapGutter(Math.max(0, sideGutter));
   };
   // Rows added, removed or rewrapped (chat width) change the content size,
   // which moves the scroll position, the overflow, and the content lane width.
@@ -1926,8 +1963,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             <TimelineMinimap
               ref={minimapRef}
               items={minimapItems}
-              hasPersistentGutter={minimapHasPersistentGutter}
-              hitStrip={minimapHitStrip}
+              gutter={minimapGutter}
               stripMap={minimapStripMap}
               onWheel={forwardMinimapWheel}
               onSelect={(item) => {
@@ -2126,6 +2162,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                   row.kind === "attempt-fold" ||
                   row.kind === "html-render" ||
                   row.kind === "sent-message" ||
+                  row.kind === "home-widget" ||
                   row.kind === "mcp-app" ||
                   row.kind === "viewed-images"
                 ? "pb-2"
@@ -2177,6 +2214,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
       {row.kind === "html-render" ? <HtmlRenderTimelineRow row={row} /> : null}
       {row.kind === "sent-message" ? <SentMessageTimelineRow row={row} /> : null}
+      {row.kind === "home-widget" ? <HomeWidgetTimelineRow /> : null}
       {row.kind === "viewed-images" ? <ViewedImagesTimelineRow row={row} /> : null}
       {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}

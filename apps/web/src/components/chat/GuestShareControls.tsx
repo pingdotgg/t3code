@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -13,13 +14,13 @@ import {
 import { msg, T, useGT, plural, part } from "gt-react";
 import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
+import { Atom } from "effect/reactivity";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
-import { useQuietThreadProjection } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
-import { threadEnvironment } from "~/state/threads";
+import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
@@ -42,8 +43,15 @@ import { GuestMessageAttachments } from "./GuestMessageAttachments";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { guestShareDialog } from "./guestShareDialogState";
 
+const NO_THREAD = Atom.make(null);
+const selectGuestShare = (thread: EnvironmentThreadStructure | null) =>
+  thread?.projection.thread.guestShare ?? null;
+
 function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGuestShare | null {
-  return useQuietThreadProjection(threadRef)?.projection.thread.guestShare ?? null;
+  return useAtomValue(
+    threadRef === null ? NO_THREAD : environmentThreadDetails.quietThreadAtom(threadRef),
+    selectGuestShare,
+  );
 }
 
 export function GuestShareDialogHost() {
