@@ -357,6 +357,7 @@ const cleanupFixture = (
     let outboxStatus: string | null = null;
     let scheduledThreadIds: string[] = [];
     let branchPullRequests: Record<string, GitManager.GitBranchPullRequest> = {};
+    let duringPullRequestLookup: (cwd: string) => Effect.Effect<unknown> = () => Effect.void;
     let fullStatusCalls = 0;
     let statusCommands = 0;
     let gitInspections = 0;
@@ -516,11 +517,14 @@ const cleanupFixture = (
       Effect.provideService(GitManager.GitManager, {
         invalidateStatus: () => Effect.void,
         branchPullRequest: (input: { cwd: string; branch: string }) =>
-          Effect.sync(
-            () =>
-              branchPullRequests[`${input.cwd}#${input.branch}`] ??
-              branchPullRequests[input.branch] ??
-              null,
+          Effect.andThen(
+            duringPullRequestLookup(input.cwd),
+            Effect.sync(
+              () =>
+                branchPullRequests[`${input.cwd}#${input.branch}`] ??
+                branchPullRequests[input.branch] ??
+                null,
+            ),
           ),
         commitPullRequest: (input: { commit: string }) =>
           Effect.sync(
@@ -600,6 +604,9 @@ const cleanupFixture = (
       },
       setThreads: (next: typeof threads) => {
         threads = next;
+      },
+      setDuringPullRequestLookup: (next: typeof duringPullRequestLookup) => {
+        duringPullRequestLookup = next;
       },
       setBranchPullRequests: (next: typeof branchPullRequests) => {
         branchPullRequests = next;
@@ -1278,18 +1285,35 @@ it.live.each([
   ),
 );
 
-it.live("removes a task folder whose pull request merged in a tracked repository", () =>
+it.live.each([
+  {
+    name: "removes a task folder whose pull request merged in a tracked repository",
+    advances: false,
+  },
+  {
+    name: "keeps a task folder whose tracked checkout gains a pushed commit during the lookup",
+    advances: true,
+  },
+])("$name", ({ advances }) =>
   runCleanupTest(
     Effect.gen(function* () {
-      const { service, fs, repo, command, setTaskFolders, setThreads, setBranchPullRequests } =
-        yield* cleanupFixture({
-          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
-          worktreeOnMerge: true,
-          worktreeOnDelete: true,
-          worktreeUnchanged: false,
-          worktreeAfterDays: null,
-          worktreeSettledAfterDays: null,
-        });
+      const {
+        service,
+        fs,
+        repo,
+        command,
+        setTaskFolders,
+        setThreads,
+        setBranchPullRequests,
+        setDuringPullRequestLookup,
+      } = yield* cleanupFixture({
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        worktreeOnMerge: true,
+        worktreeOnDelete: true,
+        worktreeUnchanged: false,
+        worktreeAfterDays: null,
+        worktreeSettledAfterDays: null,
+      });
       const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
       yield* command(remote, ["init", "--bare", "-b", "main"]);
       yield* command(repo, ["remote", "add", "origin", remote]);
@@ -1362,8 +1386,28 @@ it.live("removes a task folder whose pull request merged in a tracked repository
         }),
       ]);
 
+      // An outside Git client commits and pushes to the branch after the pull request merged.
+      if (advances)
+        setDuringPullRequestLookup((cwd) =>
+          cwd === trackedCheckout
+            ? Effect.gen(function* () {
+                yield* fs.writeFileString(`${trackedCheckout}/tracked.txt`, "unmerged\n");
+                yield* command(trackedCheckout, ["commit", "-am", "later"]);
+                yield* command(trackedCheckout, ["push", "origin", "task"]);
+              }).pipe(Effect.orDie)
+            : Effect.void,
+        );
+
       const report = yield* service.runNow;
 
+      if (advances) {
+        expect(report.entries.find((entry) => entry.path === trackedCheckout)).toMatchObject({
+          outcome: "kept",
+          reason: "Commit changed since check",
+        });
+        expect(yield* fs.exists(trackedCheckout)).toBe(true);
+        return;
+      }
       expect(report.entries.find((entry) => entry.path === root)).toMatchObject({
         outcome: "removed",
       });
