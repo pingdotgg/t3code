@@ -344,7 +344,7 @@ const make = Effect.gen(function* () {
         decodedRule._tag === "Success" &&
         decodeResolvedKeybindingFromConfigExit(decodedRule.value)._tag === "Success"
       ) {
-        return { value: decodedRule.value, rule: decodedRule.value };
+        return { value: entry, rule: decodedRule.value };
       }
       return { value: entry, rule: null };
     });
