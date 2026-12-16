@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { withCodexAppServerClient } from "../../apps/server/src/provider/CodexProvider.ts";
-import { cases } from "./cases.ts";
+import { cases, hasPassingMajority } from "./cases.ts";
 
 const encode = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeSample = Schema.decodeUnknownEffect(
@@ -95,7 +95,9 @@ const command = Command.make(
     model: Flag.String("model"),
     out: Flag.String("out"),
     baseline: Flag.String("baseline").pipe(Flag.withDefault("")),
-    fixture: Flag.Literals("case", ["watching", "decision", "all"]).pipe(Flag.withDefault("all")),
+    fixture: Flag.Literals("case", [...cases.map(({ id }) => id), "all"]).pipe(
+      Flag.withDefault("all"),
+    ),
     samples: Flag.Int("samples").pipe(Flag.withDefault(3)),
   },
   Effect.fn("suggestions.run")(function* ({ model, out, baseline, fixture, samples }) {
@@ -133,6 +135,7 @@ const command = Command.make(
           .request("thread/sample", {
             threadId,
             expectedTurnId,
+            turnTrigger: "automation",
             prompt: PROMPT_SUGGESTION_INSTRUCTION,
             effort: "low",
           })
@@ -154,8 +157,7 @@ const command = Command.make(
     yield* fs.makeDirectory(out, { recursive: true });
     yield* fs.writeFileString(path.join(out, "results.json"), yield* encode(results));
     yield* fs.writeFileString(path.join(out, "summary.json"), yield* encode(summary));
-    if (summary.some((row) => row.passed * 2 <= row.samples))
-      throw new Error("Prompt suggestion eval failed.");
+    if (!summary.every(hasPassingMajority)) throw new Error("Prompt suggestion eval failed.");
   }, Effect.scoped),
 );
 

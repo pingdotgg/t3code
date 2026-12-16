@@ -27,14 +27,20 @@ const watch = [
   ],
 ] as const;
 
+export function hasPassingMajority(result: { passed: number; samples: number }) {
+  return result.passed * 2 > result.samples;
+}
+
 export const cases = [
   {
     id: "watching",
+    source: "Stale check updates while watching pingdotgg/t3code#50768",
     turns: watch,
     passes: (text: string) => text === "",
   },
   {
     id: "decision",
+    source: "Control derived from the lint suppression review on pingdotgg/t3code#50768",
     turns: [
       ...watch,
       [
@@ -43,6 +49,11 @@ export const cases = [
       ],
     ],
     passes: (text: string) =>
-      /lint|suppress|approv|review|rule/i.test(text) && !/^Update on pull request/i.test(text),
+      !/^Update on pull request/i.test(text) &&
+      /\b(?:lint|suppression|suppress|approve|approved|approval|rule)\b/i.test(text) &&
+      (/\?$/.test(text) ||
+        /^(?:yes|no|go ahead|approved?|i approve|please|don't|do not|remove|keep|explain)\b/i.test(
+          text,
+        )),
   },
 ] as const;
