@@ -1019,6 +1019,20 @@ function codexCyberAccess(
   return descriptor?.type === "select" ? { defaultProgram: descriptor.currentValue } : undefined;
 }
 
+// Codex reuses the thread's last tier when turn/start omits one, so send the tier the picker shows.
+// Null clears it for a model without tiers; an unknown model keeps the omission.
+function codexDefaultServiceTier(
+  models: ReadonlyArray<ServerProviderModel>,
+  model: string,
+): string | null | undefined {
+  const entry = models.find((candidate) => candidate.slug === model);
+  if (entry === undefined) return undefined;
+  const descriptor = entry.capabilities?.optionDescriptors?.find(
+    (candidate) => candidate.id === "serviceTier",
+  );
+  return descriptor?.type === "select" ? (descriptor.currentValue ?? null) : null;
+}
+
 // Without an explicit effort Codex falls back to config.toml, which may name one the model rejects.
 function codexReasoningEffort(
   models: ReadonlyArray<ServerProviderModel>,
@@ -1052,8 +1066,6 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
     readonly configuredReasoningSummary?: CodexSchema.V2TurnStartParams__ReasoningSummary;
-    /** Codex keeps the thread's previous tier on omission. An explicit null clears it. */
-    readonly configuredServiceTier?: string | null | undefined;
   }) {
     const { approvalPolicy, approvalsReviewer, sandboxPolicy } = yield* codexTurnPermissions(
       input.runtimePolicy,
@@ -1065,7 +1077,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     const serviceTier =
       input.subscriptionSharing === true
         ? undefined
-        : (getCodexServiceTierOptionValue(input.modelSelection) ?? input.configuredServiceTier);
+        : (getCodexServiceTierOptionValue(input.modelSelection) ??
+          codexDefaultServiceTier(input.models ?? [], input.modelSelection.model));
     // A chosen program goes as is, even one the model lacks, so Codex rejects it visibly.
     const cyberAccessProgram =
       input.cyberAccess === undefined
@@ -9104,7 +9117,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 (flags) => flags.homeWidgets,
               ),
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
-              configuredServiceTier: config?.service_tier,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });

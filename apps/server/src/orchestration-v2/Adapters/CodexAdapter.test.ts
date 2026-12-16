@@ -934,25 +934,39 @@ describe("CodexAdapter session lifecycle & initialize", () => {
 
 describe("CodexAdapter model, approvals, MCP & steering", () => {
   it.effect.each([
-    { selected: "priority", configured: null },
-    { selected: "default", configured: "fast" },
+    { selected: "priority", shown: "default" },
+    { selected: "default", shown: "priority" },
   ])(
-    "restores the configured service tier when a resumed turn drops the $selected override",
-    ({ selected, configured }) =>
+    "sends the tier the picker shows when a resumed turn drops the $selected override",
+    ({ selected, shown }) =>
       Effect.gen(function* () {
         const { thread, controller } = yield* openCodexHarness({
           scenario: "resume-service-tier",
-          client: {
-            onRequest: (method, _params, _ctrl, fallback) =>
-              method === "config/read"
-                ? Effect.succeed({ config: { service_tier: configured }, origins: {} })
-                : fallback(),
-          },
+          models: Effect.succeed<ReadonlyArray<ServerProviderModel>>([
+            {
+              slug: CODEX_TEST_MODEL_SELECTION.model,
+              name: CODEX_TEST_MODEL_SELECTION.model,
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "serviceTier",
+                    label: "Service Tier",
+                    type: "select",
+                    options: [
+                      { id: "default", label: "Standard" },
+                      { id: "priority", label: "Fast" },
+                    ],
+                    currentValue: shown,
+                  },
+                ],
+              },
+            },
+          ]),
         });
         yield* thread.turn("Start.", {
           modelSelection: {
             ...CODEX_TEST_MODEL_SELECTION,
-            model: "previous-model",
             options: [{ id: "serviceTier", value: selected }],
           },
         });
@@ -960,7 +974,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         yield* thread.turn("Continue.");
         const starts = controller.requests().filter((request) => request.method === "turn/start");
         assert.deepInclude(starts[0]?.params, { serviceTier: selected });
-        assert.deepInclude(starts[1]?.params, { serviceTier: configured });
+        assert.deepInclude(starts[1]?.params, { serviceTier: shown });
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
