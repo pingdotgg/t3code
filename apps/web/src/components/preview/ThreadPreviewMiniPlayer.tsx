@@ -122,7 +122,7 @@ function BrowserMiniPlayer({
   const recording =
     recordingTabIds.has(runtimeTabId) ||
     findActiveBrowserRecordingRuntimeTabId(threadRef, tabId) !== null;
-  const openPopout = useOpenBrowserPopout(threadRef, tabId, runtimeTabId);
+  const openPopout = useOpenBrowserPopout(threadRef, tabId, runtimeTabId, hostRef);
   const viewportKey = streamedSourceKey(
     threadRef,
     previewMiniPlayerSourceKey(browserMiniPlayerSource(tabId)),

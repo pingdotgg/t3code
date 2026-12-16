@@ -391,7 +391,8 @@ export function HostedBrowserWebview(props: {
     else void previewBridge?.goForward(runtimeTabId);
   };
 
-  const renderingActive = active || backgroundActivity || pictureInPicture || recordingActive;
+  // Keep compositing during the handoff from the mini-player until the first pop-out frame.
+  const renderingActive = shown || backgroundActivity || recordingActive;
   // Electron clips a guest's native surface at the window edge, so a hidden guest draws scaled to fit.
   const fitScale =
     active && lastRect

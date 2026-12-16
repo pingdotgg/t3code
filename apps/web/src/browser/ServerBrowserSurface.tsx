@@ -18,6 +18,7 @@ import {
   previewStreamHostSetupMessage,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type {
+  DesktopPreviewPopoutInput,
   EnvironmentId,
   PreviewStreamHostSetup,
   PreviewViewportSetting,
@@ -64,6 +65,7 @@ function createBrowserStream(
 }
 
 export interface ServerBrowserHandle {
+  readonly focus: () => void;
   readonly navigate: (url: string) => void;
   readonly history: (delta: -1 | 1) => void;
   readonly reload: (options?: { readonly ignoreCache?: boolean }) => void;
@@ -207,6 +209,7 @@ export function ServerBrowserSurface(props: {
   readonly tabId: string;
   readonly visible: boolean;
   readonly desktopTabId?: string | undefined;
+  readonly onAnnotationInput?: ((input: DesktopPreviewPopoutInput) => void) | undefined;
   readonly followSize?: boolean;
   readonly controlPosition?: "top" | "bottom";
   readonly onFirstFrame?: () => void;
@@ -224,6 +227,7 @@ export function ServerBrowserSurface(props: {
     tabId,
     visible,
     desktopTabId,
+    onAnnotationInput,
     followSize = true,
     controlPosition = "top",
     onFirstFrame,
@@ -335,9 +339,21 @@ export function ServerBrowserSurface(props: {
   const [capGeneration, setCapGeneration] = useState(0);
 
   // Keep clearInput stable: a new identity reconnects the stream.
-  const send = (input: PreviewStreamInput) => {
+  const send = useStableCallback((input: PreviewStreamInput) => {
+    // The desktop blocks remote input while its annotation overlay is open. Only the
+    // local picker can interact with that overlay, without disconnecting the viewer.
+    if (
+      onAnnotationInput &&
+      (input.type === "mouse" ||
+        input.type === "wheel" ||
+        input.type === "key" ||
+        input.type === "text")
+    ) {
+      if (controlRef.current?.controller === "you") onAnnotationInput(input);
+      return;
+    }
     clientRef.current?.send(input);
-  };
+  });
 
   const clearInput = () => {
     if (inputFrameRef.current !== null) view.cancelAnimationFrame(inputFrameRef.current);
@@ -465,6 +481,7 @@ export function ServerBrowserSurface(props: {
   useImperativeHandle(
     ref,
     () => ({
+      focus: focusInput,
       navigate: (url) => send({ type: "navigate", url }),
       history: (delta) => send({ type: "history", delta }),
       reload: (options) =>
@@ -472,7 +489,7 @@ export function ServerBrowserSurface(props: {
       stopLoading: () => send({ type: "stopLoading" }),
       viewport: (setting) => send({ type: "viewport", setting }),
     }),
-    [send],
+    [focusInput, send],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the canvas container's size, sends resizes to the stream and updates the frame cap

@@ -1483,7 +1483,11 @@ export interface DesktopPreviewBridge {
   readArtifact: (artifactId: string, maxBytes: number) => Promise<Uint8Array>;
   pictureInPicture: {
     onFrame: (listener: (frame: DesktopPreviewPopoutFrame) => void) => () => void;
-    input: (tabId: string, input: DesktopPreviewPopoutInput) => Promise<void>;
+    input: (
+      tabId: string,
+      input: DesktopPreviewPopoutInput,
+      annotationSessionId?: string,
+    ) => Promise<void>;
     open: (tabId: string) => Promise<void>;
     close: (tabId: string) => Promise<void>;
   };

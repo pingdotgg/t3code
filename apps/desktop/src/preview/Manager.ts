@@ -3120,9 +3120,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const pictureInPictureInput = Effect.fnUntraced(function* (
     tabId: string,
     input: DesktopPreviewPopoutInput,
+    annotationSessionId?: string,
   ) {
     const tab = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
-    if (!tab?.pictureInPicture || tab.serverTab || tab.webContentsId === null) return;
+    if (!tab || tab.webContentsId === null) return;
+    if (annotationSessionId !== undefined) {
+      const pick = (yield* Ref.get(pickSessionsRef)).get(tabId);
+      if (pick?.voiceSessionId !== annotationSessionId || input.type === "resize") return;
+    } else if (!tab.pictureInPicture || tab.serverTab) return;
     if (input.type === "resize") {
       yield* update(tabId, { viewerSize: { width: input.width, height: input.height } });
       return;
@@ -3903,6 +3908,7 @@ export class PreviewManager extends Context.Service<
     readonly pictureInPictureInput: (
       tabId: string,
       input: DesktopPreviewPopoutInput,
+      annotationSessionId?: string,
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly closePictureInPicture: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly startRecording: (

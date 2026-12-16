@@ -67,7 +67,7 @@ import { usePreviewStreamAccess } from "~/state/previewStream";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "~/keybindings";
 import { randomUUID } from "~/lib/utils";
@@ -93,7 +93,7 @@ import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable";
 import type { MessageResolver } from "~/i18n/messages";
 import { revealInFileExplorerLabel } from "./fileExplorerLabel";
 import { Badge } from "~/components/ui/badge";
-import { useBrowserPopout } from "~/browser/browserPopoutStore";
+import { type BrowserPopout, useBrowserPopout } from "~/browser/browserPopoutStore";
 import { Button } from "~/components/ui/button";
 import { useOpenBrowserPopout } from "./useOpenBrowserPopout";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
@@ -222,7 +222,7 @@ export function PreviewView(props: Props) {
       tabId={tabId}
       runtimeTabId={runtimeTabId}
       previewState={state}
-      popout={popout !== undefined}
+      popout={popout}
     />
   );
 }
@@ -240,7 +240,7 @@ function BrowserView({
   readonly tabId: string | null;
   readonly runtimeTabId: string | null;
   readonly previewState: ThreadPreviewState;
-  readonly popout: boolean;
+  readonly popout: BrowserPopout | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -280,10 +280,13 @@ function BrowserView({
         : findActiveBrowserRecordingRuntimeTabId(threadRef, tabId)
       : null;
   const snapshot = tabId ? (previewState.sessions[tabId] ?? null) : null;
-  const nativeServerTab = useRendersServerTabNatively(threadRef.environmentId, snapshot) && !popout;
+  const hostedOnDesktop = useRendersServerTabNatively(threadRef.environmentId, snapshot);
+  const nativeServerTab = hostedOnDesktop && !popout;
   const isServerTab = snapshot?.runtime === "server" && !nativeServerTab;
-  const streamed = isServerTab || popout;
+  const streamed = isServerTab || popout !== undefined;
   const serverOwnsRendering = snapshot?.runtime === "server";
+  const hasDesktopTools = previewBridge && tabId && (hostedOnDesktop || !serverOwnsRendering);
+  const desktopToolsReady = tabId && previewState.desktopByTabId[tabId]?.hasWebContents;
   const serverSurfaceRef = useRef<ServerBrowserHandle | null>(null);
   const serverSurfaceBoxRef = useRef<HTMLDivElement | null>(null);
   const [serverAspectRatio, setServerAspectRatio] = useState<number | null>(null);
@@ -404,6 +407,7 @@ function BrowserView({
   };
 
   const handleRefresh = () => {
+    if (serverInputDisabled) return;
     if (isServerTab) serverSurfaceRef.current?.reload();
     else if (previewBridge && runtimeTabId) void previewBridge.refresh(runtimeTabId);
   };
@@ -566,8 +570,16 @@ function BrowserView({
 
   const handlePictureInPicture = () => {
     if (!tabId) return;
-    usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource(tabId));
-    useRightPanelStore.getState().close(threadRef);
+    const host = popout?.floatHost ?? threadRef;
+    const source = browserMiniPlayerSource(
+      tabId,
+      host.threadId === threadRef.threadId ? undefined : threadRef.threadId,
+    );
+    usePreviewMiniPlayerStore.getState().open(host, source);
+    const panel = useRightPanelStore.getState();
+    const active = selectActiveRightPanelSurface(panel.byThreadKey, host);
+    if (!popout || (active?.kind === "preview" && active.resourceId === tabId)) panel.close(host);
+    popout?.close();
   };
 
   const desktopCall = (op: ((tabId: string) => Promise<void>) | undefined) => () => {
@@ -809,16 +821,17 @@ function BrowserView({
     );
   };
 
+  const cancelPick = () => {
+    if (!previewBridge || !runtimeTabId || !pickActiveRef.current) return;
+    pickActiveRef.current.cancelled = true;
+    void previewBridge.cancelPickElement(runtimeTabId).catch(() => undefined);
+  };
+
   const handlePickElement = () => {
     if (!previewBridge || !runtimeTabId) return;
-    if (pickActiveRef.current) {
-      pickActiveRef.current.cancelled = true;
-      void previewBridge.cancelPickElement(runtimeTabId).catch(() => undefined);
-      return;
-    }
+    if (pickActiveRef.current) return cancelPick();
     // Capture app focus before main moves it into guest webContents.
-    const previouslyFocused =
-      typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+    const previouslyFocused = view.document.activeElement as HTMLElement | null;
     const pickRequest = { cancelled: false };
     let submitted = false;
     pickActiveRef.current = pickRequest;
@@ -859,7 +872,8 @@ function BrowserView({
       if (pickRequest.cancelled) return;
       // Main's WebContents.focus() cannot move the embedder's DOM focus into a guest, so key
       // presses would stay in the app; only focusing the <webview> element hands them to the page.
-      focusPreviewWebview(runtimeTabId);
+      if (popout) serverSurfaceRef.current?.focus();
+      else focusPreviewWebview(runtimeTabId);
       const result = await bridge.pickElement(runtimeTabId, voice);
       if (!result || pickRequest.cancelled) return;
       // The accepted pick must survive further clicks, tab changes, and unmount; stop cancellation here.
@@ -1044,18 +1058,18 @@ function BrowserView({
         onStopLoading={handleStopLoading}
         onSubmit={(next) => void handleSubmitUrl(next)}
         onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
-        onCapture={previewBridge && tabId && !isServerTab ? handleCapture : undefined}
-        captureDisabled={!desktopOverlay || isUnreachable}
+        onCapture={hasDesktopTools ? handleCapture : undefined}
+        captureDisabled={!desktopToolsReady || isUnreachable}
         recording={recordingRuntimeTabId !== null}
         onPictureInPicture={
-          !popout && tabId && (isServerTab || previewBridge) ? handlePictureInPicture : undefined
+          tabId && (isServerTab || previewBridge) ? handlePictureInPicture : undefined
         }
         pictureInPictureDisabled={
           isUnreachable || (!isServerTab && !desktopOverlay?.hasWebContents)
         }
-        onPickElement={previewBridge && tabId && !streamed ? handlePickElement : undefined}
+        onPickElement={hasDesktopTools ? handlePickElement : undefined}
         pickActive={pickActive}
-        pickDisabled={!tabId || isUnreachable}
+        pickDisabled={!pickActive && (!desktopToolsReady || isUnreachable || serverInputDisabled)}
         pickDisabledReason={
           isUnreachable
             ? gt`Page didn't load. Pick is unavailable until the page renders`
@@ -1096,8 +1110,8 @@ function BrowserView({
               }
               deviceToolbarVisible={viewport._tag !== "fill"}
               onToggleDeviceToolbar={handleToggleDeviceToolbar}
-              poppedOut={popout}
-              onToggleWindow={popout ? () => view.close() : openPopout}
+              poppedOut={popout !== undefined}
+              onToggleWindow={popout?.close ?? openPopout}
             />
           ) : null
         }
@@ -1134,6 +1148,15 @@ function BrowserView({
                 key={runtimeTabId}
                 ref={serverSurfaceRef}
                 desktopTabId={serverOwnsRendering ? undefined : runtimeTabId}
+                onAnnotationInput={
+                  hostedOnDesktop && annotationVoice
+                    ? (input) => {
+                        void previewBridge?.pictureInPicture
+                          .input(runtimeTabId, input, annotationVoice.sessionId)
+                          .catch(() => undefined);
+                      }
+                    : undefined
+                }
                 environmentId={threadRef.environmentId}
                 threadId={threadRef.threadId}
                 tabId={snapshot.tabId}
@@ -1145,9 +1168,11 @@ function BrowserView({
                 visible={visible}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
-                onControl={(control) =>
-                  setServerControlledTabId(control?.controller === "you" ? runtimeTabId : null)
-                }
+                onControl={(control) => {
+                  const controlled = control?.controller === "you";
+                  setServerControlledTabId(controlled ? runtimeTabId : null);
+                  if (!controlled) cancelPick();
+                }}
                 onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "panel")}
                 // Stays connected under the empty state so a URL picked there reaches the page.
                 className="absolute inset-0 h-full w-full"

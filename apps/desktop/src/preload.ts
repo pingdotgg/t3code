@@ -552,8 +552,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         return () =>
           ipcRenderer.removeListener(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL, onFrame);
       },
-      input: (tabId, input) =>
-        ipcRenderer.invoke(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_INPUT_CHANNEL, { tabId, input }),
+      input: (tabId, input, annotationSessionId) =>
+        ipcRenderer.invoke(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_INPUT_CHANNEL, {
+          tabId,
+          input,
+          annotationSessionId,
+        }),
       open: (tabId) =>
         ipcRenderer.invoke(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_OPEN_CHANNEL, { tabId }),
       close: (tabId) =>

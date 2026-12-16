@@ -299,10 +299,18 @@ const openPictureInPicture = tabMethod(
 );
 const pictureInPictureInput = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_PICTURE_IN_PICTURE_INPUT_CHANNEL,
-  payload: Schema.Struct({ tabId: DesktopPreviewTabIdSchema, input: DesktopPreviewPopoutInput }),
+  payload: Schema.Struct({
+    tabId: DesktopPreviewTabIdSchema,
+    input: DesktopPreviewPopoutInput,
+    annotationSessionId: Schema.optional(Schema.String),
+  }),
   result: Schema.Void,
-  handler: Effect.fnUntraced(function* ({ tabId, input }) {
-    yield* (yield* PreviewManager.PreviewManager).pictureInPictureInput(tabId, input);
+  handler: Effect.fnUntraced(function* ({ tabId, input, annotationSessionId }) {
+    yield* (yield* PreviewManager.PreviewManager).pictureInPictureInput(
+      tabId,
+      input,
+      annotationSessionId,
+    );
   }),
 });
 const closePictureInPicture = tabMethod(

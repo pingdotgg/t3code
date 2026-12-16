@@ -2150,8 +2150,9 @@ describe("PreviewManager", () => {
           ...makeStillImage(),
           getSize: () => ({ width: 0, height: 0 }),
         });
+        const contents = makeTestStillImageWebContents(capturePage);
         fromId.mockReturnValue(
-          Object.assign(makeTestPreviewWebContents(capturePage), {
+          Object.assign(contents, {
             on: guest.on.bind(guest),
             once: guest.once.bind(guest),
             off: guest.off.bind(guest),
@@ -2164,13 +2165,22 @@ describe("PreviewManager", () => {
         );
         yield* manager.createTab("tab_1");
         yield* manager.registerWebview("tab_1", 42);
-        const pick = yield* manager.pickElement("tab_1").pipe(Effect.forkChild);
+        const sessionId = "popout-pick";
+        const pick = yield* manager
+          .pickElement("tab_1", { sessionId, shortcuts: [] })
+          .pipe(Effect.forkChild);
         yield* Deferred.await(started);
 
         const url = "https://example.com/#details";
         guest.emit("did-start-navigation", { url, isMainFrame: true, isSameDocument: true });
         yield* Effect.yieldNow;
         expect(pick.pollUnsafe()).toBeUndefined();
+
+        const input = { type: "text", text: "Check this section" } as const;
+        yield* manager.pictureInPictureInput("tab_1", input, sessionId);
+        expect(contents.debugger.sendCommand).toHaveBeenCalledWith("Input.insertText", {
+          text: input.text,
+        });
 
         const rect = { x: 10, y: 10, width: 100, height: 80 };
         ipc.emit(
@@ -2192,6 +2202,12 @@ describe("PreviewManager", () => {
           "attach",
         );
         expect((yield* Fiber.join(pick))?.annotation.comment).toBe("Check this section");
+        vi.mocked(contents.debugger.sendCommand).mockClear();
+        yield* manager.pictureInPictureInput("tab_1", input, sessionId);
+        expect(contents.debugger.sendCommand).not.toHaveBeenCalledWith(
+          "Input.insertText",
+          expect.anything(),
+        );
       }),
     ),
   );

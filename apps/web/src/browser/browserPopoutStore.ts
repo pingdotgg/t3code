@@ -7,6 +7,7 @@ export interface BrowserPopout {
   readonly key: string;
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string;
+  readonly floatHost: ScopedThreadRef;
   readonly window: Window;
   readonly content: HTMLElement;
   readonly popups: HTMLElement;
@@ -22,7 +23,12 @@ export function useBrowserPopout(runtimeTabId: string | null) {
   return useBrowserPopouts((windows) => windows.find((entry) => entry.key === runtimeTabId));
 }
 
-export async function openBrowserPopout(threadRef: ScopedThreadRef, tabId: string, key: string) {
+export async function openBrowserPopout(
+  threadRef: ScopedThreadRef,
+  tabId: string,
+  key: string,
+  floatHost: ScopedThreadRef,
+) {
   const existing = useBrowserPopouts.getState().find((entry) => entry.key === key);
   if (existing) return existing.reveal();
   if (opening.has(key)) return;
@@ -56,6 +62,7 @@ export async function openBrowserPopout(threadRef: ScopedThreadRef, tabId: strin
       key,
       threadRef,
       tabId,
+      floatHost,
       window: child,
       content: createPopoutContainer(child.document),
       popups: createPopoutContainer(child.document),
