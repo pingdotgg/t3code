@@ -28,11 +28,11 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
-import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -101,14 +101,69 @@ function withIdleOnlyClientPings(
     reader: Effect.gen(function* () {
       const reader = yield* socket.reader;
       const writer = yield* socket.writer;
-      const inbound = yield* Queue.unbounded<
-        Effect.Success<typeof reader.pull>,
-        Effect.Error<typeof reader.pull>
-      >();
+      type PullResult = Effect.Success<typeof reader.pull>;
+      type PullError = Effect.Error<typeof reader.pull>;
       let lastInboundNanos = clock.monotonicTimeNanosUnsafe();
       let firstPingSentNanos: bigint | undefined;
       let lastPingSentNanos: bigint | undefined;
       let closed = false;
+      let readyBatch: PullResult | undefined;
+      let terminalEffect: Effect.Effect<never, PullError> | undefined;
+      let consumerWaiter: ((effect: Effect.Effect<PullResult, PullError>) => void) | undefined;
+      let demandWaiter: ((effect: Effect.Effect<void>) => void) | undefined;
+
+      const wakeDemand = () => {
+        if (demandWaiter === undefined) return;
+        const wake = demandWaiter;
+        demandWaiter = undefined;
+        wake(Effect.void);
+      };
+
+      const failPull = (effect: Effect.Effect<never, PullError>) => {
+        terminalEffect ??= effect;
+        if (consumerWaiter !== undefined) {
+          const resume = consumerWaiter;
+          consumerWaiter = undefined;
+          resume(terminalEffect);
+        }
+      };
+
+      const waitForDemand = Effect.callback<void>((resume) => {
+        if (readyBatch === undefined || closed) return resume(Effect.void);
+        demandWaiter = resume;
+        return Effect.sync(() => {
+          if (demandWaiter === resume) demandWaiter = undefined;
+        });
+      });
+
+      const pullExit = Effect.exit(reader.pull);
+      const readerPump = Effect.gen(function* () {
+        for (;;) {
+          if (closed) return;
+          const exit = yield* pullExit;
+          if (Exit.isFailure(exit)) {
+            closed = true;
+            if (!Cause.hasInterruptsOnly(exit.cause)) {
+              failPull(Effect.failCause(exit.cause));
+            }
+            return;
+          }
+          if (closed) return;
+          lastInboundNanos = clock.monotonicTimeNanosUnsafe();
+          firstPingSentNanos = undefined;
+          lastPingSentNanos = undefined;
+          if (consumerWaiter !== undefined) {
+            const resume = consumerWaiter;
+            consumerWaiter = undefined;
+            resume(Effect.succeed(exit.value));
+            continue;
+          }
+          readyBatch = exit.value;
+          yield* waitForDemand;
+        }
+      });
+
+      const pumpFiber = yield* Effect.forkScoped(readerPump);
 
       // Only arm ping timeout once a Ping frame is actually sent, so suppressed
       // ticks or background-tab timer throttling never time out an unprobed socket.
@@ -122,15 +177,19 @@ function withIdleOnlyClientPings(
             );
             if (now >= timeoutAt) {
               closed = true;
+              readyBatch = undefined;
               options.onPingTimeout();
-              yield* Queue.fail(
-                inbound,
-                new Socket.SocketError({
-                  reason: new Socket.SocketReadError({
-                    cause: new Error("ping timeout"),
+              failPull(
+                Effect.fail(
+                  new Socket.SocketError({
+                    reason: new Socket.SocketReadError({
+                      cause: new Error("ping timeout"),
+                    }),
                   }),
-                }),
+                ),
               );
+              wakeDemand();
+              yield* Fiber.interrupt(pumpFiber);
               return;
             }
             const nextPingAt = (lastPingSentNanos ?? firstPingSentNanos) + intervalNanos;
@@ -154,33 +213,31 @@ function withIdleOnlyClientPings(
         }
       });
 
-      const readerPump = Effect.gen(function* () {
-        for (;;) {
-          const exit = yield* Effect.exit(reader.pull);
-          if (Exit.isFailure(exit)) {
-            closed = true;
-            yield* Queue.failCause(inbound, exit.cause);
-            return;
-          }
-          if (closed) return;
-          lastInboundNanos = clock.monotonicTimeNanosUnsafe();
-          firstPingSentNanos = undefined;
-          lastPingSentNanos = undefined;
-          if (!(yield* Queue.offer(inbound, exit.value))) return;
-        }
-      });
-
+      yield* Effect.forkScoped(pingLoop);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           closed = true;
-        }).pipe(Effect.andThen(Queue.shutdown(inbound))),
+          wakeDemand();
+        }),
       );
-      yield* Effect.forkScoped(pingLoop);
-      yield* Effect.forkScoped(readerPump);
 
       return {
         upgrade: reader.upgrade,
-        pull: Queue.take(inbound),
+        pull: Effect.callback<PullResult, PullError>((resume) => {
+          if (readyBatch !== undefined) {
+            const batch = readyBatch;
+            readyBatch = undefined;
+            wakeDemand();
+            return resume(Effect.succeed(batch));
+          }
+          if (terminalEffect !== undefined) {
+            return resume(terminalEffect);
+          }
+          consumerWaiter = resume;
+          return Effect.sync(() => {
+            if (consumerWaiter === resume) consumerWaiter = undefined;
+          });
+        }),
       };
     }),
     writer: socket.writer,

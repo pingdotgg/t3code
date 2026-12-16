@@ -67,9 +67,9 @@ export function getThreadShellIndexById(
   if (index === undefined) {
     const built = new Map<ThreadId, number>();
     for (let i = 0; i < threads.length; i += 1) {
-      const thread = threads[i]!;
-      if (!built.has(thread.id)) {
-        built.set(thread.id, i);
+      const id = threads[i]!.id;
+      if (!built.has(id)) {
+        built.set(id, i);
       }
     }
     threadShellIndexByIdCache.set(threads, built);
@@ -94,17 +94,14 @@ export function getThreadShellById(
   return index === -1 ? undefined : threads[index];
 }
 
-function recordShellArrayReplacement<T>(
-  previous: ReadonlyArray<T>,
-  next: ReadonlyArray<T>,
-  index: number,
-): void {
-  let transitions = shellArrayReplacements.get(previous);
-  if (transitions === undefined) {
-    transitions = new WeakMap();
-    shellArrayReplacements.set(previous, transitions);
+function findIndexById<T extends { readonly id: unknown }>(
+  items: ReadonlyArray<T>,
+  id: unknown,
+): number {
+  for (let i = 0; i < items.length; i += 1) {
+    if (items[i]!.id === id) return i;
   }
-  transitions.set(next, index);
+  return -1;
 }
 
 export function replaceShellArrayItem<T>(
@@ -114,7 +111,12 @@ export function replaceShellArrayItem<T>(
 ): ReadonlyArray<T> {
   const next = items.slice();
   next[index] = item;
-  recordShellArrayReplacement(items, next, index);
+  let transitions = shellArrayReplacements.get(items);
+  if (transitions === undefined) {
+    transitions = new WeakMap();
+    shellArrayReplacements.set(items, transitions);
+  }
+  transitions.set(next, index);
   return next;
 }
 
@@ -153,7 +155,7 @@ function removeById<T extends { readonly id: unknown }>(
   id: unknown,
 ): ReadonlyArray<T> {
   if (items.length === 0) return items;
-  const index = items.findIndex((candidate) => candidate.id === id);
+  const index = findIndexById(items, id);
   if (index === -1) return items;
   if (items.length === 1) return [];
   const next = items.slice();
@@ -285,9 +287,7 @@ export function applyShellStreamEvent(
       // repositoryIdentity while an earlier snapshot already resolved it.
       // Keep the prior identity for the same workspace root so multi-env
       // grouping does not split until a full snapshot refresh arrives.
-      const previousIndex = snapshot.projects.findIndex(
-        (project) => project.id === event.project.id,
-      );
+      const previousIndex = findIndexById(snapshot.projects, event.project.id);
       const previous = previousIndex === -1 ? undefined : snapshot.projects[previousIndex];
       const project = retainRepositoryIdentity(previous, event.project);
       if (previous !== undefined && sameData(previous, project)) {
@@ -409,19 +409,20 @@ function batchThreads(rows: ReadonlyArray<OrchestrationV2ThreadShell>) {
       return idx === undefined ? undefined : rows[idx];
     },
     set: (row: OrchestrationV2ThreadShell) => {
+      const id = row.id;
       if (byId !== undefined) {
-        byId.set(row.id, row);
+        byId.set(id, row);
         changed = true;
         return;
       }
-      const idx = rows.length === 0 ? undefined : getThreadShellIndexById(rows).get(row.id);
+      const idx = rows.length === 0 ? undefined : getThreadShellIndexById(rows).get(id);
       if (idx === undefined) {
-        materialize().set(row.id, row);
+        materialize().set(id, row);
         changed = true;
         return;
       }
       overrides ??= new Map();
-      overrides.set(row.id, { index: idx, row });
+      overrides.set(id, { index: idx, row });
       changed = true;
     },
     remove: (id: ThreadId) => {

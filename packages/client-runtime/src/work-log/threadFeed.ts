@@ -31,6 +31,7 @@ import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
   contextCompactionLabel,
+  isCommandCompletion,
   liveThoughtLine,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
@@ -90,6 +91,7 @@ import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import {
   compactDynamicToolOutput,
+  homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
   mcpAppFromToolItem,
@@ -201,6 +203,13 @@ type RawThreadFeedEntry = (
       readonly render: HtmlRenderReference;
     }
   | {
+      readonly type: "home-widget";
+      readonly id: string;
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly widgetId: string;
+    }
+  | {
       readonly type: "sent-message";
       readonly id: string;
       readonly createdAt: string;
@@ -234,7 +243,10 @@ export function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | und
 }
 
 type ThreadFeedEntryContent =
-  | Extract<RawThreadFeedEntry, { type: "message" | "html-render" | "sent-message" | "mcp-app" }>
+  | Extract<
+      RawThreadFeedEntry,
+      { type: "message" | "html-render" | "home-widget" | "sent-message" | "mcp-app" }
+    >
   | {
       readonly type: "activity-group";
       readonly agentToggle?: {
@@ -1216,6 +1228,7 @@ function isEmptyMessage(entry: RawThreadFeedEntry): boolean {
 function groupAdjacentActivities(
   entries: ReadonlyArray<RawThreadFeedEntry>,
   childrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>,
+  activeAttemptId: RunAttemptId | undefined,
   onRestart?: (entryIndex: number, groupedLength: number) => void,
 ): ThreadFeedEntry[] {
   const grouped: ThreadFeedEntry[] = [];
@@ -1280,7 +1293,9 @@ function groupAdjacentActivities(
       entry.activity.workEntry.questionAnswer !== undefined ||
       entry.activity.projectedItem.item.type === "compaction" ||
       entry.activity.projectedItem.item.type === "handoff" ||
-      entry.activity.projectedItem.item.type === "notification";
+      (entry.activity.projectedItem.item.type === "notification" &&
+        (entry.activity.attemptId !== activeAttemptId ||
+          !isCommandCompletion(entry.activity.projectedItem.item)));
     if (
       isStandaloneActivity ||
       entry.activity.prominent ||
@@ -1461,6 +1476,7 @@ function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): R
   }
   return entry.type === "activity-group" ||
     entry.type === "html-render" ||
+    entry.type === "home-widget" ||
     entry.type === "sent-message" ||
     entry.type === "mcp-app"
     ? (entry.runId ?? runlessKey)
@@ -1926,6 +1942,7 @@ function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLate
 function staysOutOfFold(entry: ThreadFeedEntry): boolean {
   return (
     entry.type === "html-render" ||
+    entry.type === "home-widget" ||
     entry.type === "sent-message" ||
     entry.type === "mcp-app" ||
     (entry.type === "activity-group" &&
@@ -1933,7 +1950,7 @@ function staysOutOfFold(entry: ThreadFeedEntry): boolean {
         (activity) =>
           activity.prominent ||
           activity.workEntry.questionAnswer !== undefined ||
-          activity.projectedItem.item.type === "notification" ||
+          (activity.projectedItem.item.type === "notification" && entry.activities.length === 1) ||
           activity.projectedItem.item.type === "handoff" ||
           // A child still working outlives its settled launching run;
           // its group stays visible while any member is live.
@@ -2083,12 +2100,21 @@ function isSteerMessage(message: ThreadFeedMessage): boolean {
   );
 }
 
-function startsResponse(entry: ThreadFeedEntry): boolean {
-  return (
-    (entry.type === "message" && entry.message.role === "user" && !isSteerMessage(entry.message)) ||
-    (entry.type === "activity-group" &&
-      entry.activities.some((activity) => activity.projectedItem.item.type === "notification"))
-  );
+function startsResponse(feed: ReadonlyArray<ThreadFeedEntry>, index: number): boolean {
+  const entry = feed[index]!;
+  if (entry.type === "message") {
+    return entry.message.role === "user" && !isSteerMessage(entry.message);
+  }
+  if (entry.type !== "activity-group") return false;
+  return entry.activities.some((activity, activityIndex) => {
+    const item = activity.projectedItem.item;
+    if (item.type !== "notification") return false;
+    // A report delivered during a turn doesn't start a new response. A wake after the answer does.
+    if (!isCommandCompletion(item)) return true;
+    if (activityIndex > 0) return false;
+    const previous = feed[index - 1];
+    return !previous || feedEntryRunId(previous) !== entry.runId;
+  });
 }
 
 function zenAnswerMessageIds(
@@ -2117,7 +2143,7 @@ function zenAnswerMessageIds(
       entry.type === "message" && entry.message.role === "assistant" ? entry.message : null;
     if (candidate !== null && reply !== null) keptAnswers.add(candidate);
     candidate = null;
-    if (answering && startsResponse(entry)) answeringFrom = index + 1;
+    if (answering && startsResponse(feed, index)) answeringFrom = index + 1;
     if (entry.type === "message" && entry.message.role === "user") {
       userMessages += 1;
       awaitingReply = isSteerMessage(entry.message);
@@ -2152,7 +2178,7 @@ function zenAnswerMessageIds(
 function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): string | null {
   for (let index = feed.length - 1; index >= 0; index -= 1) {
     const entry = feed[index]!;
-    if (startsResponse(entry)) return null;
+    if (startsResponse(feed, index)) return null;
     const texts =
       entry.type === "message"
         ? entry.message.role === "assistant"
@@ -3034,7 +3060,7 @@ function appendActivityGroupRows(
   for (const activity of activities) {
     const item = activity.projectedItem.item;
     const severeProviderError = item.type === "error" && item.status === "failed";
-    if (!activity.prominent && !severeProviderError && item.type !== "notification") {
+    if (!activity.prominent && !severeProviderError) {
       groupableRun.push(activity);
       continue;
     }
@@ -3070,7 +3096,10 @@ function appendToolGroupRows(
   );
   const active = latestActiveActivity !== undefined;
   const live = activeTail || active;
-  const latestActivity = latestActiveActivity ?? activities.at(-1)!;
+  const latestActivity =
+    latestActiveActivity ??
+    activities.findLast((activity) => activity.projectedItem.item.type !== "notification") ??
+    activities.at(-1)!;
   const shimmer = activeTail && (active || latestActivity.status === "success");
   const singleActivity = activities.length === 1 ? latestActivity : null;
   const groupSummary = summarizeToolGroup(
@@ -3310,7 +3339,8 @@ function itemThreadWideFacts(item: OrchestrationV2TurnItem) {
   const compactPromptRunId =
     item.runId !== null &&
     item.type === "user_message" &&
-    isCompactionCommandMessage({ role: "user", ...item })
+    item.attachments.length === 0 &&
+    isCompactionCommandMessage({ role: "user", text: item.text, attachments: item.attachments })
       ? item.runId
       : null;
   const compactedRunId = item.runId !== null && item.type === "compaction" ? item.runId : null;
@@ -3400,12 +3430,13 @@ export function buildThreadFeed(
   ) {
     return previous.feed;
   }
+  const hasAttempts = (options?.attempts?.length ?? 0) > 0;
   let attemptByRootNodeId:
     | Map<OrchestrationV2ExecutionNode["id"], OrchestrationV2RunAttempt>
     | undefined;
   let nodeById: Map<OrchestrationV2ExecutionNode["id"], OrchestrationV2ExecutionNode> | undefined;
   const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null => {
-    if (item.nodeId === null || item.runId === null) return null;
+    if (!hasAttempts || item.nodeId === null || item.runId === null) return null;
     if (attemptByRootNodeId === undefined) {
       attemptByRootNodeId = new Map();
       for (const attempt of options?.attempts ?? []) {
@@ -3416,13 +3447,20 @@ export function buildThreadFeed(
         nodeById.set(node.id, node);
       }
     }
-    let nodeId: OrchestrationV2ExecutionNode["id"] | null = item.nodeId;
-    const visited = new Set<OrchestrationV2ExecutionNode["id"]>();
+    const firstAttempt = attemptByRootNodeId.get(item.nodeId);
+    if (firstAttempt?.runId === item.runId) return firstAttempt.id;
+    let node = nodeById!.get(item.nodeId);
+    if (node === undefined) return null;
+    const firstRootAttempt = attemptByRootNodeId.get(node.rootNodeId);
+    if (firstRootAttempt?.runId === item.runId) return firstRootAttempt.id;
+    let nodeId = node.parentNodeId;
+    if (nodeId === null) return null;
+    const visited = new Set<OrchestrationV2ExecutionNode["id"]>([item.nodeId]);
     while (nodeId !== null && !visited.has(nodeId)) {
       visited.add(nodeId);
       const directAttempt = attemptByRootNodeId.get(nodeId);
       if (directAttempt?.runId === item.runId) return directAttempt.id;
-      const node = nodeById!.get(nodeId);
+      node = nodeById!.get(nodeId);
       if (node === undefined) return null;
       const rootAttempt = attemptByRootNodeId.get(node.rootNodeId);
       if (rootAttempt?.runId === item.runId) return rootAttempt.id;
@@ -3485,20 +3523,23 @@ export function buildThreadFeed(
     // before its provider started has no such row, so it keeps the interrupted one.
     const builtCompactPromptRunIds = new Set<RunId>();
     const builtCompactedRunIds = new Set<RunId>();
-    for (const { item } of visibleTurnItems) {
+    for (let i = 0; i < visibleTurnItems.length; i += 1) {
+      const item = visibleTurnItems[i]!.item;
       if (item.type === "user_input_request" && item.questionAnswer) {
         builtFoldedAnswers.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
       } else if (item.type === "subagent" && item.origin === "app_owned" && item.runId !== null) {
-        const children = builtDelegatedChildren.get(item.runId) ?? new Set<string>();
-        children.add(item.subagentId);
-        builtDelegatedChildren.set(item.runId, children);
-      }
-      if (item.runId !== null) {
-        if (item.type === "user_message" && isCompactionCommandMessage({ role: "user", ...item })) {
-          builtCompactPromptRunIds.add(item.runId);
-        } else if (item.type === "compaction") {
-          builtCompactedRunIds.add(item.runId);
-        }
+        const children = builtDelegatedChildren.get(item.runId);
+        if (children !== undefined) children.add(item.subagentId);
+        else builtDelegatedChildren.set(item.runId, new Set([item.subagentId]));
+      } else if (
+        item.type === "user_message" &&
+        item.runId !== null &&
+        item.attachments.length === 0 &&
+        isCompactionCommandMessage({ role: "user", text: item.text, attachments: item.attachments })
+      ) {
+        builtCompactPromptRunIds.add(item.runId);
+      } else if (item.type === "compaction" && item.runId !== null) {
+        builtCompactedRunIds.add(item.runId);
       }
     }
     foldedAnswerRunIdByMessageId = builtFoldedAnswers;
@@ -3519,7 +3560,9 @@ export function buildThreadFeed(
     setsEqual(previous.compactPromptRunIds, compactPromptRunIds) &&
     setsEqual(previous.compactedRunIds, compactedRunIds)
   ) {
-    const firstChanged = firstChangedIndex(previous.rows, visibleTurnItems);
+    const firstChanged =
+      getProjectionArrayReplacementIndex(previous.rows, visibleTurnItems) ??
+      firstChangedIndex(previous.rows, visibleTurnItems);
     restartIndex = previous.restarts.length - 1;
     while (restartIndex >= 0 && previous.restarts[restartIndex]!.row > firstChanged) {
       restartIndex -= 1;
@@ -3581,6 +3624,24 @@ export function buildThreadFeed(
         createdAt,
         runId: item.runId,
         render,
+      };
+      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      entries.push(entry);
+      entryRows.push(index);
+      continue;
+    }
+    const homeWidgetId =
+      item.type === "dynamic_tool" && item.status === "completed"
+        ? homeWidgetIdFromToolItem(item)
+        : undefined;
+    if (homeWidgetId !== undefined) {
+      const entry: RawThreadFeedEntry = {
+        type: "home-widget",
+        id: `home-widget:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+        historyEndOrdinal: item.ordinal,
+        createdAt,
+        runId: item.runId,
+        widgetId: homeWidgetId,
       };
       projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
       entries.push(entry);
@@ -3713,6 +3774,7 @@ export function buildThreadFeed(
   const grouped = groupAdjacentActivities(
     entries,
     delegatedChildrenByRun,
+    options?.attempts?.findLast((attempt) => attempt.status === "running")?.id,
     // Anchored messages shift entries away from their rows; such a build is not reused.
     anchoredMessages.length > 0
       ? undefined
