@@ -14168,5 +14168,6 @@
     ["title"],
     "”."
   ],
-  "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file."
+  "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
+  "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill."
 }

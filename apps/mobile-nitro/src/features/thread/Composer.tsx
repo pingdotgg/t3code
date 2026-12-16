@@ -894,6 +894,7 @@ export const Composer = memo(function Composer(props: {
       const range = selection.current;
       if (
         !editable ||
+        draftLoaders.get(composerKey)?.selection !== selection ||
         input.key !== composerKey ||
         input.cwd !== cwd ||
         draftRef.current !== input.text ||
@@ -918,6 +919,17 @@ export const Composer = memo(function Composer(props: {
         input.trigger.rangeEnd,
         `${input.instructions}\n`,
       );
+      if (!assistantCitationDraftWithinLimit(result.text)) {
+        void showAlert(
+          m(
+            msg(
+              "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.",
+            ),
+          ),
+          "",
+        );
+        return;
+      }
       replaceDraft(result.text, result.cursor);
     };
   });

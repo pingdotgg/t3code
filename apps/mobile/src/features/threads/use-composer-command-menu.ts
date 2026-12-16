@@ -27,7 +27,10 @@ import {
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { environmentComposerContext } from "../../lib/composerContext";
+import {
+  assistantCitationDraftWithinLimit,
+  environmentComposerContext,
+} from "../../lib/composerContext";
 import { uuidv4 } from "../../lib/uuid";
 import {
   type ComposerDraftInsertion,
@@ -631,6 +634,12 @@ export function useComposerCommandMenu({
         input.trigger.rangeEnd,
         `${input.instructions}\n`,
       );
+      if (!assistantCitationDraftWithinLimit(next.text)) {
+        Dialog.alert(
+          gt`These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.`,
+        );
+        return;
+      }
       setSelection({ start: next.cursor, end: next.cursor });
       onChangeDraftMessage(next.text);
     },
