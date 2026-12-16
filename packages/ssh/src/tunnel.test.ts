@@ -1500,6 +1500,37 @@ const canBind = (port) =>
       assert.equal(yield* readServerVersion, "0.1.6");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect.skipIf(windowsHost)(
+    "adopts a healthy external server before downloading a different release",
+    () =>
+      Effect.gen(function* () {
+        const script = yield* captureLauncherFor({ archiveVersion: "1.2.4" });
+        const pairingScript = yield* captureLauncherFor({ archiveVersion: "1.2.4" }, "pairing");
+        // The host took over after the managed server exited, leaving its old PID on disk.
+        const result = runLauncher(script, {
+          archive: true,
+          hostT3: true,
+          recordedKind: "managed",
+          recordedServer: { pid: 99_999_999 },
+          pairingScript,
+        });
+        assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
+        assert.include(result.events, "probe 4888 0");
+        assert.include(result.events, "pairing host");
+        assert.equal(result.pairingOutput, '{"credential":"host"}');
+        assert.notInclude(result.events, "download");
+
+        const managed = runLauncher(script, {
+          archive: true,
+          hostT3: true,
+          recordedKind: "managed",
+          allowFailure: true,
+        });
+        assert.equal(managed.status, 1);
+        assert.include(managed.events, "download");
+      }),
+  );
 });
 
 describe("SSH launch during desktop update", () => {
