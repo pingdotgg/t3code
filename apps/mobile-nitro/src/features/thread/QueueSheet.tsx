@@ -51,7 +51,6 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { loadComposerDraft } from "./Composer.tsx";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -163,7 +162,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           : entry.run.modelSelection,
       });
       if (!begun) return;
-      loadComposerDraft(target, originalText);
       uikit().dismissSheet();
       return;
     }
