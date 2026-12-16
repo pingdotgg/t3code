@@ -345,33 +345,29 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
   reconcile();
 }
 
+// Counts picks per thread, so a send releases only its own pick and never an identical later one.
+const runtimeModePickCounts = new Map<string, number>();
+
 /** The permissions the next message saves on the thread before it runs. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
+  const key = `${ref.environmentId}:${ref.threadId}`;
+  runtimeModePickCounts.set(key, (runtimeModePickCounts.get(key) ?? 0) + 1);
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
 }
 
-// One send at a time per thread: a send's runtime-mode check must see the mode an earlier send
-// saved, and the projection can still lag that save when its command succeeds.
-const threadDeliveries = new Map<
-  string,
-  { tail: Promise<unknown>; savedRuntimeMode?: RuntimeMode }
->();
+// One send at a time per thread, so a send's permission save lands before the next send's.
+const threadDeliveries = new Map<string, Promise<unknown>>();
 
-function enqueueDelivery<A>(
-  ref: ThreadRef,
-  run: (lane: { savedRuntimeMode?: RuntimeMode }) => Promise<A>,
-): Promise<A> {
+function enqueueDelivery<A>(ref: ThreadRef, run: () => Promise<A>): Promise<A> {
   const key = `${ref.environmentId}:${ref.threadId}`;
-  const lane = threadDeliveries.get(key) ?? { tail: Promise.resolve() };
-  const result = lane.tail.then(() => run(lane));
+  const result = (threadDeliveries.get(key) ?? Promise.resolve()).then(run);
   const tail = result.then(
     () => undefined,
     () => undefined,
   );
-  lane.tail = tail;
-  threadDeliveries.set(key, lane);
+  threadDeliveries.set(key, tail);
   void tail.then(() => {
-    if (lane.tail === tail) threadDeliveries.delete(key);
+    if (threadDeliveries.get(key) === tail) threadDeliveries.delete(key);
   });
   return result;
 }
@@ -472,26 +468,17 @@ export function sendMessage(
         ...(input.freshContext ? { freshContext: true } : {}),
       },
     });
-  const deliver = async (lane: { savedRuntimeMode?: RuntimeMode }) => {
-    const threadRuntimeMode =
-      appAtomRegistry.get(environmentThreadDetails.threadAtom(input))?.projection.thread
-        .runtimeMode ?? thread.projection.thread.runtimeMode;
-    if (
-      settings.runtimeMode !== undefined &&
-      (runtimeMode !== threadRuntimeMode ||
-        (lane.savedRuntimeMode !== undefined && runtimeMode !== lane.savedRuntimeMode))
-    ) {
+  const pickCount = runtimeModePickCounts.get(`${input.environmentId}:${input.threadId}`);
+  const deliver = async () => {
+    // Every explicit pick is saved: the projection can lag an earlier save, so it cannot say
+    // whether this one is needed.
+    if (settings.runtimeMode !== undefined) {
       const saved = await saveRuntimeMode();
       if (saved._tag !== "Success") return saved;
-      lane.savedRuntimeMode = runtimeMode;
-    }
-    // The thread holds the pick now; drop it so later changes from other clients show.
-    if (settings.runtimeMode !== undefined) {
-      updateComposerSettings(input, ({ runtimeMode: current, ...rest }) =>
-        current === settings.runtimeMode || current === undefined
-          ? rest
-          : { ...rest, runtimeMode: current },
-      );
+      // The thread holds the pick now; drop it so later changes from other clients show.
+      if (runtimeModePickCounts.get(`${input.environmentId}:${input.threadId}`) === pickCount) {
+        updateComposerSettings(input, ({ runtimeMode: _released, ...rest }) => rest);
+      }
     }
     if (input.compactFirst) {
       const compacted = await compact();
