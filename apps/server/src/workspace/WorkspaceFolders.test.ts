@@ -181,6 +181,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         "src/svc/.git",
         "tree",
         ".hidden/.git",
+        ".cache/inner/.git",
         "node_modules/.git",
         "../outside/.git",
       ]) {
@@ -280,6 +281,13 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           },
           { path: outside, name: "outside", isGitRepository: true, source: "code-workspace" },
           { path: path.join(root, padded), name: "🚀", isGitRepository: true, source: "child" },
+          // A dot-folder that owns its `.git` is a repository; one without is not looked inside.
+          {
+            path: path.join(root, ".hidden"),
+            name: ".hidden",
+            isGitRepository: true,
+            source: "child",
+          },
           {
             path: path.join(root, cut),
             name: "a".repeat(127),
@@ -577,6 +585,8 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             },
           ],
         };
+        // A lookup on the empty table first, so the write has to clear what it learned.
+        assert.isNull(yield* taskFolders.findContaining(path.join(taskRoot, "app")));
         yield* taskFolders.put(taskFolder);
         const expected = {
           folders: [
