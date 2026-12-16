@@ -155,8 +155,8 @@ const Row = (h: H, label: string, value: string) =>
     .key(label)
     .class("grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3")
     .children(
-      h.span.class("text-muted-foreground").children(label),
-      h.span.class("min-w-0 text-foreground tabular-nums").children(value),
+      h.dt.class("text-muted-foreground").children(label),
+      h.dd.class("min-w-0 text-foreground tabular-nums").children(value),
     );
 
 interface Segment {
@@ -227,7 +227,7 @@ const SegmentDetails = (h: H, context: LimitsContext, segment: Segment) => {
             )
         : null,
     ),
-    h.div
+    h.dl
       .class("flex flex-col gap-1 border-t border-border/60 pt-2.5")
       .children(
         account.plan ? Row(h, m(msg({ context: "subscription plan" })`Plan`), account.plan) : null,
@@ -241,7 +241,7 @@ const SegmentDetails = (h: H, context: LimitsContext, segment: Segment) => {
             )
           : null,
       ),
-    h.div
+    h.dl
       .class("flex flex-col gap-1 border-t border-border/60 pt-2.5")
       .children(
         Row(
