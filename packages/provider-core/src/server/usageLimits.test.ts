@@ -111,4 +111,14 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
   });
+
+  it("replaces the revoked-access placeholder with a failed probe once access is granted again", () => {
+    const revoked = { checkedAt, windows: [], needsUsageAccess: true } as const;
+    const failed = {
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      windows: [],
+      unavailable: { reason: "probeFailed" },
+    } as const;
+    expect(resolveUsageLimitsAfterProbe({ published: revoked, probed: failed })).toBe(failed);
+  });
 });
