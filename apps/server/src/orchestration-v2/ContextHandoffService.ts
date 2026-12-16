@@ -21,6 +21,7 @@ import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
   handoffByteCap,
+  handoffState,
   handoffCoverage,
   historicalMessage,
   limitCommandOutput,
@@ -634,6 +635,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         ...input,
         threadId: input.sourceThreadId ?? input.threadId,
       });
+      const state = handoffState(input.items.flatMap((item) => ("skipped" in item ? [] : [item])));
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           if ("skipped" in item) return [];
@@ -647,7 +649,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
                 },
               ];
         }),
-        coverage,
+        coverage: state === "" ? coverage : `${coverage}\n${state}`,
         budget: historyBudget,
       });
       observe?.("handoff", input.items, selected.messages);
@@ -666,6 +668,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         history: {
           messages: selected.messages,
           coverage,
+          ...(state === "" ? {} : { state }),
           omittedItems: selected.omittedItems,
           omittedItemIds: selected.omittedItemIds,
         },

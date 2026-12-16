@@ -92,10 +92,18 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         .map((handoff) => handoff.summaryText)
         .join("\n\n"),
     );
-    const fullCoverage =
+    const withOldContext =
       oldContext && historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget
         ? `${coverage}\n${oldContext}`
         : coverage;
+    // The state block leads the history so it outlives truncation; a small window drops it before history.
+    const state = quoteSlashCommands(
+      pending.findLast((handoff) => handoff.history?.state)?.history?.state ?? "",
+    );
+    const fullCoverage =
+      state !== "" && historyCost([], `${withOldContext}\n${state}`) + 512 <= budget / 2
+        ? `${withOldContext}\n${state}`
+        : withOldContext;
     const selected = selectHistory({
       messages,
       coverage: fullCoverage,

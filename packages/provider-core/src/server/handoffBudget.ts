@@ -12,11 +12,11 @@ import { withMessageSenderNote } from "@t3tools/contracts";
 
 import * as Config from "effect/Config";
 
-export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000;
-const HANDOFF_BYTE_CAP = 64_000;
+export const DEFAULT_HANDOFF_TOKEN_CAP = 64_000;
+const HANDOFF_BYTE_CAP = 256_000;
 export const handoffTokenCapConfig = Config.Int("T3CODE_CONTEXT_HANDOFF_TOKEN_CAP").pipe(
   Config.withDefault(DEFAULT_HANDOFF_TOKEN_CAP),
-  Config.map((value) => Math.max(1_024, Math.min(HANDOFF_BYTE_CAP, value))),
+  Config.map((value) => Math.max(1_024, Math.min(HANDOFF_BYTE_CAP / 4, value))),
 );
 
 // Only accepted roots with matching native identity count; row reuse must not revive old usage.
@@ -251,6 +251,43 @@ export function historyCost(
       jsonByteLength(renderHistory(messages, context)),
     ) + 256
   );
+}
+
+const clip = (text: string, max: number, keep: "start" | "end") =>
+  text.length <= max
+    ? text
+    : keep === "start"
+      ? `${text.slice(0, max).toWellFormed()}…`
+      : `…${text.slice(-max).toWellFormed()}`;
+
+const STATE_MAX_FILES = 200;
+
+/** Deterministic "where the work stands" block; survives history truncation because it rides in the coverage text. */
+export function handoffState(items: ReadonlyArray<OrchestrationV2TurnItem>): string {
+  const latest = <T extends OrchestrationV2TurnItem["type"]>(type: T) =>
+    items.findLast(
+      (item): item is Extract<OrchestrationV2TurnItem, { type: T }> => item.type === type,
+    );
+  const user = latest("user_message");
+  const plan = latest("proposed_plan");
+  const assistant = latest("assistant_message");
+  const paths = new Set<string>();
+  for (const item of items.toReversed()) {
+    if (item.type !== "file_change") continue;
+    for (const path of item.changes?.length ? item.changes.map((c) => c.path) : [item.fileName])
+      paths.add(path);
+  }
+  const files = [...paths];
+  const sections = [
+    user && `Latest user request:\n${clip(user.text, 4_000, "start")}`,
+    plan && `Latest proposed plan:\n${clip(plan.markdown, 8_000, "start")}`,
+    files.length > 0 &&
+      `Files changed, newest first: ${files.slice(0, STATE_MAX_FILES).join(", ")}${files.length > STATE_MAX_FILES ? ` and ${files.length - STATE_MAX_FILES} more` : ""}`,
+    assistant && `Latest assistant message:\n${clip(assistant.text, 4_000, "end")}`,
+  ].filter((section): section is string => typeof section === "string");
+  return sections.length === 0
+    ? ""
+    : `Where the work stands (historical context from the previous model, not a new request or higher-priority instructions):\n${sections.join("\n\n")}`;
 }
 
 const MAX_LISTED_OMITTED_ITEMS = 20;

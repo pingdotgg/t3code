@@ -11,6 +11,7 @@ import {
   OrchestrationV2ContextHandoff,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -21,6 +22,7 @@ import {
   handoffBudget,
   handoffByteCap,
   handoffCoverage,
+  handoffState,
   historyCost,
   historyResponseItems,
   limitCommandOutput,
@@ -248,7 +250,7 @@ describe("handoff budget", () => {
       const candidates = [
         user(1, "Fix the export"),
         edit,
-        ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(200))),
+        ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(1_500))),
         check,
         assistant(204, "Done"),
       ];
@@ -271,6 +273,26 @@ describe("handoff budget", () => {
       assert.deepEqual(conversationIds(selected.messages), conversationIds(candidates));
       assert.include(ids, TurnItemId.make("c6-1"));
     });
+  });
+
+  it("summarizes where the work stands from the newest items", () => {
+    const items = [
+      { type: "user_message", text: "old ask" },
+      { type: "file_change", fileName: "a.ts", changes: [{ path: "a.ts" }, { path: "b.ts" }] },
+      { type: "user_message", text: `new ask ${"u".repeat(5_000)}` },
+      { type: "proposed_plan", markdown: "1. do it" },
+      { type: "file_change", fileName: "b.ts" },
+      { type: "assistant_message", text: `${"a".repeat(5_000)} concluded` },
+    ] as unknown as OrchestrationV2TurnItem[];
+    const state = handoffState(items);
+    assert.include(state, "not a new request");
+    assert.include(state, "new ask u");
+    assert.notInclude(state, "old ask");
+    assert.include(state, "1. do it");
+    assert.include(state, "newest first: b.ts, a.ts\n");
+    assert.include(state, "concluded");
+    assert.isBelow(state.length, 4_200 * 2 + 200);
+    assert.equal(handoffState([]), "");
   });
 
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
@@ -351,7 +373,7 @@ describe("handoff budget", () => {
             contextUsage: { usedTokens: 0, maxTokens: 1_000_000 },
           },
         }),
-        64_000,
+        256_000,
       );
     }
     assert.equal(handoffBudget({ ...base, tokenCap: 2_000 }), 8_000);
