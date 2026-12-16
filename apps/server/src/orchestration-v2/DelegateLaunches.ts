@@ -308,17 +308,24 @@ function modelBlocked({ modelResets }: Account, model: string | undefined) {
   );
 }
 
-function precedes(a: Job, b: Job) {
-  if (a.grantOrder !== b.grantOrder) return (a.grantOrder ?? Infinity) < (b.grantOrder ?? Infinity);
-  return a.parentTurn === b.parentTurn ? a.arrival < b.arrival : a.parentTurn < b.parentTurn;
-}
-
 function nextJob(account: Account, waiting: ReadonlySet<string>) {
-  let selected: Job | undefined;
+  // Siblings can inherit different rotation positions when two login queues merge.
+  const heads = new Map<ThreadId, Job>();
+  let retry: Job | undefined;
   for (const job of account.pending) {
     if (job.checkout && waiting.has(job.checkout)) continue;
     if (modelBlocked(account, job.model)) continue;
-    if (!selected || precedes(job, selected)) selected = job;
+    if (job.grantOrder !== undefined) {
+      if (job.grantOrder < (retry?.grantOrder ?? Infinity)) retry = job;
+      continue;
+    }
+    const first = heads.get(job.parent);
+    if (!first || job.arrival < first.arrival) heads.set(job.parent, job);
+  }
+  if (retry) return retry;
+  let selected: Job | undefined;
+  for (const job of heads.values()) {
+    if (!selected || job.parentTurn < selected.parentTurn) selected = job;
   }
   return selected;
 }
