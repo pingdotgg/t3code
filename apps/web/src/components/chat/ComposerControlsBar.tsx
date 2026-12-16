@@ -5,6 +5,8 @@ import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
+import { ComposerCheapModelChip } from "./ComposerCheapModelChip";
+import { findCheapModelSuggestion } from "./cheapModelSuggestion";
 import { ComposerContextChip, type ComposerContextUsage } from "./ComposerContextChip";
 import { ComposerControl } from "./ComposerControl";
 import {
@@ -59,6 +61,9 @@ export function ComposerControlsBar(props: {
   /** The strip under a new thread names the permissions, so the row does not repeat them. */
   permissionsShownInStrip: boolean;
   contextUsage: ComposerContextUsage | null;
+  prompt: string;
+  hasAttachments: boolean;
+  providerStatuses: ReadonlyArray<ServerProvider>;
   compatibleRuntimeMode: RuntimeMode;
   defaultRuntimeMode: RuntimeMode | undefined;
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
@@ -150,6 +155,16 @@ export function ComposerControlsBar(props: {
     measuredHiddenBlockCount,
   });
   const controlSize = composerControlsCollapsed ? "xs" : "sm";
+  const cheapModelSuggestion =
+    multipleModelSelections === null
+      ? findCheapModelSuggestion({
+          prompt: props.prompt,
+          hasAttachments: props.hasAttachments,
+          selectedInstanceId,
+          selectedModel,
+          providerStatuses: props.providerStatuses,
+        })
+      : null;
   const gt = useGT();
   const m = useMessages();
   const applyThreadModelPick = useApplyThreadModelPick();
@@ -273,6 +288,15 @@ export function ComposerControlsBar(props: {
       {composerModelPicker}
       {props.contextUsage ? (
         <ComposerContextChip usage={props.contextUsage} size={controlSize} />
+      ) : null}
+      {cheapModelSuggestion ? (
+        <ComposerCheapModelChip
+          name={cheapModelSuggestion.name}
+          size={controlSize}
+          onSelect={() =>
+            onProviderModelSelect(cheapModelSuggestion.instanceId, cheapModelSuggestion.model)
+          }
+        />
       ) : null}
 
       <>
