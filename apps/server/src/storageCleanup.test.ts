@@ -2516,16 +2516,19 @@ describe("deleted thread worktrees", () => {
 });
 
 describe("orphan worktree reports", () => {
-  it.live.each(["nested", "direct", "annexed"] as const)(
+  it.live.each(["nested", "direct", "annexed", "set-aside name"] as const)(
     "reports a linked orphan's size without removing its files (%s)",
     (location) =>
       runCleanupTest(
         Effect.gen(function* () {
           const fixture = yield* cleanupFixture();
           fixture.setThreads([]);
-          const orphan = `${fixture.config.worktreesDir}/${location === "nested" ? "repository/" : ""}orphan`;
+          const orphan = `${fixture.config.worktreesDir}/${location === "nested" || location === "set-aside name" ? "repository/" : ""}orphan${location === "set-aside name" ? ".removing-AbC123" : ""}`;
           yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "orphan", orphan]);
           if (location === "annexed") yield* annexWorktree(fixture, orphan);
+          // Only a removal's record, not the name it gives the folder, lets cleanup delete it.
+          if (location === "set-aside name")
+            yield* fixture.fs.writeFileString(`${orphan}/notes.txt`, "uncommitted");
           const sizes = yield* Effect.forEach(
             // Links are not measured, and the annexed `.git` is one.
             (yield* fixture.fs.readDirectory(orphan)).filter(
@@ -2554,6 +2557,8 @@ describe("orphan worktree reports", () => {
           ]);
           expect(report.bytesFreed).toBe(0);
           expect(yield* fixture.fs.readFileString(`${orphan}/tracked.txt`)).toBe("original\n");
+          if (location === "set-aside name")
+            expect(yield* fixture.fs.readFileString(`${orphan}/notes.txt`)).toBe("uncommitted");
           expect(yield* fixture.fs.readFileString(`${outside}/external`)).toBe("outside data");
           expect(
             (yield* fixture.command(orphan, ["rev-parse", "--is-inside-work-tree"])).stdout.trim(),
@@ -2691,35 +2696,22 @@ describe("orphan worktree reports", () => {
   it.live("removes a folder an earlier worktree removal left set aside", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const fixture = yield* cleanupFixture();
-        const leftover = `${fixture.config.worktreesDir}/repository/feature.removing-AbC123`;
+        // No worktree rule is on: the removal was already decided.
+        const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup);
+        // As deep as a multi-repository task folder's checkout.
+        const leftover = `${fixture.config.worktreesDir}/repository/task/app.removing-AbC123`;
         yield* fixture.fs.makeDirectory(`${leftover}/node_modules`, { recursive: true });
         yield* fixture.fs.writeFileString(`${leftover}/node_modules/index.js`, "leaked");
-        yield* fixture.fs.utimes(leftover, 1, 1);
+        const records = `${fixture.config.stateDir}/worktree-removals`;
+        yield* fixture.fs.makeDirectory(records, { recursive: true });
+        yield* fixture.fs.writeFileString(`${records}/a.json`, JSON.stringify({ path: leftover }));
+        yield* fixture.fs.utimes(`${records}/a.json`, 1, 1);
 
         const report = yield* fixture.service.runNow;
 
         expect(report.entries.find((entry) => entry.path === leftover)?.outcome).toBe("removed");
         expect(yield* fixture.fs.exists(leftover)).toBe(false);
-      }),
-    ),
-  );
-
-  it.live("keeps a set-aside folder while the worktree it came from still has its .git", () =>
-    runCleanupTest(
-      Effect.gen(function* () {
-        const fixture = yield* cleanupFixture();
-        const original = `${fixture.config.worktreesDir}/repository/feature`;
-        const leftover = `${original}.removing-AbC123`;
-        yield* fixture.fs.makeDirectory(`${leftover}/src`, { recursive: true });
-        yield* fixture.fs.makeDirectory(original, { recursive: true });
-        yield* fixture.fs.writeFileString(`${original}/.git`, "gitdir: elsewhere\n");
-        yield* fixture.fs.utimes(leftover, 1, 1);
-
-        const report = yield* fixture.service.runNow;
-
-        expect(report.entries.find((entry) => entry.path === leftover)?.outcome).toBe("kept");
-        expect(yield* fixture.fs.exists(leftover)).toBe(true);
+        expect(yield* fixture.fs.readDirectory(records)).toEqual([]);
       }),
     ),
   );
