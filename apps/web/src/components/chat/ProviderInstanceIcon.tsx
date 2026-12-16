@@ -97,9 +97,9 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   showBadge?: boolean;
   badgeContent?: "initials" | "none";
   /**
-   * "overlap" (default) sets the tab on the logo's corner and keeps the logo's slot, so rows with
-   * and without a tab line up; "corner" hangs it outside, for round avatar slots; "inline" puts it
-   * beside the logo and takes its own room, so a compact logo stays visible.
+   * "overlap" sets the tab on the logo's corner and keeps the logo's slot; "corner" hangs it
+   * outside, for round avatar slots; "inline" puts it beside the logo and takes its own room.
+   * Compact logos default to "inline": a 12px tab on a 14-16px logo would cover most of it.
    */
   badgePlacement?: "overlap" | "corner" | "inline";
   size?: "default" | "compact";
@@ -135,14 +135,15 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const compact = props.size === "compact";
   const tab = providerInstanceTabMetrics(compact ? 14 : 20);
   const rem = (px: number) => `${px / 16}rem`;
-  const corner = props.badgePlacement === "corner";
-  const inline = props.badgePlacement === "inline";
+  const placement = props.badgePlacement ?? (compact ? "inline" : "overlap");
+  const corner = placement === "corner";
+  const inline = placement === "inline";
   const initialsTab =
     !isCustomEndpoint && props.showBadge && badgeContent === "initials" ? (
       <span
         className={cn(
-          "pointer-events-none z-30 flex shrink-0 items-center justify-center font-bold leading-none tracking-wide",
-          inline ? "relative self-end whitespace-nowrap" : "absolute",
+          "pointer-events-none z-30 flex shrink-0 items-center justify-center font-bold leading-none tracking-wide whitespace-nowrap",
+          inline ? "relative self-end" : "absolute",
           accentColor
             ? "bg-(--provider-accent) text-(--provider-accent-foreground)"
             : "text-foreground",
@@ -162,7 +163,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
             ? { marginLeft: rem(-tab.overlap), marginBottom: rem(-tab.drop) }
             : corner
               ? { left: `calc(100% - ${rem(tab.overlap)})`, bottom: rem(-tab.drop) }
-              : { right: rem(compact ? -5 : -2), bottom: rem(-4) }),
+              : { right: rem(-2), bottom: rem(-4) }),
         }}
         aria-hidden
       >
