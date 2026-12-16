@@ -57,11 +57,9 @@ import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
 import { beginNewChat } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
-import { resolveAndroidNavigationStyle } from "./state/preferences.logic.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
 import { startThreadOutbox } from "./state/threadOutbox.ts";
-import { t3Platform } from "./platform/native.ts";
 import { useAppearanceTypography } from "./ui/fonts.ts";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
 import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
@@ -206,7 +204,6 @@ export function App() {
 
 function NativeChromeSync() {
   const theme = useTheme();
-  const navPreference = useAtomValue(preferencesAtom, (prefs) => prefs.androidNavigationStyle);
   const { uiFonts } = useAppearanceTypography();
   const hasConnections = useAtomValue(
     workspaceConnections.environmentsAtom,
@@ -214,12 +211,9 @@ function NativeChromeSync() {
   );
   useEffect(() => {
     try {
-      const manufacturer = t3Platform().deviceManufacturer();
-      const style = resolveAndroidNavigationStyle(navPreference, manufacturer);
       setAndroidNavigationStyle(
         buildAndroidChromeConfigJson({
           theme,
-          style,
           hasConnections,
           uiFont: uiFonts.regular,
           uiFontMedium: uiFonts.medium,
@@ -228,7 +222,7 @@ function NativeChromeSync() {
     } catch {
       // Non-fatal on stub runtimes.
     }
-  }, [theme, navPreference, hasConnections, uiFonts]);
+  }, [theme, hasConnections, uiFonts]);
   return null;
 }
 
