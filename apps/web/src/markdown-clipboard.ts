@@ -374,7 +374,7 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
     }
     const label = document.createTextNode(anchor.textContent ?? "");
     anchor.replaceWith(label);
-    destinations.set(label, url.href);
+    destinations.set(label, encodeBareDestination(url.href));
   }
   if (destinations.size === 0) return plain;
 
@@ -407,9 +407,15 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   return parts.join("") + plain.slice(resultEnd);
 }
 
+function encodeBareDestination(href: string): string {
+  return href.replace(/[ \p{Cc}]/gu, (char) => encodeURIComponent(char));
+}
+
 function markdownAnchor(label: string, href: string, inTableCell: boolean): string {
   const destination = escapeTablePipes(
-    href.replace(/[\\()]/g, "\\$&").replaceAll("&", "&amp;"),
+    encodeBareDestination(href)
+      .replace(/[\\()]/g, "\\$&")
+      .replaceAll("&", "&amp;"),
     inTableCell,
   );
   // Prose leaves `]` bare, but inside a label it would end the label.
