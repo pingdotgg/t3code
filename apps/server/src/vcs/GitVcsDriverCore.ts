@@ -44,6 +44,7 @@ import {
 } from "@t3tools/contracts";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import { dedupeRemoteBranchesWithLocalMatches, refSearchMatches } from "@t3tools/shared/git";
+import { RAISE_OOM_SCORE_LINE } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { compactTraceAttributes } from "@t3tools/shared/observability";
@@ -294,6 +295,7 @@ interface ExecuteGitOptions {
   progress?: GitVcsDriver.ExecuteGitProgress | undefined;
   writesSharedConfig?: boolean | undefined;
   pushes?: boolean | undefined;
+  raisesOomScore?: boolean | undefined;
 }
 
 function parseBranchAb(value: string): { ahead: number; behind: number } {
@@ -422,6 +424,14 @@ function indexEntriesByPath(stdout: string): Map<string, string> {
   return entries;
 }
 
+// Use a byte-preserving string so a newline rewrite never recodes non-UTF-8 text.
+function crlfToLfBlobObject(bytes: Uint8Array): Uint8Array {
+  const lf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    .toString("latin1")
+    .replaceAll("\r\n", "\n");
+  return Buffer.from("blob " + lf.length + "\0" + lf, "latin1");
+}
+
 function parsePorcelainPath(record: string): string | null {
   const fieldsBeforePath = PORCELAIN_V2_FIELDS_BEFORE_PATH[record[0] ?? ""];
   if (fieldsBeforePath === undefined) return null;
@@ -505,7 +515,7 @@ function splitNullSeparatedPaths(input: string, truncated: boolean): string[] {
 }
 
 // Parses "git version 2.24.3 (Apple Git-128)" or "git version 2.45.1.windows.1".
-const gitVersionAtLeast = (versionOutput: string, minor: number): boolean => {
+export const gitVersionAtLeast = (versionOutput: string, minor: number): boolean => {
   const match = /^git version (\d+)\.(\d+)/.exec(versionOutput);
   if (match === null) return false;
   const major = Number(match[1]);
@@ -697,6 +707,25 @@ const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string
     "Another Git process kept the repository's config locked. Wait for it to finish, then retry.",
 };
 
+// Hook output reaches stderr unprefixed or as its own `error:` lines, so only Git's Trace2 exit
+// record can tell that a pre-push hook stopped the push.
+function watchPrePushHook(progress: GitVcsDriver.ExecuteGitProgress | undefined) {
+  let failedDetail: string | null = null;
+  return {
+    progress: {
+      ...progress,
+      onHookFinished: (hook) => {
+        if (hook.hookName === "pre-push" && !hook.nested && hook.exitCode !== 0) {
+          const status = hook.exitCode === null ? "failed" : `exited with status ${hook.exitCode}`;
+          failedDetail = `The pre-push hook ${status}. Push this branch from a terminal to see its output.`;
+        }
+        return progress?.onHookFinished?.(hook) ?? Effect.void;
+      },
+    } satisfies GitVcsDriver.ExecuteGitProgress,
+    failedDetail: () => failedDetail,
+  };
+}
+
 function gitFailureDetail(reason: GitCommandFailureReason | null): string {
   return (
     (reason === null ? undefined : GIT_FAILURE_REASON_DETAILS[reason]) ??
@@ -717,6 +746,8 @@ const SSH_TRANSPORT_REFUSAL_PATTERN =
 
 function classifyGitFailure(stderr: string): GitCommandFailureReason | null {
   const diagnostics = stderr
+    // `color.ui`/`color.push` set to always put color codes before Git's diagnostic prefixes.
+    .replace(/\u001b\[[0-9;]*m/g, "")
     .split(/\r?\n/)
     .filter(
       (line) =>
@@ -915,7 +946,29 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
     prefix: `t3code-git-trace2-${process.pid}-`,
     suffix: ".json",
   });
-  const hookStartByChildKey = new Map<string, { hookName: string; startedAtMs: number }>();
+  const hookStartByChildKey = new Map<
+    string,
+    { hookName: string; startedAtMs: number; sid: string | undefined; nested: boolean }
+  >();
+  // A hook is nested when its Git's session descends from one already seen (`<parent>/<child>`), or
+  // when another session's hook is still running (a hook's Git that dropped the parent SID). The
+  // first session is not assumed to be the command: a `git` wrapper may run Git before the push.
+  const seenSids = new Set<string>();
+  const isNestedHook = (sid: string | undefined): boolean => {
+    if (typeof sid === "string") {
+      for (const seenSid of seenSids) {
+        if (sid.startsWith(`${seenSid}/`)) {
+          return true;
+        }
+      }
+    }
+    for (const activeHook of hookStartByChildKey.values()) {
+      if (activeHook.sid !== sid) {
+        return true;
+      }
+    }
+    return false;
+  };
   const traceTailState = yield* Ref.make<TraceTailState>({
     processedChars: 0,
     remainder: "",
@@ -937,6 +990,10 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
     }
 
     const event = traceRecord.success.event;
+    const sid = typeof traceRecord.success.sid === "string" ? traceRecord.success.sid : undefined;
+    if (sid !== undefined) {
+      seenSids.add(sid);
+    }
     const childKey = trace2ChildKey(traceRecord.success);
     if (childKey === null) {
       return;
@@ -954,7 +1011,12 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
         return;
       }
       const now = yield* DateTime.now;
-      hookStartByChildKey.set(childKey, { hookName, startedAtMs: DateTime.toEpochMillis(now) });
+      hookStartByChildKey.set(childKey, {
+        hookName,
+        startedAtMs: DateTime.toEpochMillis(now),
+        sid,
+        nested: isNestedHook(sid),
+      });
       yield* addCurrentSpanEvent("git.hook.started", {
         hookName,
       });
@@ -980,6 +1042,7 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
           hookName: started.hookName,
           exitCode,
           durationMs,
+          nested: started.nested,
         });
       }
     }
@@ -1589,7 +1652,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const appendTruncationMarker = input.appendTruncationMarker ?? false;
 
       const runGitCommand = Effect.fn("runGitCommand")(function* () {
-        const trace2Monitor = yield* createTrace2Monitor(commandInput, input.progress).pipe(
+        // With allowNonZeroExit the caller classifies the failure, so it watches the hook itself.
+        const prePush =
+          input.pushes && !input.allowNonZeroExit ? watchPrePushHook(input.progress) : null;
+        const trace2Monitor = yield* createTrace2Monitor(
+          commandInput,
+          prePush?.progress ?? input.progress,
+        ).pipe(
           Effect.provideService(Path.Path, path),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.mapError(
@@ -1632,9 +1701,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           });
         // cmd wrappers truncate multiline commits; leave git.cmd handling to Node lookup.
         const executable = resolved.shell ? "git" : resolved.command;
+        // Git would otherwise inherit the server's own score, which `t3 service protect` lowers.
+        const [spawnCommand, spawnCommandArgs] =
+          input.raisesOomScore && hostPlatform === "linux"
+            ? [
+                "/bin/sh",
+                ["-c", `${RAISE_OOM_SCORE_LINE}\nexec "$@"`, "git", executable, ...spawnArgs],
+              ]
+            : [executable, spawnArgs];
         const child = yield* commandSpawner
           .spawn(
-            ChildProcess.make(executable, spawnArgs, {
+            ChildProcess.make(spawnCommand, spawnCommandArgs, {
               cwd: commandInput.cwd,
               env: spawnEnv,
               // SIGTERM first lets git remove its lock files; SIGKILL ends one that ignores it.
@@ -1734,11 +1811,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         yield* trace2Monitor.flush;
 
         if (!input.allowNonZeroExit && exitCode !== 0) {
-          const reason = classifyGitFailure(stderr.text);
+          const detail = prePush?.failedDetail() ?? null;
+          const reason = detail === null ? classifyGitFailure(stderr.text) : "push_hook_failed";
           return yield* new GitCommandError({
             ...gitCommandContext(commandInput),
             ...(reason === null ? {} : { reason }),
-            detail: gitFailureDetail(reason),
+            detail: detail ?? gitFailureDetail(reason),
             exitCode,
             stdoutLength: stdout.text.length,
             stderrLength: stderr.text.length,
@@ -1841,8 +1919,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     args: readonly string[],
     options: ExecuteGitOptions = {},
-  ): Effect.Effect<GitVcsDriver.ExecuteGitResult, GitCommandError> =>
-    execute({
+  ): Effect.Effect<GitVcsDriver.ExecuteGitResult, GitCommandError> => {
+    const prePush = options.pushes ? watchPrePushHook(options.progress) : null;
+    const progress = prePush?.progress ?? options.progress;
+    return execute({
       operation,
       cwd,
       args,
@@ -1858,20 +1938,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ? { keepLineCallbacksAfterTruncation: true }
         : {}),
       ...(options.stopAtOutputLimit ? { stopAtOutputLimit: true } : {}),
-      ...(options.progress ? { progress: options.progress } : {}),
+      ...(progress ? { progress } : {}),
       ...(options.writesSharedConfig ? { writesSharedConfig: true } : {}),
       ...(options.pushes ? { pushes: true } : {}),
+      ...(options.raisesOomScore ? { raisesOomScore: true } : {}),
     }).pipe(
       Effect.flatMap((result) => {
         if (options.allowNonZeroExit || result.exitCode === 0) {
           return Effect.succeed(result);
         }
-        const reason = classifyGitFailure(result.stderr);
+        const detail = prePush?.failedDetail() ?? null;
+        const reason = detail === null ? classifyGitFailure(result.stderr) : "push_hook_failed";
         return Effect.fail(
           new GitCommandError({
             ...gitCommandContext({ operation, cwd, args }),
             ...(reason === null ? {} : { reason }),
-            detail: options.fallbackErrorDetail ?? gitFailureDetail(reason),
+            detail: options.fallbackErrorDetail ?? detail ?? gitFailureDetail(reason),
             ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
             stdoutLength: result.stdout.length,
             stderrLength: result.stderr.length,
@@ -1879,6 +1961,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
       }),
     );
+  };
 
   const executeGitWithStableDiagnostics = (
     operation: string,
@@ -2038,25 +2121,49 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
+  const parseCurrentUpstreamRef = (line: string, spec: string) => {
+    const upstreamRef = trimAsciiWhitespace(line).replace(/^refs\/(?:remotes|heads)\//, "");
+    return upstreamRef.length === 0 || upstreamRef === spec ? null : upstreamRef;
+  };
+
   // `--abbrev-ref` prints `remotes/origin/<name>` when a local `origin/<name>` branch exists.
   const readCurrentUpstreamRef = Effect.fn("readCurrentUpstreamRef")(function* (
     cwd: string,
     branch?: string,
   ) {
     const spec = `${branch ?? ""}@{upstream}`;
-    const upstreamRef = yield* runGitStdout(
+    return yield* runGitStdout(
       "GitVcsDriver.resolveCurrentUpstream",
       cwd,
       ["rev-parse", "--symbolic-full-name", spec],
       true,
-    ).pipe(
-      Effect.map((stdout) => trimAsciiWhitespace(stdout).replace(/^refs\/(?:remotes|heads)\//, "")),
-    );
+    ).pipe(Effect.map((stdout) => parseCurrentUpstreamRef(stdout, spec)));
+  });
 
-    if (upstreamRef.length === 0 || upstreamRef === spec) {
-      return null;
-    }
-    return upstreamRef;
+  // Remote status must see `origin/HEAD` as it is now, so it reads it in the spawn that resolves
+  // the upstream instead of the default branch cache. Git stops at the first argument it cannot
+  // resolve, so `originDefault` is only known (a name or null) once the upstream resolved.
+  const readCurrentUpstreamRefAndOriginDefault = Effect.fn(
+    "readCurrentUpstreamRefAndOriginDefault",
+  )(function* (cwd: string, branch?: string) {
+    const spec = `${branch ?? ""}@{upstream}`;
+    const result = yield* executeGit(
+      "GitVcsDriver.resolveCurrentUpstream",
+      cwd,
+      ["rev-parse", "--symbolic-full-name", spec, "refs/remotes/origin/HEAD"],
+      { allowNonZeroExit: true },
+    );
+    const [upstreamLine = "", originHeadLine = ""] = result.stdout.split("\n", 2);
+    const upstreamRef = parseCurrentUpstreamRef(upstreamLine, spec);
+    return {
+      upstreamRef,
+      originDefault:
+        upstreamRef === null
+          ? undefined
+          : result.exitCode === 0
+            ? parseDefaultBranchFromRemoteHeadRef(originHeadLine, "origin")
+            : null,
+    };
   });
 
   const resolveCurrentUpstream = Effect.fn("resolveCurrentUpstream")(function* (
@@ -2162,7 +2269,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "GitVcsDriver.repackFetchedObjects",
       cwd,
       ["--git-dir", gitCommonDir, "repack", "-d", "-l", "-q", "--geometric=2"],
-      { timeoutMs: Duration.toMillis(FETCHED_OBJECTS_REPACK_TIMEOUT) },
+      { timeoutMs: Duration.toMillis(FETCHED_OBJECTS_REPACK_TIMEOUT), raisesOomScore: true },
     );
   });
 
@@ -2365,17 +2472,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
     // A failed or killed fetch leaves its partial `tmp_pack_*` behind, and nothing tells it apart
     // from another Git process's. So the download goes to a directory only this fetch writes to,
-    // named like Git's own quarantine so `git gc` prunes one a crash left. A dry run downloads
-    // without moving refs, which must not point at objects the repository does not hold yet.
+    // named like Git's own quarantine so `git gc` prunes one a crash left. Refs must not point at
+    // objects the repository does not hold yet.
     const isolatedFetch = Effect.acquireUseRelease(
       fileSystem.makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-t3code-" }),
       Effect.fnUntraced(function* (privateObjects) {
         const sshEnv = yield* statusFetchSshEnv(fetchCwd, gitCommonDir);
-        const objectDirectories = yield* runGitStdout(
-          "GitVcsDriver.fetchRemoteForStatus.alternates",
-          fetchCwd,
-          ["--git-dir", gitCommonDir, "count-objects", "-v"],
-        );
+        // We clear inherited GIT_ALTERNATE_OBJECT_DIRECTORIES. Only this file can start
+        // an alternates chain, and Git must resolve it again if a nested alternate changes.
+        const hasAlternates = yield* fileSystem
+          .exists(path.join(objectsPath, "info", "alternates"))
+          .pipe(Effect.orElseSucceed(() => true));
+        const objectDirectories = hasAlternates
+          ? yield* runGitStdout("GitVcsDriver.fetchRemoteForStatus.alternates", fetchCwd, [
+              "--git-dir",
+              gitCommonDir,
+              "count-objects",
+              "-v",
+            ])
+          : "";
         const options = (writableObjects: string) => ({
           ...fetchOptions,
           env: {
@@ -2384,6 +2499,93 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...privateObjectDirectoryEnv(writableObjects, objectsPath, objectDirectories),
           },
         });
+        // A repository nobody has listed refs for has no snapshot to replace, so it takes no
+        // snapshot cache slot.
+        const invalidateRefs = Effect.suspend(() =>
+          listRefsEpochByCommonDir.has(gitCommonDir)
+            ? invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir))
+            : Effect.sync(() => bumpListRefsGeneration(gitCommonDir)),
+        );
+        // One fetch both downloads and moves the refs, so a remote that moves on in between
+        // cannot fail it. Its reference-transaction hook adopts the download once Git has locked
+        // the refs and before it moves them, so no ref points at an object the repository lacks.
+        // Later `-c` wins, so the repository's own hooks still do not run.
+        const hooks = path.join(privateObjects, "hooks");
+        const hook = path.join(hooks, "reference-transaction");
+        // Git for Windows starts hooks with its own sh, which reads forward slashes.
+        const quoted = (directory: string) =>
+          `'${(hostPlatform === "win32" ? directory.replaceAll("\\", "/") : directory).replaceAll("'", "'\\''")}'`;
+        const target = quoted(objectsPath);
+        const writeHook = Effect.gen(function* () {
+          yield* fileSystem.makeDirectory(hooks);
+          yield* fileSystem.writeFileString(
+            hook,
+            [
+              "#!/bin/sh",
+              'test "$1" = prepared || exit 0',
+              "cat >/dev/null",
+              `cd ${quoted(privateObjects)} || exit 1`,
+              // A pack's index goes last: Git reads a pack as soon as it sees the index. A link or
+              // copy, not a rename: Git for Windows may still hold the file open.
+              "for f in pack/pack-*.pack pack/pack-*.rev pack/pack-*.promisor [0-9a-f][0-9a-f]/* pack/pack-*.idx; do",
+              '  test -f "$f" || continue',
+              `  test -e ${target}/"$f" && continue`,
+              `  t=${target}/"\${f%/*}/tmp_t3code_\${f##*/}"`,
+              `  mkdir -p ${target}/"\${f%/*}" || exit 1`,
+              `  ln "$f" ${target}/"$f" 2>/dev/null || { cp "$f" "$t" && mv "$t" ${target}/"$f"; } || exit 1`,
+              "done",
+              "",
+            ].join("\n"),
+          );
+          yield* fileSystem.chmod(hook, 0o755);
+        });
+        // Git skips a hook it may not execute (a noexec mount) and moves the refs all the same,
+        // so the hook has to be seen to start first. Windows has no such permission.
+        const hookStarts =
+          hostPlatform === "win32"
+            ? Effect.succeed(true)
+            : commandSpawner
+                .spawn(
+                  ChildProcess.make(hook, [], {
+                    cwd: privateObjects,
+                    env: {},
+                    stdin: "ignore",
+                    stdout: "ignore",
+                    stderr: "ignore",
+                  }),
+                )
+                .pipe(
+                  Effect.flatMap((child) => child.exitCode),
+                  Effect.scoped,
+                  Effect.timeoutOption(PUSH_HOOKS_START_TIMEOUT),
+                  Effect.map((exitCode) => Option.isSome(exitCode) && exitCode.value === 0),
+                  Effect.catchCause(() => Effect.succeed(false)),
+                );
+        const hookReady = Effect.gen(function* () {
+          if (!(yield* gitAtLeast(fetchCwd, 28))) return false;
+          yield* writeHook;
+          return yield* hookStarts;
+        });
+        if (yield* hookReady) {
+          yield* executeGit(
+            "GitVcsDriver.fetchRemoteForStatus",
+            fetchCwd,
+            ["-c", `core.hooksPath=${hooks}`, ...fetchArgs("--quiet")],
+            options(privateObjects),
+          ).pipe(
+            // Keeps what a failed fetch finished downloading, so the next poll need not again.
+            Effect.ensuring(
+              adoptPrivateObjects(privateObjects, objectsPath).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Could not adopt a background Git fetch's objects", cause),
+                ),
+              ),
+            ),
+            // A fetch may have moved some refs before returning an error.
+            Effect.ensuring(invalidateRefs),
+          );
+          return sshEnv;
+        }
         const { stderr } = yield* executeGit(
           "GitVcsDriver.fetchRemoteForStatus.download",
           fetchCwd,
@@ -2405,17 +2607,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           fetchCwd,
           ["-c", "fetch.unpackLimit=1", ...fetchArgs("--quiet")],
           options(sealedObjects),
-        ).pipe(
-          // A fetch may have moved some refs before returning an error. A repository nobody has
-          // listed refs for has no snapshot to replace, so it takes no snapshot cache slot.
-          Effect.ensuring(
-            Effect.suspend(() =>
-              listRefsEpochByCommonDir.has(gitCommonDir)
-                ? invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir))
-                : Effect.sync(() => bumpListRefsGeneration(gitCommonDir)),
-            ),
-          ),
-        );
+        ).pipe(Effect.ensuring(invalidateRefs));
         return sshEnv;
       }),
       (privateObjects) =>
@@ -2760,6 +2952,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly detail: string;
     }
   >();
+  // Bumped when status sees a cwd's untracked roots change. `keptSince` is the generation since which
+  // no root was removed, so a listing that overlapped a removal cannot store a stale failure.
+  const untrackedRootsGenerations = new Map<
+    string,
+    { readonly roots: string; readonly generation: number; readonly keptSince: number }
+  >();
+  let untrackedRootsGeneration = 0;
+  // A failed scan keeps its backoff while every root it scanned is still untracked; a removed root
+  // scans again, and added roots alone do not make the scan cheaper.
+  const untrackedRootsKeyIncludes = (rootsKey: string, scannedRootsKey: string) => {
+    if (scannedRootsKey.length === 0) return true;
+    const roots = new Set(rootsKey.length === 0 ? [] : rootsKey.split("\0"));
+    return scannedRootsKey.split("\0").every((root) => roots.has(root));
+  };
   // Keyed by cwd: the HEAD and merge base whose totals diff failed, retried after a backoff.
   const branchTotalsDiffFailures = new Map<
     string,
@@ -2996,8 +3202,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
 
   const resolvePrimaryDefaultBranchName = Effect.fn("GitVcsDriver.resolvePrimaryDefaultBranchName")(
-    function* (cwd: string, gitDirArgs: ReadonlyArray<string> = []) {
-      const originDefault = yield* resolveDefaultBranchName(cwd, "origin", gitDirArgs);
+    function* (
+      cwd: string,
+      gitDirArgs: ReadonlyArray<string> = [],
+      knownOriginDefault?: string | null,
+    ) {
+      const originDefault =
+        knownOriginDefault === undefined
+          ? yield* resolveDefaultBranchName(cwd, "origin", gitDirArgs)
+          : knownOriginDefault;
       if (originDefault !== null) return originDefault;
       const remoteNames = yield* listRemoteNames(cwd, gitDirArgs);
       const [firstRemote] = remoteNames;
@@ -3631,8 +3844,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // branch's upstream or divergence. `<branch>@{upstream}` rejects a full ref.
     const statusBranch = headRef.startsWith("refs/heads/") && branch ? branch : undefined;
     // `%(upstream:remotename)` is empty exactly when `@{upstream}` does not resolve.
-    const currentUpstreamRef =
-      upstreamRemoteName === "" ? null : yield* readCurrentUpstreamRef(cwd, statusBranch);
+    const { upstreamRef: currentUpstreamRef, originDefault } =
+      upstreamRemoteName === ""
+        ? { upstreamRef: null, originDefault: undefined }
+        : yield* readCurrentUpstreamRefAndOriginDefault(cwd, statusBranch);
     let upstreamRef = currentUpstreamRef;
     // Trimming a remote that starts with Unicode whitespace can leave a leading slash.
     if (currentUpstreamRef?.startsWith("/")) {
@@ -3672,7 +3887,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           stderrLength: divergence.stderr.length,
         });
       }
-    } else if (branch) {
+    } else if (branch && (includeAheadOfDefault || requireDivergence)) {
+      // Pushing without an upstream still needs this count to tell whether there is anything to push.
       aheadCount = yield* computeAheadCountAgainstBase(
         cwd,
         branch,
@@ -3681,7 +3897,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     const hasPrimaryRemote = yield* hasAnyRemote(cwd);
-    const defaultBranch = hasPrimaryRemote ? yield* resolvePrimaryDefaultBranchName(cwd) : null;
+    const defaultBranch = hasPrimaryRemote
+      ? yield* resolvePrimaryDefaultBranchName(cwd, [], originDefault)
+      : null;
     const isDefaultBranch =
       branch !== null &&
       (branch === defaultBranch ||
@@ -3713,7 +3931,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const operation = "GitVcsDriver.readStatusInputs";
       const env = yield* HostProcess.Environment;
       if (env.GIT_REPLACE_REF_BASE || env.GIT_SHALLOW_FILE || env.GIT_GRAFT_FILE) return null;
-      const [layout, config, remoteNames] = yield* Effect.all(
+      // Only `git config` honors `GIT_CONFIG`; `git remote` reads the full config stack.
+      const configEnv: NodeJS.ProcessEnv =
+        hostPlatform === "win32"
+          ? Object.fromEntries(
+              [
+                ...Object.keys(env).filter((key) => key.toUpperCase() === "GIT_CONFIG"),
+                "GIT_CONFIG",
+              ].map((key) => [key, undefined]),
+            )
+          : { GIT_CONFIG: undefined };
+      const [layout, config] = yield* Effect.all(
         [
           executeGit(operation, cwd, [
             "rev-parse",
@@ -3727,8 +3955,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "info/grafts",
             ...(branch === null ? ["HEAD"] : []),
           ]),
-          executeGit(operation, cwd, ["config", "--list", "-z"]),
-          listRemoteNames(cwd),
+          executeGit(operation, cwd, ["config", "--includes", "--list", "-z"], { env: configEnv }),
         ],
         { concurrency: "unbounded" },
       );
@@ -3763,6 +3990,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? ([row, ""] as const)
           : ([row.slice(0, separator), row.slice(separator + 1)] as const);
       });
+      // `git remote` lists `remote.<name>.*` subsections in byte order, skipping names Git
+      // rejects for starting with "/".
+      const remoteNameSet = new Set<string>();
+      for (const [key] of configRows) {
+        if (!key.startsWith("remote.") || key.startsWith("remote./")) continue;
+        const lastDot = key.lastIndexOf(".");
+        if (lastDot > "remote.".length) {
+          remoteNameSet.add(key.slice("remote.".length, lastDot));
+        }
+      }
+      const remoteNames = [...remoteNameSet].toSorted((left, right) =>
+        Buffer.compare(Buffer.from(left), Buffer.from(right)),
+      );
       const branchConfig = new Map(configRows.filter(([key]) => isCurrentBranchKey(key)));
       const configValue = (key: string) => trimAsciiWhitespace(branchConfig.get(key) ?? "");
       const configuredBaseRef = configValue(`${branchPrefix}t3-merge-base-ref`);
@@ -4041,7 +4281,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // Refresh a private copy so status reads can save stale stat data without holding index.lock
   // while Git re-hashes files. Hard links and byte-identical swaps can both wake the index watcher.
   let indexRefreshCopies = 0;
-  const saveIndexRefresh = (cwd: string, indexPath: string) => {
+  const saveIndexRefresh = (cwd: string, indexPath: string, env?: NodeJS.ProcessEnv) => {
     const stamp = (file: string) => {
       const { dev, ino, size, mtimeNs, ctimeNs } = NodeFS.statSync(file, { bigint: true });
       return { size, mtimeNs, key: `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}` };
@@ -4098,7 +4338,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "--ignore-submodules",
               "--refresh",
             ],
-            { allowNonZeroExit: true, env: { GIT_INDEX_FILE: copyPath } },
+            { allowNonZeroExit: true, env: { ...env, GIT_INDEX_FILE: copyPath } },
           );
           const refreshed = yield* Effect.try({ try: () => stamp(copyPath), catch: saveFailed });
           // A size change can mean Git dropped an extension.
@@ -4159,20 +4399,33 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
         }),
       );
+    // Pin the parallel diff to the commit we may compare against the merge base.
+    const pinHead = options?.includeBranchChanges === true;
+    const includeNumstat = pinHead || options?.includeNumstat !== false;
     const paths = yield* readPaths(
       "--path-format=absolute",
       "--git-path",
       "index",
       "--git-common-dir",
       "--show-toplevel",
+      ...(pinHead ? ["--verify", "--quiet", "HEAD"] : []),
     );
     if (paths === null || (paths.exitCode !== 0 && isNonRepositoryGitStderr(paths.stderr))) {
       return NON_REPOSITORY_STATUS_DETAILS;
     }
-    // Older Git may echo the flag. Newlines in paths also require the separate lookups.
     const fields = paths.stdout.replace(/\n$/, "").split("\n");
+    const pinnedHead =
+      pinHead && paths.exitCode === 0 && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(fields.at(-1) ?? "")
+        ? fields.pop()
+        : undefined;
+    // --verify exits 1 after printing the paths on an unborn branch. Old Git may echo
+    // --path-format, and paths can contain newlines, so keep the separate lookups.
     const [index, commonDir, root] =
-      paths.exitCode === 0 && fields.length === 3 && fields.every(path.isAbsolute) ? fields : [];
+      (paths.exitCode === 0 || (pinHead && paths.exitCode === 1)) &&
+      fields.length === 3 &&
+      fields.every(path.isAbsolute)
+        ? fields
+        : [];
     const indexResult = index === undefined ? yield* readPaths("--git-path", "index") : undefined;
     if (indexResult === null) return NON_REPOSITORY_STATUS_DETAILS;
     const indexPath =
@@ -4215,77 +4468,112 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const statusCacheKey = repositoryPaths?.gitCommonDir;
     const refsGeneration =
       statusCacheKey === undefined ? undefined : currentListRefsGeneration(statusCacheKey);
-    const readStatus = executeGitWithStableDiagnostics(
-      "GitVcsDriver.statusDetails.status",
-      cwd,
-      statusArgs,
-      {
+    const readStatus = (env: NodeJS.ProcessEnv | undefined) =>
+      executeGitWithStableDiagnostics("GitVcsDriver.statusDetails.status", cwd, statusArgs, {
         allowNonZeroExit: true,
         maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-      },
-    ).pipe(
-      Effect.catchTags({
-        GitCommandError: (error) =>
-          isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
-      }),
-    );
+        ...(env ? { env } : {}),
+      }).pipe(
+        Effect.catchTags({
+          GitCommandError: (error) =>
+            isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
+        }),
+      );
     // Porcelain diff rewrites indexes despite GIT_OPTIONAL_LOCKS=0; plumbing with -M preserves rename detection.
-    const readNumstat = (ref: string) =>
+    const readNumstat = (env: NodeJS.ProcessEnv | undefined) => (ref: string) =>
       executeGitWithStableDiagnostics(
         "GitVcsDriver.statusDetails.numstat",
         cwd,
         [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
-        { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+        {
+          allowNonZeroExit: true,
+          maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+          ...(env ? { env } : {}),
+        },
+      );
+    const readWorkingTree = (ref: string, env: NodeJS.ProcessEnv | undefined) =>
+      readNumstat(env)(ref).pipe(
+        Effect.filterOrElse(
+          (result) => result.exitCode === 0 || !isUnbornHeadStderr(result.stderr),
+          () => Effect.flatMap(readEmptyTreeHash(cwd), readNumstat(env)),
+        ),
+        Effect.flatMap((result) => {
+          if (result.exitCode === 0) {
+            return Effect.succeed(parseReviewNumstatWithMeta(result.stdout).files);
+          }
+          return Effect.fail(
+            new GitCommandError({
+              ...gitCommandContext({
+                operation: "GitVcsDriver.statusDetails.numstat",
+                cwd,
+                args: ["diff-index", "-M", "--numstat", "-z", ref, "--"],
+              }),
+              detail: "git diff-index HEAD --numstat failed.",
+              exitCode: result.exitCode,
+              stdoutLength: result.stdout.length,
+              stderrLength: result.stderr.length,
+            }),
+          );
+        }),
+      );
+    // git-lfs's clean filter copies each file into <lfs.storage>/tmp while hashing it and strands
+    // that copy when killed. Give the scan storage that is removed with it; tmp_objdir- lets gc
+    // collect it if the server dies first.
+    const hostEnv = yield* HostProcess.Environment;
+    const privateLfs = repositoryPaths
+      ? fileSystem
+          .makeTempDirectory({
+            directory: path.join(repositoryPaths.gitCommonDir, "objects"),
+            prefix: "tmp_objdir-t3-status-",
+          })
+          .pipe(Effect.orElseSucceed(() => undefined))
+      : Effect.undefined;
+    const withPrivateLfs = <A, E, R>(
+      use: (env: NodeJS.ProcessEnv | undefined) => Effect.Effect<A, E, R>,
+    ) =>
+      Effect.acquireUseRelease(
+        privateLfs,
+        (directory) =>
+          use(
+            directory === undefined
+              ? undefined
+              : gitConfigEnv(hostEnv, "lfs.storage", directory, hostPlatform),
+          ),
+        (directory) =>
+          directory === undefined
+            ? Effect.void
+            : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
       );
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
-    const [statusResult, numstatResult, [hasPrimaryRemote, defaultBranch]] = yield* Effect.all(
-      [
-        readStatus,
-        readNumstat("HEAD").pipe(
-          Effect.filterOrElse(
-            (result) => result.exitCode === 0 || !isUnbornHeadStderr(result.stderr),
-            () => Effect.flatMap(readEmptyTreeHash(cwd), readNumstat),
-          ),
-          Effect.flatMap((result) => {
-            if (result.exitCode === 0) {
-              return Effect.succeed(parseReviewNumstatWithMeta(result.stdout).files);
-            }
-            return Effect.fail(
-              new GitCommandError({
-                ...gitCommandContext({
-                  operation: "GitVcsDriver.statusDetails.numstat",
-                  cwd,
-                  args: ["diff-index", "-M", "--numstat", "-z", "HEAD", "--"],
-                }),
-                detail: "git diff-index HEAD --numstat failed.",
-                exitCode: result.exitCode,
-                stdoutLength: result.stdout.length,
-                stderrLength: result.stderr.length,
-              }),
-            );
-          }),
-          Effect.result,
-        ),
-        (statusCacheKey
-          ? Cache.get(primaryRemoteExistsCache, statusCacheKey)
-          : listRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0))
-        ).pipe(
-          Effect.orElseSucceed(() => false),
-          Effect.flatMap((hasRemote) =>
-            (hasRemote
-              ? statusCacheKey
-                ? Cache.get(defaultBranchCache, statusCacheKey)
-                : resolvePrimaryDefaultBranchName(cwd)
-              : Effect.succeed(null)
-            ).pipe(
-              Effect.orElseSucceed(() => null),
-              Effect.map((defaultBranch) => [hasRemote, defaultBranch] as const),
+    const [statusResult, numstatResult, [hasPrimaryRemote, defaultBranch]] = yield* withPrivateLfs(
+      (env) =>
+        Effect.all(
+          [
+            readStatus(env),
+            (includeNumstat ? readWorkingTree(pinnedHead ?? "HEAD", env) : Effect.succeed([])).pipe(
+              Effect.result,
             ),
-          ),
+            (statusCacheKey
+              ? Cache.get(primaryRemoteExistsCache, statusCacheKey)
+              : listRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0))
+            ).pipe(
+              Effect.orElseSucceed(() => false),
+              Effect.flatMap((hasRemote) =>
+                (hasRemote
+                  ? statusCacheKey
+                    ? Cache.get(defaultBranchCache, statusCacheKey)
+                    : resolvePrimaryDefaultBranchName(cwd)
+                  : Effect.succeed(null)
+                ).pipe(
+                  Effect.orElseSucceed(() => null),
+                  Effect.map((defaultBranch) => [hasRemote, defaultBranch] as const),
+                ),
+              ),
+            ),
+            indexPath ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env) : Effect.void,
+          ],
+          { concurrency: "unbounded" },
         ),
-        indexPath ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath)) : Effect.void,
-      ],
-      { concurrency: "unbounded" },
     );
     if (statusResult === null) {
       return NON_REPOSITORY_STATUS_DETAILS;
@@ -4308,7 +4596,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     }
 
-    const numstatEntries = yield* Effect.fromResult(numstatResult);
     const statusStdout = statusResult.stdout;
 
     let refName: string | null = null;
@@ -4395,36 +4682,42 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     if (!upstreamRefExists && !isUnbornHead) upstreamRef = null;
 
-    const isDefaultBranch =
-      refName !== null &&
-      (refName === defaultBranch ||
-        (defaultBranch === null && (refName === "main" || refName === "master")));
-    const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
-    const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
-    const [baseAheadCount, branchChanges] = yield* Effect.all(
-      [
-        refName !== null && (needsFallbackAhead || needsAheadOfDefault)
-          ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
-          : Effect.succeed(0),
-        options?.includeBranchChanges
-          ? readBranchChangeTotals(repositoryPaths?.worktreeRoot ?? cwd, refName, {
-              untrackedRoots,
-              headOid,
-              ...(index ? { indexPath: index } : {}),
-            }).pipe(Effect.orElseSucceed(() => undefined))
-          : Effect.undefined,
-      ],
-      { concurrency: "unbounded" },
-    );
-
-    if (needsFallbackAhead) {
-      aheadCount = baseAheadCount;
-      behindCount = 0;
+    // Refreshes that skip totals still see the roots change, so a returning root is scanned again.
+    const totalsCwd = repositoryPaths?.worktreeRoot ?? cwd;
+    const untrackedRootsKey = untrackedRoots.join("\0");
+    const failedTotals = untrackedTotalsFailures.get(totalsCwd);
+    // Keep the backoff when roots are only added; a removed root may now count.
+    if (
+      failedTotals !== undefined &&
+      !untrackedRootsKeyIncludes(untrackedRootsKey, failedTotals.roots)
+    ) {
+      untrackedTotalsFailures.delete(totalsCwd);
     }
-    if (needsAheadOfDefault) {
-      aheadOfDefaultCount = baseAheadCount;
+    let rootsGeneration = untrackedRootsGenerations.get(totalsCwd);
+    if (rootsGeneration?.roots !== untrackedRootsKey) {
+      const generation = ++untrackedRootsGeneration;
+      rootsGeneration = {
+        roots: untrackedRootsKey,
+        generation,
+        keptSince:
+          rootsGeneration !== undefined &&
+          untrackedRootsKeyIncludes(untrackedRootsKey, rootsGeneration.roots)
+            ? rootsGeneration.keptSince
+            : generation,
+      };
+      untrackedRootsGenerations.delete(totalsCwd);
+      untrackedRootsGenerations.set(totalsCwd, rootsGeneration);
+      if (untrackedRootsGenerations.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
+        const oldestKey = untrackedRootsGenerations.keys().next().value;
+        if (oldestKey !== undefined) untrackedRootsGenerations.delete(oldestKey);
+      }
     }
 
+    // A checkout or commit between rev-parse and status invalidates the pinned diff.
+    const numstatEntries =
+      pinnedHead !== undefined && pinnedHead !== headOid
+        ? yield* withPrivateLfs((env) => readWorkingTree("HEAD", env))
+        : yield* Effect.fromResult(numstatResult);
     const fileStatMap = new Map<string, { insertions: number; deletions: number }>();
     for (const entry of numstatEntries) {
       const stat = fileStatMap.get(entry.path) ?? { insertions: 0, deletions: 0 };
@@ -4441,6 +4734,50 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return { path: filePath, insertions: stat.insertions, deletions: stat.deletions };
     });
 
+    const isDefaultBranch =
+      refName !== null &&
+      (refName === defaultBranch ||
+        (defaultBranch === null && (refName === "main" || refName === "master")));
+    const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
+    const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
+    const currentFailedTotals = options?.includeBranchChanges
+      ? untrackedTotalsFailures.get(totalsCwd)
+      : undefined;
+    const untrackedTotalsBackingOff =
+      currentFailedTotals !== undefined &&
+      untrackedRootsKeyIncludes(untrackedRootsKey, currentFailedTotals.roots) &&
+      (yield* Clock.currentTimeMillis) < currentFailedTotals.retryAt;
+    const [baseAheadCount, branchChanges] = yield* Effect.all(
+      [
+        refName !== null && (needsFallbackAhead || needsAheadOfDefault)
+          ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
+          : Effect.succeed(0),
+        options?.includeBranchChanges && !untrackedTotalsBackingOff
+          ? withPrivateLfs((env) =>
+              readBranchChangeTotals(totalsCwd, refName, {
+                untrackedRoots,
+                untrackedRootsGeneration: rootsGeneration.generation,
+                headOid,
+                ...(cwd === repositoryPaths?.worktreeRoot && pinnedHead === headOid
+                  ? { workingTreeTotals: { insertions, deletions } }
+                  : {}),
+                ...(index ? { indexPath: index } : {}),
+                ...(env ? { env } : {}),
+              }),
+            ).pipe(Effect.orElseSucceed(() => undefined))
+          : Effect.undefined,
+      ],
+      { concurrency: "unbounded" },
+    );
+
+    if (needsFallbackAhead) {
+      aheadCount = baseAheadCount;
+      behindCount = 0;
+    }
+    if (needsAheadOfDefault) {
+      aheadOfDefaultCount = baseAheadCount;
+    }
+
     for (const filePath of changedFilesWithoutNumstat) {
       if (fileStatMap.has(filePath)) continue;
       files.push({ path: filePath, insertions: 0, deletions: 0 });
@@ -4452,6 +4789,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       hasOriginRemote: hasPrimaryRemote,
       isDefaultBranch,
       branch: refName,
+      ...(headOid ? { headSha: headOid } : {}),
       upstreamRef,
       hasWorkingTreeChanges,
       workingTree: {
@@ -4485,9 +4823,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const statusDetails: GitVcsDriver.GitVcsDriver["Service"]["statusDetails"] = Effect.fn(
     "statusDetails",
-  )(function* (cwd) {
+  )(function* (cwd, options) {
     yield* refreshStatusUpstream(cwd);
-    return yield* readStatusDetailsLocal(cwd);
+    return yield* readStatusDetailsLocal(cwd, options);
   });
 
   const statusDetailsRemote: GitVcsDriver.GitVcsDriver["Service"]["statusDetailsRemote"] =
@@ -5130,7 +5468,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }
           // Staging can take a while, and another client may switch the checkout meanwhile.
           yield* requireExpectedBranch();
-          const args = [...(selection ? ["-c", "core.abbrev=no"] : []), "commit", "-m", subject];
+          // Git labels the UTF-8 bytes passed to -m with i18n.commitEncoding without converting them.
+          const args = [
+            ...(selection ? ["-c", "core.abbrev=no"] : []),
+            "-c",
+            "i18n.commitEncoding=UTF-8",
+            "commit",
+            "-m",
+            subject,
+          ];
           const trimmedBody = body.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
           if (trimmedBody.length > 0) {
             args.push("-m", trimmedBody);
@@ -5815,6 +6161,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "--no-color",
             "--no-decorate",
             "--no-show-signature",
+            "--encoding=UTF-8",
             "--end-of-options",
             commitRange,
           ],
@@ -5926,16 +6273,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           : Effect.succeed(true),
       { concurrency: 16 },
     );
-    const sizes = yield* Effect.forEach(
+    const stats = yield* Effect.forEach(
       candidates,
       (relativePath) =>
         fileSystem.lstat(path.resolve(cwd, relativePath)).pipe(
-          Effect.map((info) => (info.type === "File" ? Number(info.size) : 0)),
-          Effect.orElseSucceed(() => 0),
-          Effect.map((size) => ({ relativePath, size })),
+          Effect.map((info) => ({
+            relativePath,
+            size: info.type === "File" ? Number(info.size) : 0,
+          })),
+          // A path deleted since ls-files listed it would fail the whole intent-to-add.
+          Effect.catchTags({
+            PlatformError: (error) =>
+              Effect.succeed(error.reason._tag === "NotFound" ? null : { relativePath, size: 0 }),
+          }),
         ),
       { concurrency: 16 },
     );
+    const sizes = stats.filter((stat) => stat !== null);
     // Smallest first, so which files fit does not depend on how their names sort.
     const pathsToAdd: string[] = [];
     let bytes = 0;
@@ -5944,7 +6298,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (bytes > REVIEW_UNTRACKED_MAX_BYTES) break;
       pathsToAdd.push(relativePath);
     }
-    const omitted = pathsToAdd.length < candidates.length;
+    const omitted = pathsToAdd.length < sizes.length;
     if (pathsToAdd.length === 0 || (omitted && !allowPartial)) return { env: undefined, omitted };
 
     const prefix = `t3code-review-index-${process.pid}-`;
@@ -5988,7 +6342,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     }
     const addSparse = yield* gitAtLeast(cwd, 34);
-    yield* executeGit(
+    const added = yield* executeGit(
       "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.addUntracked",
       cwd,
       [
@@ -6006,8 +6360,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "--pathspec-from-file=-",
         "--pathspec-file-nul",
       ],
-      { env, stdin: `${pathsToAdd.join("\0")}\0` },
+      { env, stdin: `${pathsToAdd.join("\0")}\0`, allowNonZeroExit: true },
     );
+    // One listed path that vanished or became ignored since ls-files fails the whole add.
+    if (added.exitCode !== 0) {
+      return { unavailable: "Untracked files changed while they were being counted." };
+    }
     return { env, omitted };
   });
 
@@ -6095,6 +6453,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ),
       }),
     );
+    if ("unavailable" in index) return index;
     if (index.omitted && !allowPartial)
       return { unavailable: "Untracked files are too large to count." };
     return index;
@@ -6158,8 +6517,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     branch: string | null,
     options?: {
       readonly untrackedRoots: ReadonlyArray<string>;
+      readonly untrackedRootsGeneration: number;
       readonly headOid: string | null;
+      readonly workingTreeTotals?: { readonly insertions: number; readonly deletions: number };
       readonly indexPath?: string;
+      readonly env?: NodeJS.ProcessEnv;
     },
   ) {
     const resolved = yield* resolveReviewMergeBase(cwd, branch);
@@ -6168,6 +6530,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       branch === null || (yield* branchExists(cwd, branch))
         ? resolved
         : { baseRef: null, mergeBase: "HEAD" };
+    // Untracked files need a temporary index. Otherwise the same base gives the same totals.
+    if (
+      options?.workingTreeTotals &&
+      options.untrackedRoots.length === 0 &&
+      (mergeBase === "HEAD" || mergeBase === options.headOid)
+    ) {
+      return { baseRef, ...options.workingTreeTotals };
+    }
     // A moved HEAD or merge base skips the backoff and diffs again.
     const diffKey = options?.headOid ? `${options.headOid}\0${mergeBase}` : null;
     const diffFailure = branchTotalsDiffFailures.get(cwd);
@@ -6189,12 +6559,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       roots.length <= 128 && roots.reduce((length, root) => length + root.length + 16, 0) < 8_000
         ? roots.map((root) => `:(top,literal)${root}`)
         : [];
-    // Changed untracked roots skip the backoff and scan again.
+    // A failed scan keeps its backoff while every root it scanned is still untracked.
     const rootsKey = roots.join("\0");
     const remembered = untrackedTotalsFailures.get(cwd);
     if (
       remembered !== undefined &&
-      remembered.roots === rootsKey &&
+      untrackedRootsKeyIncludes(rootsKey, remembered.roots) &&
       (yield* Clock.currentTimeMillis) < remembered.retryAt
     ) {
       return yield* new GitCommandError({
@@ -6217,19 +6587,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
           );
     if ("unavailable" in untracked) {
-      const count = remembered?.roots === rootsKey ? remembered.count + 1 : 1;
-      untrackedTotalsFailures.delete(cwd);
-      untrackedTotalsFailures.set(cwd, {
-        roots: rootsKey,
-        count,
-        retryAt:
-          (yield* Clock.currentTimeMillis) +
-          Math.min(UNTRACKED_TOTALS_RETRY_MIN_MS * 2 ** (count - 1), UNTRACKED_TOTALS_RETRY_MAX_MS),
-        detail: untracked.unavailable,
-      });
-      if (untrackedTotalsFailures.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
-        const oldestKey = untrackedTotalsFailures.keys().next().value;
-        if (oldestKey !== undefined) untrackedTotalsFailures.delete(oldestKey);
+      const latestRoots = untrackedRootsGenerations.get(cwd);
+      // A listing that overlapped a removed root is stale, even if the root came back.
+      if (
+        latestRoots !== undefined &&
+        options !== undefined &&
+        latestRoots.keptSince <= options.untrackedRootsGeneration &&
+        untrackedRootsKeyIncludes(latestRoots.roots, rootsKey)
+      ) {
+        const count =
+          remembered !== undefined && untrackedRootsKeyIncludes(rootsKey, remembered.roots)
+            ? remembered.count + 1
+            : 1;
+        untrackedTotalsFailures.delete(cwd);
+        untrackedTotalsFailures.set(cwd, {
+          roots: rootsKey,
+          count,
+          retryAt:
+            (yield* Clock.currentTimeMillis) +
+            Math.min(
+              UNTRACKED_TOTALS_RETRY_MIN_MS * 2 ** (count - 1),
+              UNTRACKED_TOTALS_RETRY_MAX_MS,
+            ),
+          detail: untracked.unavailable,
+        });
+        if (untrackedTotalsFailures.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
+          const oldestKey = untrackedTotalsFailures.keys().next().value;
+          if (oldestKey !== undefined) untrackedTotalsFailures.delete(oldestKey);
+        }
       }
       return yield* new GitCommandError({
         operation: "GitVcsDriver.readBranchChangeTotals",
@@ -6248,7 +6633,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         {
           allowNonZeroExit: true,
           maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-          env: untracked.env,
+          env: { ...options?.env, ...untracked.env },
         },
       );
     let result = yield* readNumstat(mergeBase).pipe(
@@ -6312,22 +6697,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) {
       return yield* reviewCommitError(cwd, "Selected commit is invalid or no longer available.");
     }
-    const present = yield* executeGit(
-      "GitVcsDriver.reviewCommit.present",
+    const object = yield* executeGit(
+      "GitVcsDriver.reviewCommit.parents",
       cwd,
-      ["cat-file", "-e", `${sha}^{commit}`],
+      ["cat-file", "commit", sha],
       { allowNonZeroExit: true, env: { GIT_NO_LAZY_FETCH: "1" } },
     );
-    if (present.exitCode !== 0) {
+    if (object.exitCode !== 0) {
       return yield* reviewCommitError(cwd, "Selected commit is invalid or no longer available.");
     }
     // The raw object keeps the parents a shallow clone grafts away, so a boundary is not a root.
-    const object = yield* runGitStdout("GitVcsDriver.reviewCommit.parents", cwd, [
-      "cat-file",
-      "commit",
-      sha,
-    ]);
-    const secondLine = object.split("\n", 2)[1];
+    const secondLine = object.stdout.split("\n", 2)[1];
     const firstParent = secondLine?.startsWith("parent ") ? secondLine.slice(7) : undefined;
     if (firstParent !== undefined) {
       const parent = yield* executeGit(
@@ -6350,7 +6730,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const result = yield* executeGit(
       "GitVcsDriver.readReviewCommitMessage",
       cwd,
-      ["show", "-s", "--no-notes", "--no-show-signature", "--format=%s", sha],
+      ["show", "-s", "--no-notes", "--no-show-signature", "--encoding=UTF-8", "--format=%s", sha],
       { maxOutputBytes: 8_192, appendTruncationMarker: true },
     );
     const endOfSubject = result.stdout.indexOf("\n");
@@ -6392,6 +6772,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "-z",
         "--no-notes",
         "--no-show-signature",
+        "--encoding=UTF-8",
         "--format=%H%x00%s%x00%cI",
         `--max-count=${REVIEW_BRANCH_COMMIT_LIMIT + 1}`,
         `${mergeBase}..HEAD`,
@@ -6552,17 +6933,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly meta: ParsedReviewRawMeta;
       readonly binary: boolean;
       // A blob OID from `--raw`, or hashed worktree bytes (`path` null: a raw symlink target).
-      readonly newContent: string | { readonly bytes: Uint8Array; readonly path: string | null };
+      readonly newContent:
+        | string
+        | {
+            readonly bytes: Uint8Array;
+            readonly path: string | null;
+            // The index holds LF-only text or the empty blob, so it cannot inhibit CRLF conversion.
+            readonly lfIndex: boolean;
+          };
     };
     const fingerprintedContent = new WeakMap<ReviewDiffFileStat, FingerprintedContent>();
     const normalizedCwd = path.resolve(cwd);
     type ParsedPathAttributes = {
       readonly encoded: string;
       readonly filter: string | null;
+      readonly autoEol: boolean | undefined;
     };
     type ConversionConfig = {
       readonly digest: string;
       readonly externalCleanFilters: ReadonlySet<string>;
+      readonly autoCrlf: boolean;
     };
     const combinedConversionHashCache = new Map<string, string>();
     let conversionConfigDeferred: Deferred.Deferred<ConversionConfig | null> | undefined;
@@ -6592,7 +6982,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (stdout.length > 0 && !stdout.endsWith("\0")) return null;
       const fields = stdout.length === 0 ? [] : stdout.slice(0, -1).split("\0");
       if (fields.length % 3 !== 0) return null;
-      const byPath = new Map<string, { entries: Array<string>; filter: string | null }>();
+      const byPath = new Map<
+        string,
+        { entries: Array<string>; filter: string | null; autoEol?: boolean }
+      >();
       for (const expectedPath of expectedPaths) {
         byPath.set(expectedPath, { entries: [], filter: null });
       }
@@ -6605,6 +6998,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         entry.entries.push(`${attr.length}:${attr}=${value.length}:${value}`);
         if (attr === "filter") {
           entry.filter = value;
+        } else if (attr === "text") {
+          entry.autoEol = value === "auto";
+        } else if (attr === "eol" || attr === "crlf") {
+          entry.autoEol ??= false;
         }
       }
       const parsed = new Map<string, ParsedPathAttributes>();
@@ -6613,19 +7010,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         parsed.set(filePath, {
           encoded: entry.entries.join("\0"),
           filter: entry.filter,
+          autoEol: entry.autoEol,
         });
       }
       return parsed;
     };
-    const parseExternalCleanFilters = (stdout: string): ReadonlySet<string> | null => {
-      if (stdout.length === 0) return new Set();
-      if (!stdout.endsWith("\0")) return null;
+    const parseConversions = (stdout: string) => {
+      let autoCrlf = false;
+      if (stdout.length > 0 && !stdout.endsWith("\0")) return null;
       const cleanActive = new Map<string, boolean>();
       const processActive = new Map<string, boolean>();
       for (const record of stdout.slice(0, -1).split("\0")) {
         const newlineIndex = record.indexOf("\n");
         const key = newlineIndex === -1 ? record : record.slice(0, newlineIndex);
         const value = newlineIndex === -1 ? null : record.slice(newlineIndex + 1);
+        if (key === "core.autocrlf") {
+          autoCrlf = value === null || /^(?:true|yes|on|1|input)$/i.test(value);
+        }
         if (!key.startsWith("filter.")) continue;
         // Treat valueless keys (omitting `\n`) as active so malformed config fails closed;
         // an explicit empty value (`""`) disables an inherited clean/process filter.
@@ -6643,7 +7044,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       for (const [name, active] of processActive) {
         if (active) filters.add(name);
       }
-      return filters;
+      return { externalCleanFilters: filters, autoCrlf };
     };
     const readConversionConfig = Effect.fnUntraced(function* () {
       if (conversionConfigDeferred !== undefined) {
@@ -6693,11 +7094,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           return {
             digest: "",
             externalCleanFilters: new Set<string>(),
+            autoCrlf: false,
           };
         }
         if (result.exitCode !== 0) return null;
-        const externalCleanFilters = parseExternalCleanFilters(result.stdout);
-        if (externalCleanFilters === null) return null;
+        const config = parseConversions(result.stdout);
+        if (config === null) return null;
         const configDigest = yield* digest
           .digest(Digest.sha256, new TextEncoder().encode(result.stdout))
           .pipe(
@@ -6707,7 +7109,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (configDigest === null) return null;
         return {
           digest: configDigest,
-          externalCleanFilters,
+          ...config,
         };
       }).pipe(
         Effect.tap((value) => Deferred.succeed(deferred, value)),
@@ -6805,8 +7207,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
     // Index entries (`mode oid stage` per stage, "" when absent) for hashed worktree files: Git's
-    // automatic CRLF conversion keeps CRLF when the index entry already has it.
-    const indexEntries = makePathLookup((repoPaths, env) => {
+    // automatic CRLF conversion keeps CRLF when the index entry already has it. With `eol`,
+    // `lfIndex` says the path's only entry is a regular stage-0 blob with no CRLF.
+    const readIndexEntries = (
+      repoPaths: ReadonlyArray<string>,
+      env: NodeJS.ProcessEnv | undefined,
+      eol = false,
+    ) => {
       // ls-files takes no pathspecs on stdin; stay well below Windows' command-line limit.
       const chunks: Array<Array<string>> = [];
       let chunkLength = 0;
@@ -6827,31 +7234,50 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           executeGit(
             "GitVcsDriver.getReviewDiffPreview.indexEntries",
             cwd,
-            ["ls-files", "--stage", "-z", "--", ...chunk],
-            { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
+            ["ls-files", "--stage", ...(eol ? ["--eol"] : []), "-z", "--", ...chunk],
+            {
+              allowNonZeroExit: true,
+              maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+              // `--eol` reads the index blob; a missing one must not fetch it, just fail the proof.
+              env: eol ? { ...env, GIT_NO_LAZY_FETCH: "1" } : env,
+            },
           ),
         { concurrency: 4 },
       ).pipe(
         Effect.map((results) => {
-          const entries = new Map(repoPaths.map((repoPath) => [repoPath, ""]));
+          const entries = new Map(
+            repoPaths.map((repoPath) => [repoPath, { entry: "", lfIndex: false }]),
+          );
           for (const result of results) {
             if (result.exitCode !== 0 || result.stdoutTruncated) return null;
             for (const record of result.stdout.split("\0")) {
               if (record === "") continue;
               const tab = record.indexOf("\t");
-              if (tab === -1) return null;
-              const filePath = record.slice(tab + 1);
+              const nameStart = eol ? record.indexOf("\t", tab + 1) + 1 : tab + 1;
+              if (tab === -1 || nameStart === 0) return null;
+              const filePath = record.slice(nameStart);
               const current = entries.get(filePath);
               // A literal pathspec also matches entries below a directory of that name.
-              if (current !== undefined)
-                entries.set(filePath, `${current}${record.slice(0, tab)};`);
+              if (current === undefined) continue;
+              const stage = record.slice(0, tab);
+              entries.set(filePath, {
+                entry: `${current.entry}${stage};`,
+                lfIndex:
+                  eol &&
+                  current.entry === "" &&
+                  /^100(?:644|755) [0-9a-f]+ 0$/.test(stage) &&
+                  // Missing blobs can also report i/none. Accept only the known empty blob.
+                  (record.startsWith("i/lf ", tab + 1) ||
+                    stage.endsWith(" e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 0")),
+              });
             }
           }
           return entries;
         }),
         Effect.orElseSucceed(() => null),
       );
-    });
+    };
+    const indexEntries = makePathLookup(readIndexEntries);
     // Per-file helper covered by the enclosing GitVcsDriver.getReviewDiffPreview.fingerprints span.
     const readBoundedFile = Effect.fnUntraced(function* (
       fullPath: string,
@@ -6986,6 +7412,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         parsed: ParsedReviewNumstat,
         options: {
           readonly comparesWorktree: boolean;
+          readonly probeEol?: boolean;
           readonly env?: NodeJS.ProcessEnv | undefined;
         },
       ) {
@@ -7073,7 +7500,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                       file,
                       oldTag,
                       contentTag: `link-${target.hash}`,
-                      newContent: { bytes: target.bytes, path: null },
+                      newContent: { bytes: target.bytes, path: null, lfIndex: false },
                       status: meta.status,
                     };
               }
@@ -7105,27 +7532,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // global/system attributes) and conversion/diff config (core.*, diff.*, filter.*) so
         // attribute or filter changes invalidate cached patches across all comparison sources.
         const uniqueAttrPaths = new Set<string>();
-        const worktreePaths = new Set<string>();
         for (const entry of inspected) {
           if (entry._tag === "done") continue;
           uniqueAttrPaths.add(entry.file.path);
           if (entry.file.previousPath !== null) uniqueAttrPaths.add(entry.file.previousPath);
-          if (entry._tag !== "resolved") worktreePaths.add(entry.file.path);
         }
-        const conversionHashByFile = new Map<ReviewDiffFileStat, string | null>();
+        const conversions = new Map<
+          ReviewDiffFileStat,
+          { payload: string; encoded: boolean; autoEol: boolean }
+        >();
         if (uniqueAttrPaths.size > 0) {
-          const [conversionConfig, pathAttrs, indexByPath] = yield* Effect.all(
+          const [conversionConfig, pathAttrs] = yield* Effect.all(
             [
               readConversionConfig(),
               pathAttributes.read([...uniqueAttrPaths].toSorted(), options.env),
-              indexEntries.read([...worktreePaths].toSorted(), options.env),
             ],
-            { concurrency: 3 },
+            { concurrency: 2 },
           );
           for (const entry of inspected) {
             if (entry._tag === "done") continue;
             if (conversionConfig === null) {
-              conversionHashByFile.set(entry.file, null);
               continue;
             }
             const fileAttrs = pathAttrs.get(entry.file.path) ?? null;
@@ -7137,7 +7563,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               fileAttrs === null ||
               (entry.file.previousPath !== null && previousAttrs === null)
             ) {
-              conversionHashByFile.set(entry.file, null);
               continue;
             }
             // External clean filters transform worktree bytes via scripts whose edits do not
@@ -7147,60 +7572,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               fileAttrs.filter !== null &&
               conversionConfig.externalCleanFilters.has(fileAttrs.filter)
             ) {
-              conversionHashByFile.set(entry.file, null);
-              continue;
-            }
-            const indexEntry =
-              entry._tag === "resolved" ? null : (indexByPath.get(entry.file.path) ?? null);
-            if (entry._tag !== "resolved" && indexEntry === null) {
-              conversionHashByFile.set(entry.file, null);
               continue;
             }
             const payload = [
               `cfg:${conversionConfig.digest}`,
               `p:${fileAttrs.encoded}`,
               ...(previousAttrs === null ? [] : [`prev:${previousAttrs.encoded}`]),
-              ...(indexEntry === null ? [] : [`idx:${indexEntry}`]),
             ].join("\0");
-            let hash = combinedConversionHashCache.get(payload);
-            if (hash === undefined) {
-              const digested = yield* digest
-                .digest(Digest.sha256, new TextEncoder().encode(payload))
-                .pipe(
-                  Effect.map((bytes) => Hex.encode(bytes).slice(0, 16)),
-                  Effect.orElseSucceed(() => null),
-                );
-              if (digested === null) {
-                conversionHashByFile.set(entry.file, null);
-                continue;
-              }
-              hash = digested;
-              combinedConversionHashCache.set(payload, hash);
-            }
-            conversionHashByFile.set(entry.file, hash);
+            conversions.set(entry.file, {
+              payload,
+              encoded: fileAttrs.encoded.includes(":working-tree-encoding="),
+              autoEol: fileAttrs.autoEol ?? conversionConfig.autoCrlf,
+            });
           }
         }
         // Allocate the shared content-hash byte budget in deterministic file order; files above
         // the budget omit a fingerprint rather than falling back to lossy size+mtime metadata.
         const planned = inspected.map((entry) => {
           if (entry._tag === "done") return entry;
-          const conversionHash = conversionHashByFile.get(entry.file) ?? null;
-          if (conversionHash === null) {
-            return { _tag: "done" as const, file: entry.file };
-          }
-          if (entry._tag === "resolved") {
-            return {
-              _tag: "done" as const,
-              file: withFingerprint(
-                entry.file,
-                formatFingerprint(entry.oldTag, entry.contentTag, conversionHash, entry.status),
-                entry.newContent,
-              ),
-            };
-          }
-          if (entry._tag === "cached") {
-            return { ...entry, conversionHash };
-          }
+          if (!conversions.has(entry.file)) return { _tag: "done" as const, file: entry.file };
+          if (entry._tag === "resolved" || entry._tag === "cached") return entry;
           const cached = workingTreeHashCache.get(entry.fullPath);
           if (cached !== undefined) {
             return {
@@ -7209,7 +7600,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               oldTag: entry.oldTag,
               status: entry.status,
               fullPath: entry.fullPath,
-              conversionHash,
               deferred: cached,
             };
           }
@@ -7231,15 +7621,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             oldTag: entry.oldTag,
             status: entry.status,
             fullPath: entry.fullPath,
-            conversionHash,
             reservation: { remaining: size },
             deferred,
           };
         });
-        return yield* Effect.forEach(
+        const contents = yield* Effect.forEach(
           planned,
           (entry) => {
-            if (entry._tag === "done") return Effect.succeed(entry.file);
+            if (entry._tag === "done" || entry._tag === "resolved") return Effect.succeed(null);
             const hashed =
               entry._tag === "cached"
                 ? Deferred.await(entry.deferred)
@@ -7258,22 +7647,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                     Effect.tap((content) => Deferred.succeed(entry.deferred, content)),
                     Effect.ensuring(Deferred.succeed(entry.deferred, null)),
                   );
-            return hashed.pipe(
-              Effect.map((content) =>
-                content === null
-                  ? entry.file
-                  : withFingerprint(
-                      entry.file,
-                      formatFingerprint(
-                        entry.oldTag,
-                        `wt-${content.hash}`,
-                        entry.conversionHash,
-                        entry.status,
-                      ),
-                      { bytes: content.bytes, path: entry.file.path },
-                    ),
-              ),
-            );
+            return hashed;
           },
           { concurrency: 16 },
         ).pipe(
@@ -7290,6 +7664,77 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               }
             }),
           ),
+        );
+
+        // Git consults the index for automatic CRLF conversion only. A working-tree
+        // encoding can introduce CR during decoding, before Git normalizes newlines.
+        const paths = new Set<string>();
+        // Ask Git to inspect the index blob only for the initial stat of a single text patch.
+        // On confirmation we just need the entry's OID, which is part of the fingerprint.
+        let probeEol = false;
+        for (const [i, entry] of planned.entries()) {
+          const content = contents[i];
+          if (!content) continue;
+          const conversion = conversions.get(entry.file);
+          if (!content.bytes.includes(13) && !conversion?.encoded) continue;
+          paths.add(entry.file.path);
+          probeEol =
+            input.file !== undefined &&
+            options.probeEol === true &&
+            planned.length === 1 &&
+            !parsed.binaryPaths.has(entry.file.path) &&
+            conversion?.autoEol === true &&
+            Buffer.from(
+              content.bytes.buffer,
+              content.bytes.byteOffset,
+              content.bytes.byteLength,
+            ).includes("\r\n");
+        }
+        const indexByPath = probeEol
+          ? yield* readIndexEntries([...paths], options.env, true)
+          : paths.size > 0
+            ? yield* indexEntries.read([...paths].toSorted(), options.env)
+            : undefined;
+        return yield* Effect.forEach(planned, (entry, i) =>
+          Effect.gen(function* () {
+            if (entry._tag === "done") return entry.file;
+            const content = contents[i];
+            if (entry._tag !== "resolved" && !content) return entry.file;
+            const index =
+              entry._tag !== "resolved" && paths.has(entry.file.path)
+                ? indexByPath?.get(entry.file.path)
+                : { entry: "", lfIndex: false };
+            if (index == null) return entry.file;
+            const config = conversions.get(entry.file)!.payload;
+            const payload = index.entry === "" ? config : config + "\0idx:" + index.entry;
+            let hash = combinedConversionHashCache.get(payload);
+            if (hash === undefined) {
+              const digested = yield* digest
+                .digest(Digest.sha256, new TextEncoder().encode(payload))
+                .pipe(
+                  Effect.map((bytes) => Hex.encode(bytes).slice(0, 16)),
+                  Effect.orElseSucceed(() => null),
+                );
+              if (digested === null) {
+                return entry.file;
+              }
+              hash = digested;
+              combinedConversionHashCache.set(payload, hash);
+            }
+
+            if (entry._tag === "resolved") {
+              return withFingerprint(
+                entry.file,
+                formatFingerprint(entry.oldTag, entry.contentTag, hash, entry.status),
+                entry.newContent,
+              );
+            }
+            return withFingerprint(
+              entry.file,
+              formatFingerprint(entry.oldTag, `wt-${content!.hash}`, hash, entry.status),
+              { bytes: content!.bytes, path: entry.file.path, lfIndex: index.lfIndex },
+            );
+          }),
         );
       },
     );
@@ -7336,9 +7781,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const [oldOid, newOid] = oids ?? [meta.oldOid, meta.oldOid];
       if (oldOid !== meta.oldOid) return false;
       if (typeof content.newContent === "string") return newOid === content.newContent;
-      const { bytes, path: filterPath } = content.newContent;
-      // Git's CRLF handling also reads the index entry, which `hash-object` never does. Only bytes
-      // that hash the same with and without the path's filters leave no conversion to guess.
+      const { bytes, path: filterPath, lfIndex } = content.newContent;
+      // Git's CRLF handling also reads the index entry, which `hash-object` never does. Bytes that
+      // hash the same with and without the path's filters leave no conversion to guess.
       const hashes = yield* Effect.forEach(
         filterPath === null ? [[]] : [[`--path=${filterPath}`], []],
         (flags) =>
@@ -7353,7 +7798,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ),
         { concurrency: "unbounded" },
       );
-      return hashes.every((hash) => hash === newOid);
+      if (hashes.every((hash) => hash === newOid)) return true;
+      // Automatic conversion preserves CRLF when the index already contains it. Require a
+      // matching stage-0 entry and prove the only transformation was newline normalization.
+      if (!lfIndex || content.binary || hashes[0] !== newOid) return false;
+      const converted = yield* digest
+        .digest(newOid.length === 64 ? Digest.sha256 : Digest.sha1, crlfToLfBlobObject(bytes))
+        .pipe(Effect.orElseSucceed(() => null));
+      return converted !== null && Hex.encode(converted) === newOid;
     });
     // A file read's patch reads the repo again after its stat. Keep a fingerprint only when the
     // patch's header shows Git diffed the hashed content and a stat after the patch, with nothing
@@ -7409,7 +7861,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return yield* reviewCommitError(cwd, "Selected commit request is invalid.");
       }
       const commit = yield* resolveReviewCommit(cwd, input.commitSha);
-      const { subject } = yield* readReviewCommitMessage(cwd, commit.sha);
+      const message = yield* Effect.forkChild(readReviewCommitMessage(cwd, commit.sha));
       const diffArgs = [
         ...REVIEW_DIFF_ARGS,
         ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
@@ -7456,6 +7908,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         input.file === undefined
           ? stats
           : yield* confirmFingerprints(stats, patch.stdout, readCommitStats);
+      const { subject } = yield* Fiber.join(message);
       const diffHash = yield* hashDiff(patch.stdout, files);
       return {
         cwd: input.cwd,
@@ -7494,6 +7947,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const readStats = Effect.fn("GitVcsDriver.getReviewDiffPreview.stat")(function* (
       ref: string,
       env?: NodeJS.ProcessEnv,
+      probeEol = true,
     ) {
       const args = [...diffArgs, "--raw", "--no-abbrev", "--numstat", "-z"];
       const result = yield* executeGit(
@@ -7507,6 +7961,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ref,
           files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(result.stdout), {
             comparesWorktree: true,
+            probeEol,
             env,
           }),
         };
@@ -7523,6 +7978,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ref: emptyTree,
           files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(stdout), {
             comparesWorktree: true,
+            probeEol,
             env,
           }),
         };
@@ -7600,7 +8056,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const files = yield* confirmFingerprints(
         stat.files,
         patch.stdout,
-        readStats(stat.ref, env).pipe(Effect.map((next) => next.files)),
+        readStats(stat.ref, env, false).pipe(Effect.map((next) => next.files)),
         env,
       );
       return { ...patch, files };
@@ -8084,7 +8540,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const gitDirArgs = ["--git-dir", gitCommonDir] as const;
     // Read occupancy first so a concurrent worktree addition changes the cached stamp.
     const worktrees = yield* Cache.get(worktreeBranchPathsCache, gitCommonDir);
-    const [refsResult, defaultRefResult, remoteNamesResult] = yield* Effect.all(
+    const [refsResult, remoteNamesResult] = yield* Effect.all(
       [
         executeGitWithStableDiagnostics(
           "GitVcsDriver.listRefs.snapshotRefs",
@@ -8100,22 +8556,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             timeoutMs: 30_000,
             maxOutputBytes: 16 * 1024 * 1024,
             fallbackErrorDetail: "Git ref snapshot enumeration failed.",
-          },
-        ),
-        executeGit(
-          "GitVcsDriver.listRefs.defaultRef",
-          fetchCwd,
-          [
-            ...gitDirArgs,
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            "--symbolic-full-name",
-            "refs/remotes/origin/HEAD",
-          ],
-          {
-            timeoutMs: 5_000,
-            allowNonZeroExit: true,
           },
         ),
         executeGit("GitVcsDriver.listRefs.remoteNames", fetchCwd, [...gitDirArgs, "remote"], {
@@ -8135,10 +8575,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         `GitVcsDriver.listRefs: remote name lookup returned code ${remoteNamesResult.exitCode} for ${gitCommonDir}: ${remoteNamesResult.stderr.trim()}. Falling back to an empty remote name list.`,
       );
     }
-    const originDefaultBranch =
-      defaultRefResult.exitCode === 0
-        ? parseDefaultBranchFromRemoteHeadRef(defaultRefResult.stdout, "origin")
-        : null;
+    // Like `rev-parse --verify`, for-each-ref resolves a symref chain and skips a dangling one.
+    const originHead = /^refs\/remotes\/origin\/HEAD\t[^\t]*\t([^\t\n]+)/m.exec(refsResult.stdout);
+    const originDefaultBranch = originHead
+      ? parseDefaultBranchFromRemoteHeadRef(originHead[1]!, "origin")
+      : null;
     // Same fallback as resolvePrimaryDefaultBranchName: without an origin, the first remote is primary.
     const [firstRemoteName] = remoteNamesInGitOrder;
     const fallbackRemoteName =
@@ -9023,6 +9464,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 createdBranch = true;
               }),
             ),
+            Effect.andThen(progress?.onBranchCreated?.() ?? Effect.void),
             Effect.uninterruptible,
           );
         }
@@ -9247,18 +9689,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     "GitVcsDriver.fetchRefCommit",
   )(function* (input) {
     const remoteName = input.remoteName ?? (yield* resolvePrimaryRemoteName(input.cwd));
-    // No refspec destination: the ref lands in FETCH_HEAD (per worktree) instead of a branch,
-    // which is the only way to read it while that branch is checked out somewhere.
-    yield* executeGit(
-      "GitVcsDriver.fetchRefCommit",
+    // A private ref, not a branch (it may be checked out elsewhere) and not FETCH_HEAD (any
+    // other fetch in this worktree can replace it before it is read).
+    const fetchedRef = `refs/t3/fetch-ref/${yield* random.uuidV4()}`;
+    const dropFetchedRef = executeGit(
+      "GitVcsDriver.fetchRefCommit.dropRef",
       input.cwd,
-      ["fetch", "--quiet", "--no-tags", "--", remoteName, input.ref],
-      {
-        fallbackErrorDetail: "git fetch ref failed",
-      },
-    );
-
-    return yield* resolveCommit({ cwd: input.cwd, revision: "FETCH_HEAD" });
+      ["update-ref", "-d", fetchedRef],
+      { allowNonZeroExit: true },
+    ).pipe(Effect.ignore({ log: true }));
+    return yield* Effect.gen(function* () {
+      yield* executeGit(
+        "GitVcsDriver.fetchRefCommit",
+        input.cwd,
+        [
+          "fetch",
+          "--quiet",
+          "--no-tags",
+          "--no-write-fetch-head",
+          "--",
+          remoteName,
+          `+${input.ref}:${fetchedRef}`,
+        ],
+        {
+          fallbackErrorDetail: "git fetch ref failed",
+        },
+      );
+      return yield* resolveCommit({ cwd: input.cwd, revision: fetchedRef });
+    }).pipe(Effect.ensuring(dropFetchedRef));
   });
 
   const refreshCheckedOutBranch: GitVcsDriver.GitVcsDriver["Service"]["refreshCheckedOutBranch"] =
@@ -9286,7 +9744,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const worktreeChanges = yield* runGitStdout(
         "GitVcsDriver.refreshCheckedOutBranch.status",
         input.cwd,
-        ["status", "--porcelain"],
+        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "status", "--porcelain"],
       );
       if (worktreeChanges.trim().length > 0) {
         return { headCommit, moved: false, onTarget: false };
@@ -9698,8 +10156,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     if ((yield* fileSystem.stat(target)).type !== "Directory") return false;
     let empty = true;
-    for (const name of yield* fileSystem.readDirectory(target)) {
-      if (!(yield* removeLeftoverLinks(path.join(target, name)))) empty = false;
+    for (const { name, type } of yield* fileSystem.readDirectoryEntries(target)) {
+      if (type === "File" || !(yield* removeLeftoverLinks(path.join(target, name)))) empty = false;
     }
     // Only an empty directory goes, so files written since the listing stay.
     return empty && (yield* removeEmptyDirectory(target));
@@ -9718,6 +10176,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       cwd: input.cwd,
       worktreePath: target,
       force: input.force === true,
+      allowUntracked: input.allowUntracked === true,
       execute,
       run: (args, cwd) =>
         executeGitWithStableDiagnostics("GitVcsDriver.removeWorktree", cwd, args, {
@@ -10097,37 +10556,45 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // Locked registrations can outlive their checkouts, and Git can list a separate metadata
           // directory as the main worktree. Probe the current directory before granting access.
           const physical = yield* fileSystem.realPath(worktree);
-          const result = yield* executeGit(
-            "GitVcsDriver.validateWorktreePath",
-            physical,
-            ["rev-parse", "--is-inside-git-dir", "--is-inside-work-tree", "--show-toplevel"],
-            { allowNonZeroExit: true, timeoutMs: 5_000 },
-          );
           const prefix = "false\ntrue\n";
+          const readPaths = (...args: string[]) =>
+            executeGit(
+              "GitVcsDriver.validateWorktreePath",
+              physical,
+              ["rev-parse", "--is-inside-git-dir", "--is-inside-work-tree", ...args],
+              { timeoutMs: 5_000 },
+            ).pipe(
+              Effect.map(({ stdout, stdoutTruncated }) =>
+                !stdoutTruncated && stdout.startsWith(prefix) && stdout.endsWith("\n")
+                  ? stdout.slice(prefix.length, -1)
+                  : null,
+              ),
+            );
+          const flags = ["--show-toplevel", "--git-common-dir", "--absolute-git-dir"];
+          const layout = yield* readPaths(...flags);
+          if (layout === null) return false;
+          const lines = layout.split("\n");
+          // Git separates paths with LF, which can also be part of a path. Separate reads must
+          // account for the entire response before we can trust the field boundaries.
+          const paths =
+            lines.length > flags.length
+              ? yield* Effect.forEach(flags, (flag) => readPaths(flag))
+              : lines;
+          const [root, commonDirOutput, gitDirPath] = paths;
           if (
-            result.exitCode !== 0 ||
-            result.stdoutTruncated ||
-            !result.stdout.startsWith(prefix)
+            !root ||
+            !commonDirOutput ||
+            !gitDirPath ||
+            !path.isAbsolute(root) ||
+            !path.isAbsolute(gitDirPath) ||
+            paths.join("\n") !== layout
           ) {
             return false;
           }
-          const root = result.stdout.slice(prefix.length).replace(/\n$/, "");
-          if (!path.isAbsolute(root)) return false;
           const physicalRoot = yield* fileSystem.realPath(root);
           if (path.relative(physicalRoot, physical) !== "") return false;
-          const candidateCommonDir = yield* readGitCommonDir(physical);
-          if (candidateCommonDir === null || path.relative(commonDir, candidateCommonDir) !== "") {
-            return false;
-          }
-
-          const gitDir = yield* executeGit(
-            "GitVcsDriver.validateWorktreePath.gitDir",
-            physical,
-            ["rev-parse", "--absolute-git-dir"],
-            { timeoutMs: 5_000 },
-          );
-          const gitDirPath = gitDir.stdout.replace(/\n$/, "");
-          if (gitDir.stdoutTruncated || !path.isAbsolute(gitDirPath)) return false;
+          const candidateCommonDir = yield* resolveGitCommonDirOutput(physical, commonDirOutput);
+          if (path.relative(commonDir, candidateCommonDir) !== "") return false;
           const adminDir = yield* fileSystem.realPath(gitDirPath);
           if (main) return path.relative(commonDir, adminDir) === "";
           // Git lists the main entry first. A linked entry must point back from its own admin dir.

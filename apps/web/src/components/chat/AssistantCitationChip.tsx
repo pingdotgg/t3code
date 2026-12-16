@@ -22,10 +22,10 @@ import {
 import {
   assistantCitationRoute,
   openAssistantCitation,
+  useSideChatParentId,
 } from "../../lib/assistantCitationNavigation";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "~/lib/utils";
-import { useQuietThreadShell } from "~/state/entities";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
@@ -40,23 +40,34 @@ import { textDirection } from "~/textDirection";
 
 function useCitationSourceLinkProps(citation: AssistantCitation) {
   const navigate = useNavigate();
-  const sourceThread = useQuietThreadShell(
+  const parentThreadId = useSideChatParentId(
     scopeThreadRef(citation.environmentId, citation.threadId),
   );
   return {
-    ...assistantCitationRoute(citation, sourceThread),
+    ...assistantCitationRoute(citation, parentThreadId),
     "data-markdown-copy": serializeAssistantCitation(citation),
     onClick: (event: ReactMouseEvent<HTMLAnchorElement>) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;
       }
       event.preventDefault();
-      openAssistantCitation(navigate, citation, sourceThread);
+      openAssistantCitation(navigate, citation, parentThreadId);
     },
   };
 }
 
 const flat = (text: string) => text.replace(/\s+/g, " ");
+
+export const citationCardClassName =
+  "block min-w-0 rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-sm text-muted-foreground! no-underline! wrap-break-word hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:bg-black/35 dark:hover:bg-black/50";
+
+export function CitationCardTitle({ children }: { children: ReactNode }) {
+  return (
+    <span className="block truncate text-xs font-medium text-foreground/80" dir="auto">
+      {children}
+    </span>
+  );
+}
 
 /**
  * The card a response shows as inside a message. Clicking it goes to the source; a comment follows
@@ -98,13 +109,9 @@ function ResponseCard({
         data-thread-find-ignore
         aria-label={label}
         // The message's markdown styles colour and underline links; a card is neither.
-        className="block min-w-0 rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-sm text-muted-foreground! no-underline! wrap-break-word hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:bg-black/35 dark:hover:bg-black/50"
+        className={citationCardClassName}
       >
-        {title ? (
-          <span className="block truncate text-xs font-medium text-foreground/80" dir="auto">
-            {title}
-          </span>
-        ) : null}
+        {title ? <CitationCardTitle>{title}</CitationCardTitle> : null}
         <span className="line-clamp-2" dir={textDirection(citation.text)}>
           {preview}
         </span>

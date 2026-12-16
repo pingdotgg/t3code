@@ -2,15 +2,19 @@ import { assert, it } from "@effect/vitest";
 import {
   MessageId,
   NodeId,
+  ProviderDriverKind,
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  TurnItemId,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {
+  cancelledTurnItemWork,
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
   pendingStoppedDelegatedTasks,
@@ -62,6 +66,41 @@ it("keeps the note for the provider thread that lost the work across a provider 
   assert.deepEqual(pending(backOnClaude, [root, onCodex, backOnClaude]), lost);
   const later = run(4, claudeThread);
   assert.deepEqual(pending(later, [root, onCodex, backOnClaude, later]), []);
+});
+
+it("lists each native child once across unfinished restarts, including pre-upgrade runs", () => {
+  const shell = { kind: "shell" as const, id: "resume:codex:child-a", label: "build" };
+  const runs: OrchestrationV2Run[] = [];
+  for (let ordinal = 1; ordinal <= 6; ordinal++) {
+    const children = ["child-a", "child-b", "child-c"].map((resumeId) => {
+      if (ordinal <= 2) {
+        return {
+          kind: "subagent" as const,
+          id: `turn-item:provider:codex:native-item:call_${ordinal}%3A${resumeId}`,
+          label: `Audit (id ${resumeId})`,
+        };
+      }
+      return cancelledTurnItemWork(
+        {
+          type: "subagent",
+          origin: "provider_native",
+          driver: ProviderDriverKind.make("codex"),
+          id: TurnItemId.make(`item:${ordinal}:${resumeId}`),
+          title: "Resume audit",
+        } as OrchestrationV2TurnItem,
+        resumeId,
+      )!;
+    });
+    runs.push(
+      run(ordinal, codexThread, {
+        status: "cancelled",
+        restartContinuationOfRunId: runs.at(-1)?.id,
+        restartCancelledBackgroundWork: ordinal === 6 ? [...children, shell] : children,
+      }),
+    );
+  }
+  const { work } = restartContinuationNote(runs.at(-1)!, runs, [], []);
+  assert.deepEqual(work, [...runs[0]!.restartCancelledBackgroundWork!, shell]);
 });
 
 it("counts a prompted mid-turn or chained continuation as delivering the note", () => {
