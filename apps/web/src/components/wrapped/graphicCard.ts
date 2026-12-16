@@ -175,6 +175,30 @@ function tileValue(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean
     ss: true,
   });
   o.push({ k: "path", d: leftRounded(x + pad, barY, solid, barH, 12), fill: MINT });
+  const savedChamberW = iw - solid;
+  if (savedChamberW >= (port ? 180 : 140)) {
+    const chamberLabel = !val.effectiveHideMoney
+      ? val.savingsUsd > 0
+        ? `${val.savingsStr} saved`
+        : null
+      : val.hasTokens && val.cacheHitPct > 0
+        ? `${val.cachedPctStr}% saved`
+        : null;
+    if (chamberLabel) {
+      const chamberS = fit(chamberLabel, port ? 28 : 22, 700, false, -0.03, savedChamberW - 24);
+      o.push(
+        text(
+          x + pad + solid + savedChamberW / 2,
+          barY + barH / 2 + chamberS * 0.35,
+          chamberLabel,
+          chamberS,
+          700,
+          MINT,
+          { anchor: "middle", track: -0.03 },
+        ),
+      );
+    }
+  }
 
   o.push({ k: "rect", x: x + pad, y: pillY, w: iw, h: pillH, r: 12, fill: PAPER });
   const pillText = !val.effectiveHideMoney
@@ -397,13 +421,9 @@ function tileTime(k: Kit, R: Rect, model: WrappedStoryModel) {
 
   block(k, R, OBSIDIAN, light ? undefined : white(0.08));
   const heroS = fit(heroInfo.text, z.hero, 700, false, -0.06, iw);
-  const capH = Math.round(heroS * 0.72);
-  const titleGap = port ? 48 : 44;
-  const detailGap = port ? 38 : 34;
-  const totalStackH = capH + titleGap + detailGap;
-  const heroY = y + Math.round((h - totalStackH) / 2 + capH);
-  const titleY = heroY + titleGap;
-  const detailY = titleY + detailGap;
+  const heroY = y + z.heroBase;
+  const titleY = y + h - z.titleUp;
+  const detailY = y + h - z.detailUp;
   o.push(
     text(x + z.pad - heroS * 0.03, heroY, heroInfo.text, heroS, 700, "#FFFFFF", {
       track: -0.06,
@@ -447,9 +467,7 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
 
   const leftColW = bx - x - pad - 34;
   const heroS = fit(timing.full, port ? 84 : 96, 700, false, -0.055, leftColW);
-  const subGap = port ? 46 : 44;
-  const capH = Math.round(heroS * 0.72);
-  const heroY = y + Math.round((h - (capH + subGap)) / 2 + capH);
+  const heroY = y + pad + Math.round(heroS * 0.74);
   o.push(
     text(x + pad - heroS * 0.04, heroY, timing.full, heroS, 700, ESPRESSO, {
       track: -0.055,
@@ -457,7 +475,7 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
   );
   const fullSub = `${medianStr} · ${peakStr} peak`;
   const subS = fit(fullSub, port ? 31 : 27, 600, false, -0.024, leftColW);
-  const subY = heroY + subGap;
+  const subY = y + h - pad;
   o.push(text(x + pad, subY, medianStr, subS, 600, SUNSET, { track: -0.024 }));
   const lead = measure(medianStr, subS, 600, false, -0.024);
   o.push(
@@ -508,8 +526,8 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel) {
 
   const promptsStr = model.prompts.toLocaleString("en-US");
   const threadsStr = model.threads.toLocaleString("en-US");
-  const baseNs = port ? 82 : 74;
-  const baseLs = port ? 30 : 24;
+  const baseNs = port ? 82 : 84;
+  const baseLs = port ? 30 : 26;
   const maxPairW = port ? w * 0.46 - pad - 12 : w - pad * 2;
   const pairWidth = (val: string, unit: string, ns: number, ls: number) =>
     measure(val, ns, 700, false, -0.055) + ns * 0.14 + measure(unit, ls, 600, false, -0.02);
@@ -530,11 +548,10 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel) {
     stat(x + pad, y + h * 0.62, promptsStr, "prompts");
     stat(x + w * 0.54, y + h * 0.62, threadsStr, "threads");
   } else {
-    const capH = Math.round(ns * 0.72);
-    const rowGap = Math.round(ns * 1.18);
-    const firstBase = y + Math.round((h - (capH + rowGap)) / 2 + capH);
+    const firstBase = y + pad + Math.round(ns * 0.74);
+    const secondBase = y + h - pad;
     stat(x + pad, firstBase, promptsStr, "prompts");
-    stat(x + pad, firstBase + rowGap, threadsStr, "threads");
+    stat(x + pad, secondBase, threadsStr, "threads");
   }
 }
 

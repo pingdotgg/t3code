@@ -1034,7 +1034,7 @@ function TimeBeat({ model, vp }: BeatProps) {
   for (let i = 0; i <= 24 * sub; i++) ticks.push(i);
 
   const solo = portrait ? clamp(34, w * 0.095, 50) : clamp(40, Math.min(w * 0.046, h * 0.078), 78);
-  const statNum = clamp(42, Math.min(w * 0.048, h * 0.084), 84);
+  const statNum = clamp(56, Math.min(w * 0.068, h * 0.116), 118);
   const labelSize = portrait ? "clamp(11px, 2.9cqw, 14px)" : "clamp(14px, 1.15cqw, 17px)";
 
   return (
@@ -1056,11 +1056,11 @@ function TimeBeat({ model, vp }: BeatProps) {
           className="hz-abs hz-fade"
           style={{
             right: m,
-            top: Math.round(top + hero * 0.08),
+            top: Math.round(top + hero * 0.04),
             display: "flex",
             flexDirection: "column",
             alignItems: "flex-end",
-            gap: 24,
+            gap: 28,
             ...d(420),
           }}
         >
@@ -1071,16 +1071,15 @@ function TimeBeat({ model, vp }: BeatProps) {
                 fontSize: statNum,
                 fontWeight: 700,
                 letterSpacing: "-0.055em",
-                lineHeight: 0.96,
+                lineHeight: 0.94,
               }}
             >
               {daysStr}d
             </div>
-            <div className="hz-mono" style={{ marginTop: 8, fontSize: labelSize }}>
+            <div className="hz-mono" style={{ marginTop: 10, fontSize: labelSize }}>
               24-hour days
             </div>
           </div>
-          <div style={{ width: 96, height: 1, background: "rgba(255,255,255,0.14)" }} />
           <div style={{ textAlign: "right" }}>
             <div
               className="hg-num"
@@ -1088,12 +1087,12 @@ function TimeBeat({ model, vp }: BeatProps) {
                 fontSize: statNum,
                 fontWeight: 700,
                 letterSpacing: "-0.055em",
-                lineHeight: 0.96,
+                lineHeight: 0.94,
               }}
             >
               {weeksStr}w
             </div>
-            <div className="hz-mono" style={{ marginTop: 8, fontSize: labelSize }}>
+            <div className="hz-mono" style={{ marginTop: 10, fontSize: labelSize }}>
               40-hour workweeks
             </div>
           </div>
