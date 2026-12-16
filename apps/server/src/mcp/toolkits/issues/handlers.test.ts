@@ -2,6 +2,7 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  IssueTrackerAccountId,
   IssueTrackerKind,
   MessageId,
   ProjectId,
@@ -20,6 +21,7 @@ import {
   IssueTrackerError,
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
+import { IssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -152,6 +154,11 @@ interface HarnessOptions {
   readonly issues?: ReadonlyArray<ThreadIssueLink>;
   readonly trackers?: ReadonlyArray<StandaloneIssueTrackerApi>;
   readonly binding?: IssueTrackerProjectBinding;
+  /** A second project, bound with an account of its own. */
+  readonly otherProject?: {
+    readonly id: ProjectId;
+    readonly binding: IssueTrackerProjectBinding & { readonly accountId: IssueTrackerAccountId };
+  };
   readonly issueOverrides?: Partial<IssueService.IssueService["Service"]> | null;
 }
 
@@ -248,17 +255,30 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
           source: issue.source,
         });
       }
+      const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
       if (options.binding !== undefined) {
-        const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
         yield* bindings.set({
           projectId: PROJECT_ID,
           binding: options.binding,
           updatedAt: project.updatedAt,
         });
       }
+      if (options.otherProject !== undefined) {
+        const { id, binding } = options.otherProject;
+        yield* bindings.addAccount({
+          tracker: binding.tracker,
+          accountId: binding.accountId,
+          createdAt: project.createdAt,
+        });
+        yield* bindings.set({ projectId: id, binding, updatedAt: project.updatedAt });
+      }
     }),
   );
 
+  const shells = [
+    project,
+    ...(options.otherProject === undefined ? [] : [{ ...project, id: options.otherProject.id }]),
+  ];
   const layerBindings = IssueTrackerBindings.layer.pipe(Layer.provideMerge(layerBase));
   const layerSupport = layerSeed.pipe(Layer.provideMerge(layerBindings));
   const layerProjects = Layer.merge(
@@ -269,8 +289,8 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
         ProjectService.ProjectService.of({
           ...real,
           getShell: (id) =>
-            Effect.succeed(id === PROJECT_ID ? Option.some(project) : Option.none()),
-          listShells: () => Effect.succeed([project]),
+            Effect.succeed(Option.fromNullishOr(shells.find((shell) => shell.id === id))),
+          listShells: () => Effect.succeed(shells),
         }),
       ),
     ).pipe(Layer.provide(layerSupport)),
@@ -631,6 +651,111 @@ describe("issue toolkit handlers", () => {
 
           expect((yield* harness.call("link_issue", { url })).alreadyLinked).toBe(false);
           expect((yield* harness.call("unlink_issue", { key })).wasLinked).toBe(true);
+        }),
+      ),
+    );
+  });
+
+  describe("a Linear issue outside the project's bound team", () => {
+    // The thread's project reads workspace `a` with the first account, bound to ENG. Another
+    // project reads workspace `b` with an added account, bound to OPS. Both workspaces have OPS-7.
+    const OTHER_PROJECT_ID = ProjectId.make("project-2");
+    const OTHER_ACCOUNT_ID = IssueTrackerAccountId.make("account-b");
+    const issueUrl = (workspace: string) => `https://linear.app/${workspace}/issue/OPS-7/outage`;
+    const linear = makeLinearTracker({
+      parseIssueUrl: (link) => {
+        const workspace = /^https:\/\/linear\.app\/([^/]+)\/issue\/OPS-7\//.exec(link.href)?.[1];
+        return workspace === undefined
+          ? null
+          : { host: "linear.app", workspace, scope: "OPS", key: "OPS-7" };
+      },
+      getIssue: ({ key }) =>
+        Effect.map(IssueTrackerAccount, (account) => ({
+          ...detail,
+          reactions: [],
+          key,
+          displayKey: key,
+          url: issueUrl(account === null ? "a" : "b"),
+        })),
+    });
+    const storedLink = (scope: string): ThreadIssueLink => ({
+      tracker: LINEAR,
+      host: "linear.app",
+      scope,
+      key: "OPS-7",
+      projectId: PROJECT_ID,
+      url: issueUrl("a"),
+      source: "agent",
+      linkedAt: "2026-08-10T00:00:00.000Z",
+      displayKey: "OPS-7",
+      title: "Outage",
+    });
+    const harnessWith = (issues: ReadonlyArray<ThreadIssueLink>) =>
+      makeHarness({
+        trackers: [linear],
+        binding: { tracker: LINEAR, scope: "ENG" },
+        otherProject: {
+          id: OTHER_PROJECT_ID,
+          binding: { tracker: LINEAR, accountId: OTHER_ACCOUNT_ID, scope: "OPS" },
+        },
+        issueOverrides: null,
+        issues,
+      });
+
+    it.effect("links by key under the issue's own team, so its URL names the same link", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* harnessWith([]);
+          expect(yield* harness.call("link_issue", { key: "OPS-7" })).toMatchObject({
+            scope: "OPS",
+            alreadyLinked: false,
+          });
+          const found = yield* harness.threadIssues.linkedThreads({
+            tracker: LINEAR,
+            host: "linear.app",
+            scope: "OPS",
+            key: "OPS-7",
+          });
+          expect(found.threads.map((thread) => thread.id)).toEqual([THREAD_ID]);
+          const url = issueUrl("a");
+          expect((yield* harness.call("link_issue", { url })).alreadyLinked).toBe(true);
+          expect((yield* harness.call("unlink_issue", { url })).wasLinked).toBe(true);
+          expect((yield* harness.call("list_thread_issues", {})).issues).toEqual([]);
+        }),
+      ),
+    );
+
+    it.effect.each([
+      ["stored under the bound team by an earlier version, by key", "ENG", { key: "OPS-7" }],
+      ["stored under the bound team by an earlier version, by URL", "ENG", { url: issueUrl("a") }],
+      ["stored under its own team, by key", "OPS", { key: "OPS-7" }],
+    ] as const)("finds a link %s", ([, scope, target]) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* harnessWith([storedLink(scope)]);
+          expect((yield* harness.call("link_issue", target)).alreadyLinked).toBe(true);
+          expect((yield* harness.call("list_thread_issues", {})).issues).toHaveLength(1);
+          expect((yield* harness.call("unlink_issue", target)).wasLinked).toBe(true);
+          expect((yield* harness.call("list_thread_issues", {})).issues).toEqual([]);
+        }),
+      ),
+    );
+
+    it.effect.each([
+      ["URL", { url: issueUrl("b") }],
+      ["key through its project", { key: "OPS-7", projectId: OTHER_PROJECT_ID }],
+    ] as const)("keeps the link when another workspace's OPS-7 is named by %s", ([, target]) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* harnessWith([storedLink("OPS")]);
+          expect((yield* harness.call("unlink_issue", target)).wasLinked).toBe(false);
+          expect(yield* harness.call("link_issue", target).pipe(Effect.flip)).toMatchObject({
+            _tag: "IssueOperationError",
+            operation: "link",
+          });
+          expect((yield* harness.call("list_thread_issues", {})).issues).toMatchObject([
+            { url: issueUrl("a") },
+          ]);
         }),
       ),
     );

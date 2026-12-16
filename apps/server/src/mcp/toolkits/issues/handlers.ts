@@ -285,17 +285,36 @@ const make = Effect.gen(function* () {
         // Reading the issue proves it exists and names it for the thread's row.
         const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
         const url = target.url ?? issue.url;
+        const links = thread.issues ?? [];
+        const { scope, linked } = yield* issues.resolveLink({ links, ref: refOf(target), url });
+        if (linked !== undefined) {
+          return {
+            ...identityOf(target),
+            scope: linked.scope,
+            url: linked.url,
+            alreadyLinked: true,
+          };
+        }
+        const ref = { ...refOf(target), scope };
+        // A thread holds one link per tracker, scope and key, and team keys repeat across workspaces.
+        const foreign = links.find((link) => threadIssueKeysEqual(link, ref));
+        if (foreign !== undefined) {
+          return yield* new IssueOperationError({
+            operation: "link",
+            detail: `This thread already links ${foreign.displayKey} from another workspace: ${foreign.url}`,
+          });
+        }
         const { alreadyLinked } = yield* threadIssues
           .link({
             threadId: thread.id,
-            ref: refOf(target),
+            ref,
             url,
             displayKey: issue.displayKey,
             title: issue.title,
             source: "agent",
           })
           .pipe(Effect.catchCause(linkFailure));
-        return { ...identityOf(target), url, alreadyLinked };
+        return { ...identityOf(target), scope, url, alreadyLinked };
       }),
     ),
     unlink_issue: writesThread((input) =>
@@ -305,12 +324,16 @@ const make = Effect.gen(function* () {
           ...input,
           projectId: input.projectId ?? thread.projectId,
         });
-        const existing = (thread.issues ?? []).find((link) => threadIssueKeysEqual(link, target));
-        if (existing === undefined) return { ...identityOf(target), wasLinked: false };
+        const { linked } = yield* issues.resolveLink({
+          links: thread.issues ?? [],
+          ref: refOf(target),
+          url: target.url,
+        });
+        if (linked === undefined) return { ...identityOf(target), wasLinked: false };
         const { wasLinked } = yield* threadIssues
-          .unlink({ threadId: thread.id, key: target })
+          .unlink({ threadId: thread.id, key: linked })
           .pipe(Effect.catchCause(linkFailure));
-        return { ...identityOf(target), url: existing.url, wasLinked };
+        return { ...identityOf(target), scope: linked.scope, url: linked.url, wasLinked };
       }),
     ),
     list_thread_issues: McpToolAccess.reads((input) =>

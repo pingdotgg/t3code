@@ -43,6 +43,8 @@ import {
   type IssueUpdateInput,
   type OrchestrationProjectShell,
   type ProjectId,
+  threadIssueKeysEqual,
+  type ThreadIssueLink,
 } from "@t3tools/contracts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
@@ -224,6 +226,20 @@ export class IssueService extends Context.Service<
       projectId: ProjectId,
       select?: { readonly key?: string | undefined; readonly scope?: string | undefined },
     ) => Effect.Effect<IssueScopeRef & { readonly host: string }, IssueError>;
+    /**
+     * The scope a link to the issue is stored under, and the one of a thread's `links` that already
+     * names it. A git host's scope and key name one issue. A Linear or Jira key names one per
+     * workspace, in the team or project its URL names, which need not be one the project is bound
+     * to: `url` gives both, and without it the workspace is the one `ref`'s project reads with.
+     */
+    readonly resolveLink: (input: {
+      readonly links: ReadonlyArray<ThreadIssueLink>;
+      readonly ref: IssueRef & { readonly host: string };
+      readonly url: string | null;
+    }) => Effect.Effect<
+      { readonly scope: string; readonly linked: ThreadIssueLink | undefined },
+      IssueError
+    >;
     /**
      * Resolve through a matching project, preferring `preferredProjectId`; other scopes are read-only.
      * A standalone link with no project bound to its tracker resolves through `preferredProjectId`,
@@ -1060,6 +1076,56 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const resolveLink: IssueService["Service"]["resolveLink"] = Effect.fn("IssueService.resolveLink")(
+    function* ({ links, ref, url }) {
+      const api = yield* registry.get(ref.tracker);
+      const standalone = api !== null && isStandaloneIssueTracker(api) ? api : null;
+      const parse = (value: string) => {
+        const parsed = parseUrl(value);
+        return parsed === null ? null : (standalone?.parseIssueUrl(parsed) ?? null);
+      };
+      const named = url === null ? null : parse(url);
+      if (standalone === null || (url !== null && named === null)) {
+        return { scope: ref.scope, linked: links.find((link) => threadIssueKeysEqual(link, ref)) };
+      }
+      const key = ref.key.trim().toLowerCase();
+      const sameKey = links.filter(
+        (link) =>
+          link.tracker === ref.tracker &&
+          link.host.trim().toLowerCase() === ref.host.trim().toLowerCase() &&
+          link.key.trim().toLowerCase() === key,
+      );
+      if (named !== null) {
+        const workspace = named.workspace.toLowerCase();
+        return {
+          // A moved issue's URL names another key; the link keeps the scope its own key resolved to.
+          scope:
+            named.key.toLowerCase() === key &&
+            named.scope.toLowerCase() !== ref.scope.trim().toLowerCase()
+              ? named.scope
+              : ref.scope,
+          linked: sameKey.find((link) => parse(link.url)?.workspace.toLowerCase() === workspace),
+        };
+      }
+      // An account reaches one workspace, so a link read with the same account is the same issue.
+      // A project with no binding reads with the tracker's first account, as a null account does.
+      const account = (projectId: ProjectId) =>
+        listProjects({ projectId }).pipe(
+          Effect.map(
+            ({ supported }) =>
+              supported.find((project) => project.tracker === ref.tracker)?.accountId ?? null,
+          ),
+        );
+      const own = yield* account(ref.projectId);
+      for (const link of sameKey) {
+        if (link.projectId === ref.projectId || (yield* account(link.projectId)) === own) {
+          return { scope: ref.scope, linked: link };
+        }
+      }
+      return { scope: ref.scope, linked: undefined };
+    },
+  );
+
   return IssueService.of({
     list,
     summaries,
@@ -1074,6 +1140,7 @@ const make = Effect.gen(function* () {
     setState: interactive(traced("setState", setState)),
     react: interactive(traced("react", react)),
     projectScope,
+    resolveLink,
     resolveUrl,
   });
 });
