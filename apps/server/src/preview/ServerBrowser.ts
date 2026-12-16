@@ -93,6 +93,7 @@ import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
+import * as ServerBrowserVideo from "./ServerBrowserVideo.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
@@ -398,6 +399,8 @@ export class ServerBrowser extends Context.Service<
       readonly quality: number;
       readonly canOperate: boolean;
       readonly paused?: boolean;
+      /** The viewer is sent video, which handles motion itself, so frames stay full size. */
+      readonly video?: boolean;
     }) => Effect.Effect<
       ServerBrowserViewer,
       ServerBrowserTabNotFoundError | ServerBrowserLaunchError,
@@ -421,6 +424,10 @@ export class ServerBrowser extends Context.Service<
     }) => Effect.Effect<Option.Option<{ readonly path: string; readonly fileName: string }>>;
 
     readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
+
+    readonly openVideoEncoder?: (
+      bitrates: ServerBrowserVideo.VideoBitrates,
+    ) => Effect.Effect<ServerBrowserVideo.LiveVideoEncoder, ServerBrowserLaunchError, Scope.Scope>;
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
   }
@@ -4001,7 +4008,7 @@ const make = Effect.gen(function* () {
       const arrivedAt = Date.now();
       recentFrames.push(arrivedAt);
       while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
-      if (!motion && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
+      if (!input.video && !motion && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
         motion = true;
         void startScreencast(0.5);
       } else if (
@@ -4267,9 +4274,20 @@ const make = Effect.gen(function* () {
       catch: (cause) => new PreviewClearProfileError({ profileId, cause }),
     });
 
+  const openVideoEncoder: NonNullable<ServerBrowser["Service"]["openVideoEncoder"]> = (bitrates) =>
+    Effect.acquireRelease(
+      Effect.tryPromise({
+        try: async () =>
+          ServerBrowserVideo.openLiveVideoEncoder(await contexts.scratchPage(), bitrates),
+        catch: (cause) => new ServerBrowserLaunchError({ cause }),
+      }),
+      (encoder) => Effect.promise(() => encoder.close().catch(constVoid)),
+    );
+
   return ServerBrowser.of({
     attachViewer,
     clearProfile,
+    openVideoEncoder,
     profileReporter,
     openDownload,
     answerFileChooser,
