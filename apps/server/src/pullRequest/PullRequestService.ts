@@ -12,6 +12,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -1561,42 +1562,41 @@ const make = Effect.gen(function* () {
         string,
         boolean,
       ];
-      return registry.get(kind).pipe(
-        Effect.flatMap((registered) => {
-          if (registered === null) {
-            return Effect.die(new Error(`Missing pull request provider: ${kind}`));
+      return Effect.gen(function* () {
+        const registered = yield* registry.get(kind);
+        if (registered === null || roots.length === 0) {
+          return yield* Effect.die(new Error(`Missing pull request provider or checkout: ${kind}`));
+        }
+        const api = withRateLimitBackoff(registered, host, rateLimits, {
+          viewerAllowsPause: allowPaused,
+        });
+        let viewer: string | null = null;
+        let answered = false;
+        let lastError: PullRequestProviderError | null = null;
+        // An authenticated checkout can lack a viewer while another checkout knows the account.
+        for (const checkout of roots) {
+          const result = yield* Effect.result(api.getViewer({ ...checkout, host }));
+          if (Result.isFailure(result)) {
+            lastError = result.failure;
+            continue;
           }
-          const api = withRateLimitBackoff(registered, host, rateLimits, {
-            viewerAllowsPause: allowPaused,
-          });
-          return Effect.firstSuccessOf(
-            roots.map((checkout) => api.getViewer({ ...checkout, host })),
-          ).pipe(
-            Effect.map((viewer) => ({
-              host,
-              viewerKey,
-              kind,
-              viewer,
-              error: null as PullRequestProviderError | null,
-            })),
-            Effect.tap((result) =>
-              Effect.map(Clock.currentTimeMillis, (at) => {
-                if (generation === viewerGeneration && result.viewer !== null)
-                  viewersByKey.set(viewerKey, { at, result });
-              }),
-            ),
-            Effect.catch((error) =>
-              Effect.succeed({
-                host,
-                viewerKey,
-                kind,
-                viewer: null,
-                error,
-              }),
-            ),
-          );
-        }),
-      );
+          answered = true;
+          viewer = result.success;
+          if (viewer !== null) break;
+        }
+        const result: ResolvedViewer = {
+          host,
+          viewerKey,
+          kind,
+          viewer,
+          error: answered ? null : lastError,
+        };
+        if (viewer !== null) {
+          const at = yield* Clock.currentTimeMillis;
+          if (generation === viewerGeneration) viewersByKey.set(viewerKey, { at, result });
+        }
+        return result;
+      });
     },
     {
       capacity: VIEWER_CACHE_CAPACITY,

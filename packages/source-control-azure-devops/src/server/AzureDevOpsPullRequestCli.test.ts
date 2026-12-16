@@ -22,7 +22,9 @@ const mockedGetJson = vi.fn<AzureDevOpsRest.AzureDevOpsRest["Service"]["getJson"
 );
 const ACME_REMOTE = "https://dev.azure.com/acme/platform/_git/web";
 const SAVED_ACME = Redacted.make("acme-pat");
-const mockedResolveCheckoutRemote = vi.fn(() => Effect.succeed(ACME_REMOTE));
+const mockedResolveCheckoutRemote = vi.fn<
+  AzureDevOpsCli.AzureDevOpsCli["Service"]["resolveCheckoutRemote"]
+>(() => Effect.succeed(ACME_REMOTE));
 const mockedReadDefaults = vi.fn<AzureDevOpsCli.AzureDevOpsCli["Service"]["readDefaults"]>(() =>
   Effect.succeed(null),
 );
@@ -169,6 +171,7 @@ afterEach(() => {
   mockedGetJson.mockImplementation(() => Effect.succeedNone);
   mockedSavedToken.mockReset();
   mockedResolveCheckoutRemote.mockClear();
+  mockedReadDefaults.mockClear();
   mockedSavedToken.mockImplementation(() => Effect.succeedNone);
 });
 
@@ -406,6 +409,53 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
     }),
   );
 
+  it.effect.each(["Environment Project", undefined])(
+    "uses the effective CLI default organization and project %s for saved-token viewer lookup",
+    (project) =>
+      Effect.gen(function* () {
+        mockedResolveCheckoutRemote.mockReturnValueOnce(Effect.succeed(null));
+        mockedReadDefaults.mockReturnValueOnce(
+          Effect.succeed({
+            organization: "https://dev.azure.com/globex",
+            ...(project === undefined ? {} : { project }),
+          }),
+        );
+        mockedSavedToken.mockReturnValueOnce(Effect.succeedSome(Redacted.make("globex-pat")));
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              JSON.stringify([
+                { ...pullRequestRow, createdBy: { uniqueName: "viewer@globex.example" } },
+              ]),
+            ),
+          ),
+        );
+        const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+
+        assert.strictEqual(yield* cli.getViewer({ cwd: "/w" }), "viewer@globex.example");
+        expect(mockedSavedToken).toHaveBeenCalledWith("dev.azure.com/globex");
+        expect(mockedGetJson).toHaveBeenCalledWith(
+          expect.objectContaining({
+            url: "https://dev.azure.com/globex/_apis/connectionData",
+          }),
+        );
+        const args = argsOfCall(0);
+        expect(args).toEqual(
+          expect.arrayContaining([
+            "--detect",
+            "false",
+            "--organization",
+            "https://dev.azure.com/globex",
+            "--creator",
+            "me",
+          ]),
+        );
+        expect(args.filter((arg) => arg.startsWith("--project="))).toEqual(
+          project === undefined ? [] : [`--project=${project}`],
+        );
+      }),
+  );
+
   it.effect(
     "uses the selected project remote for the viewer even when checkout detection selects another organization",
     () =>
@@ -423,6 +473,7 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
 
         assert.strictEqual(yield* cli.getViewer({ cwd: "/w", remoteUrl }), "pat@globex.dev");
         expect(mockedResolveCheckoutRemote).not.toHaveBeenCalled();
+        expect(mockedReadDefaults).not.toHaveBeenCalled();
         expect(mockedSavedToken).toHaveBeenCalledWith("dev.azure.com/globex");
         expect(mockedGetJson).toHaveBeenCalledWith(
           expect.objectContaining({

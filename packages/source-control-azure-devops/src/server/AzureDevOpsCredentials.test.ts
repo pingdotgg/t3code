@@ -24,12 +24,20 @@ const savedTokens = { "dev.azure.com/acme": "acme-pat" };
 const ACME_REMOTE = "git@ssh.dev.azure.com:v3/acme/p1/r1";
 const GLOBEX_REMOTE = "https://dev.azure.com/globex/p1/_git/r1";
 const DETECT_PR_LIST = ["repos", "pr", "list", "--detect", "true"];
+const ORG_OVERRIDE = "AZURE_DEVOPS_EXT__DEFAULTS_ORGANIZATION";
+const PROJECT_OVERRIDE = "AZURE_DEVOPS_EXT__DEFAULTS_PROJECT";
+const fileDefaults =
+  "[defaults]\norganization = https://dev.azure.com/acme\nproject = Demo Project\n";
+const environmentDefaults = {
+  [ORG_OVERRIDE]: "https://dev.azure.com/globex",
+  [PROJECT_OVERRIDE]: "Environment Project",
+};
 
 function setup(
   input: {
     readonly origin?: string;
     readonly pushUrl?: string;
-    readonly wsl?: NodeJS.ProcessEnv;
+    readonly environment?: NodeJS.ProcessEnv;
   } = {},
 ) {
   const gitOutput =
@@ -50,7 +58,7 @@ function setup(
     Layer.provideMerge(host),
     Layer.provide(NodeServices.layer),
     Layer.provide(
-      Layer.succeed(HostProcess.Environment, input.wsl ?? { AZURE_EXTENSION_DIR: "/ext" }),
+      Layer.succeed(HostProcess.Environment, input.environment ?? { AZURE_EXTENSION_DIR: "/ext" }),
     ),
     Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
   );
@@ -202,13 +210,7 @@ describe("AzureDevOpsCli with a saved token", () => {
           }),
         ),
       );
-      run.mockReturnValueOnce(
-        Effect.succeed(
-          TestSourceControlHost.processOutput(
-            "[defaults]\norganization = https://dev.azure.com/acme\nproject = Demo Project\n",
-          ),
-        ),
-      );
+      run.mockReturnValueOnce(Effect.succeed(TestSourceControlHost.processOutput(fileDefaults)));
 
       return Effect.gen(function* () {
         yield* save(
@@ -258,10 +260,96 @@ describe("AzureDevOpsCli with a saved token", () => {
     },
   );
 
+  it.effect.each([
+    {
+      name: "overrides both file defaults",
+      defaults: fileDefaults,
+      env: environmentDefaults,
+      organization: "globex",
+      project: "Environment Project",
+    },
+    {
+      name: "uses an environment-only default",
+      defaults: "",
+      env: environmentDefaults,
+      organization: "globex",
+      project: "Environment Project",
+    },
+    {
+      name: "clears the file organization with an empty override",
+      defaults: fileDefaults,
+      env: { [ORG_OVERRIDE]: "" },
+      organization: null,
+    },
+    {
+      name: "clears the file project with an empty override",
+      defaults: fileDefaults,
+      env: { [PROJECT_OVERRIDE]: "" },
+      organization: "acme",
+    },
+    {
+      name: "retains the explicit project even when the environment default is unusable",
+      defaults: fileDefaults,
+      env: { ...environmentDefaults, [PROJECT_OVERRIDE]: "@ignored" },
+      organization: "globex",
+      explicit: "--project=Explicit Project",
+    },
+  ])("$name", ({ defaults, env, organization, project, explicit }) => {
+    const { layer, run, save } = setup({ environment: { AZURE_EXTENSION_DIR: "/ext", ...env } });
+    run.mockReturnValueOnce(Effect.succeed(TestSourceControlHost.processOutput(defaults)));
+    return Effect.gen(function* () {
+      yield* save({ ...savedTokens, "dev.azure.com/globex": "globex-pat" });
+      const cli = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const args = [
+        "repos",
+        "show",
+        "--detect",
+        "true",
+        "--repository=demo",
+        ...(explicit === undefined ? [] : [explicit]),
+      ];
+      yield* cli.execute({ cwd: "/outside-git", args });
+      expect(run).toHaveBeenCalledTimes(2);
+      const command = run.mock.calls[1]?.[0];
+      expect(command?.args).toEqual(
+        organization === null
+          ? args
+          : [
+              ...args.map((arg) => (arg === "true" ? "false" : arg)),
+              "--organization",
+              `https://dev.azure.com/${organization}`,
+              ...(project === undefined ? [] : [`--project=${project}`]),
+            ],
+      );
+      assert.strictEqual(
+        command?.env?.AZURE_DEVOPS_EXT_PAT,
+        organization === null ? undefined : `${organization}-pat`,
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("refuses to pin a file default when the CLI alone can see its override", () => {
+    const { layer, run, save } = setup();
+    run.mockReturnValueOnce(
+      Effect.succeed(
+        TestSourceControlHost.processOutput(
+          `${fileDefaults}\nEnvironment variables:\n${ORG_OVERRIDE}\n`,
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      yield* save(savedTokens);
+      const cli = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const error = yield* Effect.flip(cli.execute({ cwd: "/outside-git", args: DETECT_PR_LIST }));
+      assert.strictEqual(error._tag, "AzureDevOpsRemoteDiscoveryError");
+      expect(run).toHaveBeenCalledTimes(1);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("prepares the Windows az credential environment in a simulated WSL host", () => {
     const { layer, run, save } = setup({
       origin: ACME_REMOTE,
-      wsl: { WSL_DISTRO_NAME: "TestDistro", WSLENV: "OTHER/l:AZURE_CONFIG_DIR/u" },
+      environment: { WSL_DISTRO_NAME: "TestDistro", WSLENV: "OTHER/l:AZURE_CONFIG_DIR/u" },
     });
     const windowsExtension = "C:\\Users\\example\\.azure\\cliextensions";
     run.mockReturnValueOnce(
@@ -308,7 +396,15 @@ describe("AzureDevOpsCli with a saved token", () => {
   it.effect.each(["checkout", "explicit remote", "project remote"] as const)(
     "gives az the token for the %s organization",
     (source) => {
-      const { layer, git, run, save } = setup({ origin: ACME_REMOTE, pushUrl: GLOBEX_REMOTE });
+      const { layer, git, run, save } = setup({
+        origin: ACME_REMOTE,
+        pushUrl: GLOBEX_REMOTE,
+        environment: {
+          AZURE_EXTENSION_DIR: "/ext",
+          [ORG_OVERRIDE]: "https://dev.azure.com/other",
+          [PROJECT_OVERRIDE]: "Other Project",
+        },
+      });
       return Effect.gen(function* () {
         yield* save({ ...savedTokens, "dev.azure.com/globex": "globex-pat" });
         const cli = yield* AzureDevOpsCli.AzureDevOpsCli;
@@ -328,6 +424,7 @@ describe("AzureDevOpsCli with a saved token", () => {
             "false",
             "--organization",
             source === "checkout" ? "https://dev.azure.com/acme" : "https://dev.azure.com/globex",
+            "--project=p1",
           ]),
         );
         expect(git).toHaveBeenCalledTimes(source === "checkout" ? 1 : 0);
@@ -360,7 +457,10 @@ describe("AzureDevOpsCli with a saved token", () => {
   });
 
   it.effect("uses an explicit organization even when the checkout points elsewhere", () => {
-    const { git, layer, run, save } = setup({ origin: ACME_REMOTE });
+    const { git, layer, run, save } = setup({
+      origin: ACME_REMOTE,
+      environment: { AZURE_EXTENSION_DIR: "/ext", ...environmentDefaults, [ORG_OVERRIDE]: "" },
+    });
     return Effect.gen(function* () {
       yield* save({ ...savedTokens, "dev.azure.com/globex": "globex-pat" });
       const cli = yield* AzureDevOpsCli.AzureDevOpsCli;

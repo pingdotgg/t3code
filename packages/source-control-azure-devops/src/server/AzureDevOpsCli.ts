@@ -266,6 +266,7 @@ export class AzureDevOpsCli extends Context.Service<
     readonly readDefaults: (input: {
       readonly cwd: string;
       readonly timeoutMs?: number;
+      readonly includeProject?: boolean;
     }) => Effect.Effect<
       { readonly organization: string; readonly project?: string } | null,
       AzureDevOpsCliError
@@ -544,6 +545,9 @@ const hasOption = (args: ReadonlyArray<string>, pattern: RegExp) =>
   args.some((arg) => pattern.test(arg));
 
 const ORGANIZATION_OPTION = /^(?:--organization|--org)(?:=|$)/u;
+const PROJECT_OPTION = /^(?:--project|-p)(?:=|$)/u;
+const ORGANIZATION_DEFAULT_ENV = "AZURE_DEVOPS_EXT__DEFAULTS_ORGANIZATION";
+const PROJECT_DEFAULT_ENV = "AZURE_DEVOPS_EXT__DEFAULTS_PROJECT";
 
 function organizationArg(args: ReadonlyArray<string>): string | undefined {
   const index = args.findIndex((arg) => ORGANIZATION_OPTION.test(arg));
@@ -569,6 +573,13 @@ export function scopeAzureCliArgs(
   return scope === null ? args : pinScope(args, scope);
 }
 
+// PR-ID commands and devops invoke accept only organization scope.
+const acceptsProject = (args: ReadonlyArray<string>) =>
+  args[0] === "repos" &&
+  (args[1] === "show" ||
+    args[1] === "create" ||
+    (args[1] === "pr" && (args[2] === "list" || args[2] === "create")));
+
 function pinScope(
   args: ReadonlyArray<string>,
   scope: { readonly organization: string; readonly project?: string; readonly repository?: string },
@@ -576,15 +587,9 @@ function pinScope(
   const scoped = [...args, "--organization", scope.organization];
   const detect = args.indexOf("--detect");
   if (detect !== -1) scoped[detect + 1] = "false";
-  // PR-ID commands and devops invoke accept only organization scope.
-  const acceptsProject =
-    args[0] === "repos" &&
-    (args[1] === "show" ||
-      args[1] === "create" ||
-      (args[1] === "pr" && (args[2] === "list" || args[2] === "create")));
-  if (!acceptsProject) return scoped;
+  if (!acceptsProject(args)) return scoped;
   // Joined so a name starting with `-` stays the option's value.
-  if (scope.project !== undefined && !hasOption(args, /^(?:--project|-p)(?:=|$)/u)) {
+  if (scope.project !== undefined && !hasOption(args, PROJECT_OPTION)) {
     scoped.push(`--project=${scope.project}`);
   }
   if (
@@ -794,7 +799,21 @@ export const make = Effect.gen(function* () {
       });
     }
     const defaults = cliDefaults(output.stdout);
-    const organization = defaults.get("organization");
+    const listedOverrides = new Set(output.stdout.split(/\r?\n/u).map((line) => line.trim()));
+    // `configure --list` prints file values and the names of environment overrides.
+    // In WSL the launcher may not inherit every variable the server has.
+    const override = (key: string) =>
+      !isWsl || listedOverrides.has(key) ? environment[key] : undefined;
+    if (
+      listedOverrides.has(ORGANIZATION_DEFAULT_ENV) &&
+      override(ORGANIZATION_DEFAULT_ENV) === undefined
+    ) {
+      return yield* new AzureDevOpsRemoteDiscoveryError({
+        ...context,
+        cause: "The Azure DevOps CLI organization override could not be read from its environment",
+      });
+    }
+    const organization = override(ORGANIZATION_DEFAULT_ENV) ?? defaults.get("organization");
     // Azure DevOps Server URLs stay with the CLI's native defaults.
     if (organization === undefined || azureDevOpsOrganizationKey(organization) === null)
       return null;
@@ -805,7 +824,14 @@ export const make = Effect.gen(function* () {
         cause: "The Azure DevOps CLI default is not an HTTPS organization URL",
       });
     }
-    const project = defaults.get("project");
+    if (input.includeProject === false) return { organization };
+    if (listedOverrides.has(PROJECT_DEFAULT_ENV) && override(PROJECT_DEFAULT_ENV) === undefined) {
+      return yield* new AzureDevOpsRemoteDiscoveryError({
+        ...context,
+        cause: "The Azure DevOps CLI project override could not be read from its environment",
+      });
+    }
+    const project = override(PROJECT_DEFAULT_ENV) ?? defaults.get("project");
     if (project !== undefined && /^@|[\p{Cc}]/u.test(project)) {
       return yield* new AzureDevOpsRemoteDiscoveryError({
         ...context,
@@ -968,7 +994,10 @@ export const make = Effect.gen(function* () {
         });
       }
       if ((remoteUrl === null || !isAzCandidate(remoteUrl)) && needsOrganization(args)) {
-        const defaults = yield* readDefaults(input);
+        const defaults = yield* readDefaults({
+          ...input,
+          includeProject: acceptsProject(args) && !hasOption(args, PROJECT_OPTION),
+        });
         if (defaults !== null) args = pinScope(args, defaults);
       }
       const env = yield* credentialEnvironment(organizationArg(args), context);

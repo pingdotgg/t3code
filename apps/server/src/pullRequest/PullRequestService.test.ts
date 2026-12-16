@@ -1449,6 +1449,75 @@ it.effect("lists Azure PRs while the saved token account is unknown", () =>
   }),
 );
 
+it.effect.each(["named", "unnamed", "failed"] as const)(
+  "looks for a viewer across checkouts in one Azure organization when the outcome is %s",
+  (outcome) =>
+    Effect.gen(function* () {
+      const azure = SourceControlProviderKind.make("azure-devops");
+      const lookups: string[] = [];
+      const reads: string[] = [];
+      const service = yield* makeService({
+        projects: ["first", "second"].map((name) =>
+          project({
+            id: name,
+            title: name,
+            workspaceRoot: `/${name}`,
+            repository: `acme/project/${name}`,
+            host: "dev.azure.com",
+            provider: azure,
+          }),
+        ),
+        providers: [
+          fakePullRequestProvider(azure, {
+            ...keyedByCanonicalKey,
+            viewerScope: () => "acme",
+            getViewer: ({ cwd }) =>
+              Effect.suspend(() => {
+                lookups.push(cwd);
+                if (outcome !== "failed" && cwd === "/first") return Effect.succeed(null);
+                if (outcome === "named") return Effect.succeed("octocat");
+                return Effect.fail(
+                  new PullRequestProviderError({
+                    provider: azure,
+                    operation: "getViewer",
+                    reason: "failed",
+                    detail: `Could not read ${cwd}`,
+                  }),
+                );
+              }),
+            listChangeRequests: ({ viewer }) =>
+              Effect.sync(() => {
+                reads.push(viewer);
+                return {
+                  items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+                  truncated: false,
+                  continues: true,
+                };
+              }),
+          }),
+        ],
+      });
+      if (outcome === "failed") {
+        const error = yield* Effect.flip(service.list({ state: "open" }));
+        assert.instanceOf(error, PullRequestOperationError);
+        if (error._tag === "PullRequestOperationError") assert.include(error.detail, "/second");
+        assert.deepStrictEqual(reads, []);
+      } else {
+        const result = yield* service.list({
+          state: "open",
+          ...(outcome === "named" ? { involvement: "authored", filters: { author: "@me" } } : {}),
+        });
+        assert.lengthOf(result.entries, 2);
+        assert.deepStrictEqual(reads, outcome === "named" ? ["octocat", "octocat"] : ["", ""]);
+        assert.deepStrictEqual(
+          result.entries.map(({ viewerUnavailable }) => viewerUnavailable === true),
+          outcome === "named" ? [false, false] : [true, true],
+        );
+      }
+      assert.deepStrictEqual(lookups, ["/first", "/second"]);
+    }),
+);
+
 // Wait for the refresh event to confirm that credential invalidation has finished.
 const settingsFeed = Effect.gen(function* () {
   const changes = yield* Queue.unbounded<ServerSettings>();
