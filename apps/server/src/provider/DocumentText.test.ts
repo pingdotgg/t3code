@@ -317,6 +317,14 @@ describe("DocumentText", () => {
                 },
                 {
                   output_type: "display_data",
+                  data: {
+                    "text/plain": ["<IPython.core.display.Math object>"],
+                    "text/latex": ["$x=42$"],
+                  },
+                  metadata: {},
+                },
+                {
+                  output_type: "display_data",
                   data: { "image/png": "iVBORw0KGgo=", "text/html": "<script>chart()</script>" },
                   metadata: {},
                 },
@@ -351,7 +359,7 @@ describe("DocumentText", () => {
       expect(extracted).toContain("100%|##########|\n");
       expect(extracted).not.toContain("10%|#");
       expect(extracted).toContain("| Region | Tonnes |\n| North | 120 |\n");
-      expect(extracted).toContain(`**Total: 120**\n${placeholder}\n`);
+      expect(extracted).toContain(`**Total: 120**\n${placeholder}\n$x=42$\n`);
       expect(extracted).toContain("Plain summary\nZeroDivisionError: division by zero");
       expect(extracted).not.toContain("*Markdown summary*");
       expect(extracted).not.toContain("iVBORw0KGgo");
