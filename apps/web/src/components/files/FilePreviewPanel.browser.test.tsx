@@ -913,6 +913,84 @@ describe("rendered Markdown select all", () => {
     expect(copied).toContain("Section 499");
   });
 
+  const longFileWithTable = `${Array.from(
+    { length: 500 },
+    (_, index) => `## Section ${index}\n\nParagraph ${index}.\n`,
+  ).join("\n")}\n| Item | Cost |\n| --- | ---: |\n| **Coffee** | 3 |\n| Tea | 2 |\n`;
+  const copyFormats = () => {
+    let copied: { text: string | undefined; html: string | undefined } = {
+      text: undefined,
+      html: undefined,
+    };
+    const read = (event: ClipboardEvent) => {
+      const selection = document.getSelection();
+      const fragment = document.createElement("div");
+      if (selection?.rangeCount) fragment.append(selection.getRangeAt(0).cloneContents());
+      // Unhandled, the browser copies the selection as the page renders it.
+      copied = event.defaultPrevented
+        ? {
+            text: event.clipboardData?.getData("text/plain"),
+            html: event.clipboardData?.getData("text/html"),
+          }
+        : { text: selection?.toString(), html: fragment.innerHTML };
+    };
+    window.addEventListener("copy", read);
+    document.execCommand("copy");
+    window.removeEventListener("copy", read);
+    return copied;
+  };
+
+  it("copies an offscreen table as formatted HTML after Select All", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await using _screen = await render(
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(false, longFileWithTable, "table.md")}
+      </div>,
+    );
+    const heading = await vi.waitFor(() => {
+      const first = document.querySelector("h2");
+      expect(first).not.toBeNull();
+      return first!;
+    });
+    await userEvent.click(heading);
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+    );
+    const copied = copyFormats();
+    expect(copied.text).toBe(longFileWithTable);
+    expect(copied.html).toMatch(/<table[\s>]/);
+    expect(copied.html).toMatch(/<strong>Coffee<\/strong>/);
+  });
+
+  it("keeps the native Select All command's copy inside the focused preview", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await using _screen = await render(
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <p>Surrounding page text</p>
+        {markdownPreview(false, longFileWithTable, "table.md")}
+      </div>,
+    );
+    const heading = await vi.waitFor(() => {
+      const first = document.querySelector("h2");
+      expect(first).not.toBeNull();
+      return first!;
+    });
+    await userEvent.click(heading);
+    // The context menu's and Edit menu's Select All run this command, not a key event.
+    document.execCommand("selectAll");
+    const copied = copyFormats();
+    expect(copied.text).toBe(longFileWithTable);
+    expect(copied.html).toMatch(/<strong>Coffee<\/strong>/);
+  });
+
   it("keeps a selection's start while it is dragged across offscreen sections", async () => {
     using _settings = setup();
     const style = document.createElement("style");
