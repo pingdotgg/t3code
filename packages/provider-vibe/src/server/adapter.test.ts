@@ -37,7 +37,9 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as MutableRef from "effect/MutableRef";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
@@ -55,6 +57,7 @@ import {
   buildInitialVibeProviderSnapshot,
   checkVibeProviderStatus,
   readVibeAccountStatus,
+  type VibeAccountStatus,
 } from "./status.ts";
 
 const decodeSettings = Schema.decodeSync(VibeSettings);
@@ -468,16 +471,21 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         const methods: string[] = [];
         let configFails = true;
         let raceLive: ServerProviderUsageLimits | undefined;
-        let cached: {
-          auth: { status: "authenticated" | "unauthenticated" };
-          usageLimits: ServerProviderUsageLimits | undefined;
-        } = { auth: { status: "unauthenticated" }, usageLimits: undefined };
+        const cached = yield* Ref.make<VibeAccountStatus | undefined>({
+          auth: { status: "unauthenticated" },
+          usageLimits: undefined,
+        });
         const probeSessions: unknown[] = [];
         const { withSpawner } = yield* fakeVibeProcess((method, params) => {
           methods.push(method);
           if (method === "config/read") {
             // A usage refresh publishes a newer account while the probe waits for this reply.
-            if (raceLive) cached = { auth: { status: "authenticated" }, usageLimits: raceLive };
+            if (raceLive) {
+              MutableRef.set(cached.ref, {
+                auth: { status: "authenticated" },
+                usageLimits: raceLive,
+              });
+            }
             return configFails
               ? { error: { code: "internal_error", message: "Configuration unavailable" } }
               : { result: { config: {} } };
@@ -517,7 +525,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           {},
           process.cwd(),
           // An older cached sign-out must not override the probe's own account read.
-          Effect.sync(() => cached),
+          cached,
         ).pipe(withSpawner);
         expect(healthy).toMatchObject({
           status: "ready",
@@ -530,12 +538,9 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           ...healthy.usageLimits!,
           windows: [{ ...healthy.usageLimits!.windows[0]!, usedPercent: 30 }],
         };
-        const raced = yield* checkVibeProviderStatus(
-          settings,
-          {},
-          process.cwd(),
-          Effect.sync(() => cached),
-        ).pipe(withSpawner);
+        const raced = yield* checkVibeProviderStatus(settings, {}, process.cwd(), cached).pipe(
+          withSpawner,
+        );
         expect(raced.usageLimits?.windows[0]?.usedPercent).toBe(30);
         expect(methods).toEqual([
           "initialize",
@@ -645,6 +650,17 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       yield* snapshot.refresh;
       yield* snapshot.refreshUsage!();
       expect(accountReads).toEqual([]);
+      signInRequired = false;
+      yield* snapshot.refresh;
+      expect(yield* readUsage).toBe(25);
+      for (const response of ["no-budget", "unavailable"] as const) {
+        accountResponse = response;
+        yield* snapshot.refresh;
+        expect(yield* readUsage).toBe(25);
+        expect((yield* snapshot.getSnapshot).auth.status).toBe("authenticated");
+      }
+      accountResponse = undefined;
+      signInRequired = true;
       const modelSelection = { instanceId, model: "mistral-large" };
       const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         runtimeMode: "full-access",

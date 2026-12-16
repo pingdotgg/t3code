@@ -145,7 +145,7 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       return undefined;
     }, accountReadLock.withPermits(1));
     const checkProvider = readLiveAccount().pipe(
-      Effect.andThen(checkVibeProviderStatus(effectiveConfig, processEnv, cwd, Ref.get(account))),
+      Effect.andThen(checkVibeProviderStatus(effectiveConfig, processEnv, cwd, account)),
       Effect.map(stampIdentity),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );

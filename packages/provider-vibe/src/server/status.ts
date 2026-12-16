@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { createModelCapabilities } from "@t3tools/shared/model";
@@ -336,20 +337,21 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
   settings: VibeSettings,
   environment: NodeJS.ProcessEnv,
   probeCwd: string,
-  cachedAccount: Effect.Effect<VibeAccountStatus | undefined> = Effect.undefined,
+  accountCache?: Ref.Ref<VibeAccountStatus | undefined>,
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   if (!settings.enabled) {
     return yield* buildInitialVibeProviderSnapshot(settings);
   }
-  const cachedBefore = yield* cachedAccount;
+  const cache = accountCache ?? (yield* Ref.make<VibeAccountStatus | undefined>(undefined));
+  const cachedBefore = yield* Ref.get(cache);
   const probe = yield* probeVibeAppServer(settings, environment, probeCwd);
-  const cachedAfter = yield* cachedAccount;
   // A live update published while the probe ran is newer; otherwise the probe's own read wins.
-  const account =
-    cachedAfter !== cachedBefore || !probe.account
-      ? cachedAfter
-      : keepVibeAllowance(cachedAfter, probe.account);
+  const account = yield* Ref.updateAndGet(cache, (cached) =>
+    cached !== cachedBefore || !probe.account || (cached && probe.account.auth.status === "unknown")
+      ? cached
+      : keepVibeAllowance(cached, probe.account),
+  );
   const models = providerModelsFromSettings(
     probe.models,
     settings.customModels,
