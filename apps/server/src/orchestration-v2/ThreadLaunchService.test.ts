@@ -1070,6 +1070,93 @@ it.live("holds a message queued during empty worktree launch when blocking setup
 );
 
 it.live(
+  "keeps a message queued during blocking worktree setup out of the project checkout after cancellation",
+  () =>
+    withGitRepo("launch-empty-queue-cancel-", ({ repo, git }) =>
+      Effect.gen(function* () {
+        const setupStarted = yield* Deferred.make<void>();
+        const finishSetup = yield* Deferred.make<void>();
+        const fixture = makeLaunchFixture({
+          workspaceRoot: repo,
+          runSetup: ({ worktreePath }) =>
+            Effect.succeed({
+              status: "started",
+              scriptId: "prepare",
+              scriptName: "Prepare",
+              scriptCommand: "node setup.cjs",
+              terminalId: "prepare-terminal",
+              cwd: worktreePath,
+              async: false,
+              completion: Deferred.succeed(setupStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(finishSetup)),
+                Effect.as({ exitCode: 0, durationMs: 0 }),
+              ),
+            }),
+        });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+          const { threadId } = yield* launches.launch({
+            ...launchInput({
+              command: "command:launch:empty-worktree-blocking-cancel",
+              thread: "thread:launch:empty-worktree-blocking-cancel",
+              workspace: { type: "worktree", baseRef: "main" },
+            }),
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* Deferred.await(setupStarted);
+          const duringSetup = yield* threads.getThreadProjection(threadId);
+          assert.isString(duringSetup.thread.worktreePath);
+
+          const sent = yield* threads.sendToThread({
+            commandId: CommandId.make("command:launch:empty-worktree-blocking-cancel:send"),
+            projectId,
+            threadId,
+            messageId: MessageId.make("message:launch:empty-worktree-blocking-cancel:send"),
+            text: "Do not start in the project checkout",
+            attachments: [],
+            mode: "queue",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          assert.equal(sent.delivery, "queued");
+          const queuedRunId = (yield* threads.getThreadProjection(threadId)).runs[0]!.id;
+
+          const drainedOrStarted = yield* threads
+            .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "run.updated" })
+            .pipe(
+              Stream.filter(
+                (stored) =>
+                  stored.event.type === "run.updated" &&
+                  stored.event.payload.id === queuedRunId &&
+                  (stored.event.payload.queueHeld === true ||
+                    stored.event.payload.status !== "queued"),
+              ),
+              Stream.runHead,
+              Effect.forkChild,
+            );
+          assert.isTrue(yield* tracker.cancel(threadId));
+          yield* tracker.awaitWorkspaceRelease(threadId);
+          const event = Option.getOrThrow(yield* Fiber.join(drainedOrStarted));
+          assert.equal(event.event.type, "run.updated");
+          if (event.event.type !== "run.updated") return assert.fail("Expected run.updated.");
+          assert.equal(event.event.payload.status, "queued");
+          assert.isTrue(event.event.payload.queueHeld);
+
+          const after = yield* threads.getThreadProjection(threadId);
+          assert.isNull(after.thread.worktreePath);
+          assert.equal(after.runs[0]?.status, "queued");
+          assert.isTrue(after.runs[0]?.queueHeld);
+          assert.isNull(after.runs[0]?.startedAt);
+          assert.notInclude(yield* git.listLocalBranchNames(repo), "generated-branch");
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+);
+
+it.live(
   "releases the workspace hold for a workspace-group thread before async setup completes",
   () =>
     withGitRepo("launch-group-async-release-", ({ repo }) =>

@@ -330,8 +330,11 @@ export function BotMissionInspector(props: {
       ? serverEnvironment.botWatchdogSnapshot({ environmentId: props.environmentId, input: {} })
       : null,
   );
+  const serverConfigs = useServerConfigs();
+  const serverConfig = serverConfigs.get(props.environmentId);
+  const workItemsSupported = serverConfig?.workItems === true;
   const workItemsQuery = useEnvironmentQuery(
-    props.activeTab === "fleet"
+    props.activeTab === "fleet" && workItemsSupported
       ? serverEnvironment.workItemsLive({
           environmentId: props.environmentId,
           input: { limit: 100 },
@@ -340,7 +343,6 @@ export function BotMissionInspector(props: {
   );
   const projects = useProjects();
   const threadShells = useQuietThreadShells();
-  const serverConfigs = useServerConfigs();
   const canAct = useAtomValue(
     serverEnvironment.botWatchdogAction.permissionAtom(props.environmentId),
   );
@@ -383,7 +385,7 @@ export function BotMissionInspector(props: {
     setNowMs(Date.now());
     overviewQuery.refresh();
     watchdogQuery.refresh();
-    workItemsQuery.refresh();
+    if (workItemsSupported) workItemsQuery.refresh();
   };
 
   const inbox = useMobileBotInboxActions({
@@ -394,7 +396,6 @@ export function BotMissionInspector(props: {
     currentThreadId: props.currentThreadId ?? null,
   });
 
-  const serverConfig = serverConfigs.get(props.environmentId);
   const fleetSettings = useMemo(
     () => ({ ...DEFAULT_SERVER_SETTINGS, ...serverConfig?.settings }),
     [serverConfig],
@@ -412,7 +413,10 @@ export function BotMissionInspector(props: {
     () => countWatchdogAttention(allWatchdogTargets),
     [allWatchdogTargets],
   );
-  const workItems = useMemo(() => workItemsQuery.data?.items ?? [], [workItemsQuery.data]);
+  const workItems = useMemo(
+    () => (workItemsSupported ? (workItemsQuery.data?.items ?? []) : []),
+    [workItemsQuery.data, workItemsSupported],
+  );
   const fleet = useMemo(
     () =>
       buildBotMissionFleet({
@@ -455,7 +459,7 @@ export function BotMissionInspector(props: {
   const refreshRowActions = () => {
     overviewQuery.refresh();
     watchdogQuery.refresh();
-    workItemsQuery.refresh();
+    if (workItemsSupported) workItemsQuery.refresh();
   };
 
   const runFleetWatchdogAction = async (
@@ -499,7 +503,8 @@ export function BotMissionInspector(props: {
   const createTodo = async () => {
     const title = todoTitle.trim();
     const projectId = todoProjectId;
-    if (title === "" || projectId === null || !canCreateWorkItem || todoBusy) return;
+    if (!workItemsSupported || title === "" || projectId === null || !canCreateWorkItem || todoBusy)
+      return;
     setTodoBusy(true);
     const result = await mutateWorkItem({
       environmentId: props.environmentId,
@@ -518,7 +523,7 @@ export function BotMissionInspector(props: {
     setTodoBusy(false);
     if (result._tag === "Success") {
       setTodoTitle("");
-      workItemsQuery.refresh();
+      if (workItemsSupported) workItemsQuery.refresh();
       overviewQuery.refresh();
       return;
     }
@@ -527,7 +532,7 @@ export function BotMissionInspector(props: {
   };
 
   const archiveTodo = async (item: WorkItemSummary) => {
-    if (!canCreateWorkItem || rowBusyKey !== null) return;
+    if (!workItemsSupported || !canCreateWorkItem || rowBusyKey !== null) return;
     setRowBusyKey(`${item.id}:archive`);
     const result = await mutateWorkItem({
       environmentId: props.environmentId,
@@ -541,7 +546,7 @@ export function BotMissionInspector(props: {
     });
     setRowBusyKey(null);
     if (result._tag === "Success") {
-      workItemsQuery.refresh();
+      if (workItemsSupported) workItemsQuery.refresh();
       return;
     }
     if (!isAtomCommandInterrupted(result))
@@ -601,7 +606,8 @@ export function BotMissionInspector(props: {
     updates.length > 0;
   const overviewLoading = overviewQuery.data == null && overviewQuery.isPending;
   const overviewError = overviewQuery.error;
-  const fleetError = overviewError ?? watchdogQuery.error ?? workItemsQuery.error;
+  const fleetError =
+    overviewError ?? watchdogQuery.error ?? (workItemsSupported ? workItemsQuery.error : null);
   const refreshing = overviewQuery.isPending && overviewQuery.data != null;
   const projectTitleFor = (projectId: ProjectId) =>
     projects.find(
@@ -733,7 +739,9 @@ export function BotMissionInspector(props: {
             accessibilityLabel={gt`New todo`}
             value={todoTitle}
             onChangeText={setTodoTitle}
-            editable={canCreateWorkItem && todoProjectId !== null && !todoBusy}
+            editable={
+              workItemsSupported && canCreateWorkItem && todoProjectId !== null && !todoBusy
+            }
             placeholder={
               todoProjectId === null ? gt`Add a project to create a todo` : gt`Add a todo…`
             }
@@ -747,7 +755,11 @@ export function BotMissionInspector(props: {
             tone="secondary"
             loading={todoBusy}
             disabled={
-              todoTitle.trim() === "" || todoProjectId === null || !canCreateWorkItem || todoBusy
+              !workItemsSupported ||
+              todoTitle.trim() === "" ||
+              todoProjectId === null ||
+              !canCreateWorkItem ||
+              todoBusy
             }
             onPress={() => void createTodo()}
           />

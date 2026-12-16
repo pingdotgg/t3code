@@ -420,11 +420,13 @@ interface IndexedProjectRepo {
 }
 
 const FALLBACK_ROUTE_CACHE_MAX = 256;
+const FALLBACK_ROUTE_CACHE_TTL_MS = 15 * 60_000;
 type FallbackRouteMatchKind = "repositoryKey" | "sameRepository" | "host" | "bindRequestedOrigin";
 type CachedFallbackRouteProject = {
   readonly projectId: ProjectId;
   readonly matchKind: FallbackRouteMatchKind;
   readonly topologyRevision: number;
+  readonly observedAt: number;
 };
 const FALLBACK_ROUTE_MATCH_PRIORITY = {
   repositoryKey: 0,
@@ -445,6 +447,8 @@ interface WorkspaceProjects {
   readonly refinedProjectIdsByHost: ReadonlyMap<string, ReadonlyArray<ProjectId>>;
   readonly projectIdsByRepoKey: ReadonlyMap<string, ReadonlyArray<ProjectId>>;
   readonly reposByProjectId: ReadonlyMap<ProjectId, ReadonlyArray<IndexedProjectRepo>>;
+  readonly fallbackRouteGeneration: number;
+  readonly fallbackRouteInvalidatedDuringScan: boolean;
 }
 
 // Inherited by fibers forked inside the scope, so it is closed, not just dropped, when the scope ends.
@@ -1206,6 +1210,12 @@ const make = Effect.gen(function* () {
   let lastObservedTopologyRevision: number | null = null;
   let indexedReposByProjectId = new Map<ProjectId, ReadonlyArray<IndexedProjectRepo>>();
   const fallbackRouteProjects = new Map<string, CachedFallbackRouteProject>();
+  let fallbackRouteGeneration = 0;
+
+  const clearFallbackRouteProjects = () => {
+    fallbackRouteGeneration += 1;
+    fallbackRouteProjects.clear();
+  };
 
   const setFallbackRouteProject = (key: string, entry: CachedFallbackRouteProject) => {
     fallbackRouteProjects.delete(key);
@@ -1250,7 +1260,7 @@ const make = Effect.gen(function* () {
   const syncTopologyRevision = (currentRevision: number) => {
     if (lastObservedTopologyRevision !== null && currentRevision !== lastObservedTopologyRevision) {
       clearFullWorkspaceRepoIndex();
-      fallbackRouteProjects.clear();
+      clearFallbackRouteProjects();
     }
     lastObservedTopologyRevision = currentRevision;
   };
@@ -1285,6 +1295,7 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
     const topologyBefore = yield* projects.topologyRevision;
     syncTopologyRevision(topologyBefore);
+    const generationBefore = fallbackRouteGeneration;
     const rawShells = yield* (
       filter.projectId === undefined
         ? projects.listShells(
@@ -1444,6 +1455,7 @@ const make = Effect.gen(function* () {
     }
     const topologyAfter = yield* projects.topologyRevision;
     syncTopologyRevision(topologyAfter);
+    const fallbackRouteInvalidatedDuringScan = fallbackRouteGeneration !== generationBefore;
     const topologyStable = topologyBefore === topologyAfter;
     const normalizedFilterHost = filter.host?.toLowerCase();
     const projectReposMatchIndex = (projectId: ProjectId) => {
@@ -1456,7 +1468,7 @@ const make = Effect.gen(function* () {
     };
     if (filter.projectId === undefined && filter.projectIds === undefined) {
       if (filter.host === undefined) {
-        if (topologyStable) {
+        if (topologyStable && !fallbackRouteInvalidatedDuringScan) {
           const indexUnchanged =
             fullWorkspaceRepoIndexObservedAt !== null &&
             rawShells.length === fullWorkspaceProjectSignatures.size &&
@@ -1466,7 +1478,7 @@ const make = Effect.gen(function* () {
                   projectTopologySignature(project) && projectReposMatchIndex(project.id),
             );
           if (!indexUnchanged) {
-            fallbackRouteProjects.clear();
+            clearFallbackRouteProjects();
           }
           const observedAt = yield* Clock.currentTimeMillis;
           indexedReposByProjectId = new Map(reposByProjectId);
@@ -1477,7 +1489,7 @@ const make = Effect.gen(function* () {
           );
         } else {
           clearFullWorkspaceRepoIndex();
-          fallbackRouteProjects.clear();
+          clearFallbackRouteProjects();
         }
       } else if (fullWorkspaceRepoIndexObservedAt !== null) {
         const sameTopology =
@@ -1489,7 +1501,7 @@ const make = Effect.gen(function* () {
         const sameRepos = rawShells.every((project) => projectReposMatchIndex(project.id));
         if (!topologyStable || !sameTopology || !sameRepos) {
           clearFullWorkspaceRepoIndex();
-          fallbackRouteProjects.clear();
+          clearFallbackRouteProjects();
         }
       }
     } else if (fullWorkspaceRepoIndexObservedAt !== null) {
@@ -1509,7 +1521,7 @@ const make = Effect.gen(function* () {
       const reposChanged = rawShells.some((project) => !projectReposMatchIndex(project.id));
       if (topologyChanged || reposChanged) {
         clearFullWorkspaceRepoIndex();
-        fallbackRouteProjects.clear();
+        clearFallbackRouteProjects();
       }
     }
     return {
@@ -1520,6 +1532,8 @@ const make = Effect.gen(function* () {
       refinedProjectIdsByHost,
       projectIdsByRepoKey,
       reposByProjectId,
+      fallbackRouteGeneration,
+      fallbackRouteInvalidatedDuringScan,
     };
   });
 
@@ -1683,8 +1697,14 @@ const make = Effect.gen(function* () {
           return Effect.gen(function* () {
             const topologyBefore = yield* projects.topologyRevision;
             syncTopologyRevision(topologyBefore);
+            const fallbackRouteGenerationBefore = fallbackRouteGeneration;
+            const nowMs = yield* Clock.currentTimeMillis;
             const cached = fallbackRouteProjects.get(fallbackRouteKey);
-            if (cached !== undefined && cached.topologyRevision === topologyBefore) {
+            if (
+              cached !== undefined &&
+              cached.topologyRevision === topologyBefore &&
+              nowMs - cached.observedAt < FALLBACK_ROUTE_CACHE_TTL_MS
+            ) {
               const singleSupported =
                 topologyBefore === topologyAtStart &&
                 cached.projectId === ref.projectId &&
@@ -1703,29 +1723,35 @@ const make = Effect.gen(function* () {
                 FALLBACK_ROUTE_MATCH_PRIORITY[selected.matchKind] <=
                   FALLBACK_ROUTE_MATCH_PRIORITY[cached.matchKind]
               ) {
-                // Skip re-inserting if single-project discovery cleared the cache on a concurrent change.
+                // Skip re-inserting if single-project discovery or invalidate cleared the cache concurrently.
+                // Keep the original observedAt so periodic sweeps cannot extend a stale fallback forever.
                 if (
                   topologyBefore === topologyAtStart &&
                   lastObservedTopologyRevision === cached.topologyRevision &&
+                  fallbackRouteGeneration === fallbackRouteGenerationBefore &&
                   fallbackRouteProjects.has(fallbackRouteKey)
                 ) {
                   setFallbackRouteProject(fallbackRouteKey, {
                     projectId: selected.route.project.id,
                     matchKind: selected.matchKind,
                     topologyRevision: cached.topologyRevision,
+                    observedAt: cached.observedAt,
                   });
                 }
                 return selected.route;
               }
+              fallbackRouteProjects.delete(fallbackRouteKey);
+            } else if (cached !== undefined) {
               fallbackRouteProjects.delete(fallbackRouteKey);
             }
 
             // A host that spells one repository several ways (Azure's SSH and legacy clone hosts)
             // can differ from the browser URL's host. Compare the complete repository identity
             // before narrowing those checkouts by host.
-            const { supported: workspaceSupported } = yield* listWorkspaceProjects(
+            const workspaceScan = yield* listWorkspaceProjects(
               sourceControlDefinitions.findByRepositoryKey(referenceKey) ? {} : { host },
             );
+            const { supported: workspaceSupported } = workspaceScan;
             const selected = yield* selectFallbackRoute(workspaceSupported);
             if (selected === undefined) {
               const publicHost = sourceControlDefinitions.findByPublicHost(host);
@@ -1784,11 +1810,17 @@ const make = Effect.gen(function* () {
 
             const topologyAfter = yield* projects.topologyRevision;
             syncTopologyRevision(topologyAfter);
-            if (topologyAfter === topologyAtStart && topologyAfter === topologyBefore) {
+            if (
+              topologyAfter === topologyAtStart &&
+              topologyAfter === topologyBefore &&
+              !workspaceScan.fallbackRouteInvalidatedDuringScan &&
+              fallbackRouteGeneration === workspaceScan.fallbackRouteGeneration
+            ) {
               setFallbackRouteProject(fallbackRouteKey, {
                 projectId: selected.route.project.id,
                 matchKind: selected.matchKind,
                 topologyRevision: topologyAfter,
+                observedAt: yield* Clock.currentTimeMillis,
               });
             }
             return selected.route;
@@ -5177,7 +5209,7 @@ const make = Effect.gen(function* () {
     everyRefEpoch = listingsEpoch;
     everyFileRevisionEpoch = ++epochCounter;
     clearFullWorkspaceRepoIndex();
-    fallbackRouteProjects.clear();
+    clearFallbackRouteProjects();
     viewersBySource.clear();
     yield* Cache.invalidateAll(viewerFlights);
     if (options?.notifyReaders) {

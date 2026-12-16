@@ -41,6 +41,7 @@ import { registerChatOverlay } from "./threadOverlayRetention";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import { mediaMimeType, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 
 interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
@@ -133,6 +134,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   onAttachFile,
 }: ExpandedImageDialogProps) {
   const gt = useGT();
+  const view = useOwnerWindow();
   const [imageOffset, setImageOffset] = useState(0);
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
   const [accessibilityDetailsSrc, setAccessibilityDetailsSrc] = useState<string | null>(null);
@@ -147,7 +149,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const [editedImages, setEditedImages] = useState<Readonly<Record<number, EditedImage>>>({});
   const editButtonRef = useRef<HTMLButtonElement>(null);
   const [returnFocus] = useState(() => {
-    const target = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const active = view.document.activeElement;
+    const target =
+      active instanceof (view as Window & typeof globalThis).HTMLElement ? active : null;
     return { target, focusVisible: target?.matches(":focus-visible") ?? false };
   });
   // The host unmounts the dialog outright, so Base UI never runs finalFocus. Without

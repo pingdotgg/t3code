@@ -931,7 +931,15 @@ const make = Effect.gen(function* () {
       runPeriodicLoop(
         "Bot new issue triage",
         ISSUE_TRIAGE_SWEEP_INTERVAL,
-        Option.isSome(issueTriage) ? issueTriage.value.sweepNewIssues : () => Effect.void,
+        Option.isSome(issueTriage)
+          ? () =>
+              Effect.gen(function* () {
+                const added = yield* issueTriage.value.sweepNewIssues();
+                if (added > 0 && Option.isSome(laneService)) {
+                  yield* laneService.value.notifyOverviewChanged();
+                }
+              })
+          : () => Effect.void,
       ),
     );
   });

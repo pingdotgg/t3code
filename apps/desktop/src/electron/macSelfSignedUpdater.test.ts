@@ -547,6 +547,46 @@ describe("macSelfSignedUpdater", () => {
     }
   });
 
+  it.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+    "rejects a non-writable target .app bundle before staging",
+    async () => {
+      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-mac-updater-ro-"));
+      const appsDir = NodePath.join(root, "Applications");
+      const currentAppPath = NodePath.join(appsDir, "T3 Code (Nightly).app");
+      try {
+        const zipPath = NodePath.join(root, "update.zip");
+        await NodeFSP.writeFile(zipPath, "zip-bytes");
+        await NodeFSP.mkdir(appsDir);
+        await createMockAppBundle(currentAppPath, {
+          version: "0.2.8-nightly.20261216.1",
+          marker: "old-app",
+        });
+        await NodeFSP.chmod(currentAppPath, 0o555);
+
+        const fakeRunner = createFakeMacRunner({ currentAppPath });
+        await expect(
+          stageAndVerifyMacSelfSignedUpdate({
+            currentAppPath,
+            currentVersion: "0.2.8-nightly.20261216.1",
+            currentIdentity: {
+              kind: "self-signed",
+              authority: "T3 Code Fork Nightly",
+              authorities: ["T3 Code Fork Nightly"],
+              leafCertSha256: CERT_A_SHA256,
+            },
+            downloadedZipPath: zipPath,
+            runCommand: fakeRunner.runCommand,
+          }),
+        ).rejects.toThrow(/not writable/u);
+        expect(fakeRunner.calls).toEqual([]);
+        expect(await NodeFSP.readdir(appsDir)).toEqual(["T3 Code (Nightly).app"]);
+      } finally {
+        await NodeFSP.chmod(currentAppPath, 0o755).catch(() => undefined);
+        await NodeFSP.rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "MAC_SELF_SIGNED_REPLACE_SCRIPT",
     () => {
@@ -629,6 +669,88 @@ describe("macSelfSignedUpdater", () => {
           await NodeFSP.rm(root, { recursive: true, force: true });
         }
       });
+
+      it.skipIf(process.getuid?.() === 0)(
+        "still swaps and relaunches when staging cleanup fails on a read-only backup directory",
+        async () => {
+          const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-mac-swap-ro-"));
+          const lockedContentDir = NodePath.join(
+            root,
+            "Applications",
+            "T3 Code (Nightly).app",
+            "Contents",
+            "Resources",
+            "locked",
+          );
+          const lockedDir = NodePath.join(
+            root,
+            "Applications",
+            ".t3-update-stage",
+            "previous.app",
+            "Contents",
+            "Resources",
+            "locked",
+          );
+          try {
+            const appsDir = NodePath.join(root, "Applications");
+            const binDir = NodePath.join(root, "bin");
+            const openLog = NodePath.join(root, "open.log");
+            await NodeFSP.mkdir(appsDir);
+            await NodeFSP.mkdir(binDir);
+            await writeFakeCodesignStub(binDir);
+            await NodeFSP.writeFile(
+              NodePath.join(binDir, "open"),
+              `#!/bin/sh\nprintf '%s\\n' "$*" >> '${openLog}'\n`,
+              { mode: 0o755 },
+            );
+
+            const targetApp = NodePath.join(appsDir, "T3 Code (Nightly).app");
+            await createMockAppBundle(targetApp, { marker: "old-app" });
+            await NodeFSP.mkdir(lockedContentDir, { recursive: true });
+            await NodeFSP.writeFile(NodePath.join(lockedContentDir, "note.txt"), "locked");
+            await NodeFSP.chmod(lockedContentDir, 0o555);
+
+            const stagingDir = NodePath.join(appsDir, ".t3-update-stage");
+            const stagedApp = NodePath.join(stagingDir, "extract", "T3 Code (Nightly).app");
+            await createMockAppBundle(stagedApp, {
+              version: "0.2.8-nightly.20261216.2",
+              marker: "new-app",
+            });
+
+            const exited = NodeChildProcess.spawnSync("/bin/sh", ["-c", "exit 0"]);
+            const result = NodeChildProcess.spawnSync(
+              "/bin/sh",
+              [
+                "-c",
+                MAC_SELF_SIGNED_REPLACE_SCRIPT,
+                "t3-macos-updater",
+                String(exited.pid),
+                targetApp,
+                stagedApp,
+                stagingDir,
+                "1",
+                CERT_A_SHA256,
+              ],
+              {
+                env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+                encoding: "utf8",
+              },
+            );
+
+            expect(result.status, result.stdout + result.stderr).toBe(0);
+            expect(await NodeFSP.readFile(NodePath.join(targetApp, "marker.txt"), "utf8")).toBe(
+              "new-app",
+            );
+            expect((await NodeFSP.readFile(openLog, "utf8")).trim()).toBe(targetApp);
+            // Cleanup failed as intended, leaving the read-only backup behind.
+            expect(await NodeFSP.stat(lockedDir)).toBeDefined();
+          } finally {
+            await NodeFSP.chmod(lockedContentDir, 0o755).catch(() => undefined);
+            await NodeFSP.chmod(lockedDir, 0o755).catch(() => undefined);
+            await NodeFSP.rm(root, { recursive: true, force: true });
+          }
+        },
+      );
 
       it("rejects symlinked or tampered staged bundles before swapping and relaunches the previous app", async () => {
         const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-mac-swap-toctou-"));

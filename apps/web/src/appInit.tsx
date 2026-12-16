@@ -161,45 +161,52 @@ function startDocumentTitle(router: AppRouter): void {
   const readOnGuestPage = () => router.state.matches.some((match) => match.routeId === "/guest");
   let openThreadRef = readOpenThreadRef(router);
   let onGuestPage = readOnGuestPage();
-  const write = async () => {
-    const m = await getMessages();
-    // GuestPage titles the tab after the shared thread.
-    if (onGuestPage) return;
-    const thread =
-      openThreadRef === null
-        ? null
-        : appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(openThreadRef));
-    const project =
-      thread === null
-        ? null
-        : appAtomRegistry.get(
-            environmentProjects.projectAtom(
-              scopeProjectRef(thread.environmentId, thread.projectId),
-            ),
-          );
-    const title = resolveWindowTitle({
-      appDisplayName: resolveServerBackedAppDisplayName({
-        baseName: APP_BASE_NAME,
-        fallbackDisplayName: APP_DISPLAY_NAME,
-        fallbackStageLabel: APP_STAGE_LABEL,
-        primaryServerVersion:
-          appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
-      }),
-      projectTitle: isPrivacyModeEnabled()
-        ? null
-        : project?.isScratch
-          ? m(msg("No project"))
-          : (project?.title ?? null),
-      threadTitle: isPrivacyModeEnabled() ? null : (thread?.title ?? null),
-      ...(getClientSettings().screenReaderWindowTitle && {
-        screenReader: {
-          threadStatus: thread === null ? null : resolveWindowTitleThreadStatus(thread, m),
-        },
-      }),
-      desktop: isElectron,
-    });
-    // Projects change whenever any project does; most changes leave the title alone.
-    if (document.title !== title) document.title = title;
+  let writeSeq = 0;
+  const write = () => {
+    const seq = ++writeSeq;
+    void getMessages().then(
+      (m) => {
+        if (seq !== writeSeq) return;
+        // GuestPage titles the tab after the shared thread.
+        if (onGuestPage) return;
+        const thread =
+          openThreadRef === null
+            ? null
+            : appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(openThreadRef));
+        const project =
+          thread === null
+            ? null
+            : appAtomRegistry.get(
+                environmentProjects.projectAtom(
+                  scopeProjectRef(thread.environmentId, thread.projectId),
+                ),
+              );
+        const title = resolveWindowTitle({
+          appDisplayName: resolveServerBackedAppDisplayName({
+            baseName: APP_BASE_NAME,
+            fallbackDisplayName: APP_DISPLAY_NAME,
+            fallbackStageLabel: APP_STAGE_LABEL,
+            primaryServerVersion:
+              appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
+          }),
+          projectTitle: isPrivacyModeEnabled()
+            ? null
+            : project?.isScratch
+              ? m(msg("No project"))
+              : (project?.title ?? null),
+          threadTitle: isPrivacyModeEnabled() ? null : (thread?.title ?? null),
+          ...(getClientSettings().screenReaderWindowTitle && {
+            screenReader: {
+              threadStatus: thread === null ? null : resolveWindowTitleThreadStatus(thread, m),
+            },
+          }),
+          desktop: isElectron,
+        });
+        // Projects change whenever any project does; most changes leave the title alone.
+        if (document.title !== title) document.title = title;
+      },
+      () => {},
+    );
   };
   // The open thread's own shell, since the shell lists skip threads hidden by a tag filter.
   let unsubscribeOpenThread = () => {};
@@ -233,7 +240,7 @@ function startDocumentTitle(router: AppRouter): void {
   appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
   subscribeClientSettings(write);
   subscribePrivacyMode(write);
-  onLocaleChange(() => void write());
+  onLocaleChange(write);
   router.subscribe("onResolved", updateOpenThread);
   useComposerDraftStore.subscribe(updateOpenThread);
 }

@@ -1,4 +1,6 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { useState } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -8,6 +10,7 @@ import {
 } from "@t3tools/shared/mcpApp";
 
 import "~/index.css";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { fakeTimers, render } from "../../../test/render";
 
 const DOCUMENT_PROOF = "document-proof";
@@ -239,6 +242,95 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     } finally {
       Reflect.deleteProperty(navigator, "userActivation");
       open.mockRestore();
+    }
+  });
+
+  it("bridges and opens links from an app in a thread pop-out window", async () => {
+    const target = "https://example.com/docs";
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<script>
+addEventListener("message", (event) => {
+  if (event.data === "tap") parent.postMessage({ jsonrpc: "2.0", id: "link", method: "ui/open-link", params: { url: ${JSON.stringify(target)} } }, "*");
+  else if (event.data?.id === "init") ${sizeChanged(200)}
+  else if (event.data?.id === "link") parent.postMessage({ answered: event.data }, "*");
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+    function PopOutApp() {
+      const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
+      const view = frame?.contentWindow;
+      return (
+        <>
+          {/* oxlint-disable-next-line react/iframe-missing-sandbox -- test iframe mirrors a same-origin scriptable pop-out window */}
+          <iframe title="Pop-out" ref={setFrame} sandbox="allow-same-origin allow-scripts" />
+          {view &&
+            createPortal(
+              <OwnerWindowContext value={view}>
+                <McpAppFrame
+                  environmentId={EnvironmentId.make("environment")}
+                  threadId={ThreadId.make("thread")}
+                  conversationThreadId={ThreadId.make("thread")}
+                  itemId={TurnItemId.make("item")}
+                  revision="1"
+                  app={{
+                    attachmentId: "attachment",
+                    server: "Demo",
+                    tool: "show",
+                    resourceUri: "ui://demo/app",
+                  }}
+                  onSendMessage={undefined}
+                />
+              </OwnerWindowContext>,
+              view.document.body,
+            )}
+        </>
+      );
+    }
+    await using screen = await render(<PopOutApp />);
+    const popoutFrame = screen.getByTitle("Pop-out").element() as HTMLIFrameElement;
+    const popoutDoc = popoutFrame.contentDocument!;
+    const popoutWindow = popoutFrame.contentWindow as Window & typeof globalThis;
+    const appFrame = await vi.waitFor(() => {
+      const found = popoutDoc.querySelector<HTMLIFrameElement>('iframe[title="Demo app"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    await vi.waitFor(() =>
+      expect(appFrame.parentElement!.parentElement!.style.height).toBe("200px"),
+    );
+
+    using open = vi.spyOn(window, "open").mockReturnValue(null);
+    const popoutOpen = vi.fn<typeof window.open>(() => null);
+    Object.defineProperty(popoutWindow, "open", { configurable: true, value: popoutOpen });
+    Object.defineProperty(popoutWindow.navigator, "userActivation", {
+      configurable: true,
+      value: { isActive: true, hasBeenActive: true },
+    });
+    Object.defineProperty(navigator, "userActivation", {
+      configurable: true,
+      value: { isActive: false, hasBeenActive: false },
+    });
+    try {
+      popoutFrame.focus();
+      appFrame.contentWindow!.focus();
+      expect(popoutDoc.activeElement).toBe(appFrame);
+      const answered = new Promise((resolve) =>
+        popoutWindow.addEventListener("message", (event) => {
+          if (event.data?.answered) resolve(event.data.answered);
+        }),
+      );
+      appFrame.contentWindow!.postMessage("tap", "*");
+      await answered;
+      expect(popoutOpen).toHaveBeenCalledExactlyOnceWith(target, "_blank", "noopener,noreferrer");
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(popoutWindow.navigator, "userActivation");
+      Reflect.deleteProperty(popoutWindow, "open");
+      Reflect.deleteProperty(navigator, "userActivation");
     }
   });
 });

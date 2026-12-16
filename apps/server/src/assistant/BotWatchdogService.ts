@@ -74,6 +74,7 @@ import { resolveBotWorkspaceDir } from "./botCharter.ts";
 const WATCHDOG_TIER1_INTERVAL: Duration.Duration = Duration.seconds(45);
 const BACKOFF_SCHEDULE_MS = [30_000, 2 * 60_000, 5 * 60_000] as const;
 const MAX_RECOVERY_ATTEMPTS = 3;
+const MAX_FINGERPRINT_ENTRIES = 32;
 const STALE_RUN_THRESHOLD_MS = 20 * 60_000;
 const QUEUED_STUCK_THRESHOLD_MS = 5 * 60_000;
 const ZOMBIE_BACKGROUND_WAIT_THRESHOLD_MS = 30 * 60_000;
@@ -566,6 +567,7 @@ const make = Effect.gen(function* () {
   const targets = new Map<ThreadId, TargetState>();
   let botTarget: TargetState | null = null;
   let stateLoaded = false;
+  let lastPersistedContents: string | null = null;
   const stateLoadMutex = yield* Semaphore.make(1);
   const statePersistMutex = yield* Semaphore.make(1);
   const logs: Array<BotWatchdogLogEntry> = [];
@@ -584,6 +586,11 @@ const make = Effect.gen(function* () {
   // Fiber-scoped so a concurrent milestone fiber never pushes alerts into a probeOnce batch.
   const WatchdogAlertSink = Context.Reference<Array<WatchdogAlert> | null>(
     "t3/bot/WatchdogAlertSink",
+    { defaultValue: () => null },
+  );
+  // Fiber-scoped so a probeOnce pass coalesces all target state writes into at most one fsync.
+  const WatchdogPersistBatch = Context.Reference<{ dirty: boolean } | null>(
+    "t3/bot/WatchdogPersistBatch",
     { defaultValue: () => null },
   );
 
@@ -606,10 +613,8 @@ const make = Effect.gen(function* () {
         const contents = yield* fileSystem
           .readFileString(filePath)
           .pipe(Effect.orElseSucceed(() => null));
-        const decoded =
-          contents === null
-            ? emptyWatchdogState()
-            : Option.getOrElse(decodeWatchdogState(contents), emptyWatchdogState);
+        const decodedOption = contents === null ? Option.none() : decodeWatchdogState(contents);
+        const decoded = Option.getOrElse(decodedOption, emptyWatchdogState);
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
         for (const row of decoded.targets) {
           const state = targetStateFromPersisted(row, nowMs);
@@ -619,12 +624,15 @@ const make = Effect.gen(function* () {
             targets.set(state.threadId, state);
           }
         }
+        if (contents !== null && Option.isSome(decodedOption)) {
+          lastPersistedContents = contents;
+        }
         stateLoaded = true;
       }),
     );
   });
 
-  const persistState = Effect.fnUntraced(function* () {
+  const flushPersistState = Effect.fnUntraced(function* () {
     yield* loadState();
     yield* statePersistMutex.withPermit(
       Effect.gen(function* () {
@@ -632,21 +640,38 @@ const make = Effect.gen(function* () {
           persistedTargetOf,
         );
         if (botTarget !== null) persistedTargets.push(persistedTargetOf(botTarget));
+        const contents = `${encodeWatchdogState({ version: WATCHDOG_STATE_VERSION, targets: persistedTargets })}\n`;
+        if (contents === lastPersistedContents) return;
         const filePath = yield* stateFilePath();
-        yield* writeFileStringAtomically({
+        const wrote = yield* writeFileStringAtomically({
           filePath,
-          contents: `${encodeWatchdogState({ version: WATCHDOG_STATE_VERSION, targets: persistedTargets })}\n`,
+          contents,
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
+          Effect.as(true),
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.interrupt
-              : Effect.logWarning("Bot watchdog state write failed", { filePath, cause }),
+              : Effect.logWarning("Bot watchdog state write failed", { filePath, cause }).pipe(
+                  Effect.as(false),
+                ),
           ),
         );
+        if (wrote) {
+          lastPersistedContents = contents;
+        }
       }),
     );
+  });
+
+  const persistState = Effect.fnUntraced(function* () {
+    const batch = yield* WatchdogPersistBatch;
+    if (batch !== null) {
+      batch.dirty = true;
+      return;
+    }
+    yield* flushPersistState();
   });
 
   const runKeyOf = (shell: OrchestrationV2ThreadShell): string =>
@@ -1097,16 +1122,30 @@ const make = Effect.gen(function* () {
     state.healthStatus = "degraded";
     const count = (state.fingerprintCounts.get(input.fingerprint) ?? 0) + 1;
     state.fingerprintCounts.set(input.fingerprint, count);
+    if (state.fingerprintCounts.size > MAX_FINGERPRINT_ENTRIES) {
+      const oldest = state.fingerprintCounts.keys().next().value;
+      if (oldest !== undefined) state.fingerprintCounts.delete(oldest);
+    }
+    let totalFailures = 0;
+    for (const value of state.fingerprintCounts.values()) {
+      totalFailures += value;
+    }
     yield* appendLog({
       threadId: state.threadId,
       targetKind: state.targetKind,
       action: "alert",
       faultKind: input.faultKind,
       fingerprint: input.fingerprint,
-      message: `Observed ${input.faultKind} (${count}/${MAX_RECOVERY_ATTEMPTS}): ${input.summary}`,
+      message: `Observed ${input.faultKind} (${Math.max(count, totalFailures)}/${MAX_RECOVERY_ATTEMPTS}): ${input.summary}`,
     });
-    if (count >= MAX_RECOVERY_ATTEMPTS) {
-      yield* openCircuit(state, input.fingerprint, "Repeated identical failure reached the limit");
+    if (count >= MAX_RECOVERY_ATTEMPTS || totalFailures >= MAX_RECOVERY_ATTEMPTS) {
+      yield* openCircuit(
+        state,
+        input.fingerprint,
+        count >= MAX_RECOVERY_ATTEMPTS
+          ? "Repeated identical failure reached the limit"
+          : "Repeated consecutive failures reached the limit",
+      );
       return { observed: true, circuitOpened: true } as const;
     }
     yield* persistState();
@@ -1600,6 +1639,10 @@ const make = Effect.gen(function* () {
     // Count each observed orphan interruption for the lane's fingerprint history; the circuit
     // itself is driven by recoveryCount/chainLength so the third resume still gets to run.
     state.fingerprintCounts.set(fingerprint, (state.fingerprintCounts.get(fingerprint) ?? 0) + 1);
+    if (state.fingerprintCounts.size > MAX_FINGERPRINT_ENTRIES) {
+      const oldest = state.fingerprintCounts.keys().next().value;
+      if (oldest !== undefined) state.fingerprintCounts.delete(oldest);
+    }
     yield* appendLog({
       threadId: shell.id,
       targetKind: state.targetKind,
@@ -2039,6 +2082,7 @@ const make = Effect.gen(function* () {
     }
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const scanAlerts: Array<WatchdogAlert> = [];
+    const persistBatch = { dirty: false };
     let prunedTargets = false;
     yield* Effect.gen(function* () {
       let threads: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -2127,8 +2171,11 @@ const make = Effect.gen(function* () {
           prunedTargets = true;
         }
       }
-    }).pipe(Effect.provideService(WatchdogAlertSink, scanAlerts));
-    if (prunedTargets) yield* persistState();
+    }).pipe(
+      Effect.provideService(WatchdogAlertSink, scanAlerts),
+      Effect.provideService(WatchdogPersistBatch, persistBatch),
+    );
+    if (prunedTargets || persistBatch.dirty) yield* flushPersistState();
     // One periodic probe can discover many restart orphans at once; deliver a single coalesced
     // Router message instead of waking it once per interrupted thread.
     yield* dispatchAlertBatch(scanAlerts, settings);

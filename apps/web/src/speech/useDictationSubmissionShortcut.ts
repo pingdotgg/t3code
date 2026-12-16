@@ -2,6 +2,7 @@ import { useEffect, useRef, type RefObject } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { shouldRedirectInputToComposer } from "../components/chat/composerFocusRedirect";
+import { isElementOfAnyWindow, useOwnerWindow } from "../lib/ownerWindow";
 
 function isFrozenComposerTarget(target: Element, form: HTMLFormElement | null) {
   return (
@@ -18,6 +19,7 @@ export function useDictationSubmissionShortcut(input: {
   onKeyDown(event: KeyboardEvent): void;
 }) {
   const latest = useRef(input);
+  const view = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed inputs to the window keydown listener
   useEffect(() => {
     latest.current = input;
@@ -26,12 +28,12 @@ export function useDictationSubmissionShortcut(input: {
   useEffect(() => {
     if (!input.enabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isCommandPaletteOpen()) return;
+      if (event.defaultPrevented || isCommandPaletteOpen(view)) return;
       const target = event.target;
-      if (!(target instanceof Element)) return;
+      if (!isElementOfAnyWindow(target)) return;
       if (
-        target !== document.body &&
-        target !== document.documentElement &&
+        target !== view.document.body &&
+        target !== view.document.documentElement &&
         !isFrozenComposerTarget(target, latest.current.formRef.current) &&
         // Focus parked on the chat itself, such as the timeline, belongs to the composer.
         !shouldRedirectInputToComposer(event)
@@ -39,7 +41,7 @@ export function useDictationSubmissionShortcut(input: {
         return;
       latest.current.onKeyDown(event);
     };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [input.enabled]);
+    view.addEventListener("keydown", onKeyDown, true);
+    return () => view.removeEventListener("keydown", onKeyDown, true);
+  }, [input.enabled, view]);
 }

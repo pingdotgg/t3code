@@ -388,6 +388,10 @@ const cleanupFixture = (
       branch: string | null;
     }> = [];
     let workspaceReferenceQueries = 0;
+    let beforeGitExecute:
+      | ((input: GitVcsDriver.ExecuteGitInput) => Effect.Effect<void>)
+      | undefined;
+    let afterGitExecute: ((input: GitVcsDriver.ExecuteGitInput) => Effect.Effect<void>) | undefined;
     // The real query only returns references owned by unarchived, undeleted threads.
     let workspaceReferencesOwnedByActiveThreads = true;
     let projectRoots = [repo];
@@ -527,7 +531,10 @@ const cleanupFixture = (
             // Inject the edit after cleanup's inspections, just before removal checks status.
             if (editBeforeRemoval && input.args.includes("--porcelain"))
               yield* fs.writeFileString(`${worktree}/tracked.txt`, "late edit\n");
-            return yield* git.execute(input);
+            if (beforeGitExecute !== undefined) yield* beforeGitExecute(input);
+            const result = yield* git.execute(input);
+            if (afterGitExecute !== undefined) yield* afterGitExecute(input);
+            return result;
           }),
         statusDetailsLocal: (...args) => {
           fullStatusCalls++;
@@ -871,6 +878,16 @@ const cleanupFixture = (
       },
       setProjectRoots: (roots: string[]) => {
         projectRoots = roots;
+      },
+      setBeforeGitExecute: (
+        hook: ((input: GitVcsDriver.ExecuteGitInput) => Effect.Effect<void>) | undefined,
+      ) => {
+        beforeGitExecute = hook;
+      },
+      setAfterGitExecute: (
+        hook: ((input: GitVcsDriver.ExecuteGitInput) => Effect.Effect<void>) | undefined,
+      ) => {
+        afterGitExecute = hook;
       },
       setSessionLive: (live: boolean) => {
         sessionLive = live;
@@ -2162,6 +2179,75 @@ describe("merged local branch cleanup", () => {
           ).toContain(name);
       }),
     ),
+  );
+
+  it.effect(
+    "keeps deterministic repository order and one workspace reference query across concurrent repos",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture();
+          fixture.disable();
+          fixture.setSettings({ autoDeleteMergedBranches: true });
+          fixture.setThreads([]);
+          const repo1 = fixture.repo;
+          const worktree1 = `${fixture.config.worktreesDir}/merged-a-wt`;
+          yield* fixture.command(repo1, ["worktree", "add", "-b", "merged-a", worktree1]);
+          yield* fixture.fs.writeFileString(`${worktree1}/local.txt`, "local work\n");
+
+          const repo2 = yield* fixture.fs.realPath(
+            yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-repo-two-" }),
+          );
+          yield* fixture.command(repo2, ["init", "-b", "main"]);
+          yield* fixture.command(repo2, ["config", "user.email", "cleanup@example.test"]);
+          yield* fixture.command(repo2, ["config", "user.name", "Cleanup test"]);
+          yield* fixture.fs.writeFileString(`${repo2}/tracked.txt`, "original\n");
+          yield* fixture.command(repo2, ["add", "."]);
+          yield* fixture.command(repo2, ["commit", "-m", "initial"]);
+          const worktree2 = `${fixture.config.worktreesDir}/merged-b-wt`;
+          yield* fixture.command(repo2, ["worktree", "add", "-b", "merged-b", worktree2]);
+          yield* fixture.fs.writeFileString(`${worktree2}/local.txt`, "local work\n");
+          fixture.setProjectRoots([repo1, repo2]);
+
+          const repo1InspectionStarted = yield* Deferred.make<void>();
+          const releaseRepo1Inspection = yield* Deferred.make<void>();
+          const repo2BranchKept = yield* Deferred.make<void>();
+          fixture.setBeforeGitExecute((input) =>
+            input.cwd === repo1 && input.operation === "StorageCleanup.readLocalBranches"
+              ? Deferred.succeed(repo1InspectionStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseRepo1Inspection)),
+                )
+              : Effect.void,
+          );
+          fixture.setAfterGitExecute((input) =>
+            input.cwd === worktree2 && input.operation === "StorageCleanup.localChanges"
+              ? Deferred.succeed(repo2BranchKept, undefined)
+              : Effect.void,
+          );
+
+          const running = yield* fixture.service.runNow.pipe(Effect.forkChild());
+          yield* Deferred.await(repo1InspectionStarted);
+          yield* Deferred.await(repo2BranchKept);
+          yield* Deferred.succeed(releaseRepo1Inspection, undefined);
+          const report = yield* Fiber.join(running);
+
+          expect(report.counts.failed).toBe(0);
+          expect(
+            report.entries
+              .filter(
+                (entry) =>
+                  entry.kind === "branch" &&
+                  (entry.path === "merged-a" || entry.path === "merged-b"),
+              )
+              .map((entry) => [entry.path, entry.projectPath, entry.outcome]),
+          ).toEqual([
+            ["merged-a", repo1, "kept"],
+            ["merged-b", repo2, "kept"],
+          ]);
+          expect(fixture.workspaceReferenceQueries()).toBe(1);
+        }),
+      ),
   );
 
   it.effect.each([

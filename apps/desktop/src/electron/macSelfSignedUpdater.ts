@@ -128,7 +128,7 @@ export const MAC_SELF_SIGNED_REPLACE_SCRIPT = [
   "}",
   "",
   "fail_and_relaunch() {",
-  '  rm -rf "$staging_dir"',
+  '  rm -rf "$staging_dir" || true',
   "  relaunch_app",
   "  exit 1",
   "}",
@@ -137,7 +137,7 @@ export const MAC_SELF_SIGNED_REPLACE_SCRIPT = [
   'while kill -0 "$parent_pid" 2>/dev/null; do',
   "  attempts=$((attempts + 1))",
   '  if [ "$attempts" -ge 300 ]; then',
-  '    rm -rf "$staging_dir"',
+  '    rm -rf "$staging_dir" || true',
   "    exit 1",
   "  fi",
   "  sleep 0.2",
@@ -176,16 +176,16 @@ export const MAC_SELF_SIGNED_REPLACE_SCRIPT = [
   'if ! mv "$staged_app" "$target_app"; then',
   '  if [ "$backed_up" = true ] && [ ! -e "$target_app" ] && [ -e "$backup_app" ]; then',
   '    if mv "$backup_app" "$target_app"; then',
-  '      rm -rf "$staging_dir"',
+  '      rm -rf "$staging_dir" || true',
   "      relaunch_app",
   "    fi",
   "  else",
-  '    rm -rf "$staging_dir"',
+  '    rm -rf "$staging_dir" || true',
   "  fi",
   "  exit 1",
   "fi",
   "",
-  'rm -rf "$staging_dir"',
+  'rm -rf "$staging_dir" || true',
   "relaunch_app",
 ].join("\n");
 
@@ -381,6 +381,11 @@ async function validateTargetAppPath(appBundlePath: string): Promise<void> {
     await NodeFSP.access(installDir, NodeFS.constants.W_OK);
   } catch {
     throw new Error(`Cannot write to ${installDir} to replace the installed app.`);
+  }
+  try {
+    await NodeFSP.access(appBundlePath, NodeFS.constants.W_OK);
+  } catch {
+    throw new Error(`Cannot replace ${appBundlePath} because it is not writable.`);
   }
 }
 
@@ -686,7 +691,7 @@ function installMacDownloadInterceptor(
   };
 }
 
-export async function prepareMacCheckForUpdates(
+async function prepareMacUpdater(
   updater: MacUpdater | MacUpdaterInternals,
   deps: MacSelfSignedDependencies = {},
 ): Promise<void> {
@@ -701,19 +706,18 @@ export async function prepareMacCheckForUpdates(
   }
 }
 
+export async function prepareMacCheckForUpdates(
+  updater: MacUpdater | MacUpdaterInternals,
+  deps: MacSelfSignedDependencies = {},
+): Promise<void> {
+  return prepareMacUpdater(updater, deps);
+}
+
 export async function prepareMacDownloadUpdate(
   updater: MacUpdater | MacUpdaterInternals,
   deps: MacSelfSignedDependencies = {},
 ): Promise<void> {
-  const internals = updater as unknown as MacUpdaterInternals;
-  installMacDownloadInterceptor(internals, deps);
-  const resolved = await resolveMacUpdaterMode(internals, deps);
-  if (resolved.mode === "unsupported") {
-    throw new Error(resolved.reason);
-  }
-  if (resolved.mode === "self-signed") {
-    assertNightlySelfSignedCheck(internals);
-  }
+  return prepareMacUpdater(updater, deps);
 }
 
 export async function installMacUpdate(
