@@ -150,7 +150,7 @@ describe("DesktopControl", () => {
         const click = sent[1]![0]!;
         expect(click.kind === "click" && click.at).toEqual({ x: -2150, y: -263 });
         expect(result.results.map((line) => line.status)).toEqual(["done", "done", "done"]);
-        expect(result.results[1]!.detail).toBe("Found it at 588 65.");
+        expect(result.results[1]!.found).toEqual({ x: 588, y: 65 });
       }).pipe(Effect.provide(layer));
     },
   );
@@ -165,8 +165,8 @@ describe("DesktopControl", () => {
       );
       expect(sent).toHaveLength(1);
       expect(result.results).toEqual([
-        { line: "press cmd+n", status: "done" },
-        { line: 'click "Send"', status: "failed", detail: "No click finder." },
+        { line: "press cmd+n", status: "done", seconds: 0 },
+        { line: 'click "Send"', status: "failed", detail: "No click finder.", seconds: 0 },
         { line: 'type "hi"', status: "skipped" },
       ]);
     }).pipe(Effect.provide(layer));

@@ -5,7 +5,7 @@
 //   {"id":1,"op":"info"}                         -> displays, front app, pointer, permissions, ink
 //   {"id":2,"op":"capture","display":ID,"width":W,"height":H,"jpeg"?:true,"quiet"?:true,"rect"?:{x,y,width,height}}
 //                                                -> {"data":"<base64>"}; rect is in the display's points
-//   {"id":3,"op":"act","steps":[...]}             -> {"results":[{"status":"done"|"failed","detail"?}],"stopped"?:REASON}
+//   {"id":3,"op":"act","steps":[...]}             -> {"results":[{"status":"done"|"failed","detail"?,"ms"}],"stopped"?:REASON}
 //
 // Lines without an "id" are events. {"event":"stop","reason":"escape"|"button"|"shortcut"} means the
 // user stopped the agent: Escape twice, the pill's Stop button, or Control-Option-Space. A running
@@ -288,6 +288,7 @@ final class Session {
     if !active {
       active = true
       hotkey.register()
+      menuBar.refresh()
     }
     pill.show(status)
   }
@@ -307,6 +308,7 @@ final class Session {
     active = false
     hotkey.unregister()
     pill.fade(word)
+    menuBar.refresh()
   }
 }
 
@@ -529,6 +531,7 @@ final class Overlay {
       entry.view.needsDisplay = true
       if marks.isEmpty { entry.panel.orderOut(nil) } else { entry.panel.orderFrontRegardless() }
     }
+    menuBar.refresh()
   }
 
   func placeCursor(at tip: CGPoint, caption: String? = nil, keepCaption: Bool = true) {
@@ -678,6 +681,74 @@ final class Pill {
 }
 
 let pill = Pill()
+
+// MARK: - Menu bar: the marks on screen, clearing them, and Stop
+
+final class MenuBar: NSObject, NSMenuDelegate {
+  private var item: NSStatusItem?
+  private lazy var icon: NSImage? = {
+    let image = NSImage(data: Data(markSVG.utf8))
+    image?.size = NSSize(width: 15, height: 15)
+    image?.isTemplate = true
+    return image
+  }()
+
+  /// Shown while there are marks or the agent is at work. Main thread only.
+  func refresh() {
+    let count = overlay.marks.count
+    guard count > 0 || session.active else {
+      if let item { NSStatusBar.system.removeStatusItem(item) }
+      item = nil
+      return
+    }
+    let item =
+      self.item
+      ?? {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        item.button?.imagePosition = .imageLeading
+        self.item = item
+        return item
+      }()
+    item.button?.image = icon
+    item.button?.title = count == 0 ? "" : count == 1 ? " 1 mark" : " \(count) marks"
+    item.button?.toolTip = "TruHub desktop control"
+  }
+
+  func menuNeedsUpdate(_ menu: NSMenu) {
+    menu.removeAllItems()
+    let marks = overlay.marks
+    let heading = NSMenuItem(
+      title: marks.isEmpty ? "No marks on screen" : "Marks on screen", action: nil, keyEquivalent: "")
+    heading.isEnabled = false
+    menu.addItem(heading)
+    for mark in marks {
+      let words = mark.text.map { " “\($0.prefix(40))”" } ?? ""
+      let entry = NSMenuItem(title: "Clear #\(mark.id) \(mark.shape)\(words)", action: #selector(clearOne(_:)), keyEquivalent: "")
+      entry.target = self
+      entry.tag = mark.id
+      menu.addItem(entry)
+    }
+    if marks.count > 1 {
+      let all = NSMenuItem(title: "Clear all marks", action: #selector(clearAll), keyEquivalent: "")
+      all.target = self
+      menu.addItem(all)
+    }
+    menu.addItem(.separator())
+    let stop = NSMenuItem(title: "Stop agent  ⌃⌥Space", action: session.active ? #selector(stopAgent) : nil, keyEquivalent: "")
+    stop.target = self
+    stop.isEnabled = session.active
+    menu.addItem(stop)
+  }
+
+  @objc private func clearOne(_ sender: NSMenuItem) { _ = overlay.clear(id: sender.tag) }
+  @objc private func clearAll() { _ = overlay.clear(id: nil) }
+  @objc private func stopAgent() { requestStop("button") }
+}
+
+let menuBar = MenuBar()
 
 /// Two to four words for the pill.
 func status(for step: [String: Any]) -> String {
@@ -928,7 +999,9 @@ func act(_ steps: [[String: Any]]) -> [String: Any] {
     pointer.renew()
     DispatchQueue.main.async { session.say(status(for: step)) }
     do {
-      let result = try run(step: step)
+      let started = Date()
+      var result = try run(step: step)
+      result["ms"] = Int(Date().timeIntervalSince(started) * 1000)
       results.append(result)
       if result["status"] as? String != "done" {
         let failed = step["kind"] as? String == "open" ? "Couldn't open \((step["app"] as? String ?? "").prefix(24))" : "Couldn't do that"

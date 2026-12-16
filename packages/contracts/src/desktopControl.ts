@@ -64,6 +64,10 @@ export const DesktopActLineResult = Schema.Struct({
   line: Schema.String,
   status: Schema.Literals(["done", "failed", "skipped"]),
   detail: Schema.optional(Schema.String),
+  /** How long the line took, the click finder included. */
+  seconds: Schema.optional(Schema.Number),
+  /** Where a description was found, in the screenshot's pixels. */
+  found: Schema.optional(Schema.Struct({ x: Schema.Int, y: Schema.Int })),
 });
 export type DesktopActLineResult = typeof DesktopActLineResult.Type;
 

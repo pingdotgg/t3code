@@ -81,6 +81,7 @@ const HelperActOutput = Schema.Struct({
     Schema.Struct({
       status: Schema.Literals(["done", "failed"]),
       detail: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
+      ms: Schema.optional(Schema.Number),
     }),
   ),
   stopped: Schema.optional(StopReason),
@@ -581,7 +582,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     // Steps run in runs between description clicks: each description is found on the screen as
     // the steps before it left it.
     const results: Array<DesktopActLineResult> = [];
-    const found = new Map<number, string>();
+    const found = new Map<number, { readonly at: Point; readonly ms: number }>();
     let pending: Array<{ readonly index: number; readonly step: HelperStep }> = [];
     let stopped: StopReason | undefined;
     const flush = Effect.gen(function* () {
@@ -599,11 +600,14 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
             : typeof result.detail === "number"
               ? `Drew mark #${result.detail}.`
               : (DETAILS[result.detail] ?? result.detail);
-        const detail = [found.get(index), helperDetail].filter(Boolean).join(" ");
+        const finding = found.get(index);
+        const ms = (result.ms ?? 0) + (finding?.ms ?? 0);
         results[index] = {
           line: parsed.lines[index]!.line,
           status: result.status,
-          ...(detail === "" ? {} : { detail }),
+          ...(helperDetail === undefined ? {} : { detail: helperDetail }),
+          seconds: Math.round(ms / 100) / 10,
+          ...(finding === undefined ? {} : { found: finding.at }),
         };
       });
       stopped = output.stopped;
@@ -621,18 +625,20 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         continue;
       }
       if (!(yield* flush)) break;
+      const started = yield* Clock.currentTimeMillis;
       const point = yield* locate(display, described).pipe(Effect.result);
+      const ms = (yield* Clock.currentTimeMillis) - started;
       if (point._tag === "Failure") {
         const failure = point.failure;
         results[index] = {
           line,
           status: "failed",
           detail: failure.message,
+          seconds: Math.round(ms / 100) / 10,
         };
         break;
       }
-      const at = toPixels(point.success);
-      found.set(index, `Found it at ${at.x} ${at.y}.`);
+      found.set(index, { at: toPixels(point.success), ms });
       pending.push({ index, step: stepOf(command, point.success) });
     }
     if (results.every((result) => result === undefined || result.status === "done")) yield* flush;

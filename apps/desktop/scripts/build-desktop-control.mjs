@@ -24,6 +24,8 @@ if (hostPlatform !== "darwin") {
   if (targets === undefined) throw new Error(`Unsupported macOS architecture: ${values.arch}`);
   const root = NodeURL.fileURLToPath(new URL("../../../native/desktop-control/", import.meta.url));
   const sources = ["DesktopControl.swift"].map((file) => NodePath.resolve(root, file));
+  // Embedded so the bare helper has a bundle identity; macOS shows menu bar items only for those.
+  const infoPlist = NodePath.resolve(root, "Info.plist");
   const output =
     values.output ?? NodePath.resolve(root, "build", values.arch, "t3-desktop-control");
   let current = false;
@@ -33,6 +35,7 @@ if (hostPlatform !== "darwin") {
       Math.max(
         ...sources.map((source) => NodeFS.statSync(source).mtimeMs),
         NodeFS.statSync(NodeURL.fileURLToPath(import.meta.url)).mtimeMs,
+        NodeFS.statSync(infoPlist).mtimeMs,
       );
   } catch {}
   if (!current) {
@@ -52,6 +55,14 @@ if (hostPlatform !== "darwin") {
             "-target",
             `${target}-apple-macos26.0`,
             ...sources,
+            "-Xlinker",
+            "-sectcreate",
+            "-Xlinker",
+            "__TEXT",
+            "-Xlinker",
+            "__info_plist",
+            "-Xlinker",
+            infoPlist,
             "-o",
             slices[index],
           ],
