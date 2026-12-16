@@ -1021,7 +1021,7 @@ const threadListCommand = Command.make("list", {
           const page: OrchestratorMcpThreadListResult = yield* tools.call(
             "t3_thread_list",
             {
-              ...(project === null ? {} : { projectId: project.id }),
+              ...(project === null ? { allProjects: true } : { projectId: project.id }),
               includeSubagents: true,
               limit: 100,
               cursor,
