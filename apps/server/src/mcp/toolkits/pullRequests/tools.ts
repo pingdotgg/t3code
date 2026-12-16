@@ -737,8 +737,7 @@ export const MergePullRequestResult = Schema.Struct({
 export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 
 const ReadPullRequestTool = Tool.make("pull_request_read", {
-  description:
-    "Read a PR's state, reviewers, review decision, and check counts. `include` adds detail.",
+  description: "Read PR state, reviewers, and checks. `include` adds more.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     include: Schema.optional(
