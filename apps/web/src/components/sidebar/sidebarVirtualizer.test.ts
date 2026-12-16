@@ -14,8 +14,24 @@ describe("sidebarVirtualizer", () => {
       { key: "c", estimatedStride: 83, strideGroup: "card:83" },
       { key: "d", estimatedStride: 37, strideGroup: "slim" },
     ];
-    const offsets = computeVirtualOffsets(items, new Map([["b", 103]]), new Map([["card:83", 65]]));
+    const measured = new Map([["b", { stride: 103, strideGroup: "card:83" }]]);
+    const offsets = computeVirtualOffsets(items, measured, new Map([["card:83", 65]]));
     expect(offsets).toEqual([0, 65, 168, 233, 270]);
+
+    // Changing a row's layout ignores its cached measurement from the previous layout.
+    const settled = items.map((item) =>
+      item.key === "b" ? { ...item, estimatedStride: 37, strideGroup: "slim" } : item,
+    );
+    expect(
+      computeVirtualOffsets(
+        settled,
+        measured,
+        new Map([
+          ["card:83", 65],
+          ["slim", 39],
+        ]),
+      ),
+    ).toEqual([0, 65, 104, 169, 208]);
   });
 
   it("builds pixel-exact spacers around pinned indices with stable keys across scroll shifts", () => {

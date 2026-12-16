@@ -485,6 +485,7 @@ describe("sidebar drag projection", () => {
       unmountedHeight: (id) => (id === "g1" || id === "g2" ? 54 : undefined),
     });
     expect(strategy({ ...args, rects, index: 5 })).toEqual(stationary);
+    expect(strategy({ ...args, rects, index: 6 })?.y).toBe(83);
   });
 
   // regression: #52953 a group drag counted an empty shelf's hint and lifted the bottom shelves

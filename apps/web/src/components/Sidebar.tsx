@@ -560,7 +560,6 @@ interface SidebarVirtualNavBridge {
     options?: SidebarTreeRevealOptions,
   ) => void;
   setFocusedRowId: (rowId: string | null) => void;
-  virtualized: boolean;
   /** Height the spacers give an unmounted row, so drag projection matches the virtual layout. */
   heightOf?: ((listItemId: string) => number | undefined) | undefined;
 }
@@ -609,7 +608,7 @@ function SidebarVirtualList({
 }) {
   const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
   const pinnedIndices =
-    focusedRowId === null
+    !enabled || focusedRowId === null
       ? basePinnedIndices
       : (() => {
           const index = entries.findIndex((entry) => entry.rowId === focusedRowId);
@@ -649,27 +648,41 @@ function SidebarVirtualList({
     },
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes virtual navigation rows and reveal callback to stable sidebarTree handlers
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes virtual navigation rows and focus tracking to stable sidebarTree handlers
   useLayoutEffect(() => {
-    if (!enabled) return;
+    const syncFocusedRowId = (rowId: string | null) =>
+      setFocusedRowId((current) => (current === rowId ? current : rowId));
+    if (!enabled) {
+      onSyncNavBridge({
+        rows: null,
+        revealRow: NOOP_REVEAL_ROW,
+        setFocusedRowId: syncFocusedRowId,
+      });
+      return () => {
+        onSyncNavBridge(null);
+      };
+    }
     const navRows: SidebarTreeVirtualRow[] = [];
     for (const draftId of listedDraftIds) {
       navRows.push({ id: `draft:${draftId}` });
     }
-    for (const entry of entries) {
+    const indexByListItemId = new Map<string, number>();
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index]!;
       if (entry.rowId !== undefined) {
         navRows.push({ id: entry.rowId, parent: entry.parentRowId });
       }
+      if (entry.listItemId !== undefined && !indexByListItemId.has(entry.listItemId)) {
+        indexByListItemId.set(entry.listItemId, index);
+      }
     }
     onSyncNavBridge({
-      virtualized: true,
       rows: navRows,
       revealRow,
-      setFocusedRowId: (rowId) =>
-        setFocusedRowId((current) => (current === rowId ? current : rowId)),
+      setFocusedRowId: syncFocusedRowId,
       heightOf: (listItemId) => {
-        const index = entries.findIndex((entry) => entry.listItemId === listItemId);
-        const stride = index < 0 ? undefined : strideAt(index);
+        const index = indexByListItemId.get(listItemId);
+        const stride = index === undefined ? undefined : strideAt(index);
         return stride === undefined ? undefined : stride - SIDEBAR_LIST_GAP_PX;
       },
     });
@@ -1395,7 +1408,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     rows: null,
     revealRow: NOOP_REVEAL_ROW,
     setFocusedRowId: NOOP_SET_FOCUSED_ROW_ID,
-    virtualized: false,
   });
   const [dragState, setDragState] = useState<{
     readonly activeKey: string;
@@ -1406,6 +1418,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     /** The group the dragged thread would join or stay in. */
     readonly targetGroup: string | null;
     readonly contextDrag: boolean;
+    /** Font-scaled drag-boundary height measured at pickup. */
+    readonly labelHeight: number;
     /** How far drop hints and a row turning into a card can reach past the list end. */
     readonly reach: number;
   } | null>(null);
@@ -2240,7 +2254,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       rows: null,
       revealRow: NOOP_REVEAL_ROW,
       setFocusedRowId: NOOP_SET_FOCUSED_ROW_ID,
-      virtualized: false,
     };
   };
 
@@ -2254,9 +2267,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       revealRow: (rowId, onMounted, options) =>
         virtualNavBridgeRef.current.revealRow(rowId, onMounted, options),
       onFocusRowChange: (rowId) => {
-        if (virtualNavBridgeRef.current.virtualized) {
-          virtualNavBridgeRef.current.setFocusedRowId(rowId);
-        }
+        virtualNavBridgeRef.current.setFocusedRowId(rowId);
       },
     });
     return () => {
@@ -2572,10 +2583,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const list = threadListRef.current;
     const viewport = list?.closest('[data-slot="scroll-area-viewport"]');
     // The labels are sized in rem, and the interface font size setting changes the root size.
+    const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
     const labelHeight =
-      (SIDEBAR_DRAG_LABEL_HEIGHT *
-        Number.parseFloat(getComputedStyle(document.documentElement).fontSize)) /
-      16;
+      Number.isFinite(rootFontSize) && rootFontSize > 0
+        ? (SIDEBAR_DRAG_LABEL_HEIGHT * rootFontSize) / 16
+        : SIDEBAR_DRAG_LABEL_HEIGHT;
     // dnd-kit compensates for the headers above the lifted row once, on pickup.
     dragScrollRef.current =
       viewport && projectFolders === null && activeSection !== "working" && !draggedGroup
@@ -2652,6 +2664,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       targetSection: activeSection,
       targetGroup: outlines.get(activeKey)?.group.id ?? null,
       contextDrag: false,
+      labelHeight,
       // Two labels, the hints, and a slim row turning into a card, less the space above the shelves
       // and the room the list gains for the labels.
       reach:
@@ -4062,7 +4075,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ? 32 + SIDEBAR_LIST_GAP_PX
           : isDragBoundary
             ? dragFrom !== null
-              ? SIDEBAR_DRAG_LABEL_HEIGHT
+              ? (dragState?.labelHeight ?? SIDEBAR_DRAG_LABEL_HEIGHT)
               : 0
             : 0,
         strideMode: isDragBoundary ? "drag-boundary" : isShelfHeader ? "default" : "zero-marker",

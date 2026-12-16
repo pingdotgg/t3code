@@ -1,3 +1,4 @@
+import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -20,7 +21,7 @@ import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useState } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { useNowAfter } from "../../hooks/useDeadline";
+import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { observeResize } from "~/lib/observeResize";
 import { useUiStateStore } from "../../uiStateStore";
@@ -275,6 +276,7 @@ export function SidebarThreadGroup(props: {
   const { environmentId } = members[0]!;
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuOpenedAtMs, setMenuOpenedAtMs] = useState<number | null>(null);
+  const [graceClockMs, setGraceClockMs] = useState(0);
   const openMenuMinuteIso = useNowMinute(menuOpen && !snoozed);
   const openMenuMinuteMs = openMenuMinuteIso ? Date.parse(`${openMenuMinuteIso}:00Z`) : Number.NaN;
   const openMenuNowMs =
@@ -283,29 +285,53 @@ export function SidebarThreadGroup(props: {
       : Number.isFinite(openMenuMinuteMs)
         ? Math.max(menuOpenedAtMs, openMenuMinuteMs)
         : menuOpenedAtMs;
-  const openMenuNowIso = openMenuNowMs === null ? null : new Date(openMenuNowMs).toISOString();
   // Right click opens the menu at the pointer; the ⋯ button opens it under the button.
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
-  let snoozeGraceDeadlineMs: number | null = null;
-  if (menuOpen && !snoozed && openMenuNowIso !== null) {
+  const eligibilityClockMs = Math.max(openMenuNowMs ?? 0, graceClockMs);
+  const graceBoundaries: number[] = [];
+  let nextGraceBoundaryMs: number | null = null;
+  if (menuOpen && !snoozed && openMenuNowMs !== null) {
     for (const member of members) {
-      if (!hasQueuedTurnStart(member, { now: openMenuNowIso })) continue;
-      const expiryMs = Date.parse(member.latestUserMessageAt ?? "") + QUEUED_TURN_START_GRACE_MS;
-      if (Number.isFinite(expiryMs)) {
-        const candidate = expiryMs + 50;
-        if (snoozeGraceDeadlineMs === null || candidate > snoozeGraceDeadlineMs) {
-          snoozeGraceDeadlineMs = candidate;
+      if (
+        member.runtime?.status === "preparing" ||
+        member.runtime?.status === "queued" ||
+        member.runtime?.status === "starting" ||
+        member.latestUserMessageAt == null
+      ) {
+        continue;
+      }
+      const messageAt = Date.parse(member.latestUserMessageAt);
+      if (!Number.isFinite(messageAt)) continue;
+      if (!hasQueuedTurnStart(member, { now: member.latestUserMessageAt })) continue;
+      for (const boundaryMs of [
+        messageAt - QUEUED_TURN_START_GRACE_MS,
+        messageAt + QUEUED_TURN_START_GRACE_MS + 1,
+      ]) {
+        if (!(boundaryMs > eligibilityClockMs)) continue;
+        graceBoundaries.push(boundaryMs);
+        if (nextGraceBoundaryMs === null || boundaryMs < nextGraceBoundaryMs) {
+          nextGraceBoundaryMs = boundaryMs;
         }
       }
     }
   }
-  const afterDeadlineMs = useNowAfter(snoozeGraceDeadlineMs);
-  const snoozeEligibilityNow = new Date(
-    Math.max(afterDeadlineMs, openMenuNowMs ?? 0),
-  ).toISOString();
+  const graceBoundaryPassed = useDeadlinePassed(nextGraceBoundaryMs);
+  let snoozeEligibilityNowMs = eligibilityClockMs;
+  if (graceBoundaryPassed && nextGraceBoundaryMs !== null) {
+    let nextClockMs = nextGraceBoundaryMs;
+    for (const boundaryMs of graceBoundaries) {
+      if (boundaryMs > nextClockMs && deadlineStore(boundaryMs).getSnapshot()) {
+        nextClockMs = boundaryMs;
+      }
+    }
+    setGraceClockMs(nextClockMs);
+    snoozeEligibilityNowMs = nextClockMs;
+  }
+  const snoozeEligibilityNow = new Date(snoozeEligibilityNowMs).toISOString();
   const prepareMenu = () => {
     const now = new Date();
     setMenuOpenedAtMs(now.getTime());
+    setGraceClockMs(0);
     setDestinations(props.newThreadDestinations());
     if (!snoozed) setPresets(resolveSnoozePresets(now, props.timestampFormat, environmentId, m));
   };

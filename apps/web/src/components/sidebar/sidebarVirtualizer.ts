@@ -37,18 +37,24 @@ export interface SidebarVirtualItemDescriptor {
   readonly strideMode?: "default" | "drag-boundary" | "zero-marker" | "folder-header";
 }
 
+export interface SidebarMeasuredStride {
+  readonly stride: number;
+  readonly strideGroup: string | undefined;
+}
+
 interface SidebarVirtualizerSnapshot {
-  readonly measuredStrides: ReadonlyMap<string, number>;
+  readonly measuredStrides: ReadonlyMap<string, SidebarMeasuredStride>;
   readonly groupStrides: ReadonlyMap<string, number>;
   readonly windowRange: SidebarVirtualRange;
 }
 
-const EMPTY_STRIDES: ReadonlyMap<string, number> = new Map();
+const EMPTY_MEASURED_STRIDES: ReadonlyMap<string, SidebarMeasuredStride> = new Map();
+const EMPTY_GROUP_STRIDES: ReadonlyMap<string, number> = new Map();
 
 function createSidebarVirtualizerStore() {
   let snapshot: SidebarVirtualizerSnapshot = {
-    measuredStrides: EMPTY_STRIDES,
-    groupStrides: EMPTY_STRIDES,
+    measuredStrides: EMPTY_MEASURED_STRIDES,
+    groupStrides: EMPTY_GROUP_STRIDES,
     windowRange: { startIndex: 0, endIndex: DEFAULT_INITIAL_END_INDEX },
   };
   const listeners = new Set<() => void>();
@@ -64,7 +70,7 @@ function createSidebarVirtualizerStore() {
     },
     getSnapshot: () => snapshot,
     setMeasurements: (
-      measuredStrides: ReadonlyMap<string, number>,
+      measuredStrides: ReadonlyMap<string, SidebarMeasuredStride>,
       groupStrides: ReadonlyMap<string, number>,
     ) => {
       snapshot = { ...snapshot, measuredStrides, groupStrides };
@@ -88,15 +94,18 @@ export function computeVirtualOffsets(
   items: ReadonlyArray<
     Pick<SidebarVirtualItemDescriptor, "key" | "estimatedStride" | "strideGroup">
   >,
-  measuredStrides: ReadonlyMap<string, number>,
-  groupStrides: ReadonlyMap<string, number> = EMPTY_STRIDES,
+  measuredStrides: ReadonlyMap<string, SidebarMeasuredStride>,
+  groupStrides: ReadonlyMap<string, number> = EMPTY_GROUP_STRIDES,
 ): number[] {
   const offsets = new Array<number>(items.length + 1);
   offsets[0] = 0;
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i]!;
+    const cached = measuredStrides.get(item.key);
+    const measured =
+      cached !== undefined && cached.strideGroup === item.strideGroup ? cached.stride : undefined;
     const stride =
-      measuredStrides.get(item.key) ??
+      measured ??
       (item.strideGroup !== undefined ? groupStrides.get(item.strideGroup) : undefined) ??
       item.estimatedStride;
     offsets[i + 1] = offsets[i]! + stride;
@@ -290,7 +299,7 @@ export function useSidebarVirtualizer<TItem extends SidebarVirtualItemDescriptor
     }
 
     if (mountedElements.length === currentSegments.length) {
-      let updates: Map<string, number> | null = null;
+      let updates: Map<string, SidebarMeasuredStride> | null = null;
       let groupUpdates: Map<string, number> | null = null;
       let firstVisibleAnchor: {
         readonly element: HTMLElement;
@@ -346,17 +355,22 @@ export function useSidebarVirtualizer<TItem extends SidebarVirtualItemDescriptor
           entry.strideGroup !== undefined
             ? (groupUpdates?.get(entry.strideGroup) ?? curGroups.get(entry.strideGroup))
             : undefined;
+        const cached = curMeasured.get(entry.key);
+        const previousMeasured =
+          cached !== undefined && cached.strideGroup === entry.strideGroup
+            ? cached.stride
+            : undefined;
         const previous =
-          curMeasured.get(entry.key) ??
+          previousMeasured ??
           (entry.strideGroup !== undefined ? curGroups.get(entry.strideGroup) : undefined) ??
           entry.estimatedStride;
         const expected = effectiveGroupStride ?? entry.estimatedStride;
         if (Math.abs(measured - previous) >= 1) {
           // Only store per-item overrides when an item diverges from its learned group stride.
-          if (Math.abs(measured - expected) >= 1 || curMeasured.has(entry.key)) {
+          if (Math.abs(measured - expected) >= 1 || previousMeasured !== undefined) {
             if (updates === null) updates = new Map(curMeasured);
             if (Math.abs(measured - expected) < 1) updates.delete(entry.key);
-            else updates.set(entry.key, measured);
+            else updates.set(entry.key, { stride: measured, strideGroup: entry.strideGroup });
           }
         }
       }

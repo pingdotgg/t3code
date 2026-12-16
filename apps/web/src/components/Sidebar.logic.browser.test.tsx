@@ -118,8 +118,14 @@ describe("useSidebarVirtualizer", () => {
     const rowHeight = (index: number) => (index === 0 ? card0Height : index < 20 ? 64 : 50);
 
     let commitCount = 0;
+    let onNextCommit: (() => void) | null = null;
     const onWindowCommit = () => {
       commitCount += 1;
+      const callback = onNextCommit;
+      if (callback !== null) {
+        onNextCommit = null;
+        callback();
+      }
     };
     await using screen = await render(
       <VirtualizerHarness
@@ -144,24 +150,40 @@ describe("useSidebarVirtualizer", () => {
       expect(list.querySelector('[data-row-index="0"]')).not.toBeNull();
     });
 
+    const firstVisibleRow = () => {
+      const viewportRect = viewport.getBoundingClientRect();
+      const row = Array.from(list.querySelectorAll<HTMLElement>("[data-row-index]")).find((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.bottom > viewportRect.top && rect.top < viewportRect.bottom;
+      });
+      if (!row) return undefined;
+      return {
+        index: row.dataset.rowIndex,
+        top: row.getBoundingClientRect().top - viewportRect.top,
+      };
+    };
+
     // Jump into the unmeasured slim shelf (estimated 37px, actual 50px).
     // Before learning "slim" = 51, index 80 is at 50+1+1 + 20*65 + 60*37 ~= 3572.
+    let anchorBeforeUpdate:
+      | { readonly index: string | undefined; readonly top: number }
+      | undefined;
+    onNextCommit = () => {
+      anchorBeforeUpdate = firstVisibleRow();
+    };
     viewport.scrollTop = 3600;
     viewport.dispatchEvent(new Event("scroll"));
 
     await vi.waitFor(() => {
       expect(list.querySelector('[data-row-index="80"]')).not.toBeNull();
+      expect(viewport.scrollTop).toBeGreaterThan(4100);
     });
-    const viewportRect = viewport.getBoundingClientRect();
-    const visibleAfterJump = Array.from(
-      list.querySelectorAll<HTMLElement>("[data-row-index]"),
-    ).find((el) => {
-      const rect = el.getBoundingClientRect();
-      return rect.bottom > viewportRect.top && rect.top < viewportRect.bottom;
-    });
-    // Visible rows stay in the viewport after the leading spacer grows by ~60 * 14 = 840px.
-    expect(visibleAfterJump).not.toBeNull();
-    expect(viewport.scrollTop).toBeGreaterThan(4100);
+    // The anchored row stays at the same viewport offset after the leading spacer grows by ~60 * 14 = 840px.
+    expect(anchorBeforeUpdate).toBeDefined();
+    const anchorAfterUpdate = firstVisibleRow();
+    expect(anchorAfterUpdate).toBeDefined();
+    expect(anchorAfterUpdate?.index).toBe(anchorBeforeUpdate?.index);
+    expect(Math.abs(anchorAfterUpdate!.top - anchorBeforeUpdate!.top)).toBeLessThan(2);
     const totalHeightAtWide = list.scrollHeight;
 
     // Scroll back to top and narrow the viewport so card 0 wraps taller (+26px); ResizeObserver re-measures.
