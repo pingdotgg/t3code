@@ -1480,7 +1480,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             : null;
         const nextEntries = new Map<string, string>();
         let prewarmed = 0;
-        for (let index = presented.length - 1; index >= 0 && prewarmed < 80; index -= 1) {
+        for (let index = presented.length - 1; index >= 0 && prewarmed < 32; index -= 1) {
           const entry = presented[index]!;
           const text =
             entry.type === "message" &&
@@ -1511,7 +1511,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           windowsDrivePaths,
           entries: nextEntries,
         };
-      }, 250);
+      }, 450);
     };
     if (
       rows.itemCount !== listed.length ||
