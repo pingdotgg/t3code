@@ -255,9 +255,9 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
   );
 }
 
-// The compact provider's account tab and its ring hang 6.5px past the icon's right edge.
-// A clipped line ending in it keeps that much room past its right edge without moving its items.
-const LINE_BADGE_ROOM_CLASS_NAME = "-mr-1.75 pr-1.75";
+// The compact provider's account tab ring reaches 1.5px past its right edge, and the tab hangs
+// below the logo. A clipped line ending in it keeps room past its right edge without moving its items.
+const LINE_BADGE_ROOM_CLASS_NAME = "-mr-0.75 pr-0.75";
 const DIMMED_PROJECT_ICON_CLASS_NAME =
   "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0";
 
@@ -281,6 +281,8 @@ export function SidebarProviderStack(props: {
       acpRegistryAgentId={currentEntry.acpRegistryAgentId}
       acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
       showBadge={showInstanceBadge}
+      // A 12px tab on the corner of the 14px logo would cover most of it.
+      badgePlacement="inline"
       size="compact"
       iconClassName="opacity-60"
     />

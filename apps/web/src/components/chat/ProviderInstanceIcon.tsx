@@ -97,10 +97,11 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   showBadge?: boolean;
   badgeContent?: "initials" | "none";
   /**
-   * The logo always keeps its slot, so rows with and without a tab line up. "overlap" (default)
-   * sets the tab on the logo's corner; "corner" hangs it outside, for round avatar slots.
+   * "overlap" (default) sets the tab on the logo's corner and keeps the logo's slot, so rows with
+   * and without a tab line up; "corner" hangs it outside, for round avatar slots; "inline" puts it
+   * beside the logo and takes its own room, so a compact logo stays visible.
    */
-  badgePlacement?: "overlap" | "corner";
+  badgePlacement?: "overlap" | "corner" | "inline";
   size?: "default" | "compact";
   className?: string;
   iconClassName?: string;
@@ -135,11 +136,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const tab = providerInstanceTabMetrics(compact ? 14 : 20);
   const rem = (px: number) => `${px / 16}rem`;
   const corner = props.badgePlacement === "corner";
+  const inline = props.badgePlacement === "inline";
   const initialsTab =
     !isCustomEndpoint && props.showBadge && badgeContent === "initials" ? (
       <span
         className={cn(
-          "pointer-events-none absolute z-30 flex shrink-0 items-center justify-center font-bold leading-none tracking-wide",
+          "pointer-events-none z-30 flex shrink-0 items-center justify-center font-bold leading-none tracking-wide",
+          inline ? "relative self-end whitespace-nowrap" : "absolute",
           accentColor
             ? "bg-(--provider-accent) text-(--provider-accent-foreground)"
             : "text-foreground",
@@ -155,9 +158,11 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           ...(accentColor
             ? {}
             : { background: "color-mix(in srgb, var(--foreground) 24%, var(--background))" }),
-          ...(corner
-            ? { left: `calc(100% - ${rem(tab.overlap)})`, bottom: rem(-tab.drop) }
-            : { right: rem(compact ? -5 : -2), bottom: rem(-4) }),
+          ...(inline
+            ? { marginLeft: rem(-tab.overlap), marginBottom: rem(-tab.drop) }
+            : corner
+              ? { left: `calc(100% - ${rem(tab.overlap)})`, bottom: rem(-tab.drop) }
+              : { right: rem(compact ? -5 : -2), bottom: rem(-4) }),
         }}
         aria-hidden
       >
