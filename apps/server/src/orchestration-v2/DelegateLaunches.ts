@@ -352,7 +352,7 @@ function nextJob(account: Account, waiting: ReadonlySet<string>) {
 export class DelegateLaunches extends Context.Service<
   DelegateLaunches,
   {
-    readonly quotaBlockedInstances: Effect.Effect<readonly ProviderInstanceId[]>;
+    readonly quotaBlocks: Effect.Effect<readonly [ProviderInstanceId, string | null][]>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
       parent: ThreadId,
@@ -745,14 +745,24 @@ const make = Effect.gen(function* () {
   yield* dispatch.pipe(Effect.forever, Effect.forkScoped);
 
   return DelegateLaunches.of({
-    quotaBlockedInstances: Effect.gen(function* () {
+    quotaBlocks: Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      const blocked: ProviderInstanceId[] = [];
-      for (const { instanceId, driverKind } of yield* instances.listInstances) {
-        // OpenCode credentials are scoped to individual upstreams.
-        if (driverKind === "opencode") continue;
+      const blocked: [ProviderInstanceId, string | null][] = [];
+      for (const { instanceId, driverKind, snapshot } of yield* instances.listInstances) {
         const { key } = yield* accountKey(instanceId);
-        if (quotaDeadline(accounts.get(key)?.quota) > now) blocked.push(instanceId);
+        const account = accounts.get(key);
+        if (driverKind !== "opencode") {
+          if (quotaDeadline(account?.quota) > now) {
+            blocked.push([instanceId, null]);
+            continue;
+          }
+          if (!account?.modelResets.size) continue;
+        }
+        for (const { slug } of (yield* snapshot.getSnapshot).models) {
+          const pool = accounts.get(launchKey(key, slug));
+          if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, slug)))
+            blocked.push([instanceId, slug]);
+        }
       }
       return blocked;
     }),

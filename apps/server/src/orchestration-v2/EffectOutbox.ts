@@ -279,7 +279,7 @@ const isEffectOutboxError = Schema.is(EffectOutboxError);
 
 export interface ClaimOptions {
   readonly lane?: EffectLane;
-  readonly delegateFilter?: "foreground" | { readonly quotaBlocked: readonly string[] } | undefined;
+  readonly delegateFilter?: "foreground" | readonly [string, string | null][] | undefined;
 }
 
 export interface EffectOutboxV2Shape {
@@ -460,7 +460,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                   AND ${
                     delegateFilter === "foreground"
                       ? sql`1 = 1`
-                      : sql`(r.provider_instance_id IN ${sql.in(delegateFilter.quotaBlocked)}
+                      : sql`(EXISTS (
+                        SELECT 1 FROM json_each(${JSON.stringify(delegateFilter)}) block
+                        WHERE block.value ->> 0 = r.provider_instance_id
+                          AND (block.value ->> 1 IS NULL OR block.value ->> 1 = json_extract(r.payload_json, '$.modelSelection.model'))
+                      )
                         OR (r.provider_instance_id, json_extract(r.payload_json, '$.modelSelection.model')) IN (
                         SELECT busy.provider_instance_id, json_extract(busy.payload_json, '$.modelSelection.model')
                         FROM orchestration_v2_effect_outbox running
