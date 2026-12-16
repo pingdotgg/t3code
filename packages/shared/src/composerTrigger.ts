@@ -72,7 +72,7 @@ function isWhitespace(char: string): boolean {
 }
 
 /** A second slash or backslash makes the whole word a path, even when the caret precedes it. */
-export function isPathWord(
+function isPathWord(
   text: string,
   wordStart: number,
   cursor: number,
@@ -106,7 +106,7 @@ function isLineReferenceQuery(query: string): boolean {
   return /[^:]:\d+(?:-\d+)?[^\w/\\]*$/u.test(query);
 }
 
-export function detectComposerPullRequestTrigger(token: string, cursor: number) {
+function detectComposerPullRequestTrigger(token: string, cursor: number) {
   if (/^[@\p{Sc}]/u.test(token)) return null;
   const match = /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$/u.exec(token);
   if (!match) return null;
@@ -129,7 +129,7 @@ const SKILL_TRIGGER_PATTERN = new RegExp(
 const COLON_SKILL_TRIGGER_PATTERN = /^:(?=[\p{L}\p{N}_-]|$)(\S*)$/u;
 
 /** The skill trigger in a word, `null` for a money amount, or `undefined` when the word has none. */
-export function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: number) {
+function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: number) {
   const colonMatch = COLON_SKILL_TRIGGER_PATTERN.exec(token);
   const match = colonMatch ?? SKILL_TRIGGER_PATTERN.exec(token);
   if (!match) return undefined;
@@ -150,7 +150,7 @@ const PATH_TRIGGER_PATTERN = new RegExp(
   "u",
 );
 
-export function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
+function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
   const match = PATH_TRIGGER_PATTERN.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
