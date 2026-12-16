@@ -239,6 +239,9 @@ const RawWorkflowRunsSchema = Schema.Struct({
       pull_requests: Schema.optional(Schema.Array(Schema.Struct({ number: Schema.Int }))),
       name: Schema.optional(Schema.NullOr(Schema.String)),
       html_url: Schema.optional(Schema.NullOr(Schema.String)),
+      event: Schema.optional(Schema.String),
+      head_branch: Schema.optional(Schema.NullOr(Schema.String)),
+      conclusion: Schema.optional(Schema.NullOr(Schema.String)),
       status: Schema.optional(Schema.NullOr(Schema.String)),
     }),
   ),
@@ -1270,21 +1273,35 @@ const UNFINISHED_WORKFLOW_RUN_STATUSES = new Set([
   "in_progress",
 ]);
 
-/** Workflow runs GitHub has not finished, which may have no check runs on the head yet. */
-export function decodeUnfinishedWorkflowRunsJson(
+export interface GitHubWorkflowRunCheck {
+  readonly id: number;
+  readonly name: string;
+  readonly url: string | null;
+  readonly status: PullRequestCheckStatus;
+}
+
+/** GitHub can omit manually dispatched jobs from the rollup even after the run finishes. */
+export function decodeWorkflowRunChecksJson(
   raw: string,
-): Result.Result<ReadonlyArray<GitHubWorkflowRunApproval>, DecodeFailure> {
+  localHeadBranch: string | null,
+): Result.Result<ReadonlyArray<GitHubWorkflowRunCheck>, DecodeFailure> {
   const decoded = decodeWorkflowRuns(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
   return Result.succeed(
-    decoded.success.workflow_runs
-      .filter((run) => UNFINISHED_WORKFLOW_RUN_STATUSES.has(run.status ?? ""))
-      .map((run) => ({
-        pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
-        id: run.id,
-        name: trimmed(run.name) ?? `Workflow run ${run.id}`,
-        url: trimmed(run.html_url),
-      })),
+    decoded.success.workflow_runs.flatMap((run) => {
+      const manual = run.event === "workflow_dispatch";
+      if (manual && (localHeadBranch === null || run.head_branch !== localHeadBranch)) return [];
+      const pending = UNFINISHED_WORKFLOW_RUN_STATUSES.has(run.status ?? "");
+      if (!pending && !(manual && run.status === "completed" && run.conclusion)) return [];
+      return [
+        {
+          id: run.id,
+          name: trimmed(run.name) ?? `Workflow run ${run.id}`,
+          url: trimmed(run.html_url),
+          status: toCheckStatus(run),
+        },
+      ];
+    }),
   );
 }
 

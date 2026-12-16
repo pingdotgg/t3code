@@ -20,6 +20,7 @@ import * as GitHubQuota from "./GitHubQuota.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
+import { make as makeProvider } from "./GitHubPullRequestProvider.ts";
 import { KnownWorkflowRuns, makeChecksRevalidator } from "./gitHubConditionalChecks.ts";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
@@ -2374,6 +2375,52 @@ layer("GitHubPullRequestApi.layer", (it) => {
         { input: { pullRequestId: "PR_7", mergeMethod: "SQUASH" } },
       ]);
       expect(variablesOf("enablePullRequestAutoMerge(")).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps a manual workflow visible after it finishes outside the PR rollup", () =>
+    Effect.gen(function* () {
+      const run = {
+        id: 202,
+        name: "Scripts Tests",
+        html_url: "https://github.com/acme/web/actions/runs/202",
+        head_branch: "feat/page",
+        event: "workflow_dispatch",
+      };
+      const provider = yield* makeProvider;
+      for (const conclusion of [null, "success", "failure", "cancelled"]) {
+        mockedExecute.mockImplementation((call) => {
+          if (call.kind === "graphql") {
+            return Effect.succeed(
+              output(
+                encodeJson(
+                  call.operationName === "PullRequestHeads"
+                    ? heads([7], false)
+                    : workflowApprovalDetail("abc123", false),
+                ),
+              ),
+            );
+          }
+          const workflow_runs = call.path.includes("event=pull_request")
+            ? []
+            : [
+                { ...run, status: conclusion ? "completed" : "in_progress", conclusion },
+                {
+                  ...run,
+                  id: 203,
+                  head_branch: "elsewhere",
+                  status: "completed",
+                  conclusion: "failure",
+                },
+                { ...run, id: 204, event: "push", status: "completed", conclusion: "success" },
+              ];
+          return Effect.succeed(output(encodeJson({ workflow_runs })));
+        });
+        const detail = yield* provider.getChangeRequest(pullRequestInput);
+        expect(detail.checks).toMatchObject([
+          { name: run.name, status: conclusion ?? "pending", url: run.html_url },
+        ]);
+      }
     }),
   );
 

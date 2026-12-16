@@ -356,7 +356,7 @@ describe("gitHubViewerPermissions", () => {
               comments: [],
               commits: [],
             }),
-          listUnfinishedWorkflowRuns: () => Effect.succeed([]),
+          listWorkflowRunChecks: () => Effect.succeed([]),
           listWorkflowRunsRequiringApproval: () =>
             Effect.succeed([
               {
@@ -416,6 +416,12 @@ const openDetail = {
 const sameRepositoryChecks = [
   { name: "CodeRabbit", status: "skipped" as const, description: null, url: null },
   {
+    name: "test",
+    status: "success" as const,
+    description: null,
+    url: "https://github.com/acme/web/actions/runs/200/job/1",
+  },
+  {
     name: "lint",
     status: "pending" as const,
     description: null,
@@ -449,17 +455,23 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
         revalidateChecks: (_input, read) => read,
         getPullRequestDetail: () =>
           Effect.succeed({ ...openDetail, isCrossRepository: false, checks: sameRepositoryChecks }),
-        // Run 201 is represented by its running job; run 202 is queued before any job exists.
-        listUnfinishedWorkflowRuns: () =>
+        // Jobs already cover the finished and running workflows. Only the queued one needs a row.
+        listWorkflowRunChecks: () =>
           Effect.succeed([
             {
-              pullRequestNumbers: [],
+              status: "success",
+              id: 200,
+              name: "Manual",
+              url: "https://github.com/acme/web/actions/runs/200",
+            },
+            {
+              status: "pending",
               id: 201,
               name: "Lint",
               url: "https://github.com/acme/web/actions/runs/201",
             },
             {
-              pullRequestNumbers: [],
+              status: "pending",
               id: 202,
               name: "CI",
               url: "https://github.com/acme/web/actions/runs/202",
