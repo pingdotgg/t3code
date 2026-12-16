@@ -221,8 +221,11 @@ export async function deliverSnapShot(
       : await readFileAsDataUrl(image.file),
     ...(image.source ? { source: image.source } : {}),
   };
-  await store.appendPersistedAttachments(target, [image], [persisted]);
-  if (!store.getComposerDraft(target)?.persistedAttachments.some(({ id }) => id === capture.id)) {
+  const confirmed = await store.appendPersistedAttachments(target, [image], [persisted]);
+  if (
+    !confirmed ||
+    !store.getComposerDraft(target)?.persistedAttachments.some(({ id }) => id === capture.id)
+  ) {
     throw new Error(m(msg("The captured window could not be saved to the draft.")));
   }
 
