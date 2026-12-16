@@ -9,6 +9,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   secretRequestAnswerInput,
+  localPasswordError,
+  localPasswordDestination,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestLink,
@@ -231,5 +233,80 @@ describe("secretRequestSources", () => {
         { type: "reference", source, reference: "op://vault/item/field" },
       ),
     ).toBeNull();
+  });
+});
+
+describe("local password answers", () => {
+  const request = {
+    id: "card",
+    threadId: "thread",
+    runId: "run",
+    secretStatus: "pending",
+    label: "Staging password",
+    url: "https://untrusted.example",
+  } as const;
+  const connection = {
+    environmentId: "office-id",
+    label: "Office",
+    socketUrl: "wss://office.example/ws?ticket=private",
+    httpBaseUrl: "https://office.example",
+    target: { _tag: "BearerConnectionTarget", environmentId: "office-id" },
+  };
+  const auth = {
+    authenticated: true,
+    auth: { policy: "remote-reachable" },
+    sessionId: "session",
+    permissions: ["orchestration:operate"],
+  };
+  const thread = {
+    environmentId: "office-id",
+    id: "thread",
+    projectId: "project",
+    runtime: { activeRunId: "run" },
+  };
+  function destination(item = {}, endpoint = {}, session = {}, shell = {}) {
+    return localPasswordDestination(
+      { ...request, ...item } as never,
+      { ...connection, ...endpoint } as never,
+      { ...auth, ...session } as never,
+      { ...thread, ...shell } as never,
+    );
+  }
+  it("shows only the connected endpoint and locks consent to a single run", () => {
+    const result = destination();
+    expect(result?.host).toEqual("office.example");
+    expect(JSON.stringify(result)).not.toMatch(/ticket|untrusted|private/);
+    expect(destination({}, {}, { sessionId: "replacement" })?.key).not.toEqual(result?.key);
+    expect(destination({}, {}, {}, { projectId: "other" })?.key).not.toEqual(result?.key);
+    for (const item of [
+      { delivery: "file" },
+      { fields: [] },
+      { secretStatus: "saved" },
+      { runId: null },
+      { runId: "old" },
+    ]) {
+      expect(destination(item)).toBeNull();
+    }
+    for (const endpoint of [
+      { socketUrl: "ws://office.example" },
+      { socketUrl: "wss://other.example" },
+      { environmentId: "other" },
+      { socketUrl: "?" },
+    ]) {
+      expect(destination({}, endpoint)).toBeNull();
+    }
+    for (const session of [
+      { authenticated: false },
+      { permissions: [] },
+      { sessionId: undefined },
+      { auth: { policy: "unsafe-no-auth" } },
+    ]) {
+      expect(destination({}, {}, session)).toBeNull();
+    }
+  });
+  it("never normalizes a locally filled password", () => {
+    for (const value of ["", " leading", "trailing\n"])
+      expect(localPasswordError(value)).toBeTruthy();
+    expect(localPasswordError("inside space")).toBeNull();
   });
 });

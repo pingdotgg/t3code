@@ -1,5 +1,11 @@
+import type { PreparedConnection } from "./connection/model.ts";
+import type { EnvironmentThreadShell } from "./state/models.ts";
+import * as DateTime from "effect/DateTime";
 import { errorDisplayMessage } from "./errors/translatable.ts";
 import {
+  AuthOrchestrationOperateScope,
+  sessionGrantsScope,
+  type AuthSessionState,
   SecretReference,
   secretRequestPageUrl,
   type OrchestrationV2TurnItem,
@@ -358,4 +364,77 @@ export function secretRequestFailureMessage(failure: unknown, resolve: M = mSour
     return errorDisplayMessage(failure, resolve) ?? failure.message;
   }
   return resolve(msg("Could not answer the request. Try again."));
+}
+
+// Only mounted by an original thread's pending card. Never derive a recipient from request copy.
+export function localPasswordDestination(
+  item: SecretRequestItem,
+  connection: PreparedConnection,
+  session: AuthSessionState,
+  thread: EnvironmentThreadShell | null,
+) {
+  const { environmentId, target } = connection;
+  if (
+    item.secretStatus !== "pending" ||
+    item.fields !== undefined ||
+    item.delivery !== undefined ||
+    !item.runId ||
+    !thread ||
+    thread.runtime?.activeRunId !== item.runId ||
+    thread.id !== item.threadId ||
+    thread.environmentId !== environmentId ||
+    target.environmentId !== environmentId ||
+    !session.sessionId ||
+    session.auth.policy === "unsafe-no-auth" ||
+    !sessionGrantsScope(session, AuthOrchestrationOperateScope) ||
+    (session.expiresAt && DateTime.isPastUnsafe(session.expiresAt))
+  )
+    return null;
+  let socket: URL, http: URL;
+  try {
+    socket = new URL(connection.socketUrl);
+    http = new URL(connection.httpBaseUrl);
+  } catch {
+    return null;
+  }
+  if (
+    !socket ||
+    !http ||
+    socket.protocol !== "wss:" ||
+    http.protocol !== "https:" ||
+    socket.host !== http.host ||
+    socket.username ||
+    socket.password ||
+    (target._tag !== "RelayConnectionTarget" && target._tag !== "BearerConnectionTarget")
+  )
+    return null;
+  const route = target._tag === "RelayConnectionTarget" ? "T3 Connect" : "HTTPS";
+  const host = socket.host;
+  const projectId = thread.projectId;
+  return {
+    key: JSON.stringify([
+      environmentId,
+      route,
+      host,
+      projectId,
+      thread.id,
+      item.runId,
+      item.id,
+      session.sessionId,
+    ]),
+    environmentId,
+    projectId,
+    host,
+    route,
+    label: connection.label,
+    threadTitle: thread.title,
+  };
+}
+export type LocalPasswordDestination = NonNullable<ReturnType<typeof localPasswordDestination>>;
+
+export function localPasswordError(value: string, resolve: M = mSource): string | null {
+  if (!value) return resolve(msg("Choose a password."));
+  if (value !== value.trim())
+    return resolve(msg("T3 can’t preserve spaces at the beginning or end of this password."));
+  return null;
 }
