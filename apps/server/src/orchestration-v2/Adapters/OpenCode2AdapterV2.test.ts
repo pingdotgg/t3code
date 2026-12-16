@@ -766,6 +766,21 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       },
     },
     {
+      name: "a ChatGPT provider.quota usage limit (429) with resets_at",
+      failureClass: "usage_limit",
+      resetAt: "2026-10-27T15:25:41.000Z",
+      error: {
+        type: "provider.quota",
+        message: "The usage limit has been reached",
+        status: 429,
+        response: {
+          body: JSON.stringify({
+            error: { type: "usage_limit_reached", resets_at: 1793114741, resets_in_seconds: 222 },
+          }),
+        },
+      },
+    },
+    {
       name: "a provider.rate-limit failure (429)",
       failureClass: "usage_limit",
       error: {
@@ -790,8 +805,9 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         message: "Request failed. Resets at 2026-11-02T20:00:00Z.",
       },
     },
-  ] as const)("classifies $name as $failureClass", ({ error, failureClass }) =>
+  ] as const)("classifies $name as $failureClass", ({ error, failureClass, ...rest }) =>
     Effect.gen(function* () {
+      const resetAt = "resetAt" in rest ? rest.resetAt : undefined;
       const { runtime, thread } = yield* resumed([
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
         promptAccepted,
@@ -813,7 +829,13 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       const seen = yield* Fiber.join(collected);
       assert.deepInclude(errorRows(seen)[0], {
         status: "running",
-        failure: { class: failureClass, code: error.type, message: error.message, retryable: true },
+        failure: {
+          class: failureClass,
+          code: error.type,
+          message: error.message,
+          retryable: true,
+          ...(resetAt === undefined ? {} : { resetAt }),
+        },
       });
       const ended = seen.find((event) => event.type === "turn.terminal");
       assert.equal(ended?.status, "failed");
@@ -822,6 +844,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         code: error.type,
         message: error.message,
         retryable: null,
+        ...(resetAt === undefined ? {} : { resetAt }),
       });
     }),
   );
