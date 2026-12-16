@@ -8472,6 +8472,8 @@
   "455a49ba1fb24aef": "Novo terminal",
   "cbbd08753f9cc234": ["Fechar terminal (", ["shortcut"], ")"],
   "c058cbab7f260701": "Fechar terminal",
+  "f438fadd0a448d3c": ["Ocultar terminal (", ["shortcut"], ")"],
+  "e78f574e0e98f656": "Ocultar terminal",
   "9b1326a11cfe3308": "Ainda não há sessões de terminal nesta thread.",
   "f49a87f1d9610d58": "Executado quando uma thread em worktree começa e quando a pasta dela é restaurada",
   "98afc858aabb8604": "Executado quando o worktree de uma thread é removido",
