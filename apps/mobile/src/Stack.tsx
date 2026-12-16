@@ -166,14 +166,13 @@ import {
 } from "./features/layout/workspace-overlay-routes";
 import { ShowcaseReadyMarker } from "./features/showcase/ShowcaseCaptureCoordinator";
 import {
+  drawnSheetRoute,
   immersiveRoute,
   modalRoute,
   pageRoute,
-  shadeRoute,
   sheetRoute,
 } from "./features/layout/route-options";
-import { BotBandLayout } from "./features/bot/BotBand";
-import { BotShadeRouteScreen } from "./features/bot/BotShadeRouteScreen";
+import { BotSheetRouteScreen } from "./features/bot/BotSheetRouteScreen";
 import { deriveLayout } from "./lib/layout";
 import { useNativeLayoutMetrics } from "./native/native-layout-metrics";
 import { isPresentedRoute } from "./native/workspace-stack-projection";
@@ -535,16 +534,14 @@ function RootStackLayout(props: {
         <SettingsEnvironmentFilterProvider open={settingsOpen}>
           <WorkspaceConnectionStatusProvider>
             <AndroidWorkspaceTabsProvider state={props.state}>
-              <BotBandLayout state={props.state}>
-                <AdaptiveWorkspaceLayout
-                  pathname={workspaceLocation.pathname}
-                  workspaceRouteKey={workspaceLocation.routeKey}
-                  workspaceRouteName={workspaceLocation.routeName}
-                >
-                  {props.children}
-                  <HardwareKeyboardCommandOverlay />
-                </AdaptiveWorkspaceLayout>
-              </BotBandLayout>
+              <AdaptiveWorkspaceLayout
+                pathname={workspaceLocation.pathname}
+                workspaceRouteKey={workspaceLocation.routeKey}
+                workspaceRouteName={workspaceLocation.routeName}
+              >
+                {props.children}
+                <HardwareKeyboardCommandOverlay />
+              </AdaptiveWorkspaceLayout>
             </AndroidWorkspaceTabsProvider>
           </WorkspaceConnectionStatusProvider>
         </SettingsEnvironmentFilterProvider>
@@ -772,9 +769,9 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: FullscreenThreadRouteScreen,
       options: modalRoute({ header: "glass", itemStyle: "editor", duoMinimize: "onScrollUp" }),
     }),
-    BotShade: createNativeStackScreen({
-      screen: BotShadeRouteScreen,
-      options: shadeRoute(),
+    BotSheet: createNativeStackScreen({
+      screen: BotSheetRouteScreen,
+      options: drawnSheetRoute(),
     }),
     ThreadDevicePreview: createNativeStackScreen({
       screen: DevicePreviewRouteScreen,

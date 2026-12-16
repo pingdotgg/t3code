@@ -28,11 +28,9 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withTiming,
-  type SharedValue,
 } from "react-native-reanimated";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -51,29 +49,32 @@ import { useEnvironmentShellReadiness } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
-import { ComposerAutoFocusContext, THREAD_COMPOSER_BOTTOM_GUTTER } from "../threads/ThreadComposer";
+import { ComposerAutoFocusContext } from "../threads/ThreadComposer";
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
 import { InspectorContentScope } from "../threads/thread-inspector-preview";
 import { resolveNewThreadRuntimeMode } from "../threads/thread-settings-options";
 
-const DROP_TIMING = { duration: 280, easing: Easing.out(Easing.cubic) };
-const RISE_TIMING = { duration: 220, easing: Easing.in(Easing.cubic) };
+const OPEN_TIMING = { duration: 280, easing: Easing.out(Easing.cubic) };
+const CLOSE_TIMING = { duration: 220, easing: Easing.in(Easing.cubic) };
 const DRAG_CLOSE_DISTANCE = 72;
 const DRAG_CLOSE_VELOCITY = 700;
 const BACKDROP_OPACITY = 0.35;
+/** How much of the screen below stays in view between the status bar and the sheet. */
+const SHEET_TOP_GAP = 8;
 const HOST_BAR = { hostBar: true } as const;
 
-type BotShadeParams = { readonly environmentId: string; readonly threadId: string };
+type BotSheetParams = { readonly environmentId: string; readonly threadId: string };
 
 /**
- * The bot conversation, dropped down from the top over whatever screen was open. Every way out
- * (Back, the band, the close button, the handle, a swipe up) plays the rise, then leaves the route.
+ * The bot conversation, slid up from the bottom over whatever screen was open. Every way out
+ * (Back, the close button, a swipe down on the grabber or header) slides it down, then leaves
+ * the route.
  */
-export function BotShadeRouteScreen(props: StaticScreenProps<BotShadeParams>) {
+export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
-  const offset = useSharedValue(-height);
+  const offset = useSharedValue(height);
   const leaving = useRef(false);
   const environmentId = EnvironmentId.make(props.route.params.environmentId);
   const threadId = ThreadId.make(props.route.params.threadId);
@@ -84,11 +85,11 @@ export function BotShadeRouteScreen(props: StaticScreenProps<BotShadeParams>) {
   const leave = useEffectEvent((action: Parameters<typeof navigation.dispatch>[0]) =>
     navigation.dispatch(action),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the one-shot drop on the UI thread when the shade mounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the one-shot slide up on the UI thread when the sheet mounts
   useEffect(() => {
-    offset.value = withTiming(0, DROP_TIMING);
+    offset.value = withTiming(0, OPEN_TIMING);
   }, [offset]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the route while the shade rises, whichever way it was closed
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the route while the sheet slides down, whichever way it was closed
   useEffect(
     () =>
       navigation.addListener("beforeRemove", (event) => {
@@ -97,17 +98,30 @@ export function BotShadeRouteScreen(props: StaticScreenProps<BotShadeParams>) {
         leaving.current = true;
         Keyboard.dismiss();
         const action = event.data.action;
-        offset.value = withTiming(-height, RISE_TIMING, () => runOnJS(leave)(action));
+        offset.value = withTiming(height, CLOSE_TIMING, () => runOnJS(leave)(action));
       }),
     [navigation, offset, height],
   );
 
-  const headerDrag = useDragToClose(offset, requestClose);
-  const handleDrag = useDragToClose(offset, requestClose);
+  const [dragDown] = useState(() =>
+    Gesture.Pan()
+      .activeOffsetY(8)
+      .failOffsetX([-24, 24])
+      .onUpdate((event) => {
+        offset.value = Math.max(0, event.translationY);
+      })
+      .onEnd((event) => {
+        if (event.translationY > DRAG_CLOSE_DISTANCE || event.velocityY > DRAG_CLOSE_VELOCITY) {
+          runOnJS(requestClose)();
+        } else {
+          offset.value = withTiming(0, OPEN_TIMING);
+        }
+      }),
+  );
   const backdropStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(offset.value, [-height, 0], [0, BACKDROP_OPACITY], Extrapolation.CLAMP),
+    opacity: interpolate(offset.value, [0, height], [BACKDROP_OPACITY, 0], Extrapolation.CLAMP),
   }));
-  const shadeStyle = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
+  const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
 
   const selectMachine = (next: EnvironmentId) => {
     void savePreferences({ botEnvironmentId: next });
@@ -122,59 +136,36 @@ export function BotShadeRouteScreen(props: StaticScreenProps<BotShadeParams>) {
         style={backdropStyle}
       />
       <Animated.View
-        className="flex-1 overflow-hidden rounded-b-[28px] bg-screen"
-        style={[{ paddingTop: insets.top }, shadeStyle]}
+        className="flex-1 overflow-hidden rounded-t-[28px] bg-screen"
+        style={[{ marginTop: insets.top + SHEET_TOP_GAP }, sheetStyle]}
       >
-        <GestureDetector gesture={headerDrag}>
+        <GestureDetector gesture={dragDown}>
           <View>
-            <BotShadeHeader
+            <View className="items-center pb-1 pt-2">
+              <View className="h-1 w-9 rounded-full bg-foreground/25" />
+            </View>
+            <BotSheetHeader
               environmentId={environmentId}
               onSelectMachine={selectMachine}
               onClose={close}
             />
           </View>
         </GestureDetector>
-        <View className="flex-1">
-          <BelowShadeHeader>
-            <InspectorContentScope>
-              <ComposerAutoFocusContext value>
-                <BotThreadGate
-                  key={environmentId}
-                  environmentId={environmentId}
-                  threadId={threadId}
-                >
-                  <ThreadRouteScreen route={props.route} inspectorPresentation={HOST_BAR} />
-                </BotThreadGate>
-              </ComposerAutoFocusContext>
-            </InspectorContentScope>
-          </BelowShadeHeader>
-          <ShadeHandle gesture={handleDrag} onPress={close} />
-        </View>
+        <BelowSheetHeader>
+          <InspectorContentScope>
+            <ComposerAutoFocusContext value>
+              <BotThreadGate key={environmentId} environmentId={environmentId} threadId={threadId}>
+                <ThreadRouteScreen route={props.route} inspectorPresentation={HOST_BAR} />
+              </BotThreadGate>
+            </ComposerAutoFocusContext>
+          </InspectorContentScope>
+        </BelowSheetHeader>
       </Animated.View>
     </View>
   );
 }
 
-function useDragToClose(offset: SharedValue<number>, requestClose: () => void) {
-  const [gesture] = useState(() =>
-    Gesture.Pan()
-      .activeOffsetY(-8)
-      .failOffsetX([-24, 24])
-      .onUpdate((event) => {
-        offset.value = Math.min(0, event.translationY);
-      })
-      .onEnd((event) => {
-        if (event.translationY < -DRAG_CLOSE_DISTANCE || event.velocityY < -DRAG_CLOSE_VELOCITY) {
-          runOnJS(requestClose)();
-        } else {
-          offset.value = withTiming(0, DROP_TIMING);
-        }
-      }),
-  );
-  return gesture;
-}
-
-function BotShadeHeader(props: {
+function BotSheetHeader(props: {
   readonly environmentId: EnvironmentId;
   readonly onSelectMachine: (environmentId: EnvironmentId) => void;
   readonly onClose: () => void;
@@ -226,30 +217,8 @@ function BotShadeHeader(props: {
   );
 }
 
-/** Above the composer, inside the space it leaves for the bottom edge. */
-function ShadeHandle(props: {
-  readonly gesture: ReturnType<typeof useDragToClose>;
-  readonly onPress: () => void;
-}) {
-  const gt = useGT();
-  const height = useComposerBottomInset() + THREAD_COMPOSER_BOTTOM_GUTTER;
-  return (
-    <GestureDetector gesture={props.gesture}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={gt`Close bot`}
-        onPress={props.onPress}
-        className="absolute bottom-0 items-center justify-center self-center px-10"
-        style={{ height }}
-      >
-        <View className="h-1 w-9 rounded-full bg-foreground/25" />
-      </Pressable>
-    </GestureDetector>
-  );
-}
-
-/** The shade's header already sits under the status bar, so the thread below starts at its edge. */
-function BelowShadeHeader(props: { readonly children: ReactNode }) {
+/** The sheet's header already sits below the status bar, so the thread below starts at its edge. */
+function BelowSheetHeader(props: { readonly children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const column = useNativeColumnLayoutMetrics();
   return (
@@ -285,7 +254,7 @@ function botThreadLaunchInput(
 }
 
 /**
- * Creates the machine's bot thread the first time the shade finds it missing on a synced
+ * Creates the machine's bot thread the first time the sheet finds it missing on a synced
  * machine. Until the machine syncs, the thread screen shows its own connection states. Keyed by
  * machine, so picking another one starts over.
  */
@@ -324,7 +293,7 @@ function BotThreadGate(props: {
       ? null
       : ensureBotThread({ environmentId: props.environmentId, input: launchInput }),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates the bot thread on the server once the shade shows a synced machine without one
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates the bot thread on the server once the sheet shows a synced machine without one
   useEffect(() => {
     if (!missing || !canLaunch || settled) return;
     void create()?.then((result) => {

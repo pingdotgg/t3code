@@ -140,7 +140,7 @@ export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
 
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
-/** A host that opens a thread to write in, like the bot shade, raises the keyboard on mount. */
+/** A host that opens a thread to write in, like the bot sheet, raises the keyboard on mount. */
 export const ComposerAutoFocusContext = createContext(false);
 
 export interface ThreadComposerProps {

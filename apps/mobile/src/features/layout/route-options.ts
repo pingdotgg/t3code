@@ -146,10 +146,10 @@ export function modalRoute(options: ModalRouteOptions = {}): AppScreenOptions {
 }
 
 /**
- * A shade over the whole workspace that keeps the screen below visible while it moves. Native
- * presentations only rise from the bottom, so the screen draws its own drop from the top.
+ * A sheet over the whole workspace that the screen draws and slides itself, keeping the screen
+ * below visible while it moves. For content a formSheet can't host, like a composer on Android.
  */
-export function shadeRoute(): AppScreenOptions {
+export function drawnSheetRoute(): AppScreenOptions {
   return {
     presentation: "transparentModal",
     animation: "none",
