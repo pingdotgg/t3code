@@ -1700,23 +1700,37 @@ const make = Effect.gen(function* () {
     return roots;
   });
 
-  // A folder named like a leftover can still be a repository, or a worktree Git lists.
-  const usedByGit = Effect.fn("StorageCleanup.usedByGit")(
+  // A folder named like a leftover can still be a repository, a folder of worktrees, or a
+  // worktree Git lists. Only a confirmed absence of each counts as unused; any doubt keeps it.
+  const mayBeInUse = Effect.fn("StorageCleanup.mayBeInUse")(
     function* (folder: string) {
+      const entry = (target: string) =>
+        fs.lstat(target).pipe(
+          Effect.map((info) => info.type),
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+        );
+      // A bare repository keeps HEAD at its top.
+      if ((yield* entry(path.join(folder, "HEAD"))) !== null) return true;
+      for (const child of yield* fs.readDirectory(folder))
+        if ((yield* entry(path.join(folder, child, ".git"))) !== null) return true;
       const gitPath = path.join(folder, ".git");
-      const info = yield* fs.lstat(gitPath);
-      if (info.type === "Directory") return true;
-      const adminDir =
-        info.type === "SymbolicLink"
-          ? yield* fs.realPath(gitPath)
-          : path.resolve(
-              folder,
-              (yield* fs.readFileString(gitPath)).replace(/^gitdir:/, "").trim(),
-            );
-      const gitdir = yield* fs.readFileString(path.join(adminDir, "gitdir"));
+      const gitType = yield* entry(gitPath);
+      if (gitType === null) return false;
+      if (gitType !== "File") return true;
+      const adminDir = path.resolve(
+        folder,
+        (yield* fs.readFileString(gitPath)).replace(/^gitdir:/, "").trim(),
+      );
+      // Reading a network path makes Windows sign in to its host with the user's credentials.
+      if (isNetworkPath(adminDir)) return true;
+      const backlink = path.join(adminDir, "gitdir");
+      const backlinkType = yield* entry(backlink);
+      if (backlinkType === null) return false;
+      if (backlinkType !== "File") return true;
+      const gitdir = yield* fs.readFileString(backlink);
       return pathKey(path.dirname(path.resolve(adminDir, gitdir.trim()))) === pathKey(folder);
     },
-    Effect.orElseSucceed(() => false),
+    Effect.orElseSucceed(() => true),
   );
   // A removal moves its worktree into `<worktree>.removing-*` before deleting it. When that
   // delete fails or is cut off, no repository lists the folder any more, so it is retried here.
@@ -1751,7 +1765,7 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => now),
       );
       if (modified > now - REMOVAL_LEFTOVER_GRACE_MS) continue;
-      if (yield* usedByGit(leftover)) continue;
+      if (yield* mayBeInUse(leftover)) continue;
       const failure = yield* removeLeftoverFolder(leftover).pipe(
         Effect.catch((error) => Effect.succeed(cleanupFailureReason(error))),
         Effect.catchDefect((cause) => Effect.succeed(String(cause))),
