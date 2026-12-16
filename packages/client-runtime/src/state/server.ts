@@ -1018,13 +1018,13 @@ function applyServerLifecycleEvent(
   }
 }
 
-export function resolveServerWelcomeState(
+function resolveServerWelcomeState(
   state: EnvironmentServerWelcomeState,
 ): ServerLifecycleWelcomePayload | null {
   return state.currentSession === state.welcomeSession ? state.welcome : null;
 }
 
-export const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLifecycleState.make")(
+const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLifecycleState.make")(
   function* () {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const initialSession = Option.getOrNull(yield* SubscriptionRef.get(supervisor.session));
