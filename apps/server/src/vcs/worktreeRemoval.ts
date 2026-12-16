@@ -57,7 +57,10 @@ export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(fu
  * for minutes. A child process removes the folder instead, or leaves it as it was and returns
  * why (see `removeWorktreeContents`).
  */
-const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktreePath: string) {
+const runRemovalWorker = Effect.fn("WorktreeRemoval.runRemovalWorker")(function* (
+  command: "__remove-worktree-contents" | "__remove-leftover-contents",
+  args: ReadonlyArray<string>,
+) {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
@@ -69,11 +72,7 @@ const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktr
   const child = yield* spawner.spawn(
     ChildProcess.make(
       yield* HostProcess.ExecutablePath,
-      [
-        ...((yield* HostProcess.IsExecutable) ? [] : [entry]),
-        "__remove-worktree-contents",
-        worktreePath,
-      ],
+      [...((yield* HostProcess.IsExecutable) ? [] : [entry]), command, ...args],
       {
         env: { ...(yield* HostProcess.Environment), ELECTRON_RUN_AS_NODE: "1" },
         stdin: "ignore",
@@ -86,10 +85,29 @@ const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktr
     [child.stderr.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
     { concurrency: 2 },
   );
-  return exitCode === 0
-    ? undefined
-    : stderr.trim().slice(-STDERR_TAIL_CHARS) || `exited with code ${exitCode}`;
+  return {
+    exitCode,
+    failure: stderr.trim().slice(-STDERR_TAIL_CHARS) || `exited with code ${exitCode}`,
+  };
 }, Effect.scoped);
+
+/** Under the state folder: one record per aside that holds a whole worktree and is not deleted. */
+export const REMOVAL_RECORDS_FOLDER = "worktree-removals";
+
+/**
+ * Deletes an aside a removal recorded and left behind (see `removeLeftoverContents`): "removed",
+ * "kept" when it is gone or no longer that aside, or why it could not be deleted.
+ */
+export const removeLeftoverFolder = (aside: string) =>
+  runRemovalWorker("__remove-leftover-contents", [aside]).pipe(
+    Effect.map(({ exitCode, failure }) =>
+      exitCode === 0
+        ? { outcome: "removed" as const }
+        : exitCode === 3
+          ? { outcome: "kept" as const }
+          : { outcome: "failed" as const, failure },
+    ),
+  );
 
 /**
  * Git drops a worktree's metadata even when it fails to delete the folder partway, leaving a
@@ -107,6 +125,8 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly worktreePath: string;
   readonly force: boolean;
   readonly allowUntracked?: boolean;
+  /** `REMOVAL_RECORDS_FOLDER` in the server's state folder. */
+  readonly removalRecords: string;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
@@ -293,7 +313,11 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   }
 
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
-  const folderFailure = yield* removeFolder(worktreePath).pipe(
+  const folderFailure = yield* runRemovalWorker("__remove-worktree-contents", [
+    worktreePath,
+    input.removalRecords,
+  ]).pipe(
+    Effect.map(({ exitCode, failure }) => (exitCode === 0 ? undefined : failure)),
     Effect.mapError(failedToDelete),
     // Synchronous spawn throws (such as E2BIG) arrive as defects.
     Effect.catchDefect((cause) => Effect.fail(failedToDelete(cause))),
