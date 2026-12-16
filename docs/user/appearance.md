@@ -30,7 +30,7 @@ Sidebars, the right panel, and the terminal drawer open immediately by default. 
 
 In the desktop app, the marks along the left edge of chat follow system audio by default. The minimap appears after your second message. It needs room beside the conversation to animate. Hover over a mark to pause the animation and preview a message. Click to jump to it.
 
-System audio includes calls and alerts. Audio stays on your device and is never saved. Starting sync requires screen access. Video stops immediately. Turn off **Settings → Appearance → Sync minimap to system audio** to stop capture, or turn it back on to retry after granting access.
+System audio includes calls and alerts. Audio stays on your device and is never saved. Starting sync requires screen access. Video stops immediately. On Linux, the system screen-share picker opens once, and sharing continues until you turn sync off or quit T3 Code. Turn off **Settings → Appearance → Sync minimap to system audio** to stop capture, or turn it back on to retry after granting access.
 
 ## Custom themes
 

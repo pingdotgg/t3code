@@ -11,6 +11,9 @@ import { toastManager } from "../ui/toast";
 
 // System output can include private calls. Permission belongs to this device only.
 const key = "t3code.minimapSystemAudio";
+// Linux routes every desktop capture request through the xdg portal picker, so a granted
+// stream is kept until sync is turned off instead of being re-requested on refocus.
+const isLinux = typeof navigator !== "undefined" && /linux/i.test(navigator.platform);
 // When storage rejects a write, the choice still applies until reload. The next toggle retries.
 let unsaved: boolean | undefined;
 const unsavedListeners = new Set<() => void>();
@@ -25,6 +28,7 @@ function setMinimapAudioSync(enabled: boolean) {
   unsaved =
     readLocalStorageValue(key, isElectron, Schema.Boolean) === enabled ? undefined : enabled;
   for (const listener of unsavedListeners) listener();
+  if (!enabled) session?.controller.abort();
 }
 
 export function useMinimapAudioSync() {
@@ -56,6 +60,7 @@ function observeBeats(context: AudioContext, stream: MediaStream) {
     .slice(1)
     .map((end, i) => ({ start: edges[i] ?? 1, end, peak: 0, mean: 0, level: 0 }));
   const timer = setInterval(() => {
+    if (rails.size === 0) return;
     analyser.getFloatFrequencyData(bins);
     for (const band of bands) {
       let power = 0;
@@ -100,7 +105,7 @@ async function syncSystemAudio(current: Session, stop: () => void) {
   current.requesting = false;
   // A system permission dialog can briefly blur the window. Share the pending
   // request across refocus, but never keep a stream if the rail has gone away.
-  if (rails.size === 0) current.controller.abort();
+  if (rails.size === 0 && !isLinux) current.controller.abort();
   const [track] = stream.getAudioTracks();
   if (signal.aborted || track?.label !== "System Audio" || track.readyState !== "live") {
     for (const audio of stream.getAudioTracks()) audio.stop();
@@ -120,7 +125,7 @@ export function setMinimapAudioActive(rail: HTMLElement, active: boolean) {
     if (!rails.delete(rail)) return;
     rail.removeAttribute("data-system-audio");
     for (let i = 0; i < 6; i++) rail.style.removeProperty(`--beat-${i}`);
-    if (rails.size === 0 && session && !session.requesting) session.controller.abort();
+    if (rails.size === 0 && session && !session.requesting && !isLinux) session.controller.abort();
     return;
   }
   rails.add(rail);
