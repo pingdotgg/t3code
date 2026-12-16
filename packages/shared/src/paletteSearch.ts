@@ -3,6 +3,7 @@
 import type { OrchestrationV2ThreadOpens } from "@t3tools/contracts";
 
 import { WORKTREE_BRANCH_PREFIX } from "./git.ts";
+import { graphemeCutIndex } from "./String.ts";
 
 const ALPHANUMERIC = /[\p{L}\p{N}]/u;
 // A vowel sign or accent; variation selectors follow emoji ("⚠️"), not letters.
@@ -1795,6 +1796,16 @@ export interface SearchTextPart {
   readonly start: number;
 }
 
+// A bold part is shaped alone, so a cut inside किताबें or 👍🏽 draws a dotted circle or a lone swatch.
+function graphemeBoundary(text: string, index: number, forward: boolean): number {
+  if (index <= 0 || index >= text.length || text.charCodeAt(index) < 0x80) return index;
+  const characters = Array.from(text);
+  let cut = Array.from(text.slice(0, index)).length;
+  if (!forward) cut = graphemeCutIndex(characters, cut);
+  while (forward && cut < characters.length && graphemeCutIndex(characters, cut) < cut) cut += 1;
+  return characters.slice(0, cut).join("").length;
+}
+
 /** `text` cut into plain and highlighted parts at sorted, non-overlapping `ranges`. */
 export function splitSearchText(
   text: string,
@@ -1803,11 +1814,14 @@ export function splitSearchText(
   const parts: SearchTextPart[] = [];
   let cursor = 0;
   for (const range of ranges) {
-    if (range.start > cursor) {
-      parts.push({ text: text.slice(cursor, range.start), highlighted: false, start: cursor });
+    const start = Math.max(cursor, graphemeBoundary(text, range.start, false));
+    const end = graphemeBoundary(text, range.end, true);
+    if (end <= start) continue;
+    if (start > cursor) {
+      parts.push({ text: text.slice(cursor, start), highlighted: false, start: cursor });
     }
-    parts.push({ text: text.slice(range.start, range.end), highlighted: true, start: range.start });
-    cursor = range.end;
+    parts.push({ text: text.slice(start, end), highlighted: true, start });
+    cursor = end;
   }
   if (cursor < text.length || parts.length === 0) {
     parts.push({ text: text.slice(cursor), highlighted: false, start: cursor });
