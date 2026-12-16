@@ -18,7 +18,8 @@ export function videoMimeType(attachment: {
   readonly name: string;
   readonly mimeType: string;
 }): string | null {
-  const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  const mimeType =
+    attachment.mimeType && (attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "");
   if (mimeType.startsWith("video/") && !GENERIC_MIME_TYPES.has(mimeType)) return mimeType;
   if (mimeType !== "" && !GENERIC_MIME_TYPES.has(mimeType)) return null;
   const dotIndex = attachment.name.lastIndexOf(".");
