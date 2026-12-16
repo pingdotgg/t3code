@@ -9,7 +9,7 @@ import {
   type JiraAgentWizardStep,
   type ServerPublicAccess,
 } from "@t3tools/contracts";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mFallback, msg, part, plural, type M } from "gt-i18n";
 
 import { publicAccessTunnelStatusText } from "../state/publicAccess.ts";
 
@@ -264,7 +264,9 @@ export function jiraAgentRouteSummary(
   const people =
     route.allowedPeople.length === 0
       ? resolve(msg("Anyone with access"))
-      : resolve(msg`${{ count: route.allowedPeople.length }} allowed people`);
+      : resolve(
+          msg`${plural({ count: route.allowedPeople.length }, { one: part`${{ count: route.allowedPeople.length }} allowed person`, other: part`${{ count: route.allowedPeople.length }} allowed people` })}`,
+        );
   const disabled = route.enabled ? "" : ` · ${resolve(msg("Disabled"))}`;
   return `${project} · ${mode} · ${people}${disabled}`;
 }

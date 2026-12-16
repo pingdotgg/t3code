@@ -318,7 +318,7 @@ export const RUNTIME_MODE_CHOICES = [
   ...RuntimeMode.literals.map((mode) => ({ title: mode, value: mode })),
 ] as const;
 
-export const makeRpcClient = RpcClient.make(WsRpcGroup);
+const makeRpcClient = RpcClient.make(WsRpcGroup);
 type RpcClientOf = Effect.Success<typeof makeRpcClient>;
 
 const isLinearAgentError = Schema.is(LinearAgentError);

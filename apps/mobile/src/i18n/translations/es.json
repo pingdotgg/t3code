@@ -15103,7 +15103,13 @@
   "4b10b048759cd8be": "Las etiquetas y los comentarios /j4 inician el trabajo.",
   "07becc1a32761f88": ["Pipeline ", ["name"]],
   "4eb68668eeebbd95": "Cualquiera con acceso",
-  "e5b3d7145b8a75b2": [["count"], " personas permitidas"],
+  "7ea7b6848c9920e7": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " persona permitida"], "other": [["count"], " personas permitidas"] }
+    ]
+  ],
   "e42fd25c651cf773": "Desactivado",
   "abb5036bc705eb5c": "Evento recibido por webhook",
   "2b55694364fab898": "Evento recibido por sondeo",

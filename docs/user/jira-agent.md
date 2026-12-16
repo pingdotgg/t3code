@@ -23,7 +23,7 @@ web, desktop or the command line.
 ## Identity
 
 Setup asks which saved Jira account is the agent and shows its display name and site. If you have
-none yet, it links to **Add account**. It then asks: **Is this account only used by J4?**
+none yet, it links to **Add an account in Issue trackers**. It then asks: **Is this account only used by J4?**
 
 - **Yes (bot account).** Assigning the issue to the account, @mentioning it in a comment, the labels
   below and comments starting with `/j4` all start work.
@@ -62,12 +62,13 @@ Then choose one:
 - **Show values to paste.** Without that permission, J4 shows the URL, secret, events and filter so
   a Jira admin can create the webhook, and remembers that it was set up by hand. If the public URL
   changes later, the settings show a notice to update it.
-- **Skip.** Polling only.
+- **Skip, polling only.** Deletes the webhook J4 registered, if any, and relies on polling.
+- **Remove webhook.** Deletes the registered webhook but keeps the agent set up.
 
 Older Data Center versions may not sign the webhook. Then only the secret token in the URL
 protects it, so keep the URL private.
 
-## 3. Route projects
+## 3. Projects
 
 Choose which Jira projects the agent may work for. For each:
 
@@ -91,7 +92,7 @@ off each stage live: event received (via webhook or via poll), comment posted, w
 - The issue is assigned to the agent account (bot account only).
 - The label `j4`, `j4:chat` or `j4:pipeline/<name>` is added.
 - A comment @mentions the account (bot account only) or starts with `/j4`, ignoring case and
-  leading spaces.
+  leading spaces. Comments that were edited after posting are ignored.
 
 **Steers work.** While a session is working or waiting for you, any other comment from a person
 behaves like sending from the J4 Code composer: it steers the running turn, or queues behind it. If

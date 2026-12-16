@@ -15164,7 +15164,13 @@
   "4b10b048759cd8be": "Les labels et les commentaires /j4 démarrent le travail.",
   "07becc1a32761f88": ["Pipeline ", ["name"]],
   "4eb68668eeebbd95": "Toute personne ayant accès",
-  "e5b3d7145b8a75b2": [["count"], " personnes autorisées"],
+  "7ea7b6848c9920e7": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " personne autorisée"], "other": [["count"], " personnes autorisées"] }
+    ]
+  ],
   "e42fd25c651cf773": "Désactivé",
   "abb5036bc705eb5c": "Événement reçu via webhook",
   "2b55694364fab898": "Événement reçu via interrogation périodique",

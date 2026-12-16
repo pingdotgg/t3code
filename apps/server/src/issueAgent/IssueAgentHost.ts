@@ -484,6 +484,21 @@ export const makeIssueAgentHost = Effect.fn("IssueAgentHost.make")(function* (
     function* (id) {
       const threadId = ThreadId.make(id);
       const projectId = yield* projectOf(threadId);
+      // A queued follow-up would start the moment the active run ends, so a stop drops them first.
+      const { runs } = yield* threads
+        .getThreadRecords(threadId, ["runs"])
+        .pipe(Effect.mapError(failed("Could not stop the thread")));
+      for (const run of runs.filter((candidate) => candidate.status === "queued")) {
+        yield* threads
+          .interruptThread({
+            projectId,
+            commandId: yield* freshCommandId("cancel-queued"),
+            threadId,
+            runId: run.id,
+            reason: config.stopReason,
+          })
+          .pipe(Effect.mapError(failed("Could not stop the thread")));
+      }
       const result = yield* threads
         .interruptThread({
           projectId,

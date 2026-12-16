@@ -24666,7 +24666,13 @@
   "4b10b048759cd8be": "Les étiquettes et les commentaires /j4 lancent le travail.",
   "07becc1a32761f88": ["Pipeline ", ["name"]],
   "4eb68668eeebbd95": "Toute personne ayant accès",
-  "e5b3d7145b8a75b2": [["count"], " personnes autorisées"],
+  "7ea7b6848c9920e7": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " personne autorisée"], "other": [["count"], " personnes autorisées"] }
+    ]
+  ],
   "abb5036bc705eb5c": "Événement reçu via webhook",
   "2b55694364fab898": "Événement reçu via interrogation",
   "7e246e484c2ad0f7": "Événement reçu",

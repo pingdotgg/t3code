@@ -16200,7 +16200,13 @@
   "4b10b048759cd8be": "Pracę rozpoczynają etykiety i komentarze /j4.",
   "07becc1a32761f88": ["Pipeline ", ["name"]],
   "4eb68668eeebbd95": "Każdy z dostępem",
-  "e5b3d7145b8a75b2": ["Dozwolone osoby: ", ["count"]],
+  "7ea7b6848c9920e7": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " dozwolona osoba"], "other": [["count"], " dozwolone osoby"] }
+    ]
+  ],
   "e42fd25c651cf773": "Wyłączone",
   "abb5036bc705eb5c": "Zdarzenie odebrane przez webhook",
   "2b55694364fab898": "Zdarzenie odebrane przez odpytywanie",

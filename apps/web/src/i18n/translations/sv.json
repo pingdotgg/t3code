@@ -24386,7 +24386,13 @@
   "4b10b048759cd8be": "Etiketter och /j4-kommentarer startar arbete.",
   "07becc1a32761f88": ["Pipeline ", ["name"]],
   "4eb68668eeebbd95": "Alla med åtkomst",
-  "e5b3d7145b8a75b2": [["count"], " tillåtna personer"],
+  "7ea7b6848c9920e7": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " tillåten person"], "other": [["count"], " tillåtna personer"] }
+    ]
+  ],
   "abb5036bc705eb5c": "Händelse mottagen via webhook",
   "2b55694364fab898": "Händelse mottagen via polling",
   "7e246e484c2ad0f7": "Händelse mottagen",

@@ -24239,7 +24239,13 @@
   "4b10b048759cd8be": "Labels and /j4 comments start work.",
   "07becc1a32761f88": ["Pipeline ", ["name"]],
   "4eb68668eeebbd95": "Anyone with access",
-  "e5b3d7145b8a75b2": [["count"], " allowed people"],
+  "7ea7b6848c9920e7": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " allowed person"], "other": [["count"], " allowed people"] }
+    ]
+  ],
   "abb5036bc705eb5c": "Event received via webhook",
   "2b55694364fab898": "Event received via polling",
   "7e246e484c2ad0f7": "Event received",

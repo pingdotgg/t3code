@@ -15147,7 +15147,13 @@
   "4b10b048759cd8be": "Labels und /j4-Kommentare starten Arbeit.",
   "07becc1a32761f88": ["Pipeline ", ["name"]],
   "4eb68668eeebbd95": "Alle mit Zugriff",
-  "e5b3d7145b8a75b2": [["count"], " erlaubte Personen"],
+  "7ea7b6848c9920e7": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " erlaubte Person"], "other": [["count"], " erlaubte Personen"] }
+    ]
+  ],
   "e42fd25c651cf773": "Deaktiviert",
   "abb5036bc705eb5c": "Ereignis per Webhook empfangen",
   "2b55694364fab898": "Ereignis per Polling empfangen",

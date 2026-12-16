@@ -24563,7 +24563,13 @@
   "4b10b048759cd8be": "Rótulos e comentários /j4 iniciam o trabalho.",
   "07becc1a32761f88": ["Pipeline ", ["name"]],
   "4eb68668eeebbd95": "Qualquer pessoa com acesso",
-  "e5b3d7145b8a75b2": [["count"], " pessoas permitidas"],
+  "7ea7b6848c9920e7": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " pessoa permitida"], "other": [["count"], " pessoas permitidas"] }
+    ]
+  ],
   "abb5036bc705eb5c": "Evento recebido via webhook",
   "2b55694364fab898": "Evento recebido via polling",
   "7e246e484c2ad0f7": "Evento recebido",
