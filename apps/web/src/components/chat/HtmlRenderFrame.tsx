@@ -88,18 +88,22 @@ export function HtmlRenderFrame(props: {
     <div ref={observeBox} className="group/html-render relative" style={{ height }}>
       {src !== null ? (
         <>
-          <HtmlRenderDocument
-            src={src}
-            title={title}
-            threadRef={props.threadRef}
-            className="block size-full"
-            containScroll
-            onContentHeight={(height) => {
-              rememberContentHeight(attachmentId, height);
-              setContentHeight(height);
-            }}
-            onFullscreenChange={onFullscreenChange}
-          />
+          {/* The dialog loads its own copy, served for full screen, so this one is unloaded
+              while it is open: two copies would run the page's scripts and audio twice. */}
+          {expanded ? null : (
+            <HtmlRenderDocument
+              src={src}
+              title={title}
+              threadRef={props.threadRef}
+              className="block size-full"
+              containScroll
+              onContentHeight={(height) => {
+                rememberContentHeight(attachmentId, height);
+                setContentHeight(height);
+              }}
+              onFullscreenChange={onFullscreenChange}
+            />
+          )}
           <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
             <SharedTooltipTrigger
               render={
@@ -140,7 +144,12 @@ export function HtmlRenderFrame(props: {
               src={expandedSrc}
               htmlRender={props.htmlRender}
               threadRef={props.threadRef}
-              onClose={() => setExpandedSrc(null)}
+              onClose={() => {
+                setExpandedSrc(null);
+                // The inline copy loads again now, so it needs a URL that is still valid.
+                if (loaded !== null && loaded.expiresAt - Date.now() <= MIN_URL_LIFE_MS)
+                  setLoaded(null);
+              }}
             />
           ) : null}
         </>

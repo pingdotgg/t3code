@@ -24,12 +24,12 @@ const links = vi.hoisted(() => ({
   openChangeRequestLink: vi.fn(() => false),
   openIssueLink: vi.fn(() => true),
 }));
-const assetUrl = vi.hoisted(() => ({ current: "" }));
+const assetUrl = vi.hoisted(() => ({ current: "", lifeMs: 60 * 60_000 }));
 vi.mock("~/assets/longLivedAssetUrls", () => ({
   useLongLivedAssetUrl: () => ({
     _tag: "Success",
     url: assetUrl.current,
-    expiresAt: Date.now() + 60 * 60_000,
+    expiresAt: Date.now() + assetUrl.lifeMs,
   }),
 }));
 vi.mock("~/assets/assetUrls", () => ({
@@ -453,6 +453,36 @@ describe("HtmlRenderFrame", () => {
       frame.src.startsWith(src),
     );
     expect(livePages).toHaveLength(1);
+  });
+
+  it("reloads the inline page from a fresh URL when full screen closes after the first expired", async () => {
+    const first = URL.createObjectURL(new Blob(["<p>Counter</p>"], { type: "text/html" }));
+    const fresh = URL.createObjectURL(new Blob(["<p>Counter</p>"], { type: "text/html" }));
+    using _urls = {
+      [Symbol.dispose]: () => {
+        URL.revokeObjectURL(first);
+        URL.revokeObjectURL(fresh);
+        assetUrl.lifeMs = 60 * 60_000;
+      },
+    };
+    assetUrl.current = first;
+    assetUrl.lifeMs = 60_000;
+    await using screen = await render(
+      <HtmlRenderFrame
+        environmentId={EnvironmentId.make("environment")}
+        htmlRender={{ attachmentId: "counter", title: "Counter", height: 120 }}
+        threadRef={undefined}
+      />,
+    );
+    await screen.getByRole("button", { name: "Open full screen" }).click();
+    await expect.element(page.getByRole("dialog").getByTitle("Counter")).toBeInTheDocument();
+
+    assetUrl.current = fresh;
+    await page.getByRole("button", { name: "Close" }).click();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    const frames = [...document.querySelectorAll("iframe")];
+    expect(frames).toHaveLength(1);
+    expect(frames[0]?.src.startsWith(fresh)).toBe(true);
   });
 });
 
