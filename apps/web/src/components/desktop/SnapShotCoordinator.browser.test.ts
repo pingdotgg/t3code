@@ -421,7 +421,7 @@ describe("snapshot destination ownership", () => {
     expect(handleNewThread).not.toHaveBeenCalled();
   });
 
-  it("drops its bridge subscription and window listeners when SnapShot is turned off", async () => {
+  it("drops its bridge subscription, window listeners and animations when SnapShot is turned off", async () => {
     using _env = setup();
     using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, snapShotEnabled: true });
@@ -439,9 +439,11 @@ describe("snapshot destination ownership", () => {
     using _bridge = stubGlobal("desktopBridge", {
       onSnapShotEvent: () => unsubscribe,
       listPendingSnapShots: async () => [],
+      dismissSnapShotAnimation: async () => undefined,
     });
     const removeListener = vi.spyOn(window, "removeEventListener");
     await using screen = await render(createElement(SnapShotCoordinator));
+    beginSnapShotAnimation("in-flight", scopeThreadRef(environmentId, ThreadId.make("shown")));
 
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, snapShotEnabled: false });
     await screen.rerender(createElement(SnapShotCoordinator));
@@ -450,5 +452,6 @@ describe("snapshot destination ownership", () => {
     expect(removeListener.mock.calls.map(([type]) => type)).toEqual(
       expect.arrayContaining(["blur", "focus"]),
     );
+    expect(getPendingSnapShotAnimations()).toHaveLength(0);
   });
 });

@@ -549,6 +549,8 @@ function Active({
       window.removeEventListener("blur", dismissOnBlur);
       window.removeEventListener("focus", drainOnFocus);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      // Turning SnapShot off removes the blur listener; clear what it would have cleared.
+      dismissOnBlur();
     };
   }, [pendingAnimationStartsRef]);
 
