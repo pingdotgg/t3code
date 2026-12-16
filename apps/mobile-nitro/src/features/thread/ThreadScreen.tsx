@@ -1791,6 +1791,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
           <NavigationBar
             minimization="automatic"
+            railCompose={posture === "pad" && inspectorPreview === undefined}
             title={{
               text: header.title,
               subtitle: header.subtitle,
