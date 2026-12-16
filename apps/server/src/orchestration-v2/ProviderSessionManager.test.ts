@@ -32,6 +32,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
@@ -1336,6 +1337,14 @@ it.effect(
           now,
         });
         yield* runtime.resumeThread({ providerThread });
+        // Another session on the installation, as a second instance sharing the CLI would have.
+        const sibling = yield* Scope.make();
+        const siblingClosed = yield* Deferred.make<void>();
+        yield* gate.execute(modelSelection.instanceId, Effect.void, {
+          scope: sibling,
+          requestIdleRelease: yield* Deferred.make<void>(),
+          closed: siblingClosed,
+        });
         const updated = yield* Deferred.make<void>();
         yield* manager.holdForTurnStart(
           { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
@@ -1353,8 +1362,13 @@ it.effect(
         assert.strictEqual(yield* manager.open(input), runtime);
         assert.isFalse(yield* Deferred.isDone(updated));
 
-        // Once that work is over, the next open gives the session up instead of reusing it.
+        // Closing while the update also waits for the sibling would leave this open waiting on it.
         yield* Ref.set(backgroundWork, false);
+        assert.strictEqual(yield* manager.open(input), runtime);
+        yield* Scope.close(sibling, Exit.void);
+        yield* Deferred.succeed(siblingClosed, undefined);
+
+        // Once this session is all the update waits for, the next open gives it up.
         const replacement = yield* manager.open(input);
         assert.notStrictEqual(replacement, runtime);
         assert.isTrue(yield* Deferred.isDone(updated));

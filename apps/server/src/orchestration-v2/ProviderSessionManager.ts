@@ -2137,7 +2137,7 @@ export const layerWithOptions = (
         }).pipe(Effect.ensuring(checked), Effect.forkIn(layerScope, { startImmediately: true }));
       });
 
-      // A new turn on an idle session an update has asked for would keep the update waiting, so
+      // A new turn on the last idle session an update waits for would keep the update waiting, so
       // the session's idle check runs to its verdict first. A busy or pinned session stays open:
       // its turn or background work may never end, and other threads must not wait behind it.
       const yieldIdleSessionToUpdate = Effect.fnUntraced(function* (
@@ -2147,7 +2147,7 @@ export const layerWithOptions = (
         if (
           entry.requestIdleRelease === undefined ||
           entry.busyTurns.size > 0 ||
-          !(yield* Deferred.isDone(entry.requestIdleRelease))
+          !(yield* installationGate.drainsOnly(entry.requestIdleRelease))
         ) {
           return false;
         }
