@@ -2080,13 +2080,23 @@ it.effect("bounds a worktree base fetch that stalls on a dead HTTPS socket", () 
 it.effect("retries a worktree base fetch once after a transient network stall", () =>
   Effect.gen(function* () {
     const attempts = yield* Ref.make(0);
+    const retried = yield* Deferred.make<Record<string, unknown>>();
+    const finished = yield* Deferred.make<void>();
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
         if (!ChildProcess.isStandardCommand(command))
           return yield* Effect.die("expected Git command");
         if (!command.args.includes("fetch")) return makeNonRepositoryHandle();
         const attempt = yield* Ref.updateAndGet(attempts, (count) => count + 1);
-        if (attempt > 1) return makeSuccessfulHandle("");
+        if (attempt > 1) {
+          return ChildProcessSpawner.makeHandle({
+            ...makeSuccessfulHandle(""),
+            exitCode: Deferred.succeed(retried, { ...command.options.env }).pipe(
+              Effect.andThen(Deferred.await(finished)),
+              Effect.as(ChildProcessSpawner.ExitCode(0)),
+            ),
+          });
+        }
         return ChildProcessSpawner.makeHandle({
           ...makeNonRepositoryHandle(),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(128)),
@@ -2102,7 +2112,15 @@ it.effect("retries a worktree base fetch once after a transient network stall", 
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
     const cwd = yield* makeTmpDir();
-    assert.isTrue(yield* driver.fetchRemote({ cwd, remoteName: "origin", refName: "main" }));
+    const fetching = yield* driver
+      .fetchRemote({ cwd, remoteName: "origin", refName: "main" })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    // The rerun may be reaching a slow but live remote: no low-speed abort, the whole timeout.
+    assert.notMatch(Object.values(yield* Deferred.await(retried)).join("\n"), /http\.lowSpeed/i);
+    yield* TestClock.adjust("299 seconds");
+    assert.isUndefined(fetching.pollUnsafe());
+    yield* Deferred.succeed(finished, undefined);
+    yield* Fiber.join(fetching);
     assert.equal(yield* Ref.get(attempts), 2);
   }).pipe(
     Effect.provide(
