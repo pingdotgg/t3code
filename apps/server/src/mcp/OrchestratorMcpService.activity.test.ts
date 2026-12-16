@@ -949,20 +949,33 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
     subagents: [],
     updatedAt: now,
   } as unknown as OrchestrationV2ThreadProjection;
+  const input = "echo /api/hooks/task/token\nprintf '😀'";
+  const output = "😀a".repeat(30_000);
   const rows = Array.from({ length: 60 }, (_, position) => ({
     position,
     visibility: "visible",
     sourceThreadId: parentThreadId,
     sourceItemId: TurnItemId.make(`turn-item-mcp-reasoning-${position}`),
-    item: {
-      type: "reasoning",
-      runId: activeRunId,
-      status: "completed",
-      // Command titles can carry a whole command.
-      title: position === 1 ? "標".repeat(60_000) : null,
-      text: position === 0 ? "😀a".repeat(30_000) : `${position} `.padEnd(3_000, "x"),
-      updatedAt: now,
-    },
+    item:
+      position === 0
+        ? {
+            type: "command_execution",
+            runId: activeRunId,
+            status: "completed",
+            title: null,
+            input,
+            output,
+            updatedAt: now,
+          }
+        : {
+            type: "reasoning",
+            runId: activeRunId,
+            status: "completed",
+            // Command titles can carry a whole command.
+            title: position === 1 ? "標".repeat(60_000) : null,
+            text: `${position} `.padEnd(3_000, "x"),
+            updatedAt: now,
+          },
   }));
 
   const layer = layerOrchestratorService.pipe(
@@ -1029,8 +1042,10 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
     }
     expect(positions).toEqual(rows.map((row) => row.position));
 
-    const longText = rows[0]!.item.text;
+    const redacted = input.replace("token", "[withheld]");
     const pages: Array<string> = [];
+    const inputs: Array<string> = [];
+    const outputs: Array<string> = [];
     let textOffset: number | null = 0;
     while (textOffset !== null) {
       const result: OrchestratorMcpThreadReadResult = yield* service.readThread(makeScope(), {
@@ -1044,10 +1059,14 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
       const [item] = result.items;
       expect(item?.text?.isWellFormed()).toBe(true);
       pages.push(item!.text!);
+      inputs.push(item!.commandInput!);
+      outputs.push(item!.commandOutput ?? "");
       textOffset = item!.nextTextOffset ?? null;
     }
     expect(pages.length).toBeGreaterThan(1);
-    expect(pages.join("")).toBe(longText);
+    expect(pages.join("")).toBe(`$ ${redacted}\n${output}`);
+    expect(inputs.join("")).toBe(redacted);
+    expect(outputs.join("")).toBe(output);
 
     (projection.thread as { title: string }).title = "標".repeat(30_000);
     const underHugeTitle = yield* service.readThread(makeScope(), {
