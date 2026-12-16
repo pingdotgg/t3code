@@ -252,11 +252,13 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       // longer than the check did. Once another route in this tier failed in a way
       // that retries, the retry reaches the next rotated silent route sooner than waiting here.
       if (tierHasTransient) break;
+      const hadTransientBefore = transient !== undefined;
       const result = yield* attemptInTier(route);
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
-      // A route that never answered cannot explain why a host that answered refused.
-      if ((blocked ?? relayRefused) !== undefined) transient = undefined;
+      // A route that never answered cannot explain why a host that answered refused,
+      // but it must not discard a transient error already recorded before this silent attempt.
+      if (!hadTransientBefore && (blocked ?? relayRefused) !== undefined) transient = undefined;
     }
     return undefined;
   });
