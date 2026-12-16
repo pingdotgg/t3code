@@ -243,7 +243,7 @@ export function useSelectedThreadGitActions(
       environmentId: selectedThread.environmentId,
       cwd: selectedThreadCwd,
     };
-    setPendingConnectionError(null);
+    setStatusRefreshError(null);
     if (repository !== undefined) {
       noteRepositoryGitAction({
         threadRef: { environmentId: selectedThread.environmentId, threadId: selectedThread.id },
@@ -263,7 +263,7 @@ export function useSelectedThreadGitActions(
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
       const message = errorDisplayMessage(error, m) ?? m(msg("Git action failed."));
-      setPendingConnectionError(message);
+      setStatusRefreshError(message);
       reportGitActionResult({
         type: "error",
         title: m(msg("Git action failed")),
@@ -288,7 +288,7 @@ export function useSelectedThreadGitActions(
       if (AsyncResult.isFailure(page)) {
         const error = Cause.squash(page.cause);
         const message = errorDisplayMessage(error, m) ?? m(msg("Failed to refresh branches."));
-        setPendingConnectionError(message);
+        setStatusRefreshError(message);
         reportGitActionResult({
           type: "error",
           title: m(msg("Git action failed")),
@@ -299,7 +299,7 @@ export function useSelectedThreadGitActions(
       refs.push(...page.value.refs);
       cursor = page.value.nextCursor;
     }
-    setPendingConnectionError(null);
+    setStatusRefreshError(null);
     return refs;
   };
 
