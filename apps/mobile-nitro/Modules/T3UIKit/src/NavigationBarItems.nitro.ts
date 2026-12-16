@@ -15,6 +15,8 @@ export interface NavigationFilter {
   readonly systemImage?: string;
   readonly destructive?: boolean;
   readonly disabled?: boolean;
+  /** Toggles in place and leaves the menu open, so several choices can be made at once. */
+  readonly keepsMenuOpen?: boolean;
 }
 
 /** A header button with an SF Symbol, reported by id. */
@@ -85,6 +87,10 @@ export declare class NavigationBarItems extends View {
   statusIconColor: string;
   setOnTitleMenuSelected(listener: ((id: string) => void) | undefined): void;
   setOnSearchTextChanged(listener: ((text: string) => void) | undefined): void;
+  /** Called with true when the search field opens and false when it closes. */
+  setOnSearchActiveChanged(listener: ((active: boolean) => void) | undefined): void;
+  /** Fills the open search field with `text`, which then reports it like typing would. */
+  setSearchText(text: string): void;
   setOnFilterSelected(listener: ((id: string) => void) | undefined): void;
   setOnActionSelected(listener: ((id: string) => void) | undefined): void;
   setOnStatusTitlePressed(listener: (() => void) | undefined): void;

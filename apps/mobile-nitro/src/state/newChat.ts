@@ -242,6 +242,8 @@ export async function startNewChat(input: {
       attachments: input.attachments.map((attachment) => ({
         type: attachment.kind === "image" ? "image" : "file",
         name: attachment.name,
+        mimeType: attachment.mimeType,
+        sizeBytes: attachment.sizeBytes,
       })),
     },
     mNow,
@@ -272,6 +274,10 @@ export async function startNewChat(input: {
       : {}),
     createdAt: new Date().toISOString(),
   });
+  if (outcome === null) {
+    chips.restore();
+    return { failure: mNow(msg("The task could not be saved to the outbox.")) };
+  }
   armLiveActivityForLocalWork({
     environmentId,
     threadTitle: title,
@@ -283,12 +289,15 @@ export async function startNewChat(input: {
       void savePreferences({ lastThreadProject: { environmentId, projectId: project.id } });
     }
   }
-  // A draft opened since is the user's next thread; only the one sent is replaced.
-  if (appAtomRegistry.get(newChatDraftAtom)?.threadId === draft.threadId) {
-    appAtomRegistry.set(
-      newChatDraftAtom,
-      readPreferences().useLastProjectForNewThreads ? freshDraft(draft) : freshDraft(),
-    );
-  }
   return { failure: null, queued: outcome.queued };
+}
+
+/** Starts the next draft once the sent one has left the screen, so it never shows blank. */
+export function resetNewChat(sent: NewChatDraft): void {
+  // A draft opened since is the user's next thread; only the one sent is replaced.
+  if (appAtomRegistry.get(newChatDraftAtom)?.threadId !== sent.threadId) return;
+  appAtomRegistry.set(
+    newChatDraftAtom,
+    readPreferences().useLastProjectForNewThreads ? freshDraft(sent) : freshDraft(),
+  );
 }

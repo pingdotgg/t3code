@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- lays out fake launcher scripts and symlinks synchronously for the resolver to find
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -89,6 +89,49 @@ describe("resolveClaudeSdkExecutablePath", () => {
             withWindowsResolution({ resolvedCommand: shim, existingFiles: [packageExe] }),
           ),
         ).toBe(packageExe);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("follows an npm launcher for a third-party Claude wrapper to its script entry", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const npmDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "npm-global-" });
+        const shim = NodePath.join(npmDir, "codemie-claude.cmd");
+        NodeFS.writeFileSync(
+          shim,
+          [
+            "@ECHO off",
+            "GOTO start",
+            ":find_dp0",
+            "SET dp0=%~dp0",
+            "EXIT /b",
+            ":start",
+            "SETLOCAL",
+            "CALL :find_dp0",
+            "",
+            'IF EXIST "%dp0%\\node.exe" (',
+            '  SET "_prog=%dp0%\\node.exe"',
+            ") ELSE (",
+            '  SET "_prog=node"',
+            "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+            ")",
+            "",
+            'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@codemieai\\code\\bin\\codemie-claude.js" %*',
+            "",
+          ].join("\r\n"),
+        );
+        const scriptEntry = NodePath.win32.join(
+          npmDir,
+          "node_modules\\@codemieai\\code\\bin\\codemie-claude.js",
+        );
+
+        expect(
+          yield* resolveClaudeSdkExecutablePath("codemie-claude", {}).pipe(
+            withWindowsResolution({ resolvedCommand: shim, existingFiles: [scriptEntry] }),
+          ),
+        ).toBe(scriptEntry);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
