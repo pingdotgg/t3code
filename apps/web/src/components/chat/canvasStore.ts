@@ -341,7 +341,7 @@ function reserveWaitingCardLane(
   return {
     layout: {
       ...layout,
-      richRoom: Math.min(layout.richRoom, Math.max(0, left - measurements.padding)),
+      richRoom: Math.min(layout.richRoom, Math.max(0, lane.chatLeft - padding)),
       htmlPreview: {
         left: Math.max(padding, htmlPreview.left - (chat.left - lane.chatLeft)),
         width: htmlPreview.width,
