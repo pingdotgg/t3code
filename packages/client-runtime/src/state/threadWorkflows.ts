@@ -196,9 +196,10 @@ export function deriveThreadQueueWorkflowState(
   const session = resolveThreadProviderSession(projection, activeRun);
   const capabilities = session?.capabilities.turns;
   const canSteer = capabilities !== undefined && supportsSteering(capabilities);
-  const activeMessage = (activeRun && projection.messages)?.find(
-    (message) => message.id === activeRun?.userMessageId,
-  );
+  const activeMessage =
+    activeRun === null
+      ? undefined
+      : projection.messages.find((message) => message.id === activeRun.userMessageId);
   const promoteSkipsCompaction =
     activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
   const hasSteerableProviderTurn =
