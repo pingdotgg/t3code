@@ -1,14 +1,18 @@
 import { assert, it } from "@effect/vitest";
 import {
+  BOT_T3_CHANNEL,
+  BotId,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2DomainEvent,
+  type ServerProvider,
   IssueTrackerKind,
   type ThreadIssueLink,
   type ThreadLinkedPullRequest,
@@ -25,9 +29,12 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
+import { resolveSearchThreadInput } from "../ws.ts";
 
 const layerTest = Layer.mergeAll(
   ThreadSearch.layer,
@@ -191,10 +198,10 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       for (const match of ['"needle"', null]) {
-        for (const beforeRowid of [undefined, 500]) {
+        for (const botsOnly of [false, true]) {
           const plan = yield* sql<{
             readonly detail: string;
-          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
+          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(botsOnly ? { botsOnly: true } : {}) })}`;
           assert.isFalse(
             plan.some((row) => row.detail.includes("TEMP B-TREE")),
             plan.map((row) => row.detail).join("\n"),
@@ -219,6 +226,54 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           );
         }
       }
+    }),
+  );
+
+  it.effect("reads only the scoped projects' threads through the project index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{
+        readonly detail: string;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes("orchestration_v2_projection_threads_project_updated_idx"),
+        ),
+        plan.map((row) => row.detail).join("\n"),
+      );
+    }),
+  );
+
+  it.effect("reads unscoped eligible threads through the active shell index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{
+        readonly detail: string;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
+        ),
+        plan.map((row) => row.detail).join("\n"),
+      );
+
+      // Older settled title search must reject rows on indexed settled and lineage columns
+      // before SQLite reads the table row and parses payload_json.
+      const olderSettled = yield* sql<{
+        readonly opcode: string;
+        readonly p1: number;
+        readonly p3: number;
+      }>`EXPLAIN ${ThreadSearch.olderSettledTitleCandidatesQuery(sql, { before: "2026-06-01T00:00:00.000Z", projectIds: null })}`;
+      const seekIndex = olderSettled.findIndex((row) => row.opcode === "DeferredSeek");
+      assert.isAtLeast(seekIndex, 0);
+      const seek = olderSettled[seekIndex]!;
+      const tableReadIndex = olderSettled.findIndex(
+        (row, index) => index > seekIndex && row.opcode === "Column" && row.p1 === seek.p3,
+      );
+      const indexReadsBeforeTable = olderSettled
+        .slice(seekIndex + 1, tableReadIndex)
+        .filter((row) => row.opcode === "Column" && row.p1 === seek.p1);
+      assert.isAtLeast(indexReadsBeforeTable.length, 4);
     }),
   );
 
@@ -528,6 +583,13 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             "user",
             "See [\\_first\\_ `one](https://example.test/firsthidden).\r\rSee [\\_secondparagraph\\_ `two](https://example.test/secondhidden).",
           ),
+          message(
+            escaped,
+            "heron-nested-tails",
+            "user",
+            String.raw`Inspect [\_\_nested\_\_.py](https://example.test/Foo_(bar_(baz))) and [quoted-plan](https://example.test/double-hidden "say \"v2\"") now`,
+          ),
+          message(escaped, "heron-multiline-tail", "user", "Keep [c](https://x.dev/multi-kept\n)"),
         ],
         projections.apply,
         { discard: true },
@@ -562,6 +624,8 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         ["_caption_", "_caption_"],
         ["literalneedle", "[sample](literalneedle)"],
         ["_secondparagraph_", "_secondparagraph_"],
+        ["__nested__.py", "Inspect __nested__.py and quoted-plan now"],
+        ["multi-kept", "[c](https://x.dev/multi-kept )"],
       ] as const) {
         const hits = (yield* search.search({ query })).matches;
         assert.deepEqual(
@@ -584,6 +648,8 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         "outerneedle",
         "firsthidden",
         "secondhidden",
+        "bar_(baz)",
+        "double-hidden",
       ]) {
         assert.deepEqual((yield* search.search({ query: hidden })).matches, [], hidden);
       }
@@ -634,14 +700,22 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
         // A two-character CJK word scans, and an accented word still finds its plain spelling.
         const resume = ThreadId.make("thread:resume");
+        const decomposed = ThreadId.make("thread:decomposed");
         yield* Effect.forEach(
-          [thread(resume, project), message(resume, "resume", "user", "Review resume 部署")],
+          [
+            thread(resume, project),
+            message(resume, "resume", "user", "Review resume 部署"),
+            thread(decomposed, project),
+            message(decomposed, "decomposed", "user", "Review re\u0301sume\u0301 部署"),
+          ],
           projections.apply,
           { discard: true },
         );
         for (const query of ["résumé 部署", "resume 部署", "résumé"]) {
           assert.include(yield* threadIds(query), resume, query);
         }
+        // The scan strips separate accents as the index does.
+        assert.include(yield* threadIds("resume 部署"), decomposed);
         // A short word's plain letter still finds that letter written as an accented capital.
         const capitals = ThreadId.make("thread:capitals");
         yield* Effect.forEach(
@@ -681,10 +755,23 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
             [trust, true],
           ],
         );
+        const cyrillic = ThreadId.make("thread:cyrillic");
+        yield* Effect.forEach(
+          [
+            thread(cyrillic, project),
+            message(cyrillic, "cyrillic", "user", "Обновить ПОИСК ΟΔΥΣΣΕΑΣ"),
+          ],
+          projections.apply,
+          { discard: true },
+        );
         // Without the index (an SQLite build without FTS5 trigrams) search scans instead.
         yield* sql`DROP TABLE orchestration_v2_message_search`;
         assert.deepEqual(yield* threadIds("検索"), [threadId]);
         assert.deepEqual(yield* threadIds("fts"), [threadId]);
+        // lower() folds only ASCII, so a scan still matches other scripts in any case.
+        for (const query of ["обновить поиск", "οδυσσεας"]) {
+          assert.deepEqual(yield* threadIds(query), [cyrillic], query);
+        }
       }),
   );
 });
@@ -866,6 +953,279 @@ it.layer(layerTest)("ThreadSearch.searchThreadsWithOlderSettledRows", (it) => {
       assert.deepEqual((yield* searchMessages([])).matches, []);
     }),
   );
+
+  it.effect(
+    "botsOnly scopes indexed and scan searches to owner bot chats before limits and skips older settled rows",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const sql = yield* SqlClient.SqlClient;
+        const project = ProjectId.make("project:bots-search");
+        const deletedProject = ProjectId.make("project:bots-search-deleted");
+        yield* createProject(project);
+        yield* createProject(deletedProject);
+        yield* Effect.flatMap(ProjectStore.ProjectStoreV2, (projects) =>
+          projects.apply({
+            sequence: 0,
+            eventId: EventId.make("deleted:bots-search-project"),
+            aggregateKind: "project",
+            aggregateId: deletedProject,
+            occurredAt: DateTime.formatIso(at(2)),
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.deleted",
+            payload: { projectId: deletedProject, deletedAt: DateTime.formatIso(at(2)) },
+          }),
+        );
+
+        const now = DateTime.formatIso(at(0));
+        const insertBot = (botId: BotId, name: string) =>
+          sql`
+            INSERT INTO bot (
+              bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
+              runtime_mode, project_id, workspace_strategy_json, tool_policy_json, wake_json,
+              enabled, created_at, updated_at
+            )
+            VALUES (
+              ${botId}, ${name}, 'personal', 'owner', '', 1, '{}',
+              'full-access', ${project}, '{"type":"root"}', '{"mcpServers":[],"allow":[],"deny":[]}',
+              '{}', 1, ${now}, ${now}
+            )
+          `;
+        const insertConversation = (
+          botId: BotId,
+          channel: string,
+          conversationKey: string,
+          threadId: ThreadId,
+          createdAt = now,
+        ) =>
+          sql`
+            INSERT INTO bot_conversation (
+              bot_id, channel, conversation_key, thread_id, asker_json, created_at
+            )
+            VALUES (
+              ${botId}, ${channel}, ${conversationKey}, ${threadId},
+              ${JSON.stringify({ channel, id: "owner", displayName: "Owner" })}, ${createdAt}
+            )
+          `;
+
+        const botAlpha = BotId.make("bot:alpha");
+        const botBeta = BotId.make("bot:beta");
+        const deletedBot = BotId.make("bot:deleted");
+        yield* insertBot(botAlpha, "Alpha");
+        yield* insertBot(botBeta, "Beta");
+
+        const alphaHistory = ThreadId.make("thread:bot-alpha-history");
+        const alphaLatest = ThreadId.make("thread:bot-alpha-latest");
+        const betaChat = ThreadId.make("thread:bot-beta-chat");
+        const normalThread = ThreadId.make("thread:normal-chat");
+        const slackThread = ThreadId.make("thread:bot-slack");
+        const teamRelayThread = ThreadId.make("thread:bot-relay");
+        const botChannelThread = ThreadId.make("thread:bot-to-bot");
+        const delegateHelperThread = ThreadId.make("thread:bot-delegate");
+        const subagentHelperThread = ThreadId.make("thread:bot-subagent");
+        const routineThread = ThreadId.make("thread:bot-routine");
+        const proactiveChannelThread = ThreadId.make("thread:bot-proactive-channel");
+        const legacyProactiveThread = ThreadId.make("thread:bot-proactive-legacy");
+        const archivedBotThread = ThreadId.make("thread:bot-archived");
+        const deletedBotThread = ThreadId.make("thread:bot-deleted-thread");
+        const deletedBotOwnerThread = ThreadId.make("thread:bot-deleted-bot");
+        const deletedProjectBotThread = ThreadId.make("thread:bot-deleted-project");
+
+        yield* Effect.forEach(
+          [
+            thread(alphaHistory, project, { title: "Older chat", settledAt: at(5) }),
+            message(alphaHistory, "alpha-history-msg", "user", "Check falcon telemetry and 設定", {
+              minute: 1,
+            }),
+            thread(alphaLatest, project, { title: "Latest chat" }),
+            message(alphaLatest, "alpha-latest-msg", "assistant", "Falcon check passed", {
+              minute: 2,
+            }),
+            thread(betaChat, project, { title: "Beta chat" }),
+            message(betaChat, "beta-chat-msg", "user", "Beta falcon summary", { minute: 3 }),
+            thread(normalThread, project, { title: "Falcon normal", settledAt: at(5) }),
+            message(normalThread, "normal-msg", "user", "Falcon in normal coding thread 設定", {
+              minute: 4,
+            }),
+            thread(slackThread, project),
+            message(slackThread, "slack-msg", "user", "Falcon from slack user", { minute: 5 }),
+            thread(teamRelayThread, project),
+            message(teamRelayThread, "relay-msg", "user", "Falcon from relay user", { minute: 6 }),
+            thread(botChannelThread, project),
+            message(botChannelThread, "bot-to-bot-msg", "user", "Falcon from another bot", {
+              minute: 7,
+            }),
+            thread(delegateHelperThread, project),
+            message(delegateHelperThread, "delegate-msg", "assistant", "Falcon from delegate", {
+              minute: 8,
+            }),
+            thread(subagentHelperThread, project, { subagentOf: alphaLatest }),
+            message(subagentHelperThread, "subagent-msg", "assistant", "Falcon from subagent", {
+              minute: 9,
+            }),
+            thread(routineThread, project),
+            message(routineThread, "routine-msg", "assistant", "Falcon from routine", {
+              minute: 10,
+            }),
+            thread(proactiveChannelThread, project),
+            message(proactiveChannelThread, "proactive-ch-msg", "assistant", "Falcon proactive", {
+              minute: 11,
+            }),
+            thread(legacyProactiveThread, project),
+            message(legacyProactiveThread, "proactive-legacy-msg", "assistant", "Falcon legacy", {
+              minute: 12,
+            }),
+            thread(archivedBotThread, project, { archivedAt: at(13) }),
+            message(archivedBotThread, "archived-bot-msg", "user", "Falcon archived bot chat", {
+              minute: 13,
+            }),
+            thread(deletedBotThread, project, { deletedAt: at(14) }),
+            message(deletedBotThread, "deleted-bot-msg", "user", "Falcon deleted bot chat", {
+              minute: 14,
+            }),
+            thread(deletedBotOwnerThread, project),
+            message(deletedBotOwnerThread, "deleted-bot-owner-msg", "user", "Falcon deleted bot", {
+              minute: 15,
+            }),
+            thread(deletedProjectBotThread, deletedProject),
+            message(
+              deletedProjectBotThread,
+              "deleted-project-bot-msg",
+              "user",
+              "Falcon deleted project",
+              { minute: 16 },
+            ),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+
+        yield* insertConversation(
+          botAlpha,
+          BOT_T3_CHANNEL,
+          "older",
+          alphaHistory,
+          DateTime.formatIso(at(1)),
+        );
+        yield* insertConversation(
+          botAlpha,
+          BOT_T3_CHANNEL,
+          "main",
+          alphaLatest,
+          DateTime.formatIso(at(2)),
+        );
+        yield* insertConversation(
+          botBeta,
+          BOT_T3_CHANNEL,
+          "main",
+          betaChat,
+          DateTime.formatIso(at(3)),
+        );
+        yield* insertConversation(botAlpha, "slack", "slack:C1:1", slackThread);
+        yield* insertConversation(botAlpha, "team-relay", "dm:other", teamRelayThread);
+        yield* insertConversation(botAlpha, "bot", "bot:beta", botChannelThread);
+        yield* insertConversation(botAlpha, "delegate", delegateHelperThread, delegateHelperThread);
+        yield* insertConversation(botAlpha, BOT_T3_CHANNEL, "subagent-key", subagentHelperThread);
+        yield* insertConversation(
+          botAlpha,
+          BOT_T3_CHANNEL,
+          `routine:r1:${routineThread}`,
+          routineThread,
+        );
+        yield* insertConversation(
+          botAlpha,
+          "proactive",
+          "behaviour:proactive",
+          proactiveChannelThread,
+        );
+        yield* insertConversation(
+          botAlpha,
+          BOT_T3_CHANNEL,
+          "behaviour:proactive",
+          legacyProactiveThread,
+        );
+        yield* insertConversation(botAlpha, BOT_T3_CHANNEL, "archived", archivedBotThread);
+        yield* insertConversation(botAlpha, BOT_T3_CHANNEL, "deleted", deletedBotThread);
+        yield* insertConversation(deletedBot, BOT_T3_CHANNEL, "main", deletedBotOwnerThread);
+        yield* insertConversation(
+          botAlpha,
+          BOT_T3_CHANNEL,
+          "deleted-project",
+          deletedProjectBotThread,
+        );
+
+        // Newer non-bot threads exceeding the default result limit must not crowd out owner bot chats.
+        yield* Effect.forEach(
+          Array.from({ length: 55 }, (_, index) => {
+            const busy = ThreadId.make(`thread:falcon-busy-${index}`);
+            return [
+              thread(busy, project),
+              message(busy, `falcon-busy-${index}`, "user", "falcon falcon falcon", {
+                minute: 20 + (index % 30),
+              }),
+            ];
+          }).flat(),
+          projections.apply,
+          { discard: true },
+        );
+
+        const botResult = yield* search.search({ query: "falcon", botsOnly: true });
+        assert.deepEqual(
+          new Map(botResult.matches.map((match) => [match.threadId, match.botId])),
+          new Map([
+            [alphaHistory, botAlpha],
+            [alphaLatest, botAlpha],
+            [betaChat, botBeta],
+          ]),
+        );
+
+        // Scan path (2-char CJK skips trigrams) enforces the same owner bot chat scope and returns botId.
+        const scanResult = yield* search.search({ query: "設定", botsOnly: true });
+        assert.deepEqual(
+          scanResult.matches.map((match) => ({ threadId: match.threadId, botId: match.botId })),
+          [{ threadId: alphaHistory, botId: botAlpha }],
+        );
+
+        // Normal search stays unchanged and omits botId.
+        const normalResult = yield* search.search({ query: "falcon" });
+        assert.lengthOf(normalResult.matches, 50);
+        assert.isTrue(normalResult.matches.every((match) => match.botId === undefined));
+
+        // searchThreadsWithOlderSettledRows skips older settled rows when botsOnly is true.
+        let olderSettledCalled = false;
+        const wrapped = yield* ThreadSearch.searchThreadsWithOlderSettledRows({
+          request: {
+            query: "falcon",
+            botsOnly: true,
+            olderSettledBefore: DateTime.formatIso(at(30)),
+          },
+          search: search.search,
+          searchOlderSettled: (input) => {
+            olderSettledCalled = true;
+            return search.searchOlderSettled(input);
+          },
+          sql,
+          readThreads: (threadIds) =>
+            projections.readShellSnapshot({ location: "active", threadIds }),
+          latestSequence: Effect.succeed(9),
+        });
+        assert.isFalse(olderSettledCalled);
+        assert.isUndefined(wrapped.threads);
+        assert.isUndefined(wrapped.snapshotSequence);
+        assert.deepEqual(
+          new Map(wrapped.matches.map((match) => [match.threadId, match.botId])),
+          new Map([
+            [alphaHistory, botAlpha],
+            [alphaLatest, botAlpha],
+            [betaChat, botBeta],
+          ]),
+        );
+      }),
+  );
 });
 
 it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
@@ -1046,4 +1406,148 @@ it.effect("searches on the reader worker while the writer is busy", () =>
       );
     }).pipe(Effect.provide(layerFile));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "resolveSearchThreadInput picks worktree, project-root, or override skills and preserves explicit skills",
+  () =>
+    Effect.gen(function* () {
+      const defaultProviderId = ProviderInstanceId.make("claudeAgent");
+      const overrideProviderId = ProviderInstanceId.make("codex");
+      const projectId = ProjectId.make("project:search-skills");
+      const worktreeThreadId = ThreadId.make("thread:search-skills-worktree");
+      const rootThreadId = ThreadId.make("thread:search-skills-root");
+      const providers: ReadonlyArray<ServerProvider> = [
+        {
+          instanceId: defaultProviderId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-05T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [
+            {
+              name: "machine-skill",
+              displayName: "Machine Skill",
+              path: "/skills/machine/SKILL.md",
+              enabled: true,
+            },
+          ],
+          workspaceSnapshots: [
+            {
+              cwd: "/workspace/worktree-a",
+              checkedAt: "2026-11-05T00:00:00.000Z",
+              slashCommands: [],
+              skills: [
+                {
+                  name: "worktree-skill",
+                  displayName: "Worktree Skill",
+                  path: "/workspace/worktree-a/.agents/skills/worktree-skill/SKILL.md",
+                  enabled: true,
+                },
+              ],
+            },
+            {
+              cwd: `/work/${projectId}`,
+              checkedAt: "2026-11-05T00:00:00.000Z",
+              slashCommands: [],
+              skills: [
+                {
+                  name: "project-skill",
+                  displayName: "Project Skill",
+                  path: `/work/${projectId}/.agents/skills/project-skill/SKILL.md`,
+                  enabled: true,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          instanceId: overrideProviderId,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-05T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [
+            {
+              name: "codex-skill",
+              displayName: "Codex Skill",
+              path: "/skills/codex/SKILL.md",
+              enabled: true,
+            },
+          ],
+        },
+      ];
+      const testLayer = Layer.effect(
+        ProviderRegistry.ProviderRegistry,
+        Effect.map(ProviderRegistry.ProviderRegistry, (base) =>
+          ProviderRegistry.ProviderRegistry.of({
+            ...base,
+            getProviders: Effect.succeed(providers),
+          }),
+        ),
+      ).pipe(Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "t3-search-skills-" })));
+
+      yield* Effect.gen(function* () {
+        yield* createProject(projectId);
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const makeThreadEvent = (id: ThreadId, worktreePath: string | null) => {
+          const base = thread(id, projectId);
+          if (base.type !== "thread.created") return base;
+          return {
+            ...base,
+            providerInstanceId: defaultProviderId,
+            payload: {
+              ...base.payload,
+              providerInstanceId: defaultProviderId,
+              modelSelection: { instanceId: defaultProviderId, model: "claude-sonnet-4-5" },
+              worktreePath,
+            },
+          };
+        };
+        yield* projections.apply(makeThreadEvent(worktreeThreadId, "/workspace/worktree-a"));
+        yield* projections.apply(makeThreadEvent(rootThreadId, null));
+
+        const fromWorktree = yield* resolveSearchThreadInput({
+          threadId: worktreeThreadId,
+          query: "Worktree Skill",
+        });
+        assert.deepEqual(fromWorktree.skills, [
+          { name: "worktree-skill", displayName: "Worktree Skill" },
+        ]);
+
+        const fromProjectRoot = yield* resolveSearchThreadInput({
+          threadId: rootThreadId,
+          query: "Project Skill",
+        });
+        assert.deepEqual(fromProjectRoot.skills, [
+          { name: "project-skill", displayName: "Project Skill" },
+        ]);
+
+        const fromOverrideProvider = yield* resolveSearchThreadInput({
+          threadId: rootThreadId,
+          providerInstanceId: overrideProviderId,
+          query: "Codex Skill",
+        });
+        assert.deepEqual(fromOverrideProvider.skills, [
+          { name: "codex-skill", displayName: "Codex Skill" },
+        ]);
+
+        const explicit = yield* resolveSearchThreadInput({
+          threadId: rootThreadId,
+          query: "Legacy",
+          skills: [{ name: "legacy-skill", displayName: "Legacy Skill" }],
+        });
+        assert.deepEqual(explicit.skills, [{ name: "legacy-skill", displayName: "Legacy Skill" }]);
+      }).pipe(Effect.provide(testLayer));
+    }).pipe(Effect.scoped),
 );

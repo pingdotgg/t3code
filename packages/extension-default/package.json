@@ -1,0 +1,23 @@
+{
+  "name": "@t3tools/extension",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./contracts": {
+      "types": "./src/contracts.ts",
+      "import": "./src/contracts.ts"
+    },
+    "./server": {
+      "types": "./src/server.ts",
+      "import": "./src/server.ts"
+    },
+    "./web": {
+      "types": "./src/web.ts",
+      "import": "./src/web.ts"
+    }
+  },
+  "dependencies": {
+    "@t3tools/extension-api": "workspace:*",
+    "effect": "catalog:"
+  }
+}

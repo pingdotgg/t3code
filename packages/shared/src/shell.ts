@@ -82,6 +82,16 @@ function isExplicitCommandPath(command: string, platform: NodeJS.Platform): bool
   return command.includes("/") || (platform === "win32" && command.includes("\\"));
 }
 
+export async function isExecutableFileWithNode(filePath: string): Promise<boolean> {
+  try {
+    if (!(await NodeFS.promises.stat(filePath)).isFile()) return false;
+    await NodeFS.promises.access(filePath, NodeFS.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function resolveSpawnExecutableWithNode(
   command: string,
   platform: NodeJS.Platform,
@@ -96,13 +106,10 @@ async function resolveSpawnExecutableWithNode(
     path.extname,
   );
   const isExecutable = async (candidate: string) => {
+    if (platform !== "win32") return isExecutableFileWithNode(candidate);
     try {
       if (!(await NodeFS.promises.stat(candidate)).isFile()) return false;
-      if (platform === "win32") {
-        return windowsPathExtensions.includes(path.extname(candidate).toUpperCase());
-      }
-      await NodeFS.promises.access(candidate, NodeFS.constants.X_OK);
-      return true;
+      return windowsPathExtensions.includes(path.extname(candidate).toUpperCase());
     } catch {
       return false;
     }
@@ -272,10 +279,20 @@ function envCaptureEnd(name: string): string {
 }
 
 const DEBUG_TRAP_SHELLS = new Set(["bash", "zsh", "sh", "ksh", "ksh93"]);
-const POSIX_CAPTURE_SYNTAX = { assignment: "__T3CODE_PRINTENV=$(", orElse: " || " };
+const POSIX_CAPTURE_SYNTAX = {
+  assignment: "__T3CODE_PRINTENV=$(",
+  orElse: " || ",
+  // Bash can export a nameref even when its target is unset. Other shells may
+  // reject -R. Escape test so a login profile's alias cannot skip set names.
+  unlessUnset: (name: string) => `! \\test -R ${name} 2>/dev/null && \\test -z "\${${name}+x}" || `,
+};
 const PRINTENV_CAPTURE_SYNTAX = new Map(
   [...DEBUG_TRAP_SHELLS, "dash", "ash"].map((shell) => [shell, POSIX_CAPTURE_SYNTAX] as const),
-).set("fish", { assignment: "set -l __T3CODE_PRINTENV (", orElse: "; or " });
+).set("fish", {
+  assignment: "set -l __T3CODE_PRINTENV (",
+  orElse: "; or ",
+  unlessUnset: (name: string) => `not set -q ${name}; or `,
+});
 // Network PATH entries must be probed inside the shell's deadline, away from the desktop thread.
 const PRINTENV_LOOKUP_COMMAND = `/bin/sh -c 'command -v printenv || { [ -n "$1" ] && PATH="$1" command -v printenv; } || printf %s /usr/bin/printenv' t3`;
 
@@ -297,7 +314,7 @@ export function buildEnvironmentCaptureCommand(
       ? inheritedPath.replaceAll("\\", "\\\\").replaceAll("'", "\\'")
       : inheritedPath.replaceAll("'", "'\\''");
   const lookupPrintenv = `${PRINTENV_LOOKUP_COMMAND} '${escapedPath}'`;
-  const { assignment, orElse } = syntax ?? POSIX_CAPTURE_SYNTAX;
+  const { assignment, orElse, unlessUnset } = syntax ?? POSIX_CAPTURE_SYNTAX;
   const resolvePrintenv = `${assignment}${lookupPrintenv}); `;
 
   const capture = names
@@ -327,10 +344,12 @@ export function buildEnvironmentCaptureCommand(
         ].join("; ");
       }
 
+      // A digit-led name is not a shell variable but can still be exported.
+      const guard = /^[0-9]/.test(name) ? "" : unlessUnset(name);
       return [
         `printf '%s\\n' '${envCaptureStart(name)}'`,
         supportsFallback
-          ? `printenv ${name}${orElse}"$__T3CODE_PRINTENV" ${name}${orElse}true`
+          ? `${guard}printenv ${name}${orElse}"$__T3CODE_PRINTENV" ${name}${orElse}true`
           : `printenv ${name} || true`,
         `printf '%s\\n' '${envCaptureEnd(name)}'`,
       ].join("; ");
@@ -494,6 +513,114 @@ const execWindowsEnvironmentProbe = (
     });
   });
 
+// HKEY_LOCAL_MACHINE then HKEY_CURRENT_USER, as in windowsEnvironmentValueCommand.
+const WINDOWS_PATH_REGISTRY_KEYS = [
+  [-0x7ffffffe, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"],
+  [-0x7fffffff, "Environment"],
+] as const;
+const ERROR_FILE_NOT_FOUND = 2;
+const REG_EXPAND_SZ = 2;
+const RRF_NOEXPAND = 0x10000000;
+const RRF_RT_PATH_STRING = 0x6; // REG_SZ | REG_EXPAND_SZ
+
+type RegistryPathValue = { readonly value: string; readonly expand: boolean };
+export type WindowsPathReader = () => Promise<ReadonlyArray<RegistryPathValue>>;
+export const WindowsPathRegistry = Context.Reference<WindowsPathReader | undefined>(
+  "@t3tools/shared/shell/WindowsPathRegistry",
+  { defaultValue: () => undefined },
+);
+
+export function makeWindowsPathReader(
+  loadKoffi: () => Promise<typeof import("koffi")>,
+): WindowsPathReader {
+  const read = async () => {
+    const koffi = await loadKoffi();
+    const getValue = koffi
+      .load("advapi32.dll")
+      .func("__stdcall", "RegGetValueW", "int32", [
+        "intptr_t",
+        "str16",
+        "str16",
+        "uint32",
+        "void *",
+        "void *",
+        "void *",
+      ]);
+    const result: Array<RegistryPathValue> = [];
+    for (const [root, key] of WINDOWS_PATH_REGISTRY_KEYS) {
+      const type = Buffer.alloc(4);
+      const data = Buffer.alloc(128 * 1024);
+      const bytes = Buffer.alloc(4);
+      bytes.writeUInt32LE(data.length);
+      const code = await new Promise<number>((resolve, reject) => {
+        getValue.async(
+          root,
+          key,
+          "Path",
+          RRF_NOEXPAND | RRF_RT_PATH_STRING,
+          type,
+          data,
+          bytes,
+          (error: Error | null, status: number) => (error ? reject(error) : resolve(status)),
+        );
+      });
+      if (code === ERROR_FILE_NOT_FOUND) continue;
+      if (code !== 0) throw new Error("Cannot read the Windows PATH");
+      const value = data.subarray(0, bytes.readUInt32LE()).toString("utf16le");
+      if (!value.endsWith("\0") || value.indexOf("\0") !== value.length - 1) {
+        throw new Error("Unexpected Windows PATH encoding");
+      }
+      result.push({ value: value.slice(0, -1), expand: type.readUInt32LE() === REG_EXPAND_SZ });
+    }
+    return result;
+  };
+  // The timeout can stop waiting, but it cannot cancel a native call. Bound outstanding reads.
+  let pending: ReturnType<typeof read> | undefined;
+  return () =>
+    (pending ??= read().finally(() => {
+      pending = undefined;
+    }));
+}
+
+export const readWindowsRegistryPath = Effect.fn("shell.readWindowsRegistryPath")(function* (
+  env: NodeJS.ProcessEnv,
+) {
+  const read = yield* WindowsPathRegistry;
+  if (read === undefined) return undefined;
+  const values = yield* Effect.tryPromise({
+    try: read,
+    catch: () => "RegistryReadFailed" as const,
+  }).pipe(
+    Effect.timeoutOption(Duration.seconds(1)),
+    Effect.orElseSucceed(() => Option.none()),
+  );
+  if (Option.isNone(values)) return undefined;
+  // Desktop may already have applied a cached shell environment. Expand with the same fresh
+  // launch snapshot the no-profile subprocess receives, including case-insensitive lookup.
+  const inherited = new Map(
+    Object.entries(env).map(([name, value]) => [name.toUpperCase(), value]),
+  );
+  const paths = values.value.map(({ value, expand }) => {
+    if (!expand) return value;
+    // Windows consumes the closing % only for known names. In "100%;%SystemRoot%"
+    // the second % still starts a variable.
+    const parts = value.split("%");
+    let result = parts[0]!;
+    for (let i = 1; i < parts.length; i++) {
+      const name = parts[i]!;
+      const replacement = i + 1 < parts.length ? inherited.get(name.toUpperCase()) : undefined;
+      if (replacement === undefined) {
+        result += `%${name}`;
+      } else {
+        i++;
+        result += replacement + parts[i]!;
+      }
+    }
+    return result;
+  });
+  return [readEnvPath(env), ...paths].filter(Boolean).join(WINDOWS_PATH_DELIMITER) || undefined;
+});
+
 export const readEnvironmentFromWindowsShell = Effect.fn("shell.readEnvironmentFromWindowsShell")(
   function* (
     names: ReadonlyArray<string>,
@@ -501,6 +628,10 @@ export const readEnvironmentFromWindowsShell = Effect.fn("shell.readEnvironmentF
     execFile: typeof execWindowsEnvironmentProbe = execWindowsEnvironmentProbe,
   ) {
     if (names.length === 0) return {};
+    if (!options.loadProfile && names.length === 1 && names[0] === "PATH") {
+      const PATH = yield* readWindowsRegistryPath(yield* HostProcess.Environment);
+      if (PATH !== undefined) return { PATH };
+    }
 
     const command = buildWindowsEnvironmentCaptureCommand(names);
     const args = [

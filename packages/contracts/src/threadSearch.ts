@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import {
+  BotId,
   IsoDateTime,
   MessageId,
   ProjectId,
@@ -43,6 +44,8 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
   hits: Schema.optionalKey(Schema.Int),
   /** The message the snippet is from. Older servers omit it. */
   messageId: Schema.optionalKey(MessageId),
+  /** The bot owning the matched chat, when searched with `botsOnly`. */
+  botId: Schema.optionalKey(BotId),
 });
 export type OrchestrationThreadSearchMatch = typeof OrchestrationThreadSearchMatch.Type;
 

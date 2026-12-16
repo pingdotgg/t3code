@@ -18,6 +18,7 @@ import {
   type AntigravityProfile,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
+  makeAntigravityLoginOutputParser,
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
   antigravityLoginResponse,
@@ -472,9 +473,13 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         const userHome = path.join(temporaryDirectory, "home");
         const profileDirectory = path.join(temporaryDirectory, "profile");
         const userGemini = path.join(userHome, ".gemini");
-        yield* fs.makeDirectory(path.join(userGemini, "config"), { recursive: true });
+        yield* fs.makeDirectory(path.join(userGemini, "config", "rules"), { recursive: true });
         yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "global agents rule");
         yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
+        yield* fs.writeFileString(
+          path.join(userGemini, "config", "rules", "custom.md"),
+          "global custom rule",
+        );
         yield* fs.writeFileString(
           path.join(userGemini, "config", "skills.json"),
           JSON.stringify({ entries: [{ path: "/tmp/shared-skills" }] }),
@@ -487,16 +492,26 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         expect(yield* fs.readLink(path.join(profileDirectory, "GEMINI.md"))).toBe(
           path.join(userGemini, "GEMINI.md"),
         );
+        expect(yield* fs.readLink(path.join(profileDirectory, "config", "rules"))).toBe(
+          path.join(userGemini, "config", "rules"),
+        );
         expect(yield* fs.readLink(path.join(profileDirectory, "config", "skills.json"))).toBe(
           path.join(userGemini, "config", "skills.json"),
         );
 
         yield* fs.remove(path.join(userGemini, "AGENTS.md"));
+        yield* fs.remove(path.join(userGemini, "config", "rules"), { recursive: true });
         yield* fs.remove(path.join(userGemini, "config", "skills.json"));
         yield* fs.remove(path.join(profileDirectory, "GEMINI.md"));
         yield* fs.writeFileString(path.join(profileDirectory, "GEMINI.md"), "profile's own rule");
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.exists(path.join(profileDirectory, "AGENTS.md"))).toBe(false);
+        expect(
+          yield* fs.readLink(path.join(profileDirectory, "config", "rules")).pipe(
+            Effect.as(true),
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+          ),
+        ).toBe(false);
         expect(yield* fs.exists(path.join(profileDirectory, "config", "skills.json"))).toBe(false);
         expect(yield* fs.readFileString(path.join(profileDirectory, "GEMINI.md"))).toBe(
           "profile's own rule",
@@ -517,9 +532,13 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       const profileGemini = path.join(profileDirectory, "GEMINI.md");
       const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
       const userSkillsJson = path.join(userGemini, "config", "skills.json");
-      yield* fs.makeDirectory(path.join(userGemini, "config"), { recursive: true });
+      yield* fs.makeDirectory(path.join(userGemini, "config", "rules"), { recursive: true });
       yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "global agents rule");
       yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
+      yield* fs.writeFileString(
+        path.join(userGemini, "config", "rules", "custom.md"),
+        "global custom rule",
+      );
       yield* fs.writeFileString(userSkillsJson, '{"entries":[]}');
       const profileMcpConfig = path.join(profileDirectory, "config", "mcp_config.json");
       yield* fs.makeDirectory(path.dirname(profileMcpConfig), { recursive: true });
@@ -530,6 +549,9 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       expect(yield* fs.readFileString(profileMcpConfig)).toBe("{}");
       expect(yield* fs.readFileString(profileAgents)).toBe("global agents rule");
       expect(yield* fs.readFileString(profileGemini)).toBe("global gemini rule");
+      expect(
+        yield* fs.readFileString(path.join(profileDirectory, "config", "rules", "custom.md")),
+      ).toBe("global custom rule");
       expect(yield* fs.readFileString(profileSkillsJson)).toBe('{"entries":[]}');
 
       yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "edited agents rule");
@@ -652,5 +674,74 @@ describe("resolveAntigravityAuthenticateMethod", () => {
     if (resolved._tag !== "Unsupported") return;
     expect(resolved.detail).toContain("Google account");
     expect(resolved.detail).toContain("Settings");
+  });
+});
+
+describe("makeAntigravityLoginOutputParser", () => {
+  // `agy login --no-browser` 1.5.30: the link, then after the code the plan list and an open prompt.
+  const loginLink =
+    "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=test" +
+    "&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code" +
+    "&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fflexible-api&state=test-state";
+  const linkOutput = `Open this URL in a browser to sign in with Google:\n\n  ${loginLink}\n`;
+  const planOutput =
+    "\nSelect a plan for person@example.com:\n" +
+    "  1. Google AI Pro (personal)\n" +
+    "  2. Gemini Enterprise (example-project, global)\n" +
+    "Enter plan number (1-2, or q to cancel): ";
+
+  it("reports the link, then the plan list once the CLI waits for a number", () => {
+    const parse = makeAntigravityLoginOutputParser();
+    expect(parse(linkOutput)).toEqual([{ _tag: "AuthorizationUrl", url: loginLink }]);
+    expect(parse(planOutput)).toEqual([
+      {
+        _tag: "PlanChoice",
+        choice: {
+          account: "person@example.com",
+          plans: [
+            { number: 1, label: "Google AI Pro (personal)" },
+            { number: 2, label: "Gemini Enterprise (example-project, global)" },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("assembles output split anywhere, including inside the prompt", () => {
+    const parse = makeAntigravityLoginOutputParser();
+    const text = linkOutput + planOutput;
+    const events = [];
+    for (let index = 0; index < text.length; index += 7) {
+      events.push(...parse(text.slice(index, index + 7)));
+    }
+    expect(events.map((event) => event._tag)).toEqual(["AuthorizationUrl", "PlanChoice"]);
+  });
+
+  it("asks again with the same plans after an invalid selection", () => {
+    const parse = makeAntigravityLoginOutputParser();
+    parse(planOutput);
+    const again = parse(
+      'Invalid selection "9". Enter a number between 1 and 2, or q to cancel.\n' +
+        "Enter plan number (1-2, or q to cancel): ",
+    );
+    expect(again).toHaveLength(1);
+    expect(again[0]?._tag === "PlanChoice" && again[0].choice.plans).toHaveLength(2);
+  });
+
+  it("waits for the prompt before offering plans", () => {
+    const parse = makeAntigravityLoginOutputParser();
+    expect(parse("\nSelect a plan for person@example.com:\n  1. Google AI Pro\n")).toEqual([]);
+  });
+
+  it("reads the `agy acp --login` link and reports an account without plans", () => {
+    const parse = makeAntigravityLoginOutputParser();
+    expect(parse(`Open this link in a browser to log in with Google:\n\n  ${loginLink}\n`)).toEqual(
+      [{ _tag: "AuthorizationUrl", url: loginLink }],
+    );
+    expect(
+      parse(
+        "Error: no plan found for this account; launch 'antigravity' for other billing options\n",
+      ),
+    ).toEqual([{ _tag: "NoPlan" }]);
   });
 });

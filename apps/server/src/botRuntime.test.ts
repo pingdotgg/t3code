@@ -20,6 +20,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import type * as BotChannel from "./bots/BotChannel.ts";
+import * as BotWriteWindows from "./bots/BotWriteWindows.ts";
 import * as BotRuntime from "./botRuntime.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
@@ -74,6 +75,7 @@ it.live("a finished bot turn reaches the Team Relay channel through the server's
             get: () => Effect.succeedNone,
           }),
           McpProviderSessions.layer,
+          BotWriteWindows.layer,
           ServerSettings.layerTest({ botsEnabled: true }),
           NodeCrypto.layer,
           NodeCrypto.layerDigest,

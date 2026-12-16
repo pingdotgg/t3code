@@ -45,12 +45,13 @@ function ResumeButton(props: {
   readonly composerRef: ComposerHandleRef;
   readonly persistSettings: () => Promise<AtomCommandResult<void, unknown>>;
 }) {
-  const { onResume } = useComposerResume({
+  const { onResume, onStopAndSwitch } = useComposerResume({
     environmentId: EnvironmentId.make("environment:test"),
     routeThreadKey: "environment:test:thread:a",
     currentRouteThreadKeyRef: { current: "environment:test:thread:a" },
     activeThread: { id: threadA } as never,
     resumableRunId: RunId.make("run:interrupted"),
+    stopAndSwitchRunId: RunId.make("run:refused"),
     hasHeldQueuedRuns: false,
     canResume: true,
     isSendBusy: false,
@@ -66,9 +67,14 @@ function ResumeButton(props: {
     setThreadError: () => undefined,
   });
   return (
-    <button type="button" onClick={() => void onResume()}>
-      Resume
-    </button>
+    <>
+      <button type="button" onClick={() => void onResume()}>
+        Resume
+      </button>
+      <button type="button" onClick={() => void onStopAndSwitch()}>
+        Stop and switch
+      </button>
+    </>
   );
 }
 
@@ -89,5 +95,25 @@ it("continues on the resumed thread's model after the composer moves to another 
     threadId: threadA,
     manualContinuationOfRunId: "run:interrupted",
     modelSelection: threadAModel,
+  });
+});
+
+it("stop and switch resends the refused run and lets the server stop background work", async () => {
+  const { startedTurn } = setup();
+  const composerRef: ComposerHandleRef = { current: composerShowing(threadBModel) };
+  await using screen = await render(
+    <ResumeButton
+      composerRef={composerRef}
+      persistSettings={async () => AsyncResult.success(undefined)}
+    />,
+  );
+
+  await screen.getByRole("button", { name: "Stop and switch" }).click();
+
+  expect(await startedTurn.promise).toMatchObject({
+    threadId: threadA,
+    manualContinuationOfRunId: "run:refused",
+    modelSelection: threadBModel,
+    stopBackgroundWork: true,
   });
 });

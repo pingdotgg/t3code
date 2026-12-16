@@ -3,7 +3,7 @@ import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { TEAM_RELAY_BUILT_IN, type EnvironmentId, type TeamRelayStatus } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, useMessages, msg } from "gt-react";
+import { T, useGT, useLocale, useMessages, msg } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -15,6 +15,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
+import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -156,6 +157,11 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
               onCheckAgain={status.refresh}
               failure={failure}
             />
+            <TruSphereConnectionRow
+              environmentId={environmentId}
+              status={current}
+              onReturn={status.refresh}
+            />
             {current.state === "unbound" ? (
               <>
                 <TruSphereSignInRow environmentId={environmentId} onReturn={status.refresh} />
@@ -165,8 +171,62 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
           </>
         )}
       </SettingsSection>
-      {current?.state === "connected" ? <CommsLinkSection /> : null}
+      {current?.state === "connected" ? (
+        <>
+          <PresenceSection />
+          <CommsLinkSection />
+        </>
+      ) : null}
     </>
+  );
+}
+
+/** What others see of this person: their status and how far they've read. */
+function PresenceSection() {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsSection title={gt`Presence and read receipts`}>
+      <SettingsRow
+        serverScoped
+        {...setting("messaging-presence")}
+        title={gt`Do Not Disturb`}
+        settingKeys={["messagingDoNotDisturb"]}
+        description={
+          settings.messagingDoNotDisturbFromStatus === null
+            ? gt`Others see you as busy, and Messaging doesn't notify you.`
+            : gt`On until your status clears. Others see you as busy, and Messaging doesn't notify you.`
+        }
+        control={
+          <ScopedSwitch
+            settingKeys={["messagingDoNotDisturb"]}
+            checked={settings.messagingDoNotDisturb}
+            onCheckedChange={(checked) =>
+              updateSettings({ messagingDoNotDisturb: Boolean(checked) })
+            }
+            aria-label={gt`Do Not Disturb`}
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
+        title={gt`Send read receipts`}
+        settingKeys={["messagingReadReceipts"]}
+        description={gt`Show people when you've read their messages. Turning this off also hides when they've read yours.`}
+        control={
+          <ScopedSwitch
+            settingKeys={["messagingReadReceipts"]}
+            checked={settings.messagingReadReceipts}
+            onCheckedChange={(checked) =>
+              updateSettings({ messagingReadReceipts: Boolean(checked) })
+            }
+            aria-label={gt`Send read receipts`}
+          />
+        }
+      />
+    </SettingsSection>
   );
 }
 
@@ -274,6 +334,95 @@ function TruSphereSignInRow({
     >
       <div className="px-4 pb-3">
         <TruSphereSignIn environmentId={environmentId} onReturn={onReturn} onSignedIn={onReturn} />
+      </div>
+    </SettingsRow>
+  );
+}
+
+/**
+ * This server's TruSphere binding, which signed calls to TruSphere need. A server signed in to
+ * Messaging before the binding existed, or whose bind failed, connects here without signing out.
+ */
+function TruSphereConnectionRow({
+  environmentId,
+  status,
+  onReturn,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly status: TeamRelayStatus;
+  readonly onReturn: () => void;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const binding = status.truSphereBinding;
+  if (settings.teamRelayTruSphereUrl === "" || binding === undefined) return null;
+  const connected = binding.state === "bound";
+  const expires =
+    binding.expiresAt === null
+      ? null
+      : new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(binding.expiresAt);
+  const description = connected
+    ? expires === null
+      ? gt`This server can reach TruSphere for you.`
+      : gt`This server can reach TruSphere for you until ${{ date: expires }}. It renews on its own.`
+    : binding.state === "expired"
+      ? gt`The connection expired. Connect again to keep using TruSphere here.`
+      : binding.state === "key-changed"
+        ? gt`This server's key changed since it connected. Connect again.`
+        : binding.state === "trusphere-changed"
+          ? gt`The TruSphere URL changed since this server connected. Connect again.`
+          : gt`Features that use TruSphere need this server to be connected. You stay signed in to Messaging.`;
+  const failure = binding.lastFailure;
+  const failureText =
+    connected || failure === null
+      ? null
+      : failure.step === "relay"
+        ? failure.reason === "unreachable"
+          ? gt`The last try failed: Messaging couldn't be reached.`
+          : gt`The last try failed: Messaging wouldn't vouch for this server (${{ code: failure.code ?? `HTTP ${failure.status ?? "?"}` }}).`
+        : failure.reason === "refused"
+          ? gt`The last try failed: TruSphere refused it (${{ code: failure.code ?? `HTTP ${failure.status ?? "?"}` }}).`
+          : failure.reason === "unreachable"
+            ? gt`The last try failed: TruSphere couldn't be reached.`
+            : failure.reason === "no-trusphere-url"
+              ? gt`The last try failed: no TruSphere URL was set.`
+              : failure.reason === "no-relay-key"
+                ? gt`The last try failed: this server had no Messaging key yet.`
+                : gt`The last try failed.`;
+  return (
+    <SettingsRow
+      {...setting("trusphere-connection")}
+      data-testid="trusphere-connection"
+      title={gt`TruSphere connection`}
+      status={
+        connected ? (
+          <Badge variant="success">
+            <T>Connected</T>
+          </Badge>
+        ) : (
+          <Badge variant="warning">
+            <T>Not connected</T>
+          </Badge>
+        )
+      }
+      description={description}
+    >
+      <div className="flex flex-col gap-2 px-4 pb-3">
+        {failureText ? (
+          <p className="text-destructive text-xs" role="alert">
+            {failureText}
+          </p>
+        ) : null}
+        {connected ? null : (
+          <TruSphereSignIn
+            environmentId={environmentId}
+            onReturn={onReturn}
+            onSignedIn={onReturn}
+            truSphereOnly
+          />
+        )}
       </div>
     </SettingsRow>
   );

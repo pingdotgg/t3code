@@ -46,6 +46,10 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
+import {
+  capturePrivateBotOwnershipDeps,
+  checkPrivateEnvironmentAccess,
+} from "../privateBotEnvironment.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
 /** What the thread there starts with, unless the move names its own. */
@@ -204,6 +208,16 @@ const make = Effect.gen(function* () {
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
+  const ownershipDeps = yield* capturePrivateBotOwnershipDeps;
+
+  const assertPrivateOwner = (environmentId: EnvironmentId) =>
+    checkPrivateEnvironmentAccess(environmentId, ownershipDeps).pipe(
+      Effect.flatMap((denial) =>
+        denial === undefined
+          ? Effect.void
+          : Effect.fail(new ThreadHandoffError({ reason: "refused", message: denial.message })),
+      ),
+    );
 
   /** The thread's agent, acting on its own behalf there through the link. */
   const scopeFor = (thread: {
@@ -486,17 +500,18 @@ const make = Effect.gen(function* () {
         Effect.flatMap((records) =>
           DateTime.now.pipe(
             Effect.map((now) => {
-              const messages: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+              const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
                 role: "assistant",
                 text,
                 createdAt: DateTime.formatIso(now),
               }));
-              let bytes = messages.reduce(
+              const messages: Array<OrchestratorMcpImportedMessage> = [];
+              let bytes = chunks.reduce(
                 (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
                 0,
               );
               for (const message of records.messages.toReversed()) {
-                if (messages.length === 2_000) break;
+                if (messages.length + chunks.length === 2_000) break;
                 if (
                   message.streaming ||
                   message.notification !== undefined ||
@@ -512,6 +527,12 @@ const make = Effect.gen(function* () {
                 bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
                 if (bytes > 4 * 1024 * 1024) break;
                 messages.push(imported);
+              }
+              if (chunks.length > 0) {
+                // Both import budgets favor recent messages. Keep the last exchange after the reports.
+                const user = messages.findIndex((message) => message.role === "user");
+                const assistant = messages.findIndex((message) => message.role === "assistant");
+                messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
               }
               return messages.reverse();
             }),
@@ -603,6 +624,7 @@ const make = Effect.gen(function* () {
     if (uncertain) recovering.set(threadId, handoff.handoffId);
     const scope = scopeFor(thread);
     const result = yield* Effect.gen(function* () {
+      yield* assertPrivateOwner(handoff.environmentId);
       const projectId = yield* remoteProject(
         scope,
         handoff.environmentId,
@@ -693,6 +715,9 @@ const make = Effect.gen(function* () {
                 ),
                 Effect.catch(orSentBundle),
               );
+      if (packed !== undefined) {
+        yield* assertPrivateOwner(handoff.environmentId);
+      }
       const uploaded =
         packed === undefined
           ? undefined
@@ -749,6 +774,7 @@ const make = Effect.gen(function* () {
           )
         : importWith(importArgs);
       // Persist the fence before sending an import whose reply may be lost.
+      yield* assertPrivateOwner(handoff.environmentId);
       if (handoff.confirmingImport !== true) {
         yield* setHandoff(
           threadId,
@@ -767,11 +793,21 @@ const make = Effect.gen(function* () {
       const reply = yield* Effect.result(importThere);
       if (reply._tag === "Success") return reply.success;
       if (reply.failure.code !== "orchestration_error") {
+        // When confirming a previously sent import, a local ownership loss never reached the peer
+        // and cannot prove no import landed; keep recovering until the assigned owner signs back in.
+        if (
+          handoff.confirmingImport === true &&
+          (yield* checkPrivateEnvironmentAccess(handoff.environmentId, ownershipDeps)) !== undefined
+        ) {
+          uncertain = true;
+          return yield* fromRemote(reply.failure);
+        }
         // A retried import returns the thread an earlier one created, so a refusal means none landed.
         uncertain = false;
         return yield* fromRemote(reply.failure);
       }
       uncertain = true;
+      yield* assertPrivateOwner(handoff.environmentId);
       return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
     }).pipe(Effect.scoped, Effect.result);
     if (result._tag === "Failure") {
@@ -863,6 +899,17 @@ const make = Effect.gen(function* () {
         (link) =>
           Effect.gen(function* () {
             const destination = { environmentId: link.environmentId, label: link.label };
+            const ownershipDenial = yield* checkPrivateEnvironmentAccess(
+              link.environmentId,
+              ownershipDeps,
+            );
+            if (ownershipDenial !== undefined) {
+              return {
+                ...destination,
+                projectId: null,
+                reason: ownershipDenial.message,
+              };
+            }
             if (link.status !== "reachable" || link.access === "read-only") {
               return {
                 ...destination,
@@ -1004,6 +1051,9 @@ const make = Effect.gen(function* () {
           message: "Asking to move a thread requires an active run of that thread's own agent.",
         });
       }
+      if (input.environmentId !== undefined) {
+        yield* assertPrivateOwner(input.environmentId);
+      }
       const suggested =
         input.environmentId === undefined
           ? undefined
@@ -1079,6 +1129,7 @@ const make = Effect.gen(function* () {
           message: "That environment is not linked.",
         });
       }
+      yield* assertPrivateOwner(input.environmentId);
       // The project the agent named holds only for the machine it suggested.
       const projectHint =
         input.projectId ??
@@ -1274,18 +1325,11 @@ const make = Effect.gen(function* () {
   const start_: ThreadHandoff["Service"]["start_"] = () =>
     forkParked(
       Effect.gen(function* () {
-        const snapshot = yield* projections.getShellSnapshot().pipe(Effect.option);
+        const snapshot = yield* projections.getPendingHandoffSnapshot().pipe(Effect.option);
         // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
         yield* Effect.forEach(
-          Option.match(snapshot, {
-            onNone: () => [],
-            onSome: (shells) =>
-              shells.threads.filter(
-                (shell) =>
-                  shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
-              ),
-          }),
-          (shell) => settle(shell.id).pipe(Effect.forkIn(handoffs)),
+          Option.getOrUndefined(snapshot)?.threadIds ?? [],
+          (threadId) => settle(threadId).pipe(Effect.forkIn(handoffs)),
           { discard: true },
         );
         // Turns that ended from the snapshot on, during that sweep included, still settle.

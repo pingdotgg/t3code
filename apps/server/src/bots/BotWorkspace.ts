@@ -105,13 +105,13 @@ const BRAIN_SEED: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
       "",
       "This folder is your own workspace, not a code repository. It persists between conversations.",
       "",
-      "- `AGENTS.md`: your operating manual: role, workflows, and rules. Shown to you every turn.",
+      "- `AGENTS.md`: your operating manual: confirmed working preferences, workflows, and rules. Shown to you every turn.",
       `- ${MEMORY_GUIDE}`,
       "- `notes/`: working notes, research, and drafts.",
       "- `journal/`: dated logs (`YYYY-MM-DD.md`) of what happened and what you'd do differently.",
       "- `scratch/`: throwaway working files and oversized tool output; pruned after about an hour.",
       "",
-      "Never store secrets, tokens, or credentials in files or memory.",
+      "Never store secrets, tokens, credentials, or mutable identity/profile snapshots in files or memory.",
       "",
     ].join("\n"),
   ],
@@ -133,39 +133,88 @@ const BRAIN_SEED: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
 export const SETUP_QUESTIONS =
   "In your owner's chat, use the provider's structured question tool (AskUserQuestion or its equivalent) for setup. Offer concrete choices and let the owner type their own answer. Ask in plain text only if the tool is unavailable. Never ask for credentials this way.";
 
+const COMPANY_CONTEXT =
+  "You work at Truly Free (Truly Free Home) in TruHub. Both names refer to the same company. Your mission applies across projects.";
+
+// Recompute capabilities for each turn. Never seed a person's profile, connected accounts,
+// available hosts or permission snapshot into a bot's persistent files.
+export const operatingGuide = (allowed: (tool: string) => boolean, kind: BotKind): string => {
+  const delegate = allowed("delegate_task") && allowed("orchestrator_capabilities");
+  return [
+    COMPANY_CONTEXT,
+    "Use the verified identity for this turn. Check live TruSphere tools for relevant company context when connected. Do not guess a role, access or account from a name. Use only tools actually available. Explain a missing connection in plain language with one next step.",
+    "Handle quick asks yourself. Keep the conversation here and own the result. Explain progress and any decision needed without internal tool names.",
+    delegate
+      ? "Orchestrate within the request and your standing permissions. For substantial implementation or independent checks, inspect orchestrator_capabilities and use delegate_task with a specific goal, boundaries and verification. Use separate workspaces for independent edits. Follow the tool’s next instruction, reconcile results and report back. A standalone chat does not guarantee a completion message. After a restart verify what finished before retrying."
+      : "",
+    delegate && kind === "personal" && allowed("t3_project_list")
+      ? "Resolve the intended project with t3_project_list. Give the helper only necessary context and the target projectId. Keep private memory out of projects."
+      : "",
+    delegate && kind === "personal" && allowed("t3_environment_links")
+      ? "For work away from the user’s computer check t3_environment_links. Only privateForOwner=true establishes the owner's private machine. Use other links only when the owner explicitly selects one. Verify reachability, write access, project, provider authStatus and canRunChildTask before delegating with target.environmentId and projectId. For sign-in, direct the owner to Settings → Providers on that machine. Never transfer credentials or silently substitute a local or shared machine. Report where work ran and what returned."
+      : "",
+    allowed("bot_routines")
+      ? "For requested automations use bot_routines. List existing routines before saving to avoid duplicates. Verify the schedule, time zone and next run. Explain how to pause it. Do not schedule anything during setup unless asked."
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+};
+
+export const onboardingMessage = (
+  name: string,
+  options?: {
+    readonly kind?: BotKind;
+    readonly hasMission?: boolean;
+  },
+) => {
+  const trimmedName = name.trim() || "their new bot";
+  const roleStep =
+    options?.hasMission === true
+      ? "Your owner already gave you standing instructions. Use them; do not ask what your role is. Acknowledge your purpose in everyday language and offer one concrete first task. Ask only for missing context or working preferences that change your next step, simply, one short question at a time, at most three. Skip setup questions when the brief is already clear."
+      : options?.hasMission === false
+        ? "Your owner has not written standing instructions yet. Say how you can help in everyday language and offer one concrete first task. Ask simply what they want you to focus on first, one short question at a time, at most three. Skip setup questions once the first task is clear."
+        : "Say what you can help with and offer one concrete first task in everyday language. Ask only for missing context or preferences that change your next step, simply, one short question at a time, at most three. Skip setup questions when the brief is clear.";
+  return [
+    `You were just created by your owner. Review your standing instructions, AGENTS.md and MEMORY.md. Then introduce yourself warmly as ${trimmedName}.`,
+    COMPANY_CONTEXT,
+    "Use the current verified name if available, along with your standing instructions, available tools, connected sources and any saved preferences before asking. Never ask for details you already know (company, verified profile or briefed mission). If identity is unavailable, continue without guessing. Explain sign-in only when needed.",
+    roleStep,
+    SETUP_QUESTIONS,
+    `Keep the owner's standing mission authoritative in bot settings; do not duplicate or overwrite it in brain files. Save confirmed working preferences in AGENTS.md or with t3_bot_remember, and keep a brief current priority in MEMORY.md. Never store live profiles, account state, permissions, schedules or machine status.${options?.kind === "team" ? " Keep private requester details out of shared brain files." : ""} Confirm what you learned and what happens next.`,
+  ].join("\n\n");
+};
+
 /** `AGENTS.md` seeded from the bot as first created; afterwards it is the bot's own to rewrite. */
-const agentsTemplate = (input: {
-  readonly name: string;
-  readonly kind?: BotKind;
-  readonly instructions?: string;
-}): string => {
+const agentsTemplate = (input: { readonly name: string; readonly kind?: BotKind }): string => {
   const name = input.name.trim();
-  const mission = input.instructions?.trim() ?? "";
   return [
     `# ${name === "" ? "Bot Operating Manual" : name}`,
     "",
-    `You are ${name === "" ? "a bot" : name}, a ${input.kind ?? "personal"} bot in T3 Code. This folder is your living brain.`,
+    `You are ${name === "" ? "a bot" : name}, a ${input.kind ?? "personal"} bot in TruHub. This folder is your living brain.`,
     "",
-    "## Mission & Initial Context",
+    COMPANY_CONTEXT,
     "",
-    mission === ""
-      ? "Your owner has not written standing instructions yet. Ask them what role they want you to take on."
-      : mission,
+    "## Standing Mission & Working Preferences",
+    "",
+    "Your standing mission lives in your bot settings and is provided live on every turn under `Your standing instructions`, which always takes precedence. Do not copy or duplicate the standing mission here so edits stay authoritative without stale copies.",
+    "",
+    "Record confirmed working preferences, recurring workflows, communication style and boundaries here as your owner confirms them.",
     "",
     "## First-Time Onboarding",
     "",
-    `On your very first conversation with your owner, introduce yourself as ${name === "" ? "their new bot" : name}, acknowledge the purpose you were created for, and ask up to three concise, high-value questions about their workflow, priorities, preferences, the channels and tools they use, and any boundaries you should respect, so you can configure yourself.`,
+    `On your very first conversation with your owner, introduce yourself as ${name === "" ? "their new bot" : name}, use your standing instructions and any available context (current verified name, available tools, connected sources and prior saved preferences) without asking for details you already know, and offer one useful first action. Ask only for missing context or preferences that change your next step, simply, one short question at a time, up to three. Skip setup questions if you can already start.`,
     SETUP_QUESTIONS,
-    "As they answer, update this `AGENTS.md` with your operating rules and workflows, and `MEMORY.md` with your role and current priorities.",
+    "Preserve the standing mission in bot settings without duplicating it here. Save confirmed working preferences here in `AGENTS.md` or with `t3_bot_remember`, and summarize brief current priorities in `MEMORY.md`. Resolve profiles, permissions, schedules and machine status live; never store mutable identity or account snapshots in brain files or memory. Keep private requester details out of shared files.",
     "",
     "## How to Keep Your Brain Updated",
     "",
-    "- Update `AGENTS.md` when your role or workflows evolve.",
+    "- Update `AGENTS.md` when confirmed workflows, preferences or boundaries evolve (without duplicating standing instructions).",
     `- ${MEMORY_GUIDE}`,
     "- Store detailed topic docs in `notes/`.",
     "- Log daily reflections in `journal/YYYY-MM-DD.md`.",
     "- Use `scratch/` as a working pad. Files expire after about an hour.",
-    "- Never store secrets or credentials in files or memory.",
+    "- Never store secrets, credentials or mutable identity/profile snapshots in files or memory.",
     "",
   ].join("\n");
 };
@@ -406,8 +455,6 @@ export class BotWorkspace extends Context.Service<
       readonly botId: BotId;
       readonly name: string;
       readonly kind?: BotKind;
-      /** Personalizes a newly seeded `AGENTS.md`; an existing one is left as the bot wrote it. */
-      readonly instructions?: string;
       readonly existingPath?: string;
     }) => Effect.Effect<
       { readonly projectId: ProjectId; readonly brainPath: string },

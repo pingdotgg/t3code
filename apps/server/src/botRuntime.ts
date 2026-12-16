@@ -8,6 +8,7 @@ import * as BotActivity from "./bots/BotActivity.ts";
 import * as BotBehaviourRunner from "./bots/BotBehaviourRunner.ts";
 import * as BotChannel from "./bots/BotChannel.ts";
 import * as BotGateway from "./bots/BotGateway.ts";
+import * as BotSecretUse from "./bots/BotSecretUse.ts";
 import * as BotRoutines from "./bots/BotRoutines.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as ForkDefaultBots from "./bots/ForkDefaultBots.ts";
@@ -38,6 +39,8 @@ const layerBotService = BotService.layer.pipe(
       ),
       BotThreads.layerWithProjections,
       BotGateway.layerLive,
+      // The same instance turn start fills, by layer memoization: turning a bot off ends its use.
+      BotSecretUse.layer,
       ProjectionStoreV2.layer,
       ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
     ),

@@ -359,9 +359,10 @@ export function antigravityUsageEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: caBundlePath }
       : {}),
-    ...(home === undefined ? {} : { HOME: home, USERPROFILE: home }),
-    // The session's storage hint, so the read uses the same store: a token file where the CLI
-    // honors the hint, else the keyring entry every profile shares.
+    ...(home === undefined
+      ? {}
+      : { HOME: home, USERPROFILE: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" }),
+    // Keep the older storage hint for runtimes that predate AGY_CLI_FORCE_FILE_TOKEN_STORAGE.
     SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
@@ -399,6 +400,11 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   for (const [link, target, type] of [
     [links[0], targets[0], directoryType],
     [links[1], targets[1], directoryType],
+    [
+      path.join(input.profileDirectory, "config", "rules"),
+      path.join(userGemini, "config", "rules"),
+      directoryType,
+    ],
     // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.
     ...(input.platform === "win32"
       ? []
@@ -747,6 +753,85 @@ export function antigravityLoginResponse(
     return undefined;
   }
   return value;
+}
+
+/** One row of the plan list `agy login` prints after Google sign-in. */
+export interface AntigravityPlanOption {
+  readonly number: number;
+  readonly label: string;
+}
+
+export interface AntigravityPlanChoice {
+  readonly account: string;
+  readonly plans: ReadonlyArray<AntigravityPlanOption>;
+}
+
+export type AntigravityLoginOutputEvent =
+  | { readonly _tag: "AuthorizationUrl"; readonly url: string }
+  | { readonly _tag: "PlanChoice"; readonly choice: AntigravityPlanChoice }
+  | { readonly _tag: "NoPlan" };
+
+const maxLoginOutputBuffer = 64 * 1024;
+const maxPlanOptions = 32;
+const planHeaderPattern = /^Select a plan for (.{1,512}):$/;
+const planRowPattern = /^ {2}(\d{1,2})\. (\S.{0,511})$/;
+// `agy login` leaves this prompt on an open line while it waits for the number.
+const planPromptPattern = /^Enter plan number \(1-(\d{1,2}), or q to cancel\): ?$/;
+
+/**
+ * Reads `agy login --no-browser` (1.5.29+) and `agy acp --login` output. The unified login prints
+ * the Google link, reads the code, then lists the account's plans ("Select a plan for %s:",
+ * "  %d. %s") and waits at "Enter plan number (1-%d, or q to cancel): " for the number. Strings are
+ * the 1.5.30 binary's `main.selectUnifiedPlan` format strings.
+ */
+export function makeAntigravityLoginOutputParser() {
+  let buffer = "";
+  let account: string | undefined;
+  let plans: AntigravityPlanOption[] = [];
+  let collecting = false;
+  return (text: string): ReadonlyArray<AntigravityLoginOutputEvent> => {
+    const events: AntigravityLoginOutputEvent[] = [];
+    buffer += text;
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    if (buffer.length > maxLoginOutputBuffer) buffer = "";
+    for (const rawLine of lines) {
+      const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+      const trimmed = line.trim();
+      if (trimmed.startsWith("https://accounts.google.com/")) {
+        events.push({ _tag: "AuthorizationUrl", url: trimmed });
+        continue;
+      }
+      const header = planHeaderPattern.exec(trimmed);
+      if (header) {
+        account = header[1]!.trim();
+        plans = [];
+        collecting = true;
+        continue;
+      }
+      const row = collecting ? planRowPattern.exec(line) : null;
+      if (row) {
+        const label = row[2]!.trim();
+        if (plans.length < maxPlanOptions && label) {
+          plans.push({ number: Number(row[1]), label });
+        }
+        continue;
+      }
+      if (trimmed !== "") collecting = false;
+      if (/no plan found for this account/i.test(trimmed)) events.push({ _tag: "NoPlan" });
+    }
+    const prompt = planPromptPattern.exec(buffer.replace(/^\r/, ""));
+    if (prompt && account !== undefined && plans.length > 0) {
+      buffer = "";
+      collecting = false;
+      const highest = Number(prompt[1]);
+      events.push({
+        _tag: "PlanChoice",
+        choice: { account, plans: plans.filter((plan) => plan.number <= highest) },
+      });
+    }
+    return events;
+  };
 }
 
 export function makeAntigravityStdoutTransform(

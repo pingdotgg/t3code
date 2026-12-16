@@ -31,6 +31,21 @@ A managed policy lets an administrator set defaults, lock settings, and restrict
 
 `schemaVersion` and `organization` are required. Locked controls display your organization name and optional `supportUrl` in Settings.
 
+## Assign a private machine to a personal bot
+
+First provision an isolated machine for the owner. Link it in TruHub and sign in to the provider on that machine. On the computer running the personal bot, add this top-level field to the managed policy using the linked environment ID and the owner's TruSphere person ID.
+
+```json
+{
+  "privateBotEnvironment": {
+    "environmentId": "linked-environment-id",
+    "ownerPersonId": "trusphere-person-id"
+  }
+}
+```
+
+This setting identifies an existing machine for automatic selection. It cannot create a VM, grant access, or guarantee isolation. Only assign a machine reserved for that person. Shared bot computers and other links require an explicit choice from the owner. The server checks the active TruSphere identity again before forwarding and requires a confirmed provider sign-in for delegated work on the assigned machine. The task runs as a separate session there and reports back here. Keep credentials and bot memory out of the task.
+
 ## Where the policy goes
 
 Use **one** source per machine (having both a native policy and a policy file prevents T3 Code from starting):

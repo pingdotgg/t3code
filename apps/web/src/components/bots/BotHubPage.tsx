@@ -66,6 +66,7 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { observeResize } from "~/lib/observeResize";
 import ChatView from "../ChatView";
 import { useOpenThreadFamily } from "../ThreadRouteView";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
@@ -96,7 +97,12 @@ import {
   type BotSpriteState,
 } from "./botPresentation";
 import { BotHubDrawer } from "./BotHubDrawer";
+import { BotFullAccessOffer } from "./BotFullAccessOffer";
+import { BotOwnerGatewayOffer } from "./BotOwnerGatewayOffer";
+import { BotSecretRequestCards } from "./BotSecretRequestCards";
 import { BotRoutineProposals } from "./BotRoutineProposals";
+import { BotGitHubSurface } from "./BotGitHubSurface";
+import { botPanelSurfaces } from "./botPanel.logic";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -234,6 +240,19 @@ function BotHubBody({
     reportFailure: false,
   });
   const [detailsOpen, setDetailsOpen] = useState(true);
+  const [compact, setCompact] = useState(true);
+  const [compactDetailsOpen, setCompactDetailsOpen] = useState(false);
+  // Follow the actual container query, including split panes and sidebar resizing.
+  const observeDetailsLayout = (row: HTMLDivElement | null) => {
+    if (!row) return;
+    const update = () => {
+      const stacked = getComputedStyle(row).flexDirection === "column";
+      setCompact(stacked);
+      if (!stacked) setCompactDetailsOpen(false);
+    };
+    update();
+    return observeResize(row, update);
+  };
   const [detailsPinnedWhilePanelOpen, setDetailsPinnedWhilePanelOpen] = useState(false);
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
   const [chatOverride, setChatOverride] = useState<
@@ -309,20 +328,17 @@ function BotHubBody({
     subagentRequest: childSubagentPendingRequest,
   });
 
-  const supportedSurfaces = rightPanelState.surfaces.filter(
-    (surface) =>
-      surface.kind === "preview" ||
-      (activeThreadRef !== null &&
-        (surface.kind === "subagents" ||
-          surface.kind === "thread" ||
-          surface.kind === "linked-thread")),
-  );
+  const supportedSurfaces = botPanelSurfaces(rightPanelState.surfaces, activeThreadRef !== null);
   const activeBotSurface =
     supportedSurfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ?? null;
   const botRightPanelOpen = rightPanelState.isOpen && activeBotSurface !== null;
   const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
   const rightPanelMaximized = botRightPanelOpen && rightPanelState.maximized === true;
-  const detailsVisible = botRightPanelOpen ? detailsPinnedWhilePanelOpen : detailsOpen;
+  const detailsVisible = compact
+    ? compactDetailsOpen
+    : botRightPanelOpen
+      ? detailsPinnedWhilePanelOpen
+      : detailsOpen;
 
   const canOpenBrowser = browserAvailable && canOperatePreview;
   const browserDisabledReason = !canOperatePreview
@@ -582,7 +598,9 @@ function BotHubBody({
                 pressed={detailsVisible}
                 onPressedChange={(pressed) => {
                   const next = Boolean(pressed);
-                  if (botRightPanelOpen) {
+                  if (compact) {
+                    setCompactDetailsOpen(next);
+                  } else if (botRightPanelOpen) {
                     setDetailsPinnedWhilePanelOpen(next);
                   } else {
                     setDetailsOpen(next);
@@ -604,53 +622,68 @@ function BotHubBody({
       <div ref={setWorkspaceLayoutElement} className="relative flex min-h-0 flex-1 overflow-hidden">
         <div
           className={cn(
-            "relative flex min-h-0 min-w-0 flex-col overflow-hidden",
+            "@container/bot-pane relative flex min-h-0 min-w-0 flex-col overflow-hidden",
             rightPanelMaximized ? "w-0 flex-none" : "flex-1",
           )}
           inert={rightPanelMaximized}
+          data-bot-pane
         >
-          <BotChatCanvas
-            environmentId={environmentId}
-            bot={bot}
-            botState={botState}
-            activeThreadId={activeThreadId}
-            latestRunId={activeThreadShell?.latestRun?.runId ?? null}
-            canOperate={canOperate}
-            onStartedThread={(threadId) => setChatOverride({ mode: "thread", threadId })}
-            onResumeLatest={
-              chatOverride?.mode === "new" && bot.latestThreadId
-                ? () => setChatOverride(null)
-                : undefined
-            }
-          />
-
-          {detailsVisible ? (
-            <BotDetailsCard
-              environmentId={environmentId}
-              bot={bot}
-              activeThreadId={activeThreadId}
-              activeSection={drawerSection}
-              browserOpen={botRightPanelOpen && activeBotSurface?.kind === "preview"}
-              subagentsOpen={
-                botRightPanelOpen &&
-                (activeBotSurface?.kind === "subagents" ||
-                  activeBotSurface?.kind === "thread" ||
-                  activeBotSurface?.kind === "linked-thread")
-              }
-              canOpenBrowser={canOpenBrowser}
-              browserDisabledReason={browserDisabledReason}
-              onOpenSection={(section) => setDrawerSection(section)}
-              onOpenBrowser={() => void openBotBrowser()}
-              onOpenSubagents={openBotSubagents}
-              onNewChat={() => {
-                setDetailsOpen(false);
-                setDetailsPinnedWhilePanelOpen(false);
-                setChatOverride({ mode: "new" });
-              }}
-            />
-          ) : null}
+          <div
+            ref={observeDetailsLayout}
+            className="flex min-h-0 flex-1 flex-col @[46rem]/bot-pane:flex-row"
+          >
+            {/* Reserve the card's width first. Use spare space on the left to
+                keep the conversation centered in wide panes. */}
+            <div
+              className={cn(
+                "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+                detailsVisible &&
+                  "@[46rem]/bot-pane:ml-[clamp(0px,100%_-_var(--chat-content-max-width)_-_6rem_-_var(--thread-details-panel-width)_-_0.75rem,calc(var(--thread-details-panel-width)_+_0.75rem))]",
+              )}
+            >
+              <BotChatCanvas
+                environmentId={environmentId}
+                bot={bot}
+                botState={botState}
+                activeThreadId={activeThreadId}
+                latestRunId={activeThreadShell?.latestRun?.runId ?? null}
+                canOperate={canOperate}
+                onStartedThread={(threadId) => setChatOverride({ mode: "thread", threadId })}
+                onResumeLatest={
+                  chatOverride?.mode === "new" && bot.latestThreadId
+                    ? () => setChatOverride(null)
+                    : undefined
+                }
+              />
+            </div>
+            {detailsVisible ? (
+              <BotDetailsCard
+                environmentId={environmentId}
+                bot={bot}
+                activeThreadId={activeThreadId}
+                activeSection={drawerSection}
+                browserOpen={botRightPanelOpen && activeBotSurface?.kind === "preview"}
+                subagentsOpen={
+                  botRightPanelOpen &&
+                  (activeBotSurface?.kind === "subagents" ||
+                    activeBotSurface?.kind === "thread" ||
+                    activeBotSurface?.kind === "linked-thread")
+                }
+                canOpenBrowser={canOpenBrowser}
+                browserDisabledReason={browserDisabledReason}
+                onOpenSection={(section) => setDrawerSection(section)}
+                onOpenBrowser={() => void openBotBrowser()}
+                onOpenSubagents={openBotSubagents}
+                onNewChat={() => {
+                  setCompactDetailsOpen(false);
+                  setDetailsOpen(false);
+                  setDetailsPinnedWhilePanelOpen(false);
+                  setChatOverride({ mode: "new" });
+                }}
+              />
+            ) : null}
+          </div>
         </div>
-
         {botRightPanelOpen && activeBotSurface !== null ? (
           <ChatRightPanel
             sheet={shouldUsePlanSidebarSheet}
@@ -735,6 +768,14 @@ function BotHubBody({
                   visible={botRightPanelOpen}
                 />
               </Suspense>
+            ) : activeBotSurface.kind === "pull-request" || activeBotSurface.kind === "issue" ? (
+              <BotGitHubSurface
+                surface={activeBotSurface}
+                panelRef={panelRef}
+                environmentId={environmentId}
+                active={botRightPanelOpen}
+                getShortcutContext={getBotRightPanelShortcutContext}
+              />
             ) : activeBotSurface.kind === "subagents" && activeThreadRef !== null ? (
               <ThreadSubagentsPanel
                 key={scopedThreadKey(activeThreadRef)}
@@ -816,6 +857,18 @@ function BotChatCanvas({
     };
     return (
       <div className="flex min-h-0 flex-1 flex-col">
+        <BotFullAccessOffer
+          environmentId={environmentId}
+          bot={bot}
+          canOperate={canOperate}
+          className="mx-auto w-full max-w-3xl px-4 pt-3"
+        />
+        <BotOwnerGatewayOffer
+          environmentId={environmentId}
+          bot={bot}
+          canOperate={canOperate}
+          className="mx-auto w-full max-w-3xl px-4 pt-3"
+        />
         {activeThreadId === bot.latestThreadId ? (
           <BotRoutineProposals environmentId={environmentId} bot={bot} refreshKey={latestRunId} />
         ) : null}
@@ -829,6 +882,14 @@ function BotChatCanvas({
               embedded={panel}
               hideModelPicker
               botConversation={bot}
+              composerBanner={
+                <BotSecretRequestCards
+                  environmentId={environmentId}
+                  botId={bot.id}
+                  threadId={activeThreadId}
+                  placement="composer"
+                />
+              }
             />
           </ComposerHandleContext>
         </BackgroundThreadContext>
@@ -838,6 +899,18 @@ function BotChatCanvas({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <BotFullAccessOffer
+        environmentId={environmentId}
+        bot={bot}
+        canOperate={canOperate}
+        className="mx-auto w-full max-w-3xl px-4 pt-3"
+      />
+      <BotOwnerGatewayOffer
+        environmentId={environmentId}
+        bot={bot}
+        canOperate={canOperate}
+        className="mx-auto w-full max-w-3xl px-4 pt-3"
+      />
       <BotComposer
         botState={botState}
         onResumeLatest={onResumeLatest}
@@ -845,6 +918,13 @@ function BotChatCanvas({
         bot={bot}
         canOperate={canOperate}
         onStartedThread={onStartedThread}
+        composerBanner={
+          <BotSecretRequestCards
+            environmentId={environmentId}
+            botId={bot.id}
+            placement="composer"
+          />
+        }
       />
     </div>
   );

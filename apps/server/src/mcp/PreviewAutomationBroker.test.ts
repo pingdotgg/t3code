@@ -724,3 +724,17 @@ it.effect("forgets a current tab that closed elsewhere instead of naming it", ()
     }),
   ),
 );
+
+it.effect("a stale bot credential is refused before routing a browser operation", () =>
+  Effect.gen(function* () {
+    const broker = yield* makeBroker;
+    const error = yield* broker
+      .invoke<void>({
+        scope: { ...scope, capabilities: new Set(["preview", "bot"]) },
+        operation: "evaluate",
+        input: {},
+      })
+      .pipe(Effect.flip);
+    expect(error._tag).toBe("PreviewAutomationUnavailableError");
+  }),
+);

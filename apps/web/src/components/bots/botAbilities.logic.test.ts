@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { BotAbilitiesState, BotId, GatewayAbilityView } from "@t3tools/contracts";
+import {
+  type BotAbilitiesState,
+  type BotId,
+  BOT_SHARED_ALLOW_GLOBS,
+  DEFAULT_BOT_ALLOW_GLOBS,
+  type GatewayAbilityView,
+} from "@t3tools/contracts";
 
 import {
-  DEFAULT_BOT_ALLOW_GLOBS,
+  allowForAccessMode,
   applyBotAbilityLevels,
+  botAccessMode,
   botLocalMcpAllowed,
   botPresetLevels,
   canViewBotAdvanced,
@@ -45,6 +52,45 @@ describe("bot abilities", () => {
   });
 });
 
+describe("access modes", () => {
+  it("starts a new bot at full access", () => {
+    expect(botAccessMode(DEFAULT_BOT_ALLOW_GLOBS)).toBe("full");
+    expect(botAccessMode(["Read", "*"])).toBe("full");
+  });
+
+  it("names the narrow presets, in any order, and anything else custom", () => {
+    expect(botAccessMode(["Grep", "Glob", "Edit", "Write", "Read"])).toBe("files");
+    expect(botAccessMode(allowForAccessMode("filesShell", ["*"]))).toBe("filesShell");
+    expect(botAccessMode(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebFetch"])).toBe(
+      "custom",
+    );
+    expect(botAccessMode(BOT_SHARED_ALLOW_GLOBS)).toBe("custom");
+  });
+
+  it("narrows full access to a preset, or to every ability it shows for custom", () => {
+    expect(allowForAccessMode("files", ["*"])).toEqual(["Read", "Glob", "Grep", "Write", "Edit"]);
+    expect(allowForAccessMode("filesShell", ["*"])).toContain("Bash");
+    const custom = allowForAccessMode("custom", ["*", "mcp__custom__x"]);
+    expect(custom).not.toContain("*");
+    expect(custom).toContain("mcp__custom__x");
+    expect(custom).toContain("Bash");
+    expect(botAbilityLevel("browser", custom, [])).toBe("act");
+    // Custom keeps a list that is already narrow as it is.
+    expect(allowForAccessMode("custom", ["Read"])).toEqual(["Read"]);
+    expect(allowForAccessMode("full", ["Read"])).toEqual(["*"]);
+  });
+
+  it("narrows full access when one ability changes, instead of keeping the wildcard", () => {
+    const allow = setBotAbilityLevel(["*"], "browser", "off", "brain");
+    expect(allow).not.toContain("*");
+    expect(botAbilityLevel("browser", allow, [])).toBe("off");
+    expect(botAbilityLevel("files", allow, [])).toBe("act");
+    const preset = applyBotAbilityLevels(["*"], botPresetLevels("blank"), "brain");
+    expect(preset).not.toContain("*");
+    expect(botAbilityLevel("botOps", preset, [])).toBe("off");
+  });
+});
+
 describe("checkBotGlobs", () => {
   it("flags invalid patterns and unattached servers by line", () => {
     expect(checkBotGlobs("Read\n\nbad glob[\nmcp__linear__*\nmcp__t3-code__x", ["github"])).toEqual(
@@ -59,7 +105,7 @@ describe("checkBotGlobs", () => {
 describe("presets and roles", () => {
   it("applies a template's levels and keeps custom lines", () => {
     const allow = applyBotAbilityLevels(
-      ["mcp__custom__x", ...DEFAULT_BOT_ALLOW_GLOBS],
+      ["mcp__custom__x", ...BOT_SHARED_ALLOW_GLOBS],
       botPresetLevels("blank"),
       "brain",
     );

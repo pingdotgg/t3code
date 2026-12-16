@@ -16,13 +16,13 @@ import type {
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import type { AnyRouter } from "@tanstack/react-router";
 import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
-import { msg, type Msg } from "gt-react";
+import { getMessages, type M, mSource, msg, type Msg, onLocaleChange } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
-import { m } from "../i18n/messages";
 import { isWindowsPlatform } from "../lib/utils";
 import { syncSidebarModeForSection } from "../sidebarModeStore";
+import { environmentPresentations } from "../state/presentation";
 import { teamRelayEnvironment } from "../state/teamRelay";
 import {
   hasDesktopNotifications,
@@ -37,6 +37,13 @@ import {
 } from "./teamRelay/messagingOnScreen";
 import { teamRelayChatEnvironmentIdAtom } from "./teamRelay/teamRelayAvailability";
 import { toastManager } from "./ui/toast";
+
+// Upstream dropped the global resolver; this one follows the active locale once it has loaded.
+let m: M = mSource;
+const refreshMessages = () =>
+  void getMessages().then((resolved) => {
+    m = resolved;
+  });
 
 const ATTACHMENT_LINES = {
   image: msg("Sent an image"),
@@ -118,6 +125,8 @@ export interface MessagingNotifierDeps {
   readonly toast: Pick<typeof toastManager, "add" | "close">;
   /** Seconds since the epoch. */
   readonly now: () => number;
+  /** That server's Do Not Disturb: messages still count, but nothing pops up or sounds. */
+  readonly doNotDisturb?: (environmentId: EnvironmentId) => boolean;
 }
 
 const defaultDeps: MessagingNotifierDeps = {
@@ -146,6 +155,13 @@ export function startMessagingNotifications(
   deps: MessagingNotifierDeps = defaultDeps,
 ): () => void {
   const getSettings = deps.getSettings;
+  const doNotDisturb =
+    deps.doNotDisturb ??
+    ((environmentId: EnvironmentId) =>
+      registry.get(environmentPresentations.serverConfigsAtom).get(environmentId)?.settings
+        .messagingDoNotDisturb === true);
+  refreshMessages();
+  const stopObservingLocale = onLocaleChange(refreshMessages);
   const pending = new Map<string, PendingConversation>();
   let notificationSequence = 0;
   let watching: { environmentId: EnvironmentId; stop: () => void } | null = null;
@@ -291,6 +307,7 @@ export function startMessagingNotifications(
         arrived.set(event.message.id, event.message.createdAt);
         arrivedSinceCount.set(event.key, arrived);
       }
+      if (watching !== null && doNotDisturb(watching.environmentId)) continue;
       present(event.key, event.message);
     }
     updateBadge();
@@ -379,6 +396,7 @@ export function startMessagingNotifications(
     unsubscribeShown();
     unsubscribeSettings();
     unsubscribeEnvironment();
+    stopObservingLocale();
     watching?.stop();
     watching = null;
     clearAll();

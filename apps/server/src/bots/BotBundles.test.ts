@@ -163,6 +163,7 @@ const layer = (store: Store) =>
                   id: _id,
                   avatarColor,
                   avatarCharacter,
+                  fallbackModelSelections,
                   ...fields
                 } = input;
                 const {
@@ -176,6 +177,7 @@ const layer = (store: Store) =>
                   ...fields,
                   ...(avatarColor == null ? {} : { avatarColor }),
                   ...(avatarCharacter == null ? {} : { avatarCharacter }),
+                  ...(fallbackModelSelections == null ? {} : { fallbackModelSelections }),
                   id,
                   rulesRev: 1,
                 };

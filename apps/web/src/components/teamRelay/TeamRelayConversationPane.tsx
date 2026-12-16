@@ -1,6 +1,9 @@
 import type { LegendListRef } from "@legendapp/list/react";
+import { readReceiptSummary, receiptsOf } from "@t3tools/client-runtime/state/team-relay-presence";
 import {
   teamRelayConversationKey,
+  teamRelayForwardComment,
+  teamRelayForwardWithComment,
   teamRelayThreadActionAllowed,
   type EnvironmentId,
   type TeamRelayAttachment,
@@ -41,7 +44,15 @@ import { WorkspacePaneContext } from "../split/splitViewContext";
 import { markMessagingConversationOnScreen } from "./messagingOnScreen";
 import { TeamRelayConversationHeader } from "./TeamRelayConversationHeader";
 import { TeamRelayConversationIntro } from "./TeamRelayConversationIntro";
+import { TeamRelayForwardDialog } from "./TeamRelayForwardDialog";
 import type { TeamRelayMessageCapabilities, TeamRelayMessageHandlers } from "./TeamRelayMessageRow";
+import { TeamRelayPeopleProvider, TeamRelayPersonPopover } from "./TeamRelayProfile";
+import {
+  TeamRelayReadReceiptLine,
+  TeamRelayTypingIndicator,
+  usePresenceClock,
+} from "./TeamRelayPresence";
+import { presenceOf } from "./teamRelayAvatar.logic";
 import { TeamRelayThreadDrawer } from "./TeamRelayThreadDrawer";
 import { TeamRelayTimeline } from "./TeamRelayTimeline";
 import {
@@ -53,7 +64,9 @@ import {
   nextReadCursor,
   pendingRequests,
   saveBase64File,
+  activeWriteWindows,
 } from "./teamRelayChat.logic";
+import { TeamRelayWriteWindowBar } from "./TeamRelayWriteWindowBar";
 import {
   cachedTeamRelayImagePreview,
   loadTeamRelayImagePreview,
@@ -118,6 +131,7 @@ export function TeamRelayConversationPane({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [editing, setEditing] = useState<TeamRelayChatMessage | null>(null);
   const [removing, setRemoving] = useState<TeamRelayChatMessage | null>(null);
+  const [forwarding, setForwarding] = useState<TeamRelayChatMessage | null>(null);
   const linkedReply = jump?.page?.messages.find((message) => message.id === jump.messageId)?.rootId;
   const [threadRoot, setThreadRoot] = useState<string | null>(linkedReply ?? null);
   const list = useRef<LegendListRef>(null);
@@ -188,8 +202,47 @@ export function TeamRelayConversationPane({
     edit: plain,
     pin: plain && member,
     markUnread: true,
+    forward: groupId !== null,
   };
   const readCursor = holdRead || awayFromEnd ? null : nextReadCursor(items, channel?.readCursor);
+  const presenceNow = usePresenceClock();
+  // Typing and receipts are separate runs: a relay that doesn't take them yet shows no error.
+  const quiet = useAtomCommand(teamRelayEnvironment.chatAction, {
+    label: "Messaging presence",
+    reportFailure: false,
+  });
+  const lastTyped = useRef(0);
+  const onTyping =
+    groupId !== null && !archived
+      ? () => {
+          const now = Date.now();
+          if (now - lastTyped.current < 3000) return;
+          lastTyped.current = now;
+          void quiet({ environmentId, input: { _tag: "typing", groupId } });
+        }
+      : undefined;
+  const receipt =
+    groupId !== null && !thread
+      ? readReceiptSummary({
+          messages: stream.flatMap((item) =>
+            item.kind === "message" && !item.removed ? [item.message] : [],
+          ),
+          receipts: receiptsOf(pages, live.data),
+          me: overview.me,
+          people: overview.people,
+          members: channel?.members ?? [],
+          kind: channel?.kind === "dm" ? "dm" : "channel",
+        })
+      : null;
+  const messagePerson = async (pubkey: string) => {
+    const result = await act({ _tag: "startDm", people: [pubkey] });
+    if (!result?.groupId) return;
+    onOverviewChanged();
+    void navigate({
+      to: "/messaging/chat",
+      search: { c: teamRelayConversationKey({ _tag: "group", groupId: result.groupId }) },
+    });
+  };
 
   const markRead = useEffectEvent((cursor: NonNullable<typeof readCursor>) => {
     if (lastMarked.current === cursor.eventId) return;
@@ -231,7 +284,10 @@ export function TeamRelayConversationPane({
         _tag: "edit",
         groupId,
         eventId: editing.id,
-        content: submit.content,
+        // A forward's edit changes only the comment; the quote stays for clients without forwards.
+        content: editing.forwarded
+          ? teamRelayForwardWithComment(editing.content, submit.content)
+          : submit.content,
         clientOperationId: submit.clientOperationId,
       };
     } else if (conversation._tag === "confidential") {
@@ -317,6 +373,7 @@ export function TeamRelayConversationPane({
       setEditing(message);
     },
     onRemove: (message) => setRemoving(message),
+    onForward: (message) => setForwarding(message),
     onReact: (message, emoji, mine) => {
       if (groupId === null) return;
       void act(
@@ -342,14 +399,24 @@ export function TeamRelayConversationPane({
     },
     onDownload: (attachment) => void download(attachment),
     imagePreviews,
-    onAnswer: (approval, decision) =>
+    onAnswer: (approval, decision, writeWindow) =>
       void act({
         _tag: "threadAction",
         groupId: approval.groupId,
         action: "answer_approval",
         requestId: approval.requestId,
         decision,
+        ...(writeWindow === undefined ? {} : { writeWindow }),
       }),
+    renderPerson: (pubkey, children) => (
+      <TeamRelayPersonPopover
+        pubkey={pubkey}
+        overview={overview}
+        presence={presenceOf(pubkey, overview.people, live.data?.presence, presenceNow)}
+        trigger={children}
+        onMessage={(person) => void messagePerson(person)}
+      />
+    ),
     onOpenThread: (botThreadId) =>
       void navigate({
         to: "/messaging/chat",
@@ -368,9 +435,11 @@ export function TeamRelayConversationPane({
   };
 
   const requests = thread ? pendingRequests(items) : [];
+  const writeWindows = activeWriteWindows(items, overview.me, Math.floor(presenceNow / 1000));
 
   const header = (
     <TeamRelayConversationHeader
+      presence={live.data?.presence}
       overview={overview}
       conversation={conversation}
       channel={channel}
@@ -435,283 +504,337 @@ export function TeamRelayConversationPane({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
   return (
-    <div
-      {...workspaceAreaProps("conversation", 1)}
-      className="relative flex min-h-0 min-w-0 flex-1 [--chat-content-max-width:100%]"
+    <TeamRelayPeopleProvider
+      environmentId={environmentId}
+      overview={overview}
+      live={live.data}
+      now={presenceNow}
+      onMessage={(person) => void messagePerson(person)}
     >
       <div
-        ref={channelColumn}
-        className={cn(
-          "flex min-h-0 min-w-0 flex-1 flex-col",
-          threadRoot && "invisible absolute inset-0 @3xl/messaging:visible @3xl/messaging:static",
-        )}
+        {...workspaceAreaProps("conversation", 1)}
+        className="relative flex min-h-0 min-w-0 flex-1 [--chat-content-max-width:100%]"
       >
-        {header}
-        {children}
-        <section
-          aria-label={title}
-          className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col"
+        <div
+          ref={channelColumn}
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col",
+            threadRoot && "invisible absolute inset-0 @3xl/messaging:visible @3xl/messaging:static",
+          )}
         >
-          {jump && jumpIndex === -1 ? (
-            <p
-              className="border-b bg-muted/40 px-3 py-1.5 text-messaging-muted text-xs @md/pane:px-5"
-              role="status"
-            >
-              {gt`That message is further back. Scroll up to find it.`}
-            </p>
-          ) : null}
-          <TeamRelayTimeline
-            listRef={list}
-            status={
-              newest.isPending && newest.data === null
-                ? "loading"
-                : newest.error && newest.data === null
-                  ? "error"
-                  : "ready"
-            }
-            error={newest.error}
-            onRetry={() => newest.refresh()}
-            stream={stream}
-            replies={replies}
+          {header}
+          {children}
+          <section
+            aria-label={title}
+            className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col"
+          >
+            {jump && jumpIndex === -1 ? (
+              <p
+                className="border-b bg-muted/40 px-3 py-1.5 text-messaging-muted text-xs @md/pane:px-5"
+                role="status"
+              >
+                {gt`That message is further back. Scroll up to find it.`}
+              </p>
+            ) : null}
+            <TeamRelayTimeline
+              listRef={list}
+              status={
+                newest.isPending && newest.data === null
+                  ? "loading"
+                  : newest.error && newest.data === null
+                    ? "error"
+                    : "ready"
+              }
+              error={newest.error}
+              onRetry={() => newest.refresh()}
+              stream={stream}
+              replies={replies}
+              overview={overview}
+              intro={
+                hasMore ? null : (
+                  <TeamRelayConversationIntro
+                    presence={live.data?.presence}
+                    overview={overview}
+                    conversation={conversation}
+                    channel={channel}
+                    title={title}
+                    canEdit={
+                      channel !== undefined && member && !archived && channel.kind !== "t3_thread"
+                    }
+                    onAddPeople={() => setInfoOpen(true)}
+                    onEditDetails={() => setInfoOpen(true)}
+                  />
+                )
+              }
+              firstUnread={firstUnread}
+              jumpIndex={jumpIndex}
+              highlightedId={sourceShown ?? jump?.messageId}
+              today={today}
+              loadingOlder={loadingOlder}
+              awayFromEnd={awayFromEnd !== null}
+              newCount={newCount}
+              can={can}
+              handlers={handlers}
+              busy={busy}
+              onAwayChange={(away) => setAwayFromEnd(away ? stream.at(-1)!.id : null)}
+              onStartReached={() => void loadOlder()}
+              receipt={
+                receipt
+                  ? {
+                      messageId: receipt.messageId,
+                      line: <TeamRelayReadReceiptLine summary={receipt} overview={overview} />,
+                    }
+                  : null
+              }
+            />
+            {requests.length > 0 && canThread("answer_approval") ? (
+              <div className="grid gap-1 border-t px-3 py-2 @md/pane:px-5">
+                {requests.map((request) => (
+                  <div
+                    key={request.requestId}
+                    className="flex flex-wrap items-center gap-2 text-sm"
+                  >
+                    <span className="flex-1">{gt`The agent is waiting for approval (${{ kind: request.kind }}).`}</span>
+                    {(["accept", "decline"] as const).map((decision) => (
+                      <Button
+                        key={decision}
+                        size="xs"
+                        variant={decision === "accept" ? "default" : "outline"}
+                        disabled={busy}
+                        onClick={() =>
+                          void act({
+                            _tag: "threadAction",
+                            groupId: thread!.groupId,
+                            action: "answer_approval",
+                            requestId: request.requestId,
+                            decision,
+                          })
+                        }
+                      >
+                        {decision === "accept" ? gt`Approve` : gt`Decline`}
+                      </Button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {writeWindows.map((window) => (
+              <TeamRelayWriteWindowBar
+                key={window.grantId}
+                expiresAt={window.expiresAt}
+                busy={busy}
+                onEnd={() =>
+                  void act({
+                    _tag: "threadAction",
+                    groupId: window.groupId,
+                    action: "answer_approval",
+                    endWriteWindow: window.grantId,
+                  })
+                }
+              />
+            ))}
+            <div className="w-full px-3 pt-2 pb-3 @md/pane:px-5">
+              <div className="chat-content-lane">
+                {archived ? (
+                  <div className="flex flex-wrap items-center gap-2 text-messaging-muted text-sm">
+                    <ArchiveIcon aria-hidden className="size-4" />
+                    <span className="flex-1">{gt`This channel is archived. Its history is kept forever and can't be changed.`}</span>
+                    {isOrgAdmin ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() =>
+                          void refreshing({ _tag: "restoreChannel", groupId: groupId! })
+                        }
+                      >
+                        <T>Restore channel</T>
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : !member ? (
+                  <div className="flex flex-wrap items-center gap-2 text-messaging-muted text-sm">
+                    <span className="flex-1">{gt`Join ${{ channel: channelLabel }} to post here.`}</span>
+                    {channel?.kind === "public" ? (
+                      <Button
+                        size="xs"
+                        disabled={busy}
+                        onClick={() => void refreshing({ _tag: "join", groupId: channel.groupId })}
+                      >
+                        <T context="join a chat channel">Join</T>
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : !canPost ? (
+                  <p className="text-messaging-muted text-xs">{gt`Your level lets you read this thread only.`}</p>
+                ) : (
+                  <div className="relative">
+                    <TeamRelayTypingIndicator live={live.data} overview={overview} />
+                    <TeamRelayComposer
+                      key={editing?.id ?? "new"}
+                      onTyping={editing === null && !promptMode ? onTyping : undefined}
+                      banner={
+                        editing !== null ? (
+                          <div className="flex px-2 items-center gap-2 text-messaging-muted text-xs">
+                            <T>
+                              Editing a message. Others see it marked edited; the original is kept.
+                            </T>
+                            <Button size="xs" variant="ghost" onClick={() => setEditing(null)}>
+                              <T>Cancel</T>
+                            </Button>
+                          </div>
+                        ) : null
+                      }
+                      drafts={drafts}
+                      draftKey={
+                        editing
+                          ? null
+                          : JSON.stringify([
+                              environmentId,
+                              overview.me,
+                              teamRelayConversationKey(conversation),
+                            ])
+                      }
+                      environmentId={environmentId}
+                      overview={overview}
+                      groupId={groupId}
+                      channelName={channelLabel}
+                      members={channel?.members ?? []}
+                      initialDraft={
+                        editing?.forwarded
+                          ? teamRelayForwardComment(editing.content)
+                          : (editing?.content ?? "")
+                      }
+                      autoFocus={editing !== null}
+                      label={
+                        promptMode
+                          ? gt`Prompt for the agent`
+                          : gt`Message ${{ channel: channelLabel }}`
+                      }
+                      placeholder={
+                        confidential
+                          ? gt`Confidential message`
+                          : promptMode
+                            ? gt`Ask the agent…`
+                            : gt`Message ${{ channel: channelLabel }}`
+                      }
+                      submitLabel={editing !== null ? gt`Save` : gt`Send`}
+                      allowAttachments={plain && editing === null}
+                      allowMentions={plain && !promptMode && editing === null}
+                      busy={busy}
+                      onSubmit={(submit) => send(submit)}
+                      onEditLast={plain ? editLast : undefined}
+                      onEscape={editing !== null ? () => setEditing(null) : undefined}
+                      extra={
+                        thread && canThread("send_prompt") ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={promptMode ? "default" : "outline"}
+                            aria-pressed={promptMode}
+                            onClick={() => setPromptMode(!promptMode)}
+                          >
+                            {promptMode ? gt`Prompt` : gt`Comment`}
+                          </Button>
+                        ) : null
+                      }
+                    />
+                    {confidential ? (
+                      <p className="mt-1 text-messaging-muted text-xs">
+                        {gt`Only you and this person can read it. Files, threads and reactions aren't available in confidential DMs.`}
+                      </p>
+                    ) : null}
+                  </div>
+                )}
+                {failure ? (
+                  <p className="mt-1 text-destructive text-xs" role="alert">
+                    {failure}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          </section>
+        </div>
+        {threadRoot !== null && groupId !== null ? (
+          <TeamRelayThreadDrawer
+            key={threadRoot}
+            drafts={drafts}
+            environmentId={environmentId}
             overview={overview}
-            intro={
-              hasMore ? null : (
-                <TeamRelayConversationIntro
-                  overview={overview}
-                  conversation={conversation}
-                  channel={channel}
-                  title={title}
-                  canEdit={
-                    channel !== undefined && member && !archived && channel.kind !== "t3_thread"
-                  }
-                  onAddPeople={() => setInfoOpen(true)}
-                  onEditDetails={() => setInfoOpen(true)}
-                />
-              )
-            }
-            firstUnread={firstUnread}
-            jumpIndex={jumpIndex}
-            highlightedId={sourceShown ?? jump?.messageId}
-            today={today}
-            loadingOlder={loadingOlder}
-            awayFromEnd={awayFromEnd !== null}
-            newCount={newCount}
+            groupId={groupId}
+            channelName={channelLabel}
+            members={channel?.members ?? []}
+            highlightedId={jump?.messageId}
+            rootId={threadRoot}
+            items={items}
             can={can}
             handlers={handlers}
+            canWrite={canPost}
             busy={busy}
-            onAwayChange={(away) => setAwayFromEnd(away ? stream.at(-1)!.id : null)}
-            onStartReached={() => void loadOlder()}
+            onPost={(submit, alsoToChannel) => send(submit, threadRoot, alsoToChannel)}
+            onShowSource={
+              stream.some((item) => item.id === threadRoot)
+                ? () => showSource(threadRoot)
+                : undefined
+            }
+            onClose={closeThread}
           />
-          {requests.length > 0 && canThread("answer_approval") ? (
-            <div className="grid gap-1 border-t px-3 py-2 @md/pane:px-5">
-              {requests.map((request) => (
-                <div key={request.requestId} className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="flex-1">{gt`The agent is waiting for approval (${{ kind: request.kind }}).`}</span>
-                  {(["accept", "decline"] as const).map((decision) => (
-                    <Button
-                      key={decision}
-                      size="xs"
-                      variant={decision === "accept" ? "default" : "outline"}
-                      disabled={busy}
-                      onClick={() =>
-                        void act({
-                          _tag: "threadAction",
-                          groupId: thread!.groupId,
-                          action: "answer_approval",
-                          requestId: request.requestId,
-                          decision,
-                        })
-                      }
-                    >
-                      {decision === "accept" ? gt`Approve` : gt`Decline`}
-                    </Button>
-                  ))}
-                </div>
-              ))}
-            </div>
-          ) : null}
-          <div className="w-full px-3 pt-2 pb-3 @md/pane:px-5">
-            <div className="chat-content-lane">
-              {archived ? (
-                <div className="flex flex-wrap items-center gap-2 text-messaging-muted text-sm">
-                  <ArchiveIcon aria-hidden className="size-4" />
-                  <span className="flex-1">{gt`This channel is archived. Its history is kept forever and can't be changed.`}</span>
-                  {isOrgAdmin ? (
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => void refreshing({ _tag: "restoreChannel", groupId: groupId! })}
-                    >
-                      <T>Restore channel</T>
-                    </Button>
-                  ) : null}
-                </div>
-              ) : !member ? (
-                <div className="flex flex-wrap items-center gap-2 text-messaging-muted text-sm">
-                  <span className="flex-1">{gt`Join ${{ channel: channelLabel }} to post here.`}</span>
-                  {channel?.kind === "public" ? (
-                    <Button
-                      size="xs"
-                      disabled={busy}
-                      onClick={() => void refreshing({ _tag: "join", groupId: channel.groupId })}
-                    >
-                      <T context="join a chat channel">Join</T>
-                    </Button>
-                  ) : null}
-                </div>
-              ) : !canPost ? (
-                <p className="text-messaging-muted text-xs">{gt`Your level lets you read this thread only.`}</p>
-              ) : (
-                <>
-                  <TeamRelayComposer
-                    key={editing?.id ?? "new"}
-                    banner={
-                      editing !== null ? (
-                        <div className="flex px-2 items-center gap-2 text-messaging-muted text-xs">
-                          <T>
-                            Editing a message. Others see it marked edited; the original is kept.
-                          </T>
-                          <Button size="xs" variant="ghost" onClick={() => setEditing(null)}>
-                            <T>Cancel</T>
-                          </Button>
-                        </div>
-                      ) : null
-                    }
-                    drafts={drafts}
-                    draftKey={
-                      editing
-                        ? null
-                        : JSON.stringify([
-                            environmentId,
-                            overview.me,
-                            teamRelayConversationKey(conversation),
-                          ])
-                    }
-                    environmentId={environmentId}
-                    overview={overview}
-                    groupId={groupId}
-                    channelName={channelLabel}
-                    members={channel?.members ?? []}
-                    initialDraft={editing?.content ?? ""}
-                    autoFocus={editing !== null}
-                    label={
-                      promptMode
-                        ? gt`Prompt for the agent`
-                        : gt`Message ${{ channel: channelLabel }}`
-                    }
-                    placeholder={
-                      confidential
-                        ? gt`Confidential message`
-                        : promptMode
-                          ? gt`Ask the agent…`
-                          : gt`Message ${{ channel: channelLabel }}`
-                    }
-                    submitLabel={editing !== null ? gt`Save` : gt`Send`}
-                    allowAttachments={plain && editing === null}
-                    allowMentions={plain && !promptMode && editing === null}
-                    busy={busy}
-                    onSubmit={(submit) => send(submit)}
-                    onEditLast={plain ? editLast : undefined}
-                    onEscape={editing !== null ? () => setEditing(null) : undefined}
-                    extra={
-                      thread && canThread("send_prompt") ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={promptMode ? "default" : "outline"}
-                          aria-pressed={promptMode}
-                          onClick={() => setPromptMode(!promptMode)}
-                        >
-                          {promptMode ? gt`Prompt` : gt`Comment`}
-                        </Button>
-                      ) : null
-                    }
-                  />
-                  {confidential ? (
-                    <p className="mt-1 text-messaging-muted text-xs">
-                      {gt`Only you and this person can read it. Files, threads and reactions aren't available in confidential DMs.`}
-                    </p>
-                  ) : null}
-                </>
-              )}
-              {failure ? (
-                <p className="mt-1 text-destructive text-xs" role="alert">
-                  {failure}
-                </p>
-              ) : null}
-            </div>
-          </div>
-        </section>
+        ) : null}
+        {infoOpen && channel ? (
+          <TeamRelayChannelInfoDialog
+            environmentId={environmentId}
+            overview={overview}
+            channel={channel}
+            isOrgAdmin={isOrgAdmin}
+            onClose={() => setInfoOpen(false)}
+            onChanged={onOverviewChanged}
+            onLeft={() => {
+              setInfoOpen(false);
+              onBack();
+            }}
+          />
+        ) : null}
+        {forwarding !== null && groupId !== null ? (
+          <TeamRelayForwardDialog
+            environmentId={environmentId}
+            overview={overview}
+            sourceGroupId={groupId}
+            message={forwarding}
+            onClose={() => setForwarding(null)}
+          />
+        ) : null}
+        <AlertDialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>
+          <AlertDialogPopup>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                <T>Remove this message?</T>
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                <T>
+                  It disappears for everyone else. Messages are kept forever, so your org keeps the
+                  original for its records.
+                </T>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogClose render={<Button variant="outline" />}>
+                <T>Cancel</T>
+              </AlertDialogClose>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  const message = removing;
+                  setRemoving(null);
+                  if (message && groupId !== null)
+                    void act({ _tag: "delete", groupId, eventId: message.id });
+                }}
+              >
+                <T context="verb, remove a message from view">Remove</T>
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogPopup>
+        </AlertDialog>
       </div>
-      {threadRoot !== null && groupId !== null ? (
-        <TeamRelayThreadDrawer
-          key={threadRoot}
-          drafts={drafts}
-          environmentId={environmentId}
-          overview={overview}
-          groupId={groupId}
-          channelName={channelLabel}
-          members={channel?.members ?? []}
-          highlightedId={jump?.messageId}
-          rootId={threadRoot}
-          items={items}
-          can={can}
-          handlers={handlers}
-          canWrite={canPost}
-          busy={busy}
-          onPost={(submit, alsoToChannel) => send(submit, threadRoot, alsoToChannel)}
-          onShowSource={
-            stream.some((item) => item.id === threadRoot) ? () => showSource(threadRoot) : undefined
-          }
-          onClose={closeThread}
-        />
-      ) : null}
-      {infoOpen && channel ? (
-        <TeamRelayChannelInfoDialog
-          environmentId={environmentId}
-          overview={overview}
-          channel={channel}
-          isOrgAdmin={isOrgAdmin}
-          onClose={() => setInfoOpen(false)}
-          onChanged={onOverviewChanged}
-          onLeft={() => {
-            setInfoOpen(false);
-            onBack();
-          }}
-        />
-      ) : null}
-      <AlertDialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              <T>Remove this message?</T>
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              <T>
-                It disappears for everyone else. Messages are kept forever, so your org keeps the
-                original for its records.
-              </T>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
-              <T>Cancel</T>
-            </AlertDialogClose>
-            <Button
-              variant="destructive"
-              onClick={() => {
-                const message = removing;
-                setRemoving(null);
-                if (message && groupId !== null)
-                  void act({ _tag: "delete", groupId, eventId: message.id });
-              }}
-            >
-              <T context="verb, remove a message from view">Remove</T>
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
-    </div>
+    </TeamRelayPeopleProvider>
   );
 }

@@ -40,6 +40,9 @@ export const listLinkedIssueThreads = Effect.fn("listLinkedIssueThreads")(
       FROM orchestration_v2_projection_threads AS t
       JOIN json_each(t.payload_json, '$.issues') AS link
       WHERE t.deleted_at IS NULL
+        AND (CASE WHEN json_valid(t.payload_json)
+             THEN json_type(t.payload_json, '$.issues[0]')
+             END) IS NOT NULL
         AND CASE WHEN json_extract(link.value, '$.key') = ${key.key.trim()}
           THEN json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
           ELSE 0

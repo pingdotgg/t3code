@@ -16,7 +16,7 @@ function consume(event: KeyboardEvent): void {
   event.stopPropagation();
 }
 
-/** Registers TruCode's sidebar search and universal split view keybindings. */
+/** Registers TruHub's sidebar search and universal split view keybindings. */
 export function installSplitCommands(
   router: AnyRouter,
   options: Pick<CommandScopeOptions, "keybindings"> = {},

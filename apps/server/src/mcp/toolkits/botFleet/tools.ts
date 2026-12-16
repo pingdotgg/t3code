@@ -17,6 +17,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as BotSafety from "../../../bots/BotSafety.ts";
 import * as BotSecretRequests from "../../../bots/BotSecretRequests.ts";
+import * as BotSecretUse from "../../../bots/BotSecretUse.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -28,6 +29,7 @@ export const BOT_MESSAGE_TOOL = "t3_bot_message";
 export const BOT_MESSAGE_OWNER_TOOL = "t3_bot_message_owner";
 export const BOT_KILL_SWITCH_TOOL = "t3_bot_kill_switch";
 export const BOT_REQUEST_SECRET_TOOL = "t3_bot_request_secret";
+export const BOT_SECRETS_TOOL = "bot_secrets";
 
 const BotFleetRuntimeMode = Schema.Literals(["auto", "approval-required", "full-access"]);
 
@@ -199,7 +201,7 @@ const BotKillSwitchTool = Tool.make(BOT_KILL_SWITCH_TOOL, {
 
 const BotRequestSecretTool = Tool.make(BOT_REQUEST_SECRET_TOOL, {
   description:
-    "Ask your owner for a credential in TruCode's secret card. Never ask for secrets in chat.",
+    "Ask your owner for a credential in TruHub's secret card. Never ask for secrets in chat.",
   parameters: Schema.Struct({
     keyName: TrimmedNonEmptyString,
     serviceTitle: TrimmedNonEmptyString,
@@ -220,6 +222,31 @@ const BotRequestSecretTool = Tool.make(BOT_REQUEST_SECRET_TOOL, {
   .annotate(Tool.Idempotent, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBotsOff);
 
+const BotSecretsTool = Tool.make(BOT_SECRETS_TOOL, {
+  description:
+    "List the secrets your owner saved for you, by name and host. Values are never shown.",
+  success: Schema.Struct({
+    secrets: Schema.Array(
+      Schema.Struct({
+        keyName: Schema.String,
+        approvedHost: Schema.String,
+        savedAt: Schema.String,
+      }),
+    ),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    BotThreads.BotThreads,
+    BotSecretUse.BotSecretUse,
+  ],
+})
+  .annotate(Tool.Title, "List my secrets")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBotsOff);
+
 export const BotFleetToolkit = Toolkit.make(
   BotListTool,
   BotCreateTool,
@@ -227,4 +254,5 @@ export const BotFleetToolkit = Toolkit.make(
   BotMessageOwnerTool,
   BotKillSwitchTool,
   BotRequestSecretTool,
+  BotSecretsTool,
 );

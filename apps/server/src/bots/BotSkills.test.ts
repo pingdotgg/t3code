@@ -37,6 +37,7 @@ const seedBot = Effect.gen(function* () {
   yield* sql`DELETE FROM bot_skill_version`;
   yield* sql`DELETE FROM bot_behaviour`;
   yield* sql`DELETE FROM bot_audit`;
+  yield* sql`DELETE FROM orchestration_v2_projection_threads`;
   yield* sql`
     INSERT INTO bot (bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
       runtime_mode, project_id, workspace_strategy_json, tool_policy_json, wake_json, enabled,
@@ -153,6 +154,51 @@ it.layer(SqlitePersistence.layerMemory)("BotSkills", (it) => {
       const skills = yield* BotSkills.BotSkills;
       const exit = yield* skills.propose(plainThread, skill()).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(exit));
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("refuses direct skill proposals from delegated bot helpers and subagent threads", () =>
+    Effect.gen(function* () {
+      yield* seedBot;
+      const sql = yield* SqlClient.SqlClient;
+      const skills = yield* BotSkills.BotSkills;
+      const delegatedHelper = ThreadId.make("thread:bot:skills:delegate");
+      const subagentLineageThread = ThreadId.make("thread:bot:skills:subagent");
+
+      yield* sql`
+        INSERT INTO bot_conversation (bot_id, channel, conversation_key, thread_id, asker_json,
+          created_at)
+        VALUES
+          (${botId}, 'delegate', ${delegatedHelper}, ${delegatedHelper},
+            '{"channel":"t3","id":"owner","displayName":"Owner"}', '2026-12-09T00:00:00.000Z'),
+          (${botId}, 't3', 'subagent-conv', ${subagentLineageThread},
+            '{"channel":"t3","id":"owner","displayName":"Owner"}', '2026-12-09T00:00:00.000Z')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+           created_at, updated_at, payload_json)
+        VALUES
+          (${botThread}, 'p', 'Parent', 'claudeAgent', 'approval-required', 'default',
+            '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z',
+            '{"lineage":{"parentThreadId":null,"relationshipToParent":null}}'),
+          (${subagentLineageThread}, 'p', 'Helper', 'claudeAgent', 'approval-required', 'default',
+            '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z',
+            ${JSON.stringify({
+              lineage: { parentThreadId: botThread, relationshipToParent: "subagent" },
+            })})
+      `;
+
+      const delegateError = yield* Effect.flip(skills.propose(delegatedHelper, skill()));
+      assert.strictEqual(delegateError.reason, "invalid");
+      const lineageError = yield* Effect.flip(skills.propose(subagentLineageThread, skill()));
+      assert.strictEqual(lineageError.reason, "invalid");
+      assert.deepStrictEqual((yield* skills.list({ botId })).skills, []);
+      assert.deepStrictEqual(yield* auditRows, []);
+
+      // The parent bot thread can still propose skills.
+      const proposed = yield* skills.propose(botThread, skill());
+      assert.deepStrictEqual(proposed, { name: "weekly-report", version: 1 });
     }).pipe(Effect.provide(testLayer)),
   );
 

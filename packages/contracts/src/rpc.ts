@@ -208,7 +208,9 @@ import {
   ProviderMcpSignInStartInput,
   ProviderMcpSignInStartResult,
   McpGatewayServerInput,
+  McpGatewaySignOutInput,
   McpGatewayServers,
+  McpGatewayServersInput,
   McpServerIcons,
   McpGatewaySignInCompleteInput,
   McpGatewaySignInStartResult,
@@ -234,6 +236,8 @@ import {
   IssueReactionInput,
   IssueScopeRef,
   IssueSetStateInput,
+  IssueSummariesInput,
+  IssueSummary,
   IssueTemplateList,
   IssueTrackerBindProjectInput,
   IssueTrackerConnectInput,
@@ -257,6 +261,7 @@ import {
   TeamRelayTruSphereSignInComplete,
   TeamRelayTruSphereSignInCompleted,
   TeamRelayTruSphereSignInStart,
+  TeamRelayTruSphereConnect,
   TeamRelayComplianceAction,
   TeamRelayComplianceResult,
   TeamRelayError,
@@ -278,7 +283,17 @@ import {
   TeamRelayThreadShareAction,
   TeamRelayThreadShareInput,
   TeamRelayThreadSharing,
+  TeamRelayPeopleCandidates,
 } from "./teamRelayChat.ts";
+import {
+  TeamRelayMyProfile,
+  TeamRelayMyProfilePatch,
+  TeamRelayMyProfileResult,
+  TeamRelayPersonCards,
+  TeamRelayPersonCardsInput,
+  TeamRelayPersonProfileInput,
+  TeamRelayPersonProfileResult,
+} from "./teamRelayPeople.ts";
 import {
   PullRequestActionInput,
   PullRequestActivity,
@@ -536,6 +551,9 @@ import {
   BotDeleteResult,
   BotKillSwitchInput,
   BotKillSwitchResult,
+  BotEndWriteGrantInput,
+  BotWriteGrantsInput,
+  BotWriteGrantsResult,
   BotError,
   BotListInput,
   BotListResult,
@@ -544,6 +562,8 @@ import {
   BotRoutinesOverview,
   BotRoutinesOverviewInput,
   BotSetEnabledInput,
+  BotAnswerOwnerGatewayOfferInput,
+  BotAnswerFullAccessOfferInput,
   BotBrainFileReadInput,
   BotBrainFileReadResult,
   BotBrainFilesInput,
@@ -578,6 +598,15 @@ import {
   BotSkillsListInput,
   BotSkillsListResult,
 } from "./botSkills.ts";
+import {
+  HomeWidgetApplyEditsInput,
+  HomeWidgetApplyEditsResult,
+  HomeWidgetDeleteInput,
+  HomeWidgetDeleteResult,
+  HomeWidgetError,
+  HomeWidgetListInput,
+  HomeWidgetListResult,
+} from "./homeWidget.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -592,6 +621,8 @@ import {
   SourceControlCloneRepositoryInput,
   SourceControlCloneRepositoryResult,
   SourceControlDiscoveryResult,
+  SourceControlPublishHostInput,
+  SourceControlPublishHostResult,
   SourceControlPublishRepositoryInput,
   SourceControlPublishRepositoryResult,
   SourceControlRepositoryError,
@@ -607,6 +638,7 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import { withExtensionRpcs } from "./extension.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -787,6 +819,8 @@ export const WS_METHODS = {
   botsList: "bots.list",
   botsUpsert: "bots.upsert",
   botsSetEnabled: "bots.setEnabled",
+  botsAnswerOwnerGatewayOffer: "bots.answerOwnerGatewayOffer",
+  botsAnswerFullAccessOffer: "bots.answerFullAccessOffer",
   botsDelete: "bots.delete",
   botsMessage: "bots.message",
   botsPlanRoutineImport: "bots.planRoutineImport",
@@ -810,12 +844,17 @@ export const WS_METHODS = {
   botsRunProactiveNow: "bots.runProactiveNow",
   botsAuditList: "bots.auditList",
   botsKillSwitch: "bots.killSwitch",
+  botsWriteGrants: "bots.writeGrants",
+  botsEndWriteGrant: "bots.endWriteGrant",
   botsSecretRequestList: "bots.secretRequestList",
   botsSecretRequestAnswer: "bots.secretRequestAnswer",
   botsSecretRequestCancel: "bots.secretRequestCancel",
   botsBundleExport: "bots.bundleExport",
   botsBundleImport: "bots.bundleImport",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
+  homeWidgetsSubscribe: "homeWidgets.subscribe",
+  homeWidgetsDelete: "homeWidgets.delete",
+  homeWidgetsApplyEdits: "homeWidgets.applyEdits",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -869,6 +908,7 @@ export const WS_METHODS = {
   // Issue tracking methods
   issuesList: "issues.list",
   issuesDetail: "issues.detail",
+  issuesSummaries: "issues.summaries",
   issuesComments: "issues.comments",
   issuesTemplates: "issues.templates",
   issuesCandidates: "issues.candidates",
@@ -887,6 +927,7 @@ export const WS_METHODS = {
   teamRelayAdmin: "teamRelay.admin",
   teamRelayRotateKey: "teamRelay.rotateKey",
   teamRelayStartTruSphereSignIn: "teamRelay.startTruSphereSignIn",
+  teamRelayConnectTruSphere: "teamRelay.connectTruSphere",
   teamRelayCompleteTruSphereSignIn: "teamRelay.completeTruSphereSignIn",
   teamRelayCancelTruSphereSignIn: "teamRelay.cancelTruSphereSignIn",
   teamRelayOrg: "teamRelay.org",
@@ -898,11 +939,17 @@ export const WS_METHODS = {
   teamRelayChatSubscribe: "teamRelay.chatSubscribe",
   teamRelayChatAction: "teamRelay.chatAction",
   teamRelayThreadSharing: "teamRelay.threadSharing",
+  teamRelayPeopleCandidates: "teamRelay.peopleCandidates",
   teamRelayThreadShareAction: "teamRelay.threadShareAction",
+  teamRelayPersonCards: "teamRelay.personCards",
+  teamRelayPersonProfile: "teamRelay.personProfile",
+  teamRelayMyProfile: "teamRelay.myProfile",
+  teamRelayUpdateMyProfile: "teamRelay.updateMyProfile",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
   sourceControlPublishRepository: "sourceControl.publishRepository",
+  sourceControlPublishHost: "sourceControl.publishHost",
   sourceControlSignInStart: "sourceControl.signInStart",
   sourceControlSignInWait: "sourceControl.signInWait",
   sourceControlSignInCancel: "sourceControl.signInCancel",
@@ -1725,6 +1772,12 @@ const WsIssuesListRpc = Rpc.make(WS_METHODS.issuesList, {
   error: IssueRpcError,
 });
 
+const WsIssuesSummariesRpc = Rpc.make(WS_METHODS.issuesSummaries, {
+  payload: IssueSummariesInput,
+  success: Schema.Array(IssueSummary),
+  error: IssueRpcError,
+});
+
 const WsIssuesDetailRpc = Rpc.make(WS_METHODS.issuesDetail, {
   payload: IssueDetailInput,
   success: IssueDetail,
@@ -1847,6 +1900,13 @@ const WsTeamRelayRotateKeyRpc = Rpc.make(WS_METHODS.teamRelayRotateKey, {
 });
 
 /** Starts binding this server's key through TruSphere's Google login; returns the page to open. */
+/** Connects this server to TruSphere with the relay vouching for its key, before any Google sign-in. */
+const WsTeamRelayConnectTruSphereRpc = Rpc.make(WS_METHODS.teamRelayConnectTruSphere, {
+  payload: Schema.Struct({}),
+  success: TeamRelayTruSphereConnect,
+  error: TeamRelayRpcError,
+});
+
 const WsTeamRelayStartTruSphereSignInRpc = Rpc.make(WS_METHODS.teamRelayStartTruSphereSignIn, {
   payload: TeamRelayTruSphereSignInStart,
   success: TeamRelayTruSphereSignIn,
@@ -1931,10 +1991,45 @@ const WsTeamRelayThreadSharingRpc = Rpc.make(WS_METHODS.teamRelayThreadSharing, 
   error: TeamRelayRpcError,
 });
 
+/** Who this person can name in a team bot's access list. */
+const WsTeamRelayPeopleCandidatesRpc = Rpc.make(WS_METHODS.teamRelayPeopleCandidates, {
+  payload: Schema.Struct({}),
+  success: TeamRelayPeopleCandidates,
+  error: TeamRelayRpcError,
+});
+
 /** Shares, re-levels or revokes a local thread; the first share starts mirroring it. */
 const WsTeamRelayThreadShareActionRpc = Rpc.make(WS_METHODS.teamRelayThreadShareAction, {
   payload: TeamRelayThreadShareAction,
   success: Schema.Void,
+  error: TeamRelayRpcError,
+});
+
+/** TruSphere cards for people on screen, cached on the server; `relay-only` when unavailable. */
+const WsTeamRelayPersonCardsRpc = Rpc.make(WS_METHODS.teamRelayPersonCards, {
+  payload: TeamRelayPersonCardsInput,
+  success: TeamRelayPersonCards,
+  error: TeamRelayRpcError,
+});
+
+/** One person's full profile from TruSphere, for the profile panel. */
+const WsTeamRelayPersonProfileRpc = Rpc.make(WS_METHODS.teamRelayPersonProfile, {
+  payload: TeamRelayPersonProfileInput,
+  success: TeamRelayPersonProfileResult,
+  error: TeamRelayRpcError,
+});
+
+/** This person's own editable profile fields and status. */
+const WsTeamRelayMyProfileRpc = Rpc.make(WS_METHODS.teamRelayMyProfile, {
+  payload: Schema.Struct({}),
+  success: TeamRelayMyProfileResult,
+  error: TeamRelayRpcError,
+});
+
+/** Saves own profile fields in TruSphere; a status change is also published on the relay. */
+const WsTeamRelayUpdateMyProfileRpc = Rpc.make(WS_METHODS.teamRelayUpdateMyProfile, {
+  payload: TeamRelayMyProfilePatch,
+  success: TeamRelayMyProfile,
   error: TeamRelayRpcError,
 });
 
@@ -2030,6 +2125,12 @@ const WsSubscribeProjectClonesRpc = Rpc.make(WS_METHODS.subscribeProjectClones, 
 const WsSourceControlPublishRepositoryRpc = Rpc.make(WS_METHODS.sourceControlPublishRepository, {
   payload: SourceControlPublishRepositoryInput,
   success: SourceControlPublishRepositoryResult,
+  error: Schema.Union([SourceControlRepositoryError, EnvironmentAuthorizationError]),
+});
+
+const WsSourceControlPublishHostRpc = Rpc.make(WS_METHODS.sourceControlPublishHost, {
+  payload: SourceControlPublishHostInput,
+  success: SourceControlPublishHostResult,
   error: Schema.Union([SourceControlRepositoryError, EnvironmentAuthorizationError]),
 });
 
@@ -2248,7 +2349,7 @@ const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComp
 });
 
 const WsMcpGatewayServersRpc = Rpc.make(WS_METHODS.mcpGatewayServers, {
-  payload: Schema.Struct({}),
+  payload: McpGatewayServersInput,
   success: McpGatewayServers,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
@@ -2272,7 +2373,7 @@ const WsMcpGatewaySignInCompleteRpc = Rpc.make(WS_METHODS.mcpGatewaySignInComple
 });
 
 const WsMcpGatewaySignOutRpc = Rpc.make(WS_METHODS.mcpGatewaySignOut, {
-  payload: McpGatewayServerInput,
+  payload: McpGatewaySignOutInput,
   success: Schema.Void,
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
@@ -2890,6 +2991,18 @@ const WsBotsSetEnabledRpc = Rpc.make(WS_METHODS.botsSetEnabled, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsAnswerOwnerGatewayOfferRpc = Rpc.make(WS_METHODS.botsAnswerOwnerGatewayOffer, {
+  payload: BotAnswerOwnerGatewayOfferInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsAnswerFullAccessOfferRpc = Rpc.make(WS_METHODS.botsAnswerFullAccessOffer, {
+  payload: BotAnswerFullAccessOfferInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsAuditListRpc = Rpc.make(WS_METHODS.botsAuditList, {
   payload: BotAuditListInput,
   success: BotAuditListResult,
@@ -2899,6 +3012,20 @@ const WsBotsAuditListRpc = Rpc.make(WS_METHODS.botsAuditList, {
 const WsBotsKillSwitchRpc = Rpc.make(WS_METHODS.botsKillSwitch, {
   payload: BotKillSwitchInput,
   success: BotKillSwitchResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+/** A team bot's open write windows, for its owner. */
+const WsBotsWriteGrantsRpc = Rpc.make(WS_METHODS.botsWriteGrants, {
+  payload: BotWriteGrantsInput,
+  success: BotWriteGrantsResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+/** The owner ends an operator's write window now; their next write asks again. */
+const WsBotsEndWriteGrantRpc = Rpc.make(WS_METHODS.botsEndWriteGrant, {
+  payload: BotEndWriteGrantInput,
+  success: BotWriteGrantsResult,
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
@@ -3103,6 +3230,25 @@ const WsScheduledTasksRotateWebhookTokenRpc = Rpc.make(
   },
 );
 
+const WsHomeWidgetsSubscribeRpc = Rpc.make(WS_METHODS.homeWidgetsSubscribe, {
+  payload: HomeWidgetListInput,
+  success: HomeWidgetListResult,
+  error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsHomeWidgetsDeleteRpc = Rpc.make(WS_METHODS.homeWidgetsDelete, {
+  payload: HomeWidgetDeleteInput,
+  success: HomeWidgetDeleteResult,
+  error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
+});
+
+const WsHomeWidgetsApplyEditsRpc = Rpc.make(WS_METHODS.homeWidgetsApplyEdits, {
+  payload: HomeWidgetApplyEditsInput,
+  success: HomeWidgetApplyEditsResult,
+  error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -3158,6 +3304,7 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 
 export const WsRpcGroup = RpcGroup.make(
   WsIssuesListRpc,
+  WsIssuesSummariesRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,
   WsIssuesTemplatesRpc,
@@ -3177,6 +3324,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayAdminRpc,
   WsTeamRelayRotateKeyRpc,
   WsTeamRelayStartTruSphereSignInRpc,
+  WsTeamRelayConnectTruSphereRpc,
   WsTeamRelayCompleteTruSphereSignInRpc,
   WsTeamRelayCancelTruSphereSignInRpc,
   WsTeamRelayOrgRpc,
@@ -3188,7 +3336,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayChatSubscribeRpc,
   WsTeamRelayChatActionRpc,
   WsTeamRelayThreadSharingRpc,
+  WsTeamRelayPeopleCandidatesRpc,
   WsTeamRelayThreadShareActionRpc,
+  WsTeamRelayPersonCardsRpc,
+  WsTeamRelayPersonProfileRpc,
+  WsTeamRelayMyProfileRpc,
+  WsTeamRelayUpdateMyProfileRpc,
   WsGuestShareCreateRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,
@@ -3274,12 +3427,19 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
   WsScheduledTasksSubscribeRpc,
+  WsHomeWidgetsSubscribeRpc,
+  WsHomeWidgetsDeleteRpc,
+  WsHomeWidgetsApplyEditsRpc,
   WsScheduledTasksUpsertRpc,
   WsBotsListRpc,
   WsBotsUpsertRpc,
   WsBotsSetEnabledRpc,
+  WsBotsAnswerOwnerGatewayOfferRpc,
+  WsBotsAnswerFullAccessOfferRpc,
   WsBotsAuditListRpc,
   WsBotsKillSwitchRpc,
+  WsBotsWriteGrantsRpc,
+  WsBotsEndWriteGrantRpc,
   WsBotsSecretRequestListRpc,
   WsBotsSecretRequestAnswerRpc,
   WsBotsSecretRequestCancelRpc,
@@ -3355,6 +3515,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSourceControlLookupRepositoryRpc,
   WsSourceControlCloneRepositoryRpc,
   WsSourceControlPublishRepositoryRpc,
+  WsSourceControlPublishHostRpc,
   WsSourceControlSignInStartRpc,
   WsSourceControlSignInWaitRpc,
   WsSourceControlSignInCancelRpc,
@@ -3480,4 +3641,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
-).middleware(RpcScopeAuthorization);
+)
+  .pipe(withExtensionRpcs)
+  .middleware(RpcScopeAuthorization);

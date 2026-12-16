@@ -23,16 +23,15 @@ for (const app of APPS) {
   }
 }
 
+// TruHub ships English only: untranslated keys fall back to English, so they warn, not fail.
 const untranslated = await untranslatedWebMessages();
 if (untranslated.length > 0) {
-  failed = true;
-  console.error("apps/web: untranslated messages (key, locales, English seed)");
-  for (const message of untranslated) console.error(message);
+  console.warn(`apps/web: ${untranslated.length} message(s) show in English in other locales.`);
 }
 
 if (failed) {
   console.error(
-    "\nRun `vp run i18n:generate` in the app, then translate any new keys in every locale catalog.",
+    "\nRun `vp run i18n:generate` in the app. New keys stay in English; don't translate them.",
   );
   process.exitCode = 1;
 } else {

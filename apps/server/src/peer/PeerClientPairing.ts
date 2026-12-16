@@ -25,6 +25,10 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import {
+  capturePrivateBotOwnershipDeps,
+  checkPrivateEnvironmentAccess,
+} from "./privateBotEnvironment.ts";
 
 /** Long enough for the client to reach the linked environment and redeem it, and no longer. */
 const CLIENT_PAIRING_TTL = Duration.minutes(3);
@@ -155,6 +159,7 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   const httpClient = yield* HttpClient.HttpClient;
+  const ownershipDeps = yield* capturePrivateBotOwnershipDeps;
 
   /** What this environment's Connections calls the client that asked. */
   const clientLabelOf = (sessionId: AuthSessionId) =>
@@ -188,6 +193,13 @@ const make = Effect.gen(function* () {
       return yield* new PeerLinkError({
         reason: "expired",
         message: `The link to ${label} expired. Link it again with a new pairing code from ${label}.`,
+      });
+    }
+    const denial = yield* checkPrivateEnvironmentAccess(input.environmentId, ownershipDeps);
+    if (denial !== undefined) {
+      return yield* new PeerLinkError({
+        reason: "pairing_rejected",
+        message: denial.message,
       });
     }
     const unsupported = (

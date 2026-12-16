@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -29,7 +30,9 @@ import {
 } from "@t3tools/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { BOT_NOT_LISTED_REFUSAL, decideBotAccess } from "../bots/BotAccess.ts";
 import { BotChannelError, type BotChannel } from "../bots/BotChannel.ts";
+import type { OpenWriteGrant } from "../bots/BotWriteWindows.ts";
 import type { BotService } from "../bots/BotService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
@@ -46,6 +49,7 @@ import {
   threadReplyTags,
   type NostrEvent,
 } from "./nostr.ts";
+import { WRITE_WINDOW_TAG, WRITE_WINDOWS_TAG } from "./chatMessages.ts";
 import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelayHost from "./TeamRelayHost.ts";
@@ -58,7 +62,10 @@ import {
 } from "./wakeProof.ts";
 
 /** What the adapter needs from BotService, handed over at start so the layers don't cycle. */
-export type BotWaker = Pick<BotService["Service"], "wake" | "answerApproval" | "list">;
+export type BotWaker = Pick<
+  BotService["Service"],
+  "wake" | "answerApproval" | "endWriteGrant" | "list"
+>;
 
 export class TeamRelayBots extends Context.Service<
   TeamRelayBots,
@@ -88,15 +95,28 @@ const ResolvedKey = Schema.Struct({
   personId: Schema.String,
   displayName: Schema.String,
   email: Schema.optionalKey(Schema.String),
+  orgRole: Schema.optionalKey(Schema.String),
   pubkeys: Schema.Array(Schema.String),
 });
 type ResolvedKey = typeof ResolvedKey.Type;
 const decodeResolved = Schema.decodeUnknownEffect(ResolvedKey);
 const decodeShareTargets = Schema.decodeUnknownEffect(
   Schema.Struct({
-    people: Schema.Array(Schema.Struct({ id: Schema.String, email: Schema.String })),
+    people: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        email: Schema.String,
+        orgRole: Schema.optionalKey(Schema.String),
+      }),
+    ),
   }),
 );
+
+const guestStatusFromOrgRole = (orgRole: string | undefined): boolean | undefined => {
+  if (orgRole === "multi_channel_guest" || orgRole === "single_channel_guest") return true;
+  if (orgRole === "super_admin" || orgRole === "admin" || orgRole === "member") return false;
+  return undefined;
+};
 const PubkeysJson = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodePubkeys = Schema.decodeUnknownOption(PubkeysJson);
 const encodePubkeys = Schema.encodeSync(PubkeysJson);
@@ -147,7 +167,6 @@ const make = Effect.gen(function* () {
   const bots = new Map<BotId, Bot>();
   const sessions = new Map<BotId, BotSession>();
   let waker: BotWaker | null = null;
-  let ownerPersonId: string | null = null;
   let hostPubkey: string | null = null;
 
   const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / 1000)));
@@ -187,12 +206,11 @@ const make = Effect.gen(function* () {
     (effect) => Effect.ignore(effect),
   );
 
-  const owner = Effect.gen(function* () {
-    if (ownerPersonId !== null) return ownerPersonId;
-    const identity = yield* relay.call("teamrelay.whoami", []).pipe(Effect.flatMap(decodeIdentity));
-    ownerPersonId = identity.personId;
-    return identity.personId;
-  });
+  const fetchOwnerIdentity = relay
+    .call("teamrelay.whoami", [])
+    .pipe(Effect.flatMap(decodeIdentity), Effect.timeout("2 seconds"));
+
+  const owner = fetchOwnerIdentity.pipe(Effect.map((identity) => identity.personId));
 
   /** The active person holding `pubkey`, or undefined for a bot, a host or a stranger. */
   const resolveKey = Effect.fn("TeamRelayBots.resolveKey")(function* (pubkey: string) {
@@ -216,21 +234,34 @@ const make = Effect.gen(function* () {
     return resolved;
   });
 
-  // Some relays omit email from resolvekey. Share targets exclude the owner and, unlike
-  // listpeople, are available to members. Only the relay-verified person id identifies the asker.
-  const askerEmail = Effect.fn("TeamRelayBots.askerEmail")(function* (person: ResolvedKey) {
+  // Some relays omit email (and orgRole) from resolvekey. Share targets exclude the owner and,
+  // unlike listpeople, are available to members. Only the relay-verified person id identifies the asker.
+  const askerDetails = Effect.fn("TeamRelayBots.askerDetails")(function* (
+    person: ResolvedKey,
+    knownOwner: TeamRelayIdentity | undefined,
+  ) {
     const email = person.email?.trim();
-    if (email) return email;
-    if (person.personId === (yield* owner)) {
-      const identity = yield* relay
-        .call("teamrelay.whoami", [])
-        .pipe(Effect.flatMap(decodeIdentity));
-      return identity.personId === person.personId ? identity.email.trim() : undefined;
+    const knownGuest =
+      guestStatusFromOrgRole(person.orgRole) ??
+      (knownOwner !== undefined && knownOwner.personId === person.personId
+        ? guestStatusFromOrgRole(knownOwner.orgRole)
+        : undefined);
+    if (email && knownGuest !== undefined) return { email, guest: knownGuest };
+    const identity = knownOwner ?? (yield* fetchOwnerIdentity);
+    if (identity.personId === person.personId) {
+      return {
+        email: email || identity.email.trim() || undefined,
+        guest: knownGuest ?? guestStatusFromOrgRole(identity.orgRole),
+      };
     }
     const targets = yield* relay
       .call("teamrelay.sharetargets", [])
       .pipe(Effect.flatMap(decodeShareTargets));
-    return targets.people.find((target) => target.id === person.personId)?.email.trim();
+    const target = targets.people.find((candidate) => candidate.id === person.personId);
+    return {
+      email: email || target?.email.trim() || undefined,
+      guest: knownGuest ?? guestStatusFromOrgRole(target?.orgRole),
+    };
   });
 
   const relayRow = (botId: BotId) =>
@@ -339,28 +370,90 @@ const make = Effect.gen(function* () {
         ref: event.id,
       });
     }
-    if (bot.kind === "personal" && person.personId !== (yield* owner)) {
-      return yield* audit({
+    let ownerIdentity: TeamRelayIdentity | undefined;
+    if (bot.kind === "personal") {
+      const checkedOwner = yield* fetchOwnerIdentity.pipe(Effect.option);
+      if (Option.isNone(checkedOwner) || checkedOwner.value.personId.trim() === "") {
+        return yield* audit({
+          botId: bot.id,
+          kind: "wake",
+          subject: `group:${groupId}`,
+          outcome: "refused-owner-unverified",
+          askerId: person.personId,
+          ref: event.id,
+        });
+      }
+      ownerIdentity = checkedOwner.value;
+      if (person.personId !== ownerIdentity.personId) {
+        return yield* audit({
+          botId: bot.id,
+          kind: "wake",
+          subject: `group:${groupId}`,
+          outcome: "refused-not-owner",
+          askerId: person.personId,
+          ref: event.id,
+        });
+      }
+    } else {
+      // A team bot serves anyone, but its owner's own messages are still the owner's: never asked.
+      const checkedOwner = yield* fetchOwnerIdentity.pipe(Effect.option);
+      if (Option.isSome(checkedOwner) && checkedOwner.value.personId.trim() !== "") {
+        ownerIdentity = checkedOwner.value;
+      }
+    }
+    // The signed sender is this server's own person: the owner, for either kind of bot.
+    const isOwner = ownerIdentity !== undefined && person.personId === ownerIdentity.personId;
+    const listed = decideBotAccess(bot, {
+      channel: TEAM_RELAY_BOT_CHANNEL,
+      id: person.personId,
+      displayName: "Team Relay user",
+      ...(isOwner ? { verifiedOwnerDm: true as const } : {}),
+    });
+    if (listed._tag === "refused") {
+      // One polite answer per person; every refused message is still recorded.
+      const told = yield* sql`SELECT 1 FROM bot_audit WHERE bot_id = ${bot.id}
+        AND asker = ${`${TEAM_RELAY_BOT_CHANNEL}:${person.personId}`}
+        AND outcome = 'refused-not-listed' LIMIT 1`;
+      yield* audit({
         botId: bot.id,
         kind: "wake",
         subject: `group:${groupId}`,
-        outcome: "refused-not-owner",
+        outcome: "refused-not-listed",
         askerId: person.personId,
         ref: event.id,
+      });
+      if (told.length > 0) return;
+      return yield* publishChat(session, {
+        tags: [
+          ["h", groupId],
+          ...(rootId === null ? [] : threadReplyTags({ rootId, alsoToChannel: false })),
+        ],
+        text: BOT_NOT_LISTED_REFUSAL,
+        onBehalfOf: undefined,
       });
     }
     // A bot without a manual gateway uses the server's one TruSphere gateway client, if enrolled.
     const hasGateway =
       bot.gateway !== undefined ||
       (yield* sql`SELECT 1 FROM trusphere_gateway_client WHERE id = 1`).length > 0;
-    const email = hasGateway
-      ? yield* askerEmail(person).pipe(Effect.orElseSucceed(() => undefined))
-      : undefined;
+    const baseGuest =
+      guestStatusFromOrgRole(person.orgRole) ??
+      (ownerIdentity !== undefined && ownerIdentity.personId === person.personId
+        ? guestStatusFromOrgRole(ownerIdentity.orgRole)
+        : undefined);
+    const details =
+      hasGateway || (bot.kind === "team" && baseGuest === undefined)
+        ? yield* askerDetails(person, ownerIdentity).pipe(
+            Effect.timeout("2 seconds"),
+            Effect.orElseSucceed(() => ({ email: person.email?.trim(), guest: baseGuest })),
+          )
+        : { email: undefined, guest: baseGuest };
     const asker: BotAsker = {
       channel: TEAM_RELAY_BOT_CHANNEL,
       id: person.personId,
-      ...(bot.kind === "personal" ? { verifiedOwnerDm: true as const } : {}),
-      ...(email ? { email } : {}),
+      ...(isOwner ? { verifiedOwnerDm: true as const } : {}),
+      ...(details.guest === undefined ? {} : { guest: details.guest }),
+      ...(hasGateway && details.email ? { email: details.email } : {}),
       displayName: person.displayName.trim() || "Team Relay user",
     };
     const conversationKey = rootId === null ? groupId : `${groupId}/${rootId}`;
@@ -382,7 +475,7 @@ const make = Effect.gen(function* () {
     const botThread = yield* host.ensureBotThread(threadId, session.pubkey);
     yield* sql`UPDATE team_relay_bot_thread SET bot_thread_group_id = ${botThread}
       WHERE thread_id = ${threadId}`;
-    if (person.personId === (yield* owner)) return;
+    if (isOwner) return;
     const shared = yield* sql`SELECT 1 FROM team_relay_bot_share
       WHERE thread_id = ${threadId} AND person_id = ${person.personId}`;
     if (shared.length > 0) return;
@@ -585,7 +678,7 @@ const make = Effect.gen(function* () {
       : threadReplyTags({ rootId: row.root_id, alsoToChannel: wakeId === row.root_id })),
   ];
 
-  const channelError = (operation: "reply" | "askApproval") => (cause: unknown) =>
+  const channelError = (operation: "reply" | "askApproval" | "writeWindow") => (cause: unknown) =>
     new BotChannelError({ channel: TEAM_RELAY_BOT_CHANNEL, operation, cause });
 
   /**
@@ -627,6 +720,24 @@ const make = Effect.gen(function* () {
     (effect) => effect.pipe(Effect.mapError(channelError("reply"))),
   );
 
+  /** The relay keys a person has asked from, so the bot's question and notices reach them. */
+  const askerPubkeys = Effect.fnUntraced(function* (personId: string) {
+    const askers = yield* sql<{ readonly pubkeys_json: string }>`
+      SELECT pubkeys_json FROM team_relay_bot_asker WHERE person_id = ${personId}
+    `;
+    const decoded = askers[0] === undefined ? undefined : decodePubkeys(askers[0].pubkeys_json);
+    return decoded?._tag === "Some" ? decoded.value : [];
+  });
+
+  const windowLength = (grant: OpenWriteGrant) =>
+    ({
+      "15m": "for 15 minutes",
+      "1h": "for an hour",
+      "4h": "for 4 hours",
+      "end-of-day": "until the end of the day",
+      once: "this once",
+    })[grant.choice];
+
   const askApproval: BotChannel["askApproval"] = Effect.fn("TeamRelayBots.askApproval")(
     function* (input) {
       const row = yield* conversationOf(input.threadId);
@@ -636,24 +747,56 @@ const make = Effect.gen(function* () {
           detail: "The bot thread is missing.",
         });
       const session = yield* sessionFor(input.botId);
-      const askers = yield* sql<{ readonly pubkeys_json: string }>`
-        SELECT pubkeys_json FROM team_relay_bot_asker WHERE person_id = ${input.asker.id}
-      `;
-      const decoded = askers[0] === undefined ? undefined : decodePubkeys(askers[0].pubkeys_json);
-      const pubkeys = decoded?._tag === "Some" ? decoded.value : [];
+      const pubkeys = yield* askerPubkeys(input.asker.id);
+      const windows = input.writeWindows ?? [];
       yield* publishChat(session, {
         tags: [
           ...conversationTags(row),
           ["approval", row.bot_thread_group_id, input.request.id],
+          ...(windows.length > 0 ? [[WRITE_WINDOWS_TAG, ...windows]] : []),
           ...pubkeys.map((pubkey) => ["p", pubkey]),
         ],
         text: `${input.asker.displayName}, may I go ahead ${
           input.summary === undefined ? `(${input.request.kind})` : `with ${input.summary}`
-        }? Answer Yes or No; no answer in 10 minutes is No.`,
+        }? ${
+          windows.length > 0
+            ? "Answer Yes, Yes for a while (your writes here stop asking until it ends), or No"
+            : "Answer Yes or No"
+        }; no answer in 10 minutes is No.`,
         onBehalfOf: input.asker.displayName,
       });
     },
     (effect) => effect.pipe(Effect.mapError(channelError("askApproval"))),
+  );
+
+  const writeWindowChanged: NonNullable<BotChannel["writeWindowChanged"]> = Effect.fn(
+    "TeamRelayBots.writeWindowChanged",
+  )(
+    function* (change) {
+      const { grant } = change;
+      const row = yield* conversationOf(grant.threadId);
+      if (row.bot_thread_group_id === null) return;
+      const session = yield* sessionFor(grant.botId);
+      const pubkeys = yield* askerPubkeys(grant.personId);
+      yield* publishChat(session, {
+        tags: [
+          ...conversationTags(row),
+          [
+            WRITE_WINDOW_TAG,
+            row.bot_thread_group_id,
+            grant.id,
+            change._tag === "ended" ? "ended" : String(Math.floor(grant.expiresAtMillis / 1000)),
+          ],
+          ...pubkeys.map((pubkey) => ["p", pubkey]),
+        ],
+        text:
+          change._tag === "opened"
+            ? `${grant.displayName}, I'll make your writes here without asking ${windowLength(grant)}. You can end that any time.`
+            : `${grant.displayName}, your write window has ended. I'll ask before each write again.`,
+        onBehalfOf: grant.displayName,
+      });
+    },
+    (effect) => effect.pipe(Effect.mapError(channelError("writeWindow"))),
   );
 
   const postToGroup = Effect.fn("TeamRelayBots.postToGroup")(
@@ -714,6 +857,37 @@ const make = Effect.gen(function* () {
         ),
         Effect.orElseSucceed(() => undefined),
       ),
+    endWriteWindow: Effect.fn("TeamRelayBots.endWriteWindow")(
+      function* (input) {
+        const row = yield* threadRow(input.threadId);
+        const person = yield* resolveKey(input.sender);
+        if (waker === null || row === undefined || person === undefined)
+          return { outcome: "refused" as const, reason: "only the person it's for can end it" };
+        return yield* waker
+          .endWriteGrant({
+            botId: row.bot_id as BotId,
+            grantId: input.grantId,
+            asker: {
+              channel: TEAM_RELAY_BOT_CHANNEL,
+              id: person.personId,
+              displayName: person.displayName.trim() || "Team Relay user",
+            },
+          })
+          .pipe(
+            Effect.as({ outcome: "done" as const }),
+            Effect.catch((error) =>
+              Effect.succeed({ outcome: "refused" as const, reason: error.message }),
+            ),
+          );
+      },
+      (effect) =>
+        effect.pipe(
+          Effect.orElseSucceed(() => ({
+            outcome: "refused" as const,
+            reason: "the window couldn't be ended",
+          })),
+        ),
+    ),
     answer: Effect.fn("TeamRelayBots.answer")(
       function* (input) {
         const bots_ = waker;
@@ -733,6 +907,7 @@ const make = Effect.gen(function* () {
               displayName: person.displayName.trim() || "Team Relay user",
             },
             decision: input.decision,
+            ...(input.writeWindow === undefined ? {} : { writeWindow: input.writeWindow }),
           })
           .pipe(
             Effect.as({ outcome: "done" as const }),
@@ -768,6 +943,7 @@ const make = Effect.gen(function* () {
       id: TEAM_RELAY_BOT_CHANNEL,
       reply,
       askApproval,
+      writeWindowChanged,
       linkToThread,
       botChanged,
     },

@@ -124,7 +124,7 @@ const STREAM_NOTICES = {
   wentToSleep: msg`The computer went to sleep.`,
   privateSetup: msg`Someone is in private setup. Try again when they finish.`,
   closed: msg`The screen closed.`,
-  unsupported: msg`TruSphere's screen stream doesn't match this version of TruCode.`,
+  unsupported: msg`TruSphere's screen stream doesn't match this version of TruHub.`,
   movedToAnotherPane: msg`Stream moved to another pane.`,
 } as const satisfies Record<StreamNotice, unknown>;
 

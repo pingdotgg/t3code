@@ -1,0 +1,226 @@
+import { SignedHttpError } from "@t3tools/extension-api";
+import type {
+  SignedHttpMultipartPart,
+  SignedHttpRequest,
+  SignedHttpResponse,
+  SignedHttpClient as SignedHttpClientShape,
+} from "@t3tools/extension-api/server";
+import { bytesToHex, randomBytes } from "@noble/hashes/utils";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+
+/**
+ * The credential a signed request carries: auth headers for one exact request. Whoever holds the
+ * server's binding to a remote provides it; the client knows nothing about that remote's routes.
+ */
+export class SignedHttpCredential extends Context.Service<
+  SignedHttpCredential,
+  {
+    readonly baseUrl: Effect.Effect<Option.Option<string>>;
+    /** Headers for one request of `method` to exactly `url` with `body`; None without a credential. */
+    readonly authorize: (input: {
+      readonly url: string;
+      readonly method: string;
+      readonly body: Uint8Array | undefined;
+      readonly label: string | undefined;
+    }) => Effect.Effect<Option.Option<Readonly<Record<string, string>>>>;
+    /** Whether a refusal's error code means the credential is dead until the next sign-in. */
+    readonly isDeadCredentialCode: (code: string) => boolean;
+    readonly forget: Effect.Effect<void>;
+    /** What a caller is told when `authorize` has no credential; says how to get one. */
+    readonly missingCredentialMessage?: string;
+  }
+>()("t3/signedHttp/SignedHttpClient/SignedHttpCredential") {}
+
+export class SignedHttpClient extends Context.Service<SignedHttpClient, SignedHttpClientShape>()(
+  "t3/signedHttp/SignedHttpClient",
+) {}
+
+const DEFAULT_TIMEOUT_MILLIS = 15_000;
+const encoder = new TextEncoder();
+
+const fail = (
+  reason: SignedHttpError["reason"],
+  message: string,
+  extra?: { readonly status?: number; readonly code?: string | undefined },
+) =>
+  new SignedHttpError({
+    reason,
+    message,
+    ...(extra?.status === undefined ? {} : { status: extra.status }),
+    ...(extra?.code === undefined ? {} : { code: extra.code }),
+  });
+
+/** `base` plus `path` and a key-sorted query; refuses any path that could leave `base`. */
+const signedRequestUrl = (base: string, request: SignedHttpRequest): string => {
+  const { path } = request;
+  if (!path.startsWith("/") || path.startsWith("//") || /[?#\\]/u.test(path)) {
+    throw new Error(`A signed request path must be a plain absolute path, got "${path}".`);
+  }
+  const params = new URLSearchParams();
+  for (const key of Object.keys(request.query ?? {}).toSorted()) {
+    const value = request.query?.[key];
+    if (value === undefined) continue;
+    for (const item of Array.isArray(value) ? value : [value]) params.append(key, String(item));
+  }
+  const query = params.toString();
+  return `${base}${path}${query === "" ? "" : `?${query}`}`;
+};
+
+const quoted = (value: string) => value.replaceAll(/["\r\n\\]/gu, "_");
+
+/** One multipart body, serialized here so the bytes signed are the bytes sent. */
+const encodeMultipart = (parts: ReadonlyArray<SignedHttpMultipartPart>) => {
+  const boundary = `----signed${bytesToHex(randomBytes(16))}`;
+  const chunks: Array<Uint8Array> = [];
+  for (const part of parts) {
+    const disposition = `Content-Disposition: form-data; name="${quoted(part.name)}"`;
+    if ("value" in part) {
+      chunks.push(encoder.encode(`--${boundary}\r\n${disposition}\r\n\r\n${part.value}\r\n`));
+    } else {
+      chunks.push(
+        encoder.encode(
+          `--${boundary}\r\n${disposition}; filename="${quoted(part.filename)}"\r\nContent-Type: ${quoted(part.contentType)}\r\n\r\n`,
+        ),
+        part.data,
+        encoder.encode("\r\n"),
+      );
+    }
+  }
+  chunks.push(encoder.encode(`--${boundary}--\r\n`));
+  const body = new Uint8Array(chunks.reduce((length, chunk) => length + chunk.length, 0));
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return { body, contentType: `multipart/form-data; boundary=${boundary}` };
+};
+
+const encodeBody = (request: SignedHttpRequest) => {
+  if (request.json !== undefined && request.multipart !== undefined) {
+    throw new Error("A signed request takes `json` or `multipart`, not both.");
+  }
+  if (request.multipart !== undefined) return encodeMultipart(request.multipart);
+  if (request.json !== undefined) {
+    return { body: encoder.encode(JSON.stringify(request.json)), contentType: "application/json" };
+  }
+  return undefined;
+};
+
+const ErrorCode = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.:-]{1,64}$/u));
+const ErrorBody = Schema.Union([
+  Schema.Struct({ code: ErrorCode }),
+  Schema.Struct({ error: Schema.Struct({ code: ErrorCode }) }),
+]);
+const decodeErrorBody = Schema.decodeUnknownOption(Schema.fromJsonString(ErrorBody));
+
+/** The remote's stable error code from a JSON body, if it carried one. */
+const errorCode = (body: Uint8Array) =>
+  Option.getOrUndefined(
+    Option.map(decodeErrorBody(new TextDecoder().decode(body)), (decoded) =>
+      "code" in decoded ? decoded.code : decoded.error.code,
+    ),
+  );
+
+const make = Effect.gen(function* () {
+  const credential = yield* SignedHttpCredential;
+  const http = yield* HttpClient.HttpClient;
+
+  const execute: SignedHttpClientShape["execute"] = Effect.fn("SignedHttpClient.execute")(
+    function* (request) {
+      const base = yield* credential.baseUrl;
+      if (Option.isNone(base)) return yield* fail("not-configured", "No remote is configured.");
+      const url = signedRequestUrl(base.value, request);
+      const encoded = encodeBody(request);
+      const headers = yield* credential.authorize({
+        url,
+        method: request.method,
+        body: encoded?.body,
+        label: request.label,
+      });
+      if (Option.isNone(headers)) {
+        return yield* fail(
+          "not-configured",
+          credential.missingCredentialMessage ?? "This server is not signed in to the remote.",
+        );
+      }
+      const outgoing = HttpClientRequest.make(request.method)(url).pipe(
+        HttpClientRequest.acceptJson,
+        HttpClientRequest.setHeaders({ ...request.headers, ...headers.value }),
+        encoded === undefined
+          ? (unchanged) => unchanged
+          : HttpClientRequest.bodyUint8Array(encoded.body, encoded.contentType),
+      );
+      const response = yield* http.execute(outgoing).pipe(
+        Effect.flatMap((answer) =>
+          Effect.map(answer.arrayBuffer, (buffer) => ({
+            status: answer.status,
+            headers: answer.headers,
+            body: new Uint8Array(buffer),
+          })),
+        ),
+        // Redirects come back as answers: a presigned link is the caller's to hand on.
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+        Effect.timeout(request.timeoutMillis ?? DEFAULT_TIMEOUT_MILLIS),
+        Effect.mapError(() => fail("unreachable", "The remote could not be reached.")),
+      );
+      const code = response.status >= 400 ? errorCode(response.body) : undefined;
+      const dead = code !== undefined && credential.isDeadCredentialCode(code);
+      if (response.status === 401 || dead) {
+        // Only a dead-credential code drops the binding: a bare 401 may be this route's own
+        // refusal, and dropping the binding would sign out everything else that uses it.
+        if (dead) yield* credential.forget;
+        yield* Effect.logWarning("the remote refused this server's credential", {
+          status: response.status,
+          code,
+        });
+        return yield* fail("sign-in-required", "Sign in again to reach the remote.", {
+          status: response.status,
+          code,
+        });
+      }
+      return {
+        status: response.status,
+        headers: response.headers,
+        body: response.body,
+      } satisfies SignedHttpResponse;
+    },
+  );
+
+  const json: SignedHttpClientShape["json"] = (request, schema) =>
+    execute(request).pipe(
+      Effect.flatMap((response) => {
+        if (response.status < 200 || response.status > 299) {
+          const code = errorCode(response.body);
+          return Effect.fail(
+            fail("refused", `The remote answered ${response.status}${code ? ` (${code})` : ""}.`, {
+              status: response.status,
+              code,
+            }),
+          );
+        }
+        return Schema.decodeEffect(Schema.fromJsonString(schema as Schema.Decoder<never>))(
+          new TextDecoder().decode(response.body),
+        ).pipe(
+          Effect.mapError(() =>
+            fail("invalid-response", "The remote's answer did not have the expected shape.", {
+              status: response.status,
+            }),
+          ),
+        );
+      }),
+      Effect.withSpan("SignedHttpClient.json"),
+    );
+
+  return SignedHttpClient.of({ baseUrl: credential.baseUrl, execute, json });
+});
+
+export const layer = Layer.effect(SignedHttpClient, make);
+
+/** The client over fetch. */
+export const layerLive = layer.pipe(Layer.provide(FetchHttpClient.layer));

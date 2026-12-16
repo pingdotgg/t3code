@@ -1,3 +1,4 @@
+import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import type {
   TeamRelayChatChannel,
   TeamRelayChatOverview,
@@ -9,6 +10,7 @@ import { HashIcon, LockIcon, PencilIcon, ShieldIcon, UserPlusIcon } from "lucide
 import { Button } from "../ui/button";
 import { TeamRelayAvatar, TeamRelayGroupAvatar } from "./TeamRelayAvatar";
 import { distinctPeople, personKey, presenceOf } from "./teamRelayAvatar.logic";
+import { useOpenTeamRelayProfile } from "./TeamRelayProfile";
 
 /**
  * The top of a conversation's history, and the whole of an empty one: what this place is and
@@ -22,7 +24,9 @@ export function TeamRelayConversationIntro({
   canEdit,
   onAddPeople,
   onEditDetails,
+  presence,
 }: {
+  readonly presence?: TeamRelayLiveState["presence"];
   readonly overview: TeamRelayChatOverview;
   readonly conversation: TeamRelayConversation;
   readonly channel: TeamRelayChatChannel | undefined;
@@ -33,6 +37,7 @@ export function TeamRelayConversationIntro({
   readonly onEditDetails: () => void;
 }) {
   const gt = useGT();
+  const openProfile = useOpenTeamRelayProfile();
   const confidential = conversation._tag === "confidential";
   const me = personKey(overview.me, overview.people);
   const others = confidential
@@ -50,7 +55,7 @@ export function TeamRelayConversationIntro({
             pubkey={others[0] ?? me}
             people={overview.people}
             size={72}
-            presence={presenceOf(others[0] ?? me, overview.people)}
+            presence={presenceOf(others[0] ?? me, overview.people, presence)}
           />
         ) : (
           <TeamRelayGroupAvatar pubkeys={others} people={overview.people} size={72} />
@@ -71,6 +76,11 @@ export function TeamRelayConversationIntro({
             )}
           </p>
         </div>
+        {others.length === 1 && openProfile ? (
+          <Button variant="outline" size="sm" onClick={() => openProfile(others[0]!)}>
+            <T>View profile</T>
+          </Button>
+        ) : null}
       </section>
     );
   }

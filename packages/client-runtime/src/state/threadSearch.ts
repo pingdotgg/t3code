@@ -127,6 +127,7 @@ export const ThreadSearchScope = Schema.Struct({
     Schema.Record(Schema.String, Schema.Array(ProjectId)),
   ),
   environmentLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  botsOnly: Schema.optionalKey(Schema.Boolean),
   titlesOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type ThreadSearchScope = typeof ThreadSearchScope.Type;
@@ -216,9 +217,10 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
       let failures = 0;
 
       for (const environmentId of environmentIds) {
-        const before = options.olderSettledBefore
-          ? get(options.olderSettledBefore(environmentId))
-          : null;
+        const before =
+          !scope.botsOnly && options.olderSettledBefore
+            ? get(options.olderSettledBefore(environmentId))
+            : null;
         if (!searchMessages && before === null) continue;
         const label = scope.environmentLabels?.[environmentId];
         const envProjectIds = scope.projectIdsByEnvironment?.[environmentId];
@@ -228,6 +230,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         const result = get(
           options.getSearchAtom(environmentId, {
             query,
+            ...(scope.botsOnly ? { botsOnly: true } : {}),
             ...(envProjectIds === undefined ? {} : { projectIds: envProjectIds }),
             ...(before === null
               ? {}
@@ -346,11 +349,8 @@ const subjectCache = new WeakMap<
   }
 >();
 
-function buildThreadSearchSubject(
-  thread: ThreadSearchShell,
-  projectTitle: string | null | undefined,
-  environmentLabel: string | null | undefined,
-): ThreadSearchSubject {
+/** A thread search subject's recency alone, for callers that rank without searching. */
+export function threadSearchRecency(thread: ThreadSearchShell) {
   const activityAt = getThreadSortTimestamp(thread, "updated_at");
   const localOpenedAt = localThreadOpens.get(`${thread.environmentId}:${thread.id}`) ?? 0;
   // This client's own latest open counts too: the server merged it, or has
@@ -367,6 +367,15 @@ function buildThreadSearchSubject(
           openedAt: localOpenedAt,
         }
       : (thread.opens ?? null);
+  return { activityAt: Number.isFinite(activityAt) ? activityAt : null, opens };
+}
+
+function buildThreadSearchSubject(
+  thread: ThreadSearchShell,
+  projectTitle: string | null | undefined,
+  environmentLabel: string | null | undefined,
+): ThreadSearchSubject {
+  const { activityAt, opens } = threadSearchRecency(thread);
   const untouchedAutomated =
     thread.latestUserMessageAt !== null &&
     thread.latestUserAuthoredMessageAt === null &&
@@ -379,7 +388,7 @@ function buildThreadSearchSubject(
     environmentLabel: environmentLabel ?? null,
     pullRequests: threadSearchPullRequests(thread),
     ...(thread.issues?.length ? { issues: thread.issues } : {}),
-    activityAt: Number.isFinite(activityAt) ? activityAt : null,
+    activityAt,
     opens,
     ...(untouchedAutomated ? { untouchedAutomated: true } : {}),
     ...(thread.settledOverride === "settled" ? { settled: true } : {}),

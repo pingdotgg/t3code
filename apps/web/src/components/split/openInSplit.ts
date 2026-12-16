@@ -1,8 +1,8 @@
 import type { ContextMenuItem } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { getMessages, mSource, msg } from "gt-react";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { announceSplitPaneCapReached } from "../../lib/accessibilityAnnouncements";
 import { readLocalApi } from "../../localApi";
 import {
@@ -66,18 +66,19 @@ export function openTargetBeside(
   const position = options?.position ?? "right";
   if (position !== "center" && countSplitPanes(store.columns) >= MAX_TOTAL_PANES) {
     announceSplitPaneCapReached();
-    toastManager.add({
-      type: "info",
-      title: m(msg("Maximum 4 split panes open")),
-    });
+    void getMessages().then((m) =>
+      toastManager.add({ type: "info", title: m(msg("Maximum 4 split panes open")) }),
+    );
     return false;
   }
   store.openBeside(target, options);
   if (mode === "switcher") {
-    toastManager.add({
-      type: "info",
-      title: m(msg("Added to open panes. Widen window to view side by side.")),
-    });
+    void getMessages().then((m) =>
+      toastManager.add({
+        type: "info",
+        title: m(msg("Added to open panes. Widen window to view side by side.")),
+      }),
+    );
   }
   return true;
 }
@@ -155,7 +156,7 @@ export function buildSplitContextMenuItems(
   options?: { readonly includeIcons?: boolean; readonly resolve?: MessageResolver },
 ): ReadonlyArray<ContextMenuItem<SplitContextAction>> {
   if (!canOpenTargetInSplit()) return [];
-  const resolve = options?.resolve ?? m;
+  const resolve = options?.resolve ?? mSource;
   const includeIcons = options?.includeIcons === true;
   const store = useSplitViewStore.getState();
   const existing = findPaneByTargetKey(store.columns, paneTargetKey(target));

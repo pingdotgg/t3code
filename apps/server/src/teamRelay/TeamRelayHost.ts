@@ -25,9 +25,11 @@ import {
   TeamRelayOrgSettings,
   TeamRelayThreadActivity,
   ThreadId,
+  type BotWriteWindowChoice,
   type OrchestrationV2StoredEvent,
   type TeamRelayThreadShareAction,
   type TeamRelayThreadShareLevel,
+  type TeamRelayPeopleCandidates,
   type TeamRelayThreadSharing,
 } from "@t3tools/contracts";
 
@@ -52,6 +54,8 @@ export class TeamRelayHost extends Context.Service<
   TeamRelayHost,
   {
     readonly sharing: (threadId: ThreadId) => Effect.Effect<TeamRelayThreadSharing, TeamRelayError>;
+    /** The people this person can name, such as in a team bot's access list. */
+    readonly peopleCandidates: Effect.Effect<TeamRelayPeopleCandidates, TeamRelayError>;
     readonly shareAction: (
       action: Extract<TeamRelayThreadShareAction, { readonly _tag: "share" | "unshare" }>,
     ) => Effect.Effect<void, TeamRelayError>;
@@ -84,7 +88,8 @@ export class TeamRelayHost extends Context.Service<
 
 /**
  * Bot threads, as the bot adapter knows them. A collaborator's `answer_approval` there goes to the
- * adapter, which counts only the turn's asker; `prompt` may answer only while `live`.
+ * adapter, which counts only the turn's asker; `prompt` may answer only while `live`. The same
+ * action with `endWriteWindow` ends the sender's own write window on the bot.
  */
 export interface BotThreadHandler {
   readonly state: (threadId: ThreadId) => Effect.Effect<"live" | "stopped" | undefined>;
@@ -93,8 +98,16 @@ export interface BotThreadHandler {
     readonly sender: string;
     readonly requestId: string;
     readonly decision: "accept" | "decline";
-  }) => Effect.Effect<{ readonly outcome: "done" | "refused"; readonly reason?: string }>;
+    readonly writeWindow?: BotWriteWindowChoice;
+  }) => Effect.Effect<BotThreadActionOutcome>;
+  readonly endWriteWindow: (input: {
+    readonly threadId: ThreadId;
+    readonly sender: string;
+    readonly grantId: string;
+  }) => Effect.Effect<BotThreadActionOutcome>;
 }
+
+type BotThreadActionOutcome = { readonly outcome: "done" | "refused"; readonly reason?: string };
 
 const HOST_KEY_SECRET = "team-relay-host-key";
 const HOST_NAME = "T3 Code";
@@ -282,14 +295,25 @@ const make = Effect.gen(function* () {
         });
         return { outcome: "done" as const };
       case "answer_approval": {
+        const bot =
+          botThreads !== null && (yield* botThreads.state(threadId)) !== undefined
+            ? botThreads
+            : null;
+        if (bot !== null && payload.endWriteWindow)
+          return yield* bot.endWriteWindow({
+            threadId,
+            sender: event.pubkey,
+            grantId: payload.endWriteWindow,
+          });
         if (!payload.requestId || !payload.decision)
           return { outcome: "refused" as const, reason: "name the request and a decision" };
-        if (botThreads !== null && (yield* botThreads.state(threadId)) !== undefined)
-          return yield* botThreads.answer({
+        if (bot !== null)
+          return yield* bot.answer({
             threadId,
             sender: event.pubkey,
             requestId: payload.requestId,
             decision: payload.decision,
+            ...(payload.writeWindow === undefined ? {} : { writeWindow: payload.writeWindow }),
           });
         yield* orchestrator.dispatch({
           type: "runtime-request.respond",
@@ -652,6 +676,15 @@ const make = Effect.gen(function* () {
     } satisfies TeamRelayThreadSharing;
   });
 
+  const peopleCandidates = relay.call("teamrelay.sharetargets", []).pipe(
+    Effect.flatMap(decodeShareTargets),
+    Effect.map((targets): TeamRelayPeopleCandidates => ({
+      people: targets.people.map((p) => ({ id: p.id, displayName: p.displayName })),
+    })),
+    Effect.mapError(asRelayError("people list")),
+    Effect.withSpan("TeamRelayHost.peopleCandidates"),
+  );
+
   const shareAction = Effect.fn("TeamRelayHost.shareAction")(function* (
     action: Extract<TeamRelayThreadShareAction, { readonly _tag: "share" | "unshare" }>,
   ) {
@@ -699,6 +732,7 @@ const make = Effect.gen(function* () {
 
   return TeamRelayHost.of({
     sharing,
+    peopleCandidates,
     shareAction,
     start,
     connect,

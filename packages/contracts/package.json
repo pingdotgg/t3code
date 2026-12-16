@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/contracts",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "private": true,
   "files": [
     "dist"
@@ -24,6 +24,8 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
+    "@t3tools/extension": "workspace:*",
+    "@t3tools/extension-api": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

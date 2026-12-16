@@ -38,6 +38,8 @@ export const ProviderAuthInteraction = Schema.Union([
     url: SignInUrl,
     requiresConsent: Schema.Boolean,
     acceptsCallback: Schema.optionalKey(Schema.Boolean),
+    // What the user pastes back: the final redirect URL (the default) or a one-time code.
+    callbackKind: Schema.optionalKey(Schema.Literals(["url", "code"])),
   }),
   Schema.Struct({
     type: Schema.Literal("deviceCode"),
@@ -61,6 +63,18 @@ export const ProviderAuthInteraction = Schema.Union([
         secret: Schema.Boolean,
       }),
     ).check(Schema.isMaxLength(16)),
+  }),
+  // One option from a list the provider offers mid sign-in, such as Antigravity's billing plan.
+  Schema.Struct({
+    type: Schema.Literal("choice"),
+    id: SetupOperationId,
+    prompt: TrimmedNonEmptyString.check(Schema.isMaxLength(1_024)),
+    options: Schema.Array(
+      Schema.Struct({
+        id: SetupOperationId,
+        label: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+      }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(32)),
   }),
 ]);
 export type ProviderAuthInteraction = typeof ProviderAuthInteraction.Type;
@@ -87,6 +101,10 @@ export const ProviderAuthResponse = Schema.Union([
     values: Schema.Record(SetupOperationId, Schema.String.check(Schema.isMaxLength(16_384))).check(
       Schema.isMaxProperties(16),
     ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("choice"),
+    optionId: SetupOperationId,
   }),
 ]);
 export type ProviderAuthResponse = typeof ProviderAuthResponse.Type;

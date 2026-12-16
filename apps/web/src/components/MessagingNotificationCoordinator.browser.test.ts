@@ -82,7 +82,7 @@ function message(id: string, extra: Partial<TeamRelayChatMessage> = {}): TeamRel
   };
 }
 
-function setup() {
+function setup(options: { readonly doNotDisturb?: boolean } = {}) {
   const stack = new AsyncDisposableStack();
   const registry = AtomRegistry.make();
   stack.defer(() => registry.dispose());
@@ -110,6 +110,7 @@ function setup() {
     playSound: () => undefined,
     toast: { add: vi.fn(), close: vi.fn() } as never,
     now: () => NOW,
+    doNotDisturb: () => options.doNotDisturb === true,
   };
   const router = { navigate } as unknown as AnyRouter;
   let sequence = 0;
@@ -153,6 +154,15 @@ it("notifies for a DM while another conversation is on screen, and opens it on c
     search: { c: "g:ann", m: key("2") },
   });
   expect(useSidebarModeStore.getState().mode).toBe("messaging");
+});
+
+it("stays quiet under Do Not Disturb but still counts the message", async () => {
+  await using app = setup({ doNotDisturb: true });
+  app.start();
+  app.show("g:general");
+  app.receive("g:ann", message(key("1")));
+  expect(TestNotification.sent).toEqual([]);
+  expect(app.badge).toHaveBeenLastCalledWith(3);
 });
 
 it("stays quiet for the conversation on screen and for plain channel messages", async () => {

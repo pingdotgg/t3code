@@ -20,6 +20,8 @@ import {
   TeamRelayChatHistory,
   TeamRelayChatHistoryInput,
   TeamRelayChatMessage,
+  teamRelayForwardComment,
+  teamRelayForwardWithComment,
 } from "./teamRelayChat.ts";
 
 const ALICE = "a".repeat(64);
@@ -38,6 +40,7 @@ const message = {
 };
 
 const decodeMessage = Schema.decodeSync(TeamRelayChatMessage);
+const decodeUnknownMessage = Schema.decodeUnknownSync(TeamRelayChatMessage);
 const decodeAction = Schema.decodeUnknownSync(TeamRelayChatAction);
 const decodeAdminAction = Schema.decodeUnknownSync(TeamRelayAdminAction);
 
@@ -369,5 +372,40 @@ describe("Team Relay compliance and retention", () => {
         clientSessionId: "client-session-0001",
       },
     });
+  });
+});
+
+describe("forwarded messages", () => {
+  const quote = "↪ Forwarded from Alice in #launch\n> ship it";
+
+  it("splits the forwarder's comment from the quote older clients read, and edits only it", () => {
+    expect(teamRelayForwardComment(`fyi\n\n${quote}`)).toBe("fyi");
+    expect(teamRelayForwardComment(quote)).toBe("");
+    // A quote of a quote's header is a "> " line, never the real one.
+    expect(teamRelayForwardComment(`see\n\n${quote}\n> ↪ Forwarded from Bob`)).toBe("see");
+    expect(teamRelayForwardComment("plain ↪ Forwarded from nobody")).toBe(
+      "plain ↪ Forwarded from nobody",
+    );
+    expect(teamRelayForwardWithComment(`fyi\n\n${quote}`, "for you")).toBe(`for you\n\n${quote}`);
+    expect(teamRelayForwardWithComment(`fyi\n\n${quote}`, " ")).toBe(quote);
+  });
+
+  it("decodes a forward's snapshot on a message", () => {
+    const forwarded = {
+      id: PARENT,
+      author: BOB,
+      createdAt: 1_764_999_000,
+      content: "ship it",
+      source: { _tag: "channel" as const, name: "launch" },
+      origin: "c".repeat(64),
+      omittedAttachments: 1,
+    };
+    expect(decodeMessage({ ...message, forwarded }).forwarded).toEqual(forwarded);
+    expect(() =>
+      decodeUnknownMessage({
+        ...message,
+        forwarded: { ...forwarded, source: { _tag: "secret" } },
+      }),
+    ).toThrow();
   });
 });

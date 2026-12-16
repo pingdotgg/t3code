@@ -1,5 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { msg, select } from "gt-react";
+import { msg, mSource, select, type M } from "gt-react";
 
 import {
   dispatchCommandPalette,
@@ -12,7 +12,6 @@ import { toggleThemeEditorForTheme } from "../components/settings/themeEditorSto
 import { type AppSection } from "../components/sidebar/mainAppLocation";
 import { toastManager } from "../components/ui/toast";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
-import { m } from "../i18n/messages";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { activateSidebarMode, syncSidebarModeForSection } from "../sidebarModeStore";
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
@@ -48,8 +47,9 @@ const toggleOverlay =
  */
 export function installCommandPaletteCommands(
   router: AnyRouter,
-  options: Pick<CommandScopeOptions, "keybindings"> = {},
+  options: Pick<CommandScopeOptions, "keybindings"> & { messages?: M } = {},
 ): () => void {
+  const m = options.messages ?? mSource;
   const readRouteTarget = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
   const openSection =
     (section: AppSection): CommandHandler =>
@@ -87,7 +87,7 @@ export function installCommandPaletteCommands(
         const index = APPEARANCE_OPTIONS.findIndex((option) => option.mode === appearanceMode);
         const nextMode = APPEARANCE_OPTIONS[(index + 1) % APPEARANCE_OPTIONS.length]!.mode;
         if (!setAppearanceMode(nextMode)) {
-          notifyThemeSaveFailure();
+          notifyThemeSaveFailure(m);
           return;
         }
         toastManager.add({

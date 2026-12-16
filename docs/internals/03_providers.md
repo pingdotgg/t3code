@@ -18,7 +18,7 @@ clients read declared capabilities, never provider names.
   ACP agent deviates from or lacks part of the spec, let orchestration degrade through capabilities
   rather than special-casing it here. Dedicated ACP flavors (over `packages/provider-acp`) are
   reserved for first-party drivers that need behavior outside the ACP spec; native
-  `ProviderAdapterV2` adapters are only for non-ACP protocols.
+  `ProviderAdapter` adapters are only for non-ACP protocols.
 - **Package boundaries.** Providers live in `packages/provider-<name>` (see
   [Pi](../../packages/provider-pi) as reference). Server code imports only
   `@t3tools/provider-core/server/*`, contracts, and shared, reaching host capabilities through
@@ -51,9 +51,19 @@ and permission claims match what the protocol can enforce.
 - **Hide plan mode unless it produces proposed-plan cards.**
 - **Bot tool fences are native or absent.** Declare `toolPolicy: native` only when the adapter keeps
   tools outside a bot's policy from the model and refuses any it still calls, and asks for every
-  write even where the user's own provider settings would allow it. Team bots require that fence,
+  write even where the user's own provider settings would allow it. The bot's own runtime mode
+  still decides which allowed calls run unasked, except that `bot.askEveryWrite` (any turn on a
+  team bot but its owner's) turns off every unasked path, brain writes included. An operator's
+  open write window (`bot.writeWindow`, `bots/BotWriteWindows.ts`) restores those paths per call,
+  not per turn, because a window opens, runs out or ends mid-turn; the adapter must ask the store
+  on each call and let it through only after the store has audited it. `bot.askerOperator` lifts
+  only the shell and brain-folder fences; routine changes stay
+  proposals, and NEVER_FOR_BOTS and the hard nos apply to every asker. Team bots require that fence,
   and personal bots use it wherever available. Without it, only a personal bot acting for its owner
   (T3, a verified owner DM, or its own routines) may run or delegate.
+  A team bot's access list is enforced in `BotService.wake`, the one door every channel uses. The
+  server sets `BotAsker.operator` there on every wake, from the list (or the verified owner),
+  and never carries it over from the input. A list change therefore applies to the next wake.
   A bot's gateway token identifies the turn's asker, so the adapter must read the thread's MCP
   servers for every turn a person asks. Reusing the previous servers would act for the previous
   asker. Agent and provider follow-ups continue the earlier asker's work and may keep them. The
@@ -107,7 +117,11 @@ in tests.
 
 Prove adapter behavior with replay fixtures recorded from the real provider and replayed through the
 real orchestrator, adapter, and projections. Hand-written protocol frames guess at wire behavior; use
-unit tests for pure logic and failure paths a real provider cannot trigger on demand.
+unit tests for pure logic and failure paths a real provider cannot trigger on demand. Drive new
+adapter tests through `@t3tools/provider-testing/adapterHarness`, wire every `ProviderAdapter`
+into `@t3tools/provider-testing/adapterContract` for shared lifecycle and fault conformance, and
+reuse `@t3tools/provider-acp/testing` (`makeAcpContractDriver`, `AcpScript`) across ACP flavors
+instead of copying runtime stubs or JSON-RPC frame builders.
 
 Traps that have broken multiple adapters:
 
@@ -125,6 +139,9 @@ Traps that have broken multiple adapters:
 - **Terminal settlement.** Every terminal path (completion, Stop, provider error, process exit) must
   settle open tool calls, subagents, and pending requests.
 - **Usage limits.** Classify quota/rate-limit errors as `usage_limit` (with reset time when
-  available) rather than generic failures.
+  available) rather than generic failures, and give sign-in failures a structured code
+  (`authentication_failed`, `api_error_401`). Automatic provider failover
+  ([ProviderFailover.ts](../../apps/server/src/provider/ProviderFailover.ts)) reads only the
+  failure's class and code, never its text, so an unclassified limit never fails over.
 - **Symlinked workspaces.** Test symlinked paths (such as macOS `/tmp`); providers that compare
   canonical paths break if cwd handling disagrees.

@@ -20,6 +20,8 @@ import Fork015 from "./Migrations/fork/015_BotMemory.ts";
 import Fork016 from "./Migrations/fork/016_BotAvatarColor.ts";
 import Fork017 from "./Migrations/fork/017_BotAvatarCharacter.ts";
 import Fork018 from "./Migrations/fork/018_BotRoutineProposals.ts";
+import Fork019 from "./Migrations/fork/019_BotAccess.ts";
+import Fork020 from "./Migrations/fork/020_BotFallbackModels.ts";
 
 // Fork-only schema keeps its own ledger: upstream numbers its migrations sequentially and the
 // migrator skips every id up to the highest recorded, so sharing ids would drop upstream schema.
@@ -44,6 +46,8 @@ const forkMigrationEntries = [
   [16, "BotAvatarColor", Fork016],
   [17, "BotAvatarCharacter", Fork017],
   [18, "BotRoutineProposals", Fork018],
+  [19, "BotAccess", Fork019],
+  [20, "BotFallbackModels", Fork020],
 ] as const;
 
 const latestForkMigrationId = Math.max(...forkMigrationEntries.map(([id]) => id));
@@ -53,6 +57,10 @@ const LEGACY_UPSTREAM_OFFSET = 133;
 const legacyUpstreamIds = new Map<number, string>(
   forkMigrationEntries.map(([id, name]) => [id + LEGACY_UPSTREAM_OFFSET, name]),
 );
+
+/** A fork migration an older build recorded in upstream's ledger, before adoptLegacyForkMigrations moves it. */
+export const isLegacyForkMigrationRow = (row: { readonly id: number; readonly name: string }) =>
+  legacyUpstreamIds.get(row.id) === row.name;
 
 const tableExists = Effect.fn("ForkMigrations.tableExists")(function* (table: string) {
   const sql = yield* SqlClient.SqlClient;

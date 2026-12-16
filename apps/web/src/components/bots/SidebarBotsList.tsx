@@ -21,7 +21,7 @@ import {
   type ScopedThreadRef,
   type TeamRelayBot,
 } from "@t3tools/contracts";
-import { Link, useMatches, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -49,6 +49,10 @@ import {
   useHiddenThreadKeys,
   useQuietThreadShell,
 } from "~/state/entities";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { useThreadSearch } from "~/state/queries";
+import { findForMessageMatch, openThreadFindOnQuery } from "../chat/threadFindStore";
+import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -56,6 +60,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { useUiStateStore } from "~/uiStateStore";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import {
+  canOpenTargetInSplit,
   handleSplitAltClick,
   handleSplitAuxClick,
   handleSplitKeyDown,
@@ -74,7 +79,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuItem, useSidebarMobile } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { botAvatarProps } from "./botConversation";
-import { BotAvatar, buildBotRouteParams } from "./botPresentation";
+import { BotAvatar, buildBotRouteParams, useActiveBotRoute } from "./botPresentation";
 import { pendingBotSubagentRequest, useBotActivity, useRunningBotRoutines } from "./useBotActivity";
 
 export function SidebarBotsHeader({
@@ -99,7 +104,7 @@ export function SidebarBotsHeader({
           onSearchEnter(event.altKey ? { split: event.shiftKey ? "bottom" : "right" } : undefined);
         }
       }}
-      placeholder={gt({ context: "search bots placeholder" })`Search bots`}
+      placeholder={gt({ context: "search bots placeholder" })`Search bots and chats`}
       ariaLabel={gt`Search bots`}
       clearAriaLabel={gt`Clear bot search`}
       actions={
@@ -129,22 +134,7 @@ export function SidebarBotsList({
   readonly onNewBot: () => void;
 }) {
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const activeRoute = useMatches({
-    select: (matches) => {
-      for (let index = matches.length - 1; index >= 0; index -= 1) {
-        const params = matches[index]?.params as
-          | { readonly environmentId?: string; readonly botId?: string }
-          | undefined;
-        if (params?.environmentId && params.botId) {
-          return {
-            environmentId: params.environmentId as EnvironmentId,
-            botId: params.botId as BotId,
-          };
-        }
-      }
-      return null;
-    },
-  });
+  const activeRoute = useActiveBotRoute();
   const relayEnvironmentId = useTeamRelayChatEnvironmentId();
   const showEnvironmentLabels = environmentIds.length > 1;
   const closeMobile = () => {
@@ -204,6 +194,13 @@ function EnvironmentBotsList({
   const query = useEnvironmentQuery(botsEnvironment.list({ environmentId, input: {} }));
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const bots = query.data?.bots ?? [];
+  const navigate = useNavigate();
+  const messages = useMessages();
+  const search = useThreadSearch([environmentId], searchQuery, { botsOnly: true });
+  const chatHits = search.matches.flatMap((match) => {
+    const bot = bots.find((candidate) => candidate.id === match.botId);
+    return bot ? [{ bot, match }] : [];
+  });
   const runningRoutineTitleByBotId = useRunningBotRoutines(environmentId);
   const filtered =
     normalizedQuery === ""
@@ -231,7 +228,11 @@ function EnvironmentBotsList({
         <p className="px-2 py-3 text-xs text-sidebar-muted-foreground">
           {query.error ?? gt`Could not load bots`}
         </p>
-      ) : filtered.length === 0 ? (
+      ) : filtered.length === 0 && chatHits.length === 0 && (search.isPending || search.failed) ? (
+        <p role="status" className="px-2 py-3 text-xs text-sidebar-muted-foreground">
+          {search.failed ? gt`Search failed` : gt`Searching…`}
+        </p>
+      ) : filtered.length === 0 && chatHits.length === 0 ? (
         <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-sidebar-muted-foreground">
           <span>{normalizedQuery === "" ? <T>No bots yet</T> : <T>No matching bots</T>}</span>
           {normalizedQuery === "" ? (
@@ -258,6 +259,66 @@ function EnvironmentBotsList({
               onSelect={onSelect}
             />
           ))}
+          {search.failed ? (
+            <li
+              role="status"
+              className="px-2 py-1 text-xs text-sidebar-muted-foreground"
+            >{gt`Search failed`}</li>
+          ) : null}
+          {chatHits.map(({ bot, match }) => {
+            const ref = scopeThreadRef(environmentId, match.threadId);
+            // The bot hub may be displaying a new draft. Always address the exact hit.
+            const openChat = async (position?: "bottom" | "right") => {
+              if (position && canOpenTargetInSplit()) {
+                if (
+                  !openTargetBeside(
+                    { kind: "thread", environmentId, threadId: match.threadId },
+                    { position, title: bot.name },
+                  )
+                )
+                  return;
+              } else {
+                onSelect();
+                await navigate({
+                  to: "/$environmentId/$threadId",
+                  params: buildThreadRouteParams(ref),
+                });
+              }
+              openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, search.query));
+            };
+            return (
+              <li key={match.threadId}>
+                <button
+                  type="button"
+                  data-sidebar-row={`bot-chat:${match.threadId}`}
+                  className="flex w-full min-w-0 cursor-pointer flex-col rounded-lg px-2 py-1.5 text-left hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" || !event.altKey || event.metaKey || event.ctrlKey)
+                      return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    void openChat(event.shiftKey ? "bottom" : "right");
+                  }}
+                  onClick={(event) => {
+                    void openChat(event.altKey ? "right" : undefined);
+                  }}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-sm font-medium">{bot.name}</span>
+                    {match.messageCreatedAt ? (
+                      <time
+                        className="ml-auto shrink-0 text-2xs text-sidebar-muted-foreground"
+                        dateTime={match.messageCreatedAt}
+                      >
+                        {formatRelativeTimeLabel(match.messageCreatedAt, undefined, messages)}
+                      </time>
+                    ) : null}
+                  </span>
+                  <ThreadSearchMatchExcerpt match={{ ...match, query: search.query }} />
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

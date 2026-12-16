@@ -1,4 +1,5 @@
 import { isBotsProject } from "@t3tools/client-runtime/state/projects";
+import { useMessages } from "gt-react";
 import { useClientSettings } from "../../hooks/useSettings";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
@@ -20,10 +21,14 @@ export function useSettingsProjectGroups() {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
   const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label]));
-  return buildSidebarProjectSnapshots({
-    projects,
-    settings: { sidebarProjectGroupingMode, sidebarProjectGroupingOverrides },
-    primaryEnvironmentId,
-    resolveEnvironmentLabel: (id) => labels.get(id) ?? null,
-  }).sort((a, b) => a.displayName.localeCompare(b.displayName));
+  const m = useMessages();
+  return buildSidebarProjectSnapshots(
+    {
+      projects,
+      settings: { sidebarProjectGroupingMode, sidebarProjectGroupingOverrides },
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: (id) => labels.get(id) ?? null,
+    },
+    m,
+  ).sort((a, b) => a.displayName.localeCompare(b.displayName));
 }

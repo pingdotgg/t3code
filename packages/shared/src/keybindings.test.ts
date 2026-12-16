@@ -447,7 +447,7 @@ describe("DEFAULT_KEYBINDINGS collision check", () => {
     }
   });
 
-  it("has zero colliding (modifiers, key, overlapping when) bindings for all TruCode defaults", () => {
+  it("has zero colliding (modifiers, key, overlapping when) bindings for all TruHub defaults", () => {
     const truCodeCommands = new Set<string>([...TRUCODE_KEYBINDING_COMMANDS, "teamRelay.open"]);
     const collisions: string[] = [];
 

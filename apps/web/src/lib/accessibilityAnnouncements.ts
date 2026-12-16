@@ -1,7 +1,6 @@
-import { msg } from "gt-react";
+import { getMessages, type M, msg } from "gt-react";
 
 import type { AppSection } from "../components/sidebar/mainAppLocation";
-import { m } from "../i18n/messages";
 
 let latestMessage = "";
 let firstWritePending = false;
@@ -41,60 +40,73 @@ function announcePolite(message: string) {
   } else write();
 }
 
-export function announceSidebarVisibility(open: boolean) {
+export function announceSidebarVisibility(open: boolean, m: M) {
   announcePolite(open ? m(msg("Sidebar shown")) : m(msg("Sidebar hidden")));
+}
+
+/** Split and sidebar-mode stores announce from actions outside React, so they load the live catalog. */
+function announceMessage(resolve: (m: M) => string) {
+  void getMessages().then(
+    (m) => announcePolite(resolve(m)),
+    () => undefined,
+  );
 }
 
 const SIDEBAR_MODE_ANNOUNCEMENTS = {
   code: msg("Sidebar showing Code"),
   messaging: msg("Sidebar showing Messaging"),
   bots: msg("Sidebar showing Bots"),
+  extension: msg("Sidebar showing the extension"),
 } as const satisfies Record<AppSection, string>;
 
 export function announceSidebarMode(mode: AppSection) {
-  announcePolite(m(SIDEBAR_MODE_ANNOUNCEMENTS[mode]));
+  announceMessage((m) => m(SIDEBAR_MODE_ANNOUNCEMENTS[mode]));
 }
 
 export function announceSplitPaneOpened(title: string, paneNumber: number, totalPanes: number) {
-  announcePolite(m(msg`Opened ${{ title }} in pane ${{ paneNumber }} of ${{ totalPanes }}`));
+  announceMessage((m) =>
+    m(msg`Opened ${{ title }} in pane ${{ paneNumber }} of ${{ totalPanes }}`),
+  );
 }
 
 export function announceSplitPaneFocused(paneNumber: number, title: string) {
-  announcePolite(m(msg`Focused pane ${{ paneNumber }}: ${{ title }}`));
+  announceMessage((m) => m(msg`Focused pane ${{ paneNumber }}: ${{ title }}`));
 }
 
 export function announceSplitPaneMaximized(paneNumber: number, hiddenCount: number) {
-  announcePolite(m(msg`Maximized pane ${{ paneNumber }}; ${{ hiddenCount }} other panes hidden`));
+  announceMessage((m) =>
+    m(msg`Maximized pane ${{ paneNumber }}; ${{ hiddenCount }} other panes hidden`),
+  );
 }
 
 export function announceSplitPaneRestored(totalPanes: number) {
-  announcePolite(m(msg`Restored ${{ totalPanes }} split panes`));
+  announceMessage((m) => m(msg`Restored ${{ totalPanes }} split panes`));
 }
 
 export function announceSplitPaneClosed(paneNumber: number, nextTitle: string) {
-  announcePolite(m(msg`Closed pane ${{ paneNumber }}; focus moved to ${{ nextTitle }}`));
+  announceMessage((m) => m(msg`Closed pane ${{ paneNumber }}; focus moved to ${{ nextTitle }}`));
 }
 
 export function announceSplitPaneMoved(title: string, paneNumber: number, totalPanes: number) {
-  announcePolite(m(msg`Moved ${{ title }} to pane ${{ paneNumber }} of ${{ totalPanes }}`));
+  announceMessage((m) => m(msg`Moved ${{ title }} to pane ${{ paneNumber }} of ${{ totalPanes }}`));
 }
 
 export function announceSplitPanesSwapped(sourceTitle: string, targetTitle: string) {
-  announcePolite(m(msg`Swapped ${{ sourceTitle }} and ${{ targetTitle }}`));
+  announceMessage((m) => m(msg`Swapped ${{ sourceTitle }} and ${{ targetTitle }}`));
 }
 
 export function announceSplitPaneReplaced(title: string, paneNumber: number) {
-  announcePolite(m(msg`Opened ${{ title }} in pane ${{ paneNumber }}`));
+  announceMessage((m) => m(msg`Opened ${{ title }} in pane ${{ paneNumber }}`));
 }
 
 export function announceSplitPanesBalanced() {
-  announcePolite(m(msg("Balanced split pane sizes")));
+  announceMessage((m) => m(msg("Balanced split pane sizes")));
 }
 
 export function announceSplitOtherPanesClosed(closedCount: number, keptTitle: string) {
-  announcePolite(m(msg`Closed ${{ closedCount }} other panes; keeping ${{ keptTitle }}`));
+  announceMessage((m) => m(msg`Closed ${{ closedCount }} other panes; keeping ${{ keptTitle }}`));
 }
 
 export function announceSplitPaneCapReached() {
-  announcePolite(m(msg("Maximum 4 split panes open; drop in center to replace a pane")));
+  announceMessage((m) => m(msg("Maximum 4 split panes open; drop in center to replace a pane")));
 }

@@ -17,7 +17,6 @@ vi.mock(import("~/hooks/usePullRequestLinking"), async (original) => ({
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => [],
-  useThreadShell: () => null,
 }));
 
 import { RegistryContext } from "@effect/atom-react";

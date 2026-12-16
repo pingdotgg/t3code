@@ -4,8 +4,12 @@ import {
   type EnvironmentId,
   type TeamRelayChatEvent,
   type TeamRelayChatMessage,
+  type TeamRelayPersonStatus,
+  type TeamRelayPresenceStatus,
+  type TeamRelayReadReceipt,
   type TeamRelayThreadActivityEntry,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -95,6 +99,13 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
       tag: WS_METHODS.teamRelayStartTruSphereSignIn,
       scheduler: commandScheduler,
     }),
+    /** Relay trust first; `connected: false` means go on with the Google sign-in. */
+    connectTruSphere: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:connect-trusphere",
+      tag: WS_METHODS.teamRelayConnectTruSphere,
+      scheduler: commandScheduler,
+      onSettled: ({ environmentId }, registry) => refreshAll(environmentId, registry),
+    }),
     /** Redeems the code TruSphere's page showed; the key is bound when it succeeds. */
     completeTruSphereSignIn: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team-relay:complete-trusphere-sign-in",
@@ -125,25 +136,80 @@ export interface TeamRelayLiveState {
   readonly activity: ReadonlyArray<TeamRelayThreadActivityEntry>;
   /** Conversation key → newest activity time, for conversations not on screen. */
   readonly pings: Readonly<Record<string, number>>;
+  /** Key → status until a time in ms on this device's clock (older states leave it out). */
+  readonly presence?: Readonly<Record<string, TeamRelayLivePresence>>;
+  /** Key → typing in the conversation on screen until a time in ms on this device's clock. */
+  readonly typing?: Readonly<Record<string, number>>;
+  /** Key → their newest receipt in the conversation on screen, since the subscription opened. */
+  readonly receipts?: Readonly<Record<string, TeamRelayReadReceipt>>;
+  /** Key → their newest custom status from the relay; `status: null` means they cleared it. */
+  readonly statuses?: Readonly<Record<string, TeamRelayLiveStatus>>;
 }
 
-const EMPTY_LIVE: TeamRelayLiveState = {
+export interface TeamRelayLiveStatus {
+  readonly status: TeamRelayPersonStatus | null;
+  /** When it was set (unix seconds), to pick the newest across a person's keys. */
+  readonly at: number;
+}
+
+export interface TeamRelayLivePresence {
+  readonly status: TeamRelayPresenceStatus;
+  readonly until: number;
+}
+
+export const EMPTY_TEAM_RELAY_LIVE: TeamRelayLiveState = {
   messages: [],
   deleted: new Set(),
   activity: [],
   pings: {},
+  presence: {},
+  typing: {},
+  receipts: {},
+  statuses: {},
 };
 const LIVE_LIMIT = 500;
 
-function applyTeamRelayChatEvent(
+/**
+ * One live event folded in. Expiries count from `now`, when it arrived here, never from a
+ * sender's or server's clock.
+ */
+export function applyTeamRelayChatEvent(
   state: TeamRelayLiveState,
   event: TeamRelayChatEvent,
+  now: number,
 ): TeamRelayLiveState {
   switch (event._tag) {
     case "message": {
       const rest = state.messages.filter((m) => m.id !== event.message.id);
-      return { ...state, messages: [...rest, event.message].slice(-LIVE_LIMIT) };
+      const { [event.message.author]: _typed, ...typing } = state.typing ?? {};
+      return { ...state, messages: [...rest, event.message].slice(-LIVE_LIMIT), typing };
     }
+    case "presence":
+      return {
+        ...state,
+        presence: {
+          ...state.presence,
+          [event.pubkey]: { status: event.status, until: now + event.expiresIn * 1000 },
+        },
+      };
+    case "status": {
+      const held = state.statuses?.[event.pubkey];
+      if (held && held.at > event.at) return state;
+      return {
+        ...state,
+        statuses: { ...state.statuses, [event.pubkey]: { status: event.status, at: event.at } },
+      };
+    }
+    case "typing":
+      return {
+        ...state,
+        typing: { ...state.typing, [event.pubkey]: now + event.expiresIn * 1000 },
+      };
+    case "receipt":
+      return {
+        ...state,
+        receipts: { ...state.receipts, [event.receipt.pubkey]: event.receipt },
+      };
     case "activity":
       return { ...state, activity: [...state.activity, event.entry].slice(-LIVE_LIMIT) };
     case "deleted":
@@ -180,6 +246,19 @@ function applyIncoming(
   return { sequence, events: [...state.events, entry].slice(-INCOMING_LIMIT) };
 }
 
+let overviewRevision = 0;
+
+/**
+ * Each `overviewChanged` as a value never seen before. A refresh trigger fires only when its
+ * value changes, and every `overviewChanged` compares equal to the last, so passing the events
+ * through refreshed the overview (and its unread counts) once and never again.
+ */
+export const overviewChangeSignals = <E, R>(stream: Stream.Stream<TeamRelayChatEvent, E, R>) =>
+  stream.pipe(
+    Stream.filter((event) => event._tag === "overviewChanged"),
+    Stream.map(() => (overviewRevision += 1)),
+  );
+
 function createTeamRelayChatAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
   commandScheduler: ReturnType<typeof createAtomCommandScheduler>,
@@ -187,7 +266,7 @@ function createTeamRelayChatAtoms<R, E>(
   const overviewChanges = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:team-relay:chat-overview-changes",
     tag: WS_METHODS.teamRelayChatSubscribe,
-    transform: (stream) => stream.pipe(Stream.filter((event) => event._tag === "overviewChanged")),
+    transform: overviewChangeSignals,
   });
   const chatOverview = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:team-relay:chat-overview",
@@ -201,8 +280,19 @@ function createTeamRelayChatAtoms<R, E>(
     label: "environment-data:team-relay:thread-sharing",
     tag: WS_METHODS.teamRelayThreadSharing,
   });
+  const myProfile = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:team-relay:my-profile",
+    tag: WS_METHODS.teamRelayMyProfile,
+    staleTimeMs: 5 * 60_000,
+  });
   return {
     chatOverview,
+    /** People who can be named in a team bot's access list, by relay person id. */
+    peopleCandidates: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:team-relay:people-candidates",
+      tag: WS_METHODS.teamRelayPeopleCandidates,
+      staleTimeMs: 60_000,
+    }),
     /** One page of a conversation; `before` pages back from the oldest message shown. */
     chatHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:team-relay:chat-history",
@@ -218,7 +308,16 @@ function createTeamRelayChatAtoms<R, E>(
     chatLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:team-relay:chat-live",
       tag: WS_METHODS.teamRelayChatSubscribe,
-      transform: (stream) => stream.pipe(Stream.scan(() => EMPTY_LIVE, applyTeamRelayChatEvent)),
+      transform: (stream) =>
+        stream.pipe(
+          Stream.mapEffect((event) =>
+            Clock.currentTimeMillis.pipe(Effect.map((now) => ({ event, now }))),
+          ),
+          Stream.scan(
+            () => EMPTY_TEAM_RELAY_LIVE,
+            (state, { event, now }) => applyTeamRelayChatEvent(state, event, now),
+          ),
+        ),
     }),
     /** New messages from other conversations, for notifications. Subscribe with `incoming: true`. */
     chatIncoming: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
@@ -231,11 +330,37 @@ function createTeamRelayChatAtoms<R, E>(
       tag: WS_METHODS.teamRelayChatAction,
       scheduler: commandScheduler,
       onSuccess: ({ environmentId, input }, registry) =>
-        ["createChannel", "join", "leave", "startDm", "sendConfidential"].includes(input._tag ?? "")
+        ["createChannel", "join", "leave", "startDm", "sendConfidential", "forward"].includes(
+          input._tag ?? "",
+        )
           ? refreshOverview(environmentId, registry)
           : Effect.void,
     }),
     threadSharing,
+    /** TruSphere cards for the people on screen; the server caches them about an hour. */
+    personCards: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:team-relay:person-cards",
+      tag: WS_METHODS.teamRelayPersonCards,
+      staleTimeMs: 5 * 60_000,
+    }),
+    personProfile: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:team-relay:person-profile",
+      tag: WS_METHODS.teamRelayPersonProfile,
+      staleTimeMs: 60_000,
+    }),
+    myProfile,
+    /** Saves own profile fields; a status change is published on the relay too. */
+    updateMyProfile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:update-my-profile",
+      tag: WS_METHODS.teamRelayUpdateMyProfile,
+      scheduler: commandScheduler,
+      concurrency: {
+        mode: "serial" as const,
+        key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
+      },
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => registry.refresh(myProfile({ environmentId, input: {} }))),
+    }),
     threadShareAction: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team-relay:thread-share-action",
       tag: WS_METHODS.teamRelayThreadShareAction,

@@ -1,5 +1,8 @@
 import type {
   Bot,
+  BotAccess,
+  BotAccessLevel,
+  BotOwnerGateway,
   BotAvatarCharacter,
   BotAvatarColor,
   BotAvatarId,
@@ -10,9 +13,18 @@ import type {
   ModelSelection,
   ProjectId,
   RuntimeMode,
+  ServerSettings,
 } from "@t3tools/contracts";
+import {
+  BOT_ACCESS_MAX_PEOPLE,
+  DEFAULT_BOT_ACCESS,
+  DEFAULT_BOT_ALLOW_GLOBS,
+  DEFAULT_BOT_OWNER_GATEWAY,
+  LEGACY_BOT_OWNER_GATEWAY,
+} from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
-import { botLocalMcpAllowed, checkBotGlobs, DEFAULT_BOT_ALLOW_GLOBS } from "./botAbilities.logic";
+import { botLocalMcpAllowed, checkBotGlobs } from "./botAbilities.logic";
 
 const splitLines = (value: string) =>
   value
@@ -58,6 +70,8 @@ export interface BotDraft {
   readonly avatarCharacter: BotAvatarCharacter | null;
   readonly instructions: string;
   readonly modelSelection: ModelSelection | null;
+  /** Tried in order when the model hits a limit; empty uses the other signed-in providers. */
+  readonly fallbackModelSelections: ReadonlyArray<ModelSelection>;
   readonly runtimeMode: RuntimeMode;
   readonly workspaceMode: BotWorkspaceMode;
   readonly brainPath: string | null;
@@ -66,6 +80,17 @@ export interface BotDraft {
   readonly allow: string;
   readonly deny: string;
   readonly mcpServers: string;
+  /** Attach the owner's MCP gateway (Settings → MCP servers), servers added later included. */
+  readonly ownerGatewayInherit: boolean;
+  /** Gateway servers the bot never gets. */
+  readonly ownerGatewayExclude: ReadonlyArray<string>;
+  /** Let turns other people start use the owner's gateway servers too. */
+  readonly ownerGatewayShare: boolean;
+  /**
+   * Whether saving sends the gateway choice. False for a bot made before the setting existed until
+   * its owner changes it here, so another edit leaves the server's stored state (and offer) alone.
+   */
+  readonly ownerGatewayChosen: boolean;
   readonly wakeMentions: boolean;
   readonly wakeDirectMessages: boolean;
   readonly wakeRoutines: boolean;
@@ -73,6 +98,8 @@ export interface BotDraft {
   readonly gateway: BotGatewayDraft | null;
   /** The bot had a gateway when the editor opened, so turning it off removes it. */
   readonly hadGateway: boolean;
+  /** Who a team bot serves, and who may drive it like its owner. */
+  readonly access: BotAccess;
 }
 
 export const EMPTY_GATEWAY: BotGatewayDraft = {
@@ -142,6 +169,7 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   avatarCharacter: null,
   instructions: "",
   modelSelection: null,
+  fallbackModelSelections: [],
   runtimeMode: "full-access",
   workspaceMode: "brain",
   brainPath: null,
@@ -150,13 +178,34 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   allow: DEFAULT_BOT_ALLOW_GLOBS.join("\n"),
   deny: "",
   mcpServers: "",
+  ownerGatewayInherit: DEFAULT_BOT_OWNER_GATEWAY.inherit,
+  ownerGatewayExclude: DEFAULT_BOT_OWNER_GATEWAY.exclude,
+  ownerGatewayShare: DEFAULT_BOT_OWNER_GATEWAY.shareWithOthers,
+  ownerGatewayChosen: true,
   wakeMentions: true,
   wakeDirectMessages: true,
   wakeRoutines: true,
   enabled: true,
   gateway: null,
   hadGateway: false,
+  access: DEFAULT_BOT_ACCESS,
 };
+
+/**
+ * A draft's gateway fields for what the server stores. A bot made before the setting existed stores
+ * nothing: off, and not sent on save until its owner changes it.
+ */
+export const ownerGatewayDraft = (
+  stored: BotOwnerGateway | undefined,
+): Pick<
+  BotDraft,
+  "ownerGatewayInherit" | "ownerGatewayExclude" | "ownerGatewayShare" | "ownerGatewayChosen"
+> => ({
+  ownerGatewayInherit: (stored ?? LEGACY_BOT_OWNER_GATEWAY).inherit,
+  ownerGatewayExclude: (stored ?? LEGACY_BOT_OWNER_GATEWAY).exclude,
+  ownerGatewayShare: (stored ?? LEGACY_BOT_OWNER_GATEWAY).shareWithOthers,
+  ownerGatewayChosen: stored !== undefined,
+});
 
 export const botToDraft = (bot: Bot): BotDraft => ({
   id: bot.id,
@@ -167,6 +216,7 @@ export const botToDraft = (bot: Bot): BotDraft => ({
   avatarCharacter: bot.avatarCharacter ?? null,
   instructions: bot.instructions,
   modelSelection: bot.modelSelection,
+  fallbackModelSelections: bot.fallbackModelSelections ?? [],
   runtimeMode: bot.runtimeMode,
   workspaceMode: bot.brainPath !== undefined ? "brain" : "project",
   brainPath: bot.brainPath ?? null,
@@ -175,12 +225,14 @@ export const botToDraft = (bot: Bot): BotDraft => ({
   allow: bot.toolPolicy.allow.join("\n"),
   deny: bot.toolPolicy.deny.join("\n"),
   mcpServers: bot.toolPolicy.mcpServers.join(", "),
+  ...ownerGatewayDraft(bot.toolPolicy.ownerGateway),
   wakeMentions: bot.wake.mentions,
   wakeDirectMessages: bot.wake.directMessages,
   wakeRoutines: bot.wake.routines,
   enabled: bot.enabled,
   gateway: bot.gateway === undefined ? null : gatewayToDraft(bot.gateway),
   hadGateway: bot.gateway !== undefined,
+  access: bot.access ?? DEFAULT_BOT_ACCESS,
 });
 
 export function botUpsertInput(
@@ -201,6 +253,8 @@ export function botUpsertInput(
       : {}),
     instructions: draft.instructions,
     modelSelection: selection,
+    fallbackModelSelections:
+      draft.fallbackModelSelections.length > 0 ? draft.fallbackModelSelections : null,
     runtimeMode: draft.runtimeMode,
     ...(selectedProjectId !== undefined
       ? {
@@ -214,6 +268,15 @@ export function botUpsertInput(
       mcpServers: splitList(draft.mcpServers),
       allow: splitLines(draft.allow),
       deny: splitLines(draft.deny),
+      ...(draft.ownerGatewayChosen
+        ? {
+            ownerGateway: {
+              inherit: draft.ownerGatewayInherit,
+              exclude: [...new Set(draft.ownerGatewayExclude)].toSorted(),
+              shareWithOthers: draft.ownerGatewayShare,
+            },
+          }
+        : {}),
     },
     wake: {
       mentions: draft.wakeMentions,
@@ -221,12 +284,33 @@ export function botUpsertInput(
       routines: draft.wakeRoutines,
     },
     enabled: draft.enabled,
+    ...(draft.kind === "team" ? { access: draft.access } : {}),
     ...(draft.gateway !== null
       ? { gateway: gatewayInput(draft.gateway) }
       : draft.hadGateway
         ? { gateway: null }
         : {}),
   };
+}
+
+/** Adds a fallback at the end, replacing an earlier entry for the same provider instance. */
+export function addFallback(
+  fallbacks: ReadonlyArray<ModelSelection>,
+  selection: ModelSelection,
+): ReadonlyArray<ModelSelection> {
+  return [...fallbacks.filter((entry) => entry.instanceId !== selection.instanceId), selection];
+}
+
+export function moveFallback(
+  fallbacks: ReadonlyArray<ModelSelection>,
+  index: number,
+  offset: -1 | 1,
+): ReadonlyArray<ModelSelection> {
+  const target = index + offset;
+  if (target < 0 || target >= fallbacks.length) return fallbacks;
+  const next = [...fallbacks];
+  [next[index], next[target]] = [next[target]!, next[index]!];
+  return next;
 }
 
 export function botToolState(draft: BotDraft) {
@@ -257,5 +341,102 @@ export function botToolState(draft: BotDraft) {
     localMcpBlocked,
     valid:
       globsValid && !localMcpBlocked && (draft.gateway === null || gatewayComplete(draft.gateway)),
+  };
+}
+
+/** T3's own server, which every bot already has under its own rules. */
+const T3_MCP_SERVER_NAME = "t3-code";
+
+/**
+ * The owner's MCP gateway as a bot in `projectId` would get it: every enabled server in Settings →
+ * MCP servers, the project's overrides applied, the same list the server attaches.
+ */
+export function ownerGatewayServers(
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+): Array<string> {
+  return Object.entries(resolveProjectSettings(settings, projectId).settings.mcpServers)
+    .filter(([name, server]) => server.enabled && name !== T3_MCP_SERVER_NAME)
+    .map(([name]) => name)
+    .toSorted((left, right) => left.localeCompare(right));
+}
+
+/** Which gateway servers the draft's bot gets, and which it leaves out. */
+export function ownerGatewayState(draft: BotDraft, gatewayServers: ReadonlyArray<string>) {
+  const excluded = new Set(draft.ownerGatewayExclude);
+  const included = draft.ownerGatewayInherit
+    ? gatewayServers.filter((name) => !excluded.has(name))
+    : [];
+  return { included, available: draft.kind === "personal" };
+}
+
+/** Includes or excludes one gateway server. */
+export const toggleOwnerGatewayServer = (
+  draft: BotDraft,
+  name: string,
+): Pick<BotDraft, "ownerGatewayExclude" | "ownerGatewayChosen"> => ({
+  ownerGatewayExclude: draft.ownerGatewayExclude.includes(name)
+    ? draft.ownerGatewayExclude.filter((entry) => entry !== name)
+    : [...draft.ownerGatewayExclude, name],
+  ownerGatewayChosen: true,
+});
+
+/** Turns the gateway on or off, a choice the next save sends. */
+export const setOwnerGatewayInherit = (
+  inherit: boolean,
+): Pick<BotDraft, "ownerGatewayInherit" | "ownerGatewayChosen"> => ({
+  ownerGatewayInherit: inherit,
+  ownerGatewayChosen: true,
+});
+
+/**
+ * Whether to offer the gateway for a bot made before the setting existed. The server marks the
+ * bot until its owner answers; only someone who may change the bot (its owner, on this host) sees it.
+ */
+export const ownerGatewayOfferShown = (bot: Bot, canOperate: boolean) =>
+  canOperate &&
+  bot.kind === "personal" &&
+  bot.ownerGatewayOffer === true &&
+  // Full access includes the gateway, so its offer goes first; one card at a time.
+  bot.fullAccessOffer !== true;
+
+/** Whether to offer full access to a bot made before it was the default; like the gateway offer. */
+export const fullAccessOfferShown = (bot: Bot, canOperate: boolean) =>
+  canOperate && bot.fullAccessOffer === true;
+
+/** Adds someone to a team bot's list as a user; nobody is listed twice. */
+export function addAccessPerson(
+  access: BotAccess,
+  person: { readonly id: string; readonly displayName: string },
+): BotAccess {
+  if (
+    access.people.some((listed) => listed.personId === person.id) ||
+    access.people.length >= BOT_ACCESS_MAX_PEOPLE
+  ) {
+    return access;
+  }
+  return {
+    ...access,
+    people: [
+      ...access.people,
+      { personId: person.id, displayName: person.displayName.trim() || person.id, level: "user" },
+    ],
+  };
+}
+
+export function removeAccessPerson(access: BotAccess, personId: string): BotAccess {
+  return { ...access, people: access.people.filter((person) => person.personId !== personId) };
+}
+
+export function setAccessLevel(
+  access: BotAccess,
+  personId: string,
+  level: BotAccessLevel,
+): BotAccess {
+  return {
+    ...access,
+    people: access.people.map((person) =>
+      person.personId === personId ? { ...person, level } : person,
+    ),
   };
 }

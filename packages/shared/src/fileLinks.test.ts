@@ -70,6 +70,7 @@ describe("splitFilePathPosition", () => {
     ["src/main.ts:12:5", "", { path: "src/main.ts", line: 12, column: 5 }],
     ["src/main.ts", "#L18C2", { path: "src/main.ts", line: 18, column: 2 }],
     ["src/main.ts:42-64", "", { path: "src/main.ts", line: 42, endLine: 64 }],
+    ["src/main.ts", "#L12C5-L14C2", { path: "src/main.ts", line: 12, column: 5, endLine: 14 }],
   ])("splits %s%s", (path, hash, expected) => {
     expect(splitFilePathPosition(path, hash)).toEqual(expected);
   });
@@ -137,4 +138,15 @@ describe("resolvePathLinkTarget", () => {
       expect(resolvePathLinkTarget("~/notes.md:3", cwd)).toBe(expected);
     },
   );
+
+  // regression: #56152 a home two levels under /home is not the folder below /home
+  it("expands home paths against the host's home folder when it is known", () => {
+    expect(
+      resolvePathLinkTarget(
+        "~/.claude/CLAUDE.md:4",
+        "/home/acme/alice/code/agent",
+        "/home/acme/alice",
+      ),
+    ).toBe("/home/acme/alice/.claude/CLAUDE.md:4");
+  });
 });

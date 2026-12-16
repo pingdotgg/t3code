@@ -20,6 +20,7 @@ import {
   PreviewAutomationTimeoutError,
   PreviewAutomationTimeoutDetail,
   PreviewAutomationUnsupportedClientError,
+  PreviewAutomationUnavailableError,
   PreviewTabId,
   type PreviewAutomationError,
   type PreviewAutomationOperation,
@@ -40,6 +41,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
+import { makeBotBrowserGuard } from "../preview/BotBrowserAccess.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 const HOST_RESPONSE_GRACE_MS = 1_000;
@@ -166,6 +168,36 @@ const selectorDiagnosticsFromInput = (
 /** Codex/OpenCode share sessions across threads; include thread id to isolate tabs and ownership. */
 const hostAssignmentKey = (scope: McpInvocationContext.McpThreadInvocationScope): string =>
   `${scope.environmentId}\u0000${scope.thread.providerSessionId}\u0000${scope.thread.threadId}`;
+
+export const previewDenied = (scope: McpInvocationContext.McpThreadInvocationScope) =>
+  new PreviewAutomationUnavailableError({
+    capability: "preview",
+    environmentId: scope.environmentId,
+    threadId: scope.thread.threadId,
+    providerInstanceId: scope.thread.providerInstanceId,
+    providerSessionId: scope.thread.providerSessionId,
+  });
+
+export const makePreviewAccess = Effect.fn("PreviewAutomationBroker.makePreviewAccess")(
+  function* () {
+    const guard = yield* makeBotBrowserGuard();
+    return Effect.fn("PreviewAutomationBroker.checkAccess")(function* (
+      scope: McpInvocationContext.McpThreadInvocationScope,
+    ) {
+      const bot = yield* guard(scope.thread.threadId, hostAssignmentKey(scope)).pipe(
+        Effect.mapError(() => previewDenied(scope)),
+      );
+      if (
+        bot === false ||
+        Boolean(bot) !== scope.capabilities.has("bot") ||
+        (bot && scope.thread.subagent)
+      ) {
+        return yield* previewDenied(scope);
+      }
+      return bot;
+    });
+  },
+);
 
 const isPreviewTabId = Schema.is(PreviewTabId);
 const decodeControlReason = Schema.decodeUnknownOption(PreviewAutomationControlReason);
@@ -370,6 +402,7 @@ const classifyResponseError = (
 };
 
 export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
+  const checkAccess = yield* makePreviewAccess();
   const random = yield* SecureRandom.SecureRandom;
   const state = yield* SynchronizedRef.make<BrokerState>({
     clients: new Map(),
@@ -527,6 +560,11 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
   const invoke = Effect.fn("PreviewAutomationBroker.invoke")(function* <A = unknown>(
     input: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0],
   ): Effect.fn.Return<A, PreviewAutomationError> {
+    const bot = yield* checkAccess(input.scope);
+    // Only the server browser enforces the bot profile and rechecks a queued turn.
+    const eligible = (host: ClientConnection) =>
+      host.environmentId === input.scope.environmentId &&
+      (!bot || (host.preferred && host.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID));
     const deferred = yield* Deferred.make<unknown, PreviewAutomationError>();
     const route = yield* SynchronizedRef.modify(state, (current) => {
       const assignments = new Map(
@@ -541,7 +579,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       const assignmentKey = hostAssignmentKey(input.scope);
       const assigned = assignments.get(assignmentKey);
       const assignedConnection = assigned ? current.clients.get(assigned.clientId) : undefined;
-      const hasLiveAssignment = assignedConnection?.environmentId === input.scope.environmentId;
+      const hasLiveAssignment = assignedConnection !== undefined && eligible(assignedConnection);
       // Pin interactions to one desktop runtime so cookie/DOM state cannot jump between hosts.
       const ownsTargetTab = (host: ClientConnection, visibleOnly = false) =>
         host.liveTabs.some(
@@ -556,11 +594,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
           : hasLiveAssignment
             ? undefined
             : Array.from(current.clients.values())
-                .filter(
-                  (host) =>
-                    host.environmentId === input.scope.environmentId &&
-                    supportsOperation(host, input.operation),
-                )
+                .filter((host) => eligible(host) && supportsOperation(host, input.operation))
                 .sort(
                   (left, right) =>
                     Number(input.tabId !== undefined && ownsTargetTab(right)) -
