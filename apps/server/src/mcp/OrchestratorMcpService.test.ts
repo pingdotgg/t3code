@@ -4954,6 +4954,7 @@ describe("OrchestratorMcpService thread stop", () => {
               .pendingBackgroundTasks ?? []
           ).find((entry) => entry.childThreadId === childThreadId);
           assert.isDefined(row);
+          assert.equal(row.runId, parentRun.id);
           const listedStatus = yield* service
             .taskStatus(owner, NodeId.make(row.taskId))
             .pipe(Effect.result);
