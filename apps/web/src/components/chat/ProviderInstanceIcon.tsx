@@ -154,7 +154,10 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           boxShadow: `0 0 0 ${rem(tab.ring)} ${indicatorBackground}`,
           ...(accentColor
             ? {}
-            : { background: "color-mix(in srgb, var(--foreground) 24%, var(--background))" }),
+            : {
+                background:
+                  "light-dark(color-mix(in srgb, var(--foreground) 10%, var(--background)), color-mix(in srgb, var(--foreground) 24%, var(--background)))",
+              }),
           ...(corner
             ? { left: `calc(100% - ${rem(tab.overlap)})`, bottom: rem(-tab.drop) }
             : { right: rem(compact ? -5 : -2), bottom: rem(-4) }),
