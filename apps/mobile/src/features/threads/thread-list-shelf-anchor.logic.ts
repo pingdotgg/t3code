@@ -139,13 +139,22 @@ export function resolveThreadListShelfExpandScrollTarget(input: {
   }
   if (lastRowIndex === shelfIndex) return null;
 
-  // Include immediately following collapsed shelf headers so they are not clipped behind the
-  // floating bottom tab bar when a compact shelf (e.g. Working or Snoozed) expands.
+  // Include immediately following collapsed shelf headers (and any retained selected row under
+  // them) so they are not clipped behind the floating bottom tab bar when a compact shelf expands.
   let trailingCollapsedIndex = lastRowIndex;
+  let hasTrailingCollapsedShelf = false;
   for (let i = lastRowIndex + 1; i < input.data.length; i++) {
     const item = input.data[i];
-    if (!item || !isShelfHeaderItem(item) || item.expanded === true) break;
-    trailingCollapsedIndex = i;
+    if (!item) break;
+    if (isShelfHeaderItem(item)) {
+      if (item.expanded === true) break;
+      hasTrailingCollapsedShelf = true;
+      trailingCollapsedIndex = i;
+    } else if (hasTrailingCollapsedShelf) {
+      trailingCollapsedIndex = i;
+    } else {
+      break;
+    }
   }
 
   const endOfIndex = (index: number): number | undefined => {

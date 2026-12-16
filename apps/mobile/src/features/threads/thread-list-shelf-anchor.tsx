@@ -138,6 +138,10 @@ function syncThreadListShelfAnchor(input: {
   });
   if (scrollTarget === null) {
     input.pendingExpandKeyRef.current = null;
+    if (input.pendingScrollFrameRef.current !== null) {
+      cancelAnimationFrame(input.pendingScrollFrameRef.current);
+      input.pendingScrollFrameRef.current = null;
+    }
     return;
   }
   if (input.pendingScrollFrameRef.current !== null) {

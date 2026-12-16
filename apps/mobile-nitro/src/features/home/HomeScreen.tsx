@@ -1479,21 +1479,34 @@ function ChatsContent() {
     if (lastRowIndex === shelfIndex) return undefined;
     let trailingCollapsedIndex = lastRowIndex;
     let trailingCollapsedHeight = 0;
+    let hasTrailingCollapsedShelf = false;
     for (let i = lastRowIndex + 1; i < items.length; i++) {
       const entry = items[i];
+      if (!entry) break;
       if (
-        !entry ||
-        (entry.type !== "list-working-shelf" &&
-          entry.type !== "list-snoozed-shelf" &&
-          entry.type !== "list-settled-shelf") ||
-        entry.expanded
+        entry.type === "list-working-shelf" ||
+        entry.type === "list-snoozed-shelf" ||
+        entry.type === "list-settled-shelf"
       ) {
+        if (entry.expanded) break;
+        hasTrailingCollapsedShelf = true;
+        trailingCollapsedIndex = i;
+        trailingCollapsedHeight += SHELF_MIN_HEIGHT;
+      } else if (hasTrailingCollapsedShelf) {
+        trailingCollapsedIndex = i;
+        trailingCollapsedHeight +=
+          entry.type === "list-thread"
+            ? entry.item.variant === "slim"
+              ? 44
+              : 72
+            : entry.type === "list-pending"
+              ? 72
+              : 36;
+      } else {
         break;
       }
-      trailingCollapsedIndex = i;
-      trailingCollapsedHeight += SHELF_MIN_HEIGHT;
     }
-    const visibleHeight = Math.max(0, listHeight - listBottomPadding);
+    const visibleHeight = Math.max(0, listHeight);
     const includeTrailingHeaders =
       trailingCollapsedIndex > lastRowIndex &&
       pendingShelfExpand.headerHeight + estimatedRowsHeight + trailingCollapsedHeight <=
@@ -1506,25 +1519,30 @@ function ChatsContent() {
     ) {
       return undefined;
     }
+    const rowTypeForEntry = (entry: (typeof items)[number]): keyof Rows =>
+      entry.type === "list-working-shelf" ||
+      entry.type === "list-snoozed-shelf" ||
+      entry.type === "list-settled-shelf"
+        ? "shelf"
+        : entry.type === "list-thread"
+          ? threadRowCellType(entry.item)
+          : entry.type === "list-group"
+            ? "group"
+            : entry.type === "list-pending"
+              ? "pending"
+              : entry.type === "list-project-folder"
+                ? "projectFolder"
+                : "projectFolderMore";
     if (includeTrailingHeaders) {
-      return { type: "shelf", key: items[trailingCollapsedIndex]!.key, alignment: 1 };
+      const trailingEntry = items[trailingCollapsedIndex]!;
+      return { type: rowTypeForEntry(trailingEntry), key: trailingEntry.key, alignment: 1 };
     }
     if (pendingShelfExpand.headerHeight + estimatedRowsHeight <= visibleHeight) {
       const lastEntry = items[lastRowIndex]!;
-      const lastType: keyof Rows =
-        lastEntry.type === "list-thread"
-          ? threadRowCellType(lastEntry.item)
-          : lastEntry.type === "list-group"
-            ? "group"
-            : lastEntry.type === "list-pending"
-              ? "pending"
-              : lastEntry.type === "list-project-folder"
-                ? "projectFolder"
-                : "projectFolderMore";
-      return { type: lastType, key: lastEntry.key, alignment: 1 };
+      return { type: rowTypeForEntry(lastEntry), key: lastEntry.key, alignment: 1 };
     }
     return { type: "shelf", key: shelfEntry.key, alignment: 0 };
-  }, [pendingShelfExpand, items, listHeight, listBottomPadding, searchQuery]);
+  }, [pendingShelfExpand, items, listHeight, searchQuery]);
   // Consume the one-shot shelf expand anchor after native layout settles (or if search/filter hides the shelf)
   // so clearing a search or later list updates never jump the user back to an old shelf.
   useEffect(() => {
