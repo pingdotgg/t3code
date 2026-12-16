@@ -1279,9 +1279,18 @@ function lastFrame(line: string): string {
 }
 
 export function terminalOutputCollapseRedraws(text: string): string {
-  return /\r(?!\n)/.test(text)
-    ? text.replaceAll("\r\n", "\n").split("\n").map(lastFrame).join("\n")
-    : text;
+  if (!/\r(?!\n)/.test(text)) return text;
+  const normalized = text.replaceAll("\r\n", "\n");
+  let result = "";
+  let start = 0;
+  for (let at = normalized.indexOf("\r"); at !== -1; at = normalized.indexOf("\r", start)) {
+    const line = normalized.lastIndexOf("\n", at) + 1;
+    const newline = normalized.indexOf("\n", at);
+    const end = newline === -1 ? normalized.length : newline;
+    result += normalized.slice(start, line) + lastFrame(normalized.slice(line, end));
+    start = end;
+  }
+  return result + normalized.slice(start);
 }
 
 const SAVED_CSI = /(?:\u001b\0*\[|\u009b)([0-?\0]*)([ -/][ -/\0]*)?([@-~])/uy;
