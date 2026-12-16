@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPatchForLogicalChangeUnits,
+  formatLogicalChangeUnitsForModel,
   parseLogicalChangeUnits,
   summarizeLogicalChangeUnits,
 } from "./LogicalCommitPatch.ts";
@@ -57,9 +58,45 @@ rename from old.txt
 rename to moved.txt
 `;
 
-    expect(parseLogicalChangeUnits(patch).map((unit) => unit.kind)).toEqual([
-      "whole-file",
-      "whole-file",
-    ]);
+    const units = parseLogicalChangeUnits(patch);
+    expect(units.map((unit) => unit.kind)).toEqual(["whole-file", "whole-file"]);
+    expect(units[1]?.filePath).toBe("moved.txt");
+  });
+
+  it("summarizes binary changes without sending their payload or changing the Git patch", () => {
+    for (const [paths, expected] of [
+      ["a/assets/mesh buffers.buf b/assets/mesh buffers.buf", "assets/mesh buffers.buf"],
+      ['"a/assets/mesh\\tbuffer.buf" "b/assets/mesh\\tbuffer.buf"', "assets/mesh\tbuffer.buf"],
+    ] as const) {
+      const patch = `diff --git ${paths}
+new file mode 100644
+index 0000000..1111111
+GIT binary patch
+literal 1200000
+${"zEncodedBinaryPayload\n".repeat(60_000)}
+literal 0
+HcmV?d00001
+`;
+      const units = parseLogicalChangeUnits(patch);
+      expect(units[0]?.filePath).toBe(expected);
+      const modelPatch = formatLogicalChangeUnitsForModel(units);
+      expect(modelPatch).toContain("### H001");
+      expect(modelPatch).toContain("literal 1200000");
+      expect(modelPatch).not.toContain("zEncodedBinaryPayload");
+      expect(modelPatch.length).toBeLessThan(1_000);
+      expect(buildPatchForLogicalChangeUnits(units)).toBe(patch);
+    }
+  });
+
+  it("preserves complete text details for the planner, including large source changes", () => {
+    const patch = TWO_HUNK_PATCH.replace(
+      "+const first = 2;",
+      `+${"large source line".repeat(100_000)}`,
+    );
+    const units = parseLogicalChangeUnits(patch);
+    const modelPatch = formatLogicalChangeUnitsForModel(units);
+    for (const unit of units) {
+      expect(modelPatch).toContain(`### ${unit.id} : ${unit.filePath}\n${unit.body}`);
+    }
   });
 });

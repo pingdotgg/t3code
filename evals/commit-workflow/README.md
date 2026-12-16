@@ -12,6 +12,9 @@ file, matching the scale of a November 2026 omission report. Every unit must be 
 The `branch-history-fixup` case supplies an earlier alpha commit and checks that its follow-up
 becomes a `fixup!` commit while the independent beta change remains an ordinary commit.
 Git staging and commits are covered by the server's GitManager integration tests.
+The `binary-assets-plan` regression reproduces a December 2026 input-limit failure with a
+synthetic 900 KB mesh buffer and its descriptor. It checks that both units form one commit
+without sending the encoded binary payload to the model.
 
 ```sh
 cd evals
@@ -20,11 +23,11 @@ pnpm commit-workflow --model <model> --out runs/commit-plans
 
 Uses the actual Codex text-generation implementation and local login, with an isolated generation
 folder and read-only execution. The model receives the supplied diff, not a task to manipulate Git.
-`--case missing-instructions`, `--case present-instructions`, `--case omitted-unit-correction`, `--case large-fixture-plan`, or `--case branch-history-fixup`
+`--case missing-instructions`, `--case present-instructions`, `--case omitted-unit-correction`, `--case large-fixture-plan`, `--case branch-history-fixup`, or `--case binary-assets-plan`
 selects one fixture. Each case defaults
 to three samples; `--samples 1` runs a first check. JSON responses and per-sample grades are retained.
 A case fails when at least half its samples fail. `--baseline` copies earlier JSON results for review;
 compare only runs of the same planner and model.
 
-A full run makes fifteen paid calls through the local subscription. The CLI does not report per-call
+A full run makes eighteen paid calls through the local subscription. The CLI does not report per-call
 cost; the runner reports the call count. Fixtures contain no real project or application state.

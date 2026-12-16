@@ -1,3 +1,5 @@
+import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+
 export interface LogicalChangeUnit {
   readonly id: string;
   readonly fileKey: number;
@@ -17,12 +19,18 @@ function splitLinesPreservingEndings(value: string): string[] {
 function displayPath(header: string): string {
   const destination = header.match(/^\+\+\+ (.+)$/m)?.[1]?.trim();
   if (destination && destination !== "/dev/null") {
-    return destination.replace(/^"?b\//, "").replace(/"$/, "");
+    return unquoteGitPatchPath(destination).replace(/^b\//, "");
   }
   const source = header.match(/^--- (.+)$/m)?.[1]?.trim();
   if (source && source !== "/dev/null") {
-    return source.replace(/^"?a\//, "").replace(/"$/, "");
+    return unquoteGitPatchPath(source).replace(/^a\//, "");
   }
+  const moved = header.match(/^(?:rename to|copy to) (.+)$/m)?.[1];
+  if (moved) return unquoteGitPatchPath(moved);
+  const diffDestination = header.match(
+    /^diff --git (?:"(?:\\.|[^"\\])*"|a\/.*?) ("(?:\\.|[^"\\])*"|b\/.*)$/m,
+  )?.[1];
+  if (diffDestination) return unquoteGitPatchPath(diffDestination).replace(/^b\//, "");
   return "(unknown file)";
 }
 
@@ -94,10 +102,15 @@ export function summarizeLogicalChangeUnits(units: ReadonlyArray<LogicalChangeUn
 
 export function formatLogicalChangeUnitsForModel(units: ReadonlyArray<LogicalChangeUnit>): string {
   return units
-    .map(
-      (unit) =>
-        `### ${unit.id} : ${unit.filePath}${unit.kind === "whole-file" ? " (whole file)" : ""}\n${unit.body}`,
-    )
+    .map((unit) => {
+      const binaryStart = unit.body.indexOf("\nGIT binary patch\n");
+      let details = unit.body;
+      if (binaryStart !== -1) {
+        const sizes = unit.body.slice(binaryStart).match(/^(?:literal|delta) \d+$/gm) ?? [];
+        details = `${unit.body.slice(0, binaryStart)}\nGIT binary patch\n${sizes.join("\n")}\n[Binary payload omitted]\n`;
+      }
+      return `### ${unit.id} : ${unit.filePath}${unit.kind === "whole-file" ? " (whole file)" : ""}\n${details}`;
+    })
     .join("\n");
 }
 
