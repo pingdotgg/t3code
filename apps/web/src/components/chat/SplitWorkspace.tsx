@@ -495,33 +495,34 @@ const WorkspacePane = memo(function WorkspacePane(props: {
           )}
         >
           {props.canReorder ? (
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              className="mr-auto cursor-grab"
-              aria-label={gt`Move panel`}
-              draggable
-              onDragStart={(event) => {
-                event.dataTransfer.setData(PANE_DRAG_TYPE, pane.id);
-                event.dataTransfer.effectAllowed = "move";
-                props.onNativeStart(pane.id);
-              }}
-              onDragEnd={props.onNativeEnd}
-              onKeyDown={(event) => {
-                const offset =
-                  event.key === "ArrowLeft" || event.key === "ArrowUp"
-                    ? -1
-                    : event.key === "ArrowRight" || event.key === "ArrowDown"
-                      ? 1
-                      : 0;
-                if (offset === 0) return;
-                event.preventDefault();
-                event.stopPropagation();
-                props.onMoveBy(pane.id, offset);
-              }}
-            >
-              <GripHorizontal />
-            </Button>
+            <div className="mr-auto">
+              <button
+                type="button"
+                className="grid size-6 cursor-grab place-items-center rounded-md hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset active:cursor-grabbing"
+                aria-label={gt`Move panel`}
+                draggable
+                onDragStart={(event) => {
+                  event.dataTransfer.setData(PANE_DRAG_TYPE, pane.id);
+                  event.dataTransfer.effectAllowed = "move";
+                  props.onNativeStart(pane.id);
+                }}
+                onDragEnd={props.onNativeEnd}
+                onKeyDown={(event) => {
+                  const offset =
+                    event.key === "ArrowLeft" || event.key === "ArrowUp"
+                      ? -1
+                      : event.key === "ArrowRight" || event.key === "ArrowDown"
+                        ? 1
+                        : 0;
+                  if (offset === 0) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  props.onMoveBy(pane.id, offset);
+                }}
+              >
+                <GripHorizontal className="size-4" />
+              </button>
+            </div>
           ) : null}
           {props.count === 2 ? (
             <Button
@@ -559,6 +560,7 @@ const WorkspacePane = memo(function WorkspacePane(props: {
         <SplitPaneContext
           value={{
             active: active && !background && !hidden,
+            activate: () => onActivate(pane.id),
             findStore,
             canOpenPane: wide && props.count < MAX_SPLIT_PANES,
             globalComposerRef: props.globalComposerRef,

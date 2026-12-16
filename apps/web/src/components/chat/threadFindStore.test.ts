@@ -8,6 +8,7 @@ import {
   attachThreadFindTimeline,
   closeThreadFind,
   closeThreadFindIn,
+  createSplitFindStore,
   findForMessageMatch,
   openThreadFind,
   openThreadFindOnQuery,
@@ -27,7 +28,11 @@ function setup() {
   closeThreadFind();
   const navigate = vi.fn();
   const readPosition = vi.fn(() => ({ entryId: "entry-9", occurrence: 1 }));
-  return { navigate, readPosition, timeline: { threadKey, navigate, readPosition } };
+  return {
+    navigate,
+    readPosition,
+    timeline: { store: useThreadFindStore, threadKey, navigate, readPosition },
+  };
 }
 
 describe("thread find store", () => {
@@ -54,15 +59,19 @@ describe("thread find store", () => {
     detach();
   });
 
-  it("reads the viewport of the thread's own timeline while a side chat timeline is mounted", () => {
+  it("scopes find to its timeline across side chats and duplicate threads in other panes", () => {
     const { navigate, readPosition, timeline } = setup();
     const sideChat = {
+      store: useThreadFindStore,
       threadKey: "env-1:side-chat",
       navigate: vi.fn(),
       readPosition: vi.fn(() => undefined),
     };
+    const otherPane = createSplitFindStore();
     const detachMain = attachThreadFindTimeline(timeline);
     const detachSideChat = attachThreadFindTimeline(sideChat);
+    const other = { ...timeline, store: otherPane, navigate: vi.fn(), readPosition: vi.fn() };
+    const detachOther = attachThreadFindTimeline(other);
     openThreadFind(threadKey);
     expect(navigate).toHaveBeenCalledTimes(1);
     setThreadFindQuery(threadKey, "needle");
@@ -71,6 +80,13 @@ describe("thread find store", () => {
     expect(readPosition).toHaveBeenLastCalledWith("needle");
     expect(useThreadFindStore.getState().start).toEqual({ entryId: "entry-9", occurrence: 1 });
     expect(sideChat.readPosition).not.toHaveBeenCalled();
+    openThreadFind(threadKey, otherPane);
+    setThreadFindQuery(threadKey, "other", otherPane);
+    expect(other.readPosition).toHaveBeenCalledWith("other");
+    closeThreadFindIn(threadKey, otherPane);
+    expect(otherPane.getState().threadKey).toBeNull();
+    expect(useThreadFindStore.getState().query).toBe("needle");
+    detachOther();
     openThreadFindOnQuery(threadKey, { query: "other" });
     closeThreadFindIn(threadKey);
     openThreadFind(sideChat.threadKey);

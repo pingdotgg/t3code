@@ -277,11 +277,11 @@ export function useThreadFind({
       focusRequestId: state.focusRequestId,
       onRetry: remote.refresh,
       onQueryChange: (query: string) => {
-        if (threadKey !== null) setThreadFindQuery(threadKey, query);
+        if (threadKey !== null) setThreadFindQuery(threadKey, query, store);
       },
       onStep: step,
       onClose: () => {
-        if (threadKey !== null) closeThreadFindIn(threadKey);
+        if (threadKey !== null) closeThreadFindIn(threadKey, store);
       },
     },
     timelineProps: timeline,
