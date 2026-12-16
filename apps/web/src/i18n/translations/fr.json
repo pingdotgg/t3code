@@ -12804,4 +12804,8 @@
   "af82430ae1f4707a": "Afficher une notification lorsqu’une machine demande à rejoindre T3 Connect. Fermer la notification ou refuser la demande suspend les notifications pendant 24 heures.",
   "01a419e11bbdf6df": "Ajouter une machine",
   "db97f5806fa2df30": "Nom déclaré"
+,
+  "3a8b8dd72caa4be6": "Lorsque le bureau le permet, fermer la fenêtre masque T3 Code dans la zone de notification et les agents continuent de tourner. Sans icône dans la barre, fermer quitte encore l’app. Quittez l’app depuis le menu de la barre.",
+  "bdec1421e8e57926": "Fermer dans la barre",
+  "bb997e2df7d25714": "réduire masquer barre système zone de notification arrière-plan fermer quitter windows linux"
 }

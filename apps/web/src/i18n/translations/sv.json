@@ -12478,4 +12478,8 @@
   "af82430ae1f4707a": "Visa en avisering när en maskin vill ansluta. Om du stänger aviseringen eller avslår förfrågan tystas nya aviseringar i 24 timmar.",
   "01a419e11bbdf6df": "Lägg till maskin",
   "db97f5806fa2df30": "Rapporterat namn"
+,
+  "3a8b8dd72caa4be6": "När skrivbordet stödjer det döljs T3 Code i systemfältet när fönstret stängs och agenterna fortsätter köra. Utan ett fält avslutar stängning fortfarande appen. Avsluta appen från fältmenyn.",
+  "bdec1421e8e57926": "Stäng till fältet",
+  "bb997e2df7d25714": "minimera dölj systemfält aviseringsområde bakgrund stäng avsluta windows linux"
 }

@@ -12204,4 +12204,8 @@
   "af82430ae1f4707a": "Show a notification when a machine asks to join. Dismissing or rejecting a request silences new notifications for 24 hours.",
   "01a419e11bbdf6df": "Add machine",
   "db97f5806fa2df30": "Reported name"
+,
+  "3a8b8dd72caa4be6": "When the desktop supports it, closing the window hides T3 Code to the system tray and keeps agents running. Without a tray, close still quits the app. Quit from the tray menu.",
+  "bdec1421e8e57926": "Close to tray",
+  "bb997e2df7d25714": "minimize hide system tray notification area background close button exit quit windows linux"
 }

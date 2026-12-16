@@ -12735,4 +12735,8 @@
   "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
   "01a419e11bbdf6df": "Añadir máquina",
   "db97f5806fa2df30": "Nombre declarado"
+,
+  "3a8b8dd72caa4be6": "Si el escritorio lo admite, al cerrar la ventana T3 Code se oculta en la bandeja del sistema y los agentes siguen ejecutándose. Sin bandeja, cerrar sigue saliendo de la app. Sal de la app desde el menú de la bandeja.",
+  "bdec1421e8e57926": "Cerrar en la bandeja",
+  "bb997e2df7d25714": "minimizar ocultar bandeja del sistema área de notificación fondo cerrar salir windows linux"
 }

@@ -12984,4 +12984,8 @@
   "af82430ae1f4707a": "Benachrichtigen, wenn eine Maschine beitreten möchte. Wenn du die Benachrichtigung schließt oder die Anfrage ablehnst, erhältst du 24 Stunden lang keine neuen Benachrichtigungen.",
   "01a419e11bbdf6df": "Maschine hinzufügen",
   "db97f5806fa2df30": "Gemeldeter Name"
+,
+  "3a8b8dd72caa4be6": "Wenn die Desktop-Umgebung es unterstützt, wird T3 Code beim Schließen des Fensters in die Taskleiste ausgeblendet und Agenten laufen weiter. Ohne Taskleiste beendet Schließen die App weiterhin. Beende sie über das Taskleistenmenü.",
+  "bdec1421e8e57926": "In Taskleiste schließen",
+  "bb997e2df7d25714": "minimieren ausblenden systemleiste taskleiste infobereich hintergrund schließen beenden verlassen windows linux"
 }
