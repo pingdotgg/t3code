@@ -60,6 +60,7 @@ import {
   ProviderRequestKind,
   type RuntimeMode,
   type ScheduledTask,
+  type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
   scheduledTaskEffectiveSendMode,
   scheduledTaskThreadMode,
@@ -328,6 +329,38 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function validateRetry(
+  caller: ThreadId | undefined,
+  target: ThreadId | null,
+  mode: ScheduledTaskThreadMode,
+  schedule: ScheduledTask["schedule"],
+) {
+  return caller !== target || mode !== "continue" || schedule.type === "webhook"
+    ? failure(
+        "invalid_request",
+        "An awaited retry needs a time schedule that continues this thread.",
+      )
+    : Effect.void;
+}
+
+const savedTaskThreadMode = (
+  existing: Pick<ScheduledTask, "threadId" | "threadMode">,
+  input: Pick<OrchestratorMcpUpdateScheduledTaskInput, "freshSession" | "bindToCurrentThread">,
+  threadId: ThreadId | null,
+): ScheduledTaskThreadMode => {
+  if (input.freshSession === undefined && input.bindToCurrentThread === undefined) {
+    return scheduledTaskThreadMode(existing);
+  }
+  const stored = scheduledTaskThreadMode(existing);
+  if (input.freshSession ?? (input.bindToCurrentThread !== false && stored === "fresh_session")) {
+    return "fresh_session";
+  }
+  if (threadId === null && (input.bindToCurrentThread === false || stored === "new_thread")) {
+    return "new_thread";
+  }
+  return "continue";
+};
+
 function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): OrchestratorMcpScheduledTask {
   return {
     scheduledTaskId: task.id,
@@ -337,6 +370,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     projectId: task.projectId,
     boundThreadId: task.threadId,
     freshSession: scheduledTaskThreadMode(task) === "fresh_session",
+    ...(task.awaitedRetry === undefined ? {} : { awaitedRetry: task.awaitedRetry }),
     // A fresh-session or new-thread task always queues; the stored mode returns with `continue`.
     sendMode: scheduledTaskEffectiveSendMode(task),
     schedule: task.schedule,
@@ -2712,6 +2746,15 @@ const make = Effect.gen(function* () {
       }
       const modelSelection =
         parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
+      const threadId = bindToCurrentThread && parent !== undefined ? parent.thread.id : null;
+      const threadMode: ScheduledTaskThreadMode = input.freshSession
+        ? "fresh_session"
+        : bindToCurrentThread
+          ? "continue"
+          : "new_thread";
+      if (input.awaitedRetry) {
+        yield* validateRetry(parent?.thread.id, threadId, threadMode, input.schedule);
+      }
       const derivedTitle = promptTitle(input.prompt);
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
@@ -2731,17 +2774,14 @@ const make = Effect.gen(function* () {
         enabled: input.enabled ?? true,
         schedule: input.schedule,
         projectId,
-        threadId: bindToCurrentThread && parent !== undefined ? parent.thread.id : null,
-        threadMode: input.freshSession
-          ? "fresh_session"
-          : bindToCurrentThread
-            ? "continue"
-            : "new_thread",
+        threadId,
+        threadMode,
         workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(bindToCurrentThread, projectId),
         modelSelection,
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
         ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
+        ...(input.awaitedRetry === undefined ? {} : { awaitedRetry: input.awaitedRetry }),
         createdBy: "agent",
         creationSource: "mcp",
         ...(commandId === undefined ? {} : { commandId }),
@@ -2830,6 +2870,15 @@ const make = Effect.gen(function* () {
             : input.bindToCurrentThread && parent !== undefined
               ? parent.thread.id
               : null;
+        const threadMode = savedTaskThreadMode(existing, input, threadId);
+        if (input.awaitedRetry) {
+          yield* validateRetry(
+            parent?.thread.id,
+            threadId,
+            threadMode,
+            input.schedule ?? existing.schedule,
+          );
+        }
         // Reset the workspace only when the binding flips, so unbinding cannot leave runs in the shared checkout.
         const workspaceStrategy =
           (threadId === null) === (existing.threadId === null)
@@ -2844,21 +2893,11 @@ const make = Effect.gen(function* () {
           schedule: input.schedule ?? existing.schedule,
           projectId: existing.projectId,
           threadId,
-          threadMode:
-            input.freshSession === undefined && input.bindToCurrentThread === undefined
-              ? scheduledTaskThreadMode(existing)
-              : (input.freshSession ??
-                  (input.bindToCurrentThread !== false &&
-                    scheduledTaskThreadMode(existing) === "fresh_session"))
-                ? "fresh_session"
-                : threadId === null &&
-                    (input.bindToCurrentThread === false ||
-                      scheduledTaskThreadMode(existing) === "new_thread")
-                  ? "new_thread"
-                  : "continue",
+          threadMode,
           workspaceStrategy,
           // Omitted keeps the stored mode, which may be one only Settings offers.
           ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
+          ...(input.awaitedRetry === undefined ? {} : { awaitedRetry: input.awaitedRetry }),
           modelSelection: existing.modelSelection,
           runtimeMode: existing.runtimeMode,
           interactionMode: existing.interactionMode,

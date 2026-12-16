@@ -272,6 +272,7 @@ export const ScheduledTask = Schema.Struct({
   threadId: Schema.NullOr(ThreadId),
   threadMode: Schema.optional(ScheduledTaskThreadMode),
   // Older servers omit it; they always queue.
+  awaitedRetry: Schema.optional(Schema.Boolean),
   sendMode: ScheduledTaskSendMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("queue" as const)),
   ),
@@ -332,6 +333,7 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   unbindThread: Schema.optional(Schema.Boolean),
   /** Omitted: keep the stored mode, or derive it from `threadId` for a new or rebound task. */
   threadMode: Schema.optional(ScheduledTaskThreadMode),
+  awaitedRetry: Schema.optional(Schema.Boolean),
   sendMode: Schema.optional(ScheduledTaskSendMode),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,

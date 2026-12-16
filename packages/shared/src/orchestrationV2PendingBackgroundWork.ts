@@ -174,6 +174,7 @@ type PendingBackgroundWorkTurnItem = {
   } | null;
   readonly input?: unknown;
   readonly monitor?: boolean | undefined;
+  readonly progress?: string | undefined;
   readonly prompt?: string | undefined;
   readonly childThreadId?: ThreadId | null;
   readonly origin?: string;
@@ -217,6 +218,46 @@ function descriptionFromTurnItem(item: PendingBackgroundWorkTurnItem): string | 
   return undefined;
 }
 
+// Only accept a reported measurement, never a number embedded in tool output or prose.
+function measuredProgress(value: string | undefined) {
+  const match = /^(\d+(?:\.\d+)?)\s*(?:%|\/\s*(\d+))$/u.exec(value?.trim() ?? "");
+  if (!match) return {};
+  const total = Number(match[2] ?? 100);
+  const done = Number(match[1]);
+  return Number.isFinite(total) && total > 0 && done <= total
+    ? { progressPercent: Math.round((done / total) * 1000) / 10 }
+    : {};
+}
+
+export function runningBackgroundActivity(
+  providerThreads: ReadonlyArray<PendingBackgroundWorkProviderThread>,
+  activeProviderThreadId: string | null,
+  items: ReadonlyArray<PendingBackgroundWorkTurnItem>,
+): PendingBackgroundWorkTask | null {
+  const provider = providerThreads.find((thread) => thread.id === activeProviderThreadId);
+  const named = provider?.pendingBackgroundTasks?.find(
+    (task) => task.description && !task.needsUserAction && backgroundWorkHoldsCompletion([task]),
+  );
+  const agent = items.find(
+    (item) => item.type === "subagent" && item.title && isOrchestrationV2WorkActive(item.status),
+  );
+  if (agent && !named) {
+    return pendingTaskFromTurnItem(nativeTaskIdFromTurnItem(agent), agent);
+  }
+  if (!named) return null;
+  const { taskId, kind, description, progressPercent } = named;
+  return {
+    taskId,
+    kind,
+    ...(description ? { description } : {}),
+    ...(progressPercent !== undefined
+      ? { progressPercent }
+      : agent && taskId === nativeTaskIdFromTurnItem(agent)
+        ? measuredProgress(agent.progress)
+        : {}),
+  };
+}
+
 function pendingTaskFromTurnItem(
   taskId: string,
   item: PendingBackgroundWorkTurnItem,
@@ -235,6 +276,7 @@ function pendingTaskFromTurnItem(
       return {
         ...named,
         kind: "subagent",
+        ...measuredProgress(item.progress),
         ...(item.owningProviderInstanceId === undefined
           ? {}
           : { providerInstanceId: item.owningProviderInstanceId }),
@@ -286,6 +328,9 @@ export function derivePendingBackgroundWork(input: {
   readonly hasActiveRun?: boolean;
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
+  readonly awaitedRetries?:
+    | ReadonlyArray<{ id: string; title: string; nextRunAt: string }>
+    | undefined;
   readonly pullRequests?: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined;
 }): ReadonlyArray<PendingBackgroundWorkTask> {
   const hasActiveRun =
@@ -339,6 +384,19 @@ export function derivePendingBackgroundWork(input: {
   }
 
   for (const task of pullRequestWatchTasks(input.pullRequests)) byTaskId.set(task.taskId, task);
+
+  if (input.latestRun.status === "completed" || input.latestRun.status === "waiting") {
+    for (const { id, title, nextRunAt } of input.awaitedRetries ?? []) {
+      const taskId = `scheduled-retry:${id}`;
+      byTaskId.set(taskId, {
+        taskId,
+        kind: "background_task",
+        awaited: true,
+        description: title,
+        nextRetryAt: nextRunAt,
+      });
+    }
+  }
 
   // Follow-up tasks can share a child thread; the pending list counts agents, not messages.
   const childThreadIds = new Set<ThreadId>();

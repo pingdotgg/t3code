@@ -1251,6 +1251,134 @@ describe("sidebar thread card layout", () => {
     }
   });
 
+  it("shows live progress, both watched PRs and the next retry in narrow Working rows", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const proj = project("t3code");
+    const workingWithSubagents = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("thread-working-subagents"),
+      projectId: proj.id,
+      title: "J: Three-Tier Telemetry Privacy Audit",
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-active"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        lastError: null,
+        updatedAt: "2026-06-20T00:05:00.000Z",
+      },
+      latestRun: {
+        runId: RunId.make("run-active"),
+        status: "running",
+        requestedAt: "2026-06-20T00:00:00.000Z",
+        startedAt: "2026-06-20T00:00:00.000Z",
+        completedAt: null,
+        assistantMessageId: null,
+      },
+      pendingBackgroundTasks: [],
+      runningSubagentCount: 4,
+    });
+    const running = {
+      ...workingWithSubagents,
+      title: "Index the documentation",
+      runningSubagentCount: 1,
+      source: {
+        ...workingWithSubagents.source,
+        backgroundActivity: {
+          taskId: "index",
+          kind: "subagent" as const,
+          description: "Build search index",
+          progressPercent: 42,
+        },
+      },
+    };
+    const waiting = makeThreadFixture({
+      ...workingWithSubagents,
+      id: ThreadId.make("thread-reviews"),
+      title: "Review release changes",
+      runtime: { ...running.runtime!, status: "idle", activeRunId: null },
+      latestRun: {
+        ...running.latestRun!,
+        status: "completed",
+        completedAt: "2026-06-20T00:05:00.000Z",
+      },
+      runningSubagentCount: 0,
+      pendingBackgroundTasks: [395, 396].map((number) => ({
+        kind: "monitor" as const,
+        taskId: `pull-request-watch:github.com/acme/app#${number}`,
+        description: `Watching pull request #${number}`,
+        awaited: true as const,
+      })),
+    });
+    const retry = makeThreadFixture({
+      ...waiting,
+      id: ThreadId.make("thread-retry"),
+      title: "Verify the build",
+      pendingBackgroundTasks: [
+        {
+          taskId: "scheduled-retry:capacity",
+          kind: "background_task",
+          awaited: true,
+          description: "Wait for capacity",
+          nextRetryAt: "2026-12-16T07:30:00.000Z",
+        },
+      ],
+    });
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const root = document.documentElement;
+    const dark = root.classList.contains("dark");
+    root.classList.add("dark");
+    stack.defer(() => {
+      root.classList.toggle("dark", dark);
+    });
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([running, waiting, retry]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[660px] w-64 bg-sidebar text-sidebar-foreground min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const workingToggle = screen.getByRole("button", { name: /^Working\s*3$/ });
+    if (workingToggle.element().getAttribute("aria-expanded") !== "true") {
+      await userEvent.click(workingToggle);
+    }
+
+    await expect.element(screen.getByText("#395, #396")).toBeVisible();
+    await expect.element(screen.getByText("Build search index")).toBeVisible();
+    await expect.element(screen.getByText("42%")).toBeVisible();
+    await expect.element(screen.getByText("Wait for capacity")).toBeVisible();
+    const lines = screen.container.querySelectorAll<HTMLElement>("[data-sidebar-activity]");
+    expect(lines).toHaveLength(3);
+    for (const line of lines) {
+      expect(line.getBoundingClientRect().height).toBe(20);
+      expect(line.scrollWidth).toBeLessThanOrEqual(line.clientWidth);
+    }
+    expect(
+      screen.container.querySelector("[data-sidebar-activity] time")?.getAttribute("datetime"),
+    ).toBe("2026-12-16T07:30:00.000Z");
+  });
+
   it("shows the running subagents badge on a Working thread with no pending background tasks", async () => {
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();

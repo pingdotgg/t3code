@@ -615,6 +615,15 @@ export const OrchestrationV2AppThread = Schema.Struct({
   branch: Schema.NullOr(GitRefName),
   worktreePath: Schema.NullOr(NonBlankString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+  awaitedRetries: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: ScheduledTaskId,
+        title: TrimmedNonEmptyString,
+        nextRunAt: IsoDateTime,
+      }),
+    ),
+  ),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
@@ -1331,6 +1340,8 @@ function kindUnionWithFallback<
 }
 
 const PendingBackgroundTaskFields = {
+  nextRetryAt: Schema.optional(IsoDateTime),
+  progressPercent: Schema.optional(Schema.Number),
   command: Schema.optional(Schema.String),
   itemId: Schema.optional(TurnItemId),
   sourceThreadId: Schema.optional(ThreadId),
@@ -2766,6 +2777,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestrationV2PendingBackgroundTask)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /** Display only. A live run still determines status while it executes. */
+  backgroundActivity: Schema.optional(Schema.NullOr(OrchestrationV2PendingBackgroundTask)),
   /** Active subagents currently running on this thread, including during an active run. Absent when 0 with no pending subagent tasks, or from older servers. */
   runningSubagentCount: Schema.optional(NonNegativeInt),
   providerInstanceHistory: Schema.optional(Schema.Array(ProviderInstanceId)).pipe(
@@ -2860,6 +2873,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
     OrchestrationV2ThreadShell.fields.hasActionableProposedPlan,
   ),
   pendingBackgroundTasks: Schema.optionalKey(Schema.Array(OrchestrationV2PendingBackgroundTask)),
+  backgroundActivity: OrchestrationV2ThreadShell.fields.backgroundActivity,
   runningSubagentCount: OrchestrationV2ThreadShell.fields.runningSubagentCount,
   providerInstanceHistory: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   goal: OrchestrationV2ThreadShell.fields.goal,
@@ -3724,6 +3738,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.metadata.update"),
+    refreshScheduledRetries: Schema.optional(Schema.Literal(true)),
     commandId: CommandId,
     threadId: ThreadId,
     title: Schema.optional(TrimmedNonEmptyString),

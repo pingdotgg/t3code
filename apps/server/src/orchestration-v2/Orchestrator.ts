@@ -5684,6 +5684,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
+    const scheduledRetries =
+      command.type === "thread.metadata.update" && command.refreshScheduledRetries
+        ? yield* projectionStore.getAwaitedRetries(thread.id).pipe(mapDispatchError(command))
+        : undefined;
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
@@ -5875,6 +5879,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   };
           return {
             ...thread,
+            ...(scheduledRetries === undefined ? {} : { awaitedRetries: scheduledRetries }),
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&
@@ -5926,7 +5931,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : command.regenerateTitle === false || command.title !== undefined
                 ? { titleRegeneration: null }
                 : {}),
-            updatedAt: now,
+            updatedAt: scheduledRetries === undefined ? now : thread.updatedAt,
           };
         }
         case "thread.pull-request.link":
@@ -15362,6 +15367,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: run.providerInstanceId,
         occurredAt: input.now,
         payload: { ...run, queueHeld: true },
+      });
+    }
+    if (thread.awaitedRetries?.length) {
+      thread = { ...thread, awaitedRetries: [] };
+      yield* emitEvent({
+        type: "thread.metadata-updated",
+        threadId: thread.id,
+        occurredAt: input.now,
+        payload: thread,
       });
     }
     const pullRequests = thread.pullRequests ?? [];

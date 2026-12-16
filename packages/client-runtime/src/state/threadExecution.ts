@@ -531,6 +531,7 @@ export function deriveThreadStructureRuntime(
       turnItems: projection.turnItems,
       activeProviderThreadId: projection.thread.activeProviderThreadId,
       runs: projection.runs,
+      awaitedRetries: projection.thread.awaitedRetries,
       pullRequests: projection.thread.pullRequests,
     }),
   );
@@ -889,6 +890,44 @@ export function isBackgroundWorkStopPending(
 ): boolean {
   if (request === null || request.threadKey !== threadKey || retryExpired) return false;
   return request.retryAt === null || tasks.some((task) => request.taskIds.includes(task.taskId));
+}
+
+export function sidebarBackgroundActivity(
+  status: string,
+  pending: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  running: OrchestrationV2PendingBackgroundTask | null | undefined,
+  resolve: M = mSource,
+) {
+  if (status !== "waiting" && status !== "working") return null;
+  const tasks =
+    status === "waiting"
+      ? pending.filter((task) => !task.needsUserAction && backgroundWorkHoldsCompletion([task]))
+      : running
+        ? [running]
+        : [];
+  const work = presentPendingBackgroundWork(tasks, resolve);
+  if (!work) return null;
+  const labels = compactBackgroundWorkLabels(work.items, resolve);
+  const primary = tasks.find((task) => task.taskId === labels[0]?.taskId);
+  if (!primary) return null;
+  const watches = isPullRequestWatchTask(primary);
+  const references = watches
+    ? tasks.filter(isPullRequestWatchTask).map((task) => task.taskId.match(/#\d+$/u)?.[0])
+    : [];
+  const percent = primary.progressPercent;
+  return {
+    title: labels.map((item) => item.label).join(", "),
+    label:
+      references.length &&
+      references.every(Boolean) &&
+      new Set(references).size === references.length
+        ? references.join(", ")
+        : labels[0]!.label,
+    watches,
+    additional: labels.length - 1,
+    nextRetryAt: primary.nextRetryAt,
+    percent: percent !== undefined && percent >= 0 && percent <= 100 ? percent : null,
+  };
 }
 
 export function presentPendingBackgroundWork(

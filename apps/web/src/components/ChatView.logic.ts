@@ -1762,6 +1762,7 @@ export function deriveThreadPendingBackgroundTasks(
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     hasActiveRun: false,
     runs: projection.runs,
+    awaitedRetries: liveRunIds.size === 0 ? projection.thread.awaitedRetries : undefined,
     pullRequests: projection.thread.pullRequests,
   });
 }

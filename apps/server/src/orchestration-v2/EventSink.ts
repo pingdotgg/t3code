@@ -1114,6 +1114,20 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          // Stop and the scheduler must agree even if the server exits before publishing the event.
+          if (
+            input.commandType === "thread.stop" ||
+            (input.commandType === "run.interrupt" &&
+              input.events.some(
+                (event) =>
+                  event.type === "thread.metadata-updated" &&
+                  event.payload.awaitedRetries?.length === 0,
+              ))
+          ) {
+            yield* sql`UPDATE scheduled_tasks SET enabled = 0, next_run_at = NULL
+              WHERE thread_id = ${input.threadId} AND awaited_retry = 1 AND enabled = 1`;
+          }
+
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.
           if (input.commandType === "thread.fork") {

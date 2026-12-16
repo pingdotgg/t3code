@@ -19,6 +19,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadShell,
+  type Project,
   type ScheduledTask,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -43,6 +44,7 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
@@ -108,6 +110,9 @@ interface CoreSupportOptions {
   readonly wrapThreads?: (
     real: ThreadManagement.ThreadManagementService["Service"],
   ) => Partial<ThreadManagement.ThreadManagementService["Service"]>;
+  readonly wrapProjects?: (
+    real: ProjectService.ProjectService["Service"],
+  ) => Partial<ProjectService.ProjectService["Service"]>;
   readonly wrapScheduledTasks?: (
     real: ScheduledTaskService.ScheduledTaskService["Service"],
   ) => Partial<ScheduledTaskService.ScheduledTaskService["Service"]>;
@@ -196,10 +201,23 @@ const layerCoreSupport = (options: CoreSupportOptions = {}) => {
             }),
           ),
         ).pipe(Layer.provide(layerSupport));
+  const layerProjects =
+    options.wrapProjects === undefined
+      ? Layer.empty
+      : Layer.effect(
+          ProjectService.ProjectService,
+          Effect.map(ProjectService.ProjectService, (real) =>
+            ProjectService.ProjectService.of({
+              ...real,
+              ...options.wrapProjects!(real),
+            }),
+          ),
+        ).pipe(Layer.provide(layerSupport));
 
   return Layer.mergeAll(
     layerSupport,
     layerThreads,
+    layerProjects,
     layerScheduledTasks,
     DocumentText.layer.pipe(Layer.provide(layerSupport)),
     FetchHttpClient.layer,
@@ -767,7 +785,11 @@ it.effect("hides act-as-caller tools from a client caller", () =>
   }).pipe(Effect.provide(layerOrchestratorServer())),
 );
 
-function scheduledTask(id: string, runtimeMode: "auto" | "full-access"): ScheduledTask {
+function scheduledTask(
+  id: string,
+  runtimeMode: "auto" | "full-access",
+  overrides: Partial<ScheduledTask> = {},
+): ScheduledTask {
   return {
     id: ScheduledTaskId.make(id),
     title: id,
@@ -794,6 +816,7 @@ function scheduledTask(id: string, runtimeMode: "auto" | "full-access"): Schedul
     runCount: 0,
     createdAt: "2026-10-01T00:00:00.000Z",
     updatedAt: "2026-10-01T00:00:00.000Z",
+    ...overrides,
   };
 }
 
@@ -868,6 +891,88 @@ it.effect("a caller cannot rewrite a scheduled task that runs above its own mode
                   ...(input.interactionMode === undefined
                     ? {}
                     : { interactionMode: input.interactionMode }),
+                },
+              };
+            }),
+        }),
+      }),
+    ),
+  );
+});
+
+const coreProject = (): Project => ({
+  id: ProjectId.make("project:mcp-test"),
+  title: "Core project",
+  workspaceRoot: "/tmp/t3-mcp-core-project",
+  defaultModelSelection: null,
+  scripts: [],
+  createdAt: "2026-10-01T00:00:00.000Z",
+  updatedAt: "2026-10-01T00:00:00.000Z",
+  deletedAt: null,
+});
+
+it.effect("forwards an awaited retry only when the caller asks for one", () => {
+  const upserts: Array<unknown> = [];
+  const bound = scheduledTask("task-bound", "auto", {
+    projectId: ProjectId.make("project:mcp-test"),
+    threadId,
+    threadMode: "continue",
+  });
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const call = (args: Record<string, unknown>) =>
+      server
+        .callTool({ name: "schedule_task", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    const created = yield* call({
+      prompt: "Keep going",
+      schedule: { type: "interval", everyMs: 3_600_000 },
+      awaitedRetry: true,
+    });
+    expect(created.isError).toBe(false);
+    expect(upserts.at(-1)).toMatchObject({ awaitedRetry: true, threadId, threadMode: "continue" });
+    expect(created.structuredContent).toMatchObject({ awaitedRetry: true });
+
+    const plain = yield* call({
+      prompt: "Remind me",
+      schedule: { type: "interval", everyMs: 3_600_000 },
+    });
+    expect(plain.isError).toBe(false);
+    expect(upserts.at(-1)).not.toHaveProperty("awaitedRetry");
+    expect(JSON.stringify(plain.structuredContent)).not.toContain("awaitedRetry");
+
+    const updated = yield* call({ scheduledTaskId: bound.id, awaitedRetry: true });
+    expect(updated.isError).toBe(false);
+    expect(upserts.at(-1)).toMatchObject({ awaitedRetry: true });
+
+    const freshSession = yield* call({
+      scheduledTaskId: bound.id,
+      awaitedRetry: true,
+      freshSession: true,
+    });
+    expect(declaredFailure(freshSession)).toMatchObject({ code: "invalid_request" });
+  }).pipe(
+    Effect.provide(
+      layerOrchestratorServer({
+        seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+        wrapProjects: () => ({
+          getById: () => Effect.succeedSome(coreProject()),
+        }),
+        wrapScheduledTasks: () => ({
+          list: () => Effect.succeed({ tasks: [bound] }),
+          upsert: (input) =>
+            Effect.sync(() => {
+              upserts.push(input);
+              return {
+                task: {
+                  ...scheduledTask(input.id ?? "task-new", "auto"),
+                  ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+                  ...(input.threadMode === undefined ? {} : { threadMode: input.threadMode }),
+                  ...(input.awaitedRetry === undefined ? {} : { awaitedRetry: input.awaitedRetry }),
                 },
               };
             }),

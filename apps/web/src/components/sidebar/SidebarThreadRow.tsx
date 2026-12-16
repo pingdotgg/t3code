@@ -55,6 +55,7 @@ import {
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  GitPullRequestIcon,
   PinIcon,
   PinOffIcon,
   SquarePenIcon,
@@ -93,6 +94,7 @@ import {
   useEnvironmentScopeDenied,
 } from "../../state/session";
 import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
+import { sidebarBackgroundActivity } from "@t3tools/client-runtime/state/thread-execution";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
@@ -597,12 +599,14 @@ export function sidebarCardHeightRem(input: {
   bottomFolds: boolean;
   titleLine: Exclude<SidebarRowLine, "hidden">;
   reservesWrappedTitle: boolean;
+  activity?: boolean;
 }): number {
   return (
     (16 +
       20 +
       (input.middleFolds ? 0 : 24) +
       (input.bottomFolds ? 0 : input.titleLine === "bottom" ? 22 : 18) +
+      (input.activity ? 20 : 0) +
       (input.reservesWrappedTitle ? 20 : 0)) /
     16
   );
@@ -1136,6 +1140,54 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     lastVisitedAt,
     props.wokeAt,
     gt,
+  );
+  const activity = sidebarBackgroundActivity(
+    status,
+    thread.pendingBackgroundTasks,
+    thread.source?.backgroundActivity,
+    messages,
+  );
+  const activityLine = activity && (
+    <span
+      data-sidebar-activity=""
+      title={activity.title}
+      className="flex h-5 min-w-0 shrink-0 items-center gap-1.5 text-xs text-info-foreground tabular-nums"
+    >
+      {activity.watches ? (
+        <GitPullRequestIcon aria-hidden className="size-3.5 shrink-0" />
+      ) : activity.nextRetryAt ? (
+        <AlarmClockIcon aria-hidden className="size-3.5 shrink-0" />
+      ) : activity.percent !== null ? (
+        <svg
+          aria-hidden
+          viewBox="0 0 16 16"
+          className="size-3.5 shrink-0 -rotate-90 fill-none stroke-current stroke-2"
+        >
+          <circle cx="8" cy="8" r="6" opacity="0.22" />
+          <circle
+            cx="8"
+            cy="8"
+            r="6"
+            pathLength="100"
+            strokeDasharray={`${activity.percent} 100`}
+          />
+        </svg>
+      ) : (
+        <CircleDashedIcon aria-hidden className="size-3.5 shrink-0" />
+      )}
+      <span className="min-w-0 truncate">{activity.label}</span>
+      {activity.additional > 0 && <span className="shrink-0">+{activity.additional}</span>}
+      {activity.nextRetryAt ? (
+        <time className="ms-auto shrink-0 font-medium" dateTime={activity.nextRetryAt}>
+          {new Date(activity.nextRetryAt).toLocaleTimeString(undefined, {
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
+        </time>
+      ) : activity.percent !== null ? (
+        <span className="ms-auto shrink-0 font-medium">{activity.percent}%</span>
+      ) : null}
+    </span>
   );
   const shouldRecede = shouldRecedeThreadListRow({
     status,
@@ -1853,6 +1905,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // size like its contents do.
   const cardHeight = `${sidebarCardHeightRem({
     middleFolds,
+    activity: activity !== null,
     bottomFolds,
     titleLine,
     reservesWrappedTitle: titleWraps && !titleGrows,
@@ -1950,7 +2003,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               className={cn(
                 rowSurfaceClassName,
                 outline && skipOffscreenClassName,
-                multiline
+                multiline || activity
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
@@ -1967,7 +2020,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           }
         >
           {/* `contents` keeps one-line rows a single flex row. */}
-          <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
+          <div
+            className={multiline || activity ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}
+          >
             {inFolder ? null : (
               <span
                 className={cn(
@@ -2154,6 +2209,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {props.sweepAction !== null ? dragDestination : null}
           </div>
           {multiline ? metaLine : null}
+          {activityLine}
         </ThreadHoverCardTrigger>
       </li>
     );
@@ -2348,6 +2404,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             </div>
           )}
           {metaLine}
+          {activityLine}
         </div>
       </ThreadHoverCardTrigger>
     </li>

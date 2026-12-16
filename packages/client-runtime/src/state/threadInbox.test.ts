@@ -34,6 +34,21 @@ function thread(id: string, working: boolean) {
   };
 }
 
+it("keeps an awaited task in Working without a runtime until input or completion", () => {
+  const held = {
+    ...thread("held", false),
+    pendingBackgroundTasks: [
+      { taskId: "monitor", kind: "monitor" as const, awaited: true as const },
+    ],
+  };
+  expect(isThreadWorking(held)).toBe(true);
+  expect(resolveThreadListStatus(held)).toBe("waiting");
+  const question = { ...held, hasPendingUserInput: true };
+  expect(isThreadWorking(question)).toBe(false);
+  expect(resolveThreadListStatus(question)).toBe("input");
+  expect(isThreadWorking({ ...held, pendingBackgroundTasks: [] })).toBe(false);
+});
+
 describe("createInboxReturnTracker", () => {
   beforeEach(() => {
     vi.useFakeTimers();

@@ -5,6 +5,7 @@ import {
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
   monitorHoldsWakeCompletion,
+  runningBackgroundActivity,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
 describe("backgroundWorkHoldsCompletion", () => {
@@ -15,6 +16,17 @@ describe("backgroundWorkHoldsCompletion", () => {
   ] as const)("with %s pending, holds completion: %s", (_case, holds, tasks) => {
     expect(backgroundWorkHoldsCompletion(tasks)).toBe(holds);
   });
+});
+
+it("shows measured progress for a running agent and does not infer it from prose", () => {
+  const item = { id: "index", type: "subagent", status: "running", title: "Index files" } as const;
+  const activity = (progress: string) =>
+    runningBackgroundActivity([], null, [{ ...item, progress }]);
+  expect(activity("420/1000")).toMatchObject({ description: "Index files", progressPercent: 42 });
+  expect(activity("12.5%")?.progressPercent).toBe(12.5);
+  for (const value of ["1/0", "1000/1", "retry 1/2", ""])
+    expect(activity(value)?.progressPercent).toBeUndefined();
+  expect(runningBackgroundActivity([], null, [{ ...item, status: "completed" }])).toBeNull();
 });
 
 describe("derivePendingBackgroundWork", () => {
@@ -308,6 +320,25 @@ describe("derivePendingBackgroundWork kinds", () => {
       },
       { taskId: "cmd", description: "npm test", kind: "command" },
     ]);
+  });
+
+  it("holds a completed run until the scheduled retry starts or is cleared", () => {
+    const input = {
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+      providerThreads: [],
+      turnItems: [],
+      awaitedRetries: [
+        { id: "verification", title: "Verify build", nextRunAt: "2026-12-16T06:45:00Z" },
+      ],
+    } as const;
+    expect(backgroundWorkHoldsCompletion(derivePendingBackgroundWork(input))).toBe(true);
+    expect(derivePendingBackgroundWork({ ...input, hasActiveRun: true })).toEqual([]);
+    expect(derivePendingBackgroundWork({ ...input, awaitedRetries: [] })).toEqual([]);
+    for (const status of ["failed", "interrupted", "cancelled"] as const) {
+      expect(
+        derivePendingBackgroundWork({ ...input, latestRun: { ...input.latestRun, status } }),
+      ).toEqual([]);
+    }
   });
 
   describe("pull request watches", () => {
