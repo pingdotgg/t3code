@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { useMcpSignInDialog, type McpSignInStep } from "./McpSignInDialog";
 
 const AUTH_URL =
@@ -138,5 +138,32 @@ describe("useMcpSignInDialog", () => {
       .element(page.getByRole("alert"))
       .toHaveTextContent("The sign-in to linear was declined.");
     await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  });
+
+  it("does not start a listener when the dialog unmounts before sign-in starts", async ({
+    onTestFinished,
+  }) => {
+    const receiveMcpAuthCallback = vi.fn(() => new Promise<McpAuthCallbackResult>(() => {}));
+    installDesktopBridge(
+      { receiveMcpAuthCallback, cancelMcpAuthCallback: vi.fn(async () => undefined) },
+      onTestFinished,
+    );
+    const started = Promise.withResolvers<McpSignInStep<string | null>>();
+    const start = vi.fn(() => started.promise);
+
+    await using screen = await render(
+      <Harness start={start} complete={async () => ({ ok: true, value: {} })} />,
+      // The sign-in dialog does not read or navigate routes.
+      { router: false },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Start sign-in" }));
+    await vi.waitFor(() => expect(start).toHaveBeenCalled());
+    await screen.unmount();
+    await act(async () => {
+      started.resolve({ ok: true, value: AUTH_URL });
+      await started.promise;
+    });
+    expect(receiveMcpAuthCallback).not.toHaveBeenCalled();
   });
 });

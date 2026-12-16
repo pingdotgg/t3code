@@ -55,6 +55,8 @@ export function useMcpSignInDialog(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the desktop loopback listener if the dialog unmounts mid-sign-in
   useEffect(
     () => () => {
+      // A start() still in flight must not open a listener after unmount.
+      attempt.current += 1;
       const url = listeningUrl.current;
       if (url === null) return;
       listeningUrl.current = null;
