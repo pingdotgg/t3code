@@ -118,16 +118,18 @@ it.effect("preserves shell metacharacters and newlines in remote arguments", () 
 
 it.effect("starts the hub requiring a session token and reports the one it printed", () =>
   Effect.gen(function* () {
-    if ((yield* HostProcess.Platform) === "win32") return;
+    const platform = yield* HostProcess.Platform;
+    if (platform === "win32") return;
     yield* Effect.promise(async () => {
       const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-hub-"));
-      const run = (mode: "start" | "stop") =>
+      const run = (mode: "start" | "stop", env: Record<string, string> = {}) =>
         NodeChildProcess.spawnSync(process.execPath, [], {
           input: remoteDeviceScript("owner", mode),
           env: {
             HOME: home,
             PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
             ANDROID_HOME: NodePath.join(home, "sdk"),
+            ...env,
           },
           encoding: "utf8",
         });
@@ -151,6 +153,7 @@ const token = args.includes("--require-token") ? "printed-token" : undefined;
 http.createServer((_request, response) => response.end("ok")).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1", () => {
   console.log("  Local:   http://localhost/" + (token ? "?token=" + token : ""));
   console.log("state-dir=" + process.env.EXPO_DEVICE_HUB_STATE_DIR);
+  console.log("runtime-dir=" + process.env.XDG_RUNTIME_DIR);
 });`,
         );
 
@@ -171,6 +174,26 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
         expect((await NodeFSP.stat(NodePath.join(state, "hub.log"))).mode & 0o077).toBe(0);
         expect(await NodeFSP.readFile(NodePath.join(state, "hub.log"), "utf8")).toContain(
           `state-dir=${state}\n`,
+        );
+
+        // The emulator publishes its gRPC token under XDG_RUNTIME_DIR, which SSH may leave unset.
+        const uid = process.getuid?.();
+        const userRuntimeDir = `/run/user/${uid}`;
+        const ownsUserRuntimeDir =
+          platform === "linux" &&
+          (await NodeFSP.stat(userRuntimeDir).then(
+            (stat) => stat.isDirectory() && stat.uid === uid,
+            () => false,
+          ));
+        if (ownsUserRuntimeDir) {
+          expect(await NodeFSP.readFile(NodePath.join(state, "hub.log"), "utf8")).toContain(
+            `runtime-dir=${userRuntimeDir}\n`,
+          );
+        }
+        const explicitRuntimeDir = NodePath.join(home, "runtime");
+        expect(run("start", { XDG_RUNTIME_DIR: explicitRuntimeDir }).stderr).toBe("");
+        expect(await NodeFSP.readFile(NodePath.join(state, "hub.log"), "utf8")).toContain(
+          `runtime-dir=${explicitRuntimeDir}\n`,
         );
       } finally {
         run("stop");
