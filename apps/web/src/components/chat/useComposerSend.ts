@@ -1,7 +1,7 @@
 import * as Equal from "effect/Equal";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
@@ -343,6 +343,7 @@ interface ComposerSendInput {
  * when it fails.
  */
 export function useComposerSend(input: ComposerSendInput) {
+  const m = useMessages();
   const {
     environmentId,
     routeThreadKey,
@@ -1265,11 +1266,14 @@ export function useComposerSend(input: ComposerSendInput) {
       liveAttachmentCapabilities(environmentId, composerFilesSnapshot);
 
     const multipleTargets: MultipleModelTarget[] = [];
-    for (const resolved of resolveMultipleModelTargets({
-      selections: multipleModelSelections ?? [],
-      providerInstanceEntries,
-      messageText: messageTextForSend,
-    })) {
+    for (const resolved of resolveMultipleModelTargets(
+      {
+        selections: multipleModelSelections ?? [],
+        providerInstanceEntries,
+        messageText: messageTextForSend,
+      },
+      m,
+    )) {
       if ("error" in resolved) {
         setThreadError(threadIdForSend, resolved.error);
         return;

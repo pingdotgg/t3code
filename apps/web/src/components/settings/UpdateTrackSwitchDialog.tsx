@@ -1,6 +1,6 @@
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m as resolveMessage } from "~/i18n/messages";
+
 import { useAtomValue } from "@effect/atom-react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { DesktopUpdateChannel } from "@t3tools/contracts";
@@ -193,7 +193,7 @@ function SwitchPlan({
       const error = squashAtomCommandFailure(result);
       fail(
         error instanceof Error
-          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? error.message)
           : gt`An unexpected error occurred.`,
       );
     }

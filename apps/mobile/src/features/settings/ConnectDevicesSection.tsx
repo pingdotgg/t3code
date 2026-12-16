@@ -10,6 +10,7 @@ import { useEnvironmentScope, usePreparedConnection } from "../../state/session"
 import { useAtomCommand } from "../../state/use-atom-command";
 import { describeConnectDevice } from "../connection/connectDeviceApproval";
 import { SettingsSection } from "./components/SettingsSection";
+import { mSource } from "gt-react-native";
 
 export function ConnectDevicesSection({
   environmentId,
@@ -65,7 +66,7 @@ export function ConnectDevicesSection({
                   if (result._tag === "Failure")
                     Dialog.alert(
                       t("Could not confirm device revocation"),
-                      formatEnvironmentQueryError(result.cause),
+                      formatEnvironmentQueryError(result.cause, mSource),
                     );
                 },
               })

@@ -1,7 +1,7 @@
 import type { PullRequestReviewPosition, PullRequestReviewThread } from "@t3tools/contracts";
 import { translateUi, type UiTranslator } from "@t3tools/shared/uiLocale";
-import { msg, plural, part } from "gt-react-native";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { msg, plural, part, mSource } from "gt-react-native";
+import type { MessageResolver } from "../../i18n/messages";
 import type { NativeReviewDiffRow } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
 import type { PendingReviewComment } from "@t3tools/client-runtime/pull-request-review-drafts";
@@ -29,7 +29,7 @@ export function discussionCommentCountLabel(
 }
 export function reviewPositionLabel(
   position: PullRequestReviewPosition,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const oldSide =
     position.kind === "deleted" || (position.kind === "context" && position.side === "left");
@@ -46,7 +46,7 @@ export function annotatePullRequestDiff(
   threads: readonly PullRequestReviewThread[],
   drafts: readonly PendingReviewComment[],
   headSha: string | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): NativeReviewDiffData {
   if (threads.length === 0 && drafts.length === 0) return data;
   const anchors = new Map<string, NativeReviewDiffRow[]>();

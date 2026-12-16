@@ -1,6 +1,6 @@
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m as resolveMessage } from "~/i18n/messages";
+
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { AuthProvidersManageScope } from "@t3tools/contracts";
@@ -138,6 +138,7 @@ function ManagedCodexSetup({
   readonly allowExistingCli?: boolean;
   readonly hideRuntimeUpdate?: boolean;
 }) {
+  const resolveMessage = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };

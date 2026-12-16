@@ -1,7 +1,7 @@
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestDetail, PullRequestRef } from "@t3tools/contracts";
-import { msg, T } from "gt-react";
+import { msg, T, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -9,7 +9,6 @@ import {
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
 
-import { m } from "~/i18n/messages";
 import { textDirection } from "~/textDirection";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -36,6 +35,7 @@ export function PullRequestTitleEditor({
   detail: PullRequestDetail;
   canWriteSourceControl: boolean;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const update = useAtomCommand(pullRequestEnvironment.update, { reportFailure: false });
   const [titleScope, setTitleScope] = useState<{

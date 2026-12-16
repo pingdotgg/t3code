@@ -44,6 +44,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { formatEnvironmentQueryError } from "../../state/query";
+import { mSource } from "gt-react-native";
 
 type Params = { environmentId: EnvironmentId; id: string; create: boolean };
 type Physical = Exclude<VirtualModel["binding"], string | null>;
@@ -207,7 +208,8 @@ function BindingEditor({
     if (result._tag === "Success") {
       saved.current = true;
       navigation.goBack();
-    } else if (result._tag === "Failure") setSaveError(formatEnvironmentQueryError(result.cause));
+    } else if (result._tag === "Failure")
+      setSaveError(formatEnvironmentQueryError(result.cause, mSource));
     busy.current = false;
     setSaving(false);
   }
@@ -246,7 +248,8 @@ function BindingEditor({
             label: m.name,
             providerLabel: g.label ?? key,
           })),
-          error: result?._tag === "Failure" ? formatEnvironmentQueryError(result.cause) : null,
+          error:
+            result?._tag === "Failure" ? formatEnvironmentQueryError(result.cause, mSource) : null,
         };
       }),
     );

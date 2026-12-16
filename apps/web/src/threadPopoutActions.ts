@@ -1,9 +1,9 @@
 import { botLaneTargetThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { toastManager } from "./components/ui/toast";
-import { m } from "./i18n/messages";
+
 import { isBotThread } from "./lib/bot";
 import { useOwnerWindow } from "./lib/ownerWindow";
 import { appAtomRegistry } from "./rpc/atomRegistry";
@@ -14,16 +14,21 @@ import { buildThreadRouteParams } from "./threadRoutes";
 
 /** Opens the thread in its own window. A failure leaves the thread where it is and says so. */
 export function popOutThread(threadRef: ScopedThreadRef): void {
-  const reportFailure = (error?: unknown) => {
-    toastManager.add({
-      type: "error",
-      title: m(msg("Could not open the thread window")),
-      ...(error instanceof Error ? { description: error.message } : {}),
-    });
-  };
-  void openThreadPopout(threadRef).then((opened) => {
-    if (!opened) reportFailure();
-  }, reportFailure);
+  void getMessages().then((m) => {
+    const reportFailure = (error?: unknown) => {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Could not open the thread window")),
+        ...(error instanceof Error ? { description: error.message } : {}),
+      });
+    };
+    void openThreadPopout(threadRef, () => import("./components/threadPopoutChat")).then(
+      (opened) => {
+        if (!opened) reportFailure();
+      },
+      (error) => reportFailure(error),
+    );
+  });
 }
 
 /** Navigates the main window back to the returned thread (preserving /bot and lane routes). */

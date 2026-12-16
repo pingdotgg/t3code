@@ -2,7 +2,7 @@ import { translateUi } from "@t3tools/shared/uiLocale";
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 
 import {
   BearerConnectionProfile,
@@ -192,9 +192,7 @@ describe("connection presentation", () => {
     );
     expect(
       connectionStatusText(localizedFailure, t, (encoded) =>
-        mFallback(
-          encoded === "Socket closed." ? (msg("套接字已关闭。") as typeof encoded) : encoded,
-        ),
+        mSource(encoded === "Socket closed." ? (msg("套接字已关闭。") as typeof encoded) : encoded),
       ),
     ).toBe("连接失败，正在重新连接… 原因：套接字已关闭。");
     expect(connectionStatusText({ phase: "reconnecting", error, traceId: null }, t)).toBe(

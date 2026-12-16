@@ -18,6 +18,7 @@ import {
 } from "./BranchToolbar.logic";
 import { GitCommandError } from "@t3tools/contracts";
 import { toBranchActionErrorMessage } from "./BranchToolbar.logic";
+import { mSource } from "gt-react";
 
 it.each([
   { branch: null, allowed: false, lookupPending: true, lookupHasData: false, preserve: false },
@@ -56,10 +57,10 @@ describe("toBranchActionErrorMessage", () => {
       detail: "Commit, stash, or discard them, then switch again.",
     });
 
-    expect(toBranchActionErrorMessage(error)).toBe(
+    expect(toBranchActionErrorMessage(error, mSource)).toBe(
       "Commit, stash, or discard them, then switch again.",
     );
-    expect(toBranchActionErrorMessage(new Error("boom"))).toBe("boom");
+    expect(toBranchActionErrorMessage(new Error("boom"), mSource)).toBe("boom");
   });
 });
 

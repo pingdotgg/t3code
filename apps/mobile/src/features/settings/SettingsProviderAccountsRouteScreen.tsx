@@ -10,7 +10,7 @@ import {
 } from "@t3tools/shared/providerOrder";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   isAtomCommandInterrupted,
@@ -36,7 +36,6 @@ import { VirtualModelSections } from "./VirtualModelSections";
 import { Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { m } from "../../i18n/messages";
 
 import type { MenuAction } from "@react-native-menu/menu";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -246,6 +245,7 @@ function EnvironmentProviders({
   readonly loading: boolean;
   readonly onDragActiveChange: (active: boolean) => void;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const [removalError, setRemovalError] = useState<string | null>(null);
@@ -759,6 +759,7 @@ function ProviderAccount({
   readonly onExpandedChange: (expanded: boolean) => void;
   readonly reorderAccessibility?: SortableReorderAccessibilityProps | undefined;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const environmentId = environment.environmentId;

@@ -10,7 +10,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { mFallback, msg, part, plural, type M, type Msg } from "gt-i18n";
+import { mSource, msg, part, plural, type M, type Msg } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./state/models.ts";
 
@@ -619,7 +619,7 @@ export function resolveBotSupervisionLaneHeadline(
 /** One headline label for all four lane states, so web and mobile never drift. */
 export function formatBotSupervisionLaneHeadline(
   headline: BotSupervisionLaneHeadline,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const { count } = headline;
   switch (headline.state) {

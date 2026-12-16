@@ -21,12 +21,11 @@ import {
   requirementTrackerLabel,
   type RequirementTracker,
 } from "@t3tools/client-runtime/work-item";
-import { msg } from "gt-react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
-import { m } from "./i18n/messages";
+
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -279,7 +278,7 @@ interface RightPanelStoreState {
   /** Records the title the linked environment gave, so the tab and a reopened one show it. */
   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
-  renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
+  renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string, fallback: string) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
   openFile: (
     ref: ScopedThreadRef,
@@ -1412,7 +1411,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      renameDevice: (ref, surfaceId, title) =>
+      renameDevice: (ref, surfaceId, title, fallback) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => ({
             ...current,
@@ -1420,10 +1419,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               surface.id === surfaceId && surface.kind === "device"
                 ? {
                     ...surface,
-                    title:
-                      title.trim() ||
-                      surface.target?.name ||
-                      m(msg({ context: "a simulator or emulator" })`Device`),
+                    title: title.trim() || surface.target?.name || fallback,
                   }
                 : surface,
             ),

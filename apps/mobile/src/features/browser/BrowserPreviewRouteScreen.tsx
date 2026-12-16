@@ -14,7 +14,7 @@ import { AppText } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
 import { useContentTopInset } from "../../components/ui/useBarInset";
-import { m } from "../../i18n/messages";
+
 import { useAppForeground } from "../../lib/appState";
 
 import { useThreadServerBrowserTabs } from "../../state/preview";
@@ -84,6 +84,7 @@ function BrowserPreviewScreen({
   readonly initialTabId: string | null;
   readonly onClose: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const resolveMessage = useMessages();
   const { themeVariables } = useAppearancePreferences();

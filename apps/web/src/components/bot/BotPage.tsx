@@ -20,12 +20,12 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ChevronDownIcon, MonitorIcon } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { isElectron } from "../../env";
-import { m } from "../../i18n/messages";
+
 import {
   getBotHandoffVersion,
   mergeBotHandoffPrompt,
@@ -396,6 +396,7 @@ function BotRouterView({
   readonly onOpenLane: (laneThreadId: ThreadId) => void;
   readonly onOpenLedger: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const canEnsureBot = useAtomValue(serverEnvironment.ensureBot.permissionAtom(environmentId));
   const ensureBot = useAtomCommand(serverEnvironment.ensureBot, { reportFailure: false });
@@ -479,7 +480,7 @@ function BotRouterView({
     return () => {
       cancelled = true;
     };
-  }, [attemptKey, canEnsureBot, configuredThreadId, ensureBot, environmentId, gt, needsEnsure]);
+  }, [attemptKey, canEnsureBot, configuredThreadId, ensureBot, environmentId, gt, needsEnsure, m]);
 
   const headerAddon = (
     <BotRouterHeaderAddon

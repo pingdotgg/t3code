@@ -1,5 +1,5 @@
 import { resolveSavedUiLocale } from "../../i18n/locales";
-import { msg, plural, part } from "gt-react-native";
+import { msg, plural, part, getMessages, type M, useMessages } from "gt-react-native";
 import {
   mergeUnseenConnectDevices,
   unseenConnectDevices,
@@ -15,7 +15,7 @@ import { translateUi, type UiTranslator } from "@t3tools/shared/uiLocale";
 import { Platform } from "react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
+
 import { loadPreferences, updatePreferences } from "../../persistence/imperative";
 import { authEnvironment } from "../../state/auth";
 import { useEnvironments } from "../../state/environments";
@@ -131,6 +131,7 @@ const markConnectDevicesSeen = (
 // The notices still queued behind it then find nothing unseen and end without an alert.
 const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, answer) => {
   void (async () => {
+    const m = await getMessages();
     const seen = await loadSeenThrough();
     if (seen === null) return answer("done");
     const notice = mergeUnseenConnectDevices(
@@ -259,6 +260,7 @@ function NewConnectDeviceWatcher(props: {
 type ApprovalAnswer = "done" | "failed" | "gone";
 
 interface QueuedApprovalPrompt extends ConnectDeviceApprovalPrompt {
+  readonly resolve: M;
   readonly environmentId: EnvironmentId;
   readonly t: UiTranslator;
   readonly approve: () => Promise<ApprovalAnswer>;
@@ -270,6 +272,7 @@ const watchedEnvironments = new Set<EnvironmentId>();
 // One queue for every host: a second Android alert would replace an unanswered first one.
 const approvalPrompts = createApprovalPromptQueue<QueuedApprovalPrompt>((prompt, answer) => {
   const { t } = prompt;
+  const m = prompt.resolve;
   const respond = (action: () => Promise<ApprovalAnswer>, failure: string) => () =>
     void action().then((outcome) => {
       // A host that went away or lost access cannot be retried; let the next prompt show.
@@ -317,6 +320,7 @@ function EnvironmentApprovalWatcher(props: {
   readonly environmentLabel: string;
 }) {
   const t = useUiTranslation();
+  const m = useMessages();
   const access = useEnvironmentQuery(
     authEnvironment.accessChanges({ environmentId: props.environmentId, input: null }),
   );
@@ -335,6 +339,7 @@ function EnvironmentApprovalWatcher(props: {
     approvalPrompts.offer(
       prompts.map((prompt) => ({
         ...prompt,
+        resolve: m,
         environmentId: props.environmentId,
         t,
         approve: () =>

@@ -136,8 +136,7 @@ import {
   startQueuedRunEditSave,
   useQueuedRunEdit,
 } from "./queued-run-edit";
-import { msg, useLocale, useMessages, plural, part } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { msg, useLocale, useMessages, plural, part, type M } from "gt-react-native";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
 import {
@@ -167,12 +166,15 @@ function setKeepFullHistory(threadKey: string, keep: boolean) {
 
 const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0);
 
-export function appendReviewCommentToDraft(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly draft: UpgradedLegacyContext;
-  readonly attachments?: ReadonlyArray<DraftComposerImageAttachment>;
-}): boolean {
+export function appendReviewCommentToDraft(
+  input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly draft: UpgradedLegacyContext;
+    readonly attachments?: ReadonlyArray<DraftComposerImageAttachment>;
+  },
+  m: M,
+): boolean {
   const threadKey = scopedThreadKey(input.environmentId, input.threadId);
   if (
     !insertComposerDraftContext(
@@ -243,6 +245,7 @@ export function useThreadComposerState(input: {
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
   ) => Promise<boolean>;
 }) {
+  const m = useMessages();
   const {
     selectedThread: selectedThreadShell,
     selectedThreadCreation,

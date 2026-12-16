@@ -21,7 +21,7 @@ import {
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { httpQuotaAccountNotice } from "@t3tools/shared/usageLimitsCopy";
-import { T, useGT, useMessages, Var } from "gt-react-native";
+import { T, useGT, useMessages, Var, mSource } from "gt-react-native";
 import { useContext, useState } from "react";
 import type { MenuAction } from "@react-native-menu/menu";
 import { View } from "react-native";
@@ -521,7 +521,7 @@ function SourceEditor(props: {
       navigation.goBack();
       return;
     }
-    setError(formatEnvironmentQueryError(result.cause));
+    setError(formatEnvironmentQueryError(result.cause, mSource));
   };
 
   const field = (

@@ -1,5 +1,5 @@
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { msg, useMessages } from "gt-react";
+
 import type { ChatComposerProps } from "./ChatComposer";
 import {
   type ComposerContextRecord,
@@ -140,6 +140,7 @@ export function useComposerStash(input: {
     readonly onMovedToStash: (move: QueuedMessageStashMove) => Promise<boolean>;
   } | null;
 }) {
+  const m = useMessages();
   const {
     environmentId,
     linkedEnvironments,

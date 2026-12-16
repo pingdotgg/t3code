@@ -5,6 +5,10 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.ts"],
-    setupFiles: ["../shared/src/testing/providerEnv.ts", "../shared/src/testing/gitEnv.ts"],
+    setupFiles: [
+      "../shared/src/testing/i18n.ts",
+      "../shared/src/testing/providerEnv.ts",
+      "../shared/src/testing/gitEnv.ts",
+    ],
   },
 });

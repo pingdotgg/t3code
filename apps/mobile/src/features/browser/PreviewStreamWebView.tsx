@@ -22,7 +22,7 @@ import {
   useState,
   type Ref,
 } from "react";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages, getMessages, type M } from "gt-react-native";
 import { Platform, Pressable, TextInput, View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import { WebView } from "react-native-webview";
@@ -32,7 +32,7 @@ import { AppText } from "../../components/ui/AppText";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { Sheet } from "../../components/ui/Sheet";
 import { PdfPreview } from "../../components/PdfPreview";
-import { m } from "../../i18n/messages";
+
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { removeDocumentPickerCacheFiles } from "../../lib/composerImages";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
@@ -77,6 +77,7 @@ type NativeStreamBridge = {
 };
 
 async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean) {
+  const m = await getMessages();
   const body = new FormData();
   const stagedUris: string[] = [];
   if (pick) {
@@ -109,7 +110,7 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
   }
 }
 
-function offerDownload(download: PreviewStreamDownload) {
+function offerDownload(download: PreviewStreamDownload, m: M) {
   Dialog.alert(m(msg`Downloaded ${{ fileName: download.fileName }}`), undefined, [
     { text: m(msg("Not now")), style: "cancel" },
     {
@@ -276,6 +277,7 @@ function PreviewStreamDocumentView({
   readonly onStreaming: () => void;
   readonly onRecoverProcess: () => boolean;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const webView = useRef<WebView<object>>(null);
   const gt = useGT();
@@ -480,7 +482,7 @@ function PreviewStreamDocumentView({
                 void Clipboard.setStringAsync(message.text).catch(() => undefined);
                 return;
               case "download":
-                offerDownload(message);
+                offerDownload(message, m);
                 return;
               case "fileChooser":
                 setFileChooser(message.chooser);

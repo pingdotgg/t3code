@@ -23,8 +23,8 @@ import {
 } from "@t3tools/contracts";
 import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { msg, useMessages, type M, mSource } from "gt-react-native";
+
 import { AsyncResult } from "effect/reactivity";
 
 import { useBranches } from "../state/queries";
@@ -47,7 +47,7 @@ import {
 import { useThreadSelection } from "./use-thread-selection";
 import { useSelectedThreadWorktree } from "./use-selected-thread-worktree";
 
-function refreshFailureMessage(cause: Cause.Cause<unknown>): string {
+function refreshFailureMessage(cause: Cause.Cause<unknown>, m: M): string {
   const error = Cause.squash(cause);
   return errorDisplayMessage(error, m) ?? m(msg("Failed to refresh git status."));
 }
@@ -60,13 +60,14 @@ const selectedThreadStatusRevalidation = createVcsStatusRevalidationAtomFamily({
   connected: environmentConnectedAtom,
   onRefreshed: (result) =>
     setPendingConnectionError(
-      AsyncResult.isFailure(result) ? refreshFailureMessage(result.cause) : null,
+      AsyncResult.isFailure(result) ? refreshFailureMessage(result.cause, mSource) : null,
     ),
 });
 
 export function useSelectedThreadGitActions(
   target?: ThreadRepositorySelection | GitRepositoryTarget,
 ) {
+  const m = useMessages();
   const repository = typeof target === "object" && "cwd" in target ? target : undefined;
   const resourceId = typeof target === "object" && "cwd" in target ? undefined : target;
   const bindWorkspaceCheckout = useAtomCommand(serverEnvironment.workspaceCheckout, {
@@ -183,7 +184,7 @@ export function useSelectedThreadGitActions(
           execute,
         );
     if (AsyncResult.isFailure(result)) {
-      setPendingConnectionError(refreshFailureMessage(result.cause));
+      setPendingConnectionError(refreshFailureMessage(result.cause, m));
       return null;
     }
     setPendingConnectionError(null);

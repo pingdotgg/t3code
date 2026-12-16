@@ -42,7 +42,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -566,6 +566,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   onRefresh: () => void;
   onRefreshChecks?: () => void;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const resolve = useMessages();
   const fixFindingLabel = requestedFixFindingLabel ?? t("Fix in a thread");

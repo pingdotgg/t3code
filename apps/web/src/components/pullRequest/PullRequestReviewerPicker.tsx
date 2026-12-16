@@ -24,7 +24,7 @@ import { CheckIcon, UserPlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { msg, useMessages } from "gt-react";
 
-import { type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";

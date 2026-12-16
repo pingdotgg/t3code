@@ -8,7 +8,7 @@ import {
   usePreventRemoveContext,
   type StaticScreenProps,
 } from "@react-navigation/native";
-import { msg } from "gt-react-native";
+import { msg, getMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useAtomValue } from "@effect/atom-react";
@@ -19,7 +19,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { AppText as Text } from "../../components/ui/AppText";
-import { m } from "../../i18n/messages";
+
 import { useProjects } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { rootNavigationRef } from "../../lib/rootNavigation";
@@ -67,7 +67,8 @@ const branchCheckouts = makeNewTaskBranchCheckouts({
         }),
     }),
   holdNavigation: threadSelectionDeferral.waitFor,
-  onFailure: (request, result) => {
+  onFailure: async (request, result) => {
+    const m = await getMessages();
     if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(

@@ -13,8 +13,8 @@ import {
   makeRevisionedAssetUrlFamily,
 } from "@t3tools/client-runtime/state/assets";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { msg, useMessages } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { msg, useMessages, getMessages } from "gt-react-native";
+
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
@@ -112,6 +112,7 @@ const openNoiseFileTransfer = Effect.fn("MobileAsset.openNoiseFileTransfer")(fun
   get: Atom.AtomContext,
   { environmentId, file }: NoiseFileTarget,
 ) {
+  const m = yield* Effect.promise(() => getMessages());
   get(environmentCatalog.sessionGenerationAtom(environmentId));
   if (!get(noiseFileAccess({ environmentId, scope: requiredScope(file) }))) {
     return yield* new AssetUrlUnavailableError({
@@ -159,6 +160,7 @@ const noiseFiles = Atom.family((key: NoiseFileTarget & { readonly revision: stri
   Atom.make((get) => {
     const open = openNoiseFileTransfer(get, key);
     return Effect.gen(function* () {
+      const m = yield* Effect.promise(() => getMessages());
       const transfer = yield* open;
       const { downloadNoiseFile } = yield* Effect.promise(
         () => import("../lib/attachmentDownload"),
@@ -463,32 +465,35 @@ const freshAssetUrlFamily = Atom.family((key: FreshAssetUrlKey) =>
       get(environmentCatalog.sessionGenerationAtom(key.environmentId));
       get(noiseFileAccess({ environmentId: key.environmentId, scope: requiredScope(file) }));
     }
-    return Effect.tryPromise({
-      try: async (signal) =>
-        key.environmentId === null
-          ? null
-          : await refreshAssetUrl(key.environmentId, key.resource, signal, (release) =>
-              get.addFinalizer(release),
-            ).catch(() => null),
-      catch: (cause) =>
-        new AssetUrlUnavailableError({
-          message: errorDisplayMessage(cause, m) ?? m(msg("The attachment is unavailable.")),
-          cause,
-        }),
-    }).pipe(
-      Effect.flatMap((url) =>
-        url
-          ? Effect.map(Clock.currentTimeMillis, (authorizedAt): AuthorizedAssetUrl => ({
-              url,
-              authorizedAt,
-            }))
-          : Effect.fail(
-              new AssetUrlUnavailableError({
-                message: m(msg("Reconnect to this environment and try again.")),
-              }),
-            ),
-      ),
-    );
+    return Effect.gen(function* () {
+      const m = yield* Effect.promise(() => getMessages());
+      return yield* Effect.tryPromise({
+        try: async (signal) =>
+          key.environmentId === null
+            ? null
+            : await refreshAssetUrl(key.environmentId, key.resource, signal, (release) =>
+                get.addFinalizer(release),
+              ).catch(() => null),
+        catch: (cause) =>
+          new AssetUrlUnavailableError({
+            message: errorDisplayMessage(cause, m) ?? m(msg("The attachment is unavailable.")),
+            cause,
+          }),
+      }).pipe(
+        Effect.flatMap((url) =>
+          url
+            ? Effect.map(Clock.currentTimeMillis, (authorizedAt): AuthorizedAssetUrl => ({
+                url,
+                authorizedAt,
+              }))
+            : Effect.fail(
+                new AssetUrlUnavailableError({
+                  message: m(msg("Reconnect to this environment and try again.")),
+                }),
+              ),
+        ),
+      );
+    });
   }).pipe(Atom.withLabel("fresh-asset-url")),
 );
 

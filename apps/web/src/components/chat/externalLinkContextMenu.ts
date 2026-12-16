@@ -1,7 +1,5 @@
 import type { ContextMenuItem } from "@t3tools/contracts";
-import { msg } from "gt-react";
-
-import { m } from "../../i18n/messages";
+import { msg, type M, getMessages } from "gt-react";
 
 type ExternalLinkContextMenuAction =
   | "open-in-preview"
@@ -38,6 +36,7 @@ function externalLinkContextMenuItems(
     readonly threadLinkAction?: "link-to-thread" | "unlink-from-thread" | undefined;
   },
   t: (message: string) => string,
+  m: M,
 ): readonly ContextMenuItem<ExternalLinkContextMenuAction>[] {
   const items = (
     options.canOpenInPreview
@@ -109,10 +108,11 @@ export async function showExternalLinkContextMenu({
   updateThreadLink,
   reportFailure,
 }: ShowExternalLinkContextMenuOptions): Promise<void> {
+  const m = await getMessages();
   let action: ExternalLinkContextMenuAction | null;
   try {
     action = await showContextMenu(
-      externalLinkContextMenuItems({ canOpenInPreview, threadLinkAction }, t),
+      externalLinkContextMenuItems({ canOpenInPreview, threadLinkAction }, t, m),
       position,
     );
   } catch (cause) {

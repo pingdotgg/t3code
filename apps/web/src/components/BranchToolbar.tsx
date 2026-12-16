@@ -19,8 +19,8 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
-import { msg, useMessages } from "gt-react";
-import { m as resolveMessage } from "../i18n/messages";
+import { msg, useMessages, type M } from "gt-react";
+
 import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
 import {
   Fragment,
@@ -143,7 +143,11 @@ interface BranchToolbarProps {
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
 }
 
-function showWorkspaceContextMenu(event: ReactMouseEvent, workspacePath: string) {
+function showWorkspaceContextMenu(
+  event: ReactMouseEvent,
+  workspacePath: string,
+  resolveMessage: M,
+) {
   const api = readLocalApi();
   if (!api) return;
   event.preventDefault();
@@ -271,7 +275,7 @@ const RunContextSelector = memo(function RunContextSelector({
       : (activeWorktreePath ?? workspaceRoot);
   const handleContextMenu = (event: ReactMouseEvent) => {
     if (isPanel && workspacePath) {
-      showWorkspaceContextMenu(event, workspacePath);
+      showWorkspaceContextMenu(event, workspacePath, m);
     }
   };
   const workspaceIcon = (

@@ -2,8 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { videoMimeType } from "@t3tools/shared/video";
 import * as Effect from "effect/Effect";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { msg, getMessages } from "gt-react-native";
+
 import * as Equal from "effect/Equal";
 import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
@@ -19,6 +19,7 @@ export async function loadLocalAttachmentPreview(
   attachment: FileBackedComposerAttachment,
   signal: AbortSignal,
 ): Promise<AttachmentPreviewFile | null> {
+  const m = await getMessages();
   if (signal.aborted) return null;
   const release = retainComposerAttachmentFileForPreview(attachment);
   try {
@@ -103,13 +104,16 @@ const localAttachmentPreviewFamily = Atom.family((key: LocalAttachmentPreviewKey
     // The lease lives as long as the atom: unmounting the last reader (or a
     // refresh) closes the scope and releases the file.
     Effect.acquireRelease(
-      Effect.tryPromise({
-        try: (signal) => loadLocalAttachmentPreview(key.attachment, signal),
-        catch: (cause) =>
-          new LocalAttachmentPreviewLoadError({
-            message: errorDisplayMessage(cause, m) ?? m(msg("The local file is unavailable.")),
-            cause,
-          }),
+      Effect.gen(function* () {
+        const m = yield* Effect.promise(() => getMessages());
+        return yield* Effect.tryPromise({
+          try: (signal) => loadLocalAttachmentPreview(key.attachment, signal),
+          catch: (cause) =>
+            new LocalAttachmentPreviewLoadError({
+              message: errorDisplayMessage(cause, m) ?? m(msg("The local file is unavailable.")),
+              cause,
+            }),
+        });
       }).pipe(
         Effect.filterOrElse(
           (file) => file !== null,

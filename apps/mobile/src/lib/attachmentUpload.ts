@@ -6,8 +6,8 @@ import {
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { msg, getMessages, type M, mSource } from "gt-react-native";
+
 import type {
   ChatFileAttachment,
   ChatImageAttachment,
@@ -131,11 +131,12 @@ export type PrepareTurnAttachmentsResult =
 /** Promote Files-picked images consistently in headers, payloads and references or ChatImageAttachment rejects them. */
 function composerAttachmentWireMimeType(attachment: DraftComposerAttachment): string {
   if (!isComposerImageAttachment(attachment)) return attachment.mimeType;
-  return supportedImageWireMimeType(attachment);
+  return supportedImageWireMimeType(attachment, mSource);
 }
 
 function supportedImageWireMimeType(
   attachment: DraftComposerAttachment,
+  m: M,
 ): (typeof PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES)[number] {
   const inferred = imageMimeType(attachment);
   const mimeType = PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES.find(
@@ -169,7 +170,7 @@ function uploadedReference(
 function attachmentUploadInput(attachment: DraftComposerAttachment) {
   const fields = { name: attachment.name, sizeBytes: attachment.sizeBytes };
   return isComposerImageAttachment(attachment)
-    ? { ...fields, mimeType: supportedImageWireMimeType(attachment) }
+    ? { ...fields, mimeType: supportedImageWireMimeType(attachment, mSource) }
     : { type: "file" as const, ...fields, mimeType: attachment.mimeType };
 }
 
@@ -256,11 +257,13 @@ const uploadFileBytes = Effect.fn("ComposerAttachments.uploadFileBytes")(functio
   onProgress?: (progress: number) => void,
   onTransportFailure?: () => void,
 ) {
+  const m = yield* Effect.promise(() => getMessages());
   const fs = yield* Effect.promise(() => import("expo-file-system"));
   const file = yield* uploadSource(attachment, fs);
   const result = yield* Effect.tryPromise({
     try: async (signal) => {
-      requireUploadAccess(environmentId);
+      const m = await getMessages();
+      requireUploadAccess(environmentId, mSource);
       const prepared = appAtomRegistry.get(
         environmentSession.preparedConnectionValueAtom(environmentId),
       );
@@ -317,6 +320,7 @@ const uploadFileBytes = Effect.fn("ComposerAttachments.uploadFileBytes")(functio
 const noiseTransferForUpload = Effect.fn("ComposerAttachments.noiseTransferForUpload")(function* (
   environmentId: EnvironmentId,
 ) {
+  const m = yield* Effect.promise(() => getMessages());
   const prepared = appAtomRegistry.get(
     environmentSession.preparedConnectionValueAtom(environmentId),
   );
@@ -374,6 +378,7 @@ const uploadNoiseFile = Effect.fn("ComposerAttachments.uploadNoiseFile")(functio
     transfer.beginUpload(attachmentUploadInput(attachment)),
     ({ attachmentId }) =>
       Effect.gen(function* () {
+        const m = yield* Effect.promise(() => getMessages());
         let offset = 0;
         while (offset < attachment.sizeBytes) {
           const data = yield* read(
@@ -400,7 +405,7 @@ const uploadNoiseFile = Effect.fn("ComposerAttachments.uploadNoiseFile")(functio
   ).pipe(Effect.mapError(attachmentUploadError));
 }, Effect.scoped);
 
-function requireUploadAccess(environmentId: EnvironmentId): void {
+function requireUploadAccess(environmentId: EnvironmentId, m: M): void {
   if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
     throw new Error(m(msg("This connection cannot upload attachments.")));
   }
@@ -416,8 +421,9 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
   attachment: DraftComposerAttachment,
   onProgress?: (progress: number) => void,
 ) {
+  const m = yield* Effect.promise(() => getMessages());
   yield* Effect.try({
-    try: () => requireUploadAccess(environmentId),
+    try: () => requireUploadAccess(environmentId, mSource),
     catch: attachmentUploadError,
   });
   const transfer = yield* noiseTransferForUpload(environmentId);
@@ -436,7 +442,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
     }
   }
   yield* Effect.try({
-    try: () => requireUploadAccess(environmentId),
+    try: () => requireUploadAccess(environmentId, mSource),
     catch: attachmentUploadError,
   });
   if (transfer) return yield* uploadNoiseFile(transfer, attachment, onProgress);
@@ -528,7 +534,7 @@ export const prepareTurnAttachments = Effect.fn("prepareTurnAttachments")(functi
   }
 
   yield* Effect.try({
-    try: () => requireUploadAccess(environmentId),
+    try: () => requireUploadAccess(environmentId, mSource),
     catch: attachmentUploadError,
   });
   const uploadedAttachments: UploadedMobileAttachment[] = [];

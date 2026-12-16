@@ -17,10 +17,10 @@ import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
-import { msg, plural, part } from "gt-react";
+import { msg, plural, part, useMessages, getMessages } from "gt-react";
 
 import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
-import { m } from "../i18n/messages";
+
 import { authEnvironment } from "../state/auth";
 import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
 import { useEnvironments } from "../state/environments";
@@ -84,6 +84,7 @@ const ConnectDevicesSeenThrough = Schema.Record(Schema.String, Schema.Number);
  * by hand are already known, so hosts that require approval only move their watermark.
  */
 function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<ManagedHost> }) {
+  const m = useMessages();
   const navigate = useNavigate();
   const access = useAtomValue(
     accessChangesAtom(environmentIdsKey(hosts.map((host) => host.environmentId))),
@@ -211,6 +212,7 @@ async function reportFailure(
   title: string,
   action: () => Promise<AtomCommandResult<unknown, unknown>>,
 ): Promise<boolean> {
+  const m = await getMessages();
   const result = await action();
   if (result._tag !== "Failure") return false;
   if (!isAtomCommandInterrupted(result)) {

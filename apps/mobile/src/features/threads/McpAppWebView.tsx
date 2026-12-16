@@ -26,7 +26,7 @@ import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import Constants from "expo-constants";
-import { msg, T, Var } from "gt-react-native";
+import { msg, T, Var, useMessages, getMessages } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, View } from "react-native";
@@ -34,7 +34,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { m } from "../../i18n/messages";
+
 import { shareGeneratedAttachment } from "../../lib/attachmentDownload";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -67,8 +67,9 @@ const commandFailure = (result: {
   });
 };
 
-const confirm = (title: string, message: string, action: string) =>
-  new Promise<boolean>((resolve) => {
+const confirm = async (title: string, message: string, action: string) => {
+  const m = await getMessages();
+  return new Promise<boolean>((resolve) => {
     Dialog.alert(
       title,
       message,
@@ -80,6 +81,7 @@ const confirm = (title: string, message: string, action: string) =>
       { cancelable: true, onDismiss: () => resolve(false) },
     );
   });
+};
 
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 
@@ -108,6 +110,7 @@ export function ThreadMcpApp(props: {
   readonly onExitFullscreen?: () => void;
   readonly height?: number;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
 
   const [height, setHeight] = useState(MCP_APP_INLINE_MAX_HEIGHT);

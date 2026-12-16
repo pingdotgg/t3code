@@ -12,11 +12,11 @@ import {
   directFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
-import { msg } from "gt-react";
+import { msg, mSource } from "gt-react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
 import { composerFileNeedsReattach } from "../../composerDraftStore";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
 import { imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
@@ -246,7 +246,7 @@ export function fileAttachmentCapabilityBlockReason(
     >;
     readonly environmentId: EnvironmentId;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (input.files.length === 0) {
     return null;

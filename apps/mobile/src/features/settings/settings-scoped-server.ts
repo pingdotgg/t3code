@@ -14,9 +14,9 @@ import {
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
 
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { SettingsTarget } from "./settings-environment-filter";
 
 export interface ScopedMobileSettingsTarget {
@@ -33,7 +33,7 @@ export interface ScopedMobileSettingsTarget {
 export function managedSettingReason(
   targets: readonly ScopedMobileSettingsTarget[],
   paths: readonly string[],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | undefined {
   const policy = targets
     .map((target) => target.environment.serverConfig.managedPolicy)

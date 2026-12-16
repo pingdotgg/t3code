@@ -24,8 +24,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useRef, useState } from "react";
-import { msg, useGT } from "gt-react";
-import { m } from "../../i18n/messages";
+import { msg, useGT, type M, mSource } from "gt-react";
 
 import { ensureLocalApi } from "../../localApi";
 import { serverEnvironment } from "../../state/server";
@@ -51,7 +50,7 @@ function needsImport(session: AcpRegistrySession) {
   return session.importedThreadId === null || session.nativeHistoryPending === true;
 }
 
-function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
+function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>, m: M) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);
   toastManager.add({
@@ -66,6 +65,7 @@ function reportFailure(title: string, result: AtomCommandResult<unknown, unknown
 
 function parseProviderHeaders(
   text: string,
+  m: M,
 ):
   | { readonly ok: true; readonly headers: Record<string, string> | undefined }
   | { readonly ok: false; readonly error: string } {
@@ -237,7 +237,7 @@ function InstanceSessionManagement(
       setNextCursor(result.value.nextCursor ?? result.value.longNextCursor ?? null);
       return;
     }
-    reportFailure(gt`Could not list ACP sessions`, result);
+    reportFailure(gt`Could not list ACP sessions`, result, mSource);
   };
 
   const recordOwnership = (sessionId: string, ownership: SessionOwnership) => {
@@ -290,7 +290,7 @@ function InstanceSessionManagement(
         nativeHistoryPending: true,
       });
     }
-    reportFailure(gt`Could not import ACP session`, result);
+    reportFailure(gt`Could not import ACP session`, result, mSource);
   };
 
   const deleteNativeSession = async (session: AcpRegistrySession) => {
@@ -321,7 +321,7 @@ function InstanceSessionManagement(
       );
       return;
     }
-    reportFailure(gt`Could not delete ACP session`, result);
+    reportFailure(gt`Could not delete ACP session`, result, mSource);
   };
 
   const loadProviders = async (resetProviderId?: string) => {
@@ -352,7 +352,7 @@ function InstanceSessionManagement(
       );
       return;
     }
-    reportFailure(gt`Could not list ACP providers`, result);
+    reportFailure(gt`Could not list ACP providers`, result, mSource);
   };
 
   const saveProvider = async (provider: AcpRegistryConfigurableProvider) => {
@@ -366,7 +366,7 @@ function InstanceSessionManagement(
       return;
     const draft = providerDrafts[provider.providerId];
     if (draft === undefined || draft.apiType.length === 0 || draft.baseUrl.length === 0) return;
-    const parsedHeaders = parseProviderHeaders(draft.headers);
+    const parsedHeaders = parseProviderHeaders(draft.headers, mSource);
     if (!parsedHeaders.ok) {
       toastManager.add({
         type: "error",
@@ -394,7 +394,7 @@ function InstanceSessionManagement(
       await loadProviders(provider.providerId);
       return;
     }
-    reportFailure(gt`Could not configure ACP provider`, result);
+    reportFailure(gt`Could not configure ACP provider`, result, mSource);
   };
 
   const disableConfiguredProvider = async (provider: AcpRegistryConfigurableProvider) => {
@@ -422,7 +422,7 @@ function InstanceSessionManagement(
       await loadProviders(provider.providerId);
       return;
     }
-    reportFailure(gt`Could not disable ACP provider`, result);
+    reportFailure(gt`Could not disable ACP provider`, result, mSource);
   };
 
   const logoutProvider = async () => {
@@ -438,7 +438,7 @@ function InstanceSessionManagement(
       setNextCursor(null);
       return;
     }
-    reportFailure(gt`Could not log out of ACP agent`, result);
+    reportFailure(gt`Could not log out of ACP agent`, result, mSource);
   };
 
   return (

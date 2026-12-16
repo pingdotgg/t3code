@@ -23,7 +23,7 @@ import {
 } from "./subagentRuntime.ts";
 import { selectLatestSubagentsByChildThread } from "./threadRelationships.ts";
 import { resolveActiveThreadRun } from "./threadWorkflows.ts";
-import { mFallback, type M } from "gt-i18n";
+import { mSource, type M } from "gt-i18n";
 
 type Projection = OrchestrationV2ThreadProjection;
 type Subagent = OrchestrationV2Subagent;
@@ -533,7 +533,7 @@ export function deriveThreadSubagentsOverview(input: {
   readonly isThreadHidden?: ((threadId: ThreadId) => boolean) | undefined;
   readonly resolve?: M;
 }): ThreadSubagentsOverview {
-  const resolve = input.resolve ?? mFallback;
+  const resolve = input.resolve ?? mSource;
   const isHidden = (threadId: ThreadId) => input.isThreadHidden?.(threadId) === true;
   const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(input.projection);
 

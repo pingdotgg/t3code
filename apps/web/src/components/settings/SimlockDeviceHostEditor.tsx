@@ -1,6 +1,6 @@
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { useAtomValue } from "@effect/atom-react";
 import { useId, useState, type ReactNode } from "react";
 import {
@@ -13,7 +13,7 @@ import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { XIcon } from "lucide-react";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useMessages, type M, mSource } from "gt-react";
 
 import { deviceSimlockIdentityCheck } from "../../state/device";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
@@ -38,7 +38,7 @@ import {
   type SimlockTokenEntry,
 } from "./simlockDeviceHostsSettings.logic";
 
-const failureMessage = (cause: Cause.Cause<unknown>) => {
+const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
   const error = Cause.squash(cause);
   return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
 };
@@ -317,7 +317,7 @@ function SimlockTokenField(props: {
       <span
         className={props.token.kind === "cleared" ? "text-muted-foreground" : "text-destructive"}
       >
-        {failureMessage(check.cause)}
+        {failureMessage(check.cause, mSource)}
       </span>
     ) : null;
   return (

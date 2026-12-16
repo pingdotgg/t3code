@@ -1,6 +1,6 @@
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, type M } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { Dispatch } from "react";
@@ -95,7 +95,7 @@ import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
 
-function actionErrorMessage(error: unknown): string {
+function actionErrorMessage(error: unknown, m: M): string {
   return errorDisplayMessage(error, m) ?? chatActionErrorMessage(error, m);
 }
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
@@ -163,6 +163,7 @@ interface ThreadLifecycleInput {
  * banners, opening related threads, and standalone slash commands.
  */
 export function useThreadLifecycle(input: ThreadLifecycleInput) {
+  const m = useMessages();
   const t = useUiTranslation();
   const {
     environmentId,
@@ -400,7 +401,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           stackedThreadToast({
             type: "error",
             title: m(msg("Failed to switch checkout")),
-            description: actionErrorMessage(squashAtomCommandFailure(checkoutResult)),
+            description: actionErrorMessage(squashAtomCommandFailure(checkoutResult), m),
           }),
         );
       }
@@ -424,7 +425,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             stackedThreadToast({
               type: "error",
               title: m(msg("Checkout switched, but the thread could not be updated")),
-              description: actionErrorMessage(squashAtomCommandFailure(updateResult)),
+              description: actionErrorMessage(squashAtomCommandFailure(updateResult), m),
             }),
           );
         }
@@ -657,6 +658,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             onForceStop: () => void forceStop.forceStopThread(activeThread.id, runStop.runId),
           },
           t,
+          messages,
         )
       : null;
   const backgroundWorkNow = activeThread
@@ -793,7 +795,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         environmentId: activeThreadRef.environmentId,
         input: { threadId: activeThreadRef.threadId },
       }).then((result) => {
-        const toast = titleRegenerationToast([result], t);
+        const toast = titleRegenerationToast([result], t, m);
         if (toast) toastManager.add(toast);
       });
     },

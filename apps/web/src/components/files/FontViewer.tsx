@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { msg, useGT } from "gt-react";
-
-import { m } from "~/i18n/messages";
+import { msg, useGT, useMessages, getMessages } from "gt-react";
 
 import { useTheme } from "~/hooks/useTheme";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
@@ -12,6 +10,7 @@ import { FileSurfaceLoading } from "./fileSurfaceChrome";
 const MAX_FONT_BYTES = 10 * 1024 * 1024;
 
 async function readFont(src: string, signal: AbortSignal) {
+  const m = await getMessages();
   const response = await fetch(src, { signal });
   if (!response.ok) throw new Error(m(msg("The font could not be loaded.")));
   if (Number(response.headers.get("content-length")) > MAX_FONT_BYTES)
@@ -49,6 +48,7 @@ const fontColors = (style = getComputedStyle(document.documentElement)) =>
   [style.getPropertyValue("--background"), style.getPropertyValue("--foreground")] as const;
 
 export default function FontViewer(props: { readonly src: string; readonly name: string }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const { theme, resolvedTheme, themeHalves } = useTheme();
@@ -81,7 +81,7 @@ export default function FontViewer(props: { readonly src: string; readonly name:
       controller.abort();
       clearTimeout(timeout);
     };
-  }, [props.src]);
+  }, [props.src, m]);
   if (error)
     return (
       <div

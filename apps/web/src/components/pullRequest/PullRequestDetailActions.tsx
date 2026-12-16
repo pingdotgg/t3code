@@ -15,11 +15,11 @@ import {
   MessageSquareIcon,
   PlayIcon,
 } from "lucide-react";
-import { msg, Select, T, useGT } from "gt-react";
+import { useMessages, msg, Select, T, useGT } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { AnimatedWidth } from "~/components/AnimatedWidth";
-import { m } from "~/i18n/messages";
+
 import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -499,6 +499,7 @@ export function PullRequestApproveAction({
   onFinishReview: () => void;
   onApproved: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const approvalNoteId = useId();

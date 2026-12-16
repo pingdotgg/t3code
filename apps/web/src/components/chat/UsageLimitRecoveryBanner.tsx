@@ -1,7 +1,7 @@
 import { getClientSettings } from "../../hooks/useSettings";
 import { translateUi, type UiLocale, type UiTranslator } from "@t3tools/shared/uiLocale";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import {
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2LimitRecoveryUpdate,
@@ -25,6 +25,7 @@ import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { copyAdminRequest } from "./ThreadErrorBanner";
+import { useMessages } from "gt-react";
 
 type RecoveryProps = {
   runId: RunId;
@@ -144,6 +145,7 @@ function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBannerStack
 }
 
 function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: RecoveryProps) {
+  const m = useMessages();
   const t = useUiTranslation();
   const [pending, setPending] = useState(false);
 

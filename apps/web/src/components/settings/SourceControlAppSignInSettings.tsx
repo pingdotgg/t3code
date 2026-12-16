@@ -1,6 +1,6 @@
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import {
   sourceControlTokenForHost,
   type EnvironmentId,
@@ -13,7 +13,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, type M, mSource } from "gt-react";
 import { CheckIcon, ExternalLinkIcon, CopyIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -35,7 +35,7 @@ type SignInState =
   | { readonly status: "waiting"; readonly prompt: SourceControlSignInPrompt }
   | { readonly status: "failed"; readonly message: string };
 
-const failureMessage = (cause: Cause.Cause<unknown>) => {
+const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
   const error = Cause.squash(cause);
   return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
 };
@@ -135,7 +135,7 @@ export function SourceControlAppSignInSettings({
     const input = { provider: definition.kind, host };
     const started = await start({ environmentId, input });
     if (started._tag !== "Success") {
-      setState({ status: "failed", message: failureMessage(started.cause) });
+      setState({ status: "failed", message: failureMessage(started.cause, mSource) });
       return;
     }
     const prompt = started.value;
@@ -146,7 +146,7 @@ export function SourceControlAppSignInSettings({
       if (current.status !== "waiting" || current.prompt !== prompt) return current;
       return finished._tag === "Success"
         ? { status: "idle" }
-        : { status: "failed", message: failureMessage(finished.cause) };
+        : { status: "failed", message: failureMessage(finished.cause, mSource) };
     });
     if (finished._tag === "Success") onChanged();
   };

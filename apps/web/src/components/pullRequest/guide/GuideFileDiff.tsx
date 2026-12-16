@@ -26,6 +26,7 @@ import {
   type CommentDraft,
   type ExcerptCommenting,
 } from "./GuideExcerpt";
+import { mSource } from "gt-react";
 
 interface FileAnnotation {
   readonly pending: ReadonlyArray<PendingReviewComment>;
@@ -83,7 +84,7 @@ export function GuideFileDiff({
   const beginComment = (range: SelectedLineRange | null, explainInvalidSelection = false) => {
     const next = commentDraftFor(file, range, commenting);
     if (next !== null) setDraft(next);
-    else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection();
+    else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection(mSource);
   };
   const interactive = commenting !== null && draft === null;
 

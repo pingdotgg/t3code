@@ -2,7 +2,7 @@ import { useUiTranslation } from "../../lib/useUiTranslation";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { TextInputWrapper } from "expo-paste-input";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useGT, plural, part } from "gt-react-native";
+import { useGT, plural, part, mSource } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, View, useWindowDimensions } from "react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -168,12 +168,15 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     }
 
     if (
-      !appendReviewCommentToDraft({
-        environmentId,
-        threadId,
-        draft: reviewCommentComposerDraft(target, text),
-        attachments: attachmentsRef.current,
-      })
+      !appendReviewCommentToDraft(
+        {
+          environmentId,
+          threadId,
+          draft: reviewCommentComposerDraft(target, text),
+          attachments: attachmentsRef.current,
+        },
+        mSource,
+      )
     ) {
       return;
     }

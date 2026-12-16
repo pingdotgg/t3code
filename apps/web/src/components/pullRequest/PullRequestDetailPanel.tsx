@@ -56,8 +56,6 @@ import {
 } from "react";
 import { msg, useGT, useMessages, select, plural, part, type Msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
-
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { type PullRequestDetailTab, useRightPanelStore } from "~/rightPanelStore";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
@@ -388,6 +386,7 @@ export function PullRequestDetailPanel({
   initialTab?: PullRequestDetailTab;
   onTabChange?: ((tab: PullRequestDetailTab) => void) | undefined;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const resolve = useMessages();
@@ -1212,6 +1211,7 @@ export function PullRequestDetailPanel({
         title: t("Could not prepare the {term} checkout", { term: t(terminology.singular) }),
         description: checkoutFailureDescription(
           isAtomCommandInterrupted(prepared) ? undefined : squashAtomCommandFailure(prepared),
+          m,
         ),
       });
       return;
@@ -1243,7 +1243,7 @@ export function PullRequestDetailPanel({
                       term: t(terminology.singular),
                     }),
             }
-          : offHeadPullRequestCheckoutToast(terminology),
+          : offHeadPullRequestCheckoutToast(terminology, m),
       );
       return;
     }
@@ -1256,7 +1256,7 @@ export function PullRequestDetailPanel({
             title: t("Checkout ready"),
             description: t("The task is in the composer. Read it over, then send."),
           }
-        : offHeadPullRequestCheckoutToast(terminology),
+        : offHeadPullRequestCheckoutToast(terminology, m),
     );
   };
 
@@ -1462,7 +1462,7 @@ export function PullRequestDetailPanel({
               },
             )} activity`,
           ),
-          description: formatEnvironmentQueryError(fetched.cause),
+          description: formatEnvironmentQueryError(fetched.cause, m),
         });
         return;
       }

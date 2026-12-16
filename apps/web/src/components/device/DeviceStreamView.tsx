@@ -1,7 +1,7 @@
 import type { DevicePlatform, EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -99,6 +99,7 @@ export function DeviceStreamView(props: {
   readonly serveSimOnly?: boolean;
 }) {
   const t = useUiTranslation();
+  const m = useMessages();
   const model = deviceModel(props.platform, props.deviceName ?? "");
   const isDuo = model?.id === "iphone-duo";
   const gt = useGT();
@@ -120,6 +121,7 @@ export function DeviceStreamView(props: {
   const session = useAtomValue(
     access && props.visible
       ? deviceStreamSessionAtom({
+          resolve: m,
           environmentId: props.environmentId,
           hostId: props.hostId,
           platform: props.platform,

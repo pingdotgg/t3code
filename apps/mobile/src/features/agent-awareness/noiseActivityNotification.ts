@@ -3,8 +3,8 @@ import type {
   RelayAgentAwarenessPreferences,
 } from "@t3tools/contracts/relay";
 
-import { msg, type Msg } from "gt-react-native";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { msg, type Msg, mSource } from "gt-react-native";
+import type { MessageResolver } from "../../i18n/messages";
 
 const status = {
   starting: msg({ context: "agent status" })`Connecting`,
@@ -25,7 +25,7 @@ export function noiseActivityNotification(
   states: readonly RelayAgentActivityState[],
   preferences: RelayAgentAwarenessPreferences,
   now: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const rows = states.flatMap((state) => {
     if (state.environmentId !== environmentId) return [];

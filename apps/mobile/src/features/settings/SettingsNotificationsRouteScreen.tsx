@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages, getMessages } from "gt-react-native";
 import { agentActivityPrivacyDisclosure } from "@t3tools/shared/agentAwarenessCopy";
 import * as Dialog from "../../components/ui/Dialog";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -24,7 +24,6 @@ import { AsyncResult } from "effect/reactivity";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { m as resolveMessage } from "../../i18n/messages";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import {
@@ -95,6 +94,7 @@ const updateEnvironmentPreference = Effect.fn("updateEnvironmentPreference")(fun
   environmentId: EnvironmentId,
   enabled: boolean,
 ) {
+  const resolveMessage = yield* Effect.promise(() => getMessages());
   const exit = yield* Effect.exit(
     updateLiveActivityPreference.run(appAtomRegistry, { environmentId, input: enabled }),
   );
@@ -112,6 +112,7 @@ const linkEnvironmentWithPreference = Effect.fn("linkEnvironmentWithPreference")
   environmentId: EnvironmentId,
   input: { readonly clerkToken: string; readonly liveActivitiesEnabled: boolean },
 ) {
+  const resolveMessage = yield* Effect.promise(() => getMessages());
   const exit = yield* Effect.exit(
     linkLiveActivityEnvironment.run(appAtomRegistry, { environmentId, input }),
   );
@@ -212,6 +213,7 @@ export function SettingsNotificationsRouteScreen() {
 }
 
 function ConfiguredSettingsNotificationsRouteScreen() {
+  const resolveMessage = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const m = useMessages();

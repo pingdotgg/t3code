@@ -1,6 +1,6 @@
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m as resolveMessage } from "~/i18n/messages";
+
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
@@ -206,6 +206,7 @@ function ConnectionsSettingsContent({
   readonly view: "environments" | "access";
   readonly accessEnvironmentId: EnvironmentId | null;
 }) {
+  const resolveMessage = useMessages();
   const t = useUiTranslation();
   const searchableSetting = useSearchableSetting();
   const gt = useGT();

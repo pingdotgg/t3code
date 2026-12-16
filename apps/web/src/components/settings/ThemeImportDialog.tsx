@@ -29,7 +29,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ThemeSearchSection } from "./ThemeSearchSection";
 import { msg, useGT, useMessages } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 /**
  * The guard runs on the size before the bytes are ever read: a large file
@@ -230,6 +230,7 @@ function ThemeImportBody({
   session: AbortController;
   onClose: () => void;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const resolve = useMessages();

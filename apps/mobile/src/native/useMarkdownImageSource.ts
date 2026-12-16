@@ -8,9 +8,9 @@ import { normalizeNativeMarkdownUrl } from "../lib/markdownLinks";
 import { useCallback, useEffect, useRef } from "react";
 import * as Option from "effect/Option";
 
-import { m } from "../i18n/messages";
 import { refreshAssetUrl } from "../state/assets";
 import { environmentSession, usePreparedConnection } from "../state/session";
+import { useMessages } from "gt-react-native";
 
 export function useMarkdownImageSource(props: {
   readonly environmentId: EnvironmentId;
@@ -20,6 +20,7 @@ export function useMarkdownImageSource(props: {
   readonly blockRemoteEmbeds?: boolean;
   readonly draftWorkspaceRoot?: string;
 }): MarkdownImageSourceResolver {
+  const m = useMessages();
   const {
     environmentId,
     threadId,

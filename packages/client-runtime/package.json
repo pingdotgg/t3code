@@ -862,7 +862,7 @@
     "@zip.js/zip.js": "2.25.0",
     "effect": "catalog:",
     "fflate": "0.8.3",
-    "gt-i18n": "2.0.0-samsara.15",
+    "gt-i18n": "12.0.0-samsara.21",
     "jszip": "3.10.1",
     "three": "0.180.0",
     "unbash": "^5.0.0"

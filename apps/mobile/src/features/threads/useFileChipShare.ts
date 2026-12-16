@@ -4,8 +4,8 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
-import { msg, useGT } from "gt-react-native";
-import { m } from "../../i18n/messages";
+import { useMessages, msg, useGT } from "gt-react-native";
+
 import { useEffect, useRef } from "react";
 import { AccessibilityInfo, Platform, ToastAndroid } from "react-native";
 
@@ -24,6 +24,7 @@ export function useFileChipShare(
   noise: boolean,
   onSavedToPhotos?: () => void,
 ) {
+  const m = useMessages();
   const gt = useGT();
   const requestRef = useRef<AbortController | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight file share download when the component unmounts

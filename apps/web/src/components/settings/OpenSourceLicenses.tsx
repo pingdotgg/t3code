@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { Atom } from "effect/reactivity";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, getMessages } from "gt-react";
 import { useState } from "react";
 
 import {
@@ -19,7 +19,6 @@ import {
   type ThirdPartyLicenseEntry,
 } from "@t3tools/shared/thirdPartyLicenses";
 
-import { m } from "../../i18n/messages";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -35,6 +34,7 @@ class LicenseManifestLoadError extends Schema.TaggedError<
 // the manifest again (a static asset the HTTP cache serves).
 const licenseManifestAtom = Atom.make(
   Effect.gen(function* () {
+    const m = yield* Effect.promise(() => getMessages());
     const response = yield* HttpClient.get(
       `${import.meta.env.BASE_URL.replace(/\/$/, "")}/third-party-licenses.json`,
     );
@@ -64,10 +64,14 @@ const licenseManifestAtom = Atom.make(
     Effect.timeoutOrElse({
       duration: "30 seconds",
       orElse: () =>
-        Effect.fail(
-          new LicenseManifestLoadError({
-            message: m(msg("The license manifest took too long to load.")),
-          }),
+        Effect.promise(() => getMessages()).pipe(
+          Effect.flatMap((m) =>
+            Effect.fail(
+              new LicenseManifestLoadError({
+                message: m(msg("The license manifest took too long to load.")),
+              }),
+            ),
+          ),
         ),
     }),
     Effect.provide(FetchHttpClient.layer),

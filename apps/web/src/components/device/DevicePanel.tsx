@@ -44,6 +44,7 @@ import {
 import { DeviceWorkspace } from "./DeviceWorkspace";
 import { trackUserDeviceOpen } from "../preview/agentOpenedPreviews";
 import { PreviewPanelShell, type PreviewPanelMode } from "../preview/PreviewPanelShell";
+import { mSource } from "gt-react";
 
 const deviceKey = (device: Pick<DeviceSummary, "hostId" | "id">) =>
   `${device.hostId}\u0000${device.id}`;
@@ -155,7 +156,8 @@ export function DevicePanel(props: {
       untrack();
       stopWatchingPicker();
     });
-    if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause));
+    if (result._tag === "Failure")
+      settleOperation(formatEnvironmentQueryError(result.cause, mSource));
     else {
       // The server opened the device for the starting thread, so its tab opens there.
       if (!pickerClosed) {
@@ -188,7 +190,8 @@ export function DevicePanel(props: {
       ),
     );
     const failure = results.find((result) => result._tag === "Failure");
-    if (failure?._tag === "Failure") setStopError(formatEnvironmentQueryError(failure.cause));
+    if (failure?._tag === "Failure")
+      setStopError(formatEnvironmentQueryError(failure.cause, mSource));
   };
 
   const floatActive = () => {
@@ -226,7 +229,8 @@ export function DevicePanel(props: {
         shutdown: powerOff,
       },
     }).then((result) => {
-      if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause));
+      if (result._tag === "Failure")
+        settleOperation(formatEnvironmentQueryError(result.cause, mSource));
       else closeSurface();
     });
   };

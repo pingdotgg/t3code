@@ -2,7 +2,7 @@ import { msg, useGT, useMessages, plural, part } from "gt-react";
 import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from "react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+
 import { Spinner } from "~/components/ui/spinner";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -88,6 +88,7 @@ export default function LargeTextViewer(props: {
   /** A preview's own wrap toggle; omitted follows the word wrap setting. */
   readonly wordWrap?: boolean;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const locale = useFormattingLocale();
@@ -276,7 +277,7 @@ export default function LargeTextViewer(props: {
       clipboardSession.current = { writing: false };
       pending.current.clear();
     };
-  }, [props.src, props.text, props.truncated, props.delimiter, props.sizeBytes, allowLargeFile]);
+  }, [props.src, props.text, props.truncated, props.delimiter, props.sizeBytes, allowLargeFile, m]);
   const readContents = (waitForIndex: boolean) =>
     new Promise<string>((resolve, reject) => {
       if (!worker.current && !waitForIndex) {

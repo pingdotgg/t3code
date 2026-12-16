@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { ChatAttachment } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
@@ -33,7 +33,7 @@ function attachedImagesTitle(count: number, resolve: M): string {
   return count === 1 ? resolve(msg("Attached image")) : resolve(msg("Attached images"));
 }
 
-export function threadTitleTextFromPrompt(value: string, resolve: M = mFallback): string {
+export function threadTitleTextFromPrompt(value: string, resolve: M = mSource): string {
   const imageIds = new Set<string>();
   const prose = replaceComposerContextReferences(value, (reference) => {
     if (reference.kind === "image") {
@@ -48,7 +48,7 @@ export function threadTitleTextFromPrompt(value: string, resolve: M = mFallback)
   );
 }
 
-export function deriveThreadTitleSeed(input: ThreadTitleSeedInput, resolve: M = mFallback): string {
+export function deriveThreadTitleSeed(input: ThreadTitleSeedInput, resolve: M = mSource): string {
   const text = threadTitleTextFromPrompt(input.text, resolve);
   if (text.length > 0) {
     return truncate(text);

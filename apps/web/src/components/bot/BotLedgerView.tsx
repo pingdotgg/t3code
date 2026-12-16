@@ -41,7 +41,7 @@ import { Suspense, lazy, useEffect, useState } from "react";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { usePanelCopyReferenceShortcut } from "../../hooks/useActiveCopyReferenceTarget";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
-import { m } from "../../i18n/messages";
+
 import { filterNonBotProjects } from "../../lib/bot";
 import { buildBotWorkItemPrompt, queueBotHandoff } from "../../lib/botHandoff";
 import {
@@ -134,6 +134,7 @@ export function BotLedgerView({
   readonly updateSearch: (patch: BotSearchPatch) => void;
   readonly onBack: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const navigate = useNavigate();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -996,8 +997,8 @@ function DeliveryRow({
   readonly onCreateMcm: () => void;
   readonly onSkipRelease: () => void;
 }) {
-  const gt = useGT();
   const m = useMessages();
+  const gt = useGT();
   const { item, track } = delivery;
   const summary = item.deliverySummary;
   const issue = item.issue;
@@ -1130,8 +1131,8 @@ function TodoRow({
   readonly onHandOff: () => void;
   readonly onArchive: () => void;
 }) {
-  const gt = useGT();
   const m = useMessages();
+  const gt = useGT();
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-border/60 py-2 last:border-b-0">
       <button
@@ -1231,8 +1232,8 @@ function LedgerBody({
   readonly onToggleClosed: () => void;
   readonly onIncludeHistory: () => void;
 }) {
-  const gt = useGT();
   const m = useMessages();
+  const gt = useGT();
   const { activeDeliveries, todos, closedItems, hiddenHistoryCount } = partition;
   const projectTitle = (projectId: string) =>
     projects.find((project) => project.environmentId === environmentId && project.id === projectId)

@@ -11,7 +11,7 @@ import { useState } from "react";
 
 import type { ServerPairingLinkRecord } from "~/environments/primary";
 import { authEnvironment } from "~/state/auth";
-import { m } from "~/i18n/messages";
+
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { Button } from "../ui/button";
@@ -23,11 +23,13 @@ import {
 } from "./ConnectionsSettings.logic";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { SettingsSection } from "./settingsLayout";
+import { mSource, type M } from "gt-react";
 
 function reportFailure(
   t: UiTranslator,
   title: string,
   result: Parameters<typeof isAtomCommandInterrupted>[0],
+  m: M,
 ) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);
@@ -101,6 +103,7 @@ export function ConnectDeviceApprovalSettings({
                         t,
                         t("Could not deny the device"),
                         await deny({ environmentId, input: { id: request.id } }),
+                        mSource,
                       ),
                     )
                   }
@@ -116,6 +119,7 @@ export function ConnectDeviceApprovalSettings({
                         t,
                         t("Could not approve the device"),
                         await approve({ environmentId, input: { pairingLinkId: request.id } }),
+                        mSource,
                       ),
                     )
                   }
@@ -164,6 +168,7 @@ export function ConnectDeviceApprovalSettings({
                               environmentId,
                               input: { proofKeyThumbprint: device.proofKeyThumbprint },
                             }),
+                            mSource,
                           ),
                         ),
                     )

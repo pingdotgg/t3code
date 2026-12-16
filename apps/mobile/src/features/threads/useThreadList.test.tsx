@@ -12,9 +12,9 @@ import { createThreadListEnvironmentsAtom } from "../../state/thread-list-enviro
 import { olderSettledThreads } from "../../state/threads";
 import { makeRawThreadShell } from "../../test-fixtures";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
-import { buildThreadListV2ListItems, threadListV2ListItemsAreEqual } from "./threadListV2";
+import { buildThreadListRowItems, threadListRowsAreEqual } from "./threadList";
 import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
-import { useThreadListV2, useThreadListV2SnoozePresets } from "./useThreadListV2";
+import { useThreadList, useThreadListSnoozePresets } from "./useThreadList";
 
 vi.mock("../../state/threads", () => ({
   olderSettledThreads: { shelfAtom: vi.fn() },
@@ -43,7 +43,7 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
     ),
   );
   const environmentIds = new Set([environmentId, otherEnvironmentId]);
-  const input: Parameters<typeof useThreadListV2>[0] = {
+  const input: Parameters<typeof useThreadList>[0] = {
     threads,
     pendingTasks: [],
     environmentId: null,
@@ -65,7 +65,7 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
     settledShelfExpanded: true,
     selectedThreadKey: null,
   };
-  const seen: Array<ReturnType<typeof useThreadListV2>> = [];
+  const seen: Array<ReturnType<typeof useThreadList>> = [];
   function Probe(props: { input: typeof input; tab: string }) {
     return (
       <RegistryContext value={registry}>
@@ -74,7 +74,7 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
     );
   }
   function ListProbe(props: { input: typeof input; tab: string }) {
-    const result = useThreadListV2(props.input);
+    const result = useThreadList(props.input);
     useLayoutEffect(() => {
       seen.push(result);
     });
@@ -102,7 +102,7 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   await act(async () => root.render(<Probe input={nextMinute} tab="chats" />));
   expect(seen.at(-1)!.layout).toBe(initial.layout);
   expect(seen.at(-1)!.items).not.toBe(initial.items);
-  expect(seen.at(-1)!.items.find((item) => item.type === "v2-thread")).toMatchObject({
+  expect(seen.at(-1)!.items.find((item) => item.type === "list-thread")).toMatchObject({
     snoozePresetMinute: nextMinute.now,
   });
 
@@ -119,7 +119,9 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   expect(queued.layout.items).toHaveLength(161);
   expect(queued.layout.settledCount).toBe(1049);
   expect(
-    queued.items.find((item) => item.type === "v2-thread" && item.item.thread.id === "thread-150"),
+    queued.items.find(
+      (item) => item.type === "list-thread" && item.item.thread.id === "thread-150",
+    ),
   ).toMatchObject({ hasQueuedMessages: true, item: { variant: "card" } });
 
   await act(async () => root.render(<Probe input={{ ...input, settledLimit: 35 }} tab="chats" />));
@@ -302,14 +304,14 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
       ),
     ),
   );
-  const pendingTasks: Parameters<typeof useThreadListV2>[0]["pendingTasks"] = [];
+  const pendingTasks: Parameters<typeof useThreadList>[0]["pendingTasks"] = [];
   const searchMatches = new Map<string, unknown>();
   const queuedThreadKeys = new Set<string>();
   const now = "2026-01-02T00:00:00.000Z";
 
   interface Seen {
-    readonly list: ReturnType<typeof useThreadListV2>;
-    readonly snoozePresets: ReturnType<typeof useThreadListV2SnoozePresets>["presetsByEnvironment"];
+    readonly list: ReturnType<typeof useThreadList>;
+    readonly snoozePresets: ReturnType<typeof useThreadListSnoozePresets>["presetsByEnvironment"];
     readonly providerResolver: ReturnType<typeof useThreadRowProviderInstanceResolver>;
     readonly firstProvider: ReturnType<ReturnType<typeof useThreadRowProviderInstanceResolver>>;
   }
@@ -317,13 +319,13 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
 
   function Probe(props: { workingShelfEnabled: boolean }) {
     const envs = useAtomValue(environmentsAtom);
-    const { presetsByEnvironment: snoozePresets } = useThreadListV2SnoozePresets(
+    const { presetsByEnvironment: snoozePresets } = useThreadListSnoozePresets(
       envs.snoozePresetsByEnvironmentId,
       now,
     );
     const providerResolver = useThreadRowProviderInstanceResolver(envs.providersByEnvironmentId);
     const firstProvider = providerResolver(threads[0]!);
-    const list = useThreadListV2({
+    const list = useThreadList({
       threads,
       pendingTasks,
       environmentId: null,
@@ -366,7 +368,7 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
   const pinnedRow = (items: Seen["list"]["items"], hostId: EnvironmentId, threadId: string) =>
     items.find(
       (item) =>
-        item.type === "v2-thread" &&
+        item.type === "list-thread" &&
         item.item.thread.environmentId === hostId &&
         item.item.thread.id === threadId,
     );
@@ -517,10 +519,10 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
     ),
   ];
 
-  const pendingTasks: Parameters<typeof useThreadListV2>[0]["pendingTasks"] = [];
+  const pendingTasks: Parameters<typeof useThreadList>[0]["pendingTasks"] = [];
   const searchMatches = new Map<string, unknown>();
   const queuedThreadKeys = new Set<string>();
-  let latest: ReturnType<typeof useThreadListV2> | undefined;
+  let latest: ReturnType<typeof useThreadList> | undefined;
   function Probe(props: {
     readonly workingShelfEnabled: boolean;
     readonly environmentId: EnvironmentId | null;
@@ -528,7 +530,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
     readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
     readonly activeReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   }) {
-    const result = useThreadListV2({
+    const result = useThreadList({
       threads,
       pendingTasks,
       environmentId: props.environmentId,
@@ -559,7 +561,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
   const reorderFlags = () =>
     Object.fromEntries(
       latest!.items
-        .filter((entry) => entry.type === "v2-thread")
+        .filter((entry) => entry.type === "list-thread")
         .map((entry) => [entry.item.thread.id, entry.reorderSupported]),
     );
 
@@ -669,7 +671,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
       </RegistryContext>,
     ),
   );
-  expect(threadListV2ListItemsAreEqual(filteredActiveBefore[0]!, latest!.items[0]!)).toBe(true);
+  expect(threadListRowsAreEqual(filteredActiveBefore[0]!, latest!.items[0]!)).toBe(true);
 
   // Search results preserve exact per-row reorderSupported rights.
   await act(async () =>
@@ -705,7 +707,7 @@ it("anchors a scrolled thread list only when new active chats are inserted", () 
     isLast: false,
   });
   const list = (ids: ReadonlyArray<ReturnType<typeof row>>) =>
-    buildThreadListV2ListItems({
+    buildThreadListRowItems({
       items: ids,
       pendingTasks: [],
       settledCount: 1,

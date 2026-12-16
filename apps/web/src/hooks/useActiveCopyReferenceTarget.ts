@@ -10,7 +10,7 @@ import {
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
-import { useMessages } from "gt-react";
+import { useMessages, mSource } from "gt-react";
 import { useContext, useEffect, useEffectEvent } from "react";
 
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -21,7 +21,7 @@ import {
   useDiffPanelStore,
 } from "../diffPanelStore";
 import { isElectron } from "../env";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { resolveShortcutCommand } from "../keybindings";
 import {
   copyActiveReference,
@@ -190,7 +190,7 @@ export function readActiveCopyReferenceTarget(
   },
 ): ActiveReferenceCopyTarget | null {
   const registry = options?.registry ?? appAtomRegistry;
-  const resolve = options?.resolve ?? m;
+  const resolve = options?.resolve ?? mSource;
   const { panelRef, fallbackEnvironmentId, fallbackIssueUrl, workspaceRoot, thread } = input;
   const activeSurface = selectActiveRightPanelSurface(
     useRightPanelStore.getState().byThreadKey,

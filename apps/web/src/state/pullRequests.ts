@@ -74,6 +74,7 @@ import { formatEnvironmentQueryError } from "./query";
 import { environmentProjects } from "./projects";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells } from "./threads";
+import { mSource } from "gt-react";
 
 export interface ObservedPullRequestSummary {
   readonly summary: PullRequestSummary;
@@ -988,7 +989,7 @@ function createMergedEnvironmentQuery<Input, A>(
           if (error === null || (error.meituanSignIn && !meituanSignIn)) {
             error = {
               environmentId: target.environmentId,
-              message: formatEnvironmentQueryError(result.cause),
+              message: formatEnvironmentQueryError(result.cause, mSource),
               meituanSignIn,
             };
           }

@@ -19,6 +19,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
 import type { SettingsTarget } from "./settings-environment-filter";
 import type { ServerProvider } from "@t3tools/contracts";
+import { mSource } from "gt-react-native";
 
 export function VirtualModelSections({
   environment,
@@ -109,7 +110,7 @@ export function VirtualModelSections({
                           if (result._tag === "Failure") {
                             Dialog.alert(
                               t("Could not remove {name}", { name }),
-                              formatEnvironmentQueryError(result.cause),
+                              formatEnvironmentQueryError(result.cause, mSource),
                             );
                           }
                         },

@@ -3,7 +3,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { m } from "../i18n/messages";
+
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -11,7 +11,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useRef, useState } from "react";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 
 import { useEnvironmentProviders, useEnvironments } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
@@ -32,6 +32,7 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 // `refreshModels` always drops the server's hour-long latest-version cache. `modelCatalogOnly`
 // drops it only when the model manifest changed.
 export function useCheckProviderUpdates(environmentIds?: readonly EnvironmentId[]) {
+  const m = useMessages();
   const gt = useGT();
   const { environments } = useEnvironments();
   const selectedEnvironments = environments.filter(

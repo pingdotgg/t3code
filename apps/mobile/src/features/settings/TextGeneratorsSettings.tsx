@@ -30,6 +30,7 @@ import { SettingsAddButton } from "./components/SettingsAddButton";
 import { SettingsSection } from "./components/SettingsSection";
 import type { SettingsTarget } from "./settings-environment-filter";
 import { useProviderDraftGuard, useRegisterProviderDraft } from "./ProviderDraftGuard";
+import { mSource } from "gt-react-native";
 
 const presets = [
   { id: "openai", label: "OpenAI", kind: "openaiCompatible", url: "https://api.openai.com/v1" },
@@ -254,7 +255,7 @@ function Editor({
         if (result._tag === "Success") {
           setModels(result.value.models);
           setSearched(true);
-        } else setError(formatEnvironmentQueryError(result.cause));
+        } else setError(formatEnvironmentQueryError(result.cause, mSource));
       }
     } else if (operation !== "discover") {
       const result = await update({
@@ -267,7 +268,7 @@ function Editor({
         onClose();
         return;
       }
-      setError(formatEnvironmentQueryError(result.cause));
+      setError(formatEnvironmentQueryError(result.cause, mSource));
     }
     busy.current = false;
     setPending(false);

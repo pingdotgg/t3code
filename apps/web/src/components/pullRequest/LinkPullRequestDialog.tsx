@@ -10,7 +10,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, useMessages } from "gt-react";
 import { useRef, useState } from "react";
-import { m } from "~/i18n/messages";
 
 import { useProjects, useThreadShell } from "~/state/entities";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
@@ -134,7 +133,9 @@ function LinkPullRequestDialog({
     setPending(false);
     if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
-      setSubmitError(thrownErrorMessage(error, m) ?? m(msg("Could not link the pull request.")));
+      setSubmitError(
+        thrownErrorMessage(error, resolve) ?? resolve(msg("Could not link the pull request.")),
+      );
       return;
     }
     onOpenChange(false);

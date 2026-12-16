@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { PreparedVoiceTranscription } from "@t3tools/client-runtime/voice-input";
 import { resetVoiceInputGlobalsForTests } from "../../../../../packages/client-runtime/src/voice-input/controller";
-import { mFallback } from "gt-react-native";
+import { mSource } from "gt-react-native";
 import { chineseTestMessages } from "../../i18n/catalog.test-support";
 import {
   acquireAudioSession,
@@ -75,7 +75,7 @@ describe("global voice input", () => {
   it("keeps microphone errors translatable after the UI language changes", async () => {
     const english = "Microphone access is required for voice input.";
     const chinese = "语音输入需要麦克风权限。";
-    const inChinese = chineseTestMessages();
+    const inChinese = await chineseTestMessages();
     const { session } = createSession({
       requestPermission: async () => ({ granted: false, canAskAgain: false }),
     });
@@ -83,7 +83,7 @@ describe("global voice input", () => {
     const { state } = session.getSnapshot();
     expect(state.errorAction).toBe("settings");
     expect(resolveVoiceComposerPresentation(state, inChinese).statusLabel).toBe(chinese);
-    expect(resolveVoiceComposerPresentation(state, mFallback).statusLabel).toBe(english);
+    expect(resolveVoiceComposerPresentation(state, mSource).statusLabel).toBe(english);
     expect(resolveVoiceComposerPresentation(state, inChinese).statusLabel).toBe(chinese);
   });
   it.each(["retry", "takeover"])(

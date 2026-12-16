@@ -21,7 +21,7 @@ vi.mock("@effect/atom-react", () => ({
 }));
 vi.mock("gt-react", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react")>();
-  return { ...gt, useMessages: () => gt.mFallback };
+  return { ...gt, useMessages: () => gt.mSource };
 });
 vi.mock(import("./state/session"), async (original) => ({
   ...(await original()),

@@ -1,7 +1,7 @@
 import { useProviderDraftGuard, useRegisterProviderDraft } from "./ProviderDraftGuard";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import type { MenuAction } from "@react-native-menu/menu";
 import {
   isAtomCommandInterrupted,
@@ -15,7 +15,6 @@ import {
 } from "@t3tools/contracts";
 import { useId, useRef, useState } from "react";
 import { TextInput, View } from "react-native";
-import { m } from "../../i18n/messages";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
 import * as Dialog from "../../components/ui/Dialog";
@@ -40,6 +39,7 @@ import type { ProviderRowRenderer } from "./ProviderSwipeRow";
 import type { SortableReorderAccessibilityProps } from "./SortableProviderRows";
 
 function useProviderInstanceMutation(environment: SettingsTarget) {
+  const m = useMessages();
   const gt = useGT();
   const mutate = useAtomCommand(serverEnvironment.mutateProviderInstance, {
     reportFailure: false,

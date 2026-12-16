@@ -6,14 +6,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { msg, plural, part } from "gt-react";
+import { msg, plural, part, type M } from "gt-react";
 
-import { m } from "../i18n/messages";
 import { stackedThreadToast } from "./ui/toast";
 
 type TitleRegenerationResult = AtomCommandResult<ThreadTitleRegenerationOutcome | null, unknown>;
 
-function failureMessage(result: TitleRegenerationResult): string | null {
+function failureMessage(result: TitleRegenerationResult, m: M): string | null {
   if (result._tag === "Failure") {
     if (isAtomCommandInterrupted(result)) return null;
     const error = squashAtomCommandFailure(result);
@@ -31,9 +30,10 @@ function isKept(result: TitleRegenerationResult): boolean {
 export function titleRegenerationToast(
   results: ReadonlyArray<TitleRegenerationResult>,
   t: UiTranslator = translateUi.bind(null, "en"),
+  m: M,
 ) {
   const failures = results.flatMap((result) => {
-    const message = failureMessage(result);
+    const message = failureMessage(result, m);
     return message === null ? [] : [message];
   });
   if (failures.length > 0) {

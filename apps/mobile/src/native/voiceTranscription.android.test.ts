@@ -1,7 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
-import { mFallback, type M } from "gt-react-native";
+import { mSource, type M } from "gt-react-native";
 import { resolveVoiceComposerPresentation } from "../features/voice-input/voiceInputPresentation";
-import { keepMarked } from "../i18n/messages";
 
 const mocks = vi.hoisted(() => ({
   checkAvailability: vi.fn<() => Promise<boolean>>(),
@@ -72,7 +71,6 @@ it.each([
   };
   const prepareToRecordAsync = vi.fn(async () => {});
   const controller = new VoiceInputController({
-    resolve: keepMarked,
     recorder: {
       uri: "file:///acceptance.m4a",
       prepareToRecordAsync,
@@ -90,7 +88,7 @@ it.each([
   });
   const chinese = code === "storage" ? "设备存储空间不足。" : "设备语音配额已用尽。";
   const resolveChinese = ((message, values) => {
-    const english = mFallback(message, values);
+    const english = mSource(message, values);
     return typeof english === "string" && expected.test(english) ? chinese : english;
   }) as M;
   await controller.start();
@@ -98,7 +96,7 @@ it.each([
   expect(
     resolveVoiceComposerPresentation(controller.currentState, resolveChinese).statusLabel,
   ).toBe(chinese);
-  expect(resolveVoiceComposerPresentation(controller.currentState, mFallback).statusLabel).toMatch(
+  expect(resolveVoiceComposerPresentation(controller.currentState, mSource).statusLabel).toMatch(
     expected,
   );
 

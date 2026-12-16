@@ -92,7 +92,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     return uri ? { ...base, uri } : null;
   })();
   const handleNativeOpenError = (error: unknown) => {
-    pendingNativeError.current = nativeViewerErrorMessage(error);
+    pendingNativeError.current = nativeViewerErrorMessage(error, messages);
   };
   const handleNativeClose = () => {
     setNativeOpen(false);

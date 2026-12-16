@@ -10,7 +10,6 @@ import { ClockIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from "lucide-react
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { Button } from "../ui/button";
@@ -82,6 +81,7 @@ export function PullRequestStackMenu({
   onSelect?: ((reference: PullRequestRef) => void) | undefined;
   onActed: () => void;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const resolve = useMessages();

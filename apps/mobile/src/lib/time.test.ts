@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import { chineseTestMessages } from "../i18n/catalog.test-support";
-import { keepMarked, m } from "../i18n/messages";
+import { keepMarked } from "../i18n/messages";
 import { compareTimestamps, msUntilRelativeTimeChange, relativeTime } from "./time";
+import { mSource } from "gt-react-native";
 
 const at = "2026-10-19T12:00:00.000Z";
 const timestamp = Date.parse(at);
@@ -34,13 +35,13 @@ describe("relative time", () => {
     [172_799_999, "1d", "2d", "1天", "2天"],
   ] as const)(
     "updates at the next boundary after %i ms",
-    (elapsed, before, after, zhBefore, zhAfter) => {
+    async (elapsed, before, after, zhBefore, zhAfter) => {
       const nowMs = timestamp + elapsed;
       expect(relativeTime(at, nowMs)).toBe(before);
       expect(msUntilRelativeTimeChange(at, nowMs)).toBe(1);
       expect(relativeTime(at, nowMs + 1)).toBe(after);
-      expect(m(relativeTime(at, nowMs + 1, keepMarked))).toBe(after);
-      const chinese = chineseTestMessages();
+      expect(mSource(relativeTime(at, nowMs + 1, keepMarked))).toBe(after);
+      const chinese = await chineseTestMessages();
       expect(relativeTime(at, nowMs, chinese)).toBe(zhBefore);
       expect(relativeTime(at, nowMs + 1, chinese)).toBe(zhAfter);
     },

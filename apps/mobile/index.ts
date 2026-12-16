@@ -3,6 +3,7 @@ import "./src/features/development/render-counter-entry";
 import "./src/features/development/behavior-probe-entry";
 import "./src/i18n/intl-polyfills";
 import "./src/features/files/text-decoder-polyfill";
+import "./src/i18n/initializeI18n";
 // Pin the splash screen and start storage/connection startup before evaluating App's UI graph.
 import { waitForEarlyStartup } from "./src/startup";
 import "./src/features/agent-awareness/activityWakeTask";

@@ -8,7 +8,7 @@ import type { ClientSettings } from "@t3tools/contracts/settings";
 import { DIFF_COLOR_PRESETS } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { msg, onCurrentMessagesChange } from "gt-react";
+import { getMessages, msg, onLocaleChange, mSource } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
@@ -71,7 +71,7 @@ import { primaryServerConfigAtom } from "./state/server";
 import { environmentShell } from "./state/shell";
 import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
-import { m } from "./i18n/messages";
+
 import { startI18n } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
@@ -162,12 +162,6 @@ function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
   return resolveActiveThreadRouteRef(target, draft);
 }
 
-function windowTitleThreadStatus(
-  thread: Parameters<typeof resolveWindowTitleThreadStatus>[0] | null,
-): string | null {
-  return thread === null ? null : resolveWindowTitleThreadStatus(thread, m);
-}
-
 /**
  * Names the open thread and its project in the window title, or the app when none is open.
  * Screen readers read it on Alt+Tab, so it can lead with the thread and what it's doing.
@@ -176,7 +170,8 @@ function startDocumentTitle(router: AppRouter): void {
   const readOnGuestPage = () => router.state.matches.some((match) => match.routeId === "/guest");
   let openThreadRef = readOpenThreadRef(router);
   let onGuestPage = readOnGuestPage();
-  const write = () => {
+  const write = async () => {
+    const m = await getMessages();
     // GuestPage titles the tab after the shared thread.
     if (onGuestPage) return;
     const thread =
@@ -207,7 +202,7 @@ function startDocumentTitle(router: AppRouter): void {
       threadTitle: isPrivacyModeEnabled() ? null : (thread?.title ?? null),
       ...(getClientSettings().screenReaderWindowTitle && {
         screenReader: {
-          threadStatus: windowTitleThreadStatus(thread),
+          threadStatus: thread === null ? null : resolveWindowTitleThreadStatus(thread, m),
         },
       }),
       desktop: isElectron,
@@ -247,7 +242,7 @@ function startDocumentTitle(router: AppRouter): void {
   appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
   subscribeClientSettings(write);
   subscribePrivacyMode(write);
-  onCurrentMessagesChange(write);
+  onLocaleChange(() => void write());
   router.subscribe("onResolved", updateOpenThread);
   useComposerDraftStore.subscribe(updateOpenThread);
 }
@@ -362,11 +357,11 @@ export function startAppServices(): AppRouter {
 
   startKeybindingsUpdateToasts();
   startSlowRpcRequestToasts();
-  startHostFreezeToasts();
-  startLegacyThreadMigrationToast();
-  startPermissionUpdateNotices(router);
+  startHostFreezeToasts(mSource);
+  startLegacyThreadMigrationToast(mSource);
+  startPermissionUpdateNotices(router, mSource);
   startThreadNotifications(appAtomRegistry, router);
-  startGuideRunNotifications(appAtomRegistry, router);
+  startGuideRunNotifications(appAtomRegistry, router, mSource);
   if (isElectron) startDesktopUpdateLaunchNotice();
 
   return router;

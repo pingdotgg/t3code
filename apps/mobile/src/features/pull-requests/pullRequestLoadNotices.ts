@@ -1,8 +1,8 @@
 import type { EnvironmentId, MeituanCodeSignInIssue } from "@t3tools/contracts";
 import type { UiTranslator } from "@t3tools/shared/uiLocale";
-import { msg, part, plural } from "gt-react-native";
+import { msg, part, plural, mSource } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export interface PullRequestSignInNoticeItem {
   readonly environmentId: EnvironmentId;
@@ -61,7 +61,7 @@ export function groupPullRequestLoadNotices(input: {
   readonly resolve?: MessageResolver;
 }): PullRequestLoadNoticesPlan {
   const t: UiTranslator = input.t ?? ((message) => message);
-  const resolve: MessageResolver = input.resolve ?? m;
+  const resolve: MessageResolver = input.resolve ?? mSource;
   const { signIns, errors } = input;
 
   if (signIns.length === 0 && errors.length === 0) {
