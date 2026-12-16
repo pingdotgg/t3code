@@ -809,11 +809,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const fillDeferredPullRequests = Effect.fnUntraced(function* (
     source: DeferredShellSnapshot,
     applied: OrchestrationV2ShellSnapshot,
+    sourceIds?: ReadonlySet<ThreadId>,
   ) {
     yield* cancelActiveFill;
     if (source.loadPullRequests === undefined) return;
     const arrivedRows = new Set(applied.threads);
-    const arrivedIds = new Set(source.threads.map((thread) => thread.id));
+    const arrivedIds = sourceIds ?? new Set(source.threads.map((thread) => thread.id));
     pendingLinkRows = new Set(applied.threads.filter((thread) => arrivedIds.has(thread.id)));
     activeFill = yield* source.loadPullRequests.pipe(
       Effect.flatMap((linksByThreadId) =>
@@ -883,7 +884,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     );
     const current = yield* SubscriptionRef.get(state);
     if (Option.isSome(current.snapshot)) {
-      yield* fillDeferredPullRequests(deferred, current.snapshot.value);
+      yield* fillDeferredPullRequests(deferred, current.snapshot.value, pendingLinkIds);
     }
   }, Effect.uninterruptible);
 
