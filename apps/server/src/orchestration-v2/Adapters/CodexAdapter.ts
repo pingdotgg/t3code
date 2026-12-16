@@ -1776,13 +1776,28 @@ interface CodexMcpServerNames {
   readonly stdio: ReadonlyArray<string>;
   /** Every server, the ones a per-name override can reach. */
   readonly all: ReadonlyArray<string>;
+  /**
+   * The config sets `model_auto_compact_token_limit`. Codex stops the turn to compact at that
+   * limit, so a background start above it would never run.
+   */
+  readonly customCompactLimit: boolean;
 }
 
-const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = { stdio: [], all: [] };
+const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
+  stdio: [],
+  all: [],
+  customCompactLimit: false,
+};
 
 /** Names of the MCP servers in a `config/read` config. */
-function codexMcpServerNames(mcpServers: unknown): CodexMcpServerNames {
-  if (mcpServers === null || typeof mcpServers !== "object") return NO_CODEX_MCP_SERVER_NAMES;
+function codexMcpServerNames(config: {
+  readonly mcp_servers?: unknown;
+  readonly model_auto_compact_token_limit?: number | null;
+}): CodexMcpServerNames {
+  const customCompactLimit = config.model_auto_compact_token_limit != null;
+  const mcpServers = config.mcp_servers;
+  if (mcpServers === null || typeof mcpServers !== "object")
+    return { ...NO_CODEX_MCP_SERVER_NAMES, customCompactLimit };
   // Codex splits config override keys on every dot.
   const entries = Object.entries(mcpServers).filter(
     ([name, server]) => !name.includes(".") && server !== null && typeof server === "object",
@@ -1792,6 +1807,7 @@ function codexMcpServerNames(mcpServers: unknown): CodexMcpServerNames {
       .filter(([, server]) => typeof Reflect.get(server, "command") === "string")
       .map(([name]) => name),
     all: entries.map(([name]) => name),
+    customCompactLimit,
   };
 }
 
@@ -1849,7 +1865,7 @@ function codexThreadRuntimeParams(input: {
       ...CODEX_THREAD_CONFIG,
       ...(!input.backgroundCompaction
         ? {}
-        : input.lateBackgroundCompaction
+        : input.lateBackgroundCompaction && input.mcpServerNames?.customCompactLimit !== true
           ? CODEX_LATE_BACKGROUND_COMPACTION_CONFIG
           : CODEX_BACKGROUND_COMPACTION_CONFIG),
       ...(input.reasoningEffort === undefined
@@ -2562,7 +2578,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 includeLayers: false,
               }),
             ),
-            Effect.map((response) => codexMcpServerNames(response.config.mcp_servers)),
+            Effect.map((response) => codexMcpServerNames(response.config)),
             Effect.catch(() =>
               Effect.logDebug("Codex config read failed.").pipe(
                 Effect.as(NO_CODEX_MCP_SERVER_NAMES),
@@ -8962,8 +8978,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 withAppServerDeadline("config/read"),
               );
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
-            const mcpServerNames =
-              config === undefined ? undefined : codexMcpServerNames(config.mcp_servers);
+            const mcpServerNames = config === undefined ? undefined : codexMcpServerNames(config);
             const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
             // Reloading without the server list would lose the user's disabled MCP overrides.

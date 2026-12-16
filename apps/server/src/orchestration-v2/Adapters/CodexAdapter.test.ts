@@ -2930,6 +2930,26 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           readonly config?: Record<string, unknown>;
         };
         assert.equal(olderStart.config?.["features.async_compaction"], true);
+
+        // A user's own compact limit can sit below 85%, where Codex would never start in the background.
+        const limited = yield* openCodexHarness({
+          scenario: "codex-bg-compaction-flag-limited",
+          backgroundCompaction: Effect.succeed(true),
+          client: {
+            onRequest: (method, _params, _controller, defaultHandle) =>
+              method === "config/read"
+                ? Effect.succeed({
+                    config: { model_auto_compact_token_limit: 200_000 },
+                    origins: {},
+                  })
+                : defaultHandle(),
+          },
+        });
+        const limitedStart = limited.controller.requests().find((r) => r.method === "thread/start")
+          ?.params as {
+          readonly config?: Record<string, unknown>;
+        };
+        assert.equal(limitedStart.config?.["features.async_compaction"], true);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
