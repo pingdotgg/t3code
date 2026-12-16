@@ -357,8 +357,8 @@ export declare class T3UIKit extends HybridObject {
   hideVoicePill(): void;
 
   /**
-   * Syncs the native chrome palette. Android also switches its bottom navigation style; iOS takes
-   * only the TextInput colors.
+   * Syncs the native chrome palette from a JSON config. Android also takes the navigation colors
+   * and connection state; iOS takes only the TextInput colors.
    */
   setAndroidNavigationStyle(style: string): void;
 
