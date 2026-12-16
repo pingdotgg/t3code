@@ -395,24 +395,33 @@ export function formatShortcutLabel(
 const PLATFORM_WHEN_IDENTIFIERS = new Set(["isMac", "isDesktop", "isWeb"]);
 
 /**
- * The focus or panel state a command's latest rule requires, so a label can name a
- * binding that only applies there. Platform identifiers keep their real values.
+ * The focus or panel state the latest rule for a command that can apply here requires, so a
+ * label can name a binding that only applies there. Platform identifiers keep their real values.
  */
 export function shortcutContextForCommand(
   keybindings: ResolvedKeybindingsConfig,
   command: KeybindingCommand,
+  options?: ShortcutMatchOptions,
 ): Partial<ShortcutMatchContext> {
-  const context: Record<string, boolean> = {};
-  const collect = (node: KeybindingWhenNode | undefined): void => {
-    if (node?.type === "and") {
-      collect(node.left);
-      collect(node.right);
-    } else if (node?.type === "identifier" && !PLATFORM_WHEN_IDENTIFIERS.has(node.name)) {
-      context[node.name] = true;
-    }
-  };
-  collect(keybindings.findLast((binding) => binding.command === command)?.whenAst);
-  return context;
+  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
+    const rule = keybindings[index];
+    if (rule?.command !== command) continue;
+    const context: Partial<ShortcutMatchContext> = { ...options?.context };
+    const collect = (node: KeybindingWhenNode | undefined): void => {
+      if (node?.type === "and") {
+        collect(node.left);
+        collect(node.right);
+      } else if (node?.type === "or") {
+        collect(node.left);
+      } else if (node?.type === "identifier" && !PLATFORM_WHEN_IDENTIFIERS.has(node.name)) {
+        context[node.name] = true;
+      }
+    };
+    collect(rule.whenAst);
+    // Skips rules disabled with `false` or written for another platform.
+    if (matchesWhenClause(rule.whenAst, resolveContext({ ...options, context }))) return context;
+  }
+  return options?.context ?? {};
 }
 
 export function shortcutLabelForCommand(

@@ -3,6 +3,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { mSource, useMessages } from "gt-react";
 import { SettingsIcon } from "lucide-react";
 
+import { composerRequiresModifier } from "../composer-logic";
+import { useClientSettings } from "../hooks/useSettings";
 import { shortcutContextForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
@@ -28,6 +30,9 @@ export function useCommandPaletteSettingsItems(
   const pathname = useLocation({ select: (location) => location.pathname });
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const requiresModifier = useClientSettings((settings) =>
+    composerRequiresModifier(settings.sendShortcut, ""),
+  );
   if (!searching) return NO_SETTINGS_ITEMS;
   return settingsForThisPlatform(availableSettingsSearchItems).map((item) => ({
     kind: "action",
@@ -46,7 +51,9 @@ export function useCommandPaletteSettingsItems(
     ...(item.keybindingCommand
       ? {
           shortcutCommand: item.keybindingCommand,
-          shortcutContext: shortcutContextForCommand(keybindings, item.keybindingCommand),
+          shortcutContext: shortcutContextForCommand(keybindings, item.keybindingCommand, {
+            context: { composerRequiresModifier: requiresModifier },
+          }),
         }
       : {}),
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
