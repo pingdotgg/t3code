@@ -200,6 +200,8 @@ export const copilotSdkMcpAppControls = (
 ): Effect.Effect<CopilotSdkControls["mcpApps"], AcpErrors.AcpError> =>
   requireControls(runtime, "copilot/mcp-app").pipe(Effect.map((controls) => controls.mcpApps));
 
+type CopilotSdkSavedSandbox = Awaited<ReturnType<CopilotSdkClient["savedSandbox"]>>;
+
 interface ActivePrompt {
   readonly done: Deferred.Deferred<AcpSchema.PromptResponse, AcpErrors.AcpError>;
   readonly messageId: Deferred.Deferred<string | undefined>;
@@ -530,7 +532,15 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
         }),
       );
     }
-    if (event.type === "session.error") {
+    if (event.type === "session.error" && event.data.errorType === "hook") {
+      // Copilot carries on after a hook it could not run, so the turn is not over.
+      yield* emit(sessionId, {
+        sessionUpdate: "notice",
+        severity: "warning",
+        title: "A Copilot hook failed",
+        description: event.data.message,
+      });
+    } else if (event.type === "session.error") {
       const hint = staticContextHint(event.data);
       yield* settlePrompt(
         Effect.fail(
@@ -696,7 +706,10 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     return `To fix this, ${remedies.join(", or ")}.`;
   };
 
-  const sessionConfig = (activation?: AcpSessionRuntime.AcpSessionActivationOptions) => {
+  const sessionConfig = (
+    activation: AcpSessionRuntime.AcpSessionActivationOptions | undefined,
+    sandbox: CopilotSdkSavedSandbox,
+  ) => {
     const httpServers = activation?.httpMcpServers ?? options.httpMcpServers ?? [];
     const selectedServers =
       httpServers.length > 0 ? httpServers : (activation?.mcpServers ?? options.mcpServers ?? []);
@@ -722,7 +735,11 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       // window. T3's servers above are never deferred: deferring those halved how often models
       // found the right tool.
       tools: { search: { enabled: options.deferMcpTools === true } },
-      permissions: { mode: permissionMode, onRequest: onPermissionRequest },
+      permissions: {
+        mode: permissionMode,
+        onRequest: onPermissionRequest,
+        ...(sandbox?.enabled === true ? { sandbox } : {}),
+      },
       interaction: {
         onUserInputRequest,
         // T3 owns plan approval: the plan is shown as a proposal and a later turn implements it.
@@ -730,6 +747,25 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       },
     } satisfies CopilotSdkSessionConfig;
   };
+
+  // Copilot leaves its saved sandbox setting to the host, and runs commands unconfined without it.
+  const openSession = Effect.fnUntraced(function* (
+    method: string,
+    activation: AcpSessionRuntime.AcpSessionActivationOptions | undefined,
+    open: (config: CopilotSdkSessionConfig) => Promise<CopilotSdkSession>,
+  ) {
+    const sandbox = yield* boundedRpc(method, () => client.savedSandbox());
+    const opened = yield* boundedRpc(method, () => open(sessionConfig(activation, sandbox)));
+    // Opening with a disabled policy fails where an organization requires the sandbox. Applied
+    // afterwards it yields to that policy, and its rules still serve `/sandbox enable session`.
+    if (
+      sandbox?.enabled === false &&
+      !(yield* boundedRpc(method, () => opened.sandboxState())).sessionChoice
+    ) {
+      yield* boundedRpc(method, () => opened.applySandbox(sandbox));
+    }
+    return opened;
+  });
 
   const applyPermissionMode = Effect.fnUntraced(function* (
     active: CopilotSdkSession,
@@ -843,8 +879,8 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     sessionId: string,
     activation?: AcpSessionRuntime.AcpSessionActivationOptions,
   ) {
-    const next = yield* boundedRpc("session/load", () =>
-      client.resumeSession(sessionId, sessionConfig(activation)),
+    const next = yield* openSession("session/load", activation, (config) =>
+      client.resumeSession(sessionId, config),
     );
     // Changing Permissions resumes the session. Copilot documents "Always allow" answers as lasting
     // through a resume, and those given under Auto must not go on approving in Supervised.
@@ -865,7 +901,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     yield* connect;
     if (options.resumeSessionId !== undefined) return yield* resume(options.resumeSessionId);
     return yield* adopt(
-      yield* boundedRpc("session/new", () => client.createSession(sessionConfig())),
+      yield* openSession("session/new", undefined, (config) => client.createSession(config)),
     );
   });
 
@@ -1158,6 +1194,24 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     return { kind: "text" as const, text: diagnostics.join("\n") || "Reloaded skills." };
   });
 
+  /** Copilot saves `/sandbox enable` without changing the open session, yet reports it as on. */
+  const applySavedSandbox = Effect.fnUntraced(
+    function* (active: CopilotSdkSession) {
+      const saved = yield* boundedRpc("sandbox", () => client.savedSandbox());
+      const wanted = saved ?? { enabled: false };
+      const { enabled } = yield* boundedRpc("sandbox", () => active.applySandbox(wanted));
+      return enabled === wanted.enabled
+        ? undefined
+        : `Copilot saved the setting, but the sandbox stays ${enabled ? "on" : "off"} in this thread.`;
+    },
+    Effect.mapError((error) =>
+      requestError(
+        "sandbox",
+        `Copilot saved the sandbox setting but could not apply it to this thread. ${error.message}`,
+      ),
+    ),
+  );
+
   const permissionsLabel = () => {
     if (permissionMode === "assisted") return "Auto";
     return options.runtimePolicy?.runtimeMode === "full-access" ? "Full access" : "Supervised";
@@ -1271,7 +1325,13 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       if (result === undefined) return yield* stopped;
       if (result.kind !== "agent-prompt") {
         if (result.kind === "set-model") yield* setConfigOption("model", result.model);
-        return yield* answer(copilotCommandResultText(result));
+        const sandboxNotice =
+          slash.name === "sandbox" &&
+          "runtimeSettingsChanged" in result &&
+          result.runtimeSettingsChanged === true
+            ? yield* applySavedSandbox(active)
+            : undefined;
+        return yield* answer(sandboxNotice ?? copilotCommandResultText(result));
       }
       outgoing = { ...message, prompt: result.prompt };
     }
@@ -1365,7 +1425,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     newSession: (activation) =>
       connect.pipe(
         Effect.andThen(
-          boundedRpc("session/new", () => client.createSession(sessionConfig(activation))),
+          openSession("session/new", activation, (config) => client.createSession(config)),
         ),
         Effect.flatMap(adopt),
       ),

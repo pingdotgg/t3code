@@ -445,6 +445,13 @@ it("shows the action an approval runs, with secrets hidden", () => {
     copilotApprovalPresentation(shellRequest({ fullCommandText: command }), undefined),
     { requestKind: "command", prompt: command },
   );
+  assert.include(
+    copilotApprovalPresentation(
+      shellRequest({ fullCommandText: command, requestSandboxBypass: true }),
+      { kind: "path", accessKind: "write", paths: ["/etc"] },
+    ).prompt,
+    "outside the sandbox",
+  );
   const { prompt = "" } = copilotApprovalPresentation(
     {
       kind: "mcp",

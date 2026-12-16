@@ -2,6 +2,7 @@ import {
   CopilotClient,
   RuntimeConnection,
   type CopilotSession,
+  type SandboxConfig,
   type SessionEvent,
   type SessionOptionsBase,
 } from "@microsoft/copilot-sdk";
@@ -107,6 +108,12 @@ export type CopilotSdkSessionConfig = Pick<
   | "interaction"
 >;
 
+export interface CopilotSdkSandboxState {
+  readonly enabled: boolean;
+  /** Set while a `/sandbox … session` choice is in force. */
+  readonly sessionChoice: boolean;
+}
+
 export interface CopilotSdkSession {
   readonly sessionId: string;
   readonly on: (handler: (event: SessionEvent) => void) => () => void;
@@ -146,6 +153,10 @@ export interface CopilotSdkSession {
   readonly commands: () => Promise<ReadonlyArray<CopilotSdkCommand>>;
   /** Forgets "Always allow" answers given in this session, not those saved for the folder. */
   readonly resetSessionApprovals: () => Promise<{ readonly success: boolean }>;
+  /** Copilot's sandbox in this session, after managed policy had its say. */
+  readonly sandboxState: () => Promise<CopilotSdkSandboxState>;
+  /** Puts a saved sandbox choice into effect, over any `/sandbox … session` choice. */
+  readonly applySandbox: (config: SandboxConfig) => Promise<CopilotSdkSandboxState>;
   readonly schedules: () => Promise<
     ReadonlyArray<{ readonly id: number; readonly prompt: string; readonly nextRunAt: string }>
   >;
@@ -186,6 +197,8 @@ export interface CopilotSdkClient {
   /** The skills a thread in `cwd` would load, read without opening a session. */
   readonly discoverSkills: (cwd: string) => Promise<ReadonlyArray<CopilotSdkSkill>>;
   readonly listModels: () => Promise<CopilotSdkModelCatalog>;
+  /** The user's own sandbox setting, or undefined when they never made a choice. */
+  readonly savedSandbox: () => Promise<SandboxConfig | undefined>;
   readonly createSession: (config: CopilotSdkSessionConfig) => Promise<CopilotSdkSession>;
   readonly resumeSession: (
     sessionId: string,
@@ -238,6 +251,15 @@ function normalizeMcpAppCallToolResult(
   };
 }
 
+const sandboxState = (state: {
+  readonly config: unknown;
+  readonly disabledForSession: boolean;
+  readonly sessionOverride: boolean | null;
+}): CopilotSdkSandboxState => ({
+  enabled: unknownRecord(state.config)?.enabled === true && !state.disabledForSession,
+  sessionChoice: state.sessionOverride !== null || state.disabledForSession,
+});
+
 function wrapSession(session: Awaited<ReturnType<CopilotClient["createSession"]>>) {
   return {
     sessionId: session.sessionId,
@@ -276,6 +298,14 @@ function wrapSession(session: Awaited<ReturnType<CopilotClient["createSession"]>
     commands: async () => (await session.rpc.commands.list()).commands,
     resetSessionApprovals: () =>
       session.rpc.permissions.resetSessionApprovals({ includeLocation: false }),
+    sandboxState: async () => sandboxState(await session.rpc.sandbox.getState()),
+    applySandbox: async (config) =>
+      sandboxState(
+        await session.rpc.sandbox.resetSessionChoices({
+          config,
+          configSource: config.enabled ? "user_enabled" : "user_disabled",
+        }),
+      ),
     schedules: async () => (await session.rpc.schedule.list()).entries,
     stopSchedule: async (id) => (await session.rpc.schedule.stop({ id })).entry !== undefined,
     invokeCommand: (name, input) =>
@@ -551,6 +581,24 @@ export function makeCopilotSdkClient(input: {
     discoverSkills: async (cwd) =>
       (await client.rpc.skills.discover({ projectPaths: [cwd] })).skills,
     listModels: () => client.rpc.models.list({}),
+    savedSandbox: async () => {
+      const saved = (await client.rpc.user.settings.get()).settings.sandbox;
+      if (saved === undefined || saved.isDefault) return undefined;
+      const policy = unknownRecord(saved.value);
+      if (policy === undefined || !["boolean", "undefined"].includes(typeof policy.enabled)) {
+        throw new Error("Copilot's saved sandbox setting is not valid.");
+      }
+      const enabled = policy.enabled === true;
+      if (enabled) {
+        const { supported, reason } = await client.rpc.sandbox.getHostSupport();
+        if (!supported) {
+          throw new Error(
+            `Copilot's sandbox is on in your Copilot settings but cannot run on this computer${reason === undefined ? "" : `: ${reason}`}. Fix that, or run \`copilot\` in a terminal and send \`/sandbox disable\`.`,
+          );
+        }
+      }
+      return { ...policy, enabled };
+    },
     createSession: async (config) => wrapSession(await client.createSession(config)),
     resumeSession: async (sessionId, config) =>
       wrapSession(await client.resumeSession(sessionId, config)),

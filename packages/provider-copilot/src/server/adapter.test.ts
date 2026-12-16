@@ -162,6 +162,8 @@ function makeFakeSdkClient() {
       calls.push("reset-approvals");
       return { success: true };
     },
+    sandboxState: async () => ({ enabled: false, sessionChoice: false }),
+    applySandbox: async ({ enabled }) => ({ enabled, sessionChoice: false }),
     schedules: async () => [{ id: 3, prompt: "say hi", nextRunAt: "2026-01-01T00:00:00Z" }],
     stopSchedule: async (id) => {
       calls.push(`stop-schedule:${id}`);
@@ -194,6 +196,7 @@ function makeFakeSdkClient() {
     getQuota: async () => ({ quotaSnapshots: {} }),
     serverCommands: async () => [],
     discoverSkills: async () => [],
+    savedSandbox: async () => undefined,
     listModels: async () => ({ models: [{ id: "model-a", name: "Model A" } as Model] }),
     createSession: async (config) => {
       sessionConfig = config;

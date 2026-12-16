@@ -62,6 +62,8 @@ function makeFakes() {
   let assistedRefusedIn: "manual" | "allow-all" | undefined;
   let permissionGate: { entered: () => void; released: Promise<void> } | undefined;
   let currentSessionId = "session-1";
+  let savedSandbox: Awaited<ReturnType<CopilotSdkClient["savedSandbox"]>>;
+  let sandbox = { enabled: false, sessionChoice: false };
   const makeSession = (sessionId: string): CopilotSdkSession => ({
     sessionId,
     on: (handler) => {
@@ -150,6 +152,12 @@ function makeFakes() {
       calls.push("reset-approvals");
       return { success: true };
     },
+    sandboxState: async () => sandbox,
+    applySandbox: async (config) => {
+      calls.push(`sandbox:${JSON.stringify(config)}`);
+      sandbox = { enabled: config.enabled, sessionChoice: false };
+      return sandbox;
+    },
     schedules: async () => [{ id: 3, prompt: "say hi", nextRunAt: "2026-01-01T00:00:00Z" }],
     stopSchedule: async (id) => {
       calls.push(`stop-schedule:${id}`);
@@ -185,6 +193,7 @@ function makeFakes() {
       listModelsCalls += 1;
       return { models: [...models], ...(auto === undefined ? {} : { auto }) };
     },
+    savedSandbox: async () => savedSandbox,
     createSession: async (config) => {
       sessionConfig = config;
       return makeSession(currentSessionId);
@@ -254,6 +263,12 @@ function makeFakes() {
     },
     failCompact: () => {
       compactSucceeds = false;
+    },
+    saveSandbox: (config: typeof savedSandbox) => {
+      savedSandbox = config;
+    },
+    chooseSandboxForSession: (enabled: boolean) => {
+      sandbox = { enabled, sessionChoice: true };
     },
     setCommandResult: (result: CopilotSdkCommandResult) => {
       commandResult = result;
@@ -976,6 +991,7 @@ it.effect("settles an Autopilot turn on session.autopilot_stopped", () =>
     fakes.emit(event("session.idle", { aborted: true }, "child"));
     fakes.emit(event("session.idle", { aborted: true, mode: "autopilot" }));
     fakes.emit(event("session.error", { originatingMessageId: "previous", message: "old error" }));
+    fakes.emit(event("session.error", { errorType: "hook", message: "postToolUse hook failed" }));
     fakes.emit(event("session.autopilot_stopped", { requestId: "previous", reason: "error" }));
     fakes.emit(
       event("session.autopilot_stopped", { reason: "task_complete", requestId: "message:go" }),
@@ -1451,6 +1467,51 @@ it.effect("runs a known slash command through invoke and shows its output", () =
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: "Error: Invalid skill\nWarning: Duplicate name" },
     });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("runs threads in the sandbox the user saved, with their own rules", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const rules = { userPolicy: { network: { allowOutbound: false } } };
+    const invokeSandbox = (runtimeSettingsChanged: boolean) => {
+      fakes.setCommandResult({ kind: "text", text: "ok", runtimeSettingsChanged });
+      return runtime.prompt({ prompt: [{ type: "text", text: "/sandbox" }] });
+    };
+    const client: CopilotSdkClient = {
+      ...fakes.client,
+      createSession: async (config) => ({
+        ...(await fakes.client.createSession(config)),
+        commands: async () => [{ name: "sandbox", description: "Sandbox" }],
+      }),
+    };
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client });
+    yield* runtime.start();
+    assert.isUndefined(fakes.sessionConfig().permissions?.sandbox);
+
+    fakes.saveSandbox({ enabled: true, ...rules });
+    // A choice for this thread only is already in force.
+    yield* invokeSandbox(false);
+    assert.deepEqual(fakes.calls, ["invoke:sandbox:"]);
+    yield* invokeSandbox(true);
+    assert.strictEqual(
+      fakes.calls.at(-1),
+      'sandbox:{"enabled":true,"userPolicy":{"network":{"allowOutbound":false}}}',
+    );
+
+    yield* runtime.loadSession("session-2");
+    assert.deepEqual(fakes.sessionConfig().permissions?.sandbox, { enabled: true, ...rules });
+
+    // A thread's own choice outlives the resume a Permissions change causes.
+    fakes.saveSandbox({ enabled: false, ...rules });
+    fakes.chooseSandboxForSession(true);
+    const before = fakes.calls.filter((call) => call.startsWith("sandbox:")).length;
+    yield* runtime.loadSession("session-2");
+    assert.isUndefined(fakes.sessionConfig().permissions?.sandbox);
+    assert.lengthOf(
+      fakes.calls.filter((call) => call.startsWith("sandbox:")),
+      before,
+    );
   }).pipe(Effect.scoped),
 );
 

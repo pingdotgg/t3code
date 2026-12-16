@@ -573,7 +573,37 @@ function shownArguments(args: unknown): string {
 export function copilotApprovalPresentation(
   request: PermissionRequest,
   prompt: PermissionPromptRequest | undefined,
-): { readonly requestKind?: ProviderRequestKind; readonly prompt?: string } {
+): ApprovalPresentation {
+  const presentation = approvalAction(request, prompt);
+  // The narrower prompt can leave these out, so they come from the request itself.
+  const escalation = unknownRecord(request);
+  if (escalation?.requestSandboxBypass !== true) return presentation;
+  const reason = stringField(escalation, "requestSandboxBypassReason");
+  return {
+    ...presentation,
+    prompt: [
+      escalation.requestSandboxPermissive === true
+        ? "Run with the sandbox's file and process limits lifted. Network limits stay."
+        : "Run outside the sandbox.",
+      ...(reason === undefined ? [] : [reason]),
+      "",
+      presentation.prompt ??
+        stringField(escalation, "fileName") ??
+        stringField(escalation, "path") ??
+        request.kind,
+    ].join("\n"),
+  };
+}
+
+type ApprovalPresentation = {
+  readonly requestKind?: ProviderRequestKind;
+  readonly prompt?: string;
+};
+
+function approvalAction(
+  request: PermissionRequest,
+  prompt: PermissionPromptRequest | undefined,
+): ApprovalPresentation {
   const asked = prompt ?? request;
   const permission = (text: string) => ({ requestKind: "permission" as const, prompt: text });
   switch (asked.kind) {
