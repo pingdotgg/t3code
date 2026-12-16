@@ -17,8 +17,9 @@ import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/termin
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { BranchToolbarHandle } from "../BranchToolbar";
 import {
+  ESCAPE_LAYER_SELECTOR,
   shouldTypeToFocusComposer,
-  TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
+  threadFindTakesEscape,
 } from "./composerFocusRedirect";
 import { COMPOSER_SHORTCUT_COMMANDS, composerShortcutCommands } from "./composerShortcuts";
 
@@ -41,8 +42,6 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "chat.find",
   "thread.copyReference",
 ]);
-
-const ESCAPE_LAYER = `${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR},[data-composer-stash-drawer="true"],[data-mcp-app-fullscreen]`;
 
 interface ChatShortcutsInput {
   readonly enabled: boolean;
@@ -84,7 +83,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.defaultPrevented ||
       event.isComposing ||
       event.keyCode === 229 ||
-      document.querySelector(ESCAPE_LAYER) ||
+      document.querySelector(ESCAPE_LAYER_SELECTOR) ||
       input.getShortcutContext(event.target).modelPickerOpen
     )
       return true;
@@ -184,15 +183,15 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     )
       return;
     if (input.threadFindActive) {
-      const context = input.getShortcutContext(event.target);
-      if (context.terminalFocus || context.previewFocus || context.modelPickerOpen) return;
+      if (!threadFindTakesEscape(input.getShortcutContext(event.target))) return;
       // The narrow right panel sheet closes on Escape and ignores defaultPrevented.
       event.preventDefault();
       event.stopPropagation();
       input.closeThreadFind();
       return;
     }
-    if (!pendingStops.current.delete(event) || document.querySelector(ESCAPE_LAYER)) return;
+    if (!pendingStops.current.delete(event) || document.querySelector(ESCAPE_LAYER_SELECTOR))
+      return;
     const run = input.commands["thread.stop"];
     const terminalFocusOwner = getTerminalFocusOwner();
     if (!run || run({ event, terminalFocusOwner }) === false) return;
