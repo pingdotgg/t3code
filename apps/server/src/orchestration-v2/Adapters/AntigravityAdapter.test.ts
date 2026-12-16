@@ -1743,6 +1743,53 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("extends an aging planner only while its output grows", () =>
+    Effect.gen(function* () {
+      const start = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-14T12:00:00Z"));
+      yield* TestClock.setTime(start);
+      const profile = yield* makeAgyProfile();
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        { profileDirectory: profile.dir },
+      );
+      const turn = yield* agy.thread.startTurn("run checks");
+      yield* agy.awaitPromptSettled();
+      yield* TestClock.adjust("14 minutes");
+      yield* agy.send(u.cmdDone(agy.command));
+      yield* agy.send(u.msg("Checking."));
+      yield* Queue.clear(agy.scheduledFinalizes);
+
+      const planner = (thinking: string) =>
+        profile.writeTranscript(SESSION_ID, [
+          tStep(1, "PLANNER_RESPONSE", undefined, {
+            source: "MODEL",
+            status: "RUNNING",
+            created_at: "2026-12-14T12:02:00Z",
+            thinking,
+          }),
+        ]);
+      const next = Effect.raceFirst(
+        turn.awaitTerminal().pipe(Effect.map((event) => event.status)),
+        Queue.take(agy.scheduledFinalizes),
+      );
+      yield* planner("First");
+      yield* TestClock.adjust("2 minutes");
+      assert.equal(yield* next, "2 minutes");
+      // At minute 18 the planner is 16 minutes old, but the same step has grown.
+      yield* planner("First, then second");
+      yield* TestClock.adjust("2 minutes");
+      assert.equal(yield* next, "2 minutes");
+      // Rewriting identical output must not keep a frozen RUNNING step alive.
+      for (let elapsed = 2; elapsed < 15; elapsed += 2) {
+        yield* TestClock.adjust("2 minutes");
+        assert.equal(yield* next, "2 minutes");
+      }
+      yield* planner("First, then second");
+      yield* TestClock.adjust("2 minutes");
+      assert.equal(yield* next, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect.each([
     { excess: 0, expected: "2 minutes" as const },
     { excess: 999, expected: "completed" as const },

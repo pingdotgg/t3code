@@ -447,8 +447,16 @@ export function acpPerTurnPromptUsage(
   };
 }
 
+interface DeferredReplyProgress {
+  readonly key: string;
+  readonly size: number;
+  readonly advancedAt: number | undefined;
+}
+
 /** The provider can match the turn start to its timestamp precision. The inactivity cutoff is exact. */
 export interface AcpDeferredReplyCheck {
+  /** Report the same reply's output size across quiet checks. The first sample is a baseline. */
+  readonly observeProgress?: (key: string, size: number) => boolean;
   /** The previous wait already resumed the reply; extend it only on evidence in the window. */
   readonly replyOpen: boolean;
   readonly turnStartedAt: number;
@@ -3824,8 +3832,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (context?.nativeThreadId === notification.sessionId) context.contextUsage = usage;
           if (live) yield* publishProviderThreadState(notification.sessionId, context);
         });
-        let scheduleDeferredFinalize: (context: ActiveAcpTurn) => Effect.Effect<void> = () =>
-          Effect.void;
+        let scheduleDeferredFinalize: (
+          context: ActiveAcpTurn,
+          previous?: DeferredReplyProgress,
+        ) => Effect.Effect<void> = () => Effect.void;
         let scheduleUnsettledReplyVerification: (
           context: ActiveAcpTurn,
         ) => Effect.Effect<void> = () => Effect.void;
@@ -11609,7 +11619,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Deferred.succeed(context.completed, undefined).pipe(Effect.ignore);
         });
 
-        scheduleDeferredFinalize = Effect.fn("scheduleDeferredFinalize")(function* (context) {
+        scheduleDeferredFinalize = Effect.fn("scheduleDeferredFinalize")(function* (context, prev) {
           if (!defersFinalizeForBackgroundWork) return;
           if (!context.promptSettled || context.finalized || context.interrupted) return;
           if (hasDeferredBackgroundWork(context)) return;
@@ -11626,12 +11636,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               !hasDeferredBackgroundWork(context);
             if (!stillCurrent()) return;
             const now = yield* Clock.currentTimeMillis;
+            const inactivityCutoff = now - (promptInactivityTimeoutMillis ?? 0);
+            let progress: DeferredReplyProgress | undefined;
             const pendingReply =
               flavor.hasPendingReply !== undefined
                 ? yield* flavor.hasPendingReply(context.nativeThreadId, {
+                    observeProgress: (key, size) => {
+                      const prior = prev?.key === key ? prev : undefined;
+                      progress =
+                        prior && size <= prior.size
+                          ? prior
+                          : { key, size, advancedAt: prior ? now : undefined };
+                      return (
+                        progress.advancedAt !== undefined && progress.advancedAt >= inactivityCutoff
+                      );
+                    },
                     replyOpen,
                     turnStartedAt: DateTime.toEpochMillis(context.startedAt),
-                    inactivityCutoff: now - (promptInactivityTimeoutMillis ?? 0),
+                    inactivityCutoff,
                     now,
                   })
                 : false;
@@ -11641,7 +11663,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 context.replyOpen = true;
                 context.steerBoundary?.onReplyResumed?.();
               }
-              yield* scheduleDeferredFinalize(context);
+              yield* scheduleDeferredFinalize(context, progress);
               return;
             }
             const status = context.promptSettledStatus ?? "completed";

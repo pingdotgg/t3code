@@ -1928,17 +1928,22 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
       const created = parseTranscriptTimestamp(lastStep.created_at);
       const at = created === undefined ? undefined : DateTime.toEpochMillis(created);
       // A whole-second timestamp can predate the turn by up to 999 ms.
-      const since = Math.max(
-        Math.floor(deferred.turnStartedAt / 1000) * 1000,
-        deferred.inactivityCutoff,
-      );
+      const turnStart = Math.floor(deferred.turnStartedAt / 1000) * 1000;
       // Sample after reading so a step written across a second boundary during I/O is not future.
       const readAt = Math.max(deferred.now, yield* Clock.currentTimeMillis);
-      if (at !== undefined && at >= since && at <= readAt) {
-        if (lastStep.type === "PLANNER_RESPONSE" && lastStep.source === "MODEL")
-          return isRunningStep(lastStep);
+      if (at !== undefined && at >= turnStart && at <= readAt) {
+        const fresh = at >= deferred.inactivityCutoff;
+        if (lastStep.type === "PLANNER_RESPONSE" && lastStep.source === "MODEL") {
+          if (!isRunningStep(lastStep)) return false;
+          // A streaming planner keeps its creation time. Observe growth even while it is fresh.
+          const growing = deferred.observeProgress?.(
+            `${lastStep.step_index}:${at}`,
+            (lastStep.thinking?.length ?? 0) + (lastStep.content?.length ?? 0),
+          );
+          return fresh || growing === true;
+        }
         if (lastStep.type === "CHECKPOINT" && lastStep.source === "SYSTEM")
-          return !deferred.replyOpen && lastStep.status === "DONE";
+          return fresh && !deferred.replyOpen && lastStep.status === "DONE";
       }
       if (deferred.replyOpen) return false;
     }
