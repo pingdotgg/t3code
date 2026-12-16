@@ -333,7 +333,8 @@ describe("ConnectReachability endpoint probe", () => {
     Effect.gen(function* () {
       const redirectModes: Array<RequestInit["redirect"]> = [];
       // Following the redirect would reach a host that answers 200.
-      const fetch: typeof globalThis.fetch = async (_url, init) => {
+      const fetch: typeof globalThis.fetch = async (url, init) => {
+        if (String(url).startsWith("https://1.1.1.1/")) return new Response("{}");
         redirectModes.push(init?.redirect);
         return init?.redirect === "manual"
           ? new Response(null, { status: 302, headers: { location: "https://elsewhere.test/" } })

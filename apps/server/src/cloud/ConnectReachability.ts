@@ -368,7 +368,7 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
-  const probeEndpoint = Effect.fn("ConnectReachability.probeEndpoint")(
+  const fetchEndpoint = Effect.fn("ConnectReachability.fetchEndpoint")(
     function* (hostname: string) {
       // Like the relay's health check, a redirect is the endpoint's answer, never followed.
       const response = yield* httpClient
@@ -413,6 +413,22 @@ const make = Effect.gen(function* () {
         }),
       ),
   );
+
+  // Caching resolvers keep a "not found" for the zone's negative TTL (30 minutes), so the OS
+  // must not look up a new tunnel's name before the relay's record is public.
+  const publishedHostname = yield* Ref.make<string | null>(null);
+  const probeEndpoint = Effect.fn("ConnectReachability.probeEndpoint")(function* (
+    hostname: string,
+  ) {
+    if ((yield* Ref.get(publishedHostname)) !== hostname) {
+      const existsPublicly = yield* existsInPublicDns(hostname);
+      if (existsPublicly === false) {
+        return { kind: "dns_failed", existsPublicly } satisfies EndpointProbe;
+      }
+      if (existsPublicly) yield* Ref.set(publishedHostname, hostname);
+    }
+    return yield* fetchEndpoint(hostname);
+  });
 
   const gatherFacts = Effect.gen(function* () {
     const managedTunnelConfigured = Option.isSome(
