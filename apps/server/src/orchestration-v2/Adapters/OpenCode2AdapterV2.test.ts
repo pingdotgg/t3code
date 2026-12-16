@@ -3773,6 +3773,99 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       event.type === "turn_item.updated" ? [`${event.turnItem.type}:${event.turnItem.status}`] : [],
     );
 
+  it.effect("keeps a steer accepted when moving a Code Mode script fails", () =>
+    Effect.gen(function* () {
+      const steerMessageId = MessageId.make("message:opencode2-adapter:steer-bg-fail");
+      const steerId = `msg_t3_steer_${SESSION}:${steerMessageId}`;
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.started", { sessionID: SESSION }),
+        event("session.tool.called", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_asst_1",
+          id: "call-script",
+          tool: "execute",
+          input: { code: "work()" },
+        }),
+        event("session.tool.progress", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_asst_1",
+          id: "call-script",
+          metadata: { background: true },
+        }),
+        event("session.text.ended", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_asst_1",
+          ordinal: 0,
+          text: "Working",
+        }),
+        out("session.prompt", "<any>"),
+        replyData("session.prompt", {
+          id: steerId,
+          sessionID: SESSION,
+          time: { created: 2 },
+          type: "user",
+          payload: { text: "follow up" },
+          delivery: "steer",
+        }),
+        out("session.background", { sessionID: SESSION }),
+        {
+          type: "emit_inbound",
+          label: "session.background.error",
+          frame: {
+            type: "sdk.response",
+            operation: "session.background",
+            status: 500,
+            body: { _tag: "UnknownError", message: "Move failed" },
+          },
+        },
+        event("session.tool.success", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_asst_1",
+          id: "call-script",
+          content: [{ type: "text", text: "Done" }],
+        }),
+        event("session.inbox.delivered", { sessionID: SESSION, inboxID: steerId }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const working = yield* Deferred.make<void>();
+      const events = yield* runtime.events.pipe(
+        Stream.tap((e) =>
+          e.type === "turn_item.updated" &&
+          e.turnItem.type === "assistant_message" &&
+          e.turnItem.text === "Working"
+            ? Deferred.succeed(working, undefined)
+            : Effect.void,
+        ),
+        Stream.takeUntil((e) => e.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const turn = turnInput(thread);
+      yield* runtime.startTurn(turn);
+      const activeTurnId = yield* providerTurnId;
+      yield* Deferred.await(working);
+      yield* runtime.steerTurn({
+        providerThread: thread,
+        providerTurnId: activeTurnId,
+        threadId,
+        runId: turn.runId,
+        message: {
+          ...turn.message,
+          messageId: steerMessageId,
+          text: "follow up",
+        },
+      });
+      const collected = yield* Fiber.join(events);
+      assert.deepInclude(collected.at(-1), { type: "turn.terminal", status: "completed" });
+      assert.deepEqual(
+        collected.flatMap((e) => (e.type === "steer.updated" ? [e.status] : [])),
+        ["pending", "completed"],
+      );
+    }),
+  );
+
   it.effect.each(["unread", "delivered", "cancelled"] as const)(
     "reports whether OpenCode read a steer before Stop (%s)",
     (receipt) =>
