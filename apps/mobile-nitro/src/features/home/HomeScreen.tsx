@@ -1477,13 +1477,39 @@ function ChatsContent() {
             : 36;
     }
     if (lastRowIndex === shelfIndex) return undefined;
+    let trailingCollapsedIndex = lastRowIndex;
+    let trailingCollapsedHeight = 0;
+    for (let i = lastRowIndex + 1; i < items.length; i++) {
+      const entry = items[i];
+      if (
+        !entry ||
+        (entry.type !== "list-working-shelf" &&
+          entry.type !== "list-snoozed-shelf" &&
+          entry.type !== "list-settled-shelf") ||
+        entry.expanded
+      ) {
+        break;
+      }
+      trailingCollapsedIndex = i;
+      trailingCollapsedHeight += SHELF_MIN_HEIGHT;
+    }
+    const visibleHeight = Math.max(0, listHeight - listBottomPadding);
+    const includeTrailingHeaders =
+      trailingCollapsedIndex > lastRowIndex &&
+      pendingShelfExpand.headerHeight + estimatedRowsHeight + trailingCollapsedHeight <=
+        visibleHeight;
+    const revealHeight =
+      estimatedRowsHeight + (includeTrailingHeaders ? trailingCollapsedHeight : 0);
     if (
       pendingShelfExpand.spaceBelowHeader !== null &&
-      estimatedRowsHeight <= pendingShelfExpand.spaceBelowHeader
+      revealHeight <= pendingShelfExpand.spaceBelowHeader
     ) {
       return undefined;
     }
-    if (pendingShelfExpand.headerHeight + estimatedRowsHeight <= listHeight) {
+    if (includeTrailingHeaders) {
+      return { type: "shelf", key: items[trailingCollapsedIndex]!.key, alignment: 1 };
+    }
+    if (pendingShelfExpand.headerHeight + estimatedRowsHeight <= visibleHeight) {
       const lastEntry = items[lastRowIndex]!;
       const lastType: keyof Rows =
         lastEntry.type === "list-thread"
@@ -1498,7 +1524,7 @@ function ChatsContent() {
       return { type: lastType, key: lastEntry.key, alignment: 1 };
     }
     return { type: "shelf", key: shelfEntry.key, alignment: 0 };
-  }, [pendingShelfExpand, items, listHeight, searchQuery]);
+  }, [pendingShelfExpand, items, listHeight, listBottomPadding, searchQuery]);
   // Consume the one-shot shelf expand anchor after native layout settles (or if search/filter hides the shelf)
   // so clearing a search or later list updates never jump the user back to an old shelf.
   useEffect(() => {

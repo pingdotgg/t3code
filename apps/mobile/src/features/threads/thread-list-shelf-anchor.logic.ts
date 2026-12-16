@@ -139,40 +139,54 @@ export function resolveThreadListShelfExpandScrollTarget(input: {
   }
   if (lastRowIndex === shelfIndex) return null;
 
+  // Include immediately following collapsed shelf headers so they are not clipped behind the
+  // floating bottom tab bar when a compact shelf (e.g. Working or Snoozed) expands.
+  let trailingCollapsedIndex = lastRowIndex;
+  for (let i = lastRowIndex + 1; i < input.data.length; i++) {
+    const item = input.data[i];
+    if (!item || !isShelfHeaderItem(item) || item.expanded === true) break;
+    trailingCollapsedIndex = i;
+  }
+
+  const endOfIndex = (index: number): number | undefined => {
+    const after = input.positionAtIndex(index + 1);
+    if (after !== undefined) return after;
+    const start = input.positionAtIndex(index);
+    if (start === undefined) return undefined;
+    return (
+      start +
+      (input.sizeAtIndex(index) ??
+        estimateUnmeasuredItemSize(
+          input.data[index],
+          input.estimatedItemSize,
+          input.averageItemSizes,
+        ))
+    );
+  };
+
   const shelfTop = input.positionAtIndex(shelfIndex);
   if (shelfTop === undefined) return null;
-  const afterLast = input.positionAtIndex(lastRowIndex + 1);
-  const lastStart = input.positionAtIndex(lastRowIndex);
-  const lastRowEnd =
-    afterLast !== undefined
-      ? afterLast
-      : lastStart !== undefined
-        ? lastStart +
-          (input.sizeAtIndex(lastRowIndex) ??
-            estimateUnmeasuredItemSize(
-              input.data[lastRowIndex],
-              input.estimatedItemSize,
-              input.averageItemSizes,
-            ))
-        : undefined;
+  const lastRowEnd = endOfIndex(lastRowIndex);
   if (lastRowEnd === undefined) return null;
 
   const trailingFooterHeight =
     input.shelfKey === "list-settled-shelf" ? (input.expandedFooterHeight ?? 0) : 0;
   const shelfEnd = lastRowEnd + trailingFooterHeight;
+  const visibleBodyHeight = Math.max(
+    0,
+    input.scrollLength - input.nativeTopInset - input.paddingBottom,
+  );
+  const trailingCollapsedEnd =
+    trailingCollapsedIndex > lastRowIndex ? endOfIndex(trailingCollapsedIndex) : undefined;
+  const includeTrailingHeaders =
+    trailingCollapsedEnd !== undefined &&
+    Math.max(0, trailingCollapsedEnd - shelfTop) <= visibleBodyHeight;
+  const targetIndex = includeTrailingHeaders ? trailingCollapsedIndex : lastRowIndex;
+  const targetEnd = includeTrailingHeaders ? trailingCollapsedEnd : shelfEnd;
+  const targetTrailingOffset = includeTrailingHeaders ? 0 : trailingFooterHeight;
 
   const lastIndex = input.data.length - 1;
-  const lastItemStart = input.positionAtIndex(lastIndex);
-  const totalItemsHeight =
-    lastItemStart !== undefined
-      ? lastItemStart +
-        (input.sizeAtIndex(lastIndex) ??
-          estimateUnmeasuredItemSize(
-            input.data[lastIndex],
-            input.estimatedItemSize,
-            input.averageItemSizes,
-          ))
-      : 0;
+  const totalItemsHeight = endOfIndex(lastIndex) ?? 0;
   const approxStartOffset = Math.max(
     0,
     input.contentLength -
@@ -181,20 +195,16 @@ export function resolveThreadListShelfExpandScrollTarget(input: {
       input.paddingBottom,
   );
   const visibleBottom = input.scroll + input.scrollLength - input.paddingBottom;
-  if (approxStartOffset + shelfEnd <= visibleBottom) {
+  if (approxStartOffset + targetEnd <= visibleBottom) {
     return null;
   }
 
-  const visibleBodyHeight = Math.max(
-    0,
-    input.scrollLength - input.nativeTopInset - input.paddingBottom,
-  );
-  const shelfSpan = Math.max(0, shelfEnd - shelfTop);
-  if (shelfSpan <= visibleBodyHeight) {
+  const targetSpan = Math.max(0, targetEnd - shelfTop);
+  if (targetSpan <= visibleBodyHeight) {
     return {
-      index: lastRowIndex,
+      index: targetIndex,
       viewPosition: 1,
-      viewOffset: -(input.paddingBottom + trailingFooterHeight),
+      viewOffset: -(input.paddingBottom + targetTrailingOffset),
     };
   }
   return {
