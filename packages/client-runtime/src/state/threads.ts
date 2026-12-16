@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   isOrchestrationV2WorkActive,
@@ -82,9 +82,7 @@ import {
   type EnvironmentThreadState,
   type EnvironmentThreadStatus,
 } from "./threadState.ts";
-
-const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
-const MAX_TEXT_DELTA_RESYNCS = 2;
+import { MAX_TEXT_DELTA_RESYNCS, THREAD_SUBSCRIPTION_RETRY_DELAY } from "./threadStream.ts";
 
 function statusWithoutLiveData(
   data: Option.Option<OrchestrationV2ThreadProjection>,
@@ -106,7 +104,7 @@ const THREAD_ERRORS: ReadonlySet<string> = new Set([
  * messages from the server or another error stay as they are.
  * @public
  */
-export function threadErrorText(error: string, resolve: M = mFallback): string {
+export function threadErrorText(error: string, resolve: M = mSource): string {
   return THREAD_ERRORS.has(error) ? resolve(error) : error;
 }
 

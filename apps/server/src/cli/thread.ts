@@ -1,8 +1,11 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+
 import {
   ModelSelection,
   NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
+  OrchestratorMcpThreadPullRequest,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
@@ -30,6 +33,7 @@ import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -322,6 +326,41 @@ const readMessageArgument = Effect.fn("cli.thread.readMessage")(function* (argum
     return yield* new ThreadUsageError({ detail: "The message is empty." });
   }
   return text;
+});
+
+const ThreadPullRequestPage = Schema.Struct({
+  pullRequests: Schema.Array(
+    OrchestratorMcpThreadPullRequest.mapFields(Struct.omit(["watchStartedAt"])),
+  ),
+  nextCursor: Schema.NullOr(Schema.String),
+});
+
+/** Thread results preview at most 5 open pull requests; --json prints every linked one. */
+const withAllPullRequests = Effect.fn("cli.thread.withAllPullRequests")(function* <
+  T extends Pick<OrchestratorMcpThreadListItem, "threadId" | "pullRequests" | "pullRequestCount">,
+>(tools: ThreadTools, thread: T) {
+  const preview = thread.pullRequests ?? [];
+  if ((thread.pullRequestCount ?? 0) <= preview.length) return thread;
+  const linked: Array<(typeof ThreadPullRequestPage.Type)["pullRequests"][number]> = [];
+  let cursor: string | null = null;
+  do {
+    const page: typeof ThreadPullRequestPage.Type = yield* tools.call(
+      "list_thread_pull_requests",
+      { threadId: thread.threadId, ...(cursor === null ? {} : { cursor }) },
+      ThreadPullRequestPage,
+    );
+    linked.push(...page.pullRequests);
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  const keyOf = (pr: { host: string; repository: string; number: number }) =>
+    `${pr.host}/${pr.repository}#${pr.number}`;
+  const previewByKey = new Map(preview.map((pr) => [keyOf(pr), pr]));
+  return {
+    ...thread,
+    pullRequests: linked.map(
+      (pr) => previewByKey.get(keyOf(pr)) ?? { ...pr, watchStartedAt: null },
+    ),
+  };
 });
 
 const listAllProjects = Effect.fn("cli.thread.listAllProjects")(function* (tools: ThreadTools) {
@@ -850,8 +889,6 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
   }
 });
 
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 const titleFromMessage = (message: string) => {
   const firstLine =
     message
@@ -862,7 +899,7 @@ const titleFromMessage = (message: string) => {
   const kept: string[] = [];
   let length = 0;
   let next = "";
-  for (const { segment } of titleGraphemes.segment(firstLine)) {
+  for (const { segment } of graphemeSegmenter().segment(firstLine)) {
     if (length + segment.length > TITLE_MAX_CHARS - 1) {
       next = segment;
       break;
@@ -1025,7 +1062,9 @@ const threadListCommand = Command.make("list", {
           cursor = page.nextCursor;
         }
         if (flags.json) {
-          return yield* printJson(threads);
+          return yield* printJson(
+            yield* Effect.forEach(threads, (thread) => withAllPullRequests(tools, thread)),
+          );
         }
         for (const thread of threads) {
           const status = thread.waitingForInput === true ? "needs input" : thread.status;
@@ -1119,9 +1158,47 @@ const threadStartCommand = Command.make("start", {
 const PendingRequestList = Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) });
 const PendingQuestions = Schema.Struct({
   requestId: RuntimeRequestId,
-  questions: Schema.Array(Schema.Struct({ id: Schema.String })),
+  questions: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      options: Schema.Array(
+        Schema.Struct({ label: Schema.String, value: Schema.optional(Schema.String) }),
+      ),
+      multiSelect: Schema.optional(Schema.Boolean),
+      minSelections: Schema.optional(Schema.Number),
+      allowCustomAnswer: Schema.optional(Schema.Boolean),
+    }),
+  ),
 });
 const PendingRequestAnswered = Schema.Struct({ sequence: NonNegativeInt });
+
+/**
+ * The message as the question's answer, or null when it is not one. A question that takes typed
+ * text gets the message as sent; a fixed choice gets the one option the message names.
+ */
+function messageAnswer(
+  question: (typeof PendingQuestions.Type)["questions"][number],
+  message: string,
+) {
+  if (question.multiSelect === true && (question.minSelections ?? 1) > 1) return null;
+  if (question.allowCustomAnswer !== false) return message;
+  const options = question.options.map(({ label, value }) => ({ label, value: value ?? label }));
+  // Provider values are exact: two options can differ only in whitespace.
+  const exact = options.some(({ value }) => value === message);
+  const text = message.trim();
+  const named = exact
+    ? [message]
+    : [
+        ...new Set(
+          options
+            .filter(({ label, value }) => label.trim() === text || value.trim() === text)
+            .map(({ value }) => value),
+        ),
+      ];
+  const [value, ...others] = named;
+  if (value === undefined || others.length > 0) return null;
+  return question.multiSelect === true ? [value] : value;
+}
 
 /**
  * A run waiting on a question never reaches a message queued behind it, so the
@@ -1154,14 +1231,15 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
       detail: `Thread ${threadId} is waiting on ${questions.length} questions. Answer them in T3 Code.`,
     });
   }
+  const answers = questions.map((question) => [question.id, messageAnswer(question, message)]);
+  if (answers.some(([, answer]) => answer === null)) {
+    return yield* new ThreadUsageError({
+      detail: `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`,
+    });
+  }
   yield* tools.call(
     "t3_pending_request",
-    {
-      action: "respond",
-      threadId,
-      requestId,
-      answers: Object.fromEntries(questions.map((question) => [question.id, message])),
-    },
+    { action: "respond", threadId, requestId, answers: Object.fromEntries(answers) },
     PendingRequestAnswered,
   );
   return requestId;
@@ -1265,7 +1343,11 @@ const threadShowCommand = Command.make("show", {
           );
           const error = yield* latestRunError(tools, thread);
           if (flags.json) {
-            return yield* printJson({ thread, messages, error });
+            return yield* printJson({
+              thread: yield* withAllPullRequests(tools, thread),
+              messages,
+              error,
+            });
           }
           yield* Console.log(thread.title);
           yield* Console.log(

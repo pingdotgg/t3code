@@ -135,6 +135,115 @@ it.effect("list includes delegated threads across pages and still leaves out sub
   ),
 );
 
+it.effect("list --json lists every pull request linked to a thread, not the 5-entry preview", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-list-prs-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const projectId = ProjectId.make("project-1");
+    const numbers = [1, 2, 3, 4, 5, 6, 7, 8];
+    const entry = (number: number) => ({
+      host: "github.com",
+      repository: "acme/app",
+      number,
+      url: `https://github.com/acme/app/pull/${number}`,
+      source: "agent",
+      state: "open",
+      watching: false,
+      watchStartedAt: null,
+    });
+    // The server previews at most 5 open pull requests in thread results.
+    const thread = {
+      threadId: "thread-1",
+      projectId,
+      title: "Stack",
+      createdBy: "user",
+      creationSource: "web",
+      status: "idle",
+      latestRunId: null,
+      providerInstanceId: "codex",
+      model: "test",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      linkedPullRequest: null,
+      pullRequests: numbers.slice(0, 5).map(entry),
+      pullRequestCount: numbers.length,
+      openPullRequestCount: numbers.length,
+      settled: false,
+      settledAt: null,
+      snoozed: false,
+      snoozedUntil: null,
+      parentThreadId: null,
+      relationshipToParent: null,
+      itemCount: 0,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "list",
+      "--project",
+      projectId,
+      "--json",
+      "--base-dir",
+      baseDir,
+    ]).pipe(
+      provideToolSession((tool) => {
+        if (tool === "t3_project_list")
+          return Effect.succeed({
+            structuredContent: {
+              projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
+              nextCursor: null,
+            },
+          });
+        if (tool === "t3_thread_list")
+          return Effect.succeed({
+            structuredContent: {
+              projectId,
+              currentThreadId: null,
+              threads: [thread],
+              nextCursor: null,
+              total: 1,
+            },
+          });
+        if (tool === "list_thread_pull_requests")
+          return Effect.succeed({
+            structuredContent: {
+              pullRequests: numbers.map(entry),
+              chains: [],
+              nextCursor: null,
+              total: numbers.length,
+            },
+          });
+        return Effect.die(`unexpected ${tool} call`);
+      }),
+    );
+    const listed = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as Array<{
+      pullRequests?: Array<{ number: number }>;
+    }>;
+    assert.deepStrictEqual(
+      (listed[0]?.pullRequests ?? []).map((pr) => pr.number).toSorted((a, b) => a - b),
+      numbers,
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
 it.effect("list shows that a thread is waiting for an answer, not only that it is running", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -230,7 +339,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       }),
     });
     const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
-    let questions = [{ id: "color" }];
+    let questions: ReadonlyArray<Record<string, unknown>> = [];
     const withSession = provideToolSession((tool, args) => {
       calls.push({ tool, args });
       if (tool !== "t3_pending_request") return Effect.die(`unexpected ${tool} call`);
@@ -244,38 +353,72 @@ it.effect("send answers the question a thread waits on instead of queuing behind
               : { sequence: 7 },
       });
     });
-    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-      "send",
-      threadId,
-      "blue",
-      "--base-dir",
-      baseDir,
-    ]).pipe(withSession);
-    assert.deepStrictEqual(calls.at(-1), {
-      tool: "t3_pending_request",
-      args: { action: "respond", threadId, requestId: "request-1", answers: { color: "blue" } },
-    });
-    assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered.");
-
-    questions = [{ id: "color" }, { id: "size" }];
-    const error = yield* Effect.flip(
+    const send = (message: string) =>
       Command.runWith(threadCommand, { version: "0.0.0" })([
         "send",
         threadId,
-        "blue",
+        message,
         "--base-dir",
         baseDir,
-      ]).pipe(withSession),
-    );
-    assert.strictEqual(
-      error.message,
-      `Thread ${threadId} is waiting on 2 questions. Answer them in T3 Code.`,
-    );
-    assert.deepStrictEqual(calls.at(-1)?.args, {
-      action: "read",
-      threadId,
-      requestId: "request-1",
-    });
+      ]).pipe(withSession);
+    const fixed = {
+      id: "color",
+      allowCustomAnswer: false,
+      options: [
+        { label: "Blue", value: "blue" },
+        { label: '" blue "', value: " blue " },
+      ],
+    };
+    for (const { question, message, answer } of [
+      { question: { id: "color", options: [] }, message: " blue ", answer: " blue " },
+      { question: fixed, message: "Blue", answer: "blue" },
+      // Provider values that differ only in whitespace stay distinct.
+      { question: fixed, message: " blue ", answer: " blue " },
+      { question: { ...fixed, multiSelect: true }, message: "blue", answer: ["blue"] },
+    ]) {
+      questions = [question];
+      yield* send(message);
+      assert.deepStrictEqual(calls.at(-1)?.args, {
+        action: "respond",
+        threadId,
+        requestId: "request-1",
+        answers: { color: answer },
+      });
+    }
+    assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered.");
+
+    const unanswered = `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`;
+    for (const { pending, message, detail } of [
+      {
+        pending: [
+          { id: "color", options: [] },
+          { id: "size", options: [] },
+        ],
+        message: "blue",
+        detail: `Thread ${threadId} is waiting on 2 questions. Answer them in T3 Code.`,
+      },
+      { pending: [fixed], message: "red", detail: unanswered },
+      { pending: [fixed], message: "blue ", detail: unanswered },
+      {
+        pending: [{ ...fixed, multiSelect: true, minSelections: 2 }],
+        message: "blue",
+        detail: unanswered,
+      },
+      {
+        pending: [{ ...fixed, multiSelect: true, minSelections: 2, allowCustomAnswer: true }],
+        message: "blue",
+        detail: unanswered,
+      },
+    ]) {
+      questions = pending;
+      const error = yield* Effect.flip(send(message));
+      assert.strictEqual(error.message, detail);
+      assert.deepStrictEqual(calls.at(-1)?.args, {
+        action: "read",
+        threadId,
+        requestId: "request-1",
+      });
+    }
   }).pipe(
     Effect.scoped,
     Effect.provide(

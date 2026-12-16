@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
@@ -32,8 +33,6 @@ const REPLAY_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({
   agentId: "replay-agent",
   authMethodId: "replay",
 });
-
-const unusedCatalogMethod = () => Effect.die("ACP registry catalog must not run during replay");
 
 export function layerAcpRegistryProviderAdapterRegistryReplay(
   transcript: AcpReplayTranscript,
@@ -89,17 +88,18 @@ export function layerAcpRegistryProviderAdapterRegistryReplay(
       Layer.mergeAll(
         layerHost,
         IdAllocator.layer,
-        Layer.succeed(
-          AcpRegistrySupport.AcpRegistryCatalog,
-          AcpRegistrySupport.AcpRegistryCatalog.of({
-            search: unusedCatalogMethod,
-            prepare: unusedCatalogMethod,
-            refreshIndex: unusedCatalogMethod,
-            invalidateIndex: unusedCatalogMethod,
-            inspect: unusedCatalogMethod,
-            resolve: () => Effect.die("ACP registry resolver must not run during replay"),
-            uninstallManagedBinary: unusedCatalogMethod,
-          }),
+        AcpRegistrySupport.layerFromHost.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerHost,
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() =>
+                  Effect.die("ACP registry catalog must not make HTTP requests during replay"),
+                ),
+              ),
+            ),
+          ),
         ),
       ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     ),

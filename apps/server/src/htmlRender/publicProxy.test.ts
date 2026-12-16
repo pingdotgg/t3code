@@ -3,7 +3,8 @@ import * as Effect from "effect/Effect";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 
-import { NetworkInterfaces, publicProxy } from "./publicProxy.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { publicProxy } from "./publicProxy.ts";
 
 const OWN_PUBLIC_IPV4 = "198.51.100.7";
 
@@ -100,7 +101,7 @@ describe("publicProxy", () => {
         ],
       };
       const { port } = yield* publicProxy.pipe(
-        Effect.provideService(NetworkInterfaces, () => interfaces),
+        Effect.provideService(HostProcess.NetworkInterfaces, () => interfaces),
       );
       const own = Object.values(interfaces)
         .flatMap((entries) => entries ?? [])
