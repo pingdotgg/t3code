@@ -227,6 +227,13 @@ export class EnvironmentRegistry extends Context.Service<
     readonly followStream: <A, E, R>(
       environmentId: EnvironmentId,
       stream: Stream.Stream<A, E, R>,
+      options?: {
+        readonly onRemoved?: Stream.Stream<
+          A,
+          E,
+          Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
+        >;
+      },
     ) => Stream.Stream<A, E, Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>>;
   }
 >()("@t3tools/client-runtime/connection/registry/EnvironmentRegistry") {}
@@ -512,32 +519,67 @@ export const make = Effect.gen(function* () {
   const followStream: EnvironmentRegistry["Service"]["followStream"] = <A, E, R>(
     environmentId: EnvironmentId,
     stream: Stream.Stream<A, E, R>,
+    options?: {
+      readonly onRemoved?: Stream.Stream<
+        A,
+        E,
+        Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
+      >;
+    },
   ) =>
-    Stream.concat(
-      Stream.fromEffect(SubscriptionRef.get(entries)),
-      SubscriptionRef.changes(entries),
-    ).pipe(
-      Stream.map((current) => Option.fromUndefinedOr(current.get(environmentId))),
-      Stream.changesWith(
-        (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
-      ),
-      Stream.mapEffect(
-        Option.match({
-          onNone: () => Effect.succeedNone,
-          onSome: () => Effect.option(acquireSupervisor(environmentId)),
+    Stream.suspend(() => {
+      // Stays set until `onRemoved` finishes so a rapid re-add that interrupts a pending reset
+      // still runs `onRemoved` before starting the replacement supervisor's stream.
+      let hadSupervisor = false;
+      let needsReset = false;
+      return Stream.concat(
+        Stream.fromEffect(SubscriptionRef.get(entries)),
+        SubscriptionRef.changes(entries),
+      ).pipe(
+        Stream.map((current) => Option.fromUndefinedOr(current.get(environmentId))),
+        Stream.changesWith(
+          (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
+        ),
+        Stream.mapEffect(
+          Option.match({
+            onNone: () => Effect.succeedNone,
+            onSome: () => Effect.option(acquireSupervisor(environmentId)),
+          }),
+        ),
+        Stream.changesWith(
+          (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
+        ),
+        Stream.switchMap((current) => {
+          if (hadSupervisor) needsReset = true;
+          hadSupervisor = Option.isSome(current);
+          const reset =
+            needsReset && options?.onRemoved !== undefined
+              ? Stream.concat(
+                  options.onRemoved,
+                  Stream.drain(
+                    Stream.fromEffect(
+                      Effect.sync(() => {
+                        needsReset = false;
+                      }),
+                    ),
+                  ),
+                )
+              : Stream.empty;
+          return Option.match(current, {
+            onNone: () => reset,
+            onSome: (supervisor) =>
+              Stream.concat(
+                reset,
+                Stream.provideService(
+                  stream,
+                  EnvironmentSupervisor.EnvironmentSupervisor,
+                  supervisor,
+                ),
+              ),
+          });
         }),
-      ),
-      Stream.changesWith(
-        (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
-      ),
-      Stream.switchMap(
-        Option.match({
-          onNone: () => Stream.empty,
-          onSome: (supervisor) =>
-            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        }),
-      ),
-    );
+      );
+    });
 
   const start = Effect.gen(function* () {
     if (yield* Ref.getAndSet(started, true)) {

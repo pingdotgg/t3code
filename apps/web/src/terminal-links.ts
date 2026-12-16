@@ -70,6 +70,11 @@ const INCLUDE_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^(?:In file included | {17})from )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=[:,]$)`,
   "u",
 );
+// gdb names a frame's source as compiled after its arguments, e.g. `#0  f (p=0x0) at m.c:3`.
+const GDB_FRAME_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=\) at )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+$`,
+  "u",
+);
 // macOS `assert` and Swift runtime errors name the source as compiled, e.g. `..., file main.c, line 12.`.
 const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
@@ -79,10 +84,15 @@ const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=,
 const D_PASCAL_SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|Note): `;
 // Bare paths start only at a segment boundary: hover detection runs this on
 // every frame, so separator-free output must not be rescanned at every suffix.
-// A parenthesized segment needs a slash after it (compiler locations), unless a Next.js `(..)` route prefix. A segment may hold a TanStack Router `{-$param}` or `{$}`, never `${dir}`.
-// A bare `name.ext` needs `:line:col`, a GHC `:(line,col)-(line,col)` span, a TS, C#, F#, VB, MSVC, D, Free Pascal or Nim location, a Sass ` 3:10  ` after `.scss` or `.sass`, an assembler, Go, Java, flex, Lua, Python or Ruby `:12: ` after `.asm`, `.s`, `.S`, `.go`, `.java`, `.l`, `.ll`, `.lua`, `.py`, `.rb` or `.rake`, a Ruby frame's `:12:in `, a CMake `:12 (` after `CMakeLists.txt` or `.cmake`, or at line start a Bash `: line N:`, Terraform `on ... line N,`, ShellCheck `In ... line N:`, GNU Make `:N: ***`, after `at ` a Perl ` line N.`, after `sed: file ` a sed ` line N:`, or after `awk: `, `gawk: ` or `mawk: ` a gawk `:N: ` or mawk `: line N:`.
+// A leading Expo group like `(home,search)` needs a location after the path. Inside a path,
+// the separator after the group distinguishes it from a compiler location like `(2,9)`.
+const ROUTE_GROUP = String.raw`\([\p{L}\p{M}\p{N}.,_-]+\)(?=[\\/])`;
+// Next.js `(..)` can prefix a segment. TanStack allows `{-$param}` and `{$}`, never `${dir}`.
+const PATH_SEGMENTS = String.raw`(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|(?<!\$)\{-?\$[\p{L}\p{M}\p{N}_]*\}|${ROUTE_GROUP})+)+`;
+const PATH_LOCATION = String.raw`(?:(?::\d+){1,2}|\(\d+(?:, ?\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|${D_PASCAL_SEVERITY}))`;
+// A bare `name.ext` needs `:line:col`, a GHC `:(line,col)-(line,col)` span, a TS, C# (including CA, IDE and StyleCop SA analyzers), F#, VB, MSVC, D, Free Pascal or Nim location, a Sass ` 3:10  ` after `.scss` or `.sass`, an assembler, Autoconf, Automake, zsh, COBOL, Go, Haxe, Java, flex, Lua, M4, Python or Ruby `:12: ` after `.ac`, `.am`, `.asm`, `.s`, `.S`, `.sh`, `.bash`, `.zsh`, `.cob`, `.cbl`, `.go`, `.hx`, `.java`, `.l`, `.ll`, `.lua`, `.m4`, `.py`, `.rb` or `.rake`, a Ruby frame's `:12:in `, a CMake `:12 (` after `CMakeLists.txt` or `.cmake`, or at line start a Bash `: line N:`, Terraform `on ... line N,`, ShellCheck `In ... line N:`, GNU Make `:N: ***`, after `at ` a Perl ` line N.`, after `sed: file ` a sed ` line N:`, or after `awk: `, `gawk: ` or `mawk: ` a gawk `:N: ` or mawk `: line N:`.
 const FILE_PATH_PATTERN = new RegExp(
-  String.raw`${MAKE_LOCATION}|${PERL_LOCATION}|${SED_LOCATION}|${AWK_LOCATION}|${GLIBC_ASSERT_LOCATION}|${MACOS_ASSERT_LOCATION}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?:(?!\(\d+, \d+\)${D_PASCAL_SEVERITY})${LINK_CHAR})+(?:\(\d+, \d+\)(?=${D_PASCAL_SEVERITY}))?|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})${BARE_CHAR}+(?:(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|(?<!\$)\{-?\$[\p{L}\p{M}\p{N}_]*\}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|:\(\d+,\d+\)-\(\d|\(\d+(?:,\d+)?\):\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|C)\d+:|\(\d+(?:, ?\d+)?\)${D_PASCAL_SEVERITY}|(?<=\.s[ac]ss) \d+:\d+ {2}|(?<=\.(?:asm|go|java|ll?|lua|pyi?|rake|rb|[sS])):\d+: |(?<=\.(?:rake|rb)):\d+:in |(?<=CMakeLists\.txt|\.cmake):\d+ \())(?:(?::\d+){1,2}|\(\d+(?:, ?\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|C)\d+:|${D_PASCAL_SEVERITY}))?|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])|(?<=^In )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`,
+  String.raw`${MAKE_LOCATION}|${PERL_LOCATION}|${SED_LOCATION}|${AWK_LOCATION}|${GLIBC_ASSERT_LOCATION}|${MACOS_ASSERT_LOCATION}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?:(?!\(\d+, \d+\)${D_PASCAL_SEVERITY})${LINK_CHAR})+(?:\(\d+, \d+\)(?=${D_PASCAL_SEVERITY}))?|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})(?:${ROUTE_GROUP}${PATH_SEGMENTS}${PATH_LOCATION}|${BARE_CHAR}+(?:${PATH_SEGMENTS}|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|:\(\d+,\d+\)-\(\d|\(\d+(?:,\d+)?\):\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|\(\d+(?:, ?\d+)?\)${D_PASCAL_SEVERITY}|(?<=\.s[ac]ss) \d+:\d+ {2}|(?<=\.(?:ac|am|asm|(?:ba|z)?sh|[cC][bB][lL]|[cC][oO][bB]|go|hx|java|ll?|lua|m4|pyi?|rake|rb|[sS])):\d+: |(?<=\.(?:rake|rb)):\d+:in |(?<=CMakeLists\.txt|\.cmake):\d+ \())${PATH_LOCATION}?)|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])|(?<=^In )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`,
   "gu",
 );
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
@@ -541,6 +551,7 @@ export function extractTerminalLinks(
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const swiftFile = continues ? null : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
   const includeFile = continues ? null : INCLUDE_LOCATION_PATTERN.exec(separatedLine);
+  const gdbFrameFile = continues ? null : GDB_FRAME_LOCATION_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
@@ -548,6 +559,7 @@ export function extractTerminalLinks(
       ...(dashScript ? [dashScript] : []),
       ...(swiftFile ? [swiftFile] : []),
       ...(includeFile ? [includeFile] : []),
+      ...(gdbFrameFile ? [gdbFrameFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],
