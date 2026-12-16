@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalDate:off - Render clocks for React hooks, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Render clocks for React hooks, outside an Effect runtime.
 
 import type { EnvironmentId } from "@t3tools/contracts";
 
@@ -60,11 +60,39 @@ function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
   };
 }
 
+/** Shared by running timers that display tenths of a second. */
+const tenthSecondTick = makeTickStore(() => Math.floor(Date.now() / 100) * 100, 100);
+
 /** Epoch ms floored to the second, advancing on each wall-clock second. */
 export const secondTick: ClockStore<number> = makeTickStore(
   () => Math.floor(Date.now() / 1000) * 1000,
   1000,
 );
+
+/** Live durations show tenths for the first ten seconds, then share the second tick. */
+export function durationClock(startedAtMs: number): ClockStore<number> {
+  if (!Number.isFinite(startedAtMs)) return secondTick;
+  const switchAt = startedAtMs + 10_000;
+  const getSnapshot = () => {
+    const second = secondTick.getSnapshot();
+    // Between the cutoff and the next whole second, never step back into tenths.
+    return second >= switchAt ? second : Math.min(tenthSecondTick.getSnapshot(), switchAt);
+  };
+  return {
+    getSnapshot,
+    subscribe(listener) {
+      if (getSnapshot() >= switchAt) return secondTick.subscribe(listener);
+      let unsubscribe = tenthSecondTick.subscribe(() => {
+        if (getSnapshot() >= switchAt) {
+          unsubscribe();
+          unsubscribe = secondTick.subscribe(listener);
+        }
+        listener();
+      });
+      return () => unsubscribe();
+    },
+  };
+}
 
 /** ISO timestamp truncated to the minute (`YYYY-MM-DDTHH:mm`). */
 export const minuteTick: ClockStore<string> = makeTickStore(
@@ -147,6 +175,12 @@ const neverPassed: DeadlineStore = {
   refresh: () => {},
 };
 
+const alreadyPassed: DeadlineStore = {
+  subscribe: () => () => {},
+  getSnapshot: () => true,
+  refresh: () => {},
+};
+
 interface DeadlineEntry {
   readonly store: DeadlineStore;
   readonly listeners: Set<() => void>;
@@ -187,6 +221,7 @@ export function deadlineAfter(delayMs: number): number {
  */
 export function deadlineStore(deadlineMs: number | null): DeadlineStore {
   if (deadlineMs === null || !Number.isFinite(deadlineMs)) return neverPassed;
+  if (deadlineMs <= Date.now()) return alreadyPassed;
   const existing = deadlines.get(deadlineMs);
   if (existing !== undefined) return existing.store;
 

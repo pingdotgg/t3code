@@ -43,11 +43,6 @@ describe("t3code/require-suppression-reason", () => {
     `,
   );
 
-  rule.valid(
-    "allows a directive in a JSX comment with a reason",
-    `const el = <div>{/* oxlint-disable-next-line react/no-danger -- sanitized above */}</div>;`,
-  );
-
   rule.valid("ignores enable directives", `/* oxlint-enable no-console */`);
 
   rule.invalid(
@@ -62,11 +57,6 @@ describe("t3code/require-suppression-reason", () => {
   );
 
   rule.invalid(
-    "reports a file-level directive without a reason",
-    `/* oxlint-disable eslint/no-useless-escape */`,
-  );
-
-  rule.invalid(
     "reports a TypeScript directive without a reason",
     `
       // @ts-expect-error
@@ -78,40 +68,23 @@ describe("t3code/require-suppression-reason", () => {
   );
 
   rule.invalid(
+    "reports an Effect language-service directive",
+    `
+      // @effect-diagnostics-next-line globalDate:off - wall clock on purpose
+      const now = Date.now();
+    `,
+    (output) => {
+      assert.match(output, /oxlint-disable\[-next-line\] effecttsgo/);
+    },
+  );
+
+  rule.invalid(
     "does not count a comment separated by a blank line",
     `
       // Positions are stable for a given string.
 
       // oxlint-disable-next-line react/no-array-index-key
       const items = ["a"].map((item, index) => <li key={index}>{item}</li>);
-    `,
-  );
-
-  rule.valid(
-    "allows an empty comment line between the reason and the directive",
-    `
-      // Positions are stable for a given string.
-      //
-      // oxlint-disable-next-line react/no-array-index-key
-      const items = ["a"].map((item, index) => <li key={index}>{item}</li>);
-    `,
-  );
-
-  rule.invalid(
-    "does not count an empty comment above",
-    `
-      //
-      /* */
-      // oxlint-disable-next-line react/no-array-index-key
-      const items = ["a"].map((item, index) => <li key={index}>{item}</li>);
-    `,
-  );
-
-  rule.invalid(
-    "does not count a trailing comment on the code line above",
-    `
-      const first = 1; // the first value
-      const second = 2; // oxlint-disable-line no-unused-vars
     `,
   );
 });

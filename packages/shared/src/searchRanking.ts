@@ -4,6 +4,9 @@ export type RankedSearchResult<T> = {
   tieBreaker: string;
 };
 
+// A dot is only a prefix as "./" or "../"; ".github" and ".env" name dotfiles.
+export const PATH_QUERY_PREFIX_PATTERN = /^(?:[@/]|\.{1,2}(?=\/|$))+/;
+
 export function normalizeSearchQuery(
   input: string,
   options?: {
@@ -27,12 +30,20 @@ export function scoreSubsequenceMatch(
   if (!query) return 0;
 
   let queryIndex = 0;
-  let queryCodePoint = query.codePointAt(0);
+  let queryCodePoint = query.codePointAt(0)!;
   let firstMatchIndex = -1;
   let previousMatchIndex = -1;
   let gapPenalty = 0;
 
-  for (let valueIndex = 0, valueStep = 1; valueIndex < value.length; valueIndex += valueStep) {
+  // indexOf could land on half of a surrogate pair, so a lone surrogate keeps the full scan.
+  const isLoneSurrogate = queryCodePoint >= 0xd800 && queryCodePoint <= 0xdfff;
+  const scanStart = isLoneSurrogate ? 0 : value.indexOf(String.fromCodePoint(queryCodePoint));
+  if (scanStart === -1) return null;
+  for (
+    let valueIndex = scanStart, valueStep = 1;
+    valueIndex < value.length;
+    valueIndex += valueStep
+  ) {
     const valueCodePoint = value.codePointAt(valueIndex)!;
     valueStep = valueCodePoint > 0xffff ? 2 : 1;
     if (valueCodePoint !== queryCodePoint) {
@@ -56,7 +67,7 @@ export function scoreSubsequenceMatch(
       const lengthPenalty = Math.min(64, value.length - query.length);
       return firstMatchIndex * 2 + gapPenalty * 3 + spanPenalty + lengthPenalty;
     }
-    queryCodePoint = query.codePointAt(queryIndex);
+    queryCodePoint = query.codePointAt(queryIndex)!;
   }
 
   return null;
@@ -116,7 +127,11 @@ export function scoreQueryMatch(input: {
     return input.prefixBase + penalty;
   }
 
-  if (input.boundaryBase !== undefined) {
+  const includesIndex =
+    input.boundaryBase !== undefined || input.includesBase !== undefined
+      ? value.indexOf(query)
+      : -1;
+  if (input.boundaryBase !== undefined && includesIndex !== -1) {
     const boundaryIndex = findBoundaryMatchIndex(
       value,
       query,
@@ -127,11 +142,8 @@ export function scoreQueryMatch(input: {
     }
   }
 
-  if (input.includesBase !== undefined) {
-    const includesIndex = value.indexOf(query);
-    if (includesIndex !== -1) {
-      return input.includesBase + (ignorePosition ? 0 : includesIndex * 2) + penalty;
-    }
+  if (input.includesBase !== undefined && includesIndex !== -1) {
+    return input.includesBase + (ignorePosition ? 0 : includesIndex * 2) + penalty;
   }
 
   if (input.fuzzyBase !== undefined) {

@@ -42,6 +42,24 @@ export type ContextWindowSnapshot = NullableContextWindowUsage & {
   readonly updatedAt: string;
 };
 
+/** Provider turns outside rewound runs, whose usage describes context the conversation dropped. */
+export function keptProviderTurns(
+  projection: Pick<ThreadStructure, "providerTurns" | "runs" | "attempts">,
+): ThreadStructure["providerTurns"] {
+  const rolledBackRuns = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  if (rolledBackRuns.size === 0) return projection.providerTurns;
+  const discardedAttempts = new Set(
+    projection.attempts
+      .filter((attempt) => rolledBackRuns.has(attempt.runId))
+      .map((attempt) => attempt.id),
+  );
+  return projection.providerTurns.filter(
+    (turn) => turn.runAttemptId === null || !discardedAttempts.has(turn.runAttemptId),
+  );
+}
+
 /**
  * Newest report by timestamp among the active provider thread's turns, since a provider switch leaves
  * the previous provider's report behind. Without an active provider thread, every turn is a candidate.
@@ -52,12 +70,15 @@ export function latestProviderTurnTokenUsage(
   providerThread?: Pick<OrchestrationV2ProviderThread, "id" | "contextUsage"> | null,
 ): OrchestrationV2ProviderTurnTokenUsage | null {
   let latest: OrchestrationV2ProviderTurnTokenUsage | null = null;
+  let latestMs = 0;
   for (const { providerThreadId, tokenUsage } of turns) {
     if (tokenUsage === undefined) continue;
     if (providerThread != null && providerThreadId !== providerThread.id) continue;
+    const ms = Date.parse(tokenUsage.updatedAt);
     // Ties go to the later entry, since live upserts append.
-    if (latest === null || Date.parse(tokenUsage.updatedAt) >= Date.parse(latest.updatedAt)) {
+    if (latest === null || ms >= latestMs) {
       latest = tokenUsage;
+      latestMs = ms;
     }
   }
   if (latest !== null || projection == null || providerThread?.contextUsage != null) return latest;
@@ -294,6 +315,7 @@ export function compactBeforeSendTokens(input: {
     | "providerTurns"
     | "runtimeRequests"
     | "runs"
+    | "attempts"
     | "visibleTurnItems"
   >;
   readonly visibleTurnItems: ReadonlyArray<{ readonly item: ThreadStructureTurnItem }>;
@@ -344,7 +366,9 @@ export function compactBeforeSendTokens(input: {
     (thread) => thread.id === activeProviderThreadId,
   );
   const liveUsage = latestProviderTurnTokenUsage(
-    projection.providerTurns.filter((turn) => turn.providerThreadId === activeProviderThreadId),
+    keptProviderTurns(projection).filter(
+      (turn) => turn.providerThreadId === activeProviderThreadId,
+    ),
     input.selection.instanceId === projection.thread.modelSelection.instanceId ? projection : null,
     providerThread,
   );

@@ -25,6 +25,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
@@ -240,7 +241,7 @@ export type AcpRegistryPlatformTarget =
 function resolveAcpRegistryPlatformTarget(
   platform: NodeJS.Platform,
   architecture: NodeJS.Architecture,
-  linuxLibc: "gnu" | "musl",
+  linuxLibc: "gnu" | "musl" | undefined,
 ): AcpRegistryPlatformTarget | undefined {
   const os =
     platform === "darwin"
@@ -349,16 +350,21 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
   }): Effect.fn.Return<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const libc = yield* HostProcess.LinuxLibc;
+    const libc = input.platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
     const target = resolveAcpRegistryPlatformTarget(input.platform, input.architecture, libc);
     const registryDirectory = path.join(input.cacheDir, "acp-registry");
     const installsDirectory = input.toolsDir;
     const packageReceiptsDirectory = path.join(registryDirectory, "package-installs");
     const listDirectories = (directory: string) =>
-      fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed((): Array<string> => []));
+      fileSystem.readDirectoryEntries(directory).pipe(
+        Effect.map(directoryCandidateNames),
+        Effect.orElseSucceed(() => []),
+      );
     const directories: Array<string> = [];
 
-    for (const receiptFile of (yield* listDirectories(packageReceiptsDirectory)).toSorted()) {
+    for (const receiptFile of (yield* fileSystem
+      .readDirectory(packageReceiptsDirectory)
+      .pipe(Effect.orElseSucceed(() => []))).toSorted()) {
       const receipt = yield* fileSystem
         .readFileString(path.join(packageReceiptsDirectory, receiptFile))
         .pipe(
@@ -421,7 +427,10 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
               commandSegments === undefined
                 ? installRoot
                 : path.join(installRoot, ...commandSegments.slice(0, -1));
-            if (yield* fileSystem.exists(directory).pipe(Effect.orElseSucceed(() => false))) {
+            if (
+              directory === installRoot ||
+              (yield* fileSystem.exists(directory).pipe(Effect.orElseSucceed(() => false)))
+            ) {
               directories.push(directory);
             }
           }
@@ -718,7 +727,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   ) {
     return yield* Effect.promise(async () => executableResolver(command, platform, environment));
   });
-  const linuxLibc = yield* HostProcess.LinuxLibc;
+  const linuxLibc = platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const platformTarget = resolveAcpRegistryPlatformTarget(platform, architecture, linuxLibc);
   const registryUrl = input.registryUrl ?? ACP_REGISTRY_URL;
   const registryDirectory = path.join(input.cacheDir, "acp-registry");
@@ -1642,7 +1651,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     lockPath: string,
   ) {
     for (let attempt = 0; attempt < INSTALL_LOCK_RETRY_COUNT; attempt += 1) {
-      const acquired = yield* fileSystem.writeFileString(lockPath, "", { flag: "wx" }).pipe(
+      const acquired = yield* Effect.acquireRelease(
+        fileSystem.writeFileString(lockPath, "", { flag: "wx" }),
+        () => fileSystem.remove(lockPath, { force: true }).pipe(Effect.ignore),
+      ).pipe(
         Effect.as(true),
         Effect.catchIf(
           (error) => isAlreadyExists(error),
@@ -1713,9 +1725,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   const hasInstalledBinaryVersion = Effect.fn("AcpRegistryCatalog.hasInstalledBinaryVersion")(
     function* (agentId: string) {
       const agentRoot = path.join(installsDirectory, agentId);
-      const versions = yield* fileSystem
-        .readDirectory(agentRoot)
-        .pipe(Effect.orElseSucceed((): Array<string> => []));
+      const versions = yield* fileSystem.readDirectoryEntries(agentRoot).pipe(
+        Effect.map(directoryCandidateNames),
+        Effect.orElseSucceed(() => []),
+      );
       for (const version of versions) {
         for (const candidateTarget of resolveAcpRegistryPlatformTargetCandidates(platformTarget)) {
           if (
@@ -1774,19 +1787,19 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       ),
     );
     const lockPath = `${installRoot}.lock`;
-    yield* acquireInstallLock(lockPath).pipe(
-      Effect.mapError((cause) =>
-        isAcpRegistryError(cause)
-          ? cause
-          : new AcpRegistryError({
-              reason: "install_failed",
-              detail: `Could not acquire install lock for ACP Registry agent ${agent.id}.`,
-              cause,
-            }),
-      ),
-    );
 
     return yield* Effect.gen(function* () {
+      yield* acquireInstallLock(lockPath).pipe(
+        Effect.mapError((cause) =>
+          isAcpRegistryError(cause)
+            ? cause
+            : new AcpRegistryError({
+                reason: "install_failed",
+                detail: `Could not acquire install lock for ACP Registry agent ${agent.id}.`,
+                cause,
+              }),
+        ),
+      );
       if (yield* fileSystem.exists(executablePath).pipe(Effect.orElseSucceed(() => false))) {
         return yield* assertExecutableInRoot(installRoot, executablePath);
       }
@@ -1872,12 +1885,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         yield* fileSystem.makeDirectory(path.dirname(targetPath), { recursive: true });
         yield* fileSystem.rename(archivePath, targetPath);
       } else {
-        const tarCommand =
-          platformTarget === "windows-aarch64" &&
-          paths.platformTarget === "windows-x86_64" &&
-          kind === "zip"
-            ? cliArchiveTarCommand(platform, hostEnvironment)
-            : "tar";
+        const tarCommand = cliArchiveTarCommand(platform, hostEnvironment);
         const listArgs =
           kind === "tar_gz"
             ? ["-tzf", archivePath]
@@ -1918,7 +1926,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       return yield* assertExecutableInRoot(installRoot, executablePath);
     }).pipe(
       Effect.scoped,
-      Effect.ensuring(fileSystem.remove(lockPath, { force: true }).pipe(Effect.ignore)),
       Effect.mapError((cause) =>
         isAcpRegistryError(cause)
           ? cause

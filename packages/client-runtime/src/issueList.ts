@@ -7,9 +7,12 @@ import type {
   IssueListSort,
   IssueScopeRef,
   IssueTrackerSummary,
+  ProjectId,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { mergeIssueListPage } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
@@ -88,6 +91,45 @@ export function holdIssuePages(
     );
   }
   return next;
+}
+
+/** Applies settled continuations against the first pages available at the time of the write. */
+export function applyIssueContinuations(
+  pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,
+  answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
+  list: string,
+  continuations: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly page: HeldIssuePage;
+    readonly result: IssueListResult | { readonly failure: string };
+    readonly cursors?: IssueListCursors;
+  }>,
+): ReadonlyMap<EnvironmentId, HeldIssuePage> {
+  const held = holdIssuePages(answers, pages, list);
+  let updated: Map<EnvironmentId, HeldIssuePage> | undefined;
+  for (const { environmentId, page, result, cursors } of continuations) {
+    const current = held.get(environmentId);
+    if (
+      current?.list === page.list &&
+      current.answer === page.answer &&
+      current.rereading === null &&
+      current.nextCursors === page.nextCursors
+    ) {
+      updated ??= new Map(pages);
+      updated.set(environmentId, continueIssuePage(current, result, cursors));
+    } else if (
+      current?.list === page.list &&
+      current.answer !== page.answer &&
+      current.rereading === null &&
+      !("failure" in result)
+    ) {
+      // A refresh replaced the first page before "Load more" answered: keep the page under the
+      // first page it continued, so `holdIssuePages` reads as deep again under the new one.
+      updated ??= new Map(pages);
+      updated.set(environmentId, continueIssuePage(page, result, cursors));
+    }
+  }
+  return updated ?? pages;
 }
 
 /** Reads the pages "Load more" had reached again under the newer first page, so they show what changed. */
@@ -209,6 +251,7 @@ export function groupIssues(
     }
   >();
   const listed = new Set<string>();
+  const reported = new Map<string, EnvironmentId>();
   const needle = query.toLowerCase();
   for (const [environmentId, page] of held) {
     for (const tracker of page.answer.trackers) {
@@ -247,7 +290,13 @@ export function groupIssues(
       const group =
         (host ? byTracker.get(`${kind} ${host.toLowerCase()}`) : undefined) ??
         [...byTracker.values()][0];
-      group?.errors.push({ ...error, environmentId });
+      const repository = project?.repositoryIdentity?.canonicalKey ?? error.projectTitle;
+      const reportedKey = `${repository}\n${error.message}`;
+      const reportedBy = reported.get(reportedKey) ?? environmentId;
+      // One environment can fail a repository's scopes separately (a fork and its upstream).
+      if (!group || reportedBy !== environmentId) continue;
+      reported.set(reportedKey, environmentId);
+      group.errors.push({ ...error, environmentId });
     }
   }
   for (const group of byTracker.values()) group.rows.sort(issueOrder(sort));
@@ -319,4 +368,67 @@ export function issueFilterScopes(
     }
   }
   return scopes;
+}
+
+/** The issue list's label and assignee filters, shared by the list and its filter pickers. */
+export interface IssueListFilters {
+  readonly labels: ReadonlyArray<string>;
+  /** Kept with the name the picker showed, so the chip can say who without the candidates. */
+  readonly assignee: { readonly login: string; readonly name: string | null } | null;
+}
+
+/** The picks the listed scopes no longer offer, which a picker still lists so they can be removed. */
+export function unofferedIssueFilters(
+  filters: IssueListFilters,
+  offered: {
+    readonly labels: ReadonlyArray<{ readonly name: string }>;
+    readonly assignees: ReadonlyArray<{ readonly login: string }>;
+  },
+): IssueListFilters {
+  const login = filters.assignee?.login;
+  return {
+    labels: filters.labels.filter((name) => !offered.labels.some((label) => label.name === name)),
+    assignee: offered.assignees.some((actor) => actor.login === login) ? null : filters.assignee,
+  };
+}
+
+/** A single project selected in an issue list's project filter. */
+export interface IssueProjectFilter {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}
+
+type IssueFilterProject = Parameters<typeof pullRequestFilterProjects>[0][number];
+
+export function issueProjectChoiceKey(environmentId: EnvironmentId, projectId: ProjectId): string {
+  return JSON.stringify([environmentId, projectId]);
+}
+
+/**
+ * One choice per project on an issues-capable environment: projects on one repository can read
+ * different Linear or Jira bindings, and scratch projects stay since Settings can bind one.
+ */
+export function issueProjectChoices<Project extends IssueFilterProject>(
+  projects: ReadonlyArray<Project>,
+  input: {
+    readonly environmentLabels: ReadonlyMap<EnvironmentId, string>;
+    readonly servesIssues: (environmentId: EnvironmentId) => boolean;
+    readonly selected?: IssueProjectFilter | null | undefined;
+  },
+) {
+  const isSelected = (project: Project) =>
+    project.id === input.selected?.projectId &&
+    project.environmentId === input.selected?.environmentId;
+  return pullRequestFilterProjects(
+    projects
+      .filter((project) => input.servesIssues(project.environmentId) || isSelected(project))
+      .map((project) => ({ ...project, repositoryIdentity: null })),
+    input.environmentLabels,
+  );
+}
+
+/** A pasted wall of text searches by its start rather than failing the server's 200-unit limit. */
+export function issueSearchQuery(typed: string): string {
+  const trimmed = typed.trim();
+  return trimmed.slice(0, splitsSurrogatePair(trimmed, 200) ? 199 : 200).trim();
 }

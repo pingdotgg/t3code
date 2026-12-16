@@ -1,6 +1,6 @@
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import type {
   KeybindingCommand,
   ProjectId,
@@ -48,6 +48,7 @@ export function useProjectScriptEditing(input: {
   readonly project: EnvironmentProject | null;
   readonly settings: UnifiedSettings;
 }) {
+  const m = useMessages();
   const { environmentId, project } = input;
   const allProjects = useProjects();
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -313,10 +314,7 @@ export function useProjectScriptEditing(input: {
       toastManager.add({
         type: "success",
         title: m(
-          msg('Deleted action "{name}"', {
-            name:
-              deletedName ?? m(msg("Unknown", { $context: "fallback name of a deleted action" })),
-          }),
+          msg`Deleted action "${{ name: deletedName ?? m(msg({ context: "fallback name of a deleted action" })`Unknown`) }}"`,
         ),
       });
     } else if (!isAtomCommandInterrupted(result)) {

@@ -1,6 +1,6 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages, select } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -11,9 +11,9 @@ import { cn } from "../../lib/cn";
 import { RelativeTime } from "../../components/RelativeTime";
 import {
   selectedThreadRowColors,
-  THREAD_LIST_V2_SIDEBAR_ROW_STYLE,
-  THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE,
-} from "../threads/thread-list-v2-row-appearance";
+  THREAD_LIST_SIDEBAR_ROW_STYLE,
+  THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE,
+} from "../threads/thread-list-row-appearance";
 import {
   PullRequestAvatar,
   PullRequestConflictBadge,
@@ -87,21 +87,21 @@ export const PullRequestListRow = memo(
     const review = pullRequestListReviewStatus(item, m);
     const checksSpoken = item.checksState
       ? {
-          passing: gt("checks passing"),
-          failing: gt("checks failing"),
-          pending: gt("checks pending"),
+          passing: gt`checks passing`,
+          failing: gt`checks failing`,
+          pending: gt`checks pending`,
         }[item.checksState]
       : null;
     const checksLabel = item.checksState
       ? {
-          passing: gt("Checks passing"),
-          failing: gt("Checks failing"),
-          pending: gt("Checks pending"),
+          passing: gt`Checks passing`,
+          failing: gt`Checks failing`,
+          pending: gt`Checks pending`,
         }[item.checksState]
       : undefined;
     const checks = item.checksState ? pullRequestChecksStatus(item.checksState) : null;
     return (
-      <View style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
+      <View style={props.sidebar ? THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
         <Menu
           shouldOpenOnLongPress
           title={`#${item.number} · ${item.repository}`}
@@ -112,37 +112,37 @@ export const PullRequestListRow = memo(
             accessibilityRole="button"
             accessibilityState={{ selected: props.selected, busy: props.busy }}
             accessibilityLabel={[
-              gt(
-                "{term, select, mr {Merge request} cr {Change request} other {Pull request}} {number}",
+              gt`${select(
                 {
                   term: changeRequestTermKind(
                     sourceControlClients.get(item.provider).changeRequest,
                   ),
-                  number: item.number,
                 },
-              ),
+                {
+                  mr: "Merge request",
+                  cr: "Change request",
+                  other: "Pull request",
+                },
+              )} ${{ number: item.number }}`,
               item.title,
               status.label,
-              item.visibility === "private" ? gt("Private") : null,
+              item.visibility === "private" ? gt`Private` : null,
               conflict ? conflict.label.toLowerCase() : null,
-              gt("by {author}", { author: item.author?.login ?? gt("unknown author") }),
+              gt`by ${{ author: item.author?.login ?? gt`unknown author` }}`,
               review ? review.accessibleLabel : null,
               checksSpoken,
               item.stack
-                ? gt("stack {position} of {size}", {
-                    position: item.stack.position,
-                    size: item.stack.size,
-                  })
+                ? gt`stack ${{ position: item.stack.position }} of ${{ size: item.stack.size }}`
                 : null,
               item.labels.length ? item.labels.map((label) => label.name).join(", ") : null,
               pullRequestListDiffStatsLabel(item, m),
             ]
               .filter((part) => part !== null)
               .join(", ")}
-            accessibilityHint={gt("Double tap to open. Touch and hold for quick actions.")}
+            accessibilityHint={gt`Double tap to open. Touch and hold for quick actions.`}
             onPress={() => props.onSelect(item)}
             disabled={props.busy}
-            style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE : undefined}
+            style={props.sidebar ? THREAD_LIST_SIDEBAR_ROW_STYLE : undefined}
             className={cn(
               "flex-row gap-3 overflow-hidden",
               !props.sidebar && "px-4 active:bg-row-hover",
@@ -217,7 +217,7 @@ export const PullRequestListRow = memo(
               >
                 {item.title}
               </Text>
-              <View className="flex-row items-center gap-1.5">
+              <View className="min-h-[20px] flex-row items-center gap-1.5">
                 <View className="min-w-0 flex-1 flex-row items-center gap-1">
                   {item.labels.slice(0, 2).map((label) => (
                     <ListRowLabel key={label.name} label={label} textClassName={mutedForeground} />
