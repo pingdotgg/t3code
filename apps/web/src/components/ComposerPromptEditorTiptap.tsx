@@ -1782,11 +1782,26 @@ function ComposerPromptEditorTiptapInner(
               event.stopPropagation();
               const backward =
                 event.key === "Home" || event.key === "ArrowUp" || event.key === backArrow;
-              selection.modify(
-                event.shiftKey ? "extend" : "move",
-                backward ? "backward" : "forward",
-                boundary,
-              );
+              const alter = event.shiftKey ? "extend" : "move";
+              for (;;) {
+                const { focusNode, focusOffset } = selection;
+                selection.modify(alter, backward ? "backward" : "forward", boundary);
+                // Chromium does not move forward from just before a chip that starts a
+                // line, so step over the chip and retry.
+                const chip = focusNode?.childNodes[focusOffset];
+                if (
+                  backward ||
+                  !focusNode ||
+                  selection.focusNode !== focusNode ||
+                  selection.focusOffset !== focusOffset ||
+                  !(chip instanceof HTMLElement) ||
+                  chip.isContentEditable
+                ) {
+                  break;
+                }
+                if (event.shiftKey) selection.extend(focusNode, focusOffset + 1);
+                else selection.collapse(focusNode, focusOffset + 1);
+              }
               if (selection.anchorNode && selection.focusNode) {
                 const tr = view.state.tr.setSelection(
                   TextSelection.create(
