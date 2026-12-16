@@ -59,6 +59,8 @@ type Outcome =
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
 // Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
 const INITIAL_TITLE_TIMEOUT = "45 seconds";
+// Leaves the rest of INITIAL_TITLE_TIMEOUT for generation; past it the recording's metadata names the thread.
+const AUDIO_REPLY_WAIT = "20 seconds";
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
@@ -208,20 +210,20 @@ const make = Effect.gen(function* () {
               ),
               Stream.dropWhile((candidate) => candidate?.id !== messageId),
               Stream.filter(
-                (candidate) =>
+                (candidate): candidate is NonNullable<typeof candidate> =>
                   candidate?.role === "assistant" &&
                   !candidate.streaming &&
                   !!candidate.text.trim(),
               ),
               Stream.runHead,
+              Effect.timeoutOption(AUDIO_REPLY_WAIT),
+              Effect.map(Option.flatten),
             );
-          const assistant = Option.getOrUndefined(reply);
-          if (!assistant) return { status: "unchanged" as const };
           const current = yield* threads.getThreadRecords(input.threadId, []);
           if (current.thread.titleRegeneration?.requestId !== input.requestId) {
             return { status: "stale" as const };
           }
-          context = formatThreadTitleContext([assistant]);
+          if (Option.isSome(reply)) context = formatThreadTitleContext([reply.value]);
         }
       } else {
         context = formatThreadTitleContext(
