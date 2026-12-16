@@ -30,6 +30,7 @@ import {
 } from "@t3tools/client-runtime/work-log/command-label";
 import {
   commandlessCommandLabel,
+  workEntryCommandDescription,
   genericCommandStatusLabel,
   isCommandCompletion,
   liveActivityToolStatus,
@@ -37,6 +38,8 @@ import {
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolGroupAction,
+  workEntryFileAction,
+  workEntryFileLabel,
   toolGroupSummaryKind,
   contextCompactionTokenCounts,
   workEntriesViewedImages,
@@ -172,6 +175,10 @@ export function workEntryDisplayLabel(
   }
   const toolPresentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (toolPresentation) return toolPresentation.displayName;
+  if (entry.itemType === "command_execution") {
+    const label = workEntryCommandDescription(entry, resolve);
+    if (label) return label;
+  }
   if (entry.command?.trim()) return commandDisplayText(entry.command);
   const commandless = commandlessCommandLabel(
     entry,
@@ -209,7 +216,7 @@ export function workEntryDisplayLabel(
   if (firstPath) {
     const path = formatWorkspaceRelativePath(firstPath, workspaceRoot);
     return entry.changedFiles!.length === 1
-      ? path
+      ? (workEntryFileLabel(entry, resolve, path) ?? path)
       : resolve(
           msg`${plural(
             { count: entry.changedFiles!.length - 1 },
@@ -276,6 +283,8 @@ export function liveWorkEntryLabel(
     resolve,
   );
   if (toolPresentation) return toolPresentation.displayName;
+  const description = workEntryCommandDescription(entry, resolve);
+  if (description) return description;
   const command = entry.command?.trim();
   if (command) {
     const program = commandProgramName(command, windowsHost);
@@ -494,6 +503,31 @@ export function resolveTimelineMinimapCurrentIndex(input: {
 
 export function resolveTimelineMinimapHasPersistentGutter(sideGutter: number): boolean {
   return sideGutter >= TIMELINE_MINIMAP_PERSISTENT_GUTTER;
+}
+
+const TIMELINE_MINIMAP_HIT_STRIP_LEFT = 32;
+const TIMELINE_MINIMAP_HIT_STRIP_MAX_WIDTH = 40;
+const TIMELINE_MINIMAP_NAVIGATION_REACH = 14;
+
+export function resolveTimelineMinimapHitStrip(measuredSideGutter: number) {
+  const sideGutter = Number.isFinite(measuredSideGutter)
+    ? Math.max(0, Math.floor(measuredSideGutter))
+    : 0;
+  if (sideGutter < TIMELINE_MINIMAP_HIT_STRIP_LEFT + TIMELINE_MINIMAP_NAVIGATION_REACH) {
+    // Keep a hover target in the gutter, to the left of the sidebar restore handle.
+    return { left: 0, width: Math.min(8, sideGutter) };
+  }
+  return {
+    left: TIMELINE_MINIMAP_HIT_STRIP_LEFT,
+    width: Math.min(
+      TIMELINE_MINIMAP_HIT_STRIP_MAX_WIDTH,
+      sideGutter - TIMELINE_MINIMAP_HIT_STRIP_LEFT,
+    ),
+  };
+}
+
+export function resolveTimelineMinimapNavigationInteractive(collapsedWidth: number): boolean {
+  return collapsedWidth >= TIMELINE_MINIMAP_NAVIGATION_REACH;
 }
 
 function computeElapsedMs(startIso: string, endIso: string): number | null {
@@ -1760,6 +1794,7 @@ export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string
         : entry.kind === "work" && entry.entry.itemType === "reasoning"
           ? (entry.entry.detail ?? "")
           : "";
+    if (!text) continue;
     const line = liveThoughtLine(text);
     if (line !== "") return line;
   }
@@ -2545,7 +2580,7 @@ export function deriveMessagesTimelineRows(
         ) {
           const singleEntry = visibleGroupedEntries[0]!;
           const displayLabel =
-            toolGroupAction(singleEntry) === "edit"
+            toolGroupAction(singleEntry) === "edit" && !workEntryFileAction(singleEntry)
               ? summarizeToolGroup(visibleGroupedEntries, resolve, input.locale).summary
               : singleToolCallLabel(singleEntry, resolve);
           nextRows.push({
