@@ -201,11 +201,14 @@ type AttemptOutcome =
     };
 
 interface StalledRoute {
+  readonly resumeChecks: Effect.Effect<void>;
   readonly frames: number;
   readonly handoverAfter: bigint;
 }
 
-interface FallbackDial extends StalledRoute {
+interface FallbackDial {
+  readonly frames: number;
+  readonly handoverAfter: bigint;
   readonly ids: ReadonlySet<string>;
 }
 
@@ -1370,16 +1373,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           )
         : yield* check;
       if (stalled && result === "silent") {
-        // Once a backup races the socket, only frames or the session probe
-        // should decide its fate. A later HTTP answer must not clear the lease.
-        if (yield* socketSilent)
-          yield* Deferred.succeed(stalled, {
-            frames: framesBefore,
-            handoverAfter: answersQuickly(routeKind)
-              ? startedAt
-              : startedAt + Duration.toNanosUnsafe(REMOTE_SILENT_SOCKET_AFTER),
-          });
-        return yield* Effect.never;
+        if (!(yield* socketSilent)) return "alive" as const;
+        // Pause only HTTP retries during handover. Keep the original frame
+        // baseline so a late frame can still save the live socket.
+        const resume = yield* Deferred.make<void>();
+        yield* Deferred.succeed(stalled, {
+          resumeChecks: Deferred.succeed(resume, undefined).pipe(Effect.asVoid),
+          frames: framesBefore,
+          handoverAfter: answersQuickly(routeKind)
+            ? startedAt
+            : startedAt + Duration.toNanosUnsafe(REMOTE_SILENT_SOCKET_AFTER),
+        });
+        yield* Deferred.await(resume);
       }
       while (result !== "answered") {
         yield* Effect.sleep(SILENT_SOCKET_RECHECK_EVERY);
@@ -1489,6 +1494,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       let longResume = isLongResume(next);
       let resuming = isResume(next);
       let stalled: Deferred.Deferred<StalledRoute> | undefined;
+      let resumeChecks = Effect.void;
       let tryBackup = false;
       const startSilentSocketCheck = Effect.fnUntraced(function* (pendingRequest = false) {
         stalled =
@@ -1567,19 +1573,23 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ]);
         if (probeEvent._tag === "ReplacementFailed") {
           replacement = undefined;
+          yield* resumeChecks;
           continue;
         }
         if (probeEvent._tag === "ReplacementDue" || probeEvent._tag === "RouteStalled") {
-          stalled = undefined;
           let fallback: FallbackDial | undefined;
           if (probeEvent._tag === "RouteStalled") {
+            stalled = undefined;
+            resumeChecks = probeEvent.resumeChecks;
             if (replacementDue || replacement) continue;
             const { alternates } = yield* availableAlternates(lease);
             if (
               alternates.length === 0 ||
               (yield* lease.session.inboundFrames) !== probeEvent.frames
-            )
+            ) {
+              yield* resumeChecks;
               continue;
+            }
             fallback = {
               frames: probeEvent.frames,
               ids: new Set(alternates.map((route) => connectionRouteId(route.target))),
@@ -1596,6 +1606,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (probeEvent._tag === "ReplacementReady") {
           if (probeEvent.fallback && !(yield* probeEvent.fallback.stillEligible)) {
             yield* cancelLosingReplacement;
+            yield* resumeChecks;
             continue;
           }
           yield* stopSilentSocketCheck;
@@ -1603,6 +1614,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           return true;
         }
         if (probeEvent._tag === "SocketAlive") {
+          resumeChecks = Effect.void;
           stalled = undefined;
           silentSocket = undefined;
           if (replacementDue !== undefined) {

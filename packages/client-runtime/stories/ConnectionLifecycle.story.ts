@@ -292,6 +292,24 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           generation: 3,
           prepared: { httpBaseUrlContains: lan },
         }),
+
+        // A failed relay dial must re-enable HTTP checks before the probe deadline.
+        Connection.setEndpoint(box, { origin: relay, failSocketOpen: true }),
+        Connection.setEndpoint(box, { origin: lan, socketSilent: true, httpSilent: true }),
+        Connection.sendPendingRpc(box),
+        Story.advance("2 seconds"),
+        Connection.expectTransport(box, { socketCount: 5 }),
+        Story.Client.expectConnected(box, { generation: 3 }),
+        // The lost probe stays unanswered. Only a fresh socket can synchronize.
+        Connection.setEndpoint(box, { origin: lan, socketSilent: false, httpSilent: false }),
+        Story.advance("4 seconds"),
+        Story.Client.awaitConnected(box, { minGeneration: 4 }),
+        Connection.expectState(box, {
+          phase: "connected",
+          generation: 4,
+          prepared: { httpBaseUrlContains: lan },
+        }),
+        Connection.expectTransport(box, { socketCount: 6 }),
       );
     },
   );
