@@ -181,31 +181,36 @@ export function nextThreadAnnouncement(
   };
 }
 
+const isSkippedRun = (run: {
+  readonly status: OrchestrationV2RunStatus;
+  readonly startedAt: unknown;
+}) => run.status === "rolled_back" || (run.status === "cancelled" && run.startedAt === null);
+
 /**
- * The suggestion while the run that produced it is the thread's latest completed run. A message
- * promoted to Steer leaves its queued run cancelled before it started, still the latest run, so
- * the comparison skips to the last run that ran. Detail can lag the shell, so it skips only once
- * the runs include that cancelled run.
+ * The suggestion while the run that produced it is the thread's latest completed run. A Steer's
+ * queued run cancelled before it started and a rewind's rolled-back runs stay latest, so the
+ * comparison skips to the last run that ran and was not undone. Detail can lag the shell, so it
+ * skips only once the runs include that skipped run.
  */
 export function offeredPromptSuggestion<Suggestion extends { readonly runId: RunId }>(
   suggestion: Suggestion | null | undefined,
   latestRun: (RunState & { readonly startedAt: string | null }) | null | undefined,
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): Suggestion | null {
-  const run = announcedRun(latestRun ?? null, runs);
-  const skippedUnseenRun =
-    latestRun != null &&
-    run?.runId !== latestRun.runId &&
-    !runs.some(
+  let run: RunState | null = latestRun ?? null;
+  if (latestRun != null && isSkippedRun(latestRun)) {
+    const seen = runs.some(
       (candidate) =>
         candidate.id === latestRun.runId &&
-        candidate.status === "cancelled" &&
-        candidate.startedAt === null,
+        candidate.status === latestRun.status &&
+        isSkippedRun(candidate),
     );
-  return suggestion &&
-    !skippedUnseenRun &&
-    run?.runId === suggestion.runId &&
-    run.status === "completed"
+    const kept = seen
+      ? latestExecutedRun(runs.filter((candidate) => candidate.status !== "rolled_back"))
+      : null;
+    run = kept && { runId: kept.id, status: kept.status };
+  }
+  return suggestion && run?.runId === suggestion.runId && run.status === "completed"
     ? suggestion
     : null;
 }
