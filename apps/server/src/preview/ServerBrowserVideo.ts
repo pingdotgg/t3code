@@ -1,7 +1,7 @@
 import type { Page } from "playwright-core";
 
 /** EXPERIMENT: live H.264 video for the browser stream instead of one JPEG per frame. */
-export const VIDEO_CODEC = "avc1.640033";
+const VIDEO_CODEC = "avc1.640033";
 
 export interface VideoBitrates {
   readonly motion: number;
