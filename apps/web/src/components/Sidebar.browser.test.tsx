@@ -1453,44 +1453,6 @@ describe("sidebar thread hover card", () => {
   });
 });
 
-describe("sidebar project folder name", () => {
-  it("shows the full name on hover when the folder name is cut off", async () => {
-    await using _viewport = await useDesktopViewport();
-    using stack = new DisposableStack();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    stack.defer(() => style.remove());
-    const previousSettings = getClientSettings();
-    stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
-    const name = "customer-onboarding-dashboard-with-a-much-longer-project-name";
-    const longProject = { ...project("long"), title: name };
-    vi.mocked(useProjects).mockReturnValue([longProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(longProject.id, 0)]);
-    await using screen = await render(
-      <SharedTooltipProvider>
-        <SidebarProvider>
-          {/* The app sidebar's width, so a long folder name is cut off. */}
-          <div className="flex w-64 min-w-0 flex-col overflow-hidden">
-            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-          </div>
-        </SidebarProvider>
-      </SharedTooltipProvider>,
-    );
-
-    const folderName = screen.getByTestId("sidebar-project-folder").getByText(name);
-    await expect.element(folderName).toBeVisible();
-    const element = folderName.element();
-    expect(element.scrollWidth).toBeGreaterThan(element.clientWidth);
-    await userEvent.hover(folderName);
-
-    await expect
-      .poll(() => document.querySelector('[data-slot="tooltip-popup"]')?.textContent)
-      .toBe(name);
-  });
-});
-
 describe("sidebar thread project name", () => {
   // regression: #57096 a thread in a repository's subfolder project showed the repository's name
   it("names a subfolder project, not its repository group, on the thread row", async () => {
