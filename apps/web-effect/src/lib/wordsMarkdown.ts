@@ -55,7 +55,11 @@ import {
   OrchestrationV2MessageMediaSizes,
 } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
-import { absoluteFilePathMatches, escapeFileLinkDollars } from "@t3tools/shared/markdownLinks";
+import {
+  absoluteFilePathMatches,
+  escapeFileLinkDollars,
+  parseMarkdownFileLink,
+} from "@t3tools/shared/markdownLinks";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
@@ -498,14 +502,11 @@ function renderUncachedWordsHtml(
     if (escaped !== null && sourcePositions) {
       rawHtml = originalSourcePositions(rawHtml, markdown, offsetOf);
     }
+    rawHtml = fileLinksPastSanitizer(rawHtml);
     return DOMPurify.sanitize(userMessage ? rawHtml : preserveBareAnchorPlaceholders(rawHtml), {
       USE_PROFILES: { html: true, svg: true, svgFilters: true },
       ADD_ATTR: ["target", "rel", "class"],
-      // DOMPurify's own list plus `file:`, a file link drawn as a chip, `t3-thread:`, the links
-      // agents write to other threads, `t3-citation:`, a quoted response, and `t3-context:`, a
-      // sent message's context chip.
-      ALLOWED_URI_REGEXP:
-        /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|file|t3-thread|t3-citation|t3-context):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
+      ALLOWED_URI_REGEXP: ALLOWED_URI,
     });
   } catch {
     return `<p>${markdown
@@ -514,6 +515,23 @@ function renderUncachedWordsHtml(
       .replaceAll(">", "&gt;")
       .replaceAll("\n", "<br>")}</p>`;
   }
+}
+
+// DOMPurify's own list plus `file:`, a file link drawn as a chip, `t3-thread:`, the links agents
+// write to other threads, `t3-citation:`, a quoted response, and `t3-context:`, a sent message's
+// context chip.
+const ALLOWED_URI =
+  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|file|t3-thread|t3-citation|t3-context):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i;
+const ANCHOR_HREF = /(<a\s[^>]*?href=")([^"]*)"/gi;
+
+/** apps/web's normalizeLocalFileHref: the sanitizer reads `README.md:3` as a URL scheme and drops it. */
+function fileLinksPastSanitizer(html: string): string {
+  if (!html.includes("<a")) return html;
+  return html.replace(ANCHOR_HREF, (whole, open: string, href: string) =>
+    /^[^/:]+:\d/.test(href) && !ALLOWED_URI.test(href) && parseMarkdownFileLink(href)
+      ? `${open}./${href}"`
+      : whole,
+  );
 }
 
 // Elements whose children run together; every other element is separated by a space.

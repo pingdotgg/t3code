@@ -106,3 +106,17 @@ it.each([
     for (const label of shown) expect(text).toContain(label);
   },
 );
+
+it("opens a name.ext:line or dotfile link the sanitizer read as a URL scheme, as apps/web (#56901)", () => {
+  const found = findFileChips(
+    rendered(
+      "[.gitignore](.gitignore:3) and [README.md](README.md:3) and [report](file:2026/report.md)",
+    ),
+    "/repo",
+  );
+  expect(found.map(({ chip }) => [chip.filePath, chip.line])).toEqual([
+    ["/repo/.gitignore", 3],
+    ["/repo/README.md", 3],
+    ["/2026/report.md", undefined],
+  ]);
+});
