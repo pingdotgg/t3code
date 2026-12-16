@@ -77,7 +77,7 @@ tailscale funnel --https=8443 off
 
 ## zrok
 
-Sign in once with `zrok enable <token>`. zrok 2 (installed as `zrok`, or as `zrok2` by some installers) changed how reserved shares work, so each command below is given for both versions. The helper runs `zrok` or `zrok2`, and supports zrok 2 only for a reserved name.
+Sign in once with `zrok enable <token>` (`zrok2 enable <token>` when zrok 2 is installed as `zrok2`). zrok 2 (installed as `zrok`, or as `zrok2` by some installers) changed how reserved shares work, so each command below is given for both versions. The helper runs `zrok2` if it is installed, otherwise `zrok`, and supports zrok 2 only for a reserved name.
 
 **Ephemeral share**: a new address on each start.
 

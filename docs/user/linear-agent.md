@@ -51,7 +51,7 @@ exact values to paste into the form:
   host).
 - **Webhooks**: turn them on. **Webhook URL** is `<public URL>/api/hooks/linear-agent/<secret token>`.
   The token is generated for you and is part of the address.
-- **App events**: Agent session events, Permission changes and Inbox notifications.
+- **App events**: Agent session events, Inbox notifications and Permission changes.
   **Authorization events**: OAuth authorization events.
 - Leave **Public** and **Client credentials** off.
 
@@ -96,14 +96,16 @@ Choose which teams the agent may work for. For each allowed team:
 
 For each session J4 decides, in this order:
 
-1. The issue label `j4:pipeline/<name>` starts that pipeline.
-2. The label `j4:chat` forces a chat.
-3. Mention text `run <pipeline name>` or `run pipeline <name>` (exact name, ignoring case).
+1. The issue label `j4:chat` forces a chat.
+2. The label `j4:pipeline/<name>` starts that pipeline.
+3. Mention text `run <pipeline name>` (exact name, ignoring case) or `run pipeline <name>`.
 4. The team's default pipeline.
 5. A chat.
 
-If the label or `run pipeline <name>` names a pipeline that doesn't exist, J4 asks in the session which
-pipeline you meant. Plain `run <text>` that matches no pipeline is just part of the request.
+After `run pipeline`, the name is the longest pipeline name the rest of that line starts with,
+ignoring case, so `run pipeline Review on this issue` runs **Review**. If the label or
+`run pipeline <name>` names a pipeline that doesn't exist, J4 asks in the session which pipeline you
+meant. Plain `run <text>` that matches no pipeline is just part of the request.
 
 ## 6. Follow-ups, answers and stop
 
@@ -156,6 +158,8 @@ work has started, open the thread or the pipeline run from there.
   app's settings in Linear, then run the test again.
 - **The URL check failed.** The address does not answer, the certificate is wrong, or it reaches
   another host. Check the tunnel or forwarding in Public access settings, and that it points to this host and port.
+- **Invalid redirect_uri.** Register both redirect URIs shown in setup; the `http://localhost` one
+  is used when you install or reconnect from a browser on the host.
 - **Needs reconnect** or **Revoked: reconnect.** The workspace revoked the app or its tokens
   stopped working. Click **Reconnect** next to the workspace.
 - **Queued.** The host is busy. The session starts when capacity frees up.
