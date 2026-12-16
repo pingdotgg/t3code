@@ -49,6 +49,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import { ThreadViewers } from "./ThreadViewers.ts";
 import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -779,6 +780,7 @@ export class RunExecutionServiceV2 extends Context.Service<
 export const layer: Layer.Layer<
   RunExecutionServiceV2,
   never,
+  | DelegateLaunches.DelegateLaunches
   | CheckpointService.CheckpointServiceV2
   | ThreadViewers
   | EventSink.EventSinkV2
@@ -796,6 +798,7 @@ export const layer: Layer.Layer<
   RunExecutionServiceV2,
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
+    const launches = yield* DelegateLaunches.DelegateLaunches;
     const checkpointService = yield* CheckpointService.CheckpointServiceV2;
     const viewers = yield* ThreadViewers;
     const eventSink = yield* EventSink.EventSinkV2;
@@ -1962,6 +1965,7 @@ export const layer: Layer.Layer<
           }
           return { event, accepted };
         });
+        const timedRetries = new Map<string, number>();
         // Per-event ingestion avoids adding a span for every provider snapshot.
         const ingestDelivered = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
@@ -2022,6 +2026,38 @@ export const layer: Layer.Layer<
                   }
               : {}),
           });
+          if (
+            event.type === "turn.terminal" ||
+            (event.type === "turn_item.updated" && event.turnItem.type === "error")
+          ) {
+            for (const { event: stored } of storedEvents) {
+              if (stored.type === "turn-item.updated" && stored.payload.type === "error") {
+                const cooldown = "modelCooldown" in event ? event.modelCooldown : undefined;
+                // The ingestor fills a missing reset from the hub's routes for this model.
+                const hubReset =
+                  event.type === "turn.terminal" &&
+                  event.status === "failed" &&
+                  !event.failure.resetAt
+                    ? stored.payload.failure.resetAt
+                    : undefined;
+                const modelCooldown =
+                  hubReset && (!cooldown?.resetAt || hubReset > cooldown.resetAt)
+                    ? { resetAt: hubReset, accountResetAt: cooldown?.accountResetAt }
+                    : cooldown;
+                yield* launches.observe(input.run.providerInstanceId, stored.payload, {
+                  timedRetries,
+                  isUsageLoginCurrent: input.session.isUsageLoginCurrent,
+                  model:
+                    (event.type === "turn_item.updated" && event.retryModel) ||
+                    input.run.modelSelection.model,
+                  rateLimited: "rateLimited" in event && event.rateLimited === true,
+                  modelCooldown: modelCooldown
+                    ? { ...modelCooldown, model: input.run.modelSelection.model }
+                    : undefined,
+                });
+              }
+            }
+          }
           if (isRootProviderThreadUpdate && rootTerminalAlreadySeen && storedEvents.length === 0) {
             yield* Ref.set(providerThreadOwnerLost, true);
           }
@@ -2241,6 +2277,7 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
+            yield* launches.finish(input.attempt.id, event.status === "completed");
             yield* finalizeRootRun(event);
           }
           if (event.type === "background_work.updated") {
@@ -2329,6 +2366,7 @@ export const layer: Layer.Layer<
               (cause) => !Cause.hasInterruptsOnly(cause),
               (cause) =>
                 Effect.gen(function* () {
+                  yield* launches.finish(input.attempt.id, false);
                   const completedAt = yield* DateTime.now;
                   const routing = yield* Ref.get(eventRouting);
                   const latestTurn = yield* Ref.get(latestRootProviderTurn);
@@ -2656,6 +2694,7 @@ export const layer: Layer.Layer<
                     ),
                   );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
+          Effect.tap(() => launches.accepted(input.attempt.id)),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
           Effect.tap(() =>
@@ -2669,6 +2708,7 @@ export const layer: Layer.Layer<
               runId: input.run.id,
               cause,
             }).pipe(
+              Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
               Effect.andThen(Ref.get(latestProviderThread)),
               Effect.flatMap((providerThread) =>

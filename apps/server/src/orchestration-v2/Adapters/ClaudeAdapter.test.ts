@@ -5614,11 +5614,12 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       sdkResetSeconds: 60,
     },
     {
-      name: "429 proxy outer vs nested cooldown",
+      name: "429 proxy outer vs nested cooldown with an undated account rejection",
       status: 429,
       cooldown: "outer",
       seconds: 60,
       proxy: true,
+      sdkResetSeconds: null,
       result:
         "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down (reset after 1m) (last error: All credentials for model upstream are cooling down (reset after 1h))",
     },
@@ -5657,7 +5658,11 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
               F.rateLimit({
                 status: "rejected",
                 rateLimitType: "five_hour",
-                resetsAt: DateTime.toEpochMillis(now) / 1000 + row.sdkResetSeconds,
+                ...(row.sdkResetSeconds === null
+                  ? {}
+                  : {
+                      resetsAt: DateTime.toEpochMillis(now) / 1000 + row.sdkResetSeconds,
+                    }),
               }),
             ]
           : []),
@@ -5677,12 +5682,21 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         row.seconds > 0 || row.proxy ? "usage_limit" : "provider_error",
       );
       if (row.seconds > 0) {
-        assert.equal(
-          terminal.failure.resetAt,
-          DateTime.formatIso(
-            DateTime.makeUnsafe(DateTime.toEpochMillis(now) + row.seconds * 1_000),
-          ),
+        const modelReset = DateTime.formatIso(
+          DateTime.makeUnsafe(DateTime.toEpochMillis(now) + row.seconds * 1_000),
         );
+        if (row.proxy) {
+          assert.equal(terminal.modelCooldown?.resetAt, modelReset);
+          assert.equal(
+            terminal.modelCooldown?.accountResetAt,
+            row.sdkResetSeconds != null
+              ? DateTime.formatIso(
+                  DateTime.makeUnsafe(DateTime.toEpochMillis(now) + row.sdkResetSeconds * 1000),
+                )
+              : row.sdkResetSeconds,
+          );
+        }
+        assert.equal(terminal.failure.resetAt, row.sdkResetSeconds === null ? null : modelReset);
       } else {
         assert.equal(terminal.failure.resetAt, row.proxy ? null : undefined);
       }

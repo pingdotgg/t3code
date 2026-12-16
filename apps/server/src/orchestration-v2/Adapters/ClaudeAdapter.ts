@@ -11107,6 +11107,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly failure?: OrchestrationV2ProviderFailure;
           readonly threadDisposition?: "reusable" | "broken";
           readonly result?: SDKResultMessage;
+          readonly modelCooldown?: {
+            readonly resetAt: string | null;
+            readonly windowId?: string | undefined;
+            readonly accountResetAt?: string | null | undefined;
+          };
           readonly promptDropped?: boolean;
         }) {
           // A turn stopped by the retry budget settles as failed with the retry's error.
@@ -11340,6 +11345,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ),
                   status: input.status,
                   failure: input.failure ?? makeProviderFailure({ class: "provider_error" }),
+                  ...(input.modelCooldown && { modelCooldown: input.modelCooldown }),
                   ...(providerRetry === undefined
                     ? {}
                     : {
@@ -14076,25 +14082,43 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const resultResetAt =
               resultFailure?.class === "usage_limit" ? resultFailure.resetAt : null;
             // An untyped rejection without a reset is the gateway's own 429; its text names the reset.
-            const resetTimes = Array.from(context.rateLimitResetTimes)
-              .filter(
-                ([type, time]) => !(type === "unknown" && time === null && resultResetAt != null),
-              )
-              .map(([, time]) => time);
+            const limits = Array.from(context.rateLimitResetTimes).filter(
+              ([type, time]) => !(type === "unknown" && time === null && resultResetAt != null),
+            );
             const assistantLimit = context.latestAssistantRateLimit;
             if (
               assistantLimit?.type != null &&
               !context.rateLimitResetTimes.has(assistantLimit.type)
             ) {
-              resetTimes.push(assistantLimit.resetAt);
+              limits.push([assistantLimit.type, assistantLimit.resetAt]);
             }
             if (resultResetAt != null) {
-              resetTimes.push(resultResetAt);
+              const scoped =
+                message.subtype === "success" &&
+                message.result.startsWith(
+                  "API Error: Request rejected (429) · All credentials for model ",
+                );
+              limits.push([scoped ? "model" : "unknown", resultResetAt]);
             }
-            const resetAt =
-              resetTimes.length > 0 && resetTimes.every((time) => time !== null)
-                ? resetTimes.reduce((latest, time) => (time! > latest ? time! : latest), "")
-                : null;
+            // Keep the turn's latest reset for resumption, but don't park other
+            // models behind a gateway or model-specific weekly cooldown.
+            let modelResetAt: string | null = null;
+            let windowId: string | undefined;
+            let accountResetAt: string | null | undefined;
+            for (const [type, time] of limits) {
+              if (type === "model" || type.startsWith("seven_day_")) {
+                if (time && (!modelResetAt || time > modelResetAt)) {
+                  modelResetAt = time;
+                  windowId =
+                    type === "seven_day_opus" || type === "seven_day_sonnet" ? type : undefined;
+                }
+              } else if (!accountResetAt || (time && time > accountResetAt)) accountResetAt = time;
+            }
+            const resetAt = limits.some(([, time]) => time === null)
+              ? null
+              : modelResetAt && (!accountResetAt || modelResetAt > accountResetAt)
+                ? modelResetAt
+                : (accountResetAt ?? null);
             const terminalFailure =
               resultFailure?.class === "usage_limit"
                 ? { ...resultFailure, resetAt }
@@ -14142,6 +14166,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               completedAt,
               result: message,
               ...(terminalFailure === null ? {} : { failure: terminalFailure }),
+              ...((modelResetAt || (accountResetAt && !resetAt)) && {
+                modelCooldown: { resetAt: modelResetAt, windowId, accountResetAt },
+              }),
               ...(preInitFailure ? { promptDropped: true as const } : {}),
             });
           }
