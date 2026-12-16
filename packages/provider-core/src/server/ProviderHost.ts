@@ -1,6 +1,10 @@
 import type { BackgroundScope } from "@t3tools/contracts/background";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { ServerSettings, ServerSettingsError } from "@t3tools/contracts/settings";
+import type {
+  ServerSettings,
+  ServerSettingsError,
+  T3McpToolApproval,
+} from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -33,6 +37,9 @@ export class ProviderHost extends Context.Service<
     readonly paths: ProviderHostPaths;
     readonly settings: {
       readonly get: Effect.Effect<ServerSettings, ServerSettingsError>;
+      readonly rememberToolApproval: (
+        approval: T3McpToolApproval,
+      ) => Effect.Effect<void, ServerSettingsError>;
       /** Runs `use` on a settings snapshot that no settings write can change until it finishes. */
       readonly withSnapshot: <A, E, R>(
         use: (settings: ServerSettings) => Effect.Effect<A, E, R>,

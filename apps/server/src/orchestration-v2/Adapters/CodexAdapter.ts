@@ -95,8 +95,8 @@ import type {
 } from "@t3tools/contracts/server";
 import {
   type AgentFeedbackMode,
-  type CodexMcpToolApproval,
-  codexMcpToolApprovalKey,
+  type T3McpToolApproval,
+  hasT3McpToolApproval,
   CodexSettings,
 } from "@t3tools/contracts/settings";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
@@ -7675,7 +7675,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const described = describeMcpElicitation(payload);
             const tool = persistableCodexMcpTool(payload);
             const server = payload.serverName;
-            const projectApproval: CodexMcpToolApproval | undefined =
+            const projectApproval: T3McpToolApproval | undefined =
               ownRequest === undefined &&
               loadedConfig.get(payload.threadId)?.hasT3Mcp === true &&
               (server === CODEX_T3_MCP_SERVER || server === CODEX_T3_DIRECT_MCP_SERVER) &&
@@ -7689,13 +7689,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   }
                 : undefined;
             if (projectApproval !== undefined) {
-              const key = codexMcpToolApprovalKey(projectApproval);
               const remembered = yield* serverSettings.getSettings.pipe(
-                Effect.map((settings) =>
-                  settings.codexMcpToolApprovals.some(
-                    (approval) => codexMcpToolApprovalKey(approval) === key,
-                  ),
-                ),
+                Effect.map((settings) => hasT3McpToolApproval(settings, projectApproval)),
                 Effect.orElseSucceed(() => false),
               );
               if (remembered) return acceptance;

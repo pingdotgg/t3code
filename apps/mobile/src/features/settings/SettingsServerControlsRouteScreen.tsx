@@ -6,7 +6,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
-  codexMcpToolApprovalKey,
+  t3McpToolApprovalKey,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type AgentFeedbackMode,
   type ResponseStreamingMode,
@@ -480,10 +480,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                           const disabled = !writableEnvironments.has(environmentId);
                           return (
                             <View
-                              key={JSON.stringify([
-                                environmentId,
-                                codexMcpToolApprovalKey(approval),
-                              ])}
+                              key={JSON.stringify([environmentId, t3McpToolApprovalKey(approval)])}
                               className="min-h-16 flex-row items-center gap-2 border-t border-border-subtle ps-4 pe-1"
                             >
                               <View className="min-w-0 flex-1 gap-1 py-3">

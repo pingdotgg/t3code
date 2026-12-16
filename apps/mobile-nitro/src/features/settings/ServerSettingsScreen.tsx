@@ -17,7 +17,7 @@ import {
   type ResponseStreamingMode,
   type ServerSettings,
   type ServerSettingsPatch,
-  codexMcpToolApprovalKey,
+  t3McpToolApprovalKey,
   BranchNamingMode,
   DEFAULT_SERVER_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -853,7 +853,7 @@ export function ServerSettingsScreen() {
                   const { approval, environmentId, detail } = entry;
                   return (
                     <GroupedRow
-                      key={JSON.stringify([environmentId, codexMcpToolApprovalKey(approval)])}
+                      key={JSON.stringify([environmentId, t3McpToolApprovalKey(approval)])}
                       title={approval.tool}
                       subtitle={detail}
                       accessory={
