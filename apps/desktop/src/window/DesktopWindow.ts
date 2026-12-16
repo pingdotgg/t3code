@@ -463,29 +463,37 @@ export const make = Effect.gen(function* () {
     }
     tray.setContextMenu(buildTrayContextMenu(trayMenuWindow));
   };
-  const ensureTray = (window: Electron.BrowserWindow, icon: Option.Option<string>) => {
+  const ensureTray = (window: Electron.BrowserWindow, icon: Option.Option<string>): boolean => {
     trayMenuWindow = window;
-    if (environment.platform === "linux" && linuxTrayHostAvailable !== true) return;
+    if (environment.platform === "linux" && linuxTrayHostAvailable !== true) {
+      destroyTray();
+      return false;
+    }
     const show = () => runFork(Effect.ignore(electronWindow.reveal(window)));
     if (tray !== null && !tray.isDestroyed()) {
       refreshTrayMenu();
-      return;
+      return true;
     }
     // An unreadable icon would make an invisible, unreachable tray entry; skip hiding then.
     const image = Option.match(icon, {
       onNone: () => Electron.nativeImage.createEmpty(),
       onSome: (path) => Electron.nativeImage.createFromPath(path),
     });
-    if (image.isEmpty()) return;
-    const next = new Electron.Tray(image.resize({ width: 16, height: 16 }));
-    next.setToolTip(environment.displayName);
-    next.setContextMenu(buildTrayContextMenu(window));
-    next.on("click", show);
-    tray = next;
+    if (image.isEmpty()) return false;
+    try {
+      const next = new Electron.Tray(image.resize({ width: 16, height: 16 }));
+      next.setToolTip(environment.displayName);
+      next.setContextMenu(buildTrayContextMenu(window));
+      next.on("click", show);
+      tray = next;
+    } catch {
+      return false;
+    }
     if (!trayLocaleListenerRegistered) {
       trayLocaleListenerRegistered = true;
       onLocaleChange(() => refreshTrayMenu());
     }
+    return true;
   };
   const destroyTray = () => {
     if (tray !== null && !tray.isDestroyed()) tray.destroy();
@@ -1101,12 +1109,18 @@ export const make = Effect.gen(function* () {
         }),
       );
       if (!shouldHideToTray) return;
-      if (environment.platform === "linux" && linuxTrayHostAvailable === null) {
-        event.preventDefault();
-        return;
+      if (environment.platform === "linux") {
+        if (linuxTrayHostAvailable === null) {
+          event.preventDefault();
+          return;
+        }
+        if (linuxTrayHostAvailable !== true) return;
       }
-      ensureTray(window, environment.platform === "win32" ? iconPaths.ico : iconPaths.png);
-      if (tray === null) return;
+      const trayReady = ensureTray(
+        window,
+        environment.platform === "win32" ? iconPaths.ico : iconPaths.png,
+      );
+      if (!trayReady) return;
       event.preventDefault();
       window.hide();
     });
