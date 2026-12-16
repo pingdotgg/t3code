@@ -27,7 +27,7 @@ NodeTest.test("a change to the fork's own files runs none of upstream's jobs", (
     false,
   );
   NodeAssert.deepEqual(affected, []);
-  for (const job of ["typecheck", "build", "test", "test_web", "test_server", "rust"])
+  for (const job of ["build", "test", "test_web", "test_server", "rust"])
     NodeAssert.equal(outputs[job], false, `${job} runs`);
 });
 

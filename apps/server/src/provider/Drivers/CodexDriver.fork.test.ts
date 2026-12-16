@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+/* oxlint-disable effecttsgo/node-builtin-import -- test lays out fake Codex binaries and symlinks in temp directories */
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodePath from "node:path";
@@ -20,7 +20,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
-import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as CodexAdapter from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
@@ -34,11 +34,11 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-codex-driver-fork-",
 }).pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  Layer.provideMerge(IdAllocator.layer),
+  Layer.provideMerge(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(PortScanner.layerTest),
   Layer.provideMerge(
-    Layer.mock(CodexAdapterV2.CodexAppServerClientFactory)({
+    Layer.mock(CodexAdapter.CodexAppServerClientFactory)({
       open: () => Effect.die("Maintenance resolution must not open a Codex session"),
     }),
   ),

@@ -4,7 +4,6 @@
       "defaultRuntimeMode": "full-access",
       "workflowsEnabled": true,
       "guestSharingEnabled": false,
-      "linkedEnvironmentsEnabled": false,
       "promptSuggestionsEnabled": false,
       "mcpGatewayEnabled": false
     },
@@ -20,7 +19,6 @@
       "defaultRuntimeMode": "full-access",
       "workflowsEnabled": false,
       "guestSharingEnabled": false,
-      "linkedEnvironmentsEnabled": false,
       "promptSuggestionsEnabled": false,
       "mcpGatewayEnabled": false
     },

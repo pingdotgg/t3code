@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off
+/* oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- push test binds a Unix socket and inspects timestamps */
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -277,7 +277,7 @@ describe("own push", () => {
   it("makes a title the program takes, or gives none", () => {
     const titled = (title: unknown) => OwnPush.titleOf(question({ request: { title } as never }));
     assert.deepEqual(titled("  Ready\nfor \u202e you\u0000 "), { title: "Ready for you" });
-    const long = titled(`${"x".repeat(200)}`).title ?? "";
+    const long = titled("x".repeat(200)).title ?? "";
     assert.equal(long.length, 120);
     assert.isTrue(long.endsWith("…"));
     assert.isTrue(titled(`${"x".repeat(118)}😀😀`).title?.isWellFormed());

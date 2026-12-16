@@ -33,7 +33,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
-import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { onlyMcpServers } from "./botTools.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => ({
@@ -51,10 +51,10 @@ beforeEach(() => {
 
 const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 const modelSelection = {
-  instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+  instanceId: ProviderInstanceId.make(ClaudeAdapter.CLAUDE_PROVIDER),
   model: "claude-sonnet-4-6",
 } satisfies ModelSelection;
-const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: "/workspace",
@@ -65,7 +65,7 @@ function turnInput(input: {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly now: DateTime.Utc;
   readonly toolOverrides: ThreadToolOverrides | undefined;
-}): ProviderAdapter.ProviderAdapterV2TurnInput {
+}): ProviderAdapter.ProviderAdapterTurnInput {
   const appThread: OrchestrationV2AppThread = {
     createdBy: "user",
     creationSource: "web",
@@ -117,9 +117,9 @@ const openedQueryOptions = (name: string, toolOverrides: ThreadToolOverrides | u
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-      let opened: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
-      const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
-        instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+      let opened: ClaudeAdapter.ClaudeAgentSdkQueryOptions | undefined;
+      const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
+        instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir: yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-wall-" }),
@@ -163,7 +163,7 @@ const openedQueryOptions = (name: string, toolOverrides: ThreadToolOverrides | u
         environmentId: EnvironmentId.make(`environment-${name}`),
         threadId,
         providerSessionId: `mcp-session-${name}`,
-        providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        providerInstanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer test-only",
         browserToolsAvailable: false,
@@ -196,11 +196,8 @@ const openedQueryOptions = (name: string, toolOverrides: ThreadToolOverrides | u
     }),
   ).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        IdAllocator.layer,
-        McpProviderSessions.layer,
-        NodeServices.layer,
-        NodeCrypto.layer,
+      Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer).pipe(
+        Layer.provideMerge(NodeCrypto.layer),
       ),
     ),
   );

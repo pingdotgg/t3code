@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
-import { m as resolveMessage } from "../../i18n/messages";
+
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
@@ -23,7 +23,10 @@ import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import { readLocalApi } from "../../localApi";
-import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  derivePhysicalProjectKey,
+  SCRATCH_PROJECT_TITLE,
+} from "@t3tools/client-runtime/state/project-grouping";
 import {
   PROJECT_GROUPING_MODE_LABELS,
   withProjectGroupingOverride,
@@ -31,7 +34,7 @@ import {
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
-import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
+import { readThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { projectEnvironment } from "../../state/projects";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -60,11 +63,13 @@ import {
   defaultProjectIcon,
   hasDefaultProjectIcon,
   projectGroupTitleNeedsUpdate,
-  SCRATCH_PROJECT_TITLE,
   scopeProjectSettingsGroup,
 } from "./ProjectSettingsPanel.logic";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentShell } from "../../state/shell";
+import { shellSnapshotSequence } from "@t3tools/client-runtime/state/shell";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TooltipPath } from "../ui/tooltip";
@@ -113,7 +118,7 @@ function CheckoutGroupingSelect({ member }: { member: SidebarProjectGroupMember 
               title: gt`Could not save grouping rule`,
               description:
                 error instanceof Error
-                  ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+                  ? (thrownErrorMessage(error, m) ?? error.message)
                   : gt`An error occurred.`,
             }),
           );
@@ -271,6 +276,7 @@ function ProjectDetail({
   allMembers: ReadonlyArray<SidebarProjectGroupMember>;
   hasOtherMembers: boolean;
 }) {
+  const resolveMessage = useMessages();
   const gt = useGT();
   const navigate = useNavigate({ from: "/settings" });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -286,7 +292,6 @@ function ProjectDetail({
     group.memberProjects.find(
       (member) => environmentById.get(member.environmentId)?.serverConfig != null,
     ) ?? group.memberProjects[0]!;
-  const threads = useThreadShells();
   const workflowEnvIds = useWorkflowEnvironmentIds();
   const botsMember =
     group.memberProjects.find((member) => workflowEnvIds.includes(member.environmentId)) ?? null;
@@ -361,26 +366,32 @@ function ProjectDetail({
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
 
   const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
-    if (checkProjectAccess(members, gt`Failed to remove project`)) return;
+    if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return;
     const api = readLocalApi();
     if (!api) return;
 
-    const { projectThreads, isWholeGroup, confirmationMessage } = planProjectRemoval(
-      {
-        members,
-        groupMemberCount: group.memberProjects.length,
-        hasOtherMembers,
-        displayName: group.displayName,
-        threads,
-        unloadedThreadCount: readUnloadedThreadCount(members, threads),
-      },
-      resolveMessage,
-    );
+    const threads = readThreadShells();
+    const { projectThreads, isWholeGroup, confirmationMessage, confirmedThreads } =
+      planProjectRemoval(
+        {
+          members,
+          groupMemberCount: group.memberProjects.length,
+          hasOtherMembers,
+          displayName: group.displayName,
+          threads,
+          unloadedThreadCount: readUnloadedThreadCount(members, threads),
+          snapshotSequence: (environmentId) =>
+            shellSnapshotSequence(
+              appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)),
+            ),
+        },
+        resolveMessage,
+      );
     const confirmed = await settlePromise(() =>
       api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
     );
     if (confirmed._tag === "Failure" || !confirmed.value) return;
-    if (checkProjectAccess(members, gt`Failed to remove project`)) return;
+    if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return;
 
     const draftStore = useComposerDraftStore.getState();
     const remainingMember = allMembers.find(
@@ -391,7 +402,7 @@ function ProjectDetail({
         ),
     );
     for (const member of members) {
-      if (checkProjectAccess([member], gt`Failed to remove project`)) return;
+      if (checkProjectAccess([member], gt`Failed to remove project`, resolveMessage)) return;
       const memberThreads = projectThreads.filter(
         (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
       );
@@ -401,12 +412,17 @@ function ProjectDetail({
           input: {
             projectId: member.id,
             force: true,
+            ...confirmedThreads(member),
           },
         }),
         () => undefined,
       );
       if (result._tag === "Failure") {
-        reportProjectFailure(gt`Failed to remove "${{ title: member.title }}"`, result);
+        reportProjectFailure(
+          gt`Failed to remove "${{ title: member.title }}"`,
+          result,
+          resolveMessage,
+        );
         return;
       }
       const projectRef = scopeProjectRef(member.environmentId, member.id);
@@ -585,6 +601,7 @@ function ProjectDetail({
                 key={`${group.projectKey}:${group.displayName}`}
                 size="sm"
                 className="w-full sm:w-64"
+                dir="auto"
                 aria-label={gt`Project name`}
                 disabled={!canEditGroup}
                 defaultValue={group.displayName}

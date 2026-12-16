@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- lays out trees and runs git as a build would, at a fixed time.
+/* oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- lays out trees and runs git as a build would, at a fixed time. */
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

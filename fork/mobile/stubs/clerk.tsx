@@ -2,6 +2,7 @@
 // without a publishable key and a relay address, and neither is ever set; anything that still asks is told "signed out".
 
 export const tokenCache = undefined;
+export const resourceCache = undefined;
 export const getClerkInstance = (): never => {
   throw new Error("There is no account service in this build.");
 };

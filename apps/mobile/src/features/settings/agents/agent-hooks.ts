@@ -11,10 +11,9 @@ import {
   type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 
-import { m } from "../../../i18n/messages";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { useEnvironments } from "../../../state/environments";
 import { environmentPresentations } from "../../../state/presentation";
@@ -64,6 +63,7 @@ export function readSavedAgents(
  */
 export function useAgentCommand() {
   const gt = useGT();
+  const m = useMessages();
   const pendingRef = useRef<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

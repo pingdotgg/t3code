@@ -6,6 +6,7 @@ const path = require("node:path");
 const STAND_INS = {
   "@clerk/expo": "clerk.tsx",
   "@clerk/expo/native-components": "clerk.tsx",
+  "@clerk/expo/resource-cache": "clerk.tsx",
   "@clerk/expo/token-cache": "clerk.tsx",
   "expo-observe": "observe.ts",
   "expo-updates": "updates.ts",

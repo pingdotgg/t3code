@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+/* oxlint-disable effecttsgo/node-builtin-import -- reads root route file and validates host paths synchronously */
 /**
  * A project's agents in its own microVM (fork/adr/0005; FORK.md, "A project's microVM"): the server's AgentScope, with root's
  * route file over it, read at each launch. In a routed project's repository, Invincible-Agent runs in the project's VM, no

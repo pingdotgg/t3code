@@ -1,5 +1,5 @@
-import { msg, plural, part } from "gt-react";
-import { m } from "~/i18n/messages";
+import { useMessages, msg, plural, part } from "gt-react";
+
 import type { ChatComposerProps } from "./ChatComposer";
 import {
   type ComposerContextRecord,
@@ -33,6 +33,7 @@ import { type ReviewCommentContext } from "../../reviewCommentContext";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
+import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { compressImageForStash } from "../../lib/imageCompression";
 import {
   formatInlineContextReference,
@@ -43,6 +44,7 @@ import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 import {
+  asKnownContextRecord,
   isResponseContextRecord,
   previewAnnotationContextRecord,
   reviewCommentContextRecord,
@@ -97,6 +99,7 @@ export interface QueuedMessageStashMove {
  */
 export function useComposerStash(input: {
   readonly environmentId: EnvironmentId;
+  readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly composerDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly promptRef: ChatComposerProps["promptRef"];
   readonly readAttachmentDraft: () => Pick<ComposerThreadDraftState, "images" | "files">;
@@ -135,8 +138,10 @@ export function useComposerStash(input: {
     readonly onMovedToStash: (move: QueuedMessageStashMove) => Promise<boolean>;
   } | null;
 }) {
+  const m = useMessages();
   const {
     environmentId,
+    linkedEnvironments,
     composerDraftTarget,
     promptRef,
     readAttachmentDraft,
@@ -241,6 +246,24 @@ export function useComposerStash(input: {
       });
       return;
     }
+    // Restoring drops a thread this machine cannot read, so keep the entry for one that can.
+    if (
+      menuEntry.records?.some((candidate) => {
+        const record = asKnownContextRecord(candidate);
+        return (
+          record?.kind === "thread" &&
+          record.environmentId !== environmentId &&
+          !linkedEnvironments.has(record.environmentId)
+        );
+      })
+    ) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Stashed thread mentions belong to another environment")),
+        description: m(msg("Restore this prompt in an environment that can read those threads.")),
+      });
+      return;
+    }
     if (refuseRestoreDuringQuestion(menuEntry)) return;
     // Taking the entry now would leave its images nowhere to land once they finish saving.
     const savingImages = usePromptStashStore
@@ -325,7 +348,7 @@ export function useComposerStash(input: {
       restoredPrompt.length === 0
         ? currentPrompt
         : currentPrompt.trim().length
-          ? `${currentPrompt.replace(/\s+$/, "")}\n\n${restoredPrompt}`
+          ? `${currentPrompt.trimEnd()}\n\n${restoredPrompt}`
           : restoredPrompt;
     let promptChanged = nextPrompt !== currentPrompt;
     if (promptChanged) {
@@ -804,7 +827,9 @@ export function useComposerStash(input: {
       const oversizedImageNames: string[] = [];
       const unreadableImageNames: string[] = [];
       for (const image of images) {
-        const result = await compressImageForStash(image.file);
+        const result = await compressImageForStash(image.file, undefined, {
+          resize: readResizeImageAttachments(),
+        });
         if (!result.ok) {
           (result.reason === "too-large" ? oversizedImageNames : unreadableImageNames).push(
             image.name,
@@ -825,6 +850,7 @@ export function useComposerStash(input: {
       const { kept, droppedNames } = partitionStashAttachments(candidateAttachments);
 
       const { attached, durable: imagesDurable } = finalizeStashEntryImages(entryId, {
+        sourceImageIds: images.map((image) => image.id),
         attachments: kept,
         droppedImageNames: [...oversizedImageNames, ...droppedNames],
         unreadableImageNames,
@@ -883,10 +909,10 @@ export function useComposerStash(input: {
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
-    if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
+    if (isCommandPaletteOpen(view) || isRevertingCheckpoint()) return;
     if (isContextMenuOpen() || view.document.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null)
       return;
-    if (!embedded && document.querySelector(OPEN_SHEET_SELECTOR) !== null) return;
+    if (!embedded && view.document.querySelector(OPEN_SHEET_SELECTOR) !== null) return;
     if (embedded && !isSideChatCommandTarget(event.target)) return;
     if (
       event.target instanceof Element &&

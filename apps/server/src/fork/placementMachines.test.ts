@@ -67,7 +67,7 @@ const layerOf = (machines: Record<string, There>, linksOn = true) =>
       getProviders: Effect.succeed([{ instanceId: "ia", driver: "acpRegistry" }] as never),
     }),
     Layer.mock(PeerLinks.PeerLinks)({
-      enabled: Effect.succeed(linksOn),
+      disabled: linksOn ? undefined : "Linked environments are off.",
       list: Effect.succeed(
         Object.keys(machines).map((id) => ({
           environmentId: EnvironmentId.make(id),

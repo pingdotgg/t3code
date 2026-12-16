@@ -1,4 +1,4 @@
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   deriveAvailableInstanceId,
@@ -21,7 +21,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 
-import { m, type MessageResolver } from "../../../i18n/messages";
+import type { MessageResolver } from "../../../i18n/messages";
 
 // The agents a server runs, as the web's agent settings list them (ProviderSettingsPanel), and
 // the settings writes that add, switch and remove them.
@@ -145,7 +145,7 @@ export function agentVersion(
 /** One line on where the agent stands; `ready` lights its dot. Components pass `useMessages()`. */
 export function agentStatus(
   row: Pick<AgentRow, "driver" | "instance" | "provider">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly headline: string;
   readonly ready: boolean;
@@ -302,7 +302,7 @@ export function planAgentCreate(
     readonly name: string;
     readonly shownInstanceId?: ProviderInstanceId;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { readonly mutation: ProviderInstanceMutation } | { readonly error: string } {
   const name = input.name.trim();
   if (name.length === 0) return { error: resolve(msg("Enter a name for this agent.")) };

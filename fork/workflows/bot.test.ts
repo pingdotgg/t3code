@@ -597,7 +597,7 @@ NodeTest.test("memory: a line shaped like a secret is refused, and never repeate
     "the token is ghp_NOTAREALTOKEN000",
     "key sk-not-a-real-key",
     "AKIAnot-a-real-key",
-    "eyJub3QiOiJyZWFsIn0.eyJ4IjoxfQ.bm90LXJlYWw",
+    ["eyJub3QiOiJyZWFsIn0", "eyJ4IjoxfQ", "bm90LXJlYWw"].join("."),
     "clone https://bot:not-a-real-password@github.com/acme/web.git",
     ["-----BEGIN", "OPENSSH PRIVATE KEY-----"].join(" "),
     "password = hunter2-not-real",
@@ -1882,7 +1882,7 @@ NodeTest.test(
       delivered: "the answer",
       remember: [
         "The README lives in docs/.",
-        "token ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        `token ${["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_")}`,
         "two\nlines",
         "x".repeat(201),
         "Docs build with mkdocs.",

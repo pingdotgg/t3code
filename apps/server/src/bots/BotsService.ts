@@ -357,13 +357,14 @@ const make = Effect.gen(function* () {
     rawProject: string,
   ) {
     const target = normalizeProjectPathForComparison(rawProject);
-    const shells = yield* projects
-      .listShells()
-      .pipe(
-        Effect.mapError(
-          () => new BotsRequestError({ message: `Could not look up project ${rawProject}.` }),
-        ),
-      );
+    const shells = yield* projects.listShells().pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("BotsService.findRegisteredProjectShell failed", { cause }),
+      ),
+      Effect.mapError(
+        () => new BotsRequestError({ message: `Could not look up project ${rawProject}.` }),
+      ),
+    );
     return (
       shells.find((shell) => shell.workspaceRoot === rawProject) ??
       shells.find((shell) => normalizeProjectPathForComparison(shell.workspaceRoot) === target) ??
@@ -380,13 +381,14 @@ const make = Effect.gen(function* () {
         message: `No project is registered at ${rawProject}.`,
       });
     }
-    const found = yield* projects
-      .getByWorkspaceRoot(shell.workspaceRoot)
-      .pipe(
-        Effect.mapError(
-          () => new BotsRequestError({ message: `Could not look up project ${rawProject}.` }),
-        ),
-      );
+    const found = yield* projects.getByWorkspaceRoot(shell.workspaceRoot).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("BotsService.resolveRegisteredProject failed", { cause }),
+      ),
+      Effect.mapError(
+        () => new BotsRequestError({ message: `Could not look up project ${rawProject}.` }),
+      ),
+    );
     if (Option.isNone(found)) {
       return yield* new BotsRequestError({
         message: `No project is registered at ${rawProject}.`,
@@ -399,6 +401,9 @@ const make = Effect.gen(function* () {
     instanceId: string,
   ) {
     const allProviders = yield* providers.getProviders.pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("BotsService.resolveProviderDriver failed to read providers", { cause }),
+      ),
       Effect.mapError(
         () => new BotsRequestError({ message: "Could not read configured providers." }),
       ),
@@ -408,6 +413,9 @@ const make = Effect.gen(function* () {
     let acpAgentId: string | null = null;
     if (match.driver === "acpRegistry") {
       const currentSettings = yield* settings.getSettings.pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("BotsService.resolveProviderDriver failed to read settings", { cause }),
+        ),
         Effect.mapError(() => new BotsRequestError({ message: "Could not read server settings." })),
       );
       const entry = currentSettings.providerInstances[match.instanceId];
@@ -428,6 +436,9 @@ const make = Effect.gen(function* () {
     foundProject: Effect.Success<ReturnType<typeof resolveRegisteredProject>>,
   ) {
     const currentSettings = yield* settings.getSettings.pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("BotsService.resolveNonCodexModel failed to read settings", { cause }),
+      ),
       Effect.mapError(() => new BotsRequestError({ message: "Could not read server settings." })),
     );
     const allProviders = yield* providers.getProviders.pipe(Effect.orElseSucceed(() => []));
@@ -472,6 +483,9 @@ const make = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(now);
     const day = dayOf(nowMs);
     const currentSettings = yield* settings.getSettings.pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("BotsService.list failed to read settings", { cause }),
+      ),
       Effect.mapError(() => new BotsRequestError({ message: "Could not read server settings." })),
     );
     const workflowsEnabled = currentSettings.workflowsEnabled;
@@ -626,6 +640,9 @@ const make = Effect.gen(function* () {
     // A server the project doesn't have, or has off, would be skipped at launch without a word: refused here instead.
     if (parsed.bot.tools !== undefined) {
       const currentSettings = yield* settings.getSettings.pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("BotsService.set failed to read settings", { cause }),
+        ),
         Effect.mapError(() => new BotsRequestError({ message: "Could not read server settings." })),
       );
       const servers = resolveProjectSettings(currentSettings, project.id, project).settings
@@ -898,6 +915,9 @@ const make = Effect.gen(function* () {
     }
 
     const currentSettings = yield* settings.getSettings.pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("BotsService.send failed to read settings", { cause }),
+      ),
       Effect.mapError(() => new BotsRequestError({ message: "Could not read server settings." })),
     );
     if (!currentSettings.workflowsEnabled) {

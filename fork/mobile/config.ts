@@ -123,11 +123,13 @@ function plugin(one: Plugin): Plugin {
     case "expo-sharing":
       return NO_GROUP ? [name, { ...options, ios: { enabled: false } }] : one;
     // A launch is the list's own ground, as each existing app's was: nothing on it on the iPhone, the I-beam on Android.
-    case "expo-splash-screen":
+    // Upstream's own iPhone splash (`ios`, T3's mark as its welcome's first frame) goes.
+    case "expo-splash-screen": {
+      const { ios: _ios, ...rest } = options ?? {};
       return [
         name,
         {
-          ...options,
+          ...rest,
           image: icon("blank.png"),
           backgroundColor: "#fcfcfc",
           dark: { image: icon("blank.png"), backgroundColor: "#0a0a0a" },
@@ -138,6 +140,7 @@ function plugin(one: Plugin): Plugin {
           },
         },
       ];
+    }
     // A notification's small icon is the I-beam's silhouette, in the system's colour, as the existing app's was.
     case "expo-notifications": {
       const { color: _color, ...rest } = options ?? {};

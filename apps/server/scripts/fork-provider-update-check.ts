@@ -1,18 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalConsole:off globalJsonInEffect:off - A host-side check that prints a table.
-//
-// Asks a server (a linked machine's, such as the Mac mini) to check each of its installed agents for a newer
-// version, as a provider card's "Check for updates" does (`server.checkProviderUpdate`), and prints what it
-// found. It installs nothing and changes no setting; each check is a version lookup on that machine (npm, brew,
-// mise or the vendor's channel), and the agent's card then offers Update if one is newer.
-//
-// It signs in with a pairing link, which is single-use and names a new client on that server
-// ("provider update check"); revoke it afterwards in that server's Settings. The link is read from the
-// environment or a file and never printed:
-//
-//   INVAPP_PAIRING_URL='https://mini.example:7480/#token=…' node apps/server/scripts/fork-provider-update-check.ts
-//   node apps/server/scripts/fork-provider-update-check.ts --pairing-file ~/pairing.txt [--list-only]
-//
-// Mint a link on that machine with its server's `pair` command (from a checkout: `node apps/server/src/bin.ts pair`).
+/* oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-console -- A host-side check that prints a table. */
+// Asks a server (`server.checkProviderUpdate`) to check installed agents without installing or changing settings.
+// Reads the single-use pairing link from `INVAPP_PAIRING_URL` or `--pairing-file <path>` and never prints it.
+// Usage: `node apps/server/scripts/fork-provider-update-check.ts --pairing-file ~/pairing.txt [--list-only]`
 import * as NodeFS from "node:fs";
 import * as NodeUtil from "node:util";
 import * as Effect from "effect/Effect";

@@ -18,6 +18,7 @@ export function ComposerEditor({
   textStyle,
   contentInsetVertical = 0,
   singleLineCentered: _singleLineCentered,
+  placeholderHint: _placeholderHint,
   mentionsAsText: _mentionsAsText,
   enterBehavior: _enterBehavior,
   readResetGeneration: _readResetGeneration,
@@ -37,7 +38,7 @@ export function ComposerEditor({
       blur: () => inputRef.current?.blur(),
       setSelection: (nextSelection) =>
         inputRef.current?.setSelection(nextSelection.start, nextSelection.end),
-      flushPendingInput: async () => {},
+      flushPendingInput: async () => true,
     }),
     [],
   );

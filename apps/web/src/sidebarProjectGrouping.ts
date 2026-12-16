@@ -7,13 +7,14 @@ import {
   buildProjectGroups,
   derivePhysicalProjectKey,
   isPickableProjectMember,
+  pickableProjectGroups,
   resolveScratchProjectScopeKey,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { msg, type Msg } from "gt-react";
+import { msg, mSource, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "./i18n/messages";
+import type { MessageResolver } from "./i18n/messages";
 import type { Project } from "./types";
 
 export const PROJECT_GROUPING_MODE_LABELS: Record<SidebarProjectGroupingMode, string | Msg> = {
@@ -123,6 +124,26 @@ export function resolveSidebarProjectScopeKeys(input: {
   ];
 }
 
+export function resolveSidebarProjectScope(
+  input: Parameters<typeof resolveSidebarProjectScopeKeys>[0],
+) {
+  const projectScopeKeys = resolveSidebarProjectScopeKeys(input).filter(
+    (key) => !input.groups.some((group) => group.projectKey === key && group.archived),
+  );
+  const projectGroups = pickableProjectGroups(input.groups).filter((group) =>
+    projectScopeKeys.includes(group.projectKey),
+  );
+  const scopedProjectKeys =
+    projectGroups.length === 0
+      ? null
+      : new Set(
+          projectGroups.flatMap((group) =>
+            group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
+          ),
+        );
+  return { projectScopeKeys, projectGroups, scopedProjectKeys };
+}
+
 export function buildPhysicalToLogicalProjectKeyMap(input: {
   projects: ReadonlyArray<Project>;
   settings: ProjectGroupingSettings;
@@ -152,7 +173,7 @@ export function buildSidebarProjectSnapshots(
     isDesktopLocalEnvironment?: (environmentId: EnvironmentId) => boolean;
     isWslEnvironment?: (environmentId: EnvironmentId) => boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): SidebarProjectSnapshot[] {
   return buildProjectGroups(
     {

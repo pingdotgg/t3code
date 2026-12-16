@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+/* oxlint-disable effecttsgo/node-builtin-import -- workflow engine test sets up real git repos on disk */
 // fork/workflows/pr-loop.ts in the real engine: loaded by WorkflowRuntime from a workflows folder, with real git (a bare
 // origin GitHub's address names, reached through a stand-in for ssh), stand-in agents, forge and thread usage. The PR
 // loop has no budget of its own, so it has no spend cap to test; its bounds are the gate's rounds and the stall breaker.

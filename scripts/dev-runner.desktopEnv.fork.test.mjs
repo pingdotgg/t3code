@@ -39,6 +39,11 @@ const launchEnvFor = async (env) => {
       NodeFS: { watch: () => ({ close: () => undefined }) },
       NodeOS: { platform: () => "linux" },
       NodePath,
+      DevAppCleanup: {
+        findDevApps: () => undefined,
+        terminateDevApps: () => undefined,
+        runDevAppCleanup: async () => [],
+      },
       desktopDir: "/repo/apps/desktop",
       resolveDevProtocolClient: () => null,
       resolveElectronLaunchCommand: (args) => ({ electronPath: "electron", args }),

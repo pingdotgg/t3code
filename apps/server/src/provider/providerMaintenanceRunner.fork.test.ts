@@ -1,3 +1,4 @@
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -102,6 +103,7 @@ describe("providerMaintenanceRunner (fork): a check the user asks for", () => {
                   refreshInBackground: Effect.void,
                 }),
                 ProviderInstallationGate.layer,
+                NodeFileSystem.layer,
               ),
             ),
           ),

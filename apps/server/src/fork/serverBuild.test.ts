@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the test lays out .git folders as git leaves them.
+/* oxlint-disable effecttsgo/node-builtin-import -- the test lays out .git folders as git leaves them. */
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

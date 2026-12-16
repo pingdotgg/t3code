@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the test reads the database file's own bytes.
+/* oxlint-disable effecttsgo/node-builtin-import -- the test reads the database file's own bytes. */
 // The owner's memory (fork/workflows/BOTS.md, "Memory"): what bots saw, kept in the workflow store under `memory/`, with
 // no secret ever stored, a delete that leaves nothing behind in the database file, and no agent able to write it.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

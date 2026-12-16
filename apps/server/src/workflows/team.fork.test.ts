@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+/* oxlint-disable effecttsgo/node-builtin-import -- workflow engine test sets up real git repos and temp folders on disk */
 // fork/workflows/team.ts in the real engine: loaded by WorkflowRuntime from a workflows folder, with real git (a bare
 // origin GitHub's address names, reached through a stand-in for ssh), stand-in agents, forge and thread usage.
 import * as NodeChildProcess from "node:child_process";

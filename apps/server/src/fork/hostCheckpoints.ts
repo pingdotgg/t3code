@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+/* oxlint-disable effecttsgo/node-builtin-import -- host checkpoint boundary coordinates routed repo paths directly */
 /**
  * A routed project's checkpoints (fork/adr/0006, PR 2b), in the host's own repository, never in or through the VM's
  * .git. A capture reads the folder as data and imports it (hostRepository.ts), but for what git ignores there; each

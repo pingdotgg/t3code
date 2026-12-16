@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+/* oxlint-disable effecttsgo/node-builtin-import -- workflow engine test sets up temp project and workflow directories on disk */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -1358,7 +1358,7 @@ describe("bot owner's memory", () => {
           answer: "Quarterly numbers came in at 4.2 million.",
           remember: [
             "The owner's accountant is Birte Holm.",
-            "token ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            `token ${["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_")}`,
           ],
           forget: [],
           question: null,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+/* oxlint-disable effecttsgo/node-builtin-import -- VM scope test lays out route files and temp directories on disk */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -50,6 +50,7 @@ const host: AgentScopeShape = {
   wrap: ({ command, args }) => Effect.succeed({ command: `host:${command}`, args: [...args] }),
   oomKilled: () => Effect.succeed(false),
   stop: () => Effect.void,
+  hold: () => Effect.void,
   kill: () => Effect.succeed(false),
   controlGroups: Effect.undefined,
   clear: () => Effect.void,

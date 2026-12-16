@@ -29,7 +29,7 @@ const peer = (capabilities: { readonly launchToolScope?: boolean } | "unreachabl
       }),
     ),
     Layer.mock(PeerLinks.PeerLinks)({
-      enabled: Effect.succeed(true),
+      disabled: undefined,
       resolve: () =>
         capabilities === "unreachable"
           ? Effect.fail(

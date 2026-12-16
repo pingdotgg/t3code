@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+/* oxlint-disable effecttsgo/node-builtin-import -- test writes workflow files and temp project directories on disk */
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -44,10 +44,10 @@ import * as RpcTest from "effect/rpc/RpcTest";
 import { dayOf, projectTag } from "../../../../fork/workflows/lib/bot.mjs";
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import { ClaudeManagedMcpConfig } from "../fork/claudeMcpWall.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
@@ -1100,10 +1100,10 @@ describe("BotsService", () => {
         const replayAdapter = {
           instanceId: roomModel.instanceId,
           driver: ProviderDriverKind.make("claudeAgent"),
-          getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+          getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
           planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
           openSession: () => Effect.die("must never open provider session on keeper-less room"),
-        } as ProviderAdapter.ProviderAdapterV2["Service"];
+        } as ProviderAdapter.ProviderAdapter["Service"];
         const replayDbLayer = SqlitePersistence.layerMemory;
         const orchestratorLayer = Layer.mergeAll(
           replayDbLayer,

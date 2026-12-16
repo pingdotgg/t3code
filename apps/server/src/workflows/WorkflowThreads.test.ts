@@ -34,7 +34,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeManagedMcpConfig } from "../fork/claudeMcpWall.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import * as WorkflowThreads from "./WorkflowThreads.ts";
-import { deriveProviderThread } from "@t3tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 
 let ordinal = 0;
 const turn = (over: Partial<OrchestrationV2ProviderTurn>): OrchestrationV2ProviderTurn => {
@@ -160,7 +160,10 @@ it.effect(
     Effect.gen(function* () {
       // As Claude Code records a turn the API refused (an invalid key), here and on inv2a: failed, no model, every
       // count 0, "partial", and its provider thread still pending, as no native session was ever established.
-      const pendingThread = deriveProviderThread({
+      const ids = yield* IdAllocator.IdAllocatorV2.pipe(
+        Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
+      );
+      const pendingThread = ids.derive.providerThread({
         driver: ProviderDriverKind.make("claudeAgent"),
         nativeThreadId: "pending:run:thread:workflow:abc:ordinal:1",
       });
@@ -195,7 +198,7 @@ it.effect(
         [
           {
             ...refused,
-            providerThreadId: deriveProviderThread({
+            providerThreadId: ids.derive.providerThread({
               driver: ProviderDriverKind.make("claudeAgent"),
               nativeThreadId: "aa730fec-0bdb-40eb-a79b-151e1b012794",
             }),

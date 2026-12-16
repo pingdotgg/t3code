@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+/* oxlint-disable effecttsgo/node-builtin-import -- host git boundary inspects paths and spawns hardened git directly */
 /**
  * The host's git in a repository whose agents run in its microVM (sandbox step 2b; fork/adr/0005). The VM writes the
  * project as the zone's user: all of .git but the config, hooks and info the broker pins read-only. So the host's git

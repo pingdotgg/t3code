@@ -89,6 +89,10 @@ const UPDATE_CHECKS: ReadonlyArray<Rule> = [
     "Layer.provideMerge(ServerSettings.layerTest()),",
     "Layer.provideMerge(ServerSettings.layerTest({ enableProviderUpdateChecks: true })),",
   ],
+  [
+    "Settings.ServerSettingsService.layerTest(),",
+    "Settings.ServerSettingsService.layerTest({ enableProviderUpdateChecks: true }),",
+  ],
 ];
 
 /** A chat's link draws the globe, not Google's icon of its host (`FORK_LINK_FAVICONS`): no image, before or after. */
@@ -152,12 +156,13 @@ export const NAMES: Readonly<Record<string, ReadonlyArray<keyof typeof GROUPS>>>
   "apps/server/src/cloud/bootService.test.ts": ["HOME", "UNIT"],
   "apps/server/src/cloud/selfUpdate.test.ts": ["UNIT"],
   "apps/server/src/device/sshDeviceScript.test.ts": ["HOME"],
-  "apps/server/src/orchestration-v2/ThreadLaunchService.test.ts": ["BRANCHES"],
   "apps/server/src/policy/policyTemplates.test.ts": ["POLICY"],
   "apps/server/src/serverRuntimeState.test.ts": ["HOME", "UNIT"],
   "packages/contracts/src/server.test.ts": ["UPDATE_CHECKS"],
   "apps/server/src/provider/ModelManifest.test.ts": ["UPDATE_CHECKS"],
   "apps/server/src/provider/Drivers/AntigravityDriver.test.ts": ["UPDATE_CHECKS"],
+  "apps/server/src/provider/Drivers/CodexDriver.test.ts": ["UPDATE_CHECKS"],
+  "apps/server/src/provider/providerMaintenanceRunner.test.ts": ["UPDATE_CHECKS"],
   "apps/web/src/components/ChatMarkdown.browser.test.tsx": ["LINK_FAVICONS"],
 };
 

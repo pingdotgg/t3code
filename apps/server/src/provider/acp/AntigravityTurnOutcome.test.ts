@@ -116,6 +116,21 @@ const jsonQuotaError = (metadata: Record<string, string>, compact = false) => {
     `RESOURCE_EXHAUSTED (code 429): Quota exhausted for test model.\u001aHTTP 429 Too Many Requests\n\n${body}\n`,
   );
 };
+// Transport errors trimmed from Antigravity 1.5.27 when a network switch or drop breaks SSE.
+// Protobuf field tag 0x32 ('2') follows the message string directly in the native step blob.
+const NETWORK_BANNER_EOF_ERROR = Buffer.from(
+  'There was a network issue connecting to the server, please try again.\u0012agent executor error: generating and executing: request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": EOF',
+);
+const REQUEST_EOF_ERROR = Buffer.from(
+  'API error (attempt 1): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": EOF2&419c72e6-5854-4d01-8691-a181bc37a8e0-1',
+);
+const STREAM_UNEXPECTED_EOF_ERROR = Buffer.from(
+  "API error (attempt 1): stream reading error: unexpected EOF2'778b0295-6b4e-4b03-b65f-932f3d10dc43-72",
+);
+const STREAM_IDLE_TIMEOUT_ERROR = Buffer.from(
+  "API error (attempt 1): request failed: stream idle timeout (5m0s): context deadline exceeded2(5a73b415-4a99-488e-8134-6f9bbc556d6f-213",
+);
+const UNKNOWN_INTERNAL_ERROR = errorPayload("unexpected planner state transition");
 // The model's reply quoting the agent's quota notice is an ordinary planner response.
 const QUOTED_NOTICE = Buffer.from(
   "Usage Limit Reached\n\nYou have reached your current quota for this period. Your limit will reset in 1 hour.",
@@ -323,6 +338,75 @@ describe("watchAntigravityPromptOutcome", () => {
         ]))?.failure.retryable,
         false,
       );
+      // Mid-turn Go transport drops (EOF, network switches, stream idle timeouts) are retryable
+      // transport errors and auto-resume once the turn has already reached the model.
+      for (const error of [
+        NETWORK_BANNER_EOF_ERROR,
+        REQUEST_EOF_ERROR,
+        STREAM_UNEXPECTED_EOF_ERROR,
+      ]) {
+        assert.deepEqual(
+          yield* turn([
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+            [TOOL, reply],
+            [ERROR_MESSAGE, error],
+          ]),
+          {
+            ...reusable({
+              class: "transport_error",
+              message: "There was a network issue connecting to Antigravity. Retry this turn.",
+              code: "NETWORK_ERROR",
+              retryable: true,
+            }),
+            resumeWith: "continue",
+          },
+        );
+      }
+      // Before the model answered, the turn is not auto-resumed.
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, REQUEST_EOF_ERROR],
+        ]),
+        reusable({
+          class: "transport_error",
+          message: "There was a network issue connecting to Antigravity. Retry this turn.",
+          code: "NETWORK_ERROR",
+          retryable: true,
+        }),
+      );
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [PLANNER_RESPONSE, reply],
+          [ERROR_MESSAGE, STREAM_IDLE_TIMEOUT_ERROR],
+        ]),
+        {
+          ...reusable({
+            class: "transport_error",
+            message:
+              "Antigravity timed out waiting for a response from the server. Retry this turn.",
+            code: "STREAM_IDLE_TIMEOUT",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+        },
+      );
+      // Unrecognized non-HTTP errors still fall back to a generic non-auto-resuming provider error.
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [PLANNER_RESPONSE, reply],
+          [ERROR_MESSAGE, UNKNOWN_INTERNAL_ERROR],
+        ]),
+        reusable({
+          class: "provider_error",
+          message: "Antigravity stopped this turn because of an error.",
+          code: null,
+          retryable: null,
+        }),
+      );
       // A prompt-steer reads its own final step, but the model answering earlier in the turn counts.
       const steered = (
         beforeSteer: ReadonlyArray<readonly [number, Uint8Array]>,
@@ -452,5 +536,80 @@ describe("watchAntigravityPromptOutcome", () => {
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "marks a retired prompt completed only for a final DONE planner response without tool calls",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const sessionId = "b8c4a0d2-3d17-42b0-9a14-0e7d6c5b4a32";
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(conversations, { recursive: true });
+        const varint = (value: number) => {
+          const bytes: number[] = [];
+          let remaining = value;
+          do {
+            let byte = remaining & 0x7f;
+            remaining >>>= 7;
+            if (remaining > 0) byte |= 0x80;
+            bytes.push(byte);
+          } while (remaining > 0);
+          return Buffer.from(bytes);
+        };
+        const protoField = (field: number, body: Uint8Array) =>
+          Buffer.concat([varint((field << 3) | 2), varint(body.length), body]);
+        const finalPlannerPayload = protoField(20, protoField(1, Buffer.from("All done.")));
+        const toolCallPlannerPayload = protoField(
+          20,
+          Buffer.concat([
+            protoField(1, Buffer.from("Running command.")),
+            protoField(7, protoField(1, Buffer.from("call_1"))),
+          ]),
+        );
+        let nextIndex = 0;
+        const runRetired = (steps: ReadonlyArray<readonly [number, number, number, Uint8Array]>) =>
+          Effect.gen(function* () {
+            const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+            const database = new NodeSqlite.DatabaseSync(
+              path.join(conversations, `${sessionId}.db`),
+            );
+            try {
+              database.exec(
+                "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+              );
+              const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)");
+              for (const [type, status, format, payload] of steps) {
+                insert.run(nextIndex++, type, status, format, payload);
+              }
+            } finally {
+              database.close();
+            }
+            return yield* check({ stopReason: "end_turn" }, { retired: true });
+          });
+
+        assert.equal(
+          yield* runRetired([
+            [USER_INPUT, 3, 0, Buffer.from("Continue")],
+            [PLANNER_RESPONSE, 3, 0, finalPlannerPayload],
+          ]),
+          "completed",
+        );
+        assert.isUndefined(
+          yield* runRetired([
+            [USER_INPUT, 3, 0, Buffer.from("Run command")],
+            [PLANNER_RESPONSE, 3, 0, toolCallPlannerPayload],
+          ]),
+          "a DONE planner response that issued tool calls has not finished the turn",
+        );
+        assert.isUndefined(
+          yield* runRetired([
+            [USER_INPUT, 3, 0, Buffer.from("Still thinking")],
+            [PLANNER_RESPONSE, 2, 0, finalPlannerPayload],
+          ]),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

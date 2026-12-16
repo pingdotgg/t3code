@@ -91,7 +91,7 @@ it.effect(
             Layer.mock(ServerEnvironment.ServerEnvironment)({
               getEnvironmentId: Effect.succeed("env-a" as never),
             }),
-            Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(false) }),
+            Layer.mock(PeerLinks.PeerLinks)({ disabled: "Linked environments are off." }),
             Layer.mock(PeerMcpClient.PeerMcpClient)({}),
             Layer.succeed(WorkflowForge, unavailable),
             Layer.mock(ThreadIssueService.ThreadIssueService)({}),

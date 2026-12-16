@@ -1,4 +1,4 @@
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
@@ -16,7 +16,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import { m, type MessageResolver } from "../../../i18n/messages";
+import type { MessageResolver } from "../../../i18n/messages";
 
 // The secret providers a server reads agent variables from, as the web's Secrets settings add and
 // edit them (SecretProviderDialog.logic.ts, BitwardenSecretProvider.logic.ts).
@@ -101,7 +101,7 @@ export interface SecretProviderRow {
 
 export function secretProviderRows(
   providers: SecretProviders,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): SecretProviderRow[] {
   return (Object.entries(providers) as Array<[SecretProviderId, SecretProviderConfig]>).map(
     ([id, provider]) => {
@@ -191,7 +191,7 @@ export function planOnePassword(
   draft: OnePasswordDraft,
   existingIds: ReadonlySet<string>,
   target: SecretProviderTarget,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): SecretProviderPlan<{ readonly name?: string; readonly account?: string }> {
   const name = planName(draft.name, existingIds, target, "one-password", resolve);
   const account = draft.account.trim();
@@ -281,7 +281,7 @@ export function planBitwarden(
   draft: BitwardenDraft,
   existingIds: ReadonlySet<string>,
   target: SecretProviderTarget,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): SecretProviderPlan<{
   readonly name?: string;
   readonly serverUrl?: string;

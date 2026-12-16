@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the stand-in `bws` is a real script in a temp folder.
+/* oxlint-disable effecttsgo/node-builtin-import -- the stand-in `bws` is a real script in a temp folder. */
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";

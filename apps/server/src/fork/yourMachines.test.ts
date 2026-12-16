@@ -9,8 +9,10 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -102,16 +104,33 @@ it.effect(
     ),
 );
 
-it.effect("lists nothing and asks no machine while linked environments is off", () =>
+it.effect("lists nothing and asks no machine while a managed policy switches links off", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const context = yield* layerLinkingEnvironment(here).pipe(Layer.build);
-      const links = Context.get(context, PeerLinks.PeerLinks);
       const onMini = yield* serveApart(mini);
-      yield* linkTo(links, onMini);
-      yield* Context.get(context, ServerSettings.ServerSettingsService).updateSettings({
-        linkedEnvironmentsEnabled: false,
-      });
+      yield* linkTo(Context.get(context, PeerLinks.PeerLinks), onMini);
+      // The same links and secrets, on a server whose policy switches links off.
+      const locked = yield* Layer.build(
+        layerLinkingEnvironment(
+          here,
+          Layer.succeed(
+            ServerSecretStore.ServerSecretStore,
+            Context.get(context, ServerSecretStore.ServerSecretStore),
+          ),
+          Layer.succeed(SqlClient.SqlClient, Context.get(context, SqlClient.SqlClient)),
+          ServerSettings.layerTest(
+            {},
+            {
+              organization: "Example Corp",
+              lockedSettings: [],
+              limits: { linkedEnvironments: false },
+            },
+          ),
+        ),
+      );
+      const links = Context.get(locked, PeerLinks.PeerLinks);
+      expect(links.disabled).toBeDefined();
       const probed = yield* Ref.get(onMini.probes);
 
       expect(yield* YourMachines.list(links, here)).toEqual({ enabled: false, machines: [] });

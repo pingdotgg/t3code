@@ -81,6 +81,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   latestRunCompletedAt: "null",
   latestRunStopRequested: { default: false },
   latestRunBackgroundWake: { default: false },
+  latestRunQuiet: { default: false },
   activeRunId: "null",
   activityRunStartedAt: "null",
   activityRunStatus: "null",
@@ -156,6 +157,7 @@ interface CompiledShellDefaults {
   readonly nullKeys: ReadonlyArray<string>;
   readonly valueDefaults: ReadonlyArray<readonly [string, ScalarDefault]>;
   readonly emptyArrayKeys: ReadonlyArray<string>;
+  readonly policyByKey: ReadonlyMap<string, PolicyEntry>;
 }
 
 function compilePolicyDefaults(
@@ -164,7 +166,9 @@ function compilePolicyDefaults(
   const nullKeys: Array<string> = [];
   const valueDefaults: Array<readonly [string, ScalarDefault]> = [];
   const emptyArrayKeys: Array<string> = [];
+  const policyByKey = new Map<string, PolicyEntry>();
   for (const [key, entry] of Object.entries(policy)) {
+    policyByKey.set(key, entry);
     if (entry === "null") {
       nullKeys.push(key);
     } else if (entry === "empty-array") {
@@ -173,7 +177,7 @@ function compilePolicyDefaults(
       valueDefaults.push([key, entry.default]);
     }
   }
-  return { nullKeys, valueDefaults, emptyArrayKeys };
+  return { nullKeys, valueDefaults, emptyArrayKeys, policyByKey };
 }
 
 const THREAD_SHELL_DEFAULTS = compilePolicyDefaults(THREAD_SHELL_WIRE_POLICY);
@@ -182,18 +186,18 @@ const LINEAGE_NULL_KEYS: ReadonlyArray<keyof ThreadLineageEncoded> = [
   "parentThreadId",
   "relationshipToParent",
 ];
+const LINEAGE_NULL_KEY_SET: ReadonlySet<string> = new Set(LINEAGE_NULL_KEYS);
 
-function compactByDefaults(out: JsonObject, defaults: CompiledShellDefaults): void {
-  for (const key of defaults.nullKeys) {
-    if (out[key] === null) delete out[key];
-  }
-  for (const [key, fallback] of defaults.valueDefaults) {
-    if (out[key] === fallback) delete out[key];
-  }
-  for (const key of defaults.emptyArrayKeys) {
-    const value = out[key];
-    if (Array.isArray(value) && value.length === 0) delete out[key];
-  }
+function isDefaultCompactedValue(
+  key: string,
+  value: unknown,
+  policyByKey: ReadonlyMap<string, PolicyEntry>,
+): boolean {
+  const entry = policyByKey.get(key);
+  if (entry === undefined || entry === "keep" || entry === "derived") return false;
+  if (entry === "null") return value === null;
+  if (entry === "empty-array") return Array.isArray(value) && value.length === 0;
+  return value === entry.default;
 }
 
 function expandByDefaults(row: JsonObject, defaults: CompiledShellDefaults): void {
@@ -209,35 +213,41 @@ function expandByDefaults(row: JsonObject, defaults: CompiledShellDefaults): voi
 }
 
 function compactThreadShell(row: JsonObject): JsonObject {
-  const out: JsonObject = { ...row };
   const itemCount = typeof row.itemCount === "number" ? row.itemCount : 0;
   const updatedAtBaseline = typeof row.settledAt === "string" ? row.settledAt : row.createdAt;
+  const modelSelection = row.modelSelection;
+  const omitProviderInstanceId =
+    isObject(modelSelection) &&
+    typeof modelSelection.instanceId === "string" &&
+    row.providerInstanceId === modelSelection.instanceId;
+  const omitVisibleItemCount = row.visibleItemCount === itemCount;
+  const omitUpdatedAt =
+    typeof updatedAtBaseline === "string" && row.updatedAt === updatedAtBaseline;
 
-  compactByDefaults(out, THREAD_SHELL_DEFAULTS);
-  if (
-    isObject(out.modelSelection) &&
-    typeof out.modelSelection.instanceId === "string" &&
-    out.providerInstanceId === out.modelSelection.instanceId
-  ) {
-    delete out.providerInstanceId;
-  }
-  if (out.visibleItemCount === itemCount) {
-    delete out.visibleItemCount;
-  }
-  if (typeof updatedAtBaseline === "string" && out.updatedAt === updatedAtBaseline) {
-    delete out.updatedAt;
-  }
-  if (isObject(out.lineage)) {
-    const lineage: JsonObject = { ...out.lineage };
-    for (const key of LINEAGE_NULL_KEYS) {
-      if (lineage[key] === null) delete lineage[key];
+  const out: JsonObject = {};
+  const policyByKey = THREAD_SHELL_DEFAULTS.policyByKey;
+  for (const key in row) {
+    if (!Object.hasOwn(row, key)) continue;
+    const value = row[key];
+    if (isDefaultCompactedValue(key, value, policyByKey)) continue;
+    if (key === "providerInstanceId" && omitProviderInstanceId) continue;
+    if (key === "visibleItemCount" && omitVisibleItemCount) continue;
+    if (key === "updatedAt" && omitUpdatedAt) continue;
+    if (key === "lineage" && isObject(value)) {
+      let lineage: JsonObject | undefined;
+      for (const lineageKey in value) {
+        if (!Object.hasOwn(value, lineageKey)) continue;
+        const lineageValue = value[lineageKey];
+        if (lineageValue === undefined) continue;
+        if (lineageValue === null && LINEAGE_NULL_KEY_SET.has(lineageKey)) continue;
+        if (lineageKey === "rootThreadId" && lineageValue === row.id) continue;
+        lineage ??= {};
+        lineage[lineageKey] = lineageValue;
+      }
+      if (lineage !== undefined) out.lineage = lineage;
+      continue;
     }
-    if (lineage.rootThreadId === out.id) delete lineage.rootThreadId;
-    if (Object.keys(lineage).some((key) => lineage[key] !== undefined)) {
-      out.lineage = lineage;
-    } else {
-      delete out.lineage;
-    }
+    out[key] = value;
   }
   return out;
 }
@@ -277,10 +287,15 @@ function expandThreadShell(row: JsonObject): void {
 }
 
 function compactProjectShell(row: JsonObject): JsonObject {
-  const out: JsonObject = { ...row };
-  compactByDefaults(out, PROJECT_SHELL_DEFAULTS);
-  if (typeof out.createdAt === "string" && out.updatedAt === out.createdAt) {
-    delete out.updatedAt;
+  const omitUpdatedAt = typeof row.createdAt === "string" && row.updatedAt === row.createdAt;
+  const out: JsonObject = {};
+  const policyByKey = PROJECT_SHELL_DEFAULTS.policyByKey;
+  for (const key in row) {
+    if (!Object.hasOwn(row, key)) continue;
+    const value = row[key];
+    if (isDefaultCompactedValue(key, value, policyByKey)) continue;
+    if (key === "updatedAt" && omitUpdatedAt) continue;
+    out[key] = value;
   }
   return out;
 }

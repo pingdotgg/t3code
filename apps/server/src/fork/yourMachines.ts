@@ -1,7 +1,7 @@
 /**
  * Your machines (fork): every machine this server links to, its link's record joined with what the
  * machine says of itself. Read only, and it reaches no one but the linked machines, through the
- * links' own probes: nothing at all while linked environments is off.
+ * links' own probes: nothing at all while a managed policy switches links off.
  */
 import type {
   ExecutionEnvironmentDescriptor,
@@ -100,7 +100,8 @@ export const list = Effect.fn("YourMachines.list")(function* (
   links: PeerLinks.PeerLinks["Service"],
   here: ExecutionEnvironmentDescriptor,
 ) {
-  if (!(yield* links.enabled)) return { enabled: false, machines: [] };
+  // Links are on unless a managed policy switches them off (upstream retired the Labs switch).
+  if (links.disabled !== undefined) return { enabled: false, machines: [] };
   const listed = yield* links.list;
   const machines = yield* Effect.forEach(listed, (link) => rowOf(links, here, link), {
     concurrency: "unbounded",

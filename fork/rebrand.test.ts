@@ -75,6 +75,10 @@ const CHANGED: ReadonlyArray<readonly [string, string]> = [
   ["name=T3%20Code&url", "name=Invincible&url"],
   // Never a name somebody else has or could take.
   ['const REPOSITORY = "pingdotgg/t3code";', 'const REPOSITORY = "unset.invalid/app";'],
+  [
+    'feed.owner === "pingdotgg" && feed.repo === "t3code"',
+    'feed.owner === "unset.invalid" && feed.repo === "app"',
+  ],
   ['"sudo npx t3 browser setup"', '"sudo invapp browser setup"'],
   ["return `t3 ${input.subcommand}`;", "return `invapp ${input.subcommand}`;"],
   ["if (command !== `t3 ${subcommand}`)", "if (command !== `invapp ${subcommand}`)"],
@@ -541,17 +545,16 @@ NodeTest.test(
   "the web build words a message before GT's compiler hashes it, as the phone's does",
   () => {
     // GT's compiler is a transform of order "pre", which runs before every plain one, and makes gt`…` a call whose text
-    // the words no longer find. Ours is "pre" too, and listed before it.
+    // the words no longer find. Ours is "pre" too, and listed before it (the build imports the compiler where it lists it).
     NodeAssert.equal(rebrandPlugin().transform.order, "pre");
     const config = NodeFS.readFileSync(
       NodePath.join(import.meta.dirname, "..", "apps", "web", "vite.config.ts"),
       "utf8",
     );
     const ours = config.indexOf("rebrandPlugin()");
-    NodeAssert.ok(
-      ours !== -1 && ours < config.indexOf("gtCompiler()"),
-      "the rebrand is listed before GT's compiler",
-    );
+    const theirs = config.indexOf('import("@generaltranslation/compiler")');
+    NodeAssert.ok(theirs !== -1, "the web build lists GT's compiler");
+    NodeAssert.ok(ours !== -1 && ours < theirs, "the rebrand is listed before GT's compiler");
   },
 );
 
@@ -585,7 +588,15 @@ NodeTest.test(
     NodeAssert.match(esBuilt, /Concede a Invincible acceso total al disco/);
     NodeAssert.doesNotMatch(plBuilt, /działan Invincible|\b[Aa]n Invincible\b/);
     NodeAssert.match(plBuilt, /działa Invincible/);
-    NodeAssert.match(plBuilt, /, a Invincible się z niego wylogowuje/);
+    // Polish "a" ("and") before the name stays "a". Upstream's catalog no longer has a line that shows it, so the line
+    // is held here.
+    NodeAssert.match(
+      rebrand(
+        '  "b8754f7527d78d38": "Agenci przestają go dostawać od T3 Code, a T3 Code się z niego wylogowuje.",\n',
+        plPath,
+      ),
+      /, a Invincible się z niego wylogowuje/,
+    );
     // Applies across mobile and desktop non-English catalogs too.
     for (const rel of [
       "apps/mobile/src/i18n/translations/es.json",
@@ -1392,10 +1403,11 @@ NodeTest.test("every t3_* MCP tool and presentation entry rebrands to inv_*", ()
 
   const presentationPath = NodePath.join(ROOT, "packages/shared/src/t3McpToolPresentation.ts");
   const presentationSource = NodeFS.readFileSync(presentationPath, "utf8");
-  const tableMatch = /const T3_MCP_TOOLS[\s\S]*?export const T3_MCP_TOOL_NAMES/.exec(
+  // The table is T3_MCP_TOOL_DEFINITIONS; T3_MCP_TOOLS only names it.
+  const tableMatch = /const T3_MCP_TOOL_DEFINITIONS = \{[\s\S]*?\} satisfies /.exec(
     presentationSource,
   );
-  NodeAssert.ok(tableMatch, "T3_MCP_TOOLS table must exist");
+  NodeAssert.ok(tableMatch, "T3_MCP_TOOL_DEFINITIONS table must exist");
   const presentedTools = [...tableMatch[0].matchAll(/^\s+(t3_[a-z0-9_]+):/gm)].map(
     (match) => match[1]!,
   );

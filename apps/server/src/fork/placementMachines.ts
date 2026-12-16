@@ -217,7 +217,7 @@ export const make = Effect.gen(function* () {
     timeout: Duration.Input = MACHINE_TIMEOUT,
   ) {
     const self = yield* here(input.project, input.instanceId);
-    if (!(yield* links.enabled)) return [self];
+    if (links.disabled !== undefined) return [self];
     const listed = yield* links.list.pipe(Effect.orElseSucceed(() => []));
     const key = (yield* identities.resolve(input.project))?.canonicalKey ?? null;
     const driver = yield* agentHere(input.instanceId);

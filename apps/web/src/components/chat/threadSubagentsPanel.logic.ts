@@ -126,10 +126,12 @@ export function hasActiveFamilySubagents(input: {
 /**
  * Stable key and active-id key representing the thread's subagents for proactive panel tracking.
  * Excludes workflow member threads (covered by their workflow id) and idle non-projected shells.
+ * A child's key and its records (spawn plus each follow-up) share one `|`-joined entry, which
+ * counts as already offered when any of its members was.
  */
 export function deriveProactiveSubagentsKey(input: {
   readonly subagents: ReadonlyArray<
-    Pick<OrchestrationV2Subagent, "id" | "childThreadId" | "status" | "workflow">
+    Pick<OrchestrationV2Subagent, "id" | "childThreadId" | "remoteChild" | "status" | "workflow">
   >;
   readonly childSubagentShells: ReadonlyArray<
     Pick<OrchestrationV2ThreadShell, "id" | "activityRunStatus" | "status">
@@ -141,12 +143,12 @@ export function deriveProactiveSubagentsKey(input: {
 } {
   const keys = new Set<string>();
   const activeIds = new Set<string>();
+  const childRecords = new Map<string, { ids: string[]; active: boolean }>();
   const projectedChildThreadIds = new Set<ThreadId>();
   const activeShellIds = new Set(
     input.childSubagentShells.filter(isSubagentShellActive).map((shell) => shell.id),
   );
   for (const subagent of input.subagents) {
-    keys.add(subagent.id);
     if (subagent.childThreadId !== null) projectedChildThreadIds.add(subagent.childThreadId);
     const workflowAgents = subagent.workflow?.agents ?? [];
     for (const agent of workflowAgents) {
@@ -158,13 +160,27 @@ export function deriveProactiveSubagentsKey(input: {
         (agent) =>
           agent.childThreadId != null && activeShellIds.has(agent.childThreadId as ThreadId),
       );
-    if (
+    const active =
       isOrchestrationV2WorkActive(subagent.status) ||
       shellActive ||
-      input.reopenedRemoteTaskIds?.has(subagent.id) === true
-    ) {
-      activeIds.add(subagent.id);
+      input.reopenedRemoteTaskIds?.has(subagent.id) === true;
+    const childKey = subagentChildKey(subagent);
+    const groupKey = childKey ?? subagent.id;
+    const records = childRecords.get(groupKey);
+    if (records === undefined) {
+      childRecords.set(groupKey, {
+        ids: childKey === null ? [subagent.id] : [childKey, subagent.id],
+        active,
+      });
+    } else {
+      records.ids.push(subagent.id);
+      records.active ||= active;
     }
+  }
+  for (const records of childRecords.values()) {
+    const entry = records.ids.toSorted().join("|");
+    keys.add(entry);
+    if (records.active) activeIds.add(entry);
   }
   for (const shell of input.childSubagentShells) {
     if (!projectedChildThreadIds.has(shell.id) && activeShellIds.has(shell.id)) {
@@ -177,4 +193,12 @@ export function deriveProactiveSubagentsKey(input: {
     key: keys.size === 0 ? null : [...keys].sort().join(","),
     activeKey: activeIds.size === 0 ? null : [...activeIds].sort().join(","),
   };
+}
+
+function subagentChildKey(
+  subagent: Pick<OrchestrationV2Subagent, "childThreadId" | "remoteChild">,
+): string | null {
+  if (subagent.childThreadId !== null) return `thread:${subagent.childThreadId}`;
+  const remote = subagent.remoteChild;
+  return remote === undefined ? null : `remote:${remote.environmentId}:${remote.threadId}`;
 }

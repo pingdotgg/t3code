@@ -34,6 +34,10 @@ const ADDRESSES: ReadonlyArray<readonly [RegExp, string]> = [
   // The bare name, which code puts behind `https://github.com/`: an account's name has no dot, so nobody can ever own this
   // one. (`invincible` is somebody's.)
   [/pingdotgg\/t3code/g, `${NOWHERE}/app`],
+  [
+    /feed\.owner === "pingdotgg" && feed\.repo === "t3code"/g,
+    `feed.owner === "${NOWHERE}" && feed.repo === "app"`,
+  ],
   // Upstream's audio.cpp, whose releases hold the library, eSpeak's data and the voice clips its read aloud downloads: the
   // fork has no voice (FORK.md). The name alone is a model file's id there, kept as the folder it is cached under.
   [/github\.com\/pingdotgg\/audio\.cpp/g, NOWHERE],
@@ -92,7 +96,7 @@ export const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/(?<![A-Za-z0-9])t3-code(?![a-z])/g, "invincible"],
   // Named one by one: `t3_write_pty` is an import of the compiled terminal, and must stay.
   [
-    /(?<![A-Za-z0-9])t3_(?=(?:attachment|background|code|environment|feedback|mcp|pending|preview|project|queue|submit|theme|thread|workflow|worktree)(?:_|\b))/g,
+    /(?<![A-Za-z0-9])t3_(?=(?:attachment|background|code|environment|feedback|mcp|pending|preview|project|queue|submit|theme|thread|widget|workflow|worktree)(?:_|\b))/g,
     "inv_",
   ],
   [/(?<![A-Za-z0-9.])t3\.json\b/g, "invincible.json"],
