@@ -10,9 +10,6 @@ import {
   wallRefusalReason,
 } from "../../../../fork/workflows/lib/bot.mjs";
 import { ClaudeManagedMcpConfig } from "./claudeMcpWall.ts";
-import { loadCaller } from "../mcp/threadAccess.ts";
-import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 // A tool wall lives in a thread's own switches, under names no server can have (they start with a letter), so
@@ -113,53 +110,11 @@ export const refuseLimitedThread = (
       )
     : Effect.void;
 
-const startsUnwalled = (what: string) =>
+export const startsUnwalled = (what: string) =>
   new OrchestratorMcpFailure({
     code: "capability_denied",
     message: `This thread's MCP servers were limited when it started, so it can't ${what}: that would run without its limit.`,
   });
-
-/**
- * `schedule_task` from a walled thread: only a task bound to the thread itself, which keeps its wall. A saved task
- * carries no switches, so one that starts a new thread would start it unwalled. Changing or deleting a saved task (the
- * owner's, as likely as its own) is refused.
- */
-export const refuseLimitedSchedule = Effect.fn("botTools.refuseLimitedSchedule")(function* (
-  input:
-    | {
-        readonly bindToCurrentThread?: boolean | undefined;
-        readonly projectId?: string | undefined;
-      }
-    | "update"
-    | "delete",
-) {
-  const { caller } = yield* loadCaller();
-  if (caller === undefined || !isWalled(caller.toolOverrides)) return;
-  if (
-    input === "update" ||
-    input === "delete" ||
-    input.bindToCurrentThread === false ||
-    (input.projectId !== undefined && input.projectId !== caller.projectId)
-  )
-    return yield* startsUnwalled(
-      "schedule a task that starts a new thread, or change or delete a saved one",
-    );
-});
-
-/** Work a walled thread sends to a linked machine starts there with no wall, so it isn't sent. */
-export const refuseLimitedRemote = Effect.fn("botTools.refuseLimitedRemote")(function* (
-  scope: McpInvocationContext.McpInvocationScope,
-  environmentId: string | undefined,
-) {
-  if (
-    environmentId === undefined ||
-    PeerForwarding.remoteTarget(scope, environmentId as never) === undefined
-  )
-    return;
-  const { caller } = yield* loadCaller();
-  if (caller !== undefined && isWalled(caller.toolOverrides))
-    return yield* startsUnwalled("start work on a linked machine");
-});
 
 /** A thread-starting call a walled thread would forward to a linked machine, refused before it leaves. */
 export const refuseLimitedForward = (

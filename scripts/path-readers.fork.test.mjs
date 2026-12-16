@@ -13,7 +13,7 @@ const ROOT = NodePath.join(import.meta.dirname, "..");
 
 it("a changed file selects the tests that read it by path", () => {
   const selected = pathReaderTests(ROOT, ["apps/desktop/scripts/dev-electron.mjs"]);
-  assert.include(selected, "apps/desktop/scripts/electron-launcher.test.mjs");
+  assert.include(selected, "scripts/dev-runner.desktopEnv.fork.test.mjs");
   assert.notInclude(selected, "apps/desktop/scripts/dev-electron.mjs");
 });
 

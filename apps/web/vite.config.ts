@@ -566,7 +566,7 @@ export default defineConfig(({ command, mode }) => {
         },
       },
     },
-    worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
+    worker: { format: "es", plugins: () => [rebrandPlugin(), wholeCjkFontsOnlyPlugin()] },
     test: {
       // A test that blocks its tab never times out; this fails the run naming the file instead.
       reporters: [...configDefaults.reporters, new StalledTestReporter()],

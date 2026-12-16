@@ -492,21 +492,37 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   // those files whether or not they exist yet; when it cannot, misses keep the short TTL.
   const sharedConfigFiles = yield* Effect.cached(
     Effect.gen(function* () {
+      // The fork's: in a repository whose agents run in its microVM, git hardened, or refused (fork/hostGit.ts).
+      const hostGit = yield* HostGit.routing(
+        (
+          input: ProcessRunner.ProcessRunInput & {
+            readonly operation: string;
+            readonly cwd: string;
+          },
+        ) => processRunner.run(input),
+        gitConfigEnv,
+      );
       const env = gitEnv(yield* HostProcess.Platform);
+      const spawnFolder = yield* HostProcess.WorkingDirectory;
       const [global, system] = yield* Effect.forEach(
         ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"],
         (name) =>
-          processRunner
-            .run({ command: "git", args: ["var", name], env, timeoutBehavior: "timedOutResult" })
-            .pipe(
-              // Exits 1 when the source is disabled, such as with GIT_CONFIG_NOSYSTEM.
-              Effect.map((result) =>
-                result.code === 0 || result.code === 1
-                  ? result.stdout.split("\n").filter((line) => line.length > 0)
-                  : undefined,
-              ),
-              Effect.orElseSucceed(() => undefined),
+          hostGit({
+            operation: "RepositoryIdentityResolver.sharedConfigFiles",
+            cwd: spawnFolder,
+            command: "git",
+            args: ["var", name],
+            env,
+            timeoutBehavior: "timedOutResult",
+          }).pipe(
+            // Exits 1 when the source is disabled, such as with GIT_CONFIG_NOSYSTEM.
+            Effect.map((result) =>
+              result.code === 0 || result.code === 1
+                ? result.stdout.split("\n").filter((line) => line.length > 0)
+                : undefined,
             ),
+            Effect.orElseSucceed(() => undefined),
+          ),
         { concurrency: "unbounded" },
       );
       const files = global && system ? [...global, ...system] : undefined;

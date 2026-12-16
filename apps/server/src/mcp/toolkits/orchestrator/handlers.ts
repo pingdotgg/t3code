@@ -13,7 +13,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
-import { refuseLimitedRemote, refuseLimitedSchedule } from "../../../fork/botTools.ts";
+import { refuseLimitedRemote, refuseLimitedSchedule } from "../../../fork/botToolsMcp.ts";
 
 // A linked machine with Thread groups on answers with groups; this machine's setting still decides.
 const groupsHidden = Effect.map(

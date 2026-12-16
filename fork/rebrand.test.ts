@@ -75,6 +75,10 @@ const CHANGED: ReadonlyArray<readonly [string, string]> = [
   ["name=T3%20Code&url", "name=Invincible&url"],
   // Never a name somebody else has or could take.
   ['const REPOSITORY = "pingdotgg/t3code";', 'const REPOSITORY = "unset.invalid/app";'],
+  [
+    'feed.owner === "pingdotgg" && feed.repo === "t3code"',
+    'feed.owner === "unset.invalid" && feed.repo === "app"',
+  ],
   ['"sudo npx t3 browser setup"', '"sudo invapp browser setup"'],
   ["return `t3 ${input.subcommand}`;", "return `invapp ${input.subcommand}`;"],
   ["if (command !== `t3 ${subcommand}`)", "if (command !== `invapp ${subcommand}`)"],

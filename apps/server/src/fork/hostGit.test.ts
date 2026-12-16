@@ -1500,7 +1500,7 @@ describe("every git the server spawns goes through fork/hostGit.ts", () => {
     assert.include(host, "process: { run: process.run },");
     assert.match(
       source("apps/server/src/vcs/GitVcsDriverCore.ts"),
-      /const placed = yield\* HostGit\.placeDriverCall\([\s\S]{0,200}?resolveSpawnCommand\("git", \[\], \{ env: placed\.env \}\)[\s\S]{0,600}?ChildProcess\.make\(executable, placed\.args, \{\s*cwd: commandInput\.cwd,\s*env: placed\.env,/,
+      /const placed = yield\* HostGit\.placeDriverCall\([\s\S]{0,200}?resolveSpawnCommand\("git", \[\], \{ env: placed\.env \}\)[\s\S]{0,900}?\.\.\.placed\.args[\s\S]{0,120}?: \[executable, placed\.args\][\s\S]{0,160}?ChildProcess\.make\(spawnCommand, spawnCommandArgs, \{\s*cwd: commandInput\.cwd,\s*env: placed\.env,/,
     );
     assert.match(
       source("apps/server/src/sourceControl/SourceControlDiscovery.ts"),
