@@ -67,7 +67,7 @@ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import {
   isLinkedWorktree,
-  REMOVAL_LEFTOVER_NAME,
+  REMOVAL_LEFTOVER_SUFFIX,
   removeLeftoverFolder,
   removeLinkedWorktree,
   WORKTREE_REMOVE_TIMEOUT_MS,
@@ -604,15 +604,9 @@ const make = Effect.gen(function* () {
     return false;
   });
 
-  const reportOrphanWorktrees = Effect.fn("StorageCleanup.reportOrphanWorktrees")(function* (
-    roots: ReadonlyArray<string>,
-    projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
-    entries: StorageCleanupReportEntry[],
-    scratchRoot: string | null,
-    trigger: StorageCleanupReport["trigger"],
-  ) {
-    // Matches orchestration_v2_projection_threads_worktree_path_idx (migration 089).
-    const rows = yield* sql<{ worktreePath: string }>`
+  // Deleted threads too. Matches orchestration_v2_projection_threads_worktree_path_idx (migration 089).
+  const recordedWorktreePaths = () =>
+    sql<{ worktreePath: string }>`
       SELECT DISTINCT
         CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END
           AS "worktreePath"
@@ -620,6 +614,15 @@ const make = Effect.gen(function* () {
       WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END
         IS NOT NULL
     `.pipe(NodeSqliteClient.readOnly);
+
+  const reportOrphanWorktrees = Effect.fn("StorageCleanup.reportOrphanWorktrees")(function* (
+    roots: ReadonlyArray<string>,
+    projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
+    entries: StorageCleanupReportEntry[],
+    scratchRoot: string | null,
+    trigger: StorageCleanupReport["trigger"],
+  ) {
+    const rows = yield* recordedWorktreePaths();
     const referenced = new Set<string>();
     for (const row of rows) {
       const resolved = path.resolve(row.worktreePath);
@@ -1412,8 +1415,12 @@ const make = Effect.gen(function* () {
         );
       // A bare repository keeps HEAD at its top.
       if ((yield* entry(path.join(folder, "HEAD"))) !== null) return true;
-      for (const child of yield* fs.readDirectory(folder))
-        if ((yield* entry(path.join(folder, child, ".git"))) !== null) return true;
+      for (const child of yield* fs.readDirectoryEntries(folder))
+        if (
+          child.type === "Directory" &&
+          (yield* entry(path.join(folder, child.name, ".git"))) !== null
+        )
+          return true;
       const gitPath = path.join(folder, ".git");
       const gitType = yield* entry(gitPath);
       if (gitType === null) return false;
@@ -1440,26 +1447,57 @@ const make = Effect.gen(function* () {
     now: number,
     entries: StorageCleanupReportEntry[],
   ) {
-    const folders = (parent: string) =>
-      fs.readDirectoryEntries(parent).pipe(
-        Effect.map((children) =>
-          children
-            .filter((child) => child.type === "Directory")
-            .map((child) => path.join(parent, child.name)),
-        ),
-        Effect.orElseSucceed((): string[] => []),
-      );
-    const isLeftover = (folder: string) => REMOVAL_LEFTOVER_NAME.test(path.basename(folder));
-    // Worktrees are <root>/<repository>/<branch> or explicitly <root>/<name>.
-    const leftovers: string[] = [];
-    for (const root of roots)
-      for (const folder of yield* folders(root))
-        if (isLeftover(folder)) leftovers.push(folder);
-        else leftovers.push(...(yield* folders(folder)).filter(isLeftover));
-    for (const leftover of leftovers) {
+    // Only beside a checkout T3 recorded: a folder elsewhere with the same name is someone's data.
+    const checkouts = yield* Effect.all([recordedWorktreePaths(), taskFolders.list]).pipe(
+      Effect.map(([threads, tasks]) => [
+        ...threads.map((row) => row.worktreePath),
+        ...tasks.flatMap((taskFolder) => [
+          taskFolder.projectPath,
+          ...taskFolder.repositories.map((repository) => repository.worktreePath),
+        ]),
+      ]),
+      Effect.tapError((error) =>
+        Effect.logWarning("storage cleanup could not read the recorded worktrees", { error }),
+      ),
+      Effect.orElseSucceed((): string[] => []),
+    );
+    const namesByParent = new Map<string, { parent: string; names: Set<string> }>();
+    for (const checkout of checkouts) {
+      // Touching a WSL share from Windows goes through WSL, and opens its install prompt once WSL is removed.
+      if (isWslSharePath(checkout)) continue;
+      const worktreePath = path.resolve(checkout);
+      const parent = path.dirname(worktreePath);
+      const group = namesByParent.get(pathKey(parent)) ?? { parent, names: new Set<string>() };
+      group.names.add(path.basename(worktreePath));
+      namesByParent.set(pathKey(parent), group);
+    }
+    const leftovers: Array<{ leftover: string; worktreePath: string }> = [];
+    for (const { parent: recordedParent, names } of namesByParent.values()) {
+      const parent = yield* fs.realPath(recordedParent).pipe(Effect.orElseSucceed(() => null));
+      if (
+        parent === null ||
+        !roots.some((root) => pathKey(root) === pathKey(parent) || inside(root, parent))
+      )
+        continue;
+      for (const child of yield* fs
+        .readDirectoryEntries(parent)
+        .pipe(Effect.orElseSucceed(() => []))) {
+        if (child.type !== "Directory") continue;
+        const name = [...names].find(
+          (name) =>
+            child.name.startsWith(name) &&
+            REMOVAL_LEFTOVER_SUFFIX.test(child.name.slice(name.length)),
+        );
+        if (name !== undefined)
+          leftovers.push({
+            leftover: path.join(parent, child.name),
+            worktreePath: path.join(parent, name),
+          });
+      }
+    }
+    for (const { leftover, worktreePath } of leftovers) {
       // While the worktree is still there, its move or rollback was cut off and the leftover can
       // hold the only copy of some of its files.
-      const worktreePath = leftover.slice(0, leftover.lastIndexOf(".removing-"));
       if (yield* fs.exists(worktreePath).pipe(Effect.orElseSucceed(() => true))) continue;
       const modified = yield* fs.stat(leftover).pipe(
         Effect.map((info) => Option.getOrNull(info.mtime)?.getTime() ?? 0),

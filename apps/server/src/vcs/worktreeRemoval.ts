@@ -53,7 +53,7 @@ export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(fu
 });
 
 /** `removeWorktreeContents` names its aside `<worktree>.removing-` plus `mkdtemp`'s 6 characters. */
-export const REMOVAL_LEFTOVER_NAME = /^.+\.removing-[A-Za-z0-9]{6}$/;
+export const REMOVAL_LEFTOVER_SUFFIX = /^\.removing-[A-Za-z0-9]{6}$/;
 
 /**
  * Removing a worktree with `node_modules` in the server process would stall its other file I/O
