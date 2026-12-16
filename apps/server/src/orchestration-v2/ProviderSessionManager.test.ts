@@ -2512,6 +2512,96 @@ it.effect.each([
     }),
 );
 
+it.effect.each(["fails", "hangs", "resumes"] as const)(
+  "ProviderSessionManagerV2 retries an idle unload that $0 unless the thread resumes",
+  (failure) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const attempts = yield* Ref.make(0);
+      const beforeUnload = Ref.updateAndGet(attempts, (count) => count + 1).pipe(
+        Effect.flatMap((count) =>
+          count > 1
+            ? Effect.void
+            : failure === "hangs"
+              ? Effect.never
+              : Effect.die("unload refused"),
+        ),
+      );
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-idle-unload-retry");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const resume = runtime.resumeThread({
+          providerThread,
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* resume;
+        const subscription = yield* runtime.subscribeEvents!;
+        yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId: providerThread.id,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: "native-retry-turn",
+          }),
+          runOrdinal: 1,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* subscription.events.pipe(Stream.runHead);
+
+        yield* TestClock.adjust("1 second");
+        assert.equal(yield* Ref.get(attempts), 1);
+        if (failure === "hangs") yield* TestClock.adjust("10 seconds");
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, []);
+        if (failure === "resumes") yield* resume;
+        yield* TestClock.adjust("1 second");
+        assert.equal(yield* Ref.get(attempts), failure === "resumes" ? 1 : 2);
+        assert.deepEqual(
+          (yield* Ref.get(state)).unloadedNativeThreadIds,
+          failure === "resumes" ? [] : ["native-thread"],
+        );
+        yield* TestClock.adjust("1 second");
+        assert.equal(yield* Ref.get(attempts), failure === "resumes" ? 1 : 2);
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+      });
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1000,
+            beforeUnload,
+            hasPendingBackgroundWork: Effect.succeed(true),
+          }),
+        ),
+      );
+    }),
+);
+
 it.effect(
   "ProviderSessionManagerV2 rejects a second thread when the provider runtime is exclusive",
   () =>

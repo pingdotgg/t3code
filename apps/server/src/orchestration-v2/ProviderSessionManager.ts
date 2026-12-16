@@ -2682,7 +2682,6 @@ export const layerWithOptions = (
                     return [null, current];
                   }
                   const idleThreadUnloads = new Map(latest.idleThreadUnloads);
-                  idleThreadUnloads.delete(input.providerThreadId);
                   // A native thread a fresh session replaced is not what the app thread has loaded.
                   const isCurrent = isLoadKeyFor(
                     latest.loadedProviderThreadKeyByThread.get(input.threadId),
@@ -2707,7 +2706,7 @@ export const layerWithOptions = (
                   providerThread: pending.providerThread,
                   archive: archiveThread,
                 }).pipe(Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS));
-              yield* unload(archive).pipe(
+              return yield* unload(archive).pipe(
                 // A failed or timed-out archive may have left the thread loaded.
                 Effect.catch((cause) =>
                   archive
@@ -2725,12 +2724,14 @@ export const layerWithOptions = (
                     if (latest?.runtime !== entry.runtime || !unloadsLoadedThread) {
                       return [false, current] as const;
                     }
+                    const idleThreadUnloads = new Map(latest.idleThreadUnloads);
+                    idleThreadUnloads.delete(input.providerThreadId);
                     // Session updates go to every attached thread, so a shared process that kept
                     // its finished threads attached wrote each update once per thread ever run.
                     const detach =
                       latest.supportsMultipleProviderThreads &&
                       !latest.loadedProviderThreadKeyByThread.has(input.threadId) &&
-                      ![...latest.idleThreadUnloads.values()].some(
+                      ![...idleThreadUnloads.values()].some(
                         (other) => other.threadId === input.threadId,
                       );
                     const attachedThreadIds = new Set(latest.attachedThreadIds);
@@ -2740,6 +2741,7 @@ export const layerWithOptions = (
                       new Map(current).set(key, {
                         ...latest,
                         attachedThreadIds,
+                        idleThreadUnloads,
                       }),
                     ] as const;
                   }),
@@ -2752,16 +2754,16 @@ export const layerWithOptions = (
                       })
                     : Effect.void,
                 ),
+                Effect.as("unloaded" as const),
                 Effect.catchCause((cause) =>
                   Effect.logWarning("orchestration-v2.driver-session.idle-unload-failed", {
                     providerSessionId: input.providerSessionId,
                     threadId: input.threadId,
                     providerThreadId: pending.providerThread.id,
                     cause,
-                  }),
+                  }).pipe(Effect.as("deferred" as const)),
                 ),
               );
-              return "unloaded" as const;
             }),
           );
           // Native subagent threads hold their own MCP servers until unloaded; outside the
@@ -2786,7 +2788,7 @@ export const layerWithOptions = (
               });
             }
           }
-          if (outcome === "retry") return "retry";
+          if (outcome === "retry" || outcome === "deferred") return "retry";
         },
       );
 
