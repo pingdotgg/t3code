@@ -4838,7 +4838,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const extension = attachmentFileExtension(attachment.name);
             if (!codexAudioExtensions.has(extension)) continue;
             sendAudio ??=
-              adapterOptions.resolveRuntime === undefined &&
+              codexConnectionMode(adapterOptions.settings) !== "chatgpt" &&
               adapterOptions.models !== undefined &&
               (yield* adapterOptions.models).some(
                 (candidate) => candidate.slug === model && candidate.supportsAudioInput,

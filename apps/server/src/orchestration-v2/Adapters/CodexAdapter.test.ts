@@ -647,6 +647,8 @@ const deriveCodexTurnId = (nativeTurnId: string) =>
 const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(function* (
   options: {
     readonly scenario?: string;
+    readonly settings?: CodexSettings;
+    readonly resolveRuntime?: CodexAdapter.CodexAdapterOptions["resolveRuntime"];
     readonly client?: FakeCodexClientOptions;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
@@ -673,9 +675,10 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     : baseServerConfig;
   const adapter = yield* CodexAdapter.makeCodexAdapter({
     instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
-    settings: DEFAULT_CODEX_SETTINGS,
+    settings: options.settings ?? DEFAULT_CODEX_SETTINGS,
     environment: {},
     clientFactory: { open: () => Effect.succeed(fake.client) },
+    ...(options.resolveRuntime === undefined ? {} : { resolveRuntime: options.resolveRuntime }),
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     ...(options.models === undefined ? {} : { models: options.models }),
@@ -2454,6 +2457,64 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         assert.deepEqual(
           audioItems.map((item) => item.path),
           [wavPath, otherPath].slice(0, native),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { connectionMode: "existing" as const, expected: 1 },
+    { connectionMode: "chatgpt" as const, expected: 0 },
+  ])(
+    "gates native audio by connectionMode ($connectionMode) even when resolveRuntime is provided",
+    ({ connectionMode, expected }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+        const wav = {
+          type: "file",
+          id: "voice",
+          name: "note.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 46,
+        } as const;
+        const wavPath = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
+        const header = Buffer.from(
+          "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+          "hex",
+        );
+        header.writeUInt32LE(38, 4);
+        header.writeUInt32LE(2, 40);
+        yield* fs.writeFile(wavPath, header);
+        yield* fs.truncate(wavPath, 46);
+        const settings = { ...DEFAULT_CODEX_SETTINGS, connectionMode };
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: `codex-audio-mode-${connectionMode}`,
+          attachmentsDir,
+          settings,
+          resolveRuntime: Effect.succeed({
+            config: settings,
+            environment: {},
+            revision: `rev-${connectionMode}`,
+          }),
+          models: Effect.succeed([
+            {
+              slug: CODEX_TEST_MODEL_SELECTION.model,
+              name: "Test model",
+              isCustom: false,
+              capabilities: null,
+              supportsAudioInput: true,
+            },
+          ]),
+        });
+        yield* thread.turn("", { attachments: [wav] });
+        const turnStart = controller.requests().find((request) => request.method === "turn/start")
+          ?.params as {
+          readonly input?: ReadonlyArray<{ readonly type?: string; readonly path?: string }>;
+        };
+        const audioItems = (turnStart?.input ?? []).filter((item) => item.type === "localAudio");
+        assert.deepEqual(
+          audioItems.map((item) => item.path),
+          expected === 1 ? [wavPath] : [],
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
