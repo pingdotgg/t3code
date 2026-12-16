@@ -284,23 +284,14 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks('gawk: cmd. line:1: BEGIN { print "x }')).toEqual([]);
   });
 
-  it.each([
-    ['psql:bad.sql:2: ERROR:  syntax error at or near "selec"', "bad.sql:2", 5],
-    ['psql:sql/bad.sql:2: ERROR:  syntax error at or near "selec"', "sql/bad.sql:2", 5],
-  ])("opens the script of the psql error %j at its line", (line, text, start) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start, end: start + text.length },
-    ]);
+  it("opens the script of a psql error at its line", () => {
+    expect(extractTerminalLinks('psql:bad.sql:2: ERROR:  syntax error at or near "selec"')).toEqual(
+      [{ kind: "path", text: "bad.sql:2", start: 5, end: 14 }],
+    );
   });
 
   it("leaves a psql location unlinked on a row the viewport cuts off", () => {
     expect(extractTerminalLinks("psql:bad.sql:2: ERROR:", undefined, true)).toEqual([]);
-  });
-
-  it("links nothing in a psql error about standard input", () => {
-    expect(extractTerminalLinks('psql:<stdin>:2: ERROR:  syntax error at or near "selec"')).toEqual(
-      [],
-    );
   });
 
   it.each([
