@@ -3797,6 +3797,11 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       yield* h.finishTurn("The end. PELICAN");
 
       assert.notEqual(steerStatus(), "cancelled");
+      const notices = h.harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) => (e.turnItem.type === "system_notice" ? [e.turnItem] : []));
+      assert.lengthOf(new Set(notices.map((notice) => notice.id)), 1);
+      assert.notInclude(notices.at(-1)?.message ?? "", "Resend it if needed");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

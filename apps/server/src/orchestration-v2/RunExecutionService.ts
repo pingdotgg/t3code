@@ -611,7 +611,10 @@ export function routeProviderEvent(
       if (
         ownsRun(event.turnItem.runId) ||
         ownsChildThread(event.turnItem.threadId) ||
-        ((event.turnItem.type === "todo_list" || event.turnItem.type === "proposed_plan") &&
+        ((event.turnItem.type === "todo_list" ||
+          event.turnItem.type === "proposed_plan" ||
+          // A steer read after Stop updates the notice its earlier run left.
+          event.turnItem.type === "system_notice") &&
           adoptsEarlierPlan(event.turnItem.threadId))
       ) {
         return [true, state];

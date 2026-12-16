@@ -626,6 +626,19 @@ describe("RunExecutionService provider event routing", () => {
       accepts(steer("completed", ThreadId.make("thread:earlier-steer:other")), identity, active),
     );
     assert.isFalse(accepts(steer("completed"), identity, ended));
+    const notice = itemUpdated({
+      ...itemBase({
+        id: TurnItemId.make("turn-item:earlier-steer-notice"),
+        threadId: identity.threadId,
+        runId: RunId.make("run:earlier-steer:prior"),
+        status: "completed",
+      }),
+      type: "system_notice",
+      title: "Steer delivered",
+      message: "Claude read this steer after Stop.",
+    });
+    assert.isTrue(accepts(notice, identity, active));
+    assert.isFalse(accepts(notice, identity, ended));
   });
 
   it("selects only live background items from non-completed settled prior runs", () => {

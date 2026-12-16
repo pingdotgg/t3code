@@ -7277,6 +7277,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             readonly runId: RunId;
             readonly messageId: MessageId;
             readonly nativeThreadId: string;
+            notice?: Extract<OrchestrationV2TurnItem, { readonly type: "system_notice" }>;
           }
         >();
         // Wake buffers replay result frames, so ledger growth is measured once on arrival.
@@ -11720,10 +11721,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
               const nativeItemId = `unread-steer:${uuid}`;
               const notice = `Claude did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${text}"`;
-              yield* emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CLAUDE_PROVIDER,
-                turnItem: {
+              const turnItem: Extract<OrchestrationV2TurnItem, { readonly type: "system_notice" }> =
+                {
                   id: idAllocator.derive.turnItemFromProviderItem({
                     driver: CLAUDE_PROVIDER,
                     nativeItemId,
@@ -11747,8 +11746,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   startedAt: input.completedAt,
                   completedAt: input.completedAt,
                   updatedAt: input.completedAt,
-                },
+                };
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CLAUDE_PROVIDER,
+                turnItem,
               });
+              const stopped = stoppedSteers.get(uuid);
+              if (stopped !== undefined) stopped.notice = turnItem;
             }
           }
 
@@ -14722,6 +14727,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   messageId: steer.messageId,
                   status: "completed",
                 });
+                if (steer.notice !== undefined) {
+                  yield* emitProviderEvent({
+                    type: "turn_item.updated",
+                    driver: CLAUDE_PROVIDER,
+                    turnItem: {
+                      ...steer.notice,
+                      level: "info",
+                      title: "Steer delivered",
+                      message: "Claude read this steer after Stop.",
+                      updatedAt: yield* DateTime.now,
+                    },
+                  });
+                }
               }
             }
           }
