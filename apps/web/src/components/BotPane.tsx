@@ -88,25 +88,26 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
           }}
         >
           <DialogPrimitive.Portal container={container}>
-            {/* The edge of the page cut behind the sheet (behind-bot-pane), which has the same
-                colour as what shows around it. */}
-            <div
-              aria-hidden
-              className="pointer-events-none absolute inset-x-4 top-2 bottom-0 hidden rounded-t-xl ring-1 ring-border md:block"
-            />
             <DialogPrimitive.Popup
               ref={popupRef}
               initialFocus={popupRef}
               // Composer shortcuts and type-to-focus treat a sheet as a layer the chat may live in.
               data-slot="sheet-popup"
               className={cn(
-                "absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-clip bg-background surface-grain text-foreground outline-none md:top-(--workspace-topbar-height) md:rounded-t-xl md:shadow-sm md:ring-1 md:ring-border",
+                "absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-clip bg-background surface-grain text-foreground outline-none md:inset-x-4 md:top-(--workspace-topbar-height) md:bottom-4 md:rounded-xl md:shadow-sm md:ring-1 md:ring-border",
                 joined && "md:rounded-tl-none",
               )}
             >
               <BotPaneHeader environmentId={target.environmentId} joined={joined} />
               <BotPaneBody target={target} />
             </DialogPrimitive.Popup>
+            {/* The sidebar's bot tab, carried across the gap to the sheet. */}
+            {joined ? (
+              <div
+                aria-hidden
+                className="pointer-events-none absolute top-(--workspace-topbar-height) left-0 h-(--bot-tab-height) w-4 bg-background surface-grain shadow-bot-pane-bridge after:absolute after:top-full after:right-0 after:size-(--radius-xl) after:bg-bot-pane-corner"
+              />
+            ) : null}
           </DialogPrimitive.Portal>
         </DialogPrimitive.Root>
       )}
@@ -162,8 +163,9 @@ function BotPaneHeader({
   return (
     <WorkspacePageHeader
       electron={isElectron}
-      // Wider than a phone the sheet starts below the title bar and its window buttons.
-      className="gap-2 md:pl-(--workspace-gutter-start)!"
+      // Wider than a phone the sheet starts below the title bar and its window buttons, and its
+      // header has the height of the sidebar's bot tab.
+      className="gap-2 md:pl-(--workspace-gutter-start)! md:[--workspace-topbar-height:var(--bot-tab-height)]"
     >
       <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
       {botEnvironmentIds.length > 1 ? (
