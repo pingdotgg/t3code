@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Cause from "effect/Cause";
@@ -20,6 +20,7 @@ import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as ExternalLauncher from "./externalLauncher.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 import * as WindowsShellOpen from "./windowsShellOpen.ts";
@@ -72,6 +73,7 @@ const layerTest = (input: {
   readonly existingPaths?: ReadonlyArray<string>;
   readonly revealInDesktopApp?: (path: string) => boolean;
   readonly openFolder?: (path: string) => WindowsShellOpen.WindowsFolderOpenResult;
+  readonly customEditorCommand?: ReadonlyArray<string>;
 }) => {
   const layerSpawner = Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
@@ -106,6 +108,9 @@ const layerTest = (input: {
             : Layer.empty,
           input.openFolder
             ? Layer.succeed(WindowsShellOpen.Opener, async (path) => input.openFolder!(path))
+            : Layer.empty,
+          input.customEditorCommand
+            ? ServerSettings.layerTest({ customEditorCommand: [...input.customEditorCommand] })
             : Layer.empty,
           // Reveal fixtures name paths that do not exist on the test host.
           Layer.effect(
@@ -1490,5 +1495,148 @@ it.effect("opens JetBrains IDEs on Windows through idea64.exe when bin is on PAT
       Option.map(resolved, ({ command }) => command),
       Option.some(path.join(bin, "idea64.exe")),
     );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  { name: "a command", template: ["nvim", "{path}"], listed: true },
+  { name: "padded entries", template: ["  ", " nvim ", "", " {path} "], listed: true },
+  { name: "an empty template", template: [], listed: false },
+  { name: "only blank entries", template: ["", "   "], listed: false },
+  { name: "a placeholder first", template: ["{path}", "nvim"], listed: false },
+  {
+    name: "a placeholder inside the first entry",
+    template: ["/bin/{projectRoot}/x"],
+    listed: false,
+  },
+])("lists the custom editor for $name: $listed", ({ template, listed }) =>
+  Effect.gen(function* () {
+    const launcher = yield* ExternalLauncher.ExternalLauncher;
+    const editors = yield* launcher.resolveSettledAvailableEditors();
+    assert.equal(editors.includes("custom"), listed);
+  }).pipe(
+    Effect.provide(
+      layerTest({ platform: "linux", env: { PATH: "" }, customEditorCommand: template }),
+    ),
+  ),
+);
+
+const launchCustomEditor = Effect.fn("test.launchCustomEditor")(function* (
+  template: ReadonlyArray<string>,
+  input: Omit<ExternalLauncher.LaunchEditorInput, "editor">,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-custom-editor-" });
+  const executable = path.join(binDir, "my-editor");
+  yield* fileSystem.writeFileString(executable, "#!/bin/sh\n");
+  yield* fileSystem.chmod(executable, 0o755);
+
+  const spawned: ChildProcess.StandardCommand[] = [];
+  const exit = yield* Effect.gen(function* () {
+    const launcher = yield* ExternalLauncher.ExternalLauncher;
+    return yield* launcher.launchEditor({ ...input, editor: "custom" });
+  }).pipe(
+    Effect.provide(
+      layerTest({
+        platform: "linux",
+        env: { PATH: binDir, DISPLAY: ":0" },
+        customEditorCommand: template,
+        onSpawn: (command) => void spawned.push(command),
+      }),
+    ),
+    Effect.exit,
+  );
+  return { exit, spawned };
+});
+
+it.effect.skipIf(windowsHost)("launches the custom command with every placeholder filled", () =>
+  Effect.gen(function* () {
+    const { exit, spawned } = yield* launchCustomEditor(
+      ["my-editor", "-e", "{projectRoot}", "{path}", "+{line}", "{column}", "--at={line}:{column}"],
+      { cwd: "/work/app/src/main.ts:12:4", projectRoot: "/work/app" },
+    );
+    assert.isTrue(Exit.isSuccess(exit));
+    assert.equal(spawned.length, 1);
+    assert.equal(spawned[0]!.command, "my-editor");
+    assert.deepEqual(spawned[0]!.args, [
+      "-e",
+      "/work/app",
+      "/work/app/src/main.ts",
+      "+12",
+      "4",
+      "--at=12:4",
+    ]);
+    assert.equal(spawned[0]!.options.detached, true);
+    assert.equal(spawned[0]!.options.shell, false);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+describe.skipIf(windowsHost)("custom editor", () => {
+  it.effect.each([
+    {
+      name: "drops lone placeholders and empties embedded ones without a position",
+      template: ["my-editor", "{path}", "{line}", "{column}", "+{line}", "--col={column}"],
+      input: { cwd: "/work/app/README.md", projectRoot: "/work/app" },
+      args: ["/work/app/README.md", "+", "--col="],
+    },
+    {
+      name: "drops the column when the position has no line",
+      template: ["my-editor", "{path}", "{line}", "{column}", "--col={column}"],
+      input: { cwd: "/work/app/README.md", position: { column: 7 } },
+      args: ["/work/app/README.md", "--col="],
+    },
+    {
+      name: "uses an exact position without parsing the path",
+      template: ["my-editor", "{path}", "{line}", "{column}"],
+      input: { cwd: "/work/app/build:2026", position: { line: 3, column: 2 } },
+      args: ["/work/app/build:2026", "3", "2"],
+    },
+    {
+      name: "drops or empties a missing project root",
+      template: ["my-editor", "{projectRoot}", "--root={projectRoot}", "{path}"],
+      input: { cwd: "/work/app/main.ts" },
+      args: ["--root=", "/work/app/main.ts"],
+    },
+    {
+      name: "passes unknown placeholders and braces through",
+      template: ["my-editor", "{foo}", "{", "x{path}}", "{{line}}"],
+      input: { cwd: "/work/main.ts:5" },
+      args: ["{foo}", "{", "x/work/main.ts}", "{5}"],
+    },
+    {
+      name: "keeps a path with spaces and shell metacharacters as one argument",
+      template: ["my-editor", "{path}"],
+      input: { cwd: `/work/my app/$(rm -rf ~); "x" 'y' | z &.ts` },
+      args: [`/work/my app/$(rm -rf ~); "x" 'y' | z &.ts`],
+    },
+  ])("$name", ({ template, input, args }) =>
+    Effect.gen(function* () {
+      const { exit, spawned } = yield* launchCustomEditor(template, input);
+      assert.isTrue(Exit.isSuccess(exit));
+      assert.equal(spawned.length, 1);
+      assert.equal(spawned[0]!.command, "my-editor");
+      assert.deepEqual(spawned[0]!.args, args);
+      assert.equal(spawned[0]!.options.shell, false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+it.effect.skipIf(windowsHost)("reports a missing custom editor command as not found", () =>
+  Effect.gen(function* () {
+    const { exit, spawned } = yield* launchCustomEditor(["missing-editor", "{path}"], {
+      cwd: "/work/main.ts",
+    });
+    assert.deepEqual(spawned, []);
+    assert.isTrue(Exit.isFailure(exit));
+    if (Exit.isFailure(exit)) {
+      assert.deepEqual(
+        Cause.squash(exit.cause),
+        new ExternalLauncher.ExternalLauncherCommandNotFoundError({
+          editor: "custom",
+          command: "missing-editor",
+        }),
+      );
+    }
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

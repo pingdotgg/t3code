@@ -33,6 +33,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as ServerSettings from "../serverSettings.ts";
 import { makeStaleWhileRevalidate } from "../environment/staleWhileRevalidate.ts";
 import * as WindowsShellOpen from "./windowsShellOpen.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
@@ -481,6 +482,7 @@ const buildAvailableEditors = Effect.fn("externalLauncher.buildAvailableEditors"
   const available: EditorId[] = [];
 
   for (const editor of EDITORS) {
+    if (editor.id === "custom") continue;
     if (editor.commands === null) {
       if ((yield* resolveUsableFileManagerCommand(platform, env)) !== undefined) {
         available.push(editor.id);
@@ -525,6 +527,51 @@ const resolveFileManagerRevealKind = Effect.fn("externalLauncher.resolveFileMana
     return yield* fileManagerRevealKindForPlatform(platform, env);
   },
 );
+
+const CUSTOM_EDITOR_PLACEHOLDER_PATTERN = /\{(path|line|column|projectRoot)\}/g;
+
+/** Trimmed non-empty args, or undefined when the template could execute a placeholder value. */
+function configuredCustomEditorCommand(
+  template: ReadonlyArray<string>,
+): ReadonlyArray<string> | undefined {
+  const args = template.map((arg) => arg.trim()).filter((arg) => arg.length > 0);
+  const command = args[0];
+  if (command === undefined || command.match(CUSTOM_EDITOR_PLACEHOLDER_PATTERN) !== null) {
+    return undefined;
+  }
+  return args;
+}
+
+// A lone placeholder without a value is dropped; inside a larger argument it becomes "".
+function buildCustomEditorLaunch(
+  command: ReadonlyArray<string>,
+  input: LaunchEditorInput,
+): EditorLaunch {
+  const parsedTarget =
+    input.position === undefined ? parseTargetPathAndPosition(input.cwd) : Option.none();
+  const line = Option.match(parsedTarget, {
+    onNone: () => input.position?.line?.toString(),
+    onSome: (target) => target.line,
+  });
+  const values: Record<string, string | undefined> = {
+    path: Option.match(parsedTarget, { onNone: () => input.cwd, onSome: (target) => target.path }),
+    line,
+    column:
+      line === undefined
+        ? undefined
+        : Option.match(parsedTarget, {
+            onNone: () => input.position?.column?.toString(),
+            onSome: (target) => Option.getOrUndefined(target.column),
+          }),
+    projectRoot: input.projectRoot,
+  };
+  const args = command.flatMap((arg) => {
+    const lone = /^\{(path|line|column|projectRoot)\}$/.exec(arg);
+    if (lone !== null && values[lone[1]!] === undefined) return [];
+    return [arg.replace(CUSTOM_EDITOR_PLACEHOLDER_PATTERN, (_, key: string) => values[key] ?? "")];
+  });
+  return { editor: "custom", target: input.cwd, command: args[0]!, args: args.slice(1) };
+}
 
 const EDITOR_DISCOVERY_CACHE_TTL = "60 seconds";
 
@@ -917,12 +964,22 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   serviceSession: Effect.Effect<boolean>,
   revealInDesktopApp: (path: string) => Effect.Effect<boolean>,
   openFolder: WindowsShellOpen.WindowsFolderOpener,
+  customEditorCommand: Effect.Effect<ReadonlyArray<string> | undefined>,
 ) {
   // Clients send `~/` host paths as written, and launches run without a shell to expand them.
   const home = yield* HostProcess.HomeDirectory;
   const cwd = expandHomePath(input.cwd, home);
   const projectRoot =
     input.projectRoot === undefined ? undefined : expandHomePath(input.projectRoot, home);
+  if (input.editor === "custom") {
+    const command = yield* customEditorCommand;
+    if (command === undefined) {
+      return yield* new ExternalLauncherUnsupportedEditorError({ editor: input.editor });
+    }
+    return yield* launchEditorProcess(
+      buildCustomEditorLaunch(command, { ...input, cwd, projectRoot }),
+    );
+  }
   const launch = yield* resolveEditorLaunch({ ...input, cwd, projectRoot });
   if (input.editor === "file-manager" && input.reveal === true) {
     const platform = yield* HostProcess.Platform;
@@ -1187,13 +1244,27 @@ export const make = Effect.gen(function* () {
       (opener) => Effect.sync(opener.close),
     )).open;
 
+  // Optional for the same reason; read per call so a saved template applies without a cache flush.
+  const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const readCustomEditorCommand = Effect.gen(function* () {
+    if (Option.isNone(settings)) return undefined;
+    const current = yield* settings.value.getSettings.pipe(Effect.option);
+    return Option.isNone(current)
+      ? undefined
+      : configuredCustomEditorCommand(current.value.customEditorCommand);
+  });
+  const withCustomEditor = Effect.fnUntraced(function* (editors: ReadonlyArray<EditorId>) {
+    const command = yield* readCustomEditorCommand;
+    return command === undefined ? editors : [...editors, "custom" as const];
+  });
+
   // Forwarders retain the underlying launcher and discovery spans.
   return ExternalLauncher.of({
     resolveAvailableEditors: Effect.fnUntraced(function* () {
-      return yield* cachedAvailableEditors.read;
+      return yield* withCustomEditor(yield* cachedAvailableEditors.read);
     }),
     resolveSettledAvailableEditors: Effect.fnUntraced(function* () {
-      return yield* cachedAvailableEditors.settled;
+      return yield* withCustomEditor(yield* cachedAvailableEditors.settled);
     }),
     resolveFileManagerRevealKind: Effect.fnUntraced(function* () {
       return yield* cachedFileManagerRevealKind.read;
@@ -1216,6 +1287,7 @@ export const make = Effect.gen(function* () {
             cachedWindowsServiceSession,
             revealInDesktopApp,
             openFolder,
+            readCustomEditorCommand,
           ),
         );
       },
