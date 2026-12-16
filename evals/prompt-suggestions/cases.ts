@@ -1,4 +1,3 @@
-// From a real report: Tab offered a copy of a PR watch update.
 // A PR watcher reports checks for the previous head after the agent has pushed a fix.
 const watch = [
   [
