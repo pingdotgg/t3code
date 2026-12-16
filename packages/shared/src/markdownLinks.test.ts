@@ -9,7 +9,9 @@ import {
 import {
   INLINE_CODE_FILE_LINK_REGEX,
   absoluteFilePathMatches,
+  inlineCodeFileLinkRegexFor,
   inlineCodeFilePathCandidate,
+  isInlineCodeFileLink,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
 } from "./markdownLinks.ts";
@@ -286,6 +288,17 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
   it("ignores escaped currency after ~\\ while keeping Windows home paths", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\$235/mo")).toBe(false);
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\@work\\notes.md")).toBe(true);
+  });
+
+  it("keeps drive paths as code on a host that cannot open them", () => {
+    const withoutDrives = inlineCodeFileLinkRegexFor(false);
+    expect(withoutDrives.test("C:\\repo\\a.ts")).toBe(false);
+    expect(withoutDrives.test("/home/a/b.ts")).toBe(true);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("C:\\repo\\a.ts")).toBe(true);
+    expect(isInlineCodeFileLink("C:\\Program Files\\app\\a.exe", withoutDrives)).toBe(false);
+    expect(isInlineCodeFileLink("C:\\Program Files\\app\\a.exe", INLINE_CODE_FILE_LINK_REGEX)).toBe(
+      true,
+    );
   });
 });
 

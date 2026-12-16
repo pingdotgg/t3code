@@ -1,5 +1,8 @@
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
-import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
+import {
+  classifyCodexManagedError,
+  isCodexRejectedAudioInput,
+} from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -2212,11 +2215,13 @@ export const layer: Layer.Layer<
               source.ordinal >= boundary &&
               source.ordinal < run.ordinal &&
               source.status !== "rolled_back";
-            const to = projection.runs.reduce(
-              (largest, source) =>
-                isIncludedRun(source) ? Math.max(largest, source.ordinal) : largest,
-              from,
-            );
+            const includedRunIds = new Set<OrchestrationV2Run["id"]>();
+            let to = from;
+            for (const source of projection.runs) {
+              if (!isIncludedRun(source)) continue;
+              includedRunIds.add(source.id);
+              to = Math.max(to, source.ordinal);
+            }
             const handoff = yield* contextHandoffService.prepareProviderHandoff({
               threadId: projection.thread.id,
               targetRunId: run.id,
@@ -2236,11 +2241,7 @@ export const layer: Layer.Layer<
                     )
                   : []),
                 ...history.filter((item) =>
-                  item.runId === null
-                    ? boundary === 0
-                    : projection.runs.some(
-                        (source) => source.id === item.runId && isIncludedRun(source),
-                      ),
+                  item.runId === null ? boundary === 0 : includedRunIds.has(item.runId),
                 ),
               ],
               createdAt,
@@ -2668,7 +2669,8 @@ export const layer: Layer.Layer<
                 item.nodeId === previous.rootNodeId &&
                 (item.failure.code === "invalid_encrypted_content" ||
                   classifyCodexManagedError(item.failure.message)?.code ===
-                    "invalid_encrypted_content"),
+                    "invalid_encrypted_content" ||
+                  isCodexRejectedAudioInput(item.failure)),
             );
           });
           const rejectedHistory = yield* readRejectedHistory;

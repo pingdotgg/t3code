@@ -2617,10 +2617,8 @@ it.live("a refused retry of a move whose import reply was lost releases the sour
         },
       });
 
-      yield* a.handoff.settle(threadId);
-
-      const here = yield* a.orchestrator.getThreadProjection(threadId);
-      expect(here.thread.handoff).toMatchObject({ state: "failed" });
+      yield* a.handoff.start_();
+      yield* until(a.orchestrator, threadId, ({ thread }) => thread.handoff?.state === "failed");
       expect(
         (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
           shell.title.includes("Flaky"),

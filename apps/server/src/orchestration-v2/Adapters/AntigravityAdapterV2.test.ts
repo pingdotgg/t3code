@@ -6130,9 +6130,10 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
         const threadAtTurn3End = turn3Events.findLast(
           (event) => event.type === "provider_thread.updated",
         );
+        assert.isDefined(threadAtTurn3End);
         assert.deepEqual(
           threadAtTurn3End?.type === "provider_thread.updated"
-            ? threadAtTurn3End.providerThread.pendingBackgroundTasks
+            ? (threadAtTurn3End.providerThread.pendingBackgroundTasks ?? [])
             : undefined,
           [],
         );
@@ -6142,6 +6143,125 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
         yield* Queue.take(promptCallbacks);
         assert.isFalse(yield* session.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #55866 the wake turn must not keep advertising the command that woke it
+  it.effect(
+    "drops a finished detached command from pendingBackgroundTasks when its wake turn starts",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-agy-wake-roster-",
+        });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const databasePath = path.join(conversations, "mock-session-1.db");
+
+        const { command, offers, send, usage, startTurn, until, throughTerminal } =
+          yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            { agentVersion: "1.5.29", holdsFirstPrompt: true },
+            { profileDirectory: profile, skipInitialUsage: true },
+          );
+        yield* startTurn(1, false);
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        writePlannerStep(databasePath, 0, { status: 3 });
+        yield* send(usage);
+        yield* TestClock.adjust("11 seconds");
+        const turn1Events = yield* throughTerminal;
+        const turn1Terminal = turn1Events.at(-1);
+        assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "completed");
+        const threadAtTurn1End = turn1Events.findLast(
+          (event) => event.type === "provider_thread.updated",
+        );
+        assert.lengthOf(
+          threadAtTurn1End?.type === "provider_thread.updated"
+            ? (threadAtTurn1End.providerThread.pendingBackgroundTasks ?? [])
+            : [],
+          1,
+        );
+
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId &&
+            event.turnItem.status === "completed",
+        );
+        yield* offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* startTurn(2, true);
+        const wakeEvents = yield* until(
+          (event) =>
+            event.type === "provider_thread.updated" && event.providerThread.status === "active",
+        );
+        const wakeUpdate = wakeEvents.at(-1);
+        assert.deepEqual(
+          wakeUpdate?.type === "provider_thread.updated"
+            ? (wakeUpdate.providerThread.pendingBackgroundTasks ?? [])
+            : undefined,
+          [],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #56585 a detached command blocked on stdin must not hold a finished thread forever
+  it.effect("stops awaiting a detached command that never reports again", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-silent-" });
+      const conversations = path.join(profile, "antigravity-acp", "conversations");
+      yield* fileSystem.makeDirectory(conversations, { recursive: true });
+      const databasePath = path.join(conversations, "mock-session-1.db");
+
+      const { send, usage, startTurn, until, throughTerminal } =
+        yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.29", holdsFirstPrompt: true },
+          { profileDirectory: profile, skipInitialUsage: true },
+        );
+      yield* startTurn(1, false);
+      yield* until(
+        (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+      );
+      writePlannerStep(databasePath, 0, { status: 3 });
+      yield* send(usage);
+      yield* TestClock.adjust("11 seconds");
+      const turn1Events = yield* throughTerminal;
+      const turn1Terminal = turn1Events.at(-1);
+      assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "completed");
+      const threadAtTurn1End = turn1Events.findLast(
+        (event) => event.type === "provider_thread.updated",
+      );
+      assert.lengthOf(
+        threadAtTurn1End?.type === "provider_thread.updated"
+          ? (threadAtTurn1End.providerThread.pendingBackgroundTasks ?? [])
+          : [],
+        1,
+      );
+
+      yield* TestClock.adjust("3 hours");
+      const releasedEvents = yield* until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+      );
+      const released = releasedEvents.at(-1);
+      assert.isDefined(released, "the thread still awaits a command silent for 3 hours");
+    }).pipe(Effect.provide(layerSession)),
   );
 
   // Guard: do not detach a running command when the native log still records pending tool calls.

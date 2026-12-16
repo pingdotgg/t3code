@@ -66,6 +66,15 @@ describe("V2 preview upgrade", () => {
           [157, "RefreshLinkLabelSearchText"],
           [158, "DropUnusedNodeAndTurnItemIndexes"],
           [159, "MeituanExternalStatusCache"],
+          [160, "EffectClaimIndex"],
+          [161, "ActiveShellIndexDelegatedFrom"],
+          [162, "TurnItemFoldPlanningIndexes"],
+          [163, "LimitRecoveryWakeIndex"],
+          [164, "PendingHandoffIndex"],
+          [165, "ThreadWorktreeLookupIndex"],
+          [166, "IssueThreadIndex"],
+          [167, "SubagentResultTransferIndex"],
+          [168, "WorkflowStepThreadIndex"],
         ]);
         assert.deepStrictEqual(
           yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id >= 127 ORDER BY migration_id`,
@@ -103,6 +112,15 @@ describe("V2 preview upgrade", () => {
             { name: "RefreshLinkLabelSearchText" },
             { name: "DropUnusedNodeAndTurnItemIndexes" },
             { name: "MeituanExternalStatusCache" },
+            { name: "EffectClaimIndex" },
+            { name: "ActiveShellIndexDelegatedFrom" },
+            { name: "TurnItemFoldPlanningIndexes" },
+            { name: "LimitRecoveryWakeIndex" },
+            { name: "PendingHandoffIndex" },
+            { name: "ThreadWorktreeLookupIndex" },
+            { name: "IssueThreadIndex" },
+            { name: "SubagentResultTransferIndex" },
+            { name: "WorkflowStepThreadIndex" },
           ],
         );
         assert.deepStrictEqual(
@@ -156,6 +174,15 @@ describe("V2 preview upgrade", () => {
                 [157, "RefreshLinkLabelSearchText"],
                 [158, "DropUnusedNodeAndTurnItemIndexes"],
                 [159, "MeituanExternalStatusCache"],
+                [160, "EffectClaimIndex"],
+                [161, "ActiveShellIndexDelegatedFrom"],
+                [162, "TurnItemFoldPlanningIndexes"],
+                [163, "LimitRecoveryWakeIndex"],
+                [164, "PendingHandoffIndex"],
+                [165, "ThreadWorktreeLookupIndex"],
+                [166, "IssueThreadIndex"],
+                [167, "SubagentResultTransferIndex"],
+                [168, "WorkflowStepThreadIndex"],
               ]
             : [
                 [141, "WorkflowOpenedRunReceipts"],
@@ -177,6 +204,15 @@ describe("V2 preview upgrade", () => {
                 [157, "RefreshLinkLabelSearchText"],
                 [158, "DropUnusedNodeAndTurnItemIndexes"],
                 [159, "MeituanExternalStatusCache"],
+                [160, "EffectClaimIndex"],
+                [161, "ActiveShellIndexDelegatedFrom"],
+                [162, "TurnItemFoldPlanningIndexes"],
+                [163, "LimitRecoveryWakeIndex"],
+                [164, "PendingHandoffIndex"],
+                [165, "ThreadWorktreeLookupIndex"],
+                [166, "IssueThreadIndex"],
+                [167, "SubagentResultTransferIndex"],
+                [168, "WorkflowStepThreadIndex"],
               ],
         );
         assert.deepStrictEqual(
@@ -202,6 +238,15 @@ describe("V2 preview upgrade", () => {
             { name: "RefreshLinkLabelSearchText" },
             { name: "DropUnusedNodeAndTurnItemIndexes" },
             { name: "MeituanExternalStatusCache" },
+            { name: "EffectClaimIndex" },
+            { name: "ActiveShellIndexDelegatedFrom" },
+            { name: "TurnItemFoldPlanningIndexes" },
+            { name: "LimitRecoveryWakeIndex" },
+            { name: "PendingHandoffIndex" },
+            { name: "ThreadWorktreeLookupIndex" },
+            { name: "IssueThreadIndex" },
+            { name: "SubagentResultTransferIndex" },
+            { name: "WorkflowStepThreadIndex" },
           ],
         );
         assert.deepStrictEqual(
@@ -328,6 +373,15 @@ describe("V2 preview upgrade", () => {
         [157, "RefreshLinkLabelSearchText"],
         [158, "DropUnusedNodeAndTurnItemIndexes"],
         [159, "MeituanExternalStatusCache"],
+        [160, "EffectClaimIndex"],
+        [161, "ActiveShellIndexDelegatedFrom"],
+        [162, "TurnItemFoldPlanningIndexes"],
+        [163, "LimitRecoveryWakeIndex"],
+        [164, "PendingHandoffIndex"],
+        [165, "ThreadWorktreeLookupIndex"],
+        [166, "IssueThreadIndex"],
+        [167, "SubagentResultTransferIndex"],
+        [168, "WorkflowStepThreadIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(
@@ -515,6 +569,15 @@ describe("V2 preview upgrade", () => {
         [157, "RefreshLinkLabelSearchText"],
         [158, "DropUnusedNodeAndTurnItemIndexes"],
         [159, "MeituanExternalStatusCache"],
+        [160, "EffectClaimIndex"],
+        [161, "ActiveShellIndexDelegatedFrom"],
+        [162, "TurnItemFoldPlanningIndexes"],
+        [163, "LimitRecoveryWakeIndex"],
+        [164, "PendingHandoffIndex"],
+        [165, "ThreadWorktreeLookupIndex"],
+        [166, "IssueThreadIndex"],
+        [167, "SubagentResultTransferIndex"],
+        [168, "WorkflowStepThreadIndex"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

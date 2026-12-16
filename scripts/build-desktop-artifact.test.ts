@@ -22,14 +22,17 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import {
+  assertStagedPathWithinStageDir,
   buildDesktopBundles,
   BundleNotSelfContainedError,
   BuildCommandFailedError,
   ConflictingMacSigningModeError,
   readWorkspaceConfig,
   createBuildConfig,
+  createStageWorkspaceConfig,
   prepareElectronBuilderEnv,
   DESKTOP_FILE_EXCLUSIONS,
+  StagePackageMutationOutsideStageError,
   InvalidMacPasskeyRpDomainError,
   InvalidMacPasskeyPublishableKeyError,
   UnsupportedDesktopBuildArchitectureError,
@@ -1403,6 +1406,46 @@ SqliteLocalAgentStore.open({ workspaceRef: process.cwd(), stateRoot: require("no
       },
     );
   });
+
+  it.effect("keeps staged artifact installs out of the global virtual store", () =>
+    Effect.sync(() => {
+      const config = createStageWorkspaceConfig({ platform: "mac", arch: "arm64" });
+      assert.equal(config.enableGlobalVirtualStore, false);
+    }),
+  );
+
+  it.effect("refuses to mutate staged paths that resolve outside the stage", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-stage-gvs-guard-" });
+        const stageDir = path.join(root, "stage");
+        const localPackage = path.join(stageDir, "node_modules/example");
+        const externalStore = path.join(root, "global-virtual-store/example");
+        yield* fs.makeDirectory(localPackage, { recursive: true });
+        yield* fs.makeDirectory(externalStore, { recursive: true });
+        const resolvedLocal = yield* fs.realPath(localPackage);
+        assert.equal(
+          yield* assertStagedPathWithinStageDir(stageDir, localPackage, "test staging"),
+          resolvedLocal,
+        );
+
+        if (symlinksSupported) {
+          const link = path.join(stageDir, "node_modules/linked-example");
+          yield* fs.symlink(externalStore, link);
+          const exit = yield* Effect.exit(
+            assertStagedPathWithinStageDir(stageDir, link, "test staging"),
+          );
+          assert.isTrue(Exit.isFailure(exit));
+          if (Exit.isFailure(exit)) {
+            const error = Cause.squash(exit.cause);
+            assert.instanceOf(error, StagePackageMutationOutsideStageError);
+          }
+        }
+      }),
+    ),
+  );
 });
 
 it("clears ancestor module lookup paths through the POSIX root", () => {

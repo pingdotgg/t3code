@@ -205,30 +205,47 @@ function needsHtmlParser(node: MarkdownImageHastNode, scope: HtmlScope): boolean
     ) {
       return true;
     }
-    inner = {
-      anchor: scope.anchor || tagName === "a",
-      paragraph: scope.paragraph || tagName === "p",
-      heading: scope.heading || heading,
-    };
-    const properties = node.properties ?? {};
-    for (const key of Object.keys(properties)) {
-      const value = properties[key];
-      const info = find(html, key);
-      if (
-        value === false ||
-        value === null ||
-        value === undefined ||
-        Number.isNaN(value) ||
-        (!value && info.boolean)
-      ) {
-        delete properties[key];
-      } else if (value === true && !info.boolean && !info.overloadedBoolean) {
-        properties[key] = "";
+    const nextAnchor = scope.anchor || tagName === "a";
+    const nextParagraph = scope.paragraph || tagName === "p";
+    const nextHeading = scope.heading || heading;
+    if (
+      nextAnchor !== scope.anchor ||
+      nextParagraph !== scope.paragraph ||
+      nextHeading !== scope.heading
+    ) {
+      inner = {
+        anchor: nextAnchor,
+        paragraph: nextParagraph,
+        heading: nextHeading,
+      };
+    }
+    const properties = node.properties;
+    if (properties !== undefined) {
+      // `delete` inside `for...in` is far slower in V8 than over a key snapshot.
+      for (const key of Object.keys(properties)) {
+        const value = properties[key];
+        const info = find(html, key);
+        if (
+          value === false ||
+          value === null ||
+          value === undefined ||
+          Number.isNaN(value) ||
+          (!value && info.boolean)
+        ) {
+          delete properties[key];
+        } else if (value === true && !info.boolean && !info.overloadedBoolean) {
+          properties[key] = "";
+        }
       }
     }
-    delete (node as { data?: unknown }).data;
+    if ("data" in node) delete (node as { data?: unknown }).data;
   }
-  return (node.children ?? []).some((child) => needsHtmlParser(child, inner));
+  const children = node.children;
+  if (children === undefined || children.length === 0) return false;
+  for (let i = 0; i < children.length; i += 1) {
+    if (needsHtmlParser(children[i]!, inner)) return true;
+  }
+  return false;
 }
 
 const TOP_SCOPE: HtmlScope = { anchor: false, paragraph: false, heading: false };
