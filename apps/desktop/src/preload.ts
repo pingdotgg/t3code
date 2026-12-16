@@ -4,6 +4,7 @@ import type {
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
   DesktopPreviewPointerEvent,
+  DesktopPreviewPopoutFrame,
   DesktopPreviewRecordingInputEvent,
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
@@ -544,6 +545,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     readArtifact: (artifactId, maxBytes) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_READ_ARTIFACT_CHANNEL, { artifactId, maxBytes }),
     pictureInPicture: {
+      onFrame: (listener) => {
+        const onFrame = (_event: Electron.IpcRendererEvent, frame: DesktopPreviewPopoutFrame) =>
+          listener(frame);
+        ipcRenderer.on(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL, onFrame);
+        return () =>
+          ipcRenderer.removeListener(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL, onFrame);
+      },
+      input: (tabId, input) =>
+        ipcRenderer.invoke(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_INPUT_CHANNEL, { tabId, input }),
       open: (tabId) =>
         ipcRenderer.invoke(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_OPEN_CHANNEL, { tabId }),
       close: (tabId) =>

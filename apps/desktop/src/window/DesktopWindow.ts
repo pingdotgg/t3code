@@ -106,6 +106,7 @@ const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
 // Wide enough for the right panel to sit beside the chat instead of opening as a sheet.
 const THREAD_POPOUT_SIZE = { width: 1080, height: 800 } as const;
+const isBrowserPopout = (name: string) => name.startsWith("t3-browser-popout:");
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000] as const;
 const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
 const RENDERER_RECOVERY_MAX_ATTEMPTS = 3;
@@ -472,9 +473,10 @@ export const make = Effect.gen(function* () {
       direction === "reset" ? 0 : webContents.getZoomLevel() + (direction === "in" ? 0.5 : -0.5),
     );
     if (environment.platform === "darwin") syncMacosWindowButtons(window);
-    for (const popout of threadPopouts.values()) {
+    for (const [name, popout] of threadPopouts) {
       popout.webContents.setZoomLevel(webContents.getZoomLevel());
-      if (environment.platform === "darwin") syncMacosWindowButtons(popout);
+      if (environment.platform === "darwin" && !isBrowserPopout(name))
+        syncMacosWindowButtons(popout);
     }
     // App zoom propagates to guests; restore each preview's own zoom.
     yield* previewManager.reapplyZoom();
@@ -831,18 +833,21 @@ export const make = Effect.gen(function* () {
         return openWebLink(details);
       }
       const { workAreaSize } = Electron.screen.getDisplayMatching(window.getBounds());
+      const browser = isBrowserPopout(details.frameName);
       return {
         action: "allow",
         overrideBrowserWindowOptions: {
-          width: Math.min(THREAD_POPOUT_SIZE.width, workAreaSize.width),
+          width: Math.min(browser ? 1200 : THREAD_POPOUT_SIZE.width, workAreaSize.width),
           height: Math.min(THREAD_POPOUT_SIZE.height, workAreaSize.height),
           minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
           minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
           autoHideMenuBar: true,
           backgroundColor: window.getBackgroundColor(),
           ...iconOption,
-          // The chat draws its own header, like the main window.
-          ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
+          // Only a chat draws its own title bar. A browser needs its entire toolbar for navigation.
+          ...(browser
+            ? { alwaysOnTop: true }
+            : getWindowTitleBarOptions(shouldUseDarkColors, environment.platform)),
         },
       };
     });
@@ -906,7 +911,7 @@ export const make = Effect.gen(function* () {
       // timers and resize observers, which would freeze every pop-out it draws.
       holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);
       popout.webContents.setZoomLevel(window.webContents.getZoomLevel());
-      if (environment.platform === "darwin") {
+      if (environment.platform === "darwin" && !isBrowserPopout(frameName)) {
         syncMacosWindowButtons(popout);
         // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
         // A pop-out opened from a full screen window starts full screen without an enter event.
@@ -1483,8 +1488,13 @@ export const make = Effect.gen(function* () {
         syncWindowAppearance(window, titleBarOverlay, shouldUseDarkColors, environment.platform),
       );
       // Chromium makes a pop-out's window, so ElectronWindow does not know it has an overlay.
-      for (const popout of threadPopouts.values()) {
-        yield* syncWindowAppearance(popout, true, shouldUseDarkColors, environment.platform);
+      for (const [name, popout] of threadPopouts) {
+        yield* syncWindowAppearance(
+          popout,
+          !isBrowserPopout(name),
+          shouldUseDarkColors,
+          environment.platform,
+        );
       }
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
   });

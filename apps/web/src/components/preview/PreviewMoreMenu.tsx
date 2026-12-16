@@ -38,7 +38,6 @@ export interface PreviewMoreMenuActions {
   readonly clearCookies: () => void;
   readonly clearCache: () => void;
   readonly openDevTools?: () => void;
-  readonly toggleNativePictureInPicture?: () => void;
   readonly find?: () => void;
 }
 
@@ -49,7 +48,8 @@ interface Props {
   colorScheme: DesktopPreviewColorScheme;
   deviceToolbarVisible: boolean;
   onToggleDeviceToolbar: () => void;
-  nativePictureInPicture: boolean;
+  poppedOut: boolean;
+  onToggleWindow: () => void;
   profileName: string | undefined;
   findShortcutLabel?: string | null;
   move?: { readonly label: string; readonly onMove: () => void };
@@ -84,7 +84,8 @@ export function PreviewMoreMenu({
   colorScheme,
   deviceToolbarVisible,
   onToggleDeviceToolbar,
-  nativePictureInPicture,
+  poppedOut,
+  onToggleWindow,
   profileName,
   findShortcutLabel,
   move,
@@ -111,13 +112,9 @@ export function PreviewMoreMenu({
             <T>Open DevTools</T>
           </MenuItem>
         ) : null}
-        {actions.toggleNativePictureInPicture ? (
-          <MenuItem onClick={actions.toggleNativePictureInPicture} disabled={disabled}>
-            {nativePictureInPicture
-              ? gt`Close separate preview window`
-              : gt`Open separate preview window`}
-          </MenuItem>
-        ) : null}
+        <MenuItem onClick={onToggleWindow} disabled={!poppedOut && disabled}>
+          {poppedOut ? gt`Close separate preview window` : gt`Open separate preview window`}
+        </MenuItem>
         {move ? <MenuItem onClick={move.onMove}>{move.label}</MenuItem> : null}
         <MenuItem onClick={onToggleDeviceToolbar} disabled={disabled}>
           {deviceToolbarVisible ? gt`Hide device toolbar` : gt`Show device toolbar`}

@@ -23,6 +23,7 @@ import {
   resolveBrowserSurfacePanelRect,
   useBrowserSurfaceStore,
 } from "./browserSurfaceStore";
+import { useBrowserPopout } from "./browserPopoutStore";
 import { useActiveBrowserRecordingTabIds } from "./browserRecording";
 import {
   browserViewportSettingKey,
@@ -153,7 +154,8 @@ export function HostedBrowserWebview(props: {
   const [webviewGeneration, setWebviewGeneration] = useState(0);
   const [recoverySrc, setRecoverySrc] = useState(initialSrc);
   const active = presentation.visible && presentation.rect !== null;
-  const shown = active || pictureInPicture;
+  const popout = useBrowserPopout(runtimeTabId);
+  const shown = active || pictureInPicture || Boolean(popout);
   // PreviewManager automatically mutes hidden server tabs without changing the user's mute setting.
   const audible =
     overlay?.hasWebContents && overlay.audible && !overlay.audioMuted && (!serverDriven || shown);
@@ -263,7 +265,7 @@ export function HostedBrowserWebview(props: {
   const content = presentation.content;
   const windowSize = useViewportSize();
   // A streamed viewer's size is a page size at zoom 1, as a server-rendered tab applies it.
-  const watchedSize = shown || viewport._tag !== "fill" ? null : viewerSize;
+  const watchedSize = active || viewport._tag !== "fill" ? null : viewerSize;
   const { width: hiddenWidth, height: hiddenHeight } = watchedSize
     ? {
         width: (watchedSize.width / zoomFactor) * layoutZoomFactor,

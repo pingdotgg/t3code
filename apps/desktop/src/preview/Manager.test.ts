@@ -83,7 +83,6 @@ describe("previewWindowOpenAction", () => {
 });
 
 const {
-  browserWindowConstructor,
   clipboardItemConstructor,
   createFromPath,
   fromId,
@@ -98,7 +97,6 @@ const {
 } = vi.hoisted(() => ({
   /** The Leave/Stay box; 0 is Leave. */
   showMessageBoxSync: vi.fn((_options: Electron.MessageBoxSyncOptions) => 0),
-  browserWindowConstructor: vi.fn(),
   clipboardItemConstructor: vi.fn(),
   createFromPath: vi.fn((): { readonly isEmpty: () => boolean; readonly toPNG: () => Buffer } => ({
     isEmpty: () => false,
@@ -116,7 +114,6 @@ const {
 
 vi.mock("electron", () => ({
   app: { getPath: vi.fn() },
-  BrowserWindow: browserWindowConstructor,
   // oxlint-disable-next-line typescript/no-extraneous-class -- This constructor-only mock implements the browser ClipboardItem API.
   ClipboardItem: class {
     constructor(data: Record<string, unknown>) {
@@ -523,50 +520,8 @@ const makeChangeSignal = () => {
 };
 type ChangeSignal = ReturnType<typeof makeChangeSignal>;
 
-const makeTestPictureInPictureWindow = (loadURL: () => Promise<void> = async () => undefined) => {
-  const listeners = new Map<string, () => void>();
-  const webContentsListeners = new Map<string, () => void>();
-  const send = vi.fn();
-  let destroyed = false;
-  const webContents = {
-    on: vi.fn((event: string, listener: () => void) => {
-      webContentsListeners.set(event, listener);
-    }),
-    off: vi.fn((event: string) => {
-      webContentsListeners.delete(event);
-    }),
-    send,
-  };
-  const pictureInPictureWindow = {
-    isDestroyed: vi.fn(() => destroyed),
-    once: vi.fn((event: string, listener: () => void) => {
-      listeners.set(event, listener);
-    }),
-    setAlwaysOnTop: vi.fn(),
-    setVisibleOnAllWorkspaces: vi.fn(),
-    setAspectRatio: vi.fn(),
-    getContentSize: vi.fn(() => [480, 320]),
-    setContentSize: vi.fn(),
-    loadURL: vi.fn(loadURL),
-    showInactive: vi.fn(() => {
-      if (destroyed) throw new Error("Picture-in-picture window is closed.");
-    }),
-    close: vi.fn(() => {
-      if (destroyed) return;
-      destroyed = true;
-      listeners.get("closed")?.();
-    }),
-    get webContents() {
-      if (destroyed) throw new Error("Picture-in-picture window is closed.");
-      return webContents;
-    },
-  };
-  return { pictureInPictureWindow, send, webContentsListeners };
-};
-
 describe("PreviewManager", () => {
   beforeEach(() => {
-    browserWindowConstructor.mockReset();
     fromId.mockClear();
     getFocusedWebContents.mockReset();
     getFocusedWebContents.mockReturnValue(null);
@@ -2068,79 +2023,54 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect("closes an initializing picture-in-picture without blocking later opens", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const capturePage = vi.fn(async () => ({
-          toJPEG: () => Buffer.from("serialized-preview-frame"),
-          getSize: () => ({ width: 1280, height: 720 }),
-        }));
-        fromId.mockReturnValue(makeTestPreviewWebContents(capturePage));
-        const { pictureInPictureWindow: initializingWindow } = makeTestPictureInPictureWindow(
-          () => new Promise<void>(() => {}),
-        );
-        const { pictureInPictureWindow: reopenedWindow } = makeTestPictureInPictureWindow();
-        browserWindowConstructor
-          .mockImplementationOnce(function () {
-            return initializingWindow;
-          })
-          .mockImplementationOnce(function () {
-            return reopenedWindow;
+  effectIt.effect(
+    "streams a popped-out webview to its host and accepts input only while open",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const send = vi.fn();
+          const capturePage = vi.fn(async () => makeStillImage());
+          const host = { ...makeTestHostWebContents(), send };
+          const contents = makeTestStillImageWebContents(capturePage, 42, host);
+          fromId.mockReturnValue(contents);
+          const tabId = "tab_popout";
+          const input = { type: "text", text: "typed in the pop-out" } as const;
+          yield* manager.createTab(tabId);
+          yield* manager.registerWebview(tabId, 42);
+          yield* manager.pictureInPictureInput(tabId, input);
+          expect(contents.debugger.sendCommand).not.toHaveBeenCalledWith(
+            "Input.insertText",
+            expect.anything(),
+          );
+
+          yield* manager.openPictureInPicture(tabId);
+          yield* TestClock.adjust(100);
+          expect(send).toHaveBeenCalledWith(
+            "desktop:preview-pip-frame",
+            expect.objectContaining({
+              tabId,
+              width: 100,
+              height: 80,
+              jpeg: expect.any(ArrayBuffer),
+            }),
+          );
+          yield* manager.pictureInPictureInput(tabId, input);
+          expect(contents.debugger.sendCommand).toHaveBeenCalledWith("Input.insertText", {
+            text: input.text,
           });
-        const states: PreviewManager.PreviewTabState[] = [];
-        yield* manager.subscribeStateChanges((_tabId, state) =>
-          Effect.sync(() => {
-            states.push(state);
-          }),
-        );
-        yield* manager.createTab("tab_concurrent_pip");
-        yield* manager.registerWebview("tab_concurrent_pip", 42);
 
-        const firstOpen = yield* manager
-          .openPictureInPicture("tab_concurrent_pip")
-          .pipe(Effect.forkChild);
-        yield* Effect.yieldNow;
-        const secondOpen = yield* manager
-          .openPictureInPicture("tab_concurrent_pip")
-          .pipe(Effect.forkChild);
-        yield* Effect.yieldNow;
-        const close = yield* manager
-          .closePictureInPicture("tab_concurrent_pip")
-          .pipe(Effect.forkChild);
-        yield* Effect.yieldNow;
-
-        expect(browserWindowConstructor).toHaveBeenCalledOnce();
-        expect(initializingWindow.loadURL).toHaveBeenCalledOnce();
-        expect(initializingWindow.close).toHaveBeenCalledOnce();
-        const [firstOpenExit, secondOpenExit] = yield* Effect.all([
-          Fiber.await(firstOpen),
-          Fiber.await(secondOpen),
-        ]);
-        yield* Fiber.join(close);
-
-        expect(Exit.hasInterrupts(firstOpenExit)).toBe(true);
-        expect(Exit.hasInterrupts(secondOpenExit)).toBe(true);
-        expect(initializingWindow.showInactive).not.toHaveBeenCalled();
-        expect(capturePage).not.toHaveBeenCalled();
-        expect(states.at(-1)?.pictureInPicture).toBe(false);
-
-        yield* manager.openPictureInPicture("tab_concurrent_pip");
-
-        expect(browserWindowConstructor).toHaveBeenCalledTimes(2);
-        expect(reopenedWindow.showInactive).toHaveBeenCalledOnce();
-        expect(capturePage).toHaveBeenCalledOnce();
-        expect(states.at(-1)?.pictureInPicture).toBe(true);
-
-        yield* manager.closePictureInPicture("tab_concurrent_pip");
-
-        expect(browserWindowConstructor).toHaveBeenCalledTimes(2);
-        expect(reopenedWindow.close).toHaveBeenCalledOnce();
-        expect(states.at(-1)?.pictureInPicture).toBe(false);
-        const capturesAfterClose = capturePage.mock.calls.length;
-        yield* TestClock.adjust(200);
-        expect(capturePage).toHaveBeenCalledTimes(capturesAfterClose);
-      }),
-    ),
+          yield* manager.closePictureInPicture(tabId);
+          vi.mocked(contents.debugger.sendCommand).mockClear();
+          yield* manager.pictureInPictureInput(tabId, input);
+          expect(contents.debugger.sendCommand).not.toHaveBeenCalledWith(
+            "Input.insertText",
+            expect.anything(),
+          );
+          const capturesAfterClose = capturePage.mock.calls.length;
+          yield* TestClock.adjust(200);
+          expect(capturePage).toHaveBeenCalledTimes(capturesAfterClose);
+        }),
+      ),
   );
 
   effectIt.effect("keeps element picking active during subframe navigation", () =>
