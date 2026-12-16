@@ -99,38 +99,38 @@ const decodeConfiguration = Schema.decodeEffect(Schema.fromJsonString(Configurat
 const decodeConfigurationObject = Schema.decodeUnknownEffect(Configuration);
 
 /** Whether `hooks.json` and `mcp_config.json` in `directory` configure nothing agy would run. */
-const isConfigurationDirectoryClean = Effect.fn("AntigravityTextGeneration.isDirectoryClean")(
-  function* (directory: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    for (const name of ["hooks.json", "mcp_config.json"]) {
-      const configurationPath = path.join(directory, name);
-      const info = yield* fs
-        .stat(configurationPath)
-        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
-      if (info === undefined) {
-        continue;
-      }
-      if (info.type !== "File" || info.size > 64_000n) {
-        return false;
-      }
-      const empty = yield* Effect.gen(function* () {
-        const text = yield* fs.readFileString(configurationPath);
-        if (text.trim().length === 0) return true;
-        const configuration = yield* decodeConfiguration(text);
-        const key = name === "hooks.json" ? "hooks" : "mcpServers";
-        // Keys beside `hooks` also count as hook groups.
-        const entries =
-          key === "hooks" && Object.keys(configuration).length !== 1
-            ? configuration
-            : (configuration[key] ?? configuration);
-        return Object.keys(yield* decodeConfigurationObject(entries)).length === 0;
-      }).pipe(Effect.orElseSucceed(() => false));
-      if (!empty) return false;
+const isConfigurationDirectoryClean = Effect.fn(
+  "AntigravityTextGeneration.isConfigurationDirectoryClean",
+)(function* (directory: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const name of ["hooks.json", "mcp_config.json"]) {
+    const configurationPath = path.join(directory, name);
+    const info = yield* fs
+      .stat(configurationPath)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+    if (info === undefined) {
+      continue;
     }
-    return true;
-  },
-);
+    if (info.type !== "File" || info.size > 64_000n) {
+      return false;
+    }
+    const empty = yield* Effect.gen(function* () {
+      const text = yield* fs.readFileString(configurationPath);
+      if (text.trim().length === 0) return true;
+      const configuration = yield* decodeConfiguration(text);
+      const key = name === "hooks.json" ? "hooks" : "mcpServers";
+      // Keys beside `hooks` also count as hook groups.
+      const entries =
+        key === "hooks" && Object.keys(configuration).length !== 1
+          ? configuration
+          : (configuration[key] ?? configuration);
+      return Object.keys(yield* decodeConfigurationObject(entries)).length === 0;
+    }).pipe(Effect.orElseSucceed(() => false));
+    if (!empty) return false;
+  }
+  return true;
+});
 
 export const isProfileClean = Effect.fn("AntigravityTextGeneration.isProfileClean")(function* (
   profileDirectory: string,
