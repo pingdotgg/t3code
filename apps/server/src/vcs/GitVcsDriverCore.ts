@@ -2321,6 +2321,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           `gc.autoPackLimit=${FETCHED_OBJECTS_PACK_LIMIT}`,
           "-c",
           "gc.autoDetach=false",
+          // The sparse walk skips a local tree that a fetched tree also reaches, so gc expires it.
+          "-c",
+          "pack.useSparse=false",
           "gc",
           "--auto",
           "--quiet",
