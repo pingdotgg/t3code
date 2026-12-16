@@ -87,7 +87,10 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { isClaudeUltrathinkPrompt, trimMessageText } from "@t3tools/shared/model";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
+import {
+  isProviderSkillUserInvocable,
+  providerSkillInstructions,
+} from "@t3tools/client-runtime/providerSkills";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -155,6 +158,8 @@ import * as ComposerApi from "../services/ComposerApi.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
 import * as T3Server from "../services/T3Server.ts";
+import { FilesApi } from "../services/FilesApi.ts";
+import { environmentRouter } from "../queries/environment.ts";
 import * as AttachmentUploads from "../services/AttachmentUploads.ts";
 import type { QueuedAttachmentUploadStates } from "@t3tools/client-runtime/state/attachment-upload-queue";
 import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
@@ -464,6 +469,34 @@ class SearchFiles extends Command.Service<SearchFiles>()("t3/ComposerSearchFiles
             onFailure: () => Component.noop,
           }),
         );
+    }),
+  );
+}
+
+/** apps/web's `:skill` pick: the skill file's instructions, without its frontmatter. */
+class ReadSkillText extends Command.Service<ReadSkillText>()("t3/ComposerReadSkillText", {
+  args: { environmentId: EnvironmentId, cwd: Schema.String, path: Schema.String },
+  success: ComposerMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const route = yield* environmentRouter<FilesApi>();
+      return ({ environmentId, cwd, path }) =>
+        route
+          .effect(
+            environmentId,
+            Effect.flatMap(FilesApi, (files) => files.readFile({ cwd, relativePath: path })),
+          )
+          .pipe(
+            Effect.timeout("15 seconds"),
+            Effect.match({
+              onSuccess: (file) =>
+                ComposerMessage.ReadSkillText({
+                  instructions: file.binary ? null : providerSkillInstructions(file),
+                }),
+              onFailure: () => ComposerMessage.ReadSkillText({ instructions: null }),
+            }),
+          );
     }),
   );
 }
@@ -2064,6 +2097,12 @@ const menuSource = (
     : null;
 };
 
+/** apps/web: `:skill` expands a skill file it can read, so remote-only (ACP) skills stay out. */
+const colonSkillProvider = (provider: ComposerCatalogProvider | undefined, colon: boolean) =>
+  provider === undefined || !colon
+    ? provider
+    : { ...provider, skills: provider.skills.filter((skill) => !skill.path.startsWith("acp://")) };
+
 function menuStateOf(
   model: ComposerView,
   props: ComposerProps,
@@ -2103,7 +2142,10 @@ function menuStateOf(
             currentThreadId: props.threadId,
             sideChatAvailable: canSendDirectly(props),
             sideChatDisabledReason: props.sideChatDisabledReason ?? null,
-            provider: providerForCwd(findCatalogProvider(model.catalog, props.provider), props.cwd),
+            provider: colonSkillProvider(
+              providerForCwd(findCatalogProvider(model.catalog, props.provider), props.cwd),
+              trigger.kind === "skill" && source?.text[trigger.rangeStart] === ":",
+            ),
             settings: model.settings,
             freshContextAvailable: model.catalog?.freshContextSupported === true,
             compactAvailable:
@@ -2741,7 +2783,7 @@ const composerShortcutValues = (model: ComposerView, props: ComposerProps): Shor
       model.threadMentions.length > 0 ||
       model.replyTo !== null,
     preparingImages: model.uploading > 0,
-    pendingDraftWork: model.previewFilesPending,
+    pendingDraftWork: model.previewFilesPending || model.skillTextRead !== null,
     dictating: dictating(model),
     prompt: model.draft,
   }),
@@ -6301,22 +6343,63 @@ const endSnapShotLanding = ($: ComposerStep, id: string | undefined) =>
 
 const sendArmed = ($: ComposerStep) => $.model.sendAfterUpload && $.model.uploading === 0;
 
+type MenuQuestion = NonNullable<ReturnType<typeof menuSource>>["question"];
+
+// apps/web: a pick while the agent asks goes in the answer the prompt holds.
+const writeMenuSource = ($: ComposerStep, answer: MenuQuestion, text: string, cursor: number) =>
+  answer === null
+    ? editPrompt($, text, cursor)
+    : $.evolve({
+        questionDraft: typeAnswer(answer, text, cursor),
+        menuIndex: 0,
+        menuHovered: false,
+        dismissedTrigger: null,
+        caretClosedTrigger: null,
+      }).run(focusPrompt());
+
+const questionKeyOf = (answer: MenuQuestion) =>
+  answer === null ? null : `${answer.pending.requestId}:${answer.question.id}`;
+
+/**
+ * apps/web's insertSkillText: the instructions replace `:skill` only while the text, caret and
+ * question are as they were when it was picked.
+ */
+const landSkillText = ($: ComposerStep, instructions: string | null) => {
+  const read = $.model.skillTextRead;
+  if (read === null) return $.model;
+  const source = menuSource($.model, $.props);
+  if (
+    source === null ||
+    source.text !== read.text ||
+    source.cursor !== read.rangeEnd ||
+    questionKeyOf(source.question) !== read.question
+  ) {
+    return $.evolve({ skillTextRead: null });
+  }
+  if (instructions === null) {
+    const m = messagesFor($.reads.i18n.locale);
+    return $.evolve({ skillTextRead: null }).send(
+      Toast.Owner,
+      Toast.add({
+        id: "composer-skill-text-unreadable",
+        variant: "error",
+        title: m(
+          msg("Couldn't insert skill instructions. Choose a complete, readable local skill file."),
+        ),
+      }),
+    );
+  }
+  const next = replaceRange(read.text, read.rangeStart, read.rangeEnd, `${instructions}\n`);
+  return writeMenuSource($, source.question, next.text, next.cursor).evolve({
+    skillTextRead: null,
+  });
+};
+
 const applyMenuItem = ($: ComposerStep, item: ComposerMenuItem, queries: MenuQueries) => {
   const { trigger } = menuStateOf(viewOf($), $.props, queries);
   const source = menuSource($.model, $.props);
   if (!trigger || source === null) return $.model;
-  const answer = source.question;
-  // apps/web: a pick while the agent asks goes in the answer the prompt holds.
-  const write = (text: string, cursor: number) =>
-    answer === null
-      ? editPrompt($, text, cursor)
-      : $.evolve({
-          questionDraft: typeAnswer(answer, text, cursor),
-          menuIndex: 0,
-          menuHovered: false,
-          dismissedTrigger: null,
-          caretClosedTrigger: null,
-        }).run(focusPrompt());
+  const write = (text: string, cursor: number) => writeMenuSource($, source.question, text, cursor);
   const replace = (replacement: string) => {
     const next = replaceRange(source.text, trigger.rangeStart, trigger.rangeEnd, replacement);
     return write(next.text, next.cursor);
@@ -6325,7 +6408,24 @@ const applyMenuItem = ($: ComposerStep, item: ComposerMenuItem, queries: MenuQue
     case "path":
       return replace(`${serializeComposerFileLink(item.path)} `);
     case "skill":
-      return replace(`$${item.name} `);
+      if (source.text[trigger.rangeStart] !== ":") return replace(`$${item.name} `);
+      // apps/web: `:skill` puts the skill file's instructions in the text, once they are read.
+      return $.model.skillTextRead !== null || $.model.previewFilesPending
+        ? $.model
+        : $.evolve({
+            skillTextRead: {
+              text: source.text,
+              rangeStart: trigger.rangeStart,
+              rangeEnd: trigger.rangeEnd,
+              question: questionKeyOf(source.question),
+            },
+          }).run(
+            ReadSkillText.make({
+              environmentId: $.props.environmentId,
+              cwd: $.props.cwd,
+              path: item.path,
+            }),
+          );
     case "model":
       return replace(`${formatComposerModelMention(item.provider, item.model)} `);
     case "pull-request":
@@ -6837,6 +6937,7 @@ const pickQuestionOption = (
 };
 
 const sendOrWarn = ($: ComposerStep, alternate: boolean, m: Messages, variant?: SendVariant) => {
+  if ($.model.skillTextRead !== null) return skillTextPendingNotice($);
   if ($.model.previewFilesPending) return previewFilesPendingNotice($, "send");
   const question = openQuestion($.model, $.props);
   if (question !== null) return advanceQuestion($, question);
@@ -7165,6 +7266,20 @@ const previewFilesPendingNotice = ($: ComposerStep, retry: "send" | "stash") => 
         retry === "send"
           ? m(msg("Send again once its chip resolves."))
           : m(msg("Stash again once its chip resolves.")),
+    }),
+  );
+};
+
+/** apps/web's pendingDraftWork notice while a `:skill` pick's instructions are on their way. */
+const skillTextPendingNotice = ($: ComposerStep) => {
+  const m = messagesFor($.reads.i18n.locale);
+  return $.send(
+    Toast.Owner,
+    Toast.add({
+      id: "composer-skill-text-pending",
+      variant: "info",
+      title: m(msg("Still inserting skill instructions into this message.")),
+      description: m(msg("Send again once they appear in the draft.")),
     }),
   );
 };
@@ -7552,7 +7667,9 @@ const selectModelOption = ($: ComposerStep, id: string, value: string | boolean)
 
 const stashDraft = ($: ComposerStep) => {
   // Stashing clears the draft, which a file still on its way would then land in alone.
-  if ($.model.previewFilesPending) return previewFilesPendingNotice($, "stash");
+  if ($.model.previewFilesPending || $.model.skillTextRead !== null) {
+    return previewFilesPendingNotice($, "stash");
+  }
   const text = $.model.draft;
   if (text.trim().length === 0 && $.model.attachments.length === 0) {
     return $.model.stash.length > 0 ? $.evolve({ panel: "stash", stashHighlight: null }) : $.model;
@@ -8122,6 +8239,7 @@ export const ComposerNoDeps = ComposerDef.make({
       retainedReviewComments: [],
       sendAfterUpload: false,
       previewFilesPending: false,
+      skillTextRead: null,
       threadShortcuts: {},
       holdingRestoreKey: false,
       composerFocused: false,
@@ -8743,6 +8861,7 @@ export const ComposerNoDeps = ComposerDef.make({
       );
     },
     ChangedPreviewFilesPending: ($, { pending }) => $.evolve({ previewFilesPending: pending }),
+    ReadSkillText: ($, { instructions }) => landSkillText($, instructions),
     ChangedThreadShortcuts: ($, { values }) => $.evolve({ threadShortcuts: values }),
     PastedLongText: ($, { text, selection }) =>
       attachLongPaste($, messagesFor($.reads.i18n.locale), text, selection),
@@ -11586,6 +11705,7 @@ export const Composer = ComposerNoDeps.pipe(
       ReadMovedUploads.layer,
       ForgetUploads.layer,
       ReadDraftImage.layer,
+      ReadSkillText.layer,
       LoadComposerState.layer,
       PersistDraft.layer,
       SaveStash.layer,

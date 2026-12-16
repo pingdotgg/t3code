@@ -165,6 +165,8 @@ export type ComposerMenuItem =
       readonly label: string;
       readonly description: string;
       readonly name: string;
+      /** The skill file, which a `:skill` pick reads its instructions from. */
+      readonly path: string;
       /** Where the skill comes from, badged as apps/web does. */
       readonly source: ProviderSkillSourceKind;
       /** `$` rows badge "Repo Skill"; `/skill:` rows badge "Repo". */
@@ -398,6 +400,7 @@ export function buildMenuItems(
           ? resolve(msg`${{ scope: skill.scope }} skill`)
           : resolve(msg("Run provider skill"))),
       name: skill.name,
+      path: skill.path,
       source: resolveProviderSkillSourceKind(skill),
       sourceSuffix: true,
     }));
@@ -486,6 +489,7 @@ export function buildMenuItems(
         skill.description ??
         (skill.scope ? resolve(msg`${{ scope: skill.scope }} skill`) : ""),
       name: skill.name,
+      path: skill.path,
       source: resolveProviderSkillSourceKind(skill),
       sourceSuffix: false,
     }));

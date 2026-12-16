@@ -3088,3 +3088,25 @@ it.effect("a composer shortcut gated on composerEmpty skips a draft that holds t
     ),
   ),
 );
+
+it.effect(
+  "a :skill pick puts the skill file's instructions in the draft, as apps/web (#45126)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("Then :read"));
+      yield* play.click(HtmlLocator.role("option", { name: /readme/i }));
+      yield* expectDraft(
+        play,
+        "Then # codething-mvp\n\nA minimal GUI for coding agents.\n\n## Getting started\n\nRun `vp i` and then `vp run dev`.\n",
+      );
+    }).pipe(
+      Effect.provide(
+        composerLayers({
+          catalog: withCodex({
+            skills: [{ name: "readme", path: "README.md", enabled: true }],
+          }),
+        }),
+      ),
+    ),
+);

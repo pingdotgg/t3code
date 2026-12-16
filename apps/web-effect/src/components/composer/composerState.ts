@@ -602,6 +602,18 @@ export const ComposerModel = Schema.Struct({
   sendAfterUpload: Schema.Boolean,
   /** apps/web's pendingDraftWork: a previewed file is on its way into this draft. */
   previewFilesPending: Schema.Boolean,
+  /**
+   * A `:skill` pick reading its skill file, which holds the send. The text it was picked in, and
+   * the question whose answer that was, so the instructions land only where nothing has moved.
+   */
+  skillTextRead: Schema.NullOr(
+    Schema.Struct({
+      text: Schema.String,
+      rangeStart: Schema.Number,
+      rangeEnd: Schema.Number,
+      question: Schema.NullOr(Schema.String),
+    }),
+  ),
   /** The rest of apps/web's getShortcutContext, as the chat's thread view and panels publish it. */
   threadShortcuts: Schema.Record(Schema.String, Schema.Boolean),
   /** A restored stash took the Enter still held down; its repeats must not reach the prompt. */
@@ -937,6 +949,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   /** apps/web: the file was read, but the composer no longer belongs to the shown thread. */
   RefusedPreviewFile: {},
   ChangedPreviewFilesPending: { pending: Schema.Boolean },
+  /** A `:skill` pick's instructions, null when the file was missing, partial or unreadable. */
+  ReadSkillText: { instructions: Schema.NullOr(Schema.String) },
   ChangedThreadShortcuts: { values: Schema.Record(Schema.String, Schema.Boolean) },
   /** apps/web's addTerminalContext: a terminal selection to cite at the caret. */
   ReceivedTerminalContext: { record: TerminalContextRecord },
