@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   normalizeProviderAccentColor,
+  resolveAcpRegistryBranding,
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -158,17 +159,13 @@ function LiveMetaElapsed(props: {
 
 function normalizeServerProviders(config: ServerConfig | null | undefined) {
   return (config?.providers ?? []).map((candidate) => {
-    const rawConfig = config?.settings.providerInstances[candidate.instanceId]?.config;
-    const instanceConfig =
-      rawConfig !== null && typeof rawConfig === "object"
-        ? (rawConfig as Readonly<Record<string, unknown>>)
-        : null;
-    const agentId = instanceConfig?.source === "local" ? undefined : instanceConfig?.agentId;
+    const branding = resolveAcpRegistryBranding(candidate, config?.settings);
     return {
       ...candidate,
       driverKind: candidate.driver,
       accentColor: normalizeProviderAccentColor(candidate.accentColor),
-      acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
+      acpRegistryAgentId: branding.acpRegistryAgentId,
+      iconUrl: branding.acpRegistryIconUrl,
     };
   });
 }

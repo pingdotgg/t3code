@@ -17,6 +17,7 @@ import {
   isProviderSnapshotHealthy,
   isProviderSnapshotPickerReady,
   normalizeProviderAccentColor,
+  resolveAcpRegistryBranding,
   resolveProviderInstanceDisplayName,
   resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
@@ -158,28 +159,8 @@ function applyProviderInstanceBranding(
   entry: ProviderInstanceEntry,
   settings: Pick<ServerSettings, "providerInstances">,
 ): ProviderInstanceEntry {
-  const explicitInstance = Object.hasOwn(settings.providerInstances, entry.instanceId)
-    ? settings.providerInstances[entry.instanceId]
-    : undefined;
-  if (entry.driverKind !== "acpRegistry" || explicitInstance === undefined) return entry;
-  const config =
-    explicitInstance.config !== null && typeof explicitInstance.config === "object"
-      ? (explicitInstance.config as Readonly<Record<string, unknown>>)
-      : null;
-  if (config?.source === "local") {
-    return { ...entry, acpRegistryAgentId: undefined, acpRegistryIconUrl: undefined };
-  }
-  const agentId = config?.agentId;
-  const iconUrl = config?.registryIconUrl;
-  return {
-    ...entry,
-    ...(typeof agentId === "string" && agentId.trim()
-      ? { acpRegistryAgentId: agentId.trim() }
-      : {}),
-    ...(typeof iconUrl === "string" && iconUrl.trim()
-      ? { acpRegistryIconUrl: iconUrl.trim() }
-      : {}),
-  };
+  if (!Object.hasOwn(settings.providerInstances, entry.instanceId)) return entry;
+  return { ...entry, ...resolveAcpRegistryBranding(entry.snapshot, settings) };
 }
 
 export function providerInstanceEntriesFor(
