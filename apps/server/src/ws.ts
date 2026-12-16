@@ -3523,7 +3523,7 @@ export const layerWsRpc = (
             Effect.ensuring(
               repositoryIdentityResolver
                 .resolve(input.cwd, { refresh: true })
-                .pipe(Effect.andThen(refreshGitStatus(input.cwd))),
+                .pipe(Effect.ignore, Effect.andThen(refreshGitStatus(input.cwd))),
             ),
           ),
         [WS_METHODS.projectsSearchEntries]: (input) =>
