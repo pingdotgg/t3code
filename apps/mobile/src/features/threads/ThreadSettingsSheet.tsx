@@ -986,6 +986,7 @@ function ModelRail() {
                       iconUrl={model.providerIconUrl}
                       displayName={model.providerBadge.displayName}
                       accentColor={model.providerBadge.accentColor}
+                      badgeText={model.providerBadge.initials}
                       showBadge
                       surfaceClassName={selected ? "border-grouped-card" : "border-screen"}
                       size={24}
@@ -1120,6 +1121,7 @@ function ThreadSettingsMainContent(props: {
                 iconUrl={model.providerIconUrl}
                 displayName={model.providerBadge.displayName}
                 accentColor={model.providerBadge.accentColor}
+                badgeText={model.providerBadge.initials}
                 showBadge
                 surfaceClassName="border-screen"
                 size={15}

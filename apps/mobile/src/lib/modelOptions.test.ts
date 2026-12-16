@@ -136,8 +136,8 @@ describe("mobile model options", () => {
 
     expect(groups.map((group) => group.providerLabel)).toEqual(["Antigravity", "Antigravity 2"]);
     expect(groups.map((group) => group.models[0]?.providerBadge)).toEqual([
-      { displayName: "Antigravity", showBadge: true },
-      { displayName: "Antigravity 2", showBadge: true },
+      { displayName: "Antigravity", showBadge: true, initials: "AN" },
+      { displayName: "Antigravity 2", showBadge: true, initials: "A2" },
     ]);
   });
 
