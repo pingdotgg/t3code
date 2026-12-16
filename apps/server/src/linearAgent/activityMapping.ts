@@ -285,7 +285,8 @@ export function pipelineSummary(run: PipelineRun, prUrls: ReadonlyArray<string>)
 }
 
 const PIPELINE_LABEL = /^j4:pipeline\/(.+)$/iu;
-const RUN_TEXT = /\brun\s+(?:pipeline\s+)?([^\n.,;:!?]+)/iu;
+const RUN_PIPELINE_TEXT = /\brun\s+pipeline\s+([^\n.,;:!?]+)/iu;
+const RUN_TEXT = /\brun\s+([^\n.,;:!?]+)/iu;
 
 export type ModeChoice =
   | { readonly kind: "chat" }
@@ -310,6 +311,14 @@ export function chooseMode(input: {
     const found = byName(name);
     return found === undefined
       ? { kind: "unknown", name: name.trim() }
+      : { kind: "pipeline", pipelineId: found.id };
+  }
+  // Only "run pipeline <name>" is unambiguous enough to ask about an unknown name; "run the tests" is chat.
+  const named = RUN_PIPELINE_TEXT.exec(input.text)?.[1]?.trim();
+  if (named !== undefined && named !== "") {
+    const found = byName(named);
+    return found === undefined
+      ? { kind: "unknown", name: named }
       : { kind: "pipeline", pipelineId: found.id };
   }
   const requested = RUN_TEXT.exec(input.text)?.[1]?.trim();

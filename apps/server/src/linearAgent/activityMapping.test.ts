@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 
-import { actionFromItem } from "./activityMapping.ts";
+import { actionFromItem, chooseMode } from "./activityMapping.ts";
 
 const tool = (over: Record<string, unknown>) =>
   ({
@@ -28,4 +28,17 @@ it("clips a long action label with a plain ellipsis", () => {
   assert.isTrue(label.endsWith("…"));
   assert.isFalse(label.includes("truncated"));
   assert.isAtMost(label.length, 100);
+});
+
+it('asks about an unknown name after "run pipeline" but treats other "run" text as chat', () => {
+  const pipelines = [{ id: "p1", name: "QA Pipe" }];
+  const choose = (text: string) =>
+    chooseMode({ labels: [], text, pipelines, defaultPipelineId: null });
+  assert.deepStrictEqual(choose("@app run pipeline nope"), { kind: "unknown", name: "nope" });
+  assert.deepStrictEqual(choose("@app run pipeline qa pipe"), {
+    kind: "pipeline",
+    pipelineId: "p1",
+  });
+  assert.deepStrictEqual(choose("@app run qa pipe"), { kind: "pipeline", pipelineId: "p1" });
+  assert.deepStrictEqual(choose("@app run the tests"), { kind: "chat" });
 });
