@@ -57,6 +57,14 @@ describe("intl-polyfills", () => {
     process.env.TZ = "Asia/Kolkata";
     expect(date.toLocaleTimeString("en-US")).not.toBe(utc);
     expect(date.toLocaleTimeString("en-US")).toBe(native.toLocaleTimeString.call(date, "en-US"));
+
+    const options = { hour: "numeric", minute: "2-digit" } as const;
+    process.env.TZ = "America/New_York";
+    new Date(Date.UTC(2026, 6, 31, 12)).toLocaleTimeString([], options);
+    process.env.TZ = "America/Santo_Domingo";
+    expect(date.toLocaleTimeString([], options)).toBe(
+      native.toLocaleTimeString.call(date, [], options),
+    );
   });
 
   it("keeps plural answers apart for rules that differ", () => {

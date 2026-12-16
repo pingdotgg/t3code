@@ -13,10 +13,9 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { MessageSquareIcon } from "lucide-react";
-import { Select, msg, T, useGT, select, plural, part } from "gt-react";
+import { useMessages, Select, msg, T, useGT, select, plural, part } from "gt-react";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 
@@ -25,10 +24,10 @@ import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pu
 import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
-  useServerConfigs,
+  useQuietThreadShellSelector,
   useThreadRefs,
-  useThreadShell,
 } from "~/state/entities";
+import { environmentPresentations } from "~/state/presentation";
 import { pullRequestEnvironment, useLinkedThreadsAcrossEnvironments } from "~/state/pullRequests";
 import { environmentThreadShells } from "~/state/threads";
 import { useEnvironmentQuery } from "~/state/query";
@@ -55,11 +54,13 @@ interface PullRequestThreadLinksProps {
 }
 
 export function PullRequestThreadLinks(props: PullRequestThreadLinksProps) {
-  const configs = useServerConfigs();
-  if (
-    threadPullRequestLinkMode(configs.get(props.environmentId)?.environment.capabilities) ===
-    "unsupported"
-  ) {
+  const supported = useAtomValue(
+    environmentPresentations.serverConfigsAtom,
+    (configs) =>
+      threadPullRequestLinkMode(configs.get(props.environmentId)?.environment.capabilities) !==
+      "unsupported",
+  );
+  if (!supported) {
     return null;
   }
   return <EnabledPullRequestThreadLinks key={`${props.environmentId}:${props.url}`} {...props} />;
@@ -74,16 +75,20 @@ function EnabledPullRequestThreadLinks({
   repositoryEnvironments = [],
   onPickerOpenChange,
 }: PullRequestThreadLinksProps) {
-  const configs = useServerConfigs();
+  const m = useMessages();
   const parsedUrl = sourceControlClients.parseChangeRequestUrl(url);
   const parsed = parsedUrl?.link ?? null;
   const term = changeRequestTermKind(
     (parsedUrl?.definition ?? sourceControlClients.get(undefined)).changeRequest,
   );
-  const thread = useThreadShell(threadRef?.environmentId === environmentId ? threadRef : null);
-  const currentThreadRef = thread === null ? null : threadRef;
   const linking = usePullRequestLinking(environmentId);
-  const linkedHere = linking.isLinked(thread, url);
+  const sameEnvThreadRef = threadRef?.environmentId === environmentId ? threadRef : null;
+  const linkState = useQuietThreadShellSelector(sameEnvThreadRef, (shell) => {
+    if (shell === null) return "missing" as const;
+    return linking.isLinked(shell, url) ? ("linked" as const) : ("unlinked" as const);
+  });
+  const currentThreadRef = linkState === "missing" ? null : sameEnvThreadRef;
+  const linkedHere = linkState === "linked";
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hidingAnywhere = useAnyEnvironmentHiding();
   const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
@@ -98,12 +103,18 @@ function EnabledPullRequestThreadLinks({
         })
       : null,
   );
-  const elsewhere =
+  const others =
     linking.mode === "multiple" && display === "count" && parsed !== null
-      ? repositoryEnvironments.filter(
-          (entry) => entry.environmentId !== environmentId && configs.has(entry.environmentId),
-        )
+      ? repositoryEnvironments.filter((entry) => entry.environmentId !== environmentId)
       : [];
+  // A string key keeps unrelated server config updates from re-rendering the badge.
+  const configuredOthers = useAtomValue(environmentPresentations.serverConfigsAtom, (configs) =>
+    others
+      .filter((entry) => configs.has(entry.environmentId))
+      .map((entry) => entry.environmentId)
+      .join("\n"),
+  ).split("\n");
+  const elsewhere = others.filter((entry) => configuredOthers.includes(entry.environmentId));
   const elsewhereRelations = useLinkedThreadsAcrossEnvironments(
     elsewhere.map((entry) => ({
       environmentId: entry.environmentId,

@@ -29,6 +29,7 @@ const FIXED = {
     composerSendDisabled: "rgba(0, 0, 0, 0.09)",
     done: "#007a55",
     working: "#0084d1",
+    workingHalo: "rgba(0, 166, 244, 0.25)",
     warning: "#bb4d00",
     online: "#009966",
     merged: "#7f22fe",
@@ -54,6 +55,7 @@ const FIXED = {
     composerSendDisabled: "rgba(255, 255, 255, 0.14)",
     done: "#5ee9b5",
     working: "#00bcff",
+    workingHalo: "rgba(0, 188, 255, 0.25)",
     warning: "#ffb86a",
     online: "#00d492",
     merged: "#a684ff",
@@ -119,6 +121,42 @@ function applyAndroidThemeVariables(
   };
 }
 
+/** Mirrors apps/mobile's mobileThemeVariables.ts: the default light sidebar is the grey frame. */
+function applyIosThemeVariables(
+  variables: MobileThemeVariables,
+  themeId: ThemeId,
+  appearance: MobileThemeAppearance,
+): MobileThemeVariables {
+  const usesDefaultPalette = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
+  if (!usesDefaultPalette || appearance !== "light") return variables;
+  return {
+    ...variables,
+    "--color-drawer": themeColorWithAlpha(variables["--color-row-hover"], 1),
+    "--color-drawer-foreground-muted": variables["--color-foreground-muted"],
+  };
+}
+
+/** Mirrors apps/mobile's withVisibleSelection: a selected row stays visible on the drawer. */
+function withVisibleSelection(variables: MobileThemeVariables): MobileThemeVariables {
+  const selected = themeColorWithContrast(
+    flattenThemeColor(variables["--color-thread-selected"], variables["--color-drawer"]),
+    flattenThemeColor(variables["--color-drawer"], variables["--color-screen"]),
+    1.2,
+  );
+  return {
+    ...variables,
+    "--color-thread-selected": selected,
+    "--color-thread-selected-foreground": themeColorWithContrast(
+      variables["--color-thread-selected-foreground"],
+      selected,
+    ),
+    "--color-thread-selected-foreground-muted": themeColorWithContrast(
+      variables["--color-thread-selected-foreground-muted"],
+      selected,
+    ),
+  };
+}
+
 /** apps/mobile's theme tokens for a color theme, under the names Nitro's components use. */
 function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
   const baseVariables = getMobileThemeVariables(
@@ -134,10 +172,13 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
           baseVariables,
         )
       : baseVariables;
+  // Material You keeps its palette's own selection roles, as it does in apps/mobile.
   const v =
-    Platform.OS === "android" && themeId !== "material-you"
-      ? applyAndroidThemeVariables(resolved, themeId, appearance)
-      : resolved;
+    Platform.OS !== "android"
+      ? withVisibleSelection(applyIosThemeVariables(resolved, themeId, appearance))
+      : themeId === "material-you"
+        ? resolved
+        : withVisibleSelection(applyAndroidThemeVariables(resolved, themeId, appearance));
   // Clerk's profile pages keep its build-time palette (the default theme) under any app theme.
   const clerk = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance);
   return {
@@ -154,8 +195,15 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     composerBorder: v["--color-composer-border"],
     screen: v["--color-screen"],
     drawer: v["--color-drawer"],
+    drawerForeground: v["--color-drawer-foreground"],
+    drawerForegroundMuted: v["--color-drawer-foreground-muted"],
+    drawerBorder: v["--color-drawer-border"],
+    threadSelected: v["--color-thread-selected"],
+    threadSelectedForeground: v["--color-thread-selected-foreground"],
+    threadSelectedForegroundMuted: v["--color-thread-selected-foreground-muted"],
     screenClear: themeColorWithAlpha(v["--color-screen"], 0),
     sheet: v["--color-sheet"],
+    sheetSolid: v["--color-sheet-solid"],
     card: v["--color-card"],
     groupedCard: v["--color-grouped-card"],
     foreground: v["--color-foreground"],
@@ -167,6 +215,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     secondaryFill: v["--color-secondary"],
     secondaryFillForeground: v["--color-secondary-foreground"],
     separator: v["--color-separator"],
+    dotSeparator: v["--color-dot-separator"],
     subtle: v["--color-subtle"],
     warningBackground: v["--color-warning"],
     warningBorder: v["--color-warning-border"],
@@ -181,6 +230,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     prominentActionForeground: v["--color-prominent-action-foreground"],
     userBubble: v["--color-user-bubble"],
     userBubbleForeground: v["--color-user-bubble-foreground"],
+    userBubbleForegroundMuted: v["--color-user-bubble-foreground-muted"],
     codeBackground: v["--color-md-code-bg"],
     placeholder: v["--color-placeholder"],
     icon: v["--color-icon"],
@@ -282,7 +332,8 @@ const PROJECT_ICON_COLORS: Record<ProjectIconColor, string> = {
 
 /** apps/mobile's projectMonogramColor: a stable hue from the project's name. */
 function projectMonogramColor(title: string): ProjectIconColor {
-  const seed = title.normalize("NFKC").trim().toLocaleLowerCase("en-US") || "project";
+  // Same mapping as en-US, but Hermes on Android routes the locale-aware call through Java (~5 ms each).
+  const seed = title.normalize("NFKC").trim().toLowerCase() || "project";
   let index = 0;
   for (const glyph of seed) {
     index = (index * 31 + (glyph.codePointAt(0) ?? 0)) % ProjectIconColor.literals.length;
@@ -309,14 +360,30 @@ function floatingNavigationContainerColor(colors: MobileThemeVariables): string 
   );
 }
 
+/** Short icon-only bar on the screen surface: a quiet tonal pill, muted icons, full-contrast selection. */
+function androidDockedNavColors(colors: MobileThemeVariables) {
+  const containerColor = colors["--color-screen"];
+  const indicatorColor = themeColorWithContrast(
+    flattenThemeColor(colors["--color-secondary"], containerColor),
+    containerColor,
+    1.2,
+  );
+  return {
+    containerColor,
+    indicatorColor,
+    selectedColor: flattenThemeColor(colors["--color-foreground"], indicatorColor),
+    unselectedColor: themeColorWithContrast(
+      flattenThemeColor(colors["--color-foreground-muted"], containerColor),
+      containerColor,
+      3,
+    ),
+  };
+}
+
 function androidNavColors(colors: MobileThemeVariables, rail: boolean, floating: boolean) {
   const screen = colors["--color-screen"];
   const header = flattenThemeColor(colors["--color-header"], screen);
-  const containerColor = rail
-    ? header
-    : floating
-      ? floatingNavigationContainerColor(colors)
-      : flattenThemeColor(themeColorWithAlpha(colors["--color-header-foreground"], 0.05), header);
+  const containerColor = rail ? header : floatingNavigationContainerColor(colors);
   const indicatorColor = themeColorWithContrast(
     floating && isDarkThemeColor(screen)
       ? containerColor
@@ -340,14 +407,32 @@ function androidNavColors(colors: MobileThemeVariables, rail: boolean, floating:
   };
 }
 
+/** Native popup menus: a grouped card over the page, with the selected row in the accent color. */
+function androidMenuColors(v: MobileThemeVariables) {
+  const screen = v["--color-screen"];
+  const menuBg = flattenThemeColor(v["--color-grouped-card"], screen);
+  return {
+    menuBg,
+    menuFg: flattenThemeColor(v["--color-foreground"], menuBg),
+    menuMuted: flattenThemeColor(v["--color-foreground-muted"], menuBg),
+    menuAccent: flattenThemeColor(v["--color-primary-text"], menuBg),
+    menuAccentBg: flattenThemeColor(themeColorWithAlpha(v["--color-primary"], 0.16), menuBg),
+    menuDanger: flattenThemeColor(v["--color-danger-foreground"], menuBg),
+    menuBorder: flattenThemeColor(v["--color-border-subtle"], menuBg),
+    menuPressed: flattenThemeColor(themeColorWithAlpha(v["--color-foreground"], 0.1), menuBg),
+  };
+}
+
 /** Encodes Android native chrome & navigation colors matching apps/mobile's exact contrast math. */
 export function buildAndroidChromeConfigJson(input: {
   readonly theme: Theme;
   readonly style: "one-ui" | "material";
   readonly hasConnections: boolean;
-  readonly chatsTabIndex: number;
+  /** The app font's bundled assets, for native text such as menus; the system face when omitted. */
+  readonly uiFont?: string | undefined;
+  readonly uiFontMedium?: string | undefined;
 }): string {
-  const { theme, style, hasConnections, chatsTabIndex } = input;
+  const { theme, style, hasConnections } = input;
   const v = theme.variables;
   const screen = v["--color-screen"];
   const headerBg = flattenThemeColor(v["--color-header"], screen);
@@ -356,7 +441,7 @@ export function buildAndroidChromeConfigJson(input: {
   const subtleBg = flattenThemeColor(v["--color-subtle"], headerBg);
   const borderColor = flattenThemeColor(v["--color-border"], headerBg);
   const floating = androidNavColors(v, false, true);
-  const docked = androidNavColors(v, false, false);
+  const docked = androidDockedNavColors(v);
   const rail = androidNavColors(v, true, false);
   return JSON.stringify({
     style,
@@ -385,7 +470,11 @@ export function buildAndroidChromeConfigJson(input: {
     inputPlaceholder: flattenThemeColor(v["--color-placeholder"], screen),
     inputCursor: flattenThemeColor(v["--color-focus"], screen),
     searchCursor: flattenThemeColor(v["--color-primary-text"], screen),
+    prominentAction: v["--color-prominent-action"],
+    prominentActionFg: v["--color-prominent-action-foreground"],
+    ...androidMenuColors(v),
+    uiFont: input.uiFont ?? "",
+    uiFontMedium: input.uiFontMedium ?? "",
     hasConnections,
-    chatsTabIndex,
   });
 }

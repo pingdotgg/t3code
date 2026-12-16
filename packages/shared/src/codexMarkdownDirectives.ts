@@ -6,6 +6,7 @@ import {
   unicodeWhitespace,
 } from "micromark-util-character";
 import type { Construct, Extension, Tokenizer } from "micromark-util-types";
+import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified, type Processor } from "unified";
 
@@ -15,6 +16,7 @@ import {
   type CodexArtifactTemplate,
 } from "./codexArtifactTemplates.ts";
 import { codexFileCitationMarkdown, resolveCodexFileCitationLink } from "./codexFileCitations.ts";
+import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
 
 const COLON = 58;
 const DASH = 45;
@@ -277,9 +279,16 @@ function attachCodexDirectives(this: Processor) {
 export const remarkCodexDirectives = attachCodexDirectives;
 
 const directiveParser = unified().use(remarkParse).use(remarkCodexDirectives).freeze();
+const gfmDirectiveParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkEndAutolinksAtScriptPunctuation)
+  .use(remarkCodexDirectives)
+  .freeze();
 
-function parseCodexMarkdown(markdown: string): MarkdownAstNode {
-  return directiveParser.runSync(directiveParser.parse(markdown), {
+function parseCodexMarkdown(markdown: string, gfm = false): MarkdownAstNode {
+  const parser = gfm ? gfmDirectiveParser : directiveParser;
+  return parser.runSync(parser.parse(markdown), {
     value: markdown,
   }) as MarkdownAstNode;
 }
@@ -319,9 +328,10 @@ function renderDirectiveMatches(
   markdown: string,
   replacementFor: (match: DirectiveMatch) => string | undefined,
   renderLabel = (label: string) => label,
+  gfm = false,
 ): string {
   const matches: DirectiveMatch[] = [];
-  collectDirectiveMatches(parseCodexMarkdown(markdown), matches, bomLength(markdown));
+  collectDirectiveMatches(parseCodexMarkdown(markdown, gfm), matches, bomLength(markdown));
   let rendered = markdown;
   for (const match of matches.sort((left, right) => right.start - left.start)) {
     const replacement = match.labelRange
@@ -334,7 +344,14 @@ function renderDirectiveMatches(
   return rendered;
 }
 
-export function renderCodexInlineDirectivesAsMarkdown(markdown: string): string {
+/**
+ * `gfm` parses as chat does. Native mobile renderers read a GFM footnote's indented continuation
+ * as code, so they keep CommonMark and leave a directive there as written.
+ */
+export function renderCodexInlineDirectivesAsMarkdown(
+  markdown: string,
+  { gfm = false }: { gfm?: boolean } = {},
+): string {
   if (
     !markdown.includes(`:${CODEX_FILE_CITATION_NAME}`) &&
     !markdown.includes(`:${CODEX_FOLLOW_UP_NAME}`)
@@ -349,6 +366,7 @@ export function renderCodexInlineDirectivesAsMarkdown(markdown: string): string 
       label
         .replace(/^( {0,3})#(?=#{0,5}(?:[ \t\r\n]|$))/, "$1\\#")
         .replace(/^( {0,3})([-*_])(?=(?:[ \t]*\2){2,}[ \t]*$)/, "$1\\$2"),
+    gfm,
   );
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { fileBreadcrumbChildren, fileBreadcrumbs } from "./filePath";
+import { fileBreadcrumbChildren, fileBreadcrumbs, joinHostPath } from "./filePath";
 
 describe("fileBreadcrumbs", () => {
   it("starts host paths outside the workspace at the filesystem root", () => {
@@ -39,5 +39,12 @@ describe("fileBreadcrumbChildren", () => {
       { path: "src/lib", kind: "directory", label: "lib" },
       { path: "src/index.ts", kind: "file", label: "index.ts" },
     ]);
+  });
+});
+
+describe("joinHostPath", () => {
+  it("joins a slash-spelled Windows drive root with one separator", () => {
+    expect(joinHostPath("C:/", "src/index.ts")).toBe("C:\\src\\index.ts");
+    expect(joinHostPath("/home/a\\b", "c.ts")).toBe("/home/a\\b/c.ts");
   });
 });
