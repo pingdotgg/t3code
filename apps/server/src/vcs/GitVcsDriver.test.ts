@@ -443,12 +443,14 @@ it.effect.each(
       yield* fs.writeFileString(path.join(lfsTmp, "owned-by-another-git-lfs"), "in use");
 
       const connected = Promise.withResolvers<void>();
+      const connectedAgain = Promise.withResolvers<void>();
       const sockets = new Set<NodeNet.Socket>();
       const server = yield* Effect.acquireRelease(
         Effect.sync(() =>
           NodeNet.createServer((socket) => {
             sockets.add(socket);
             connected.resolve();
+            if (sockets.size > 1) connectedAgain.resolve();
           }),
         ),
         (server) =>
@@ -502,7 +504,14 @@ it.effect.each(
         .pipe(Effect.exit, Effect.forkScoped);
       yield* Effect.promise(() => connected.promise);
       if (stop === "interrupt") yield* Fiber.interrupt(fiber);
-      else yield* TestClock.adjust("30 seconds");
+      else {
+        yield* TestClock.adjust("30 seconds");
+        if (during === "working tree") {
+          // The index refresh timed out first; status and the numstat start after it.
+          yield* Effect.promise(() => connectedAgain.promise);
+          yield* TestClock.adjust("30 seconds");
+        }
+      }
       yield* Fiber.await(fiber);
 
       assert.sameMembers(yield* fs.readDirectory(lfsTmp), ["owned-by-another-git-lfs"]);
