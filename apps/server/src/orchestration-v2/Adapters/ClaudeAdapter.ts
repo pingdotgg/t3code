@@ -156,7 +156,6 @@ import {
   ProviderMcpSignInError,
   type ProviderApprovalOption,
   type ProviderApprovalPushHooks,
-  ProviderDriverKind,
   type ProviderInstanceId,
   type ProviderRuntimeModeLimitReason,
   type ProviderRequestKind,
@@ -175,7 +174,6 @@ import * as NodeCrypto from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Predicate from "effect/Predicate";
 import * as Clock from "effect/Clock";
-import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

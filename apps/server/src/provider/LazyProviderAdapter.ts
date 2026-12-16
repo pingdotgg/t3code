@@ -26,7 +26,9 @@ export const makeLazyProviderAdapter = (input: {
   ): Effect.Effect<
     ProviderAdapter.ProviderAdapter["Service"],
     ProviderAdapter.ProviderAdapterError
-  > => input.load.pipe(Effect.mapError(mapError));
+  > =>
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- dynamic module construction can fail before a typed provider error exists.
+    input.load.pipe(Effect.mapError(mapError));
 
   const service = {
     instanceId: input.instanceId,
@@ -90,6 +92,5 @@ export const makeLazyProviderAdapter = (input: {
         (adapter) => adapter.openSession(openInput),
       ),
   };
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: optional service fields are conditionally spread above.
   return service as ProviderAdapter.ProviderAdapter["Service"];
 };

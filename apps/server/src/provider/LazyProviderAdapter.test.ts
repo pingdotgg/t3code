@@ -67,7 +67,7 @@ describe("LazyProviderAdapter", () => {
   );
 
   it.effect("keeps adapter metadata available without loading the runtime", () =>
-    Effect.gen(function* () {
+    Effect.sync(() => {
       let loads = 0;
       const viewedIdlePolicy = { timeoutMs: 60_000, invalidated: Effect.void };
       const adapter = makeLazyProviderAdapter({

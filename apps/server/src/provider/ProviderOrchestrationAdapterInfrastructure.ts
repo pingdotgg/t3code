@@ -90,13 +90,19 @@ const layerClaudeQueryRunner = Layer.effect(
         loadContext,
         (context) => runner(context).allocateSessionId,
       ),
-      open: (input) => Effect.flatMap(loadContext, (context) => runner(context).open(input)),
-      forkSession: (input) =>
+      open: Effect.fn("ClaudeAgentSdkQueryRunner.open")((input) =>
+        Effect.flatMap(loadContext, (context) => runner(context).open(input)),
+      ),
+      forkSession: Effect.fn("ClaudeAgentSdkQueryRunner.forkSession")((input) =>
         Effect.flatMap(loadContext, (context) => runner(context).forkSession(input)),
-      subagentLaunchToolUseId: (input) =>
-        Effect.flatMap(loadContext, (context) => runner(context).subagentLaunchToolUseId(input)),
-      subagentModel: (input) =>
+      ),
+      subagentLaunchToolUseId: Effect.fn("ClaudeAgentSdkQueryRunner.subagentLaunchToolUseId")(
+        (input) =>
+          Effect.flatMap(loadContext, (context) => runner(context).subagentLaunchToolUseId(input)),
+      ),
+      subagentModel: Effect.fn("ClaudeAgentSdkQueryRunner.subagentModel")((input) =>
         Effect.flatMap(loadContext, (context) => runner(context).subagentModel(input)),
+      ),
       assertComplete: Effect.flatMap(loadContext, (context) => runner(context).assertComplete),
     });
   }),
@@ -118,10 +124,11 @@ const layerCodexAppServerClientFactory = Layer.effect(
       ),
     );
     return CodexAppServerClientFactory.of({
-      open: (input) =>
+      open: Effect.fn("CodexAppServerClientFactory.open")((input) =>
         Effect.flatMap(loadContext, (context) =>
           Context.get(context, CodexAppServerClientFactory).open(input),
         ),
+      ),
     });
   }),
 );

@@ -539,8 +539,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       invalidateCaches: Cache.invalidateAll(capabilitiesProbeCache),
       workspaceRescans: Stream.fromQueue(workspaceRescans),
       // Unreadable settings report no limit; the thread's own notice covers a refused mode.
-      runtimeModeLimitsForCwd: (cwd: string) =>
-        Effect.gen(function* () {
+      runtimeModeLimitsForCwd: Effect.fn("runtimeModeLimitsForCwd")(
+        function* (cwd: string) {
           const adapterModule = yield* Effect.promise(
             () => import("../../orchestration-v2/Adapters/ClaudeAdapter.ts"),
           );
@@ -552,15 +552,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             fileSystem,
             path,
           });
-        }).pipe(
-          Effect.map((availability) =>
-            availability.autoDisabledBy === undefined
-              ? []
-              : [{ mode: "auto" as const, reason: availability.autoDisabledBy }],
-          ),
-          Effect.orElseSucceed(() => []),
-          Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
+        },
+        Effect.map((availability) =>
+          availability.autoDisabledBy === undefined
+            ? []
+            : [{ mode: "auto" as const, reason: availability.autoDisabledBy }],
         ),
+        Effect.orElseSucceed(() => []),
+        Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
+      ),
       snapshotForCwd: (cwd: string) =>
         snapshot.getSnapshot.pipe(
           Effect.flatMap((machineSnapshot) =>
