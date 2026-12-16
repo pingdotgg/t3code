@@ -758,7 +758,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     let trailing =
       posture == "duo-folded" || (posture == "duo-unfolded-landscape" && columnInfo == nil)
       || (posture == "pad" && (columnInfo == nil || columnInfo?.column == .primary))
-    if railCompose, !inInspector, !isPresentedModal, isRootOfColumn, leading || trailing,
+    if railCompose, !inInspector, !isPresentedModal, leading || (trailing && isRootOfColumn),
       let action = WorkspaceComposeAction.action
     {
       let button =
