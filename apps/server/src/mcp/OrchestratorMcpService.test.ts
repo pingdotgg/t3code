@@ -65,7 +65,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -4954,6 +4954,7 @@ describe("OrchestratorMcpService thread stop", () => {
               .pendingBackgroundTasks ?? []
           ).find((entry) => entry.childThreadId === childThreadId);
           assert.isDefined(row);
+          assert.equal(row.runId, parentRun.id);
           const listedStatus = yield* service
             .taskStatus(owner, NodeId.make(row.taskId))
             .pipe(Effect.result);

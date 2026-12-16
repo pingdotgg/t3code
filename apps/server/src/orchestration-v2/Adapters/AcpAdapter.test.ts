@@ -2565,6 +2565,13 @@ describe("AcpAdapter", () => {
               u.term("standalone-terminal", { exitStatus: { exitCode: 0 } }),
               u.state("requires_action"),
               u.state("running"),
+              u.done("ambiguous-diff", {
+                kind: "edit",
+                locations: [{ path: "/workspace/existing.ts" }, { path: "/workspace/added.ts" }],
+                content: [
+                  { type: "diff", path: "/workspace/added.ts", oldText: null, newText: "new" },
+                ],
+              }),
               u.done("structured-diff", {
                 title: "Edit files",
                 kind: "edit",
@@ -2721,6 +2728,12 @@ describe("AcpAdapter", () => {
             i.changes[0]?.oldPath === "/workspace/old.ts",
         ),
       );
+
+      const ambiguous = items.find(
+        (item) => item.type === "file_change" && item.fileName === "/workspace/existing.ts",
+      );
+      assert.ok(ambiguous?.type === "file_change");
+      assert.isUndefined(ambiguous.operation);
 
       for (const [id, , expected] of readCases) {
         const i = items.findLast(
@@ -2953,6 +2966,20 @@ describe("AcpAdapter", () => {
         nonResumable.thread.currentProviderThread().nativeThreadRef?.nativeId,
         "fresh-session",
       );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("passes the flavor's idle timeout to the session runtime", () =>
+    Effect.gen(function* () {
+      const defaults = yield* openAcpHarness();
+      assert.isUndefined(defaults.harness.session.idleTimeoutMs);
+
+      const configured = yield* openAcpHarness({
+        instanceId: ProviderInstanceId.make("acp-idle-timeout"),
+        threadId: ThreadId.make("thread-acp-idle-timeout"),
+        flavor: { idleTimeoutMs: 30 * 60_000 },
+      });
+      assert.equal(configured.harness.session.idleTimeoutMs, 30 * 60_000);
     }).pipe(Effect.provide(layerTest)),
   );
 

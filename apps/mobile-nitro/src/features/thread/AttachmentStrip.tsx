@@ -40,7 +40,7 @@ const FILES_MENU_ITEM = {
   systemImage: "folder",
 } as const;
 
-/** apps/mobile's ComposerAttachmentButton: Take Photo / Photo Library / Choose Files. */
+/** apps/mobile's ComposerAttachmentButton: Camera / Photo Library / Choose Files. */
 export function AttachButton(props: {
   readonly size: number;
   readonly enabled: boolean;
@@ -64,7 +64,12 @@ export function AttachButton(props: {
       {props.enabled ? (
         <MenuOverlay
           accessibilityTitle={m(msg("Add attachment"))}
-          items={items.map((item) => ({ ...item, title: m(item.title) }))}
+          items={items.map((item) => ({
+            ...item,
+            title: m(
+              item.id === "camera" && props.supportsFiles ? msg("Take Photo or Video") : item.title,
+            ),
+          }))}
           onSelect={(id) => {
             const item = items.find((candidate) => candidate.id === id);
             if (item !== undefined) props.onPick(item.id);

@@ -981,29 +981,34 @@ export const layer: Layer.Layer<
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
                   if (storedEvents.length === 0) return;
-                  if (input.event.type === "turn_item.updated") {
-                    const item = input.event.turnItem;
-                    if (
-                      item.type === "error" &&
-                      item.failure.class === "usage_limit" &&
-                      item.failure.resetAt
-                    ) {
-                      cooldowns.resolveReset(item.id, item.failure.resetAt);
-                    }
-                    return;
-                  }
+                  const { event } = input;
                   if (
-                    input.event.type !== "turn.terminal" ||
-                    input.event.status !== "failed" ||
-                    input.event.failure.class !== "usage_limit"
-                  )
+                    event.type === "turn_item.updated" &&
+                    event.turnItem.type === "error" &&
+                    event.turnItem.failure.class === "usage_limit" &&
+                    event.turnItem.failure.resetAt
+                  ) {
+                    cooldowns.resolveReset(event.turnItem.id, event.turnItem.failure.resetAt);
+                  }
+                  // Native children report their final failure without a root terminal.
+                  const terminal =
+                    event.type === "turn_item.updated" &&
+                    event.retryModel &&
+                    event.turnItem.type === "error"
+                      ? event.turnItem
+                      : event.type === "turn.terminal"
+                        ? event
+                        : undefined;
+                  if (terminal?.status !== "failed" || terminal.failure.class !== "usage_limit")
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
                   // Codex can reroute a turn to another model; its limit is the one reached.
                   const model =
-                    (yield* storedProviderTurn(input.threadId, input.event.providerTurnId).pipe(
-                      Effect.orElseSucceed(() => undefined),
-                    ))?.model ?? input.analyticsContext?.modelSelection.model;
+                    event.type === "turn.terminal"
+                      ? ((yield* storedProviderTurn(input.threadId, event.providerTurnId).pipe(
+                          Effect.orElseSucceed(() => undefined),
+                        ))?.model ?? input.analyticsContext?.modelSelection.model)
+                      : undefined;
                   if (model !== undefined) {
                     // The stored failure includes the reset recovered from the hub, if any.
                     const item = storedEvents.findLast(
@@ -1017,7 +1022,7 @@ export const layer: Layer.Layer<
                     cooldowns.record(
                       input.providerInstanceId,
                       model,
-                      failureItem?.failure.resetAt ?? input.event.failure.resetAt ?? null,
+                      failureItem?.failure.resetAt ?? terminal.failure.resetAt ?? null,
                       DateTime.toEpochMillis(yield* DateTime.now),
                       yield* instance?.snapshot.getSnapshot ?? Effect.undefined,
                       failureItem?.id,
