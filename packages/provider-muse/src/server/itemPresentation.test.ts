@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import type { MuseItem } from "./protocol.ts";
-import { museItemStatus, museToolPresentation } from "./itemPresentation.ts";
+import { museCommandLabel, museItemStatus, museToolPresentation } from "./itemPresentation.ts";
 
 const item = (fields: Partial<MuseItem>): MuseItem => ({
   itemId: "native-item",
@@ -82,5 +82,34 @@ describe("Muse item presentation", () => {
       status: "failed",
       output: `Muse reported ${status}.\nNative explanation`,
     });
+  });
+
+  it("names a backgrounded bash command from its description before falling back to the command", () => {
+    expect(
+      museCommandLabel(
+        item({
+          tool: "bash",
+          args: JSON.stringify({ command: "sleep 12", description: "Wait for Greptile" }),
+          commandText: "sleep 12",
+        }),
+      ),
+    ).toBe("Wait for Greptile");
+    expect(
+      museCommandLabel(
+        item({
+          tool: "bash",
+          args: JSON.stringify({ command: "sleep 12" }),
+          commandText: "sleep 12 && echo ok",
+        }),
+      ),
+    ).toBe("sleep 12 && echo ok");
+    expect(
+      museCommandLabel(
+        item({
+          tool: "bash",
+          args: JSON.stringify({ command: "sleep 12" }),
+        }),
+      ),
+    ).toBe("sleep 12");
   });
 });
