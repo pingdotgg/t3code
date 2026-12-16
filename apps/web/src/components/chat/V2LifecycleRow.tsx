@@ -289,7 +289,7 @@ function SubagentAvatar({
           size="compact"
           // A work row clips its icon to 1.5rem, and the tab would end 0.0625rem past that.
           className={cn("z-auto", plain && showBadge && "right-0.25 whitespace-nowrap")}
-          iconClassName={plain ? cn("size-4", showBadge && "-translate-y-0.75") : "size-3.5"}
+          iconClassName={plain ? "size-4" : "size-3.5"}
           indicatorBackground={plain ? "var(--background)" : "var(--card)"}
         />
       ) : (
