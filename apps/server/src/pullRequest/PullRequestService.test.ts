@@ -241,6 +241,54 @@ function makeService(input: Parameters<typeof makePullRequestServiceHarness>[0])
   return makePullRequestServiceHarness(input).pipe(Effect.map((harness) => harness.service));
 }
 
+it.effect("bounds identity discovery across tracked folders and overlapping reads", () =>
+  Effect.gen(function* () {
+    const folderStarted = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let peak = 0;
+    let active = 0;
+    const roots = new Set<string>();
+    const projects = Array.from({ length: 4 }, (_, i) => ({
+      ...project({ id: "p" + i, title: "Workspace", workspaceRoot: "/ws/" + i }),
+      trackedFolders: Array.from({ length: 10 }, (_, j) => ({
+        name: "repo" + j,
+        path: `/ws/${i}/${j}`,
+      })),
+    }));
+    const service = yield* makeService({
+      projects,
+      providers: [],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.gen(function* () {
+          roots.add(cwd);
+          peak = Math.max(peak, ++active);
+          // Project roots must resolve before their tracked folders can start.
+          if (!projects.some((project) => project.workspaceRoot === cwd)) {
+            yield* Deferred.succeed(folderStarted, undefined);
+            yield* Deferred.await(release);
+          }
+          active--;
+          return null;
+        }),
+    });
+    // Start both reads eagerly so an uncapped resolver can exceed 12 before we release it.
+    const reads = yield* Effect.forEach(
+      [0, 2],
+      (start) =>
+        service.list({
+          state: "open",
+          projectIds: projects.slice(start, start + 2).map((p) => p.id),
+        }),
+      { concurrency: 2 },
+    ).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(folderStarted);
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(reads);
+    assert.equal(roots.size, 44);
+    assert.isAtMost(peak, 12);
+  }).pipe(Effect.scoped),
+);
+
 it.effect(
   "lists and reads pull requests of every repository a multi-repository project tracks",
   () =>
