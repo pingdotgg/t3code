@@ -204,7 +204,7 @@ describe("DocumentText", () => {
       const cases = [
         [
           "symbols-and-hidden",
-          String.raw`{\rtf1\ansi{\fonttbl hidden}Pages 1\endash 5\emdash\lquote left\rquote\ldblquote right\rdblquote\bullet\tab\u945?{\*\secret hidden}}`,
+          String.raw`{\rtf1\ansi{\fonttbl hidden}\tab Pages 1\endash 5\emdash\lquote left\rquote\ldblquote right\rdblquote\bullet\tab\u945?{\*\secret hidden}}`,
           "Pages 1–5—‘left’“right”•\tα",
         ],
         [
@@ -221,6 +221,16 @@ describe("DocumentText", () => {
           "tables",
           String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Granny\tab Smith\par\pard\intbl apples\cell 3\cell\row\pard Total\tab 3\par}`,
           "Stock\nItem\tQty\t\nGranny Smith apples\t3\t\nTotal\t3",
+        ],
+        [
+          "leading-empty-cell",
+          String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\cellx6000\pard\intbl\cell Q1\cell Q2\cell\row\trowd\cellx2000\cellx4000\cellx6000\pard\intbl Revenue\cell 100\cell 200\cell\row}`,
+          "\tQ1\tQ2\t\nRevenue\t100\t200",
+        ],
+        [
+          "nested-table",
+          String.raw`{\rtf1\ansi\trowd\cellx4000\cellx8000\pard\intbl\itap2 A\nestcell B\nestcell{\*\nesttableprops\trowd\cellx2000\cellx4000\nestrow}\cell Outer\cell\row\pard Done\par}`,
+          "A B\tOuter\t\nDone",
         ],
         [
           "placeholder-fields",

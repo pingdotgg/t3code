@@ -1356,6 +1356,23 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // Pull request watch updates and delegated task results wake the parent this way.
+  it.effect("marks a T3 notification wake as not typed by the user", () =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness();
+      const turn = yield* thread.startTurn("Update on pull request #1", {
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      yield* turn.awaitTerminal();
+      const start = controller.requests().find((request) => request.method === "turn/start");
+      assert.isDefined(start);
+      const params = start.params as { readonly turnTrigger?: string };
+      assert.isString(params.turnTrigger);
+      assert.notEqual(params.turnTrigger, "user");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("resumes Codex without a prompt for an existing conversation", () =>
     Effect.gen(function* () {
       const { harness, thread, controller } = yield* openCodexHarness({
@@ -2913,8 +2930,60 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           .find((r) => r.method === "thread/start")?.params as {
           readonly config?: Record<string, unknown>;
         };
-        assert.equal(compactingStart.config?.["features.async_compaction"], true);
+        assert.deepEqual(compactingStart.config?.["features.async_compaction"], {
+          enabled: true,
+          model_async_compact_threshold_percent: 85,
+        });
         assert.equal(compactingStart.config?.["suppress_unstable_features_warning"], true);
+
+        // Codex before 0.163.0 fails to load a thread whose feature is a table.
+        const older = yield* openCodexHarness({
+          scenario: "codex-bg-compaction-flag-older",
+          backgroundCompaction: Effect.succeed(true),
+          client: { userAgent: "T3 Code/0.163.0-alpha.1" },
+        });
+        const olderStart = older.controller.requests().find((r) => r.method === "thread/start")
+          ?.params as {
+          readonly config?: Record<string, unknown>;
+        };
+        assert.equal(olderStart.config?.["features.async_compaction"], true);
+
+        // A user's own compact limit can sit below 85%, where Codex would never start in the background.
+        const limited = yield* openCodexHarness({
+          scenario: "codex-bg-compaction-flag-limited",
+          backgroundCompaction: Effect.succeed(true),
+          client: {
+            onRequest: (method, _params, _controller, defaultHandle) =>
+              method === "config/read"
+                ? Effect.succeed({
+                    config: { model_auto_compact_token_limit: 200_000 },
+                    origins: {},
+                  })
+                : defaultHandle(),
+          },
+        });
+        const limitedStart = limited.controller.requests().find((r) => r.method === "thread/start")
+          ?.params as {
+          readonly config?: Record<string, unknown>;
+        };
+        assert.equal(limitedStart.config?.["features.async_compaction"], true);
+
+        // A failed config read cannot rule that limit out.
+        const unread = yield* openCodexHarness({
+          scenario: "codex-bg-compaction-flag-unread",
+          backgroundCompaction: Effect.succeed(true),
+          client: {
+            onRequest: (method, _params, _controller, defaultHandle) =>
+              method === "config/read"
+                ? Effect.fail(codexRpcError(method, -32001, "Server overloaded"))
+                : defaultHandle(),
+          },
+        });
+        const unreadStart = unread.controller.requests().find((r) => r.method === "thread/start")
+          ?.params as {
+          readonly config?: Record<string, unknown>;
+        };
+        assert.equal(unreadStart.config?.["features.async_compaction"], true);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
