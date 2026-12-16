@@ -65,6 +65,9 @@ const PAGE_SIZE = 50;
 /** How many pages of a listing with no cursor of its own are read before giving up on the rest. */
 const MAX_PAGES = 10;
 
+// Forgejo can leave a null row when it cannot resolve a timeline reference.
+const TimelineRow = Schema.NullOr(ForgejoTimelineEntry);
+
 const INVOLVEMENT_PARAM: Record<Exclude<IssueInvolvement, "all">, string> = {
   assigned: "assigned_by",
   authored: "created_by",
@@ -546,7 +549,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                 getIssue(input, "getIssue", path),
                 getRepository(input, "getIssue"),
                 getViewer(input, "getIssue"),
-                readEveryPage(input, "getIssue", `${path}/timeline`, ForgejoTimelineEntry),
+                readEveryPage(input, "getIssue", `${path}/timeline`, TimelineRow).pipe(
+                  Effect.map((rows) => rows.filter((row) => row !== null)),
+                ),
                 readArray(input, "getIssue", `${path}/reactions`, ForgejoReaction),
               ],
               { concurrency: 3 },

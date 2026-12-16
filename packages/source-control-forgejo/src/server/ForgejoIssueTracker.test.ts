@@ -43,6 +43,7 @@ function answer(path: string): { readonly stdout: string; readonly stderr?: stri
       if (path.endsWith("page=2")) {
         return {
           stdout: encode([
+            null,
             {
               id: 5,
               type: "pull_ref",

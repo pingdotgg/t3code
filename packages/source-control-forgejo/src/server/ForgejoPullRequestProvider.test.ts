@@ -78,7 +78,7 @@ const fastForwardOnlySettings = {
 const fastForwardOnlyProvider = (
   writes: Array<{ path: string; body: unknown; method?: string }>,
   mergeSettings: object = fastForwardOnlySettings,
-  timeline: ReadonlyArray<{ type: string }> = [],
+  timeline: ReadonlyArray<{ type: string } | null> = [],
 ) =>
   ForgejoPullRequestProvider.make.pipe(
     Effect.provide(
@@ -167,14 +167,19 @@ it.effect("schedules a squash merge for when checks succeed", () =>
 
 it.effect("reads auto-merge state from the latest timeline schedule event", () =>
   Effect.gen(function* () {
-    const autoMerge = (timeline: ReadonlyArray<{ type: string }>) =>
+    const autoMerge = (timeline: ReadonlyArray<{ type: string } | null>) =>
       fastForwardOnlyProvider([], {}, timeline).pipe(
         Effect.flatMap((provider) => provider.getChangeRequest(fastForwardOnly)),
         Effect.map((detail) => detail.autoMergeEnabled),
       );
     assert.strictEqual(yield* autoMerge([]), false);
     assert.strictEqual(
-      yield* autoMerge([{ type: "comment" }, { type: "pull_scheduled_merge" }, { type: "label" }]),
+      yield* autoMerge([
+        { type: "comment" },
+        { type: "pull_scheduled_merge" },
+        { type: "label" },
+        null,
+      ]),
       true,
     );
     assert.strictEqual(

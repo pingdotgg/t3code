@@ -70,7 +70,7 @@ export const ForgejoPullRequest = Schema.Struct({
   labels: Schema.NullOr(Schema.Array(ForgejoLabel)),
   requested_reviewers: Schema.optional(Schema.NullOr(Schema.Array(ForgejoUser))),
 });
-export const ForgejoTimelineEvent = Schema.Struct({ type: Schema.String });
+export const ForgejoTimelineEvent = Schema.NullOr(Schema.Struct({ type: Schema.String }));
 
 /**
  * Forgejo's pull request reply never says whether auto-merge is scheduled; only the timeline
