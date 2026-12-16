@@ -105,7 +105,7 @@ describe("composer list indentation", () => {
     ["- [ ] a\n- b\n", 6, "  - [ ] a\n  - b\n"],
     ["Notes:\n- a\n- b\n\n- c\n- d", 0, "Notes:\n  - a\n  - b\n\n  - c\n  - d"],
     ["-   a\n  - x\n- b\n- c", 13, "-   a\n  - x\n  - b\n  - c"],
-    ["-   a\n- b\n- c", 7, "-   a\n    - b\n    - c"],
+    ["-   a\n- b\n- c\n\n- d", 7, "-   a\n    - b\n    - c\n\n  - d"],
   ])("indents every selected top-level bullet of %j alike", (value, start, expected) => {
     const edit = listIndentForTab(value, start, value.length)!;
     expect(applyEdit(value, edit)).toBe(expected);
