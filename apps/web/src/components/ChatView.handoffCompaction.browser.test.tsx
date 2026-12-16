@@ -118,3 +118,57 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   await vi.waitFor(() => expect(messages()).toContainEqual(sent));
   expect(messages()).toEqual([sent]);
 });
+
+const withLimits = <P extends object>(provider: P, label: string) => ({
+  ...provider,
+  usageLimits: {
+    checkedAt: "2026-03-17T19:12:28.000Z",
+    windows: [{ id: "bucket", kind: "other", label, usedPercent: 40 }],
+  },
+});
+
+it("shows the usage limits of a provider picked for the next turn", async () => {
+  const thread = coldClaudeThread("thread-usage-handoff");
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [
+      withLimits(CLAUDE_PROVIDER, "Claude bucket"),
+      withLimits(CODEX_PROVIDER, "Codex bucket"),
+    ],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    threadDetailsItems: { usage: true },
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 2 for ${thread.id}.`)).toBeVisible();
+  const detailsToggle = page.getByRole("button", { name: "Toggle thread details panel" });
+  // Clicking outside the details card closes it, so reopen it after using the picker.
+  const openDetails = async () => {
+    if (detailsToggle.element().getAttribute("aria-pressed") !== "true") {
+      await detailsToggle.click();
+    }
+  };
+  await openDetails();
+  const usage = page.getByRole("region", { name: "Usage limits" });
+  await expect.element(usage.getByText("Claude bucket").first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Claude Opus 4.6", exact: true }).click();
+  await userEvent.type(page.getByPlaceholder("Search models..."), "GPT-5.4");
+  await page.getByRole("option", { name: "GPT-5.4", exact: false }).click();
+  await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await openDetails();
+
+  // The next turn runs on Codex, so its limits are the ones that matter.
+  await expect.element(usage.getByText("Codex bucket").first()).toBeVisible();
+  await expect.element(usage.getByText("Claude bucket").first()).not.toBeInTheDocument();
+});
