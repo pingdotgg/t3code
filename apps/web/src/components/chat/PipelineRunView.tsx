@@ -68,6 +68,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
+import { JiraAgentRunIndicator } from "../jiraAgent/JiraAgentIndicator";
 import { LinearAgentRunIndicator } from "../linearAgent/LinearAgentIndicator";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Switch } from "../ui/switch";
@@ -281,6 +282,7 @@ function PipelineRunStatusBar(props: {
           </span>
         </p>
         <LinearAgentRunIndicator environmentId={environmentId} runId={run.id} />
+        <JiraAgentRunIndicator environmentId={environmentId} runId={run.id} />
         {needsYouThreadId !== null && needsYou !== null ? (
           <Button size="xs" variant="outline" onClick={() => openThread(needsYouThreadId)}>
             <T>

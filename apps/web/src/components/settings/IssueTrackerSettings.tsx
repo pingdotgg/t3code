@@ -27,6 +27,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { JiraIcon, LinearIcon } from "../Icons";
 import { cn } from "~/lib/utils";
 
+import { JiraAgentSettings } from "../jiraAgent/JiraAgentSettings";
 import { LinearAgentSettings } from "../linearAgent/LinearAgentSettings";
 import { Badge } from "../ui/badge";
 import { CheckboxMark } from "../ui/checkbox";
@@ -182,8 +183,8 @@ function TrackerRow({
   const [seenSearchTargetId, setSeenSearchTargetId] = useState<string | null>(null);
   if (seenSearchTargetId !== searchTargetId) {
     setSeenSearchTargetId(searchTargetId);
-    const hostsAgent = tracker.tracker === "linear" && tracker.accountId === undefined;
-    if (searchTargetId === "linear-agent" && hostsAgent) setIsExpanded(true);
+    const hostsAgent = tracker.accountId === undefined;
+    if (searchTargetId === `${tracker.tracker}-agent` && hostsAgent) setIsExpanded(true);
   }
   const fields = tracker.credential.fields ?? [];
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(tracker.fields ?? {});
@@ -345,6 +346,9 @@ function TrackerRow({
               ) : null}
               {tracker.tracker === "linear" && tracker.accountId === undefined ? (
                 <LinearAgentSettings environmentId={environmentId} />
+              ) : null}
+              {tracker.tracker === "jira" && tracker.accountId === undefined ? (
+                <JiraAgentSettings environmentId={environmentId} />
               ) : null}
               {canAddAccount ? (
                 <AddAccountRow

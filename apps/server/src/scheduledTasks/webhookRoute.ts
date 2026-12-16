@@ -11,7 +11,9 @@ import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
-import { LINEAR_AGENT_HOOK_PREFIX } from "@t3tools/contracts";
+import { JIRA_AGENT_HOOK_PREFIX, LINEAR_AGENT_HOOK_PREFIX } from "@t3tools/contracts";
+
+import * as JiraAgentWebhook from "../jiraAgent/JiraAgentWebhook.ts";
 
 import * as LinearAgentIngress from "../linearAgent/LinearAgentIngress.ts";
 import * as LinearAgentService from "../linearAgent/LinearAgentService.ts";
@@ -48,6 +50,7 @@ export const layer = HttpApiBuilder.group(
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const linearIngress = yield* LinearAgentIngress.LinearAgentIngress;
     const linearAgent = yield* LinearAgentService.LinearAgentService;
+    const jiraIngress = yield* JiraAgentWebhook.JiraAgentWebhookIngress;
     /**
      * The endpoint is raw so the signature is checked over the exact body
      * bytes; the service checks the token and signature.
@@ -131,6 +134,26 @@ export const layer = HttpApiBuilder.group(
           case "stale":
           case "invalid":
             return json(401, { error: "unauthorized" }, outcome);
+        }
+      }
+      if (params.hookId === JIRA_AGENT_HOOK_PREFIX) {
+        // Stored before the ack; the poller does the work, never this request.
+        const delivered = yield* jiraIngress.handleDelivery({
+          token: params.token,
+          rawBody: body.value,
+          signatureHeader: headers["x-hub-signature"],
+        });
+        switch (delivered._tag) {
+          case "accepted":
+            return json(200, { status: "accepted" }, "accepted");
+          case "not_found":
+            return json(404, { error: "hook_not_found" }, "not_found");
+          case "unauthorized":
+            return json(401, { error: "unauthorized" }, "unauthorized");
+          case "blocked_by_policy":
+            return json(403, { error: "blocked_by_policy" }, "blocked_by_policy");
+          case "invalid":
+            return json(400, { error: "invalid_request" }, "invalid");
         }
       }
       if (params.hookId.startsWith(Workflows.HOOK_PREFIX)) {

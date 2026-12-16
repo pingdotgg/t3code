@@ -160,6 +160,8 @@ import {
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { LinearAgentBadge } from "../../components/LinearAgentIndicator";
 import { useLinearAgentLink } from "../../state/linearAgent";
+import { JiraAgentBadge } from "../../components/JiraAgentIndicator";
+import { useJiraAgentLink } from "../../state/jiraAgent";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import {
@@ -2549,8 +2551,13 @@ const ThreadListV2ThreadRow = memo(function ThreadListV2ThreadRow(props: {
     thread.id,
     thread.pipeline?.stepId === null ? (thread.pipeline?.runId ?? null) : null,
   );
+  const jiraLink = useJiraAgentLink(
+    thread.environmentId,
+    thread.id,
+    thread.pipeline?.stepId === null ? (thread.pipeline?.runId ?? null) : null,
+  );
   const hasTopTrailing = Boolean(
-    props.hasQueuedMessages || pinnedRow || hostPressure || linearLink,
+    props.hasQueuedMessages || pinnedRow || hostPressure || linearLink || jiraLink,
   );
   const runStatus = statusEntry ? (
     <ThreadRowStatus
@@ -2612,6 +2619,7 @@ const ThreadListV2ThreadRow = memo(function ThreadListV2ThreadRow(props: {
         hasTopTrailing ? (
           <>
             {linearLink ? <LinearAgentBadge link={linearLink} /> : null}
+            {jiraLink ? <JiraAgentBadge link={jiraLink} /> : null}
             {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
             {pinnedRow ? (
               <SymbolView

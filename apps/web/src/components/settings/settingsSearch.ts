@@ -1502,6 +1502,17 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "jira-agent",
+    title: msg("Jira agent"),
+    to: "/settings/source-control",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "jira agent assign label comment j4 webhook public url account bot project route set up wizard",
+      ),
+    ],
+  },
+  {
     id: "issue-branch-templates",
     title: msg("Branch names from issues"),
     to: "/settings/source-control",

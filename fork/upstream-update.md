@@ -184,6 +184,18 @@ only commits. `main` stays as it was.
   are not the "separate Linear connection" the Linear and issue launch bullet bans: that rule is
   about Linear issue browsing, which stays on upstream's issue tracker connection.
 
+- **Jira agent.** People assign a Jira issue to a saved Jira account, label it `j4` or comment
+  `/j4`, and J4 runs a chat or pipeline on the host and mirrors it back as comments. Polling is the
+  source of truth; a webhook only wakes it. Fork modules, all new files: `apps/server/src/jiraAgent/`
+  and `apps/server/src/issueAgent/` (the host seam, mode choice and public-URL check Linear and Jira
+  share), `persistence/JiraAgentSchema.ts`, contracts `jiraAgent.ts`, client-runtime `jiraAgent`.
+  Small edits in upstream files, and what to keep when they conflict:
+  - `webhookRoute.ts` (and its test): the `jira-agent` hook prefix branch.
+  - `Migrations.ts`: the call to `JiraAgentSchema.ts` after the numbered migrations.
+  - `issue-tracker-jira` `package.json`: the `./server/JiraApi` export; `JiraApi.ts` carries the agent
+    calls (comments with ids, change history, webhooks).
+    The schema rule below applies: `JiraAgentSchema.ts` is never a numbered migration.
+
 - **J4 Code releases.** `fork/` and `.github/workflows/fork-*.yml`. See [README.md](README.md).
 - **J4 Code Nitro.** `rebrand.ts source` rebrands `apps/mobile-nitro` and strips T3 Connect from it
   at release time only, with patterns that fail when upstream moves what they match. After the
@@ -207,7 +219,7 @@ upstream migration with the same id as already applied, and the app would refuse
 uses `apps/server/src/persistence/PipelineSchema.ts`. Multi-repo
 (`projection_projects.tracked_folders_json`, `task_folders`) uses `MultiRepoSchema.ts` next to it,
 which renames a `task_folders` table from an older port to `task_folders_fork_v1` and never drops it.
-The Linear agent uses `LinearAgentSchema.ts`.
+The Linear agent uses `LinearAgentSchema.ts`, the Jira agent `JiraAgentSchema.ts`.
 
 ## Report
 

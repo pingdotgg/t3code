@@ -25,6 +25,7 @@ import { type ReactNode, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
+import { JiraAgentThreadBar } from "../jiraAgent/JiraAgentIndicator.tsx";
 import { LinearAgentThreadBar } from "../linearAgent/LinearAgentIndicator.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -132,6 +133,11 @@ export function PipelineRunSheet() {
         }}
       />
       <LinearAgentThreadBar
+        environmentId={environmentId}
+        threadId={null}
+        runId={PipelineRunId.make(params.runId)}
+      />
+      <JiraAgentThreadBar
         environmentId={environmentId}
         threadId={null}
         runId={PipelineRunId.make(params.runId)}
