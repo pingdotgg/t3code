@@ -24,6 +24,7 @@ import { PullRequestProviderError } from "@t3tools/source-control-core/server/Pu
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as FileSystem from "effect/FileSystem";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
@@ -638,13 +639,16 @@ const make = Effect.gen(function* () {
     ref: PullRequestRef,
     input: { readonly expectedHeadSha: string },
   ) {
-    const stack = yield* pullRequests
-      .stack(ref, { bypassCache: true })
-      .pipe(Effect.mapError(forgeFailure));
+    const read = pullRequests.stack(ref, { bypassCache: true }).pipe(Effect.mapError(forgeFailure));
+    let stack = yield* read;
+    if (stack === null) {
+      const linked = yield* pullRequests.linkStack(ref).pipe(Effect.mapError(forgeFailure));
+      if (linked !== null) stack = yield* read;
+    }
     const end = stack?.layers.findIndex((layer) => layer.number === ref.number) ?? -1;
     if (stack === null || end === -1)
       return yield* new PullRequestForgeError({
-        detail: `PR #${ref.number} is not in a stack this host can merge. Merge it without stack.`,
+        detail: `PR #${ref.number} has no open PR below it to stack with, or this host has no native stacks. Merge it without stack.`,
       });
     const expectedStackHeads: Array<{ readonly number: number; readonly headSha: string }> = [];
     for (const layer of stack.layers.slice(0, end + 1)) {
@@ -741,9 +745,10 @@ const make = Effect.gen(function* () {
     }
     // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
     // unless it is another branch's.
+    const links = threadPullRequestsOf(thread);
     const opened =
       thread.branchPullRequest === null || thread.branchPullRequest === undefined
-        ? threadPullRequestsOf(thread).findLast(
+        ? links.findLast(
             (link) =>
               link.source === "created" &&
               (link.snapshot === null || link.snapshot.headBranch === thread.branch),
@@ -754,12 +759,37 @@ const make = Effect.gen(function* () {
       project.repositoryIdentity == null
         ? undefined
         : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
+    const targetRepository = input.repository ?? branchRepository;
+    const projectHost =
+      project.repositoryIdentity == null
+        ? null
+        : sourceControlDefinitions
+            .changeRequestHost(project.repositoryIdentity, project.repositoryIdentity.provider)
+            ?.toLowerCase();
+    // A number names a PR on the project's own host when it has one; links only fill a missing host.
+    const matchedLinks =
+      input.number === undefined
+        ? []
+        : visibleThreadPullRequests(links).filter(
+            (link) =>
+              link.number === input.number &&
+              (projectHost == null || link.host.toLowerCase() === projectHost) &&
+              (targetRepository === undefined ||
+                link.repository.toLowerCase() === targetRepository.toLowerCase()),
+          );
+    // A known PR's own URL names its host, which a project without a recognised remote cannot.
+    const known =
+      input.number === undefined
+        ? branchPullRequest
+        : matchedLinks.length === 1
+          ? matchedLinks[0]
+          : undefined;
     const named =
-      input.number !== undefined
-        ? { number: input.number, repository: input.repository ?? branchRepository }
-        : branchPullRequest === null
-          ? null
-          : { number: branchPullRequest.number, repository: branchPullRequest.repository };
+      known != null
+        ? { url: known.url, repository: known.repository, number: known.number }
+        : input.number !== undefined
+          ? { number: input.number, repository: targetRepository }
+          : null;
     if (named === null) return yield* new PullRequestBranchHasNoneError();
     const target = yield* resolveTarget(named, project);
     const ref: PullRequestRef = {
@@ -792,7 +822,7 @@ const make = Effect.gen(function* () {
     let cursor = thread.nextCommentsCursor;
     for (let page = 0; cursor !== undefined && page < THREAD_COMMENT_PAGES; page += 1) {
       const read = yield* pullRequests
-        .threadComments({ ...ref, threadId: thread.id, cursor })
+        .threadComments({ ...ref, threadId: thread.id, cursor }, "conversation")
         .pipe(Effect.option);
       if (Option.isNone(read)) break;
       comments.push(...read.value.comments);
@@ -810,22 +840,13 @@ const make = Effect.gen(function* () {
   ) {
     const wants = (section: PullRequestReadSection) => sections.includes(section);
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
-    // Detail first: when the checkout's own push left its cached head behind, the read that
-    // refreshes it also clears the activity and diff read after it.
-    const detail = yield* git
-      .pullRequestDetail({ cwd, reference: ref })
+    const { detail, activity, diff } = yield* git
+      .pullRequestRead({
+        cwd,
+        reference: ref,
+        diff: wants("diff") ? { cursor: diffCursor } : undefined,
+      })
       .pipe(Effect.mapError(forgeFailure));
-    const [activity, diff] = yield* Effect.all(
-      [
-        pullRequests.activity(ref),
-        wants("diff")
-          ? pullRequests
-              .diff({ ...ref, ...(diffCursor === undefined ? {} : { cursor: diffCursor }) })
-              .pipe(Effect.asSome)
-          : Effect.succeedNone,
-      ],
-      { concurrency: "unbounded" },
-    ).pipe(Effect.mapError(forgeFailure));
     const wantsThreads = wants("threads");
     const wantsComments = wants("comments");
     const page =
@@ -878,6 +899,7 @@ const make = Effect.gen(function* () {
                           author: comment.author?.login ?? null,
                           body: comment.body,
                           createdAt: comment.createdAt,
+                          ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
                         }),
                       ),
                       moreComments: threadRests[index]!.moreComments,
@@ -892,6 +914,7 @@ const make = Effect.gen(function* () {
                       author: comment.author?.login ?? null,
                       body: comment.body,
                       createdAt: comment.createdAt,
+                      ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
                       path: comment.path,
                       reviewState: comment.reviewState,
                     })),
@@ -1383,7 +1406,23 @@ const make = Effect.gen(function* () {
         }
         const target = yield* resolveTarget({ url: created.url }, project);
         yield* linkToThread(thread, target);
+        // Best effort: the PR is open either way, and a plain chain still merges layer by layer.
+        const stacked =
+          input.stack === false
+            ? null
+            : yield* pullRequests
+                .linkStack({
+                  projectId: project.id,
+                  host: target.host,
+                  repository: target.repository,
+                  number: target.number,
+                })
+                .pipe(Effect.result);
+        const stack = stacked !== null && Result.isSuccess(stacked) ? stacked.success : null;
         const notes = [
+          ...(stacked !== null && Result.isFailure(stacked)
+            ? [`It is open, but not in a native stack: ${stacked.failure.message}`]
+            : []),
           ...(hooksSkipped ? [PUSH_HOOKS_SKIPPED] : []),
           ...(created.labelsAdded === false ? [LABELS_NOT_ADDED] : []),
           ...(created.notDrafted === undefined
@@ -1396,6 +1435,15 @@ const make = Effect.gen(function* () {
           ...identityOf(target),
           headBranch: created.headBranch,
           created: created.status === "created",
+          ...(stack === null
+            ? {}
+            : {
+                stack: {
+                  number: stack.number,
+                  url: stack.url,
+                  numbers: stack.layers.map((layer) => layer.number),
+                },
+              }),
           ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
           ...(thread.lineage.relationshipToParent === "subagent"
             ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
@@ -1533,7 +1581,11 @@ const make = Effect.gen(function* () {
     pull_request_merge: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const { target, ref } = yield* locate(input);
-        const stack = input.stack === true ? yield* stackMergeScope(ref, input) : {};
+        // A host whose plain merge lands the layers below takes no stack scope.
+        const stack =
+          input.stack === true && !(yield* pullRequests.mergeLandsStack(ref))
+            ? yield* stackMergeScope(ref, input)
+            : {};
         yield* pullRequests
           .runAction({
             ...ref,
