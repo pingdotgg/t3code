@@ -43,7 +43,8 @@ and desktop app.
   [#14](https://github.com/herki18/moorage-next/pull/14))
 - Agents read, file and update Work Items, and accept, reject or mark one Done when you ask.
   Accepting is one click, with no words needed. (moorage#7037, Story 10001,
-  [#16](https://github.com/herki18/moorage-next/pull/16))
+  [#16](https://github.com/herki18/moorage-next/pull/16),
+  [#31](https://github.com/herki18/moorage-next/pull/31))
 - An agent plans an Epic or a Feature with the items under it. You or an agent can move a Story or
   Bug under another Feature, or a Feature under an Epic, after it is filed. (Story 10000,
   [#30](https://github.com/herki18/moorage-next/pull/30))
