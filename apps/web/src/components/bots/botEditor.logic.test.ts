@@ -13,6 +13,7 @@ import {
   moveFallback,
   botToDraft,
   botUpsertInput,
+  configureTruHubOfferShown,
   EMPTY_BOT_DRAFT,
   fullAccessOfferShown,
   ownerGatewayOfferShown,
@@ -208,6 +209,30 @@ it("offers full access to whoever may change a bot the server marks, before the 
   const { fullAccessOffer: _answered, ...rest } = legacy;
   expect(fullAccessOfferShown(rest, true)).toBe(false);
   expect(ownerGatewayOfferShown(rest, true)).toBe(true);
+});
+
+it("lets a new Personal bot set up TruHub, and asks once for an older one", () => {
+  const fresh = { ...EMPTY_BOT_DRAFT, name: "New" };
+  expect(botUpsertInput(fresh, selection).toolPolicy.configureTruHub).toEqual({ enabled: true });
+  const team = { ...fresh, kind: "team" as const };
+  expect(botUpsertInput(team, selection).toolPolicy.configureTruHub).toBeUndefined();
+
+  const legacy = savedBot({ mcpServers: [], allow: [], deny: [] }, { configureTruHubOffer: true });
+  const draft = botToDraft(legacy);
+  expect(draft.configureTruHub).toBe(false);
+  // Saving it for any other change leaves the offer unanswered.
+  expect(botUpsertInput(draft, selection).toolPolicy.configureTruHub).toBeUndefined();
+  const turnedOff = botToDraft(
+    savedBot({ mcpServers: [], allow: [], deny: [], configureTruHub: { enabled: true } }),
+  );
+  expect(
+    botUpsertInput({ ...turnedOff, configureTruHub: false }, selection).toolPolicy.configureTruHub,
+  ).toEqual({ enabled: false });
+
+  expect(configureTruHubOfferShown(legacy, true)).toBe(true);
+  expect(configureTruHubOfferShown(legacy, false)).toBe(false);
+  // One card at a time, after the gateway's.
+  expect(configureTruHubOfferShown({ ...legacy, ownerGatewayOffer: true }, true)).toBe(false);
 });
 
 describe("team bot access", () => {

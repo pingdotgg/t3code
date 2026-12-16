@@ -3,6 +3,7 @@ import { BUILTIN_TOOL_NAMES } from "@anthropic-ai/claude-agent-sdk";
 import {
   BOT_SHARED_ALLOW_GLOBS,
   DEFAULT_BOT_ALLOW_GLOBS,
+  DEFAULT_BOT_CONFIGURE_TRUHUB,
   DEFAULT_BOT_OWNER_GATEWAY,
 } from "@t3tools/contracts";
 
@@ -10,6 +11,7 @@ import {
   botBuiltInTools,
   botMcpServerAllowed,
   BOT_MESSAGE_OWNER_TOOL,
+  BOT_OWNER_CONFIGURE_TOOLS,
   BOT_REQUEST_SECRET_TOOL,
   BOT_SKILL_PROPOSE_TOOL,
   botSkillInvocationAllowed,
@@ -404,5 +406,88 @@ describe("full access, the default for a new bot", () => {
     const narrow = { mcpServers: [], allow: ["Read", "Bash"], deny: [] };
     assert.strictEqual(botTurnToolPolicy(narrow, { ownerTurn: false }), narrow);
     assert.strictEqual(botTurnToolPolicy(narrow, { ownerTurn: true }), narrow);
+  });
+});
+
+describe("configuring TruHub for the owner", () => {
+  const t3 = (tool: string) => `mcp__t3-code__${tool}`;
+  const able = {
+    mcpServers: [],
+    allow: [...DEFAULT_BOT_ALLOW_GLOBS],
+    deny: [],
+    ownerGateway: DEFAULT_BOT_OWNER_GATEWAY,
+    configureTruHub: DEFAULT_BOT_CONFIGURE_TRUHUB,
+  };
+  const configureTools = [...BOT_OWNER_CONFIGURE_TOOLS];
+
+  it("covers the new tools and the ones unblocked for the owner", () => {
+    assert.includeMembers(
+      configureTools,
+      [
+        "t3_settings_read",
+        "t3_settings_update",
+        "t3_connection_start",
+        "t3_connection_status",
+        "t3_bot_update",
+        "t3_keybindings_read",
+        "t3_keybinding_upsert",
+        "t3_keybinding_remove",
+        "t3_mcp_server_update",
+        "t3_environment_link",
+        "t3_environment_unlink",
+        "schedule_task",
+        "run_scheduled_task_now",
+      ].map(t3),
+    );
+    for (const tool of configureTools) assert.isFalse(NEVER_FOR_BOTS.has(tool), tool);
+  });
+
+  it("allows them on the owner's turns of a bot that has the ability", () => {
+    const ownerTurn = botTurnToolPolicy(able, { ownerTurn: true });
+    for (const tool of configureTools) assert.isTrue(botToolAllowed(ownerTurn, tool), tool);
+  });
+
+  it("refuses them on anyone else's turn, operators included", () => {
+    for (const operator of [false, true]) {
+      const otherTurn = botTurnToolPolicy(able, { ownerTurn: false, operator });
+      for (const tool of configureTools) assert.isFalse(botToolAllowed(otherTurn, tool), tool);
+      assert.includeMembers(claudeDisallowedToolsForBot(otherTurn, []), configureTools);
+    }
+  });
+
+  it("refuses them for a bot without the ability, or made before it existed", () => {
+    const { configureTruHub: _omit, ...legacy } = able;
+    for (const policy of [legacy, { ...able, configureTruHub: { enabled: false } }]) {
+      const ownerTurn = botTurnToolPolicy(policy, { ownerTurn: true });
+      for (const tool of configureTools) assert.isFalse(botToolAllowed(ownerTurn, tool), tool);
+      assert.includeMembers(claudeDisallowedToolsForBot(ownerTurn, []), configureTools);
+    }
+  });
+
+  it("keeps the owner's deny globs and narrowed allow lists", () => {
+    const ownerTurn = botTurnToolPolicy(
+      { ...able, deny: [t3("t3_settings_update")] },
+      { ownerTurn: true },
+    );
+    assert.isFalse(botToolAllowed(ownerTurn, t3("t3_settings_update")));
+    assert.isTrue(botToolAllowed(ownerTurn, t3("t3_settings_read")));
+    const narrowed = { ...able, allow: [t3("t3_settings_read")] };
+    assert.isFalse(botToolAllowed(narrowed, t3("t3_settings_update")));
+  });
+
+  it("never lifts the kill switch, Messaging, delegation-free thread tools or a hard no", () => {
+    const ownerTurn = botTurnToolPolicy(able, { ownerTurn: true });
+    for (const tool of [
+      "t3_bot_kill_switch",
+      "t3_messaging_send",
+      "t3_messaging_read",
+      "t3_messaging_contacts",
+      "t3_thread_launch",
+      "t3_pending_request",
+    ]) {
+      assert.isFalse(botToolAllowed(ownerTurn, t3(tool)), tool);
+    }
+    assert.isFalse(botToolAllowed(ownerTurn, "mcp__gusto__run_payroll"));
+    assert.isFalse(botToolAllowed(ownerTurn, "mcp__stripe__create_payment_intent"));
   });
 });

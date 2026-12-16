@@ -24211,5 +24211,16 @@
         "other": [["count"], " files couldn't be shared here and aren't included."]
       }
     ]
-  ]
+  ],
+  "e78eb9cd6dd79d4d": "Change TruHub offer",
+  "e7bbcd47dbeb1a3b": "Can set up TruHub for me",
+  "e956e3978cb9d098": "Let this bot set up TruHub for you?",
+  "001238faeeb83ac8": "When you ask it to, it can change your settings, connect accounts and set up MCP servers. Each change shows in your chat with an Undo button. It never sees your passwords or keys.",
+  "6f492e7d185d6ee4": "Can set up TruHub for me",
+  "48ae1ea545af4281": "In conversations you start and your routines, it can change your settings, connect accounts and set up MCP servers. Each change shows in the chat with Undo.",
+  "41b3452946dc8223": "Changed TruHub",
+  "c1e34dbee6fcc5d3": "Undone",
+  "26535339061aafcc": ["Undone, except ", ["keys"]],
+  "5762aeb76ebe9b60": "Undo this change",
+  "f510356291976f4f": "Undo"
 }

@@ -100,6 +100,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsAnswerOwnerGatewayOffer]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsAnswerFullAccessOffer]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsAnswerConfigureTruHubOffer]: AuthOrchestrationOperateScope,
+  // Undo restores settings; the server also checks the scopes the restored values need.
+  [WS_METHODS.botsUndoConfigChange]: AuthSettingsWriteScope,
   [WS_METHODS.botsKillSwitch]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsEndWriteGrant]: AuthOrchestrationOperateScope,
   // Saving a credential a bot sends to a host is a settings-level write.

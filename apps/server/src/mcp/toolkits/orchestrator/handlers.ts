@@ -8,6 +8,7 @@ import {
   checkPrivateEnvironmentAccess,
   privateBotBindingWith,
 } from "../../../peer/privateBotEnvironment.ts";
+import { configuringBot, recordForBot, refuseOwnerTapForBot } from "../botConfigure/handlers.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
@@ -390,12 +391,24 @@ const handlers = {
   t3_environment_link: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      const who = yield* configuringBot();
+      yield* refuseOwnerTapForBot(who);
       const requests = yield* PeerLinkRequests.PeerLinkRequests;
-      return yield* requests.request(scope, input);
+      const result = yield* requests.request(scope, input);
+      yield* recordForBot(who, {
+        area: "environment-link",
+        summary: `a link to ${input.environmentId ?? input.url ?? input.hint ?? "another machine"}`,
+        before: null,
+        after: result,
+        undo: null,
+      });
+      return result;
     }),
   ),
   t3_environment_unlink: McpToolAccess.writesEnvironment(({ environmentId }) =>
     Effect.gen(function* () {
+      const who = yield* configuringBot();
+      yield* refuseOwnerTapForBot(who);
       const links = yield* PeerLinks.PeerLinks;
       const result = yield* links
         .unlink(environmentId)
@@ -405,6 +418,13 @@ const handlers = {
               new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
           ),
         );
+      yield* recordForBot(who, {
+        area: "environment-link",
+        summary: `the link to ${environmentId}`,
+        before: { environmentId },
+        after: null,
+        undo: null,
+      });
       return { environmentId, ...result };
     }),
   ),

@@ -45,6 +45,9 @@ import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as McpSignInNotices from "./McpSignInNotices.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -60,7 +63,13 @@ import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as BotMemory from "../bots/BotMemory.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
-import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../bots/toolPolicy.ts";
+import {
+  BOT_OWNER_CONFIGURE_TOOLS,
+  botToolAllowed,
+  mcpToolName,
+  T3_MCP_SERVER_NAME,
+} from "../bots/toolPolicy.ts";
+import { resolveBotPersonalOwnerAccess } from "./botOrchestrationAccess.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
@@ -130,6 +139,8 @@ import * as BotMemoryHandlers from "./toolkits/botMemory/handlers.ts";
 import { BotMemoryToolkit } from "./toolkits/botMemory/tools.ts";
 import * as BotSkillsHandlers from "./toolkits/botSkills/handlers.ts";
 import { BotSkillsToolkit } from "./toolkits/botSkills/tools.ts";
+import * as BotConfigureHandlers from "./toolkits/botConfigure/handlers.ts";
+import { BotConfigureToolkit, configureToolNames } from "./toolkits/botConfigure/tools.ts";
 import * as BotFleetHandlers from "./toolkits/botFleet/handlers.ts";
 import { BotFleetToolkit } from "./toolkits/botFleet/tools.ts";
 import * as ServerExtensionHost from "../extensions/ServerExtensionHost.ts";
@@ -1684,6 +1695,21 @@ const layerBotSkillsToolkit = toolkitRegistration(BotSkillsToolkit, BotSkillsHan
 
 export const layerBotFleetToolkit = toolkitRegistration(BotFleetToolkit, BotFleetHandlers.layer);
 
+/** Settings, connections, bots and keybindings, for agents and the owner's own bots. */
+const layerBotConfigureToolkit = toolkitRegistration(
+  BotConfigureToolkit,
+  BotConfigureHandlers.layer,
+).pipe(
+  Layer.provide(ThreadCommandExecutor.layer),
+  Layer.provide(
+    McpSignInNotices.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(ProjectionStore.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
+      ),
+    ),
+  ),
+);
+
 /** TruHub Messaging as the environment's person, for their own threads only. */
 const layerMessagingToolkit = toolkitRegistration(MessagingToolkit, MessagingHandlers.layer);
 
@@ -1764,6 +1790,7 @@ export const layerTools = Layer.mergeAll(
   layerBotMemoryToolkit,
   layerBotSkillsToolkit,
   layerBotFleetToolkit,
+  layerBotConfigureToolkit,
   layerMessagingToolkit,
   layerExtensionToolkit,
 );
@@ -1984,6 +2011,8 @@ const layerDeferredListing = McpServer.visibility(
   { global: true },
 );
 
+const BOT_ONLY_TOOLS: ReadonlySet<string> = new Set([BOT_ROUTINES_TOOL, ...configureToolNames]);
+
 /**
  * A bot's thread lists and calls only the T3 tools its policy allows. `tool_call` would reach the
  * others by name, so it is never offered to a bot.
@@ -1995,15 +2024,15 @@ const layerBotToolFence = McpServer.visibility(
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, payload }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list" && method !== "tools/call") return true;
-      if (Option.isNone(bots)) return target !== BOT_ROUTINES_TOOL;
+      if (Option.isNone(bots)) return !BOT_ONLY_TOOLS.has(target);
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const threadId = Option.getOrUndefined(scope)?.thread?.threadId;
-      if (threadId === undefined) return target !== BOT_ROUTINES_TOOL;
+      if (threadId === undefined) return !BOT_ONLY_TOOLS.has(target);
       const bot = yield* bots.value.forThread(threadId).pipe(Effect.orElseSucceed(() => null));
       // An unreadable policy hides everything rather than nothing.
       if (bot === null) return false;
-      // A bot's own routines tool means nothing outside a bot's thread.
-      if (bot === undefined) return target !== BOT_ROUTINES_TOOL;
+      // A bot's own routines and TruHub tools mean nothing outside a bot's thread.
+      if (bot === undefined) return !BOT_ONLY_TOOLS.has(target);
       if (
         target === McpToolExposure.TOOL_CALL ||
         !botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, target))
@@ -2011,6 +2040,14 @@ const layerBotToolFence = McpServer.visibility(
         return false;
       const currentScope = Option.getOrUndefined(scope);
       const caller = currentScope?.thread;
+      // Changing TruHub is for the owner's own turns of their enabled personal bot, never a helper's.
+      if (BOT_OWNER_CONFIGURE_TOOLS.has(mcpToolName(T3_MCP_SERVER_NAME, target))) {
+        if (!bot.enabled || bot.kind !== "personal" || caller?.subagent === true) return false;
+        if (method === "tools/list") return true;
+        if (currentScope === undefined) return false;
+        const access = yield* resolveBotPersonalOwnerAccess(currentScope);
+        return access.status === "allowed";
+      }
       // A helper shares its parent's bot record, but cannot manage the bot or its fleet.
       if (
         caller?.subagent === true &&

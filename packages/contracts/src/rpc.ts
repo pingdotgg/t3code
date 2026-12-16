@@ -563,6 +563,9 @@ import {
   BotRoutinesOverviewInput,
   BotSetEnabledInput,
   BotAnswerOwnerGatewayOfferInput,
+  BotAnswerConfigureTruHubOfferInput,
+  BotUndoConfigChangeInput,
+  BotUndoConfigChangeResult,
   BotAnswerFullAccessOfferInput,
   BotBrainFileReadInput,
   BotBrainFileReadResult,
@@ -820,6 +823,8 @@ export const WS_METHODS = {
   botsUpsert: "bots.upsert",
   botsSetEnabled: "bots.setEnabled",
   botsAnswerOwnerGatewayOffer: "bots.answerOwnerGatewayOffer",
+  botsAnswerConfigureTruHubOffer: "bots.answerConfigureTruHubOffer",
+  botsUndoConfigChange: "bots.undoConfigChange",
   botsAnswerFullAccessOffer: "bots.answerFullAccessOffer",
   botsDelete: "bots.delete",
   botsMessage: "bots.message",
@@ -2997,6 +3002,18 @@ const WsBotsAnswerOwnerGatewayOfferRpc = Rpc.make(WS_METHODS.botsAnswerOwnerGate
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsAnswerConfigureTruHubOfferRpc = Rpc.make(WS_METHODS.botsAnswerConfigureTruHubOffer, {
+  payload: BotAnswerConfigureTruHubOfferInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsUndoConfigChangeRpc = Rpc.make(WS_METHODS.botsUndoConfigChange, {
+  payload: BotUndoConfigChangeInput,
+  success: BotUndoConfigChangeResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsAnswerFullAccessOfferRpc = Rpc.make(WS_METHODS.botsAnswerFullAccessOffer, {
   payload: BotAnswerFullAccessOfferInput,
   success: BotMutationResult,
@@ -3435,6 +3452,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsUpsertRpc,
   WsBotsSetEnabledRpc,
   WsBotsAnswerOwnerGatewayOfferRpc,
+  WsBotsAnswerConfigureTruHubOfferRpc,
+  WsBotsUndoConfigChangeRpc,
   WsBotsAnswerFullAccessOfferRpc,
   WsBotsAuditListRpc,
   WsBotsKillSwitchRpc,

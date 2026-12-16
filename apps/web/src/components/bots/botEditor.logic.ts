@@ -19,7 +19,9 @@ import {
   BOT_ACCESS_MAX_PEOPLE,
   DEFAULT_BOT_ACCESS,
   DEFAULT_BOT_ALLOW_GLOBS,
+  DEFAULT_BOT_CONFIGURE_TRUHUB,
   DEFAULT_BOT_OWNER_GATEWAY,
+  LEGACY_BOT_CONFIGURE_TRUHUB,
   LEGACY_BOT_OWNER_GATEWAY,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -91,6 +93,10 @@ export interface BotDraft {
    * its owner changes it here, so another edit leaves the server's stored state (and offer) alone.
    */
   readonly ownerGatewayChosen: boolean;
+  /** Let the bot change TruHub (settings, connections, its own setup) in its owner's turns. */
+  readonly configureTruHub: boolean;
+  /** Like `ownerGatewayChosen`: an older bot's unanswered offer stays until this is set here. */
+  readonly configureTruHubChosen: boolean;
   readonly wakeMentions: boolean;
   readonly wakeDirectMessages: boolean;
   readonly wakeRoutines: boolean;
@@ -182,6 +188,8 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   ownerGatewayExclude: DEFAULT_BOT_OWNER_GATEWAY.exclude,
   ownerGatewayShare: DEFAULT_BOT_OWNER_GATEWAY.shareWithOthers,
   ownerGatewayChosen: true,
+  configureTruHub: DEFAULT_BOT_CONFIGURE_TRUHUB.enabled,
+  configureTruHubChosen: true,
   wakeMentions: true,
   wakeDirectMessages: true,
   wakeRoutines: true,
@@ -226,6 +234,7 @@ export const botToDraft = (bot: Bot): BotDraft => ({
   deny: bot.toolPolicy.deny.join("\n"),
   mcpServers: bot.toolPolicy.mcpServers.join(", "),
   ...ownerGatewayDraft(bot.toolPolicy.ownerGateway),
+  ...configureTruHubDraft(bot.toolPolicy.configureTruHub),
   wakeMentions: bot.wake.mentions,
   wakeDirectMessages: bot.wake.directMessages,
   wakeRoutines: bot.wake.routines,
@@ -276,6 +285,9 @@ export function botUpsertInput(
               shareWithOthers: draft.ownerGatewayShare,
             },
           }
+        : {}),
+      ...(draft.configureTruHubChosen && draft.kind === "personal"
+        ? { configureTruHub: { enabled: draft.configureTruHub } }
         : {}),
     },
     wake: {
@@ -399,6 +411,22 @@ export const ownerGatewayOfferShown = (bot: Bot, canOperate: boolean) =>
   bot.ownerGatewayOffer === true &&
   // Full access includes the gateway, so its offer goes first; one card at a time.
   bot.fullAccessOffer !== true;
+
+/** Like `ownerGatewayDraft`, for whether the bot may change TruHub. */
+export const configureTruHubDraft = (
+  stored: Bot["toolPolicy"]["configureTruHub"],
+): Pick<BotDraft, "configureTruHub" | "configureTruHubChosen"> => ({
+  configureTruHub: (stored ?? LEGACY_BOT_CONFIGURE_TRUHUB).enabled,
+  configureTruHubChosen: stored !== undefined,
+});
+
+/** Like the gateway offer, after it: one card at a time. */
+export const configureTruHubOfferShown = (bot: Bot, canOperate: boolean) =>
+  canOperate &&
+  bot.kind === "personal" &&
+  bot.configureTruHubOffer === true &&
+  bot.fullAccessOffer !== true &&
+  bot.ownerGatewayOffer !== true;
 
 /** Whether to offer full access to a bot made before it was the default; like the gateway offer. */
 export const fullAccessOfferShown = (bot: Bot, canOperate: boolean) =>

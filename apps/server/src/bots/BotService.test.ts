@@ -4,6 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   BotId,
   type BotUpsertInput,
+  DEFAULT_BOT_CONFIGURE_TRUHUB,
   DEFAULT_BOT_OWNER_GATEWAY,
   CommandId,
   MessageId,
@@ -2392,6 +2393,86 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
         }),
       );
     }),
+  );
+
+  it.effect(
+    "gives a new bot the ability to configure TruHub, and offers it once to older bots",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const sql = yield* SqlClient.SqlClient;
+            const { bot } = yield* bots.upsert(botInput());
+            assert.deepStrictEqual(bot.toolPolicy.configureTruHub, DEFAULT_BOT_CONFIGURE_TRUHUB);
+            assert.isUndefined(bot.configureTruHubOffer);
+
+            const legacyPolicy = JSON.stringify(botInput().toolPolicy);
+            const { bot: accepting } = yield* bots.upsert(botInput({ name: "Accepting" }));
+            const { bot: dismissing } = yield* bots.upsert(botInput({ name: "Dismissing" }));
+            const { bot: team } = yield* bots.upsert(botInput({ name: "Team", kind: "team" }));
+            const ids = [accepting.id, dismissing.id, team.id];
+            for (const id of ids) {
+              yield* sql`UPDATE bot SET tool_policy_json = ${legacyPolicy} WHERE bot_id = ${id}`;
+            }
+            const offers = () =>
+              bots
+                .list()
+                .pipe(
+                  Effect.map(({ bots: listed }) =>
+                    Object.fromEntries(
+                      listed
+                        .filter((entry) => ids.includes(entry.id))
+                        .map((entry) => [entry.name, entry.configureTruHubOffer === true]),
+                    ),
+                  ),
+                );
+            assert.deepStrictEqual(yield* offers(), {
+              Accepting: true,
+              Dismissing: true,
+              Team: false,
+            });
+            // Saving it from a client that doesn't know the ability keeps it as it was.
+            const renamed = yield* bots.upsert(botInput({ id: accepting.id, name: "Accepting" }));
+            assert.isUndefined(renamed.bot.toolPolicy.configureTruHub);
+
+            const accepted = yield* bots.answerConfigureTruHubOffer({
+              id: accepting.id,
+              accept: true,
+            });
+            assert.deepStrictEqual(
+              accepted.bot.toolPolicy.configureTruHub,
+              DEFAULT_BOT_CONFIGURE_TRUHUB,
+            );
+            const dismissed = yield* bots.answerConfigureTruHubOffer({
+              id: dismissing.id,
+              accept: false,
+            });
+            assert.deepStrictEqual(dismissed.bot.toolPolicy.configureTruHub, {
+              enabled: false,
+              offerDismissed: true,
+            });
+            assert.deepStrictEqual(yield* offers(), {
+              Accepting: false,
+              Dismissing: false,
+              Team: false,
+            });
+            // A dismissal is permanent, and a team bot is never offered it.
+            const again = yield* bots.answerConfigureTruHubOffer({
+              id: dismissing.id,
+              accept: true,
+            });
+            assert.isFalse(again.bot.toolPolicy.configureTruHub?.enabled);
+            const teamAnswer = yield* bots.answerConfigureTruHubOffer({
+              id: team.id,
+              accept: true,
+            });
+            assert.isUndefined(teamAnswer.bot.toolPolicy.configureTruHub);
+          }),
+        );
+      }),
   );
 
   it.effect("offers full access once to a bot made before it, and never widens one silently", () =>

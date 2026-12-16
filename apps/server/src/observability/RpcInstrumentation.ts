@@ -132,6 +132,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsSetEnabled]: "bots",
   [WS_METHODS.botsAnswerOwnerGatewayOffer]: "bots",
   [WS_METHODS.botsAnswerFullAccessOffer]: "bots",
+  [WS_METHODS.botsAnswerConfigureTruHubOffer]: "bots",
+  [WS_METHODS.botsUndoConfigChange]: "bots",
   [WS_METHODS.botsAuditList]: "bots",
   [WS_METHODS.botsKillSwitch]: "bots",
   [WS_METHODS.botsWriteGrants]: "bots",
