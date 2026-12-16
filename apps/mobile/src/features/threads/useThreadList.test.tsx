@@ -4,7 +4,13 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { OlderSettledShelfEnvironment } from "@t3tools/client-runtime/state/threads";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
-import { EnvironmentId, ProjectId, ThreadId, type ServerConfig } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type OrchestrationV2OlderSettledCursor,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -14,12 +20,14 @@ import { makeRawThreadShell } from "../../test-fixtures";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
 import { buildThreadListRowItems, threadListRowsAreEqual } from "./threadList";
 import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
+import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { useThreadList, useThreadListSnoozePresets } from "./useThreadList";
 
 vi.mock("../../state/threads", () => ({
-  olderSettledThreads: { shelfAtom: vi.fn() },
+  olderSettledThreads: { shelfAtom: vi.fn(), rowsKey: () => "", pageRowsAtom: () => null },
   threadFamilies: { mountRows: () => () => {} },
 }));
+vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ isFocused: () => true }) }));
 vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: undefined }));
 
 it("reuses a large thread list across tab renders and updates when its inputs change", async () => {
@@ -731,4 +739,123 @@ it("anchors a scrolled thread list only when new active chats are inserted", () 
     isSimpleActiveInsertion(base, list([pinned, row("p2", "card", true), a1, a2, settled])),
   ).toBe(false);
   expect(isSimpleActiveInsertion(base, list([pinned, row("n1"), a2, a1, settled]))).toBe(false);
+});
+
+it("reads no further Settled pages while a held thread list is covered", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  const environmentId = EnvironmentId.make("environment-1");
+  const before = "2026-01-01T12:00:00.000Z";
+  const older = {
+    before,
+    beforeMs: Date.parse(before),
+    counts: new Map([[ProjectId.make("project-test"), 500]]),
+  };
+  const settledThread = (id: string, settledAt: string) =>
+    presentThreadShell(
+      environmentId,
+      makeRawThreadShell({
+        id: ThreadId.make(id),
+        settledOverride: "settled",
+        settledAt: DateTime.makeUnsafe(settledAt),
+      }),
+    );
+  // The 25 newest settled threads are local; each older page reads 25 more below the cut.
+  const local = Array.from({ length: 25 }, (_, index) =>
+    settledThread(`local-${index}`, `2026-01-02T00:${String(index).padStart(2, "0")}:00.000Z`),
+  );
+  const pageRows = (page: number) =>
+    Array.from({ length: 25 }, (_, index) =>
+      settledThread(
+        `page-${page}-${index}`,
+        `2025-12-${String(31 - page).padStart(2, "0")}T00:${String(59 - index).padStart(2, "0")}:00.000Z`,
+      ),
+    );
+  const frontierAfter = (page: number): OrchestrationV2OlderSettledCursor => {
+    if (page === 0) return { settledAt: before };
+    const last = pageRows(page).at(-1)!;
+    return { settledAt: DateTime.formatIso(last.source.settledAt!), threadId: last.id };
+  };
+  type Shelf = ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>;
+  // `pages` read, and whether the last of them has arrived.
+  const shelf = (pages: number, status: "ready" | "pending"): Shelf =>
+    new Map([
+      [
+        environmentId,
+        {
+          older,
+          pages: {
+            reads: [],
+            frontier: frontierAfter(status === "ready" ? pages : pages - 1),
+            status,
+          },
+        },
+      ],
+    ]);
+  const pageAtoms = new Map<number, Atom.Writable<Shelf>>();
+  const shelfFor = (pages: number) => {
+    let atom = pageAtoms.get(pages);
+    if (atom === undefined) {
+      atom = Atom.make(shelf(pages, pages === 0 ? "ready" : "pending")).pipe(Atom.keepAlive);
+      pageAtoms.set(pages, atom);
+    }
+    return atom;
+  };
+  vi.mocked(olderSettledThreads.shelfAtom).mockImplementation((scopes) =>
+    shelfFor(scopes[0]?.pages ?? 0),
+  );
+  const requestedPages = () => Math.max(...pageAtoms.keys());
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const threadsAtom = Atom.make<ReadonlyArray<(typeof local)[number]>>(local).pipe(Atom.keepAlive);
+  const environmentIds = new Set([environmentId]);
+  function Sidebar(props: { tabActive: boolean }) {
+    // As ThreadNavigationSidebar: an inactive tab holds the rows it last showed.
+    const threads = useAtomValueWhileVisible(threadsAtom, props.tabActive);
+    useThreadList({
+      threads,
+      pendingTasks: [],
+      environmentId: null,
+      projectRefs: null,
+      searchQuery: "",
+      searchMatches: new Map(),
+      settlementEnvironmentIds: environmentIds,
+      snoozeEnvironmentIds: environmentIds,
+      pinReorderEnvironmentIds: environmentIds,
+      activeReorderEnvironmentIds: environmentIds,
+      queuedThreadKeys: new Set(),
+      // Show more was tapped: the shelf shows more rows than the shell holds.
+      settledLimit: 35,
+      now: "2026-01-03T00:00:00.000Z",
+      pendingOrder: null,
+      shelfPreferencesLoaded: true,
+      workingShelfEnabled: true,
+      workingShelfExpanded: false,
+      snoozedShelfExpanded: false,
+      settledShelfExpanded: true,
+      selectedThreadKey: null,
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  const render = (tabActive: boolean) =>
+    act(async () =>
+      root.render(
+        <RegistryContext value={registry}>
+          <Sidebar tabActive={tabActive} />
+        </RegistryContext>,
+      ),
+    );
+  await render(true);
+  expect(requestedPages()).toBe(1);
+
+  // The user switches tabs before page 1 arrives; then it arrives and its rows mount.
+  await render(false);
+  await act(async () => {
+    registry.set(threadsAtom, [...local, ...pageRows(1)]);
+    registry.set(shelfFor(1), shelf(1, "ready"));
+  });
+  // 50 rows now fill the 35 the shelf shows, so no second page is needed.
+  expect(requestedPages()).toBe(1);
 });
