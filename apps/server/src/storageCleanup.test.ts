@@ -2688,6 +2688,23 @@ describe("orphan worktree reports", () => {
       ),
   );
 
+  it.live("removes a folder an earlier worktree removal left set aside", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture();
+        const leftover = `${fixture.config.worktreesDir}/repository/feature.removing-AbC123`;
+        yield* fixture.fs.makeDirectory(`${leftover}/node_modules`, { recursive: true });
+        yield* fixture.fs.writeFileString(`${leftover}/node_modules/index.js`, "leaked");
+        yield* fixture.fs.utimes(leftover, 1, 1);
+
+        const report = yield* fixture.service.runNow;
+
+        expect(report.entries.find((entry) => entry.path === leftover)?.outcome).toBe("removed");
+        expect(yield* fixture.fs.exists(leftover)).toBe(false);
+      }),
+    ),
+  );
+
   it.live("keeps a worktree while its thread's settle script is queued", () =>
     runCleanupTest(
       Effect.gen(function* () {
