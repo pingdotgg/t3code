@@ -82,6 +82,16 @@ it("keeps a numeric colon suffix in an exact plain path", async () => {
   });
 });
 
+it("opens the file without its position suffix in File Manager", async () => {
+  state.allowed.add(secondary);
+  const open = useOpenInPreferredEditor(secondary, ["file-manager"]);
+  await open("/repo/src/main.js:23", { splitPosition: true });
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    environmentId: secondary,
+    input: { cwd: "/repo/src/main.js", position: { line: 23 }, editor: "file-manager" },
+  });
+});
+
 it("opens a saved Devin preference", async () => {
   state.allowed.add(secondary);
   state.getPreference.mockReturnValue("devin");
