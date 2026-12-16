@@ -9957,6 +9957,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             status: sqlShell.status,
             lastErrorClass: sqlShell.lastErrorClass,
             usageLimitResetAt: sqlShell.usageLimitResetAt,
+            providerInstanceId: sqlShell.providerInstanceId,
+            projectId: sqlShell.projectId,
+            runtimeMode: sqlShell.runtimeMode,
             latestRunId: sqlShell.latestRunId,
             latestRunCompletedAt: sqlShell.latestRunCompletedAt,
             updatedAt: sqlShell.updatedAt,
@@ -10143,6 +10146,28 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           (row) => row.id === threadId,
         ),
       );
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_remove(payload_json, '$.failure.resetAt')
+        WHERE turn_item_id = ${limitItem.id}`;
+      const fallbackOptions = { ...recoveryOptions, includeRecentFallbackFailures: true };
+      const fallbackNow =
+        (yield* store.getThreadProjection(threadId)).runs.find((run) => run.id === original.id)!
+          .completedAt ?? now;
+      assert.strictEqual(
+        (yield* store.getLimitRecoveryCandidates({ ...fallbackOptions, now: fallbackNow })).find(
+          (row) => row.id === threadId,
+        )?.latestRunId,
+        original.id,
+      );
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates({
+          ...fallbackOptions,
+          now: DateTime.add(fallbackNow, { minutes: 11 }),
+        })).find((row) => row.id === threadId),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.failure.resetAt', ${limitItem.failure.resetAt})
+        WHERE turn_item_id = ${limitItem.id}`;
       const reset = DateTime.makeUnsafe(limitItem.failure.resetAt);
       const recovery = {
         runId: original.id,

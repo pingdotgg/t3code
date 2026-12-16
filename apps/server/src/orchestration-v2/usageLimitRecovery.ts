@@ -1,8 +1,76 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  isProviderAvailable,
+  resolveProjectProviderInstanceEnabled,
+  type OrchestrationV2Command,
+  type OrchestrationV2ServerMessageCommand,
+  type ServerProvider,
+  type ServerSettings,
+} from "@t3tools/contracts";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+export const QUOTA_FALLBACK_MAX_AGE_MS = 10 * 60 * 1000;
+
+export function limitFallbackCommand(
+  thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+  settings: ServerSettings,
+  providers: readonly ServerProvider[],
+  nowMs: number,
+): OrchestrationV2ServerMessageCommand | null {
+  const selection = settings.fallbackModelSelection;
+  const failedAt = thread.latestRunCompletedAt;
+  if (
+    !settings.autoFallbackLimitedClaudeThreads ||
+    selection == null ||
+    thread.status !== "failed" ||
+    thread.lastErrorClass !== "usage_limit" ||
+    thread.latestRunId == null ||
+    failedAt == null ||
+    nowMs - DateTime.toEpochMillis(failedAt) > QUOTA_FALLBACK_MAX_AGE_MS ||
+    thread.archivedAt !== null ||
+    thread.settledOverride === "settled" ||
+    thread.pendingRuntimeRequest !== null ||
+    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
+    !resolveProjectProviderInstanceEnabled(settings, thread.projectId, selection.instanceId)
+  ) {
+    return null;
+  }
+  const source = providers.find((provider) => provider.instanceId === thread.providerInstanceId);
+  const target = providers.find((provider) => provider.instanceId === selection.instanceId);
+  if (
+    source?.driver !== "claudeAgent" ||
+    target?.driver !== "codex" ||
+    !target.enabled ||
+    !target.installed ||
+    target.auth.status !== "authenticated" ||
+    !isProviderAvailable(target) ||
+    target.usageLimits?.zeroSpendCap === true ||
+    (target.supportedRuntimeModes !== undefined &&
+      !target.supportedRuntimeModes.includes(thread.runtimeMode)) ||
+    exhaustedUsageWindow(target, nowMs, selection.model)
+  ) {
+    return null;
+  }
+  const identity = `limit-fallback:${thread.id}:${thread.latestRunId}`;
+  return {
+    type: "message.dispatch",
+    commandId: CommandId.make(identity),
+    messageId: MessageId.make(identity),
+    threadId: thread.id,
+    manualContinuationOfRunId: thread.latestRunId,
+    usageLimitFallback: true,
+    modelSelection: selection,
+    text: "",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "agent",
+    creationSource: "server",
+  };
+}
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,

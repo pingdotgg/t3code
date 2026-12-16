@@ -18,3 +18,11 @@ If the target session doesn't have enough context room, T3 Code automatically st
 - **History budget**: Operators can set `T3CODE_CONTEXT_HANDOFF_TOKEN_CAP` (default `16000`, range `1024`–`64000`) to adjust the initial history allowance. Imported history has a separate 64,000-byte ceiling.
 - **Fallback estimates**: When a model doesn't report capacity, T3 Code assumes a 128,000-token window, reserves at least 16,000 tokens (or 25%) for instructions/tools/work, and conservatively estimates 1 token per UTF-8 byte, 8,192 tokens per image, and 4,096 tokens per other attachment.
 - Running background work stays intact during recovery—let it finish or stop it before retrying a handoff.
+
+## Continue from Claude's usage limit
+
+For hands-off continuation, select a Codex model as the environment's fallback, then set
+`"autoFallbackLimitedClaudeThreads": true` in its `userdata/settings.json`. This is off by
+default. When a running Claude thread hits a usage limit, T3 Code can resume it on the selected
+Codex model in the same thread and worktree. It leaves stopped or snoozed work, pending approvals,
+and unavailable fallback models alone. Set the option to `false` to return to manual switching.
