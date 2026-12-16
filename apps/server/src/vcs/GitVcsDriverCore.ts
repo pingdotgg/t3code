@@ -4338,7 +4338,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "--ignore-submodules",
               "--refresh",
             ],
-            { allowNonZeroExit: true, env: { ...env, GIT_INDEX_FILE: copyPath } },
+            // The status poll times the whole refresh, so a timeout here cannot be swallowed.
+            { allowNonZeroExit: true, timeoutMs: null, env: { ...env, GIT_INDEX_FILE: copyPath } },
           );
           const refreshed = yield* Effect.try({ try: () => stamp(copyPath), catch: saveFailed });
           // A size change can mean Git dropped an extension.
@@ -4468,20 +4469,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const statusCacheKey = repositoryPaths?.gitCommonDir;
     const refsGeneration =
       statusCacheKey === undefined ? undefined : currentListRefsGeneration(statusCacheKey);
-    // The readers wait for the index refresh but keep one budget with it, so a scan stuck on a
-    // clean filter still fails once.
-    const deadline = (yield* Clock.currentTimeMillis) + DEFAULT_TIMEOUT_MS;
-    const remainingMs = Effect.map(Clock.currentTimeMillis, (now) => Math.max(0, deadline - now));
     const readStatus = (env: NodeJS.ProcessEnv | undefined) =>
-      remainingMs.pipe(
-        Effect.flatMap((timeoutMs) =>
-          executeGitWithStableDiagnostics("GitVcsDriver.statusDetails.status", cwd, statusArgs, {
-            allowNonZeroExit: true,
-            maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-            timeoutMs,
-            ...(env ? { env } : {}),
-          }),
-        ),
+      executeGitWithStableDiagnostics("GitVcsDriver.statusDetails.status", cwd, statusArgs, {
+        allowNonZeroExit: true,
+        maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+        ...(env ? { env } : {}),
+      }).pipe(
         Effect.catchTags({
           GitCommandError: (error) =>
             isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
@@ -4489,18 +4482,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     // Porcelain diff rewrites indexes despite GIT_OPTIONAL_LOCKS=0; plumbing with -M preserves rename detection.
     const readNumstat = (env: NodeJS.ProcessEnv | undefined) => (ref: string) =>
-      Effect.flatMap(remainingMs, (timeoutMs) =>
-        executeGitWithStableDiagnostics(
-          "GitVcsDriver.statusDetails.numstat",
-          cwd,
-          [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
-          {
-            allowNonZeroExit: true,
-            maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-            timeoutMs,
-            ...(env ? { env } : {}),
-          },
-        ),
+      executeGitWithStableDiagnostics(
+        "GitVcsDriver.statusDetails.numstat",
+        cwd,
+        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
+        {
+          allowNonZeroExit: true,
+          maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+          ...(env ? { env } : {}),
+        },
       );
     const readWorkingTree = (ref: string, env: NodeJS.ProcessEnv | undefined) =>
       readNumstat(env)(ref).pipe(
@@ -4556,15 +4546,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
       );
     // Status and diff-index each re-hash stat-stale files, so they read the index only after the
-    // refresh saved them. diff-index does not read status output; a non-repository discards it.
+    // refresh saved them. A refresh that times out is stuck on the same files the readers would
+    // hash, so it fails the poll instead of making them wait out their own timeouts too.
+    const refreshArgs = ["update-index", "-q", "--ignore-submodules", "--refresh"];
+    const refreshIndex = (env: NodeJS.ProcessEnv | undefined) =>
+      indexPath
+        ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env).pipe(
+            Effect.timeoutOption(DEFAULT_TIMEOUT_MS),
+            Effect.flatMap((refreshed) =>
+              Effect.fromOption(
+                refreshed,
+                () =>
+                  new GitCommandError({
+                    ...gitCommandContext({
+                      operation: "GitVcsDriver.statusDetails.refreshIndex",
+                      cwd,
+                      args: refreshArgs,
+                    }),
+                    detail: "Git command timed out.",
+                  }),
+              ),
+            ),
+          )
+        : Effect.void;
     const [[statusResult, numstatResult], [hasPrimaryRemote, defaultBranch]] =
       yield* withPrivateLfs((env) =>
         Effect.all(
           [
-            (indexPath
-              ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env)
-              : Effect.void
-            ).pipe(
+            refreshIndex(env).pipe(
               Effect.andThen(
                 Effect.all(
                   [
