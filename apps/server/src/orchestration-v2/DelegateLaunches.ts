@@ -37,7 +37,7 @@ const BACKOFF_MS = 2_000;
 type Pressure =
   | { readonly phase: "healthy" }
   | {
-      readonly phase: "recovering";
+      readonly phase: "probing" | "recovering";
       readonly limit: number;
       readonly nextAt: number;
       readonly blockedUntil: number;
@@ -102,11 +102,16 @@ function transition(
   state: Pressure,
   now: number,
   event:
+    | { type: "probe" }
     | { type: "limited"; until: number; recent: number }
     | { type: "quota-opened" }
     | { type: "launch" }
     | { type: "success"; launchedAt: number },
 ): Pressure {
+  if (event.type === "probe")
+    return state.phase === "healthy"
+      ? { phase: "probing", limit: 1, reducedAt: now, blockedUntil: now, nextAt: now }
+      : state;
   if (event.type === "limited") {
     const limit = state.phase === "healthy" ? MAX_RECOVERY_WINDOW : state.limit;
     const blockedUntil = state.phase === "healthy" ? 0 : state.blockedUntil;
@@ -124,7 +129,9 @@ function transition(
   }
   if (state.phase === "healthy") return state;
   if (event.type === "quota-opened")
-    return { ...state, blockedUntil: Math.max(now, state.blockedUntil) };
+    return state.phase === "probing"
+      ? { phase: "healthy" }
+      : { ...state, blockedUntil: Math.max(now, state.blockedUntil) };
   if (event.type === "launch")
     return { ...state, nextAt: now + Math.ceil(BACKOFF_MS / state.limit) };
   if (event.launchedAt < state.blockedUntil) return state;
@@ -197,9 +204,10 @@ function updateLogin(account: Account, report: UsageReport) {
       if (launch.acceptedAt !== undefined) account.launches.delete(id);
       else launch.phase = "stale";
     }
-    delete account.quota;
+    // Startup candidates need a check of the current login, even if the cached login changed.
+    if (account.quota?.candidateUntil === undefined) delete account.quota;
     account.modelResets.clear();
-    account.pressure = { phase: "healthy" };
+    if (account.pressure.phase !== "probing") account.pressure = { phase: "healthy" };
   }
   // A failed allowance probe can still confirm the email but omit the workspace.
   account.login = { auth: switched ? auth : { ...previous?.auth, ...auth }, at };
@@ -603,7 +611,7 @@ const make = Effect.gen(function* () {
             if (quota === hold) continue;
             if (quota) {
               account.quota = quota;
-              if (quota.reset && account.pressure.phase === "healthy") limit(account, now);
+              if (quota.reset && account.pressure.phase !== "recovering") limit(account, now);
             } else {
               delete account.quota;
               account.pressure = transition(account.pressure, now, { type: "quota-opened" });
@@ -674,7 +682,7 @@ const make = Effect.gen(function* () {
         }
         continue;
       }
-      if (pressure.phase === "recovering") {
+      if (pressure.phase !== "healthy") {
         if (recentLaunches(account) >= pressure.limit) continue;
         // Space checkout grants too. A slow checkout can yield the next opening,
         // but a single opening shouldn't send a whole batch through the lease.
@@ -800,7 +808,7 @@ const make = Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           const { pressure } = account;
           if (
-            pressure.phase === "recovering" &&
+            pressure.phase !== "healthy" &&
             (pressure.nextAt > now || recentLaunches(account) >= pressure.limit)
           )
             return false;
@@ -898,19 +906,22 @@ const make = Effect.gen(function* () {
       if (current) reconcileModels(account, current, now, at);
       if (!checkQuota) return yield* signal;
       const quota = current ? reconcileQuota(hold, current, now) : hold;
-      if (restoring && !quota) return yield* signal;
       if (quota) {
         const previous = account.quota;
         if (!previous || quota.reset > previous.reset) account.quota = quota;
         else if (!previous.reset && !quota.reset) {
           account.quota = {
             ...(previous.at > quota.at ? previous : quota),
-            candidateUntil: Math.max(previous.candidateUntil ?? 0, quota.candidateUntil ?? 0),
+            ...(restoring &&
+              previous.candidateUntil !== undefined && {
+                candidateUntil: Math.max(previous.candidateUntil, reset),
+              }),
             probeUntil: Math.max(previous.probeUntil ?? 0, quota.probeUntil ?? 0),
           };
         }
       }
-      limit(account, now, until);
+      if (!restoring || quota?.reset) limit(account, now, until);
+      else if (quota) account.pressure = transition(account.pressure, now, { type: "probe" });
       yield* signal;
     }),
     finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded) {
