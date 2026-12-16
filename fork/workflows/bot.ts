@@ -376,10 +376,20 @@ const bot = workflow(
         }),
       },
       Effect.gen(function* () {
-        const raw = Option.getOrNull(yield* store.entry(botKey(name), Schema.Unknown).get);
-        const room = roomThread(Option.getOrNull(yield* roomEntry(payload.project).get));
-        const entries = yield* store.entries("bots/", Schema.Unknown);
-        const parsed = readBot(name, raw);
+        // Capture the bot record and generation together before awaiting provider lookup so a concurrent delete/recreate
+        // cannot pair the old configuration with the replacement bot's generation.
+        const snapshot = yield* store.transaction(
+          Effect.gen(function* () {
+            const raw = Option.getOrNull(yield* store.entry(botKey(name), Schema.Unknown).get);
+            const generation = readGeneration(
+              yield* store.entry(generationKey(name), Schema.Unknown).get,
+            );
+            const room = roomThread(Option.getOrNull(yield* roomEntry(payload.project).get));
+            const entries = yield* store.entries("bots/", Schema.Unknown);
+            return { raw, generation, room, entries };
+          }),
+        );
+        const parsed = readBot(name, snapshot.raw);
         let botRecord = parsed.bot;
         const problems = [...parsed.problems];
         if (botRecord !== null) {
@@ -404,10 +414,10 @@ const bot = workflow(
         return {
           bot: botRecord,
           problems,
-          room,
+          room: snapshot.room,
           projectTag: projectTag(payload.project),
-          peers: peersOf(entries, payload.project, name, chain),
-          generation: readGeneration(yield* store.entry(generationKey(name), Schema.Unknown).get),
+          peers: peersOf(snapshot.entries, payload.project, name, chain),
+          generation: snapshot.generation,
           placement: botRecord === null ? null : yield* placementOf(botRecord, payload.project),
         };
       }),

@@ -87,7 +87,11 @@ export function withNextPage(
   page: BotsMemoryListResult,
 ): BotsMemoryListResult {
   const shown = new Set(list.items.map((item) => item.key));
-  return { ...page, items: [...list.items, ...page.items.filter((item) => !shown.has(item.key))] };
+  return {
+    ...page,
+    recording: list.recording,
+    items: [...list.items, ...page.items.filter((item) => !shown.has(item.key))],
+  };
 }
 
 /** The list without a deleted item, its count less one when the server removed it. */
@@ -118,12 +122,21 @@ export function coveredFor(platform: string, appState: string): boolean {
   return platform === "ios" && appState !== "active";
 }
 
+let secureScreenOwners = 0;
+
 /**
- * Marks the window secure while the screen is open, on Android only (iOS is covered instead), and returns what turns
- * it off again when the screen closes.
+ * Marks the window secure while at least one screen is open, on Android only (iOS is covered instead), and returns an
+ * idempotent cleanup that turns it off once the last open screen closes.
  */
 export function secureWhileOpen(platform: string, setSecure: (on: boolean) => void): () => void {
   if (platform !== "android") return () => {};
-  setSecure(true);
-  return () => setSecure(false);
+  if (secureScreenOwners === 0) setSecure(true);
+  secureScreenOwners += 1;
+  let closed = false;
+  return () => {
+    if (closed) return;
+    closed = true;
+    secureScreenOwners -= 1;
+    if (secureScreenOwners === 0) setSecure(false);
+  };
 }
