@@ -35,6 +35,7 @@ jobs:
       RELAY_TUNNEL_ZONE_NAME: ${{ vars.RELAY_TUNNEL_ZONE_NAME }}
       CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
       CLERK_JWT_AUDIENCE: ${{ vars.CLERK_JWT_AUDIENCE }}
+      CLERK_JWT_TEMPLATE: ${{ vars.CLERK_JWT_TEMPLATE }}
       # Previews take no alert notifier, no tunnel cleanup, and no custom
       # domain, so they stay silent and reap nothing outside their own stage.
       APNS_ENABLED: "false"
@@ -83,3 +84,24 @@ jobs:
           CLERK_WEBHOOK_SIGNING_SECRET: ${{ secrets.CLERK_WEBHOOK_SIGNING_SECRET }}
           # Unset by default, so previews keep the T3 Chat link off.
           T3CHAT_LINK_SECRET: ${{ secrets.T3CHAT_LINK_SECRET }}
+
+      - name: Verify preview stage (live E2E)
+        run: |
+          set -euo pipefail
+          relay_url=""
+          if [ -f "$T3CODE_RELAY_CLIENT_CONFIG_ENV" ]; then
+            relay_url=$(sed -n 's/^T3CODE_RELAY_URL=//p' "$T3CODE_RELAY_CLIENT_CONFIG_ENV" | tail -n 1)
+          fi
+          if [ -z "$relay_url" ]; then
+            zone="${RELAY_API_ZONE_NAME%.}"
+            zone="${zone#.}"
+            relay_url="https://relay-${STAGE}.${zone,,}"
+          fi
+          echo "Running live E2E against $relay_url"
+          RELAY_LIVE_URL="$relay_url" vp run --filter t3code-relay test:live
+        env:
+          T3CODE_RELAY_CLIENT_CONFIG_ENV: ${{ runner.temp }}/relay-client-config.env
+          ALCHEMY_STAGE: ${{ env.STAGE }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          CLERK_JWT_TEMPLATE: ${{ vars.CLERK_JWT_TEMPLATE }}
+          RELAY_LIVE_CLERK_USER_ID: ${{ vars.RELAY_LIVE_CLERK_USER_ID }}
