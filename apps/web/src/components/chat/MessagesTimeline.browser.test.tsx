@@ -192,7 +192,9 @@ function v2Item(type: string, fields: Record<string, unknown>) {
 async function renderElement(element: ReactElement, options: { router?: false } = {}) {
   const container = document.createElement("div");
   container.style.cssText = "height: 1200px; width: 900px; display: flex; flex-direction: column;";
+  __setClientSettingsForTests(timelineSettings);
   const screen = await render(element, { container, ...options });
+  onTestFinished(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
   const buttons = (name: string | RegExp) =>
     [...container.querySelectorAll<HTMLElement>("button, [role=button]")].filter((button) => {
       const label = button.getAttribute("aria-label") ?? button.textContent ?? "";
@@ -219,9 +221,19 @@ async function click(element: HTMLElement) {
   await act(async () => element.click());
 }
 
+// These tests are about the rows themselves, so every tool call is shown.
+const TIMELINE_SETTINGS = { ...DEFAULT_CLIENT_SETTINGS, toolCallVisibility: "showAll" as const };
+let timelineSettings: typeof TIMELINE_SETTINGS = TIMELINE_SETTINGS;
+
 function openThreadsAtLastUserMessage(): Disposable {
-  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, openThreadsAtLastUserMessage: true });
-  return { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+  timelineSettings = { ...TIMELINE_SETTINGS, openThreadsAtLastUserMessage: true };
+  __setClientSettingsForTests(timelineSettings);
+  return {
+    [Symbol.dispose]: () => {
+      timelineSettings = TIMELINE_SETTINGS;
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    },
+  };
 }
 
 function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: string }> } = {}) {

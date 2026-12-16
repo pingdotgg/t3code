@@ -38,12 +38,7 @@ import {
   WorktreeSubmodules,
 } from "./environment.ts";
 import { KeybindingShortcut } from "./keybindings.ts";
-import {
-  CustomModelSetting,
-  DEFAULT_TEXT_GENERATION_MODEL,
-  DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
-  ProviderOptionSelections,
-} from "./model.ts";
+import { CustomModelSetting, ProviderOptionSelections } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
@@ -448,6 +443,64 @@ export type MessagingNotifications = typeof MessagingNotifications.Type;
 export const MessagingConversationNotify = Schema.Literals(["all", "mentions", "nothing"]);
 export type MessagingConversationNotify = typeof MessagingConversationNotify.Type;
 
+/**
+ * TruHub changes some defaults after people have saved settings. A device saves every client
+ * setting, so a changed default would never reach it: each revision lists the old defaults it
+ * replaced, and a stored value still equal to one is dropped once so the new default applies.
+ */
+const REPLACED_CLIENT_DEFAULTS: ReadonlyArray<{
+  readonly revision: number;
+  readonly replaced: Readonly<Record<string, unknown>>;
+}> = [
+  {
+    // 2026-12-16: Braden's settings became everyone's.
+    revision: 1,
+    replaced: {
+      boringSidebarEnabled: false,
+      threadPopoutWindowsEnabled: false,
+      toolCallVisibility: "showAll",
+      screenReaderAnnouncements: "status",
+      screenReaderWindowTitle: false,
+      threadDetailsUsageEnabled: false,
+    },
+  },
+];
+
+export const CLIENT_SETTINGS_DEFAULTS_REVISION = Math.max(
+  0,
+  ...REPLACED_CLIENT_DEFAULTS.map((entry) => entry.revision),
+);
+
+/**
+ * Upgrades stored client settings, before decoding, to the current defaults: once per revision,
+ * a value still equal to the default that revision replaced is dropped. Stored settings with no
+ * revision predate them all. Anything else, and every later choice, is kept.
+ */
+export function migrateClientSettingsDefaults(
+  stored: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const from = typeof stored["defaultsRevision"] === "number" ? stored["defaultsRevision"] : 0;
+  if (from >= CLIENT_SETTINGS_DEFAULTS_REVISION) return { ...stored };
+  const next: Record<string, unknown> = { ...stored };
+  for (const { revision, replaced } of REPLACED_CLIENT_DEFAULTS) {
+    if (revision <= from) continue;
+    for (const [key, old] of Object.entries(replaced)) {
+      if (next[key] === old) delete next[key];
+    }
+  }
+  next["defaultsRevision"] = CLIENT_SETTINGS_DEFAULTS_REVISION;
+  return next;
+}
+
+/**
+ * TruHub titles threads and writes commit text with Claude Haiku. Without Claude, the first
+ * available text generator is used instead.
+ */
+export const DEFAULT_TEXT_GENERATION_SELECTION: ModelSelection = {
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  model: "claude-haiku-5-5",
+};
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
@@ -590,25 +643,23 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   proactivePanelsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   showSkillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   boringSidebarMultilineRows: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
-  threadPopoutWindowsEnabled: Schema.Boolean.pipe(
-    Schema.withDecodingDefault(Effect.succeed(false)),
-  ),
+  threadPopoutWindowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   toolCallVisibility: ToolCallVisibility.pipe(
-    Schema.withDecodingDefault(Effect.succeed("showAll" as const)),
+    Schema.withDecodingDefault(Effect.succeed("hideSuccessful" as const)),
   ),
   openThreadsAtLastUserMessage: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
   screenReaderAnnouncements: ScreenReaderAnnouncements.pipe(
-    Schema.withDecodingDefault(Effect.succeed("status" as const)),
+    Schema.withDecodingDefault(Effect.succeed("everything" as const)),
   ),
-  screenReaderWindowTitle: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  screenReaderWindowTitle: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   // Retired Labs toggle. Still read as the default for the Usage item in threadDetailsItems.
-  threadDetailsUsageEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  threadDetailsUsageEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   // Sparse show/hide overrides for thread details card items. Missing ids use the client's
   // default, so new items appear for everyone and unknown ids survive a downgrade.
   threadDetailsItems: Schema.Record(Schema.String, Schema.Boolean).pipe(
@@ -685,6 +736,10 @@ export const ClientSettingsSchema = Schema.Struct({
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   workspaceProfile: Schema.NullOr(WorkspaceProfile).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** The TruHub defaults these settings were upgraded to; see `migrateClientSettingsDefaults`. */
+  defaultsRevision: Schema.Number.pipe(
+    Schema.withDecodingDefault(Effect.succeed(CLIENT_SETTINGS_DEFAULTS_REVISION)),
   ),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
@@ -1652,14 +1707,14 @@ export const ServerSettings = Schema.Struct({
   ),
   hideTaggedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: guest links for this machine's threads. Off refuses new links and pauses existing ones. */
-  guestSharingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  guestSharingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /**
    * Beta: thread groups, for this machine's threads on every client and for its agents. Off hides
    * groups and refuses agent edits; threads keep their group.
    */
-  threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Beta: durable workflows from the workflows folder of the T3 home. Off runs none of them. */
-  workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Labs: named bots whose turns run as threads here. Off refuses every bot call and wake; bots are kept. */
   botsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** The mode a new bot's turns start in; owners change it per bot. Bots default to full access. */
@@ -1709,7 +1764,7 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
   /** Beta: agents reach HTTP MCP servers T3 signed in to through T3, which adds the sign-in. */
-  mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** MCP servers whose sign-in notice the user turned off; new threads no longer show it. */
   dismissedMcpSignIns: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -1773,18 +1828,7 @@ export const ServerSettings = Schema.Struct({
   /** Clones default to `<addProjectBaseDirectory>/<host>/<owner>/<repo>`, like ghq. */
   ghqCloneLayout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   textGenerationModelSelection: ModelSelection.pipe(
-    Schema.withDecodingDefault(
-      Effect.succeed({
-        instanceId: ProviderInstanceId.make("codex"),
-        model: DEFAULT_TEXT_GENERATION_MODEL,
-        options: [
-          {
-            id: "reasoningEffort",
-            value: DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
-          },
-        ],
-      }),
-    ),
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_TEXT_GENERATION_SELECTION)),
   ),
   threadTitleInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   branchNamingMode: BranchNamingMode.pipe(

@@ -1,4 +1,10 @@
-import { ClientSettingsSchema, type ClientSettings } from "@t3tools/contracts";
+import {
+  ClientSettingsSchema,
+  migrateClientSettingsDefaults,
+  type ClientSettings,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 
@@ -13,8 +19,20 @@ export function readBrowserClientSettings(): ClientSettings | null {
     return null;
   }
 
-  return getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
+  return getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, StoredClientSettings);
 }
+
+/** Settings saved before a TruHub defaults change pick up the new defaults as they load. */
+const StoredClientSettings = Schema.Record(Schema.String, Schema.Unknown).pipe(
+  Schema.decodeTo(
+    ClientSettingsSchema,
+    SchemaTransformation.transform({
+      decode: (stored) =>
+        migrateClientSettingsDefaults(stored) as typeof ClientSettingsSchema.Encoded,
+      encode: (settings): Record<string, unknown> => ({ ...settings }),
+    }),
+  ),
+);
 
 export function writeBrowserClientSettings(settings: ClientSettings): void {
   if (!hasWindow()) {

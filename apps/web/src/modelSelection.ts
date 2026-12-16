@@ -1,5 +1,5 @@
 import {
-  DEFAULT_TEXT_GENERATION_MODEL,
+  DEFAULT_TEXT_GENERATION_SELECTION,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   type ModelSelection,
@@ -41,7 +41,6 @@ import { sortModelsForProviderInstance } from "./modelOrdering";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 
 export const MAX_CUSTOM_MODEL_LENGTH = 256;
-const DEFAULT_TEXT_GENERATION_INSTANCE_ID = ProviderInstanceId.make("codex");
 
 // Legacy per-driver buckets would leak custom-instance models into stock instances.
 export function readInstanceCustomModels(
@@ -421,10 +420,7 @@ export function resolveAppModelSelectionState(
   // Project-scoped entries; snapshots alone carry only the environment's enabled flag.
   scopedEntries?: ReadonlyArray<ProviderInstanceEntry>,
 ): ModelSelection {
-  const selection = settings.textGenerationModelSelection ?? {
-    instanceId: DEFAULT_TEXT_GENERATION_INSTANCE_ID,
-    model: DEFAULT_TEXT_GENERATION_MODEL,
-  };
+  const selection = settings.textGenerationModelSelection ?? DEFAULT_TEXT_GENERATION_SELECTION;
   const supportedProviders = providers.filter(
     (provider) => provider.supportsTextGeneration !== false,
   );

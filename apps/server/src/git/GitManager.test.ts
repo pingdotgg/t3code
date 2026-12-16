@@ -2570,7 +2570,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         projectId,
       });
 
-      expect(generatedModelSelection?.instanceId).toBe(ProviderInstanceId.make("claudeAgent"));
+      // The default writer is off in this project, so the next one writes.
+      expect(generatedModelSelection?.instanceId).not.toBe(disabledInstanceId);
+      expect(generatedModelSelection?.instanceId).toBe(ProviderInstanceId.make("codex"));
     }),
   );
 

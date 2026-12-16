@@ -1,4 +1,4 @@
-import { ClientSettingsSchema } from "@t3tools/contracts";
+import { ClientSettingsSchema, migrateClientSettingsDefaults } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -16,7 +16,10 @@ const decodeClientSettingsValue = Schema.decodeUnknownEffect(ClientSettingsSchem
 export const decodeClientSettingsJson = Effect.fnUntraced(function* (raw: string) {
   const document = yield* decodeClientSettingsDocument(raw);
   // Select the shape before validation so invalid legacy settings cannot become defaults.
+  const stored = Object.hasOwn(document, "settings") ? document.settings : document;
   return yield* decodeClientSettingsValue(
-    Object.hasOwn(document, "settings") ? document.settings : document,
+    stored !== null && typeof stored === "object" && !Array.isArray(stored)
+      ? migrateClientSettingsDefaults(stored as Record<string, unknown>)
+      : stored,
   );
 });
