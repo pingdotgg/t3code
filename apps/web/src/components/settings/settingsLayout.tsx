@@ -87,6 +87,10 @@ let pendingTargetScroll: AbortController | undefined;
 function scrollAndFocusSettingsTarget(target: HTMLElement, highlight = true): void {
   pendingTargetScroll?.abort();
   const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const focusTarget =
+    (!window.matchMedia("(pointer: coarse)").matches &&
+      target.querySelector?.<HTMLElement>("[data-settings-page-search]")) ||
+    target;
   const markedScrollTarget =
     typeof target.querySelector === "function"
       ? target.querySelector<HTMLElement>(":scope > [data-settings-scroll-target]")
@@ -149,16 +153,20 @@ function scrollAndFocusSettingsTarget(target: HTMLElement, highlight = true): vo
     } else {
       waitForHeight();
     }
-    target.addEventListener("blur", () => controller.abort(), { once: true, signal });
+    focusTarget.addEventListener("blur", () => controller.abort(), { once: true, signal });
   }
-  target.focus({ preventScroll: true });
+  focusTarget.focus({ preventScroll: true });
   target.classList.remove("settings-search-target-pulse");
   if (!highlight || prefersReducedMotion) return;
   void target.offsetWidth;
   target.classList.add("settings-search-target-pulse");
-  target.addEventListener("blur", () => target.classList.remove("settings-search-target-pulse"), {
-    once: true,
-  });
+  focusTarget.addEventListener(
+    "blur",
+    () => target.classList.remove("settings-search-target-pulse"),
+    {
+      once: true,
+    },
+  );
 }
 
 export function useSettingsSearchTargetId(): string | null {

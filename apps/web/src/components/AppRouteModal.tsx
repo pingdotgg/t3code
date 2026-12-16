@@ -65,7 +65,11 @@ export function AppRouteModal({
     () =>
       router.subscribe("onBeforeLoad", ({ pathChanged }) => {
         const focused = document.activeElement;
-        if (pathChanged && focused?.matches("input, textarea, [contenteditable]")) {
+        // Clearing a search target from the URL can fire after the next page has focused its filter.
+        if (
+          pathChanged &&
+          focused?.matches("input:not([data-settings-page-search]), textarea, [contenteditable]")
+        ) {
           blurFocusedWithin(popupRef.current);
         }
       }),
