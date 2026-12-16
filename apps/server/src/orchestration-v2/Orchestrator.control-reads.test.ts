@@ -47,6 +47,8 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { makeProviderSession } from "../../testkit/PersistenceFixtures.ts";
+import * as PortScanner from "../preview/PortScanner.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 declare module "node:sqlite" {
@@ -3439,4 +3441,111 @@ it.effect(
       assert.deepEqual(warnings, []);
     }).pipe(Effect.provide(layer));
   },
+);
+
+it.effect.each([false, true])(
+  "releases a finished delegate's session unless it serves a dev server (listening: %s)",
+  (listening) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const parentThreadId = ThreadId.make("thread:release-parent");
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-release-parent"),
+        threadId: parentThreadId,
+        projectId: ProjectId.make("project:release-parent"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-release-parent"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("message:release-parent"),
+        text: "Delegate the work",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const parentRun = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate-release-parent"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Start the dev server",
+        completionWake: "always",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const task = (yield* projections.getThreadRecords(parentThreadId, ["subagents"]))
+        .subagents[0]!;
+      const childThreadId = task.childThreadId!;
+      const childRun = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs[0]!;
+      const sessionId = ProviderSessionId.make("provider-session:release-child");
+      yield* eventSink.write({
+        commandId: CommandId.make("command:runtime-reconcile:release-child"),
+        events: [
+          {
+            id: EventId.make("event:release-child:session"),
+            type: "provider-session.attached",
+            threadId: childThreadId,
+            occurredAt: now,
+            // A per-thread process, which closing stops along with its agent scope.
+            payload: makeProviderSession(sessionId, now, {
+              capabilities: {
+                ...CodexProviderCapabilities,
+                sessions: {
+                  ...CodexProviderCapabilities.sessions,
+                  supportsMultipleProviderThreadsPerSession: false,
+                },
+              },
+            }),
+          },
+          {
+            id: EventId.make("event:release-child:completed"),
+            type: "run.updated",
+            threadId: childThreadId,
+            runId: childRun.id,
+            occurredAt: now,
+            payload: { ...childRun, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* orchestrator.recoverDelegatedTasks;
+
+      const finished = yield* projections.getThreadRecords(parentThreadId, ["subagents"]);
+      assert.equal(finished.subagents[0]?.status, "completed");
+      const { providerSessions } = yield* projections.getThreadRecords(childThreadId, [
+        "providerSessions",
+      ]);
+      assert.deepEqual(
+        providerSessions.map((session) => session.id),
+        listening ? [sessionId] : [],
+      );
+    }).pipe(
+      Effect.provide(
+        makeTestLayer().pipe(
+          Layer.provide(
+            PortScanner.layerTestWith({
+              hasAgentServerForThreads: () => Effect.succeed(listening),
+            }),
+          ),
+        ),
+      ),
+    ),
 );
