@@ -4549,14 +4549,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? Effect.void
             : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
       );
+    // Each reader re-hashes every stat-stale file itself, so the refresh saves the hashes first.
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
-    const [statusResult, numstatResult, [hasPrimaryRemote, defaultBranch]] = yield* withPrivateLfs(
-      (env) =>
+    const [[statusResult, numstatResult], [hasPrimaryRemote, defaultBranch]] =
+      yield* withPrivateLfs((env) =>
         Effect.all(
           [
-            readStatus(env),
-            (includeNumstat ? readWorkingTree(pinnedHead ?? "HEAD", env) : Effect.succeed([])).pipe(
-              Effect.result,
+            (indexPath
+              ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env)
+              : Effect.void
+            ).pipe(
+              Effect.andThen(
+                Effect.all(
+                  [
+                    readStatus(env),
+                    (includeNumstat
+                      ? readWorkingTree(pinnedHead ?? "HEAD", env)
+                      : Effect.succeed([])
+                    ).pipe(Effect.result),
+                  ],
+                  { concurrency: "unbounded" },
+                ),
+              ),
             ),
             (statusCacheKey
               ? Cache.get(primaryRemoteExistsCache, statusCacheKey)
@@ -4575,11 +4589,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ),
               ),
             ),
-            indexPath ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env) : Effect.void,
           ],
           { concurrency: "unbounded" },
         ),
-    );
+      );
     if (statusResult === null) {
       return NON_REPOSITORY_STATUS_DETAILS;
     }

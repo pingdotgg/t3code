@@ -5741,6 +5741,118 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("reads status and the numstat from the refreshed index", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fileSystem.utimes(path.join(cwd, "README.md"), 1_000_000_000, 1_000_000_000);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const staleAtRead: string[] = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (
+            ChildProcess.isStandardCommand(command) &&
+            ["status", "diff-index"].some((name) => command.args.includes(name))
+          ) {
+            // Each reader would hash a file listed here again.
+            staleAtRead.push(
+              NodeChildProcess.execFileSync("git", ["diff-files", "--name-only"], {
+                cwd,
+                encoding: "utf8",
+              }),
+            );
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        yield* driver.statusDetailsLocal(cwd);
+
+        assert.deepStrictEqual(staleAtRead, ["", ""]);
+      }),
+    );
+
+    it.effect("gives status and the numstat their full timeout after a slow index refresh", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "changed\n");
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const refreshing = yield* Deferred.make<void>();
+        const reading = yield* Deferred.make<void>();
+        let readers = 0;
+        // Each command takes 20 seconds of its 30, as a slow clean filter makes it.
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command)) return delegate.spawn(command);
+          if (command.args.includes("--refresh")) {
+            return Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                ...makeSuccessfulHandle(""),
+                exitCode: Deferred.succeed(refreshing, undefined).pipe(
+                  Effect.andThen(Effect.sleep("20 seconds")),
+                  Effect.as(ChildProcessSpawner.ExitCode(0)),
+                ),
+              }),
+            );
+          }
+          if (!["status", "diff-index"].some((name) => command.args.includes(name))) {
+            return delegate.spawn(command);
+          }
+          return (++readers === 2 ? Deferred.succeed(reading, undefined) : Effect.void).pipe(
+            Effect.andThen(Effect.sleep("20 seconds")),
+            Effect.andThen(delegate.spawn(command)),
+          );
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        const fiber = yield* driver.statusDetailsLocal(cwd).pipe(Effect.forkScoped);
+        yield* Deferred.await(refreshing);
+        yield* TestClock.adjust("20 seconds");
+        yield* Deferred.await(reading);
+        yield* TestClock.adjust("20 seconds");
+        const status = yield* Fiber.join(fiber);
+
+        assert.deepStrictEqual(
+          status.workingTree.files.map((file) => ({
+            path: file.path,
+            insertions: file.insertions,
+            deletions: file.deletions,
+          })),
+          [{ path: "README.md", insertions: 1, deletions: 1 }],
+        );
+      }),
+    );
+
+    it.effect("reports status when the index refresh prints more than its output limit", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "changed\n");
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        // update-index --refresh prints a line for every unmerged path, even with -q.
+        const spawner = ChildProcessSpawner.make((command) =>
+          ChildProcess.isStandardCommand(command) && command.args.includes("--refresh")
+            ? Effect.succeed(makeSuccessfulHandle("path: needs merge\n".repeat(60_000)))
+            : delegate.spawn(command),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        const status = yield* driver.statusDetailsLocal(cwd);
+
+        assert.deepStrictEqual(
+          status.workingTree.files.map((file) => file.path),
+          ["README.md"],
+        );
+      }),
+    );
+
     it.effect("keeps the real index's shared index when it saves an index refresh", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
