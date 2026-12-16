@@ -145,6 +145,18 @@ export function useDestinationThreadShells(
   return useAtomValue(enabled ? destinationThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
 }
 
+// Only the command palette reads this, and it mounts only while open, so it reseeds from live
+// rows on each open. It ranks Recent Threads by recorded opens, so it follows them.
+const paletteThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+  { followOpens: true },
+);
+
+/** Visible thread shells held through streaming ticks while mounted. */
+export function usePaletteThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(paletteThreadShellsAtom);
+}
+
 export function useAllEnvironmentShellsBootstrapped(): boolean {
   return useAtomValue(allEnvironmentShellsBootstrappedAtom);
 }
@@ -448,6 +460,10 @@ export function readEnvironmentThreadRefs(
 
 export function readThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
   return appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+}
+
+export function readVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return appAtomRegistry.get(environmentThreadShells.visibleThreadShellsAtom);
 }
 
 export function readDelegatedUnderParent(): ReadonlySet<string> {

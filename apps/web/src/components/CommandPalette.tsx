@@ -140,18 +140,18 @@ import { useNewProject } from "../hooks/useNewProject";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
 import {
-  useEnvironmentProviders,
+  readEnvironmentProviders,
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import {
+  readDelegatedUnderParent,
+  readVisibleThreadShells,
   useAnyEnvironmentHiding,
-  useDelegatedUnderParent,
   useHiddenThreadKeys,
   useEnvironmentThreadRefs,
   useProjects,
   useServerConfigs,
-  useVisibleThreadShells,
   waitForProject,
 } from "../state/entities";
 import { isShownUnderParent, visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
@@ -582,17 +582,18 @@ function OpenCommandPaletteDialog(props: {
     await copyActiveReference(activeThreadReferenceCopyTarget, { notifySuccess: true });
   };
   // Threads the sidebar shows under their parent open there, so opening a project never lands on one.
-  const delegatedUnderParent = useDelegatedUnderParent();
-  const threads = useVisibleThreadShells().filter(
-    (thread) =>
-      !isShownUnderParent(
-        { environmentId: thread.environmentId, threadId: thread.id },
-        thread.lineage,
-        delegatedUnderParent,
-      ),
-  );
+  const readOpenableThreads = () => {
+    const delegatedUnderParent = readDelegatedUnderParent();
+    return readVisibleThreadShells().filter(
+      (thread) =>
+        !isShownUnderParent(
+          { environmentId: thread.environmentId, threadId: thread.id },
+          thread.lineage,
+          delegatedUnderParent,
+        ),
+    );
+  };
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const providersByEnvironment = useEnvironmentProviders();
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
@@ -954,7 +955,8 @@ function OpenCommandPaletteDialog(props: {
         )
       : null;
     const now = new Date().toISOString();
-    const openableThreads = threads.filter(
+    // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
+    const openableThreads = readOpenableThreads().filter(
       (thread) => thread.settledOverride !== "settled" && !effectiveSnoozed(thread, { now }),
     );
     const latestThread = groupedProjectKeys
@@ -1571,15 +1573,11 @@ function OpenCommandPaletteDialog(props: {
               project.environmentId === promptLinkProjectRef?.environmentId &&
               project.id === promptLinkProjectRef.projectId,
           ),
-          providers:
-            (promptLinkProjectRef
-              ? providersByEnvironment.get(promptLinkProjectRef.environmentId)
-              : undefined) ?? [],
           threadModelSelection: activeThread?.modelSelection ?? null,
           threadStarted: threadHasStarted(activeThread),
         };
   const plainPromptLink = promptLinkInput
-    ? composerPromptLink({ ...promptLinkInput, withContext: false })
+    ? composerPromptLink({ ...promptLinkInput, providers: [], withContext: false })
     : null;
   if (promptLinkInput !== null && plainPromptLink !== null) {
     actionItems.push({
@@ -1591,17 +1589,25 @@ function OpenCommandPaletteDialog(props: {
       run: () => copyPromptLink(plainPromptLink),
     });
     if (promptLinkRepositoryOf(promptLinkInput.project) !== null) {
-      const contextLink = composerPromptLink({ ...promptLinkInput, withContext: true });
-      if (contextLink !== null) {
-        actionItems.push({
-          kind: "action",
-          value: "action:copy-prompt-link-with-context",
-          searchTerms: ["copy", "share", "prompt", "link", "repository", "model"],
-          title: gt("Copy prompt link with repo and model"),
-          icon: <LinkIcon className={ITEM_ICON_CLASS} />,
-          run: () => copyPromptLink(contextLink),
-        });
-      }
+      actionItems.push({
+        kind: "action",
+        value: "action:copy-prompt-link-with-context",
+        searchTerms: ["copy", "share", "prompt", "link", "repository", "model"],
+        title: gt("Copy prompt link with repo and model"),
+        icon: <LinkIcon className={ITEM_ICON_CLASS} />,
+        // Provider statuses change on every push, so the link reads them when picked.
+        run: async () => {
+          const contextLink = composerPromptLink({
+            ...promptLinkInput,
+            providers:
+              (promptLinkProjectRef
+                ? readEnvironmentProviders(promptLinkProjectRef.environmentId)
+                : undefined) ?? [],
+            withContext: true,
+          });
+          if (contextLink !== null) await copyPromptLink(contextLink);
+        },
+      });
     }
   }
 
@@ -2150,7 +2156,7 @@ function OpenCommandPaletteDialog(props: {
         return;
       }
       const latestThread = getLatestThreadForProject(
-        threads.filter((thread) => thread.environmentId === existing.environmentId),
+        readOpenableThreads().filter((thread) => thread.environmentId === existing.environmentId),
         existing.id,
         clientSettings.sidebarThreadSortOrder,
       );
