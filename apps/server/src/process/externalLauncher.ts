@@ -531,6 +531,9 @@ const resolveFileManagerRevealKind = Effect.fn("externalLauncher.resolveFileMana
 
 const CUSTOM_EDITOR_PLACEHOLDER_PATTERN = /\{(path|line|column|projectRoot)\}/g;
 
+export const isCustomEditorConfigured = (template: ReadonlyArray<string>) =>
+  configuredCustomEditorCommand(template) !== undefined;
+
 // A lone placeholder without a value is dropped; inside a larger argument it becomes "".
 function buildCustomEditorLaunch(
   command: ReadonlyArray<string>,

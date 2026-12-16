@@ -544,8 +544,46 @@ const withLateConfigDiscovery = <E, R>(
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdatedWithLabel": {
-            const updated = { ...current, settings: event.event.payload.settings };
-            if (event.label === current.environment.label) return [updated, [event.event]];
+            const customConfigured = ExternalLauncher.isCustomEditorConfigured(
+              event.event.payload.settings.customEditorCommand,
+            );
+            const editorsChanged = customConfigured !== current.availableEditors.includes("custom");
+            const availableEditors = editorsChanged
+              ? customConfigured
+                ? [...current.availableEditors, "custom" as const]
+                : current.availableEditors.filter((editor) => editor !== "custom")
+              : current.availableEditors;
+            const updated = {
+              ...current,
+              settings: event.event.payload.settings,
+              availableEditors,
+            };
+            if (event.label === current.environment.label) {
+              if (!editorsChanged) return [updated, [event.event]];
+              return [
+                updated,
+                [
+                  event.event,
+                  discoveryDeltas
+                    ? {
+                        version: 1,
+                        type: "discoveryUpdated",
+                        payload: {
+                          availableEditors,
+                          ...(updated.shellRevealInFileManager === undefined
+                            ? {}
+                            : { shellRevealInFileManager: updated.shellRevealInFileManager }),
+                          ...(updated.shellRevealInFileManagerKind === undefined
+                            ? {}
+                            : {
+                                shellRevealInFileManagerKind: updated.shellRevealInFileManagerKind,
+                              }),
+                        },
+                      }
+                    : { version: 1, type: "snapshot", config: updated },
+                ],
+              ];
+            }
             // Clients read the environment's label from snapshots, so a rename resends one.
             const next = {
               ...updated,
