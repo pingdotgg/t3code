@@ -2463,6 +2463,10 @@ describe("UsageService", () => {
             await NodeFSP.utimes(abandonedWrite, 0, 0);
           });
 
+          const totalCostUsd = (summary: UsageSummary) =>
+            summary.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0);
+          let extraTokens = 0;
+          let extraCostUsd = 0;
           let upgraded;
           let summary;
           if (sidecar === "shutdown") {
@@ -2496,11 +2500,12 @@ describe("UsageService", () => {
             assert.deepStrictEqual(filesAtShutdown, legacyFiles);
           } else if (sidecar === "read error") {
             const fileSystem = yield* FileSystem.FileSystem;
-            const denied = yield* UsageService.make.pipe(
+            let deniedReads = 1;
+            const service = yield* UsageService.make.pipe(
               Effect.provideService(FileSystem.FileSystem, {
                 ...fileSystem,
                 readFileString: (path, encoding) =>
-                  path === sidecarPath
+                  path === sidecarPath && deniedReads-- > 0
                     ? Effect.fail(
                         PlatformError.systemError({
                           _tag: "PermissionDenied",
@@ -2511,21 +2516,27 @@ describe("UsageService", () => {
                     : fileSystem.readFileString(path, encoding),
               }),
             );
-            for (let read = 0; read < 2; read++) {
-              assert.strictEqual(totalOutputTokens(yield* denied.readSummary(WINDOW)), 10);
-              yield* denied.awaitPersisted;
-              assert.deepStrictEqual(yield* cacheFiles, legacyFiles);
-            }
+            const before = yield* service.readSummary(WINDOW);
+            assert.strictEqual(totalOutputTokens(before), 10);
+            const added = NodePath.join(sessions, "added.jsonl");
+            yield* Effect.promise(() => NodeFSP.writeFile(added, rollout("added", 5)));
+            const withAdded = yield* service.readSummary(WINDOW);
+            assert.strictEqual(totalOutputTokens(withAdded), 15);
+            extraCostUsd = totalCostUsd(withAdded) - totalCostUsd(before);
+            extraTokens = 5;
+            yield* service.awaitPersisted;
+            yield* Effect.promise(() => NodeFSP.rm(added));
             upgraded = yield* UsageService.make;
             summary = yield* upgraded.readSummary(WINDOW);
           } else {
             upgraded = yield* UsageService.make;
             summary = yield* upgraded.readSummary(WINDOW);
           }
-          assert.strictEqual(totalOutputTokens(summary), 30);
-          assert.strictEqual(
-            summary.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0),
-            60 + 20 * (version === 4 ? 1 : version === 14 ? 2 : 6),
+          assert.strictEqual(totalOutputTokens(summary), 30 + extraTokens);
+          assert.closeTo(
+            totalCostUsd(summary),
+            60 + 20 * (version === 4 ? 1 : version === 14 ? 2 : 6) + extraCostUsd,
+            1e-9,
           );
           yield* upgraded.awaitPersisted;
           assert.deepStrictEqual(

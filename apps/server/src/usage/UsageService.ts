@@ -936,29 +936,49 @@ export const make = Effect.gen(function* () {
 
   let base: ReturnType<typeof scanCacheBase> | undefined;
   let scanCacheLoaded = false;
-  // Migration deletes a legacy sidecar, so while one is unreadable the old files stay and the next start retries.
-  let legacyChangesUnread = false;
+  // Migration deletes a legacy sidecar, so an unreadable one is retried before each cache write.
+  let pendingLegacyChanges:
+    | {
+        readonly snapshotPath: string;
+        readonly snapshotId: string;
+        readonly loaded: WeakSet<CachedFile>;
+      }
+    | undefined;
   const readScanCacheChanges = Effect.fn("UsageService.readScanCacheChanges")(function* (
     snapshotPath: string,
     snapshotId: string,
   ) {
-    const raw = yield* fileSystem.readFileString(snapshotPath + SCAN_CACHE_CHANGES_SUFFIX).pipe(
-      Effect.catch((error) =>
-        Effect.sync(() => {
-          if (snapshotPath !== scanCachePath && error.reason._tag !== "NotFound") {
-            legacyChangesUnread = true;
-          }
-          return undefined;
-        }),
-      ),
-    );
-    if (raw === undefined) return undefined;
+    const raw = yield* fileSystem
+      .readFileString(snapshotPath + SCAN_CACHE_CHANGES_SUFFIX)
+      .pipe(
+        Effect.catch((error) =>
+          Effect.succeed(
+            snapshotPath !== scanCachePath && error.reason._tag !== "NotFound" ? null : undefined,
+          ),
+        ),
+      );
+    if (raw == null) return raw;
     const document = yield* decodeScanCacheFile(raw).pipe(
       Effect.catchCause(() => Effect.undefined),
     );
     if (document === undefined) return undefined;
     const patch = decodeSnapshot(document);
     return patch.id === snapshotId ? { document, ...patch } : undefined;
+  });
+  const resolvePendingLegacyChanges = Effect.gen(function* () {
+    const pending = pendingLegacyChanges;
+    if (pending === undefined) return true;
+    const patch = yield* readScanCacheChanges(pending.snapshotPath, pending.snapshotId);
+    if (patch === null) return false;
+    pendingLegacyChanges = undefined;
+    for (const [path, entry] of patch?.files ?? []) {
+      const current = fileCache.get(path);
+      // Entries scanned since load are newer than the patch; an archive read replaces its original.
+      const stale =
+        current === undefined ? !fileCache.has(`${path}.zst`) : pending.loaded.has(current);
+      if (stale) setFileCache(path, entry);
+    }
+    return true;
   });
 
   // Share first loads so concurrent readers cannot scan against a still-empty cache.
@@ -987,7 +1007,13 @@ export const make = Effect.gen(function* () {
       if (snapshot.id !== undefined) {
         if (current && complete) base = scanCacheBase(snapshot.id, decoded);
         const patch = yield* readScanCacheChanges(documentPath, snapshot.id);
-        if (patch !== undefined) {
+        if (patch === null) {
+          pendingLegacyChanges = {
+            snapshotPath: documentPath,
+            snapshotId: snapshot.id,
+            loaded: new WeakSet(decoded.values()),
+          };
+        } else if (patch !== undefined) {
           complete = complete && patch.complete;
           for (const [path, entry] of patch.files) decoded.set(path, entry);
           document = patch.document;
@@ -1194,7 +1220,7 @@ export const make = Effect.gen(function* () {
 
   // Clear dirty before encoding to retain concurrent changes; restore it on failure for retry.
   const persistCaches = Effect.gen(function* () {
-    if (cacheDirty && !legacyChangesUnread) {
+    if (cacheDirty && (yield* resolvePendingLegacyChanges)) {
       cacheDirty = false;
       const snapshotFileCacheVersion = fileCacheVersion;
       yield* Effect.gen(function* () {
