@@ -265,6 +265,29 @@ describe("ConnectReachability DNS failures", () => {
       }
     }),
   );
+
+  // The relay's zone caches "not found" for 30 minutes, so asking the local (often shared LAN)
+  // resolver for a name public DNS has not published yet breaks it for every device there.
+  it.effect("does not look up the address locally before public DNS has it", () =>
+    Effect.gen(function* () {
+      const requested: Array<string> = [];
+      const layer = reachabilityLayer(
+        (request) => {
+          requested.push(request.url);
+          return request.url.startsWith("https://1.1.1.1/dns-query")
+            ? Effect.succeed({ status: 200, body: JSON.stringify({ Status: 3 }) })
+            : lookupFailed("ENOTFOUND");
+        },
+        () => Effect.succeed(false),
+      );
+      yield* ConnectReachability.ConnectReachability.use((reachability) => reachability.check).pipe(
+        Effect.provide(layer),
+      );
+      expect(requested.filter((url) => url.startsWith(`https://${connected.hostname}/`))).toEqual(
+        [],
+      );
+    }),
+  );
 });
 
 // After wake a cached address can resolve before the route returns, so connect fails instead.
