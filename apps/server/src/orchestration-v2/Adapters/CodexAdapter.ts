@@ -1751,8 +1751,8 @@ const CODEX_BACKGROUND_COMPACTION_CONFIG = {
 
 // Codex starts compacting at 65% of the context window and has to stop the turn for it at 90%.
 // Starting at 85% compacts about as rarely as the 90% limit and still finishes beside the turn;
-// at 90% it would never run in the background. Codex before 0.163.0 fails to load a thread whose
-// feature is a table.
+// at 90% it would never run in the background. Codex 0.162 and the first 0.163 prereleases fail
+// to load a thread whose feature is a table.
 const CODEX_LATE_BACKGROUND_COMPACTION_CONFIG = {
   ...CODEX_BACKGROUND_COMPACTION_CONFIG,
   "features.async_compaction": { enabled: true, model_async_compact_threshold_percent: 85 },
@@ -1777,16 +1777,16 @@ interface CodexMcpServerNames {
   /** Every server, the ones a per-name override can reach. */
   readonly all: ReadonlyArray<string>;
   /**
-   * The config sets `model_auto_compact_token_limit`. Codex stops the turn to compact at that
-   * limit, so a background start above it would never run.
+   * The config was read and leaves `model_auto_compact_token_limit` unset. Codex stops the turn
+   * to compact at that limit, so a background start above it would never run.
    */
-  readonly customCompactLimit: boolean;
+  readonly defaultCompactLimit: boolean;
 }
 
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   stdio: [],
   all: [],
-  customCompactLimit: false,
+  defaultCompactLimit: false,
 };
 
 /** Names of the MCP servers in a `config/read` config. */
@@ -1794,10 +1794,10 @@ function codexMcpServerNames(config: {
   readonly mcp_servers?: unknown;
   readonly model_auto_compact_token_limit?: number | null;
 }): CodexMcpServerNames {
-  const customCompactLimit = config.model_auto_compact_token_limit != null;
+  const defaultCompactLimit = config.model_auto_compact_token_limit == null;
   const mcpServers = config.mcp_servers;
   if (mcpServers === null || typeof mcpServers !== "object")
-    return { ...NO_CODEX_MCP_SERVER_NAMES, customCompactLimit };
+    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit };
   // Codex splits config override keys on every dot.
   const entries = Object.entries(mcpServers).filter(
     ([name, server]) => !name.includes(".") && server !== null && typeof server === "object",
@@ -1807,7 +1807,7 @@ function codexMcpServerNames(config: {
       .filter(([, server]) => typeof Reflect.get(server, "command") === "string")
       .map(([name]) => name),
     all: entries.map(([name]) => name),
-    customCompactLimit,
+    defaultCompactLimit,
   };
 }
 
@@ -1865,7 +1865,7 @@ function codexThreadRuntimeParams(input: {
       ...CODEX_THREAD_CONFIG,
       ...(!input.backgroundCompaction
         ? {}
-        : input.lateBackgroundCompaction && input.mcpServerNames?.customCompactLimit !== true
+        : input.lateBackgroundCompaction && input.mcpServerNames?.defaultCompactLimit === true
           ? CODEX_LATE_BACKGROUND_COMPACTION_CONFIG
           : CODEX_BACKGROUND_COMPACTION_CONFIG),
       ...(input.reasoningEffort === undefined
