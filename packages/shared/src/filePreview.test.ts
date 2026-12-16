@@ -57,6 +57,12 @@ describe("workspace file previews", () => {
     "Main.elm",
     "core.cljs",
     "deps.edn",
+    "Main.lhs",
+    "Main.purs",
+    "Basic.lean",
+    "Nat.agda",
+    "Main.IDR",
+    "Spec.tla",
   ])("previews %s source with a generic MIME type as text", (name) => {
     expect(filePreviewKind({ name })).toBe("text");
     expect(filePreviewKind({ name, mimeType: "application/octet-stream" })).toBe("text");
