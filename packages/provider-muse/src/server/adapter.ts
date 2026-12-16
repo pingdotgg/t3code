@@ -154,6 +154,7 @@ const MuseProviderCapabilities = {
     emitsToolOutput: true,
     supportsMcpTools: true,
     supportsDynamicToolCallbacks: false,
+    supportsBackgroundWait: true,
   },
   approvals: {
     supportsCommandApproval: true,
@@ -292,6 +293,11 @@ const backgroundTaskDescription = (item: MuseItem) => {
   return (shown.type === "command_execution" ? shown.input : shown.title)?.trim() || undefined;
 };
 const recordSchema = Schema.Record(Schema.String, Schema.Unknown);
+/** An open call may be a yielded command; a returned one marked `background` may be a live monitor. */
+const mayOutlive = (item: MuseItem) =>
+  item.kind === "toolCall" &&
+  !TOOLS_WITH_NATIVE_ROWS.has(item.tool ?? "") &&
+  (item.status === "inProgress" || item.background === true);
 const INFORMATIONAL_NOTIFICATIONS = new Set([
   "session/contextUsage",
   "session/tokenUsage",
@@ -830,10 +836,6 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
        * list changes nothing: it can neither confirm new work nor show that a monitor ended.
        */
       const refreshBackgroundTasks = Effect.fnUntraced(function* (turn: ActiveTurn) {
-        const mayOutlive = (item: MuseItem) =>
-          item.kind === "toolCall" &&
-          !TOOLS_WITH_NATIVE_ROWS.has(item.tool ?? "") &&
-          (item.status === "inProgress" || item.background === true);
         if (backgroundTasks.size === 0 && ![...turn.items.values()].some(mayOutlive)) {
           awaitedTasks.clear();
           return;
@@ -2624,12 +2626,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         awaitBackgroundTasks: Effect.fn("MuseAdapter.awaitBackgroundTasks")(
           function* ({ taskIds, awaited, needsUserAction }) {
             const matched = [...new Set(taskIds)].filter((taskId) => {
-              // The agent marks a command before its turn ends, which is before Muse lists it.
+              // The agent marks work before its turn ends, which is before Muse lists it. The
+              // turn's end drops a mark Muse's list does not confirm.
               const item = active?.items.get(taskId);
-              return (
-                backgroundTasks.has(taskId) ||
-                (item?.kind === "toolCall" && item.status === "inProgress")
-              );
+              return backgroundTasks.has(taskId) || (item !== undefined && mayOutlive(item));
             });
             for (const taskId of matched)
               if (awaited) awaitedTasks.set(taskId, needsUserAction === true);

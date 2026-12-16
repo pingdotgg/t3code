@@ -1181,6 +1181,8 @@ describe("MuseAdapter", () => {
           "running",
         );
 
+        // T3 offers `t3_background_wait` only to providers that declare this.
+        assert.isTrue(harness.capabilities.tools.supportsBackgroundWait);
         let seen = new Set(harness.eventsOf("provider_thread.updated"));
         const marked = yield* harness.session.awaitBackgroundTasks!({
           providerThread: thread.currentProviderThread(),
@@ -1218,7 +1220,7 @@ describe("MuseAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
-  it.effect("keeps a monitor through an unreadable task list and ends it on Stop", () =>
+  it.effect("keeps an awaited monitor through an unreadable task list and ends it on Stop", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
       const { harness, thread } = yield* openMuse(fake);
@@ -1232,10 +1234,28 @@ describe("MuseAdapter", () => {
           background: true,
         }),
       );
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) => event.turnItem.nativeItemRef?.nativeId === "mon-1",
+      );
+      // The agent asks to wait in the turn that starts the monitor, after its tool call returned.
+      const marked = yield* harness.session.awaitBackgroundTasks!({
+        providerThread: thread.currentProviderThread(),
+        taskIds: ["mon-1"],
+        awaited: true,
+      });
+      assert.deepStrictEqual(marked.matched, ["mon-1"]);
       fake.queueResponse("task/list", runningTasks("mon-1"));
       yield* fake.emit("turn/completed", { turnId: first.nativeId, terminal: "completed" });
       yield* first.turn.awaitTerminal();
-      const monitor = [{ taskId: "mon-1", kind: "monitor" as const, description: "monitor" }];
+      const monitor = [
+        {
+          taskId: "mon-1",
+          kind: "monitor" as const,
+          description: "monitor",
+          awaited: true as const,
+        },
+      ];
       const roster = () =>
         harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks;
       assert.deepStrictEqual(roster(), monitor);
