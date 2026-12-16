@@ -171,7 +171,10 @@ export function resolveUsageLimitsAfterProbe(input: {
   ) {
     // A tick during a probe only supersedes the windows it updated.
     const previous = probes.get(published.windows);
-    if (previous !== undefined && (!previous || previous.checkedAt < probed.checkedAt)) {
+    if (
+      previous !== undefined &&
+      (!previous || previous.unavailable || previous.checkedAt < probed.checkedAt)
+    ) {
       const merged = new Map(probed.windows.map((window) => [window.id, window]));
       for (const window of published.windows) {
         if ((updateTimes.get(window) ?? "") > probed.checkedAt) merged.set(window.id, window);

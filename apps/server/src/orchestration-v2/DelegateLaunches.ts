@@ -3,6 +3,7 @@ import type {
   ProviderInstanceId,
   RunAttemptId,
   ServerProvider,
+  ServerProviderUsageWindow,
   ThreadId,
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -143,7 +144,7 @@ interface Job {
   readonly ready: Deferred.Deferred<void>;
 }
 interface QuotaHold {
-  readonly model?: string | { readonly id: string };
+  readonly model?: string | ServerProviderUsageWindow;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
   readonly auth: ServerProvider["auth"] | undefined;
@@ -203,7 +204,7 @@ function reconcileQuota(
       at: confirmedAt,
       auth,
       reset,
-      ...(model !== undefined && { model }),
+      ...(model !== undefined && { model: typeof model === "string" ? model : window }),
     };
   }
   return next;
@@ -223,6 +224,11 @@ function launchKey(binding: string, model: string | undefined) {
   if (!binding.startsWith("opencode:") || !model?.includes("/")) return binding;
   const upstream = model.slice(0, model.indexOf("/"));
   return upstream === "opencode" ? binding : `${binding}\0${upstream}`;
+}
+
+function openCodePools(instanceId: ProviderInstanceId, window: ServerProviderUsageWindow) {
+  const models = window.modelIds ?? window.providerIds?.map((id) => `${id}/`) ?? ["opencode-go/"];
+  return new Set(models.map((model) => launchKey(`opencode:\0${instanceId}`, model)));
 }
 
 function enqueue(parent: ThreadId, job: Job) {
@@ -251,7 +257,11 @@ function nextJob({ pending, modelResets }: Account) {
         (modelResets.has(model) ||
           modelResets
             .values()
-            .some((hold) => typeof hold.model === "object" && windowLimitsModel(hold.model, model)))
+            .some(
+              ({ model: window }) =>
+                typeof window === "object" &&
+                (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
+            ))
       )
         continue;
       return { parent, jobs, job };
@@ -358,10 +368,16 @@ const make = Effect.gen(function* () {
       const key = keys.get(report.instanceId)!;
       const { usageLimits } = report;
       if (report.driver === "opencode" && usageLimits?.windows.length) {
-        // Go and Console share one probe, but use different upstream credentials.
-        for (const [pool, windows] of Map.groupBy(usageLimits.windows, (window) =>
-          window.id.startsWith("go_") ? launchKey(key, "opencode-go/") : key,
-        )) {
+        // A Console budget can cover several upstreams, or selected models on each.
+        const pools = new Map<string, ServerProviderUsageWindow[]>();
+        for (const window of usageLimits.windows) {
+          for (const pool of openCodePools(report.instanceId, window)) {
+            const windows = pools.get(pool) ?? [];
+            windows.push(window);
+            pools.set(pool, windows);
+          }
+        }
+        for (const [pool, windows] of pools) {
           latest.set(pool, [{ ...report, usageLimits: { ...usageLimits, windows } }]);
         }
       } else {
@@ -413,11 +429,13 @@ const make = Effect.gen(function* () {
       const { usageLimits } = provider;
       if (!usageLimits) continue;
       for (const window of usageLimits.windows) {
-        if (windowLimitsModel(window, null) || window.usedPercent < 100) continue;
-        if (modelResets.has(window.id)) continue;
+        if (window.usedPercent < 100 || modelResets.has(window.id)) continue;
+        const budget = provider.driver === "opencode" && (window.modelIds || window.providerIds);
+        if (!budget && windowLimitsModel(window, null)) continue;
         // Claude can publish a rejected window before the terminal identifies
         // the model. Match both the family and reset before using older evidence.
         if (Date.parse(usageLimits.checkedAt) <= since) {
+          if (budget) continue;
           const hold = modelResets
             .values()
             .find(
@@ -426,15 +444,19 @@ const make = Effect.gen(function* () {
                 candidate.reset === Date.parse(window.resetsAt ?? "") &&
                 windowLimitsModel(window, candidate.model),
             );
-          if (hold) modelResets.set(window.id, { ...hold, model: { id: window.id } });
+          if (hold) modelResets.set(window.id, { ...hold, model: window });
           continue;
         }
         const next = reconcileQuota(
-          { model: { id: window.id }, auth: undefined, at: since, reset: 0 },
+          { model: window, auth: undefined, at: since, reset: 0 },
           reports,
           now,
         );
-        if (next?.reset) modelResets.set(window.id, next);
+        if (!next?.reset) continue;
+        if (budget) {
+          for (const pool of openCodePools(provider.instanceId, window))
+            accountFor(pool).modelResets.set(window.id, next);
+        } else modelResets.set(window.id, next);
       }
     }
   };
