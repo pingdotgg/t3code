@@ -6702,7 +6702,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     sha: string,
   ) {
-    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) {
+    if (!COMMIT_SHA_PATTERN.test(sha)) {
       return yield* reviewCommitError(cwd, "Selected commit is invalid or no longer available.");
     }
     const object = yield* executeGit(
@@ -6804,12 +6804,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const sha = fields[index];
       const subject = fields[index + 1];
       const committedAt = fields[index + 2];
-      if (
-        !sha ||
-        subject === undefined ||
-        !committedAt ||
-        !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)
-      ) {
+      if (!sha || subject === undefined || !committedAt || !COMMIT_SHA_PATTERN.test(sha)) {
         return yield* reviewCommitError(cwd, "Could not read branch commit metadata.");
       }
       commits.push({ sha, subject: truncateReviewSubject(subject), committedAt });
@@ -6868,10 +6863,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     const fields = result.stdout.split("\0");
     const commits: VcsGraphCommit[] = [];
-    for (let i = 0; i + 4 < fields.length && commits.length <= VCS_COMMIT_GRAPH_LIMIT; i += 4) {
+    const count = Math.floor((fields.length - 1) / 4);
+    for (let i = 0; i < Math.min(count, VCS_COMMIT_GRAPH_LIMIT) * 4; i += 4) {
       const sha = fields[i]!;
       const parents = fields[i + 1] ? fields[i + 1]!.split(" ") : [];
-      if (![sha, ...parents].every((value) => COMMIT_SHA_PATTERN.test(value))) {
+      if (
+        !COMMIT_SHA_PATTERN.test(sha) ||
+        parents.some((parent) => !COMMIT_SHA_PATTERN.test(parent))
+      ) {
         return yield* fail();
       }
       commits.push({
@@ -6886,8 +6885,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     return {
       isRepo: true,
-      commits: commits.slice(0, VCS_COMMIT_GRAPH_LIMIT),
-      truncated: result.stdoutTruncated || commits.length > VCS_COMMIT_GRAPH_LIMIT,
+      commits,
+      truncated: result.stdoutTruncated || count > VCS_COMMIT_GRAPH_LIMIT,
     };
   });
 

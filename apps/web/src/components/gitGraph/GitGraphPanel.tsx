@@ -47,7 +47,7 @@ function GitGraphRows({ commits }: { commits: ReadonlyArray<VcsGraphCommit> }) {
   const messages = useMessages();
   const copyLabel = messages(msg("Copy commit SHA"));
   const { rows, maxLanes } = layoutGitGraph(commits);
-  const width = Math.max(1, maxLanes) * LANE_W;
+  const width = maxLanes * LANE_W;
   return (
     <ol className="min-h-0 flex-1 overflow-auto overscroll-contain py-1 text-xs">
       {rows.map(({ commit, lane, passing, incoming, outgoing }) => {
@@ -59,7 +59,7 @@ function GitGraphRows({ commits }: { commits: ReadonlyArray<VcsGraphCommit> }) {
           <SharedTooltipTrigger
             key={commit.sha}
             render={
-              <li className="group flex items-center gap-2 px-2 focus-within:bg-accent/50 hover:bg-accent/50" />
+              <li className="group flex items-center gap-2 px-2 [content-visibility:auto] [contain-intrinsic-block-size:28px] focus-within:bg-accent/50 hover:bg-accent/50" />
             }
             label={
               <div className="max-h-48 space-y-1 overflow-auto wrap-anywhere">
@@ -83,17 +83,13 @@ function GitGraphRows({ commits }: { commits: ReadonlyArray<VcsGraphCommit> }) {
               {passing.map((l) => (
                 <path key={`p${l}`} d={`M${laneX(l)} 0V${ROW_H}`} stroke={laneColor(l)} />
               ))}
-              {incoming.map((l) => (
-                <path
-                  key={`i${l}`}
-                  d={`M${laneX(l)} 0L${laneX(lane)} ${MID_Y}`}
-                  stroke={laneColor(l)}
-                />
-              ))}
+              {incoming && !outgoing.includes(lane) ? (
+                <path d={`M${laneX(lane)} 0V${MID_Y}`} stroke={laneColor(lane)} />
+              ) : null}
               {outgoing.map((l) => (
                 <path
                   key={`o${l}`}
-                  d={`M${laneX(lane)} ${MID_Y}L${laneX(l)} ${ROW_H}`}
+                  d={`M${laneX(lane)} ${incoming && l === lane ? 0 : MID_Y}L${laneX(l)} ${ROW_H}`}
                   stroke={laneColor(l)}
                 />
               ))}
