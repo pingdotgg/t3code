@@ -1154,3 +1154,41 @@ it("clicking the open thread's sidebar row again keeps the composer ready to typ
   await userEvent.click(betaRow);
   await expect.element(editor).toHaveFocus();
 });
+
+it("F2 right after clicking the open thread's sidebar row still starts its rename", async () => {
+  await page.viewport(1400, 900);
+  const alpha = threadWithHistory("rename-alpha", 1);
+  const beta = threadWithHistory("rename-beta", 1);
+  using _environment = installFakeEnvironment([alpha, beta]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${beta.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const betaKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, beta.id));
+  const betaRow = page.elementLocator(
+    await vi.waitFor(() => {
+      const row = document.querySelector<HTMLElement>(
+        `[role="button"][data-sidebar-row="${betaKey}"]`,
+      );
+      expect(row).not.toBeNull();
+      return row!;
+    }),
+  );
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveFocus();
+
+  await userEvent.click(betaRow);
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("{F2}");
+  await vi.waitFor(() =>
+    expect(document.querySelector(`[data-sidebar-row="${betaKey}"] input`)).toHaveFocus(),
+  );
+});
