@@ -244,6 +244,25 @@ function reclaimableFileBytes(stat: FileSystem.File.Info) {
   });
 }
 
+type ParsedGitHead =
+  | { readonly kind: "symbolic"; readonly ref: string }
+  | { readonly kind: "detached" };
+
+const parseGitHeadFile = (content: string): ParsedGitHead | null => {
+  const trimmed = trimAsciiWhitespace(content);
+  if (trimmed.startsWith("ref:")) {
+    const target = trimAsciiWhitespace(trimmed.slice("ref:".length));
+    // Reftable sentinels and non-branch symbolic refs fall back to recursive git symbolic-ref.
+    return target.startsWith("refs/heads/") &&
+      target.length > "refs/heads/".length &&
+      target !== "refs/heads/.invalid" &&
+      !/[\r\n]/.test(target)
+      ? { kind: "symbolic", ref: target }
+      : null;
+  }
+  return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(trimmed) ? { kind: "detached" } : null;
+};
+
 const worktreeCleanupEnabled = (rules: WorktreeCleanupRules) =>
   rules.worktreeAfterDays !== null ||
   rules.worktreeSettledAfterDays !== null ||
@@ -1213,7 +1232,7 @@ const make = Effect.gen(function* () {
     }
   });
 
-  // Use two small Git reads: statusDetailsLocal also diffs and counts for every worktree.
+  // Avoid statusDetailsLocal, which also diffs and counts for every worktree.
   // Task-folder checkouts pass undefined to accept any branch: no thread branch follows them,
   // and removal keeps branches. "detached" is a detached HEAD on no branch, which only a merged
   // pull request can hold: `mergedHead` is the commit one was found to hold.
@@ -1264,11 +1283,13 @@ const make = Effect.gen(function* () {
       "rev-parse",
       "--git-path",
       "index",
+      "--git-path",
+      "HEAD",
       ...operations.flatMap((name) => ["--git-path", name]),
     ]);
     if (paths === null) return true;
-    const [index, ...states] = paths.stdout.trimEnd().split(/\r?\n/);
-    if (!index || states.length !== operations.length) return true;
+    const [index, headPath, ...states] = paths.stdout.trimEnd().split(/\r?\n/);
+    if (!index || !headPath || states.length !== operations.length) return true;
     if (yield* fs.exists(`${path.resolve(cwd, index)}.lock`))
       return yield* failure(
         "Git index is locked. Status will resume when the index lock is removed.",
@@ -1277,11 +1298,19 @@ const make = Effect.gen(function* () {
     for (const state of states) {
       if (yield* fs.exists(path.resolve(cwd, state))) return true;
     }
-    // Detached HEAD exits 1; full refs avoid shortening when a tag shares the branch name.
-    const head = yield* read(["symbolic-ref", "--quiet", "HEAD"], 1);
-    if (head === null) return true;
+    const headContent = yield* fs.readFileString(path.resolve(cwd, headPath)).pipe(Effect.option);
+    let parsedHead = Option.isSome(headContent) ? parseGitHeadFile(headContent.value) : null;
+    if (parsedHead === null) {
+      // Detached HEAD exits 1; full refs avoid shortening when a tag shares the branch name.
+      const head = yield* read(["symbolic-ref", "--quiet", "HEAD"], 1);
+      if (head === null) return true;
+      parsedHead =
+        head.exitCode === 0
+          ? { kind: "symbolic", ref: trimAsciiWhitespace(head.stdout) }
+          : { kind: "detached" };
+    }
     // Removal keeps branches but drops a detached HEAD, so only commits held elsewhere are safe.
-    if (head.exitCode !== 0) {
+    if (parsedHead.kind === "detached") {
       const unreachable = yield* read([
         "rev-list",
         "--max-count=1",
@@ -1295,8 +1324,9 @@ const make = Effect.gen(function* () {
       const detachedHead = unreachable.stdout.trim();
       return detachedHead !== "" && detachedHead !== mergedHead && "detached";
     }
-    const ref = trimAsciiWhitespace(head.stdout);
-    const name = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
+    const name = parsedHead.ref.startsWith("refs/heads/")
+      ? parsedHead.ref.slice("refs/heads/".length)
+      : null;
     return branch !== undefined && name !== branch;
   });
 

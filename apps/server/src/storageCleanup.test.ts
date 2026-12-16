@@ -6692,6 +6692,77 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.live(
+    "reads HEAD directly for normal branches and detached HEAD while falling back to git symbolic-ref for reftable",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          const branchChangedCommands: Array<ReadonlyArray<string>> = [];
+          let simulateReftableHead = false;
+          const { service, worktree, command, threadBranches } = yield* cleanupFixture().pipe(
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              readFileString: (filePath, encoding) =>
+                simulateReftableHead && path.basename(filePath) === "HEAD"
+                  ? Effect.succeed("ref: refs/heads/.invalid\n")
+                  : fs.readFileString(filePath, encoding),
+            }),
+            Effect.provideService(GitVcsDriver.GitVcsDriver, {
+              ...git,
+              execute: (input) => {
+                if (input.operation === "StorageCleanup.branchChanged") {
+                  branchChangedCommands.push(input.args);
+                }
+                return git.execute(input);
+              },
+            }),
+          );
+
+          // Switched branch: avoids symbolic-ref and keeps the worktree while reconciling branch.
+          yield* command(worktree, ["switch", "-c", "renamed"]);
+          expect((yield* service.runNow).entries[0]).toMatchObject({
+            outcome: "kept",
+            reason: "Repository or branch changed",
+          });
+          expect(threadBranches()).toEqual(["renamed"]);
+          expect(branchChangedCommands.some((args) => args[0] === "symbolic-ref")).toBe(false);
+          expect(branchChangedCommands.some((args) => args.includes("HEAD"))).toBe(true);
+
+          // Reftable sentinel in HEAD: falls back to symbolic-ref and still detects branch change.
+          branchChangedCommands.length = 0;
+          simulateReftableHead = true;
+          yield* command(worktree, ["switch", "-c", "reftable-branch"]);
+          expect((yield* service.runNow).entries[0]).toMatchObject({
+            outcome: "kept",
+            reason: "Repository or branch changed",
+          });
+          expect(threadBranches()).toEqual(["reftable-branch"]);
+          expect(branchChangedCommands).toContainEqual(["symbolic-ref", "--quiet", "HEAD"]);
+
+          // Detached HEAD: avoids symbolic-ref, protects unreachable commits, and removes reachable ones.
+          simulateReftableHead = false;
+          branchChangedCommands.length = 0;
+          yield* command(worktree, ["checkout", "--detach"]);
+          yield* fs.writeFileString(`${worktree}/tracked.txt`, "detached unpushed\n");
+          yield* command(worktree, ["commit", "-am", "detached unpushed"]);
+          expect((yield* service.runNow).entries[0]).toMatchObject({
+            outcome: "kept",
+            reason: "Repository or branch changed",
+          });
+          expect(branchChangedCommands.some((args) => args[0] === "symbolic-ref")).toBe(false);
+          expect(branchChangedCommands.some((args) => args[0] === "rev-list")).toBe(true);
+
+          branchChangedCommands.length = 0;
+          yield* command(worktree, ["checkout", "--detach", "main"]);
+          expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+          expect(branchChangedCommands.some((args) => args[0] === "symbolic-ref")).toBe(false);
+          expect(branchChangedCommands.some((args) => args[0] === "rev-list")).toBe(true);
+        }),
+      ),
+  );
   it.live.each([
     ["any-local-files", ".env", "kept"],
     ["uncommitted-changes", ".env", "removed"],
