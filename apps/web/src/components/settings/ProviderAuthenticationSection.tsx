@@ -31,7 +31,7 @@ import { SettingsRow } from "./settingsLayout";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { readProviderAuthCallbackMode } from "./providerSignInRouting";
-import { claudeInstancesSharingSignIn, providerInstanceName } from "./claudeSharedSignIn";
+import { providerInstanceNames } from "./sharedSignIn";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
 
@@ -52,10 +52,6 @@ export function ProviderAuthenticationSection({
   const gt = useGT();
   const locale = useLocale();
   const target = { environmentId, input: { instanceId } };
-  const sharedWith = claudeInstancesSharingSignIn(
-    useAtomValue(serverEnvironment.providersValueAtom(environmentId)),
-    provider,
-  );
   const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
   const commands = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, commands);
@@ -71,6 +67,10 @@ export function ProviderAuthenticationSection({
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
   const terminalSending = useRef(false);
   const auth = query.data;
+  const sharedWith = providerInstanceNames(
+    useAtomValue(serverEnvironment.providersValueAtom(environmentId)),
+    auth?.sharedWith ?? [],
+  );
   const interaction = auth?.interaction;
   const active =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
@@ -214,9 +214,7 @@ export function ProviderAuthenticationSection({
                 <T>
                   Shares this sign-in with{" "}
                   <Var>
-                    {new Intl.ListFormat(locale, { type: "conjunction" }).format(
-                      sharedWith.map(providerInstanceName),
-                    )}
+                    {new Intl.ListFormat(locale, { type: "conjunction" }).format(sharedWith)}
                   </Var>
                   . Changing it here changes it there too.
                 </T>

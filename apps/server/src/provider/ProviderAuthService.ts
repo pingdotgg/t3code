@@ -175,6 +175,21 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
     }
   });
 
+  const sharedInstanceIds = Effect.fnUntraced(function* (
+    instanceId: ProviderInstanceId,
+    binding: ProviderAuthController["credentialBinding"],
+  ) {
+    if (!binding) return [];
+    return (yield* registry.listInstances)
+      .filter(
+        (instance) =>
+          instance.instanceId !== instanceId &&
+          instance.auth?.credentialBinding?.key === binding.key &&
+          instance.auth.credentialBinding.owner === binding.owner,
+      )
+      .map((instance) => instance.instanceId);
+  });
+
   const checkSharedBinding = Effect.fnUntraced(function* (
     instanceId: ProviderInstanceId,
     operation: "start" | "logout" | "removeMethod",
@@ -291,15 +306,30 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
     subscribe: Function.flow(
       Effect.fn("ProviderAuthService.subscribe")(function* (input, ownerSessionId) {
         const changes = yield* registry.subscribeChanges;
-        const initial = yield* getController(input.instanceId, "subscribe");
+        const current = Effect.gen(function* () {
+          const auth = yield* getController(input.instanceId, "subscribe");
+          return {
+            auth,
+            sharedWith: yield* sharedInstanceIds(input.instanceId, auth.credentialBinding),
+          };
+        });
+        const initial = yield* current;
         return Stream.concat(
           Stream.succeed(initial),
-          Stream.fromSubscription(changes).pipe(
-            Stream.mapEffect(() => getController(input.instanceId, "subscribe")),
-          ),
+          Stream.fromSubscription(changes).pipe(Stream.mapEffect(() => current)),
         ).pipe(
-          Stream.changesWith((previous, next) => previous === next),
-          Stream.switchMap((auth) => auth.subscribe(ownerSessionId)),
+          Stream.changesWith(
+            (previous, next) =>
+              previous.auth === next.auth &&
+              previous.sharedWith.join("\0") === next.sharedWith.join("\0"),
+          ),
+          Stream.switchMap(({ auth, sharedWith }) =>
+            auth
+              .subscribe(ownerSessionId)
+              .pipe(
+                Stream.map((state) => (sharedWith.length > 0 ? { ...state, sharedWith } : state)),
+              ),
+          ),
         );
       }),
       Stream.unwrap,

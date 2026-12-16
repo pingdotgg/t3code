@@ -25366,15 +25366,15 @@
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
   "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
-  "445fa32fa4e49d2b": [
-    { "i": 1, "v": "v" },
-    " ",
-    "już używa tego CLAUDE_CONFIG_DIR. Instancje, które go współdzielą, mają wspólne logowanie i pamięć, więc zalogowanie się w jednej zmienia konto we wszystkich. Aby użyć innego konta, podaj inny folder."
-  ],
   "6c882576bbf5bde6": [
     "Współdzieli to logowanie z",
     " ",
     { "i": 1, "v": "v" },
     ". Zmiana tutaj zmienia je również tam."
+  ],
+  "c2ad261aad14d5df": [
+    { "i": 1, "v": "v" },
+    " ",
+    "już używa tego folderu, więc miałyby wspólne logowanie: zalogowanie się w jednej zmienia konto we wszystkich. Aby użyć innego konta, podaj inny folder."
   ]
 }

@@ -446,6 +446,23 @@ describe("ProviderAuthService", () => {
     }),
   );
 
+  // regression: #57581 a second instance on the same sign-in looked like its own account
+  it.effect("reports the other instances bound to the same sign-in", () =>
+    Effect.gen(function* () {
+      const shared = yield* makeHarness({ sharedCredentials: true });
+      const [sharedState] = yield* shared.service
+        .subscribe({ instanceId }, owner)
+        .pipe(Stream.take(1), Stream.runCollect);
+      assert.deepStrictEqual(sharedState?.sharedWith, [otherInstanceId]);
+
+      const alone = yield* makeHarness();
+      const [aloneState] = yield* alone.service
+        .subscribe({ instanceId }, owner)
+        .pipe(Stream.take(1), Stream.runCollect);
+      assert.isFalse(aloneState !== undefined && "sharedWith" in aloneState);
+    }),
+  );
+
   it.effect("keeps sign-in state private and accepts the owner's redirect URL", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();

@@ -48,6 +48,8 @@ export interface ProviderClientDefinition {
   readonly acpRegistryAgentIds?: ReadonlyArray<string>;
   /** `true` when a command sharing a skill's name runs natively, so composers offer it over the skill. */
   readonly nativeCommandsShadowSkills?: boolean;
+  /** Setting naming the folder that holds the sign-in; instances with the same value share one login. */
+  readonly signInHomeSetting?: string;
 }
 
 export function defineProviderClient<const Definition extends ProviderClientDefinition>(

@@ -61,6 +61,7 @@ export const providerClients = makeProviderClientRegistry([
     modelFamilies: ["Claude "],
     acpRegistryAgentIds: ["claude-acp"],
     settingsSchema: ClaudeSettings,
+    signInHomeSetting: "homePath",
   },
   cursorClient,
   fxClient,

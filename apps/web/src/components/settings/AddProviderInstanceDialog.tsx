@@ -67,7 +67,7 @@ import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
-import { claudeInstancesUsingConfigDir, providerInstanceName } from "./claudeSharedSignIn";
+import { instancesUsingSignInHome } from "./sharedSignIn";
 
 const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -250,14 +250,16 @@ export function AddProviderInstanceDialog({
   const configDraft = configByDriver[driver] ?? EMPTY_CONFIG_DRAFT;
   const environmentProviders = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const locale = useLocale();
-  const sharedClaudeConfigDir =
-    driver === "claudeAgent"
-      ? claudeInstancesUsingConfigDir(
-          environmentProviders,
-          settings.providerInstances,
-          typeof configDraft.homePath === "string" ? configDraft.homePath : "",
-        )
-      : [];
+  const signInHomeSetting = driverOption.signInHomeSetting;
+  const sharedSignInHome = signInHomeSetting
+    ? instancesUsingSignInHome(
+        environmentProviders,
+        settings.providerInstances,
+        driver,
+        signInHomeSetting,
+        typeof configDraft[signInHomeSetting] === "string" ? configDraft[signInHomeSetting] : "",
+      )
+    : [];
   const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
   const localCommandPath =
     typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
@@ -771,18 +773,20 @@ export function AddProviderInstanceDialog({
                     }
                     environmentId={environmentId}
                   />
-                  {sharedClaudeConfigDir.length > 0 ? (
+                  {sharedSignInHome.length > 0 ? (
                     <Alert variant="warning" className="mt-2">
                       <AlertDescription>
                         <T>
                           <Var>
                             {new Intl.ListFormat(locale, { type: "conjunction" }).format(
-                              sharedClaudeConfigDir.map(providerInstanceName),
+                              sharedSignInHome.map(
+                                (provider) => provider.displayName ?? provider.instanceId,
+                              ),
                             )}
                           </Var>{" "}
-                          already uses this CLAUDE_CONFIG_DIR. Instances that share it share one
-                          sign-in and memory, so signing in on one changes the account for all of
-                          them. To use a different account, enter a different folder.
+                          already uses this folder, so they would share one sign-in: signing in on
+                          one changes the account for all of them. To use a different account, enter
+                          a different folder.
                         </T>
                       </AlertDescription>
                     </Alert>

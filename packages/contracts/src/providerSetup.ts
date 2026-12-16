@@ -135,6 +135,8 @@ export const ProviderAuthState = Schema.Struct({
   ),
   interaction: ForwardCompatibleOptional(Schema.NullOr(ProviderAuthInteraction)),
   credentialOwner: ForwardCompatibleOptional(Schema.Literals(["provider", "t3"])),
+  /** Other instances bound to this same sign-in: signing in or out here changes theirs too. */
+  sharedWith: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
 });
 export type ProviderAuthState = typeof ProviderAuthState.Type;
 
