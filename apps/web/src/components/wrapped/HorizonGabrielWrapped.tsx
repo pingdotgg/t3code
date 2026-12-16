@@ -200,10 +200,12 @@ const HG_CSS = `
 
 .hg-vessel{position:absolute;inset:0;border-radius:12px 12px 0 0;overflow:hidden}
 .hg-vessel-wall{position:absolute;inset:0;border-radius:12px 12px 0 0;border:2px solid ${CREAM};border-bottom:0}
-.hg-vessel-lift{position:absolute;inset:0;transform:translate3d(0,100%,0);animation:hgLift 720ms cubic-bezier(.22,1,.36,1) var(--d,0ms) forwards;will-change:transform}
-.hg-vessel-solid{position:absolute;inset:0;background:${MINT};animation:hgPress 1050ms cubic-bezier(.72,0,.12,1) var(--d,0ms) forwards;will-change:transform}
+.hg-vessel-lift{position:absolute;inset:0;transform:translate3d(0,100%,0);animation:hgLift 640ms cubic-bezier(.22,1,.36,1) var(--d,0ms) forwards;will-change:transform}
+.hg-vessel-solid{position:absolute;inset:0;background:${MINT};transform:translate3d(-100%,0,0);animation:hgFill 760ms cubic-bezier(.22,1,.36,1) var(--d,0ms) forwards;will-change:transform}
+.hg-vessel-saved{position:absolute;top:0;bottom:0;right:0;background:rgba(124,243,194,0.13);transform-origin:left center;transform:scaleX(0);animation:hgSaved 860ms cubic-bezier(.22,1,.36,1) var(--d,0ms) forwards;will-change:transform}
 @keyframes hgLift{to{transform:translate3d(0,0,0)}}
-@keyframes hgPress{to{transform:translate3d(var(--rest,0px),0,0)}}
+@keyframes hgFill{to{transform:translate3d(var(--rest,0px),0,0)}}
+@keyframes hgSaved{to{transform:scaleX(1)}}
 
 .hg-root .hz-card{box-shadow:0 0 0 1px rgba(255,255,255,.1)}
 .hg-root .hz-ctl,.hg-root .hz-themes{background:color-mix(in srgb,var(--hg-bg) 84%,var(--hg-chrome));border:0;border-radius:10px;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
@@ -641,7 +643,7 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
       >
         <span
           className="hz-mono hz-fade"
-          style={{ fontSize: labelSize, letterSpacing: labelTrack, color: MINT, ...d(2380) }}
+          style={{ fontSize: labelSize, letterSpacing: labelTrack, color: MINT, ...d(920) }}
         >
           {!val.effectiveHideMoney
             ? `${val.costStr} API value`
@@ -656,7 +658,7 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
             letterSpacing: labelTrack,
             color: CREAM,
             textAlign: "right",
-            ...d(960),
+            ...d(1640),
           }}
         >
           {!val.effectiveHideMoney
@@ -671,9 +673,12 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
         className="hz-abs"
         style={{ left: m, top: hy - vh, width: vw, height: vh, overflow: "hidden" }}
       >
-        <div className="hg-vessel-lift" style={d(520)}>
+        <div className="hg-vessel-lift" style={d(420)}>
           <div className="hg-vessel-wall" />
           <div className="hg-vessel">
+            {vw - solid > 4 ? (
+              <div className="hg-vessel-saved" style={{ left: solid, ...d(1460) }} />
+            ) : null}
             <svg width={vw} height={vh} viewBox={`0 0 ${vw} ${vh}`} aria-hidden="true">
               {ticks.map((p) => {
                 const x = Math.min(vw - wall, Math.round((p / 100) * (vw - wall)));
@@ -693,8 +698,46 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
             </svg>
             <div
               className="hg-vessel-solid"
-              style={cssVars({ "--d": "1520ms", "--rest": `${solid - vw}px` })}
+              style={cssVars({ "--d": "820ms", "--rest": `${solid - vw}px` })}
             />
+            {vw - solid >= (portrait ? 140 : 220) &&
+            ((!val.effectiveHideMoney && val.savingsUsd > 0) ||
+              (val.effectiveHideMoney && val.hasTokens && val.cacheHitPct > 0)) ? (
+              <div
+                className="hz-abs hz-fade"
+                style={{
+                  left: solid,
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  paddingTop: 12,
+                  pointerEvents: "none",
+                  ...d(1720),
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: portrait ? "clamp(18px, 5cqw, 26px)" : "clamp(22px, 2.2cqw, 34px)",
+                    fontWeight: 700,
+                    letterSpacing: "-0.03em",
+                    color: CREAM,
+                  }}
+                >
+                  {!val.effectiveHideMoney ? (
+                    <>
+                      <span style={{ color: MINT }}>{val.savingsStr}</span> saved by cache
+                    </>
+                  ) : (
+                    <>
+                      <span style={{ color: MINT }}>{val.cachedPctStr}%</span> saved by cache
+                    </>
+                  )}
+                </span>
+              </div>
+            ) : null}
           </div>
         </div>
       </div>
@@ -714,7 +757,7 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
       >
         <span
           className="hz-mono hz-fade"
-          style={{ fontSize: labelSize, letterSpacing: labelTrack, color: MINT, ...d(2380) }}
+          style={{ fontSize: labelSize, letterSpacing: labelTrack, color: MINT, ...d(920) }}
         >
           {val.hasMoney || val.hasTokens ? `${val.billedPctStr}%` : `${model.activeDays}d`}
         </span>
@@ -724,7 +767,7 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
             fontSize: labelSize,
             letterSpacing: labelTrack,
             textAlign: "right",
-            ...d(1960),
+            ...d(1640),
           }}
         >
           {!val.effectiveHideMoney ? (
