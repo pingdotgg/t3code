@@ -1,0 +1,256 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { VoiceModeView } from "@t3tools/client-runtime/voice-mode";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import { useGT } from "gt-react";
+import { AudioLinesIcon, XIcon } from "lucide-react";
+import { useEffect, useSyncExternalStore, type PointerEvent } from "react";
+
+import { Button } from "../components/ui/button";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { VoiceInputPill } from "../components/chat/VoiceInputPill";
+import { isSideChatShortcutTarget } from "../components/chat/useChatShortcuts";
+import { useStableCallback } from "../hooks/useStableCallback";
+import { useOwnerWindow } from "../lib/ownerWindow";
+import { registerCommands } from "../shortcuts/dispatcher";
+import { useVoiceTranscriptionDestination } from "../speech/useEnvironmentSpeechInput";
+import type { VoiceInputSession } from "../speech/voiceInputSession";
+import {
+  disableVoiceMode,
+  getVoiceModeView,
+  registerVoiceModeHost,
+  subscribeVoiceMode,
+  toggleVoiceMode,
+} from "./voiceModeStore";
+
+const keepFocus = (event: PointerEvent) => event.preventDefault();
+
+// No destination chosen, and none on this machine that the first press could grant.
+function needsTranscriptionSetup(destination: ReturnType<typeof useVoiceTranscriptionDestination>) {
+  return destination.grantId === null && !destination.localDefaultEnvironmentId;
+}
+
+type ComposerSpeech = {
+  readonly available: boolean;
+  readonly busyElsewhere: boolean;
+  start(): Promise<void>;
+  cancel(): void;
+  readSession(): VoiceInputSession | null;
+};
+
+/**
+ * Offers voice mode on the thread this composer shows. Voice mode listens and sends through the
+ * composer's own dictation and Send, so every transcription setting applies to it.
+ */
+export function useVoiceModeHost(input: {
+  /** Null where voice mode is not offered, such as a draft or a hidden thread. */
+  readonly threadRef: ScopedThreadRef | null;
+  readonly ownerKey: string;
+  readonly speech: ComposerSpeech;
+  /** Send while recording, as the Send button does. */
+  readonly submit: () => void;
+  /** A side chat's composer claims shortcuts pressed in its pane. */
+  readonly embedded: boolean;
+}) {
+  const navigate = useNavigate();
+  const view = useOwnerWindow();
+  const needsSetup = needsTranscriptionSetup(useVoiceTranscriptionDestination());
+  const ownerKey = useStableCallback(() => input.ownerKey);
+  const readSession = useStableCallback(() => input.speech.readSession());
+  const startDictation = useStableCallback(async () => {
+    if (input.speech.available) return input.speech.start();
+    // Without a transcription destination the mic is hidden; voice mode opens its setup instead.
+    if (needsSetup)
+      await navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
+  });
+  const submit = useStableCallback(() => input.submit());
+  const cancelDictation = useStableCallback(() => input.speech.cancel());
+  const openVoiceSettings = useStableCallback((section: "transcription" | "read-aloud") => {
+    void navigate({
+      to: "/settings/voice",
+      hash: section === "read-aloud" ? "read-aloud" : "voice-transcription-destination",
+    });
+  });
+  const environmentId = input.threadRef?.environmentId ?? null;
+  const threadId = input.threadRef?.threadId ?? null;
+  const { embedded } = input;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- offers this thread to the voice mode store while its composer is mounted
+  useEffect(() => {
+    if (environmentId === null || threadId === null) return;
+    const threadRef = { environmentId, threadId };
+    const unregister = registerVoiceModeHost({
+      threadRef,
+      ownerKey,
+      session: readSession,
+      startDictation,
+      submit,
+      cancelDictation,
+      openVoiceSettings,
+    });
+    const unbind = registerCommands(
+      {
+        "composer.voiceMode": (event) => {
+          if (!event.repeat) toggleVoiceMode(threadRef);
+        },
+      },
+      { view, when: (event) => isSideChatShortcutTarget(event.target) === embedded },
+    );
+    return () => {
+      unbind();
+      unregister();
+    };
+  }, [
+    environmentId,
+    threadId,
+    embedded,
+    view,
+    ownerKey,
+    readSession,
+    startDictation,
+    submit,
+    cancelDictation,
+    openVoiceSettings,
+  ]);
+}
+
+/** Voice mode as the composer shows it; null when it runs on another thread or is off. */
+export function useComposerVoiceMode(threadRef: ScopedThreadRef | null) {
+  const view = useSyncExternalStore(subscribeVoiceMode, getVoiceModeView);
+  if (view.phase === "off" || threadRef === null || view.threadKey !== scopedThreadKey(threadRef))
+    return null;
+  return { view, threadRef };
+}
+
+function controlLabel(gt: ReturnType<typeof useGT>, view: VoiceModeView | null) {
+  if (view === null) return gt`Start voice mode`;
+  if (view.phase === "speaking") return gt`Stop reading`;
+  if (view.phase === "paused" && (view.reason === "failed" || view.reason === "interrupted"))
+    return gt`Resume voice mode`;
+  return gt`End voice mode`;
+}
+
+/** Turns voice mode on beside the mic; while on, it stops a reading, resumes, or ends it. */
+export function ComposerVoiceModeButton(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly voiceMode: VoiceModeView | null;
+  /** The mic shows, so dictation can record here. */
+  readonly micShown: boolean;
+  readonly disabled: boolean;
+  readonly shortcutLabel: string | null;
+}) {
+  const gt = useGT();
+  const destination = useVoiceTranscriptionDestination();
+  const label = controlLabel(gt, props.voiceMode);
+  const on = props.voiceMode !== null;
+  // Without a destination the mic hides; voice mode stays, and its press opens the setup.
+  const offered =
+    on ||
+    (typeof AudioWorkletNode !== "undefined" &&
+      (props.micShown || needsTranscriptionSetup(destination)));
+  if (!offered) return null;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          size="icon-sm"
+          variant={on ? "secondary" : "ghost"}
+          aria-label={label}
+          aria-pressed={on}
+          disabled={!on && props.disabled}
+          onPointerDown={keepFocus}
+          onClick={() => toggleVoiceMode(props.threadRef)}
+          className="shrink-0"
+        />
+      }
+      label={
+        <>
+          <div>
+            {label}
+            {props.shortcutLabel ? ` (${props.shortcutLabel})` : ""}
+          </div>
+          {on ? null : <div>{gt`Talk with the agent hands-free`}</div>}
+        </>
+      }
+    >
+      <AudioLinesIcon />
+    </SharedTooltipTrigger>
+  );
+}
+
+function statusText(gt: ReturnType<typeof useGT>, view: VoiceModeView) {
+  switch (view.phase) {
+    case "listening":
+      return gt({ context: "voice mode status" })`Listening`;
+    case "sending":
+      return gt({ context: "voice mode status" })`Sending`;
+    case "working":
+      return gt({ context: "voice mode status, the agent is working" })`Working`;
+    case "speaking":
+      return gt({ context: "voice mode status" })`Reading the reply`;
+    case "paused":
+      switch (view.reason) {
+        case "approval":
+          return gt`Voice mode paused for an approval`;
+        case "input":
+          return gt`Voice mode paused for your answer`;
+        case "failed":
+          return gt`Voice mode paused: the turn failed`;
+        case "interrupted":
+          return gt`Voice mode paused: the turn stopped`;
+      }
+  }
+}
+
+/** Where voice mode is in its loop, floating above the composer's controls with a way out. */
+export function ComposerVoiceModeStatus(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly voiceMode: VoiceModeView;
+}) {
+  const gt = useGT();
+  if (props.voiceMode.phase === "off") return null;
+  const resumable =
+    props.voiceMode.phase === "paused" &&
+    (props.voiceMode.reason === "failed" || props.voiceMode.reason === "interrupted");
+  return (
+    <div className="absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(22rem,100%)] rounded-full bg-popover shadow-lg">
+      <VoiceInputPill>
+        <span role="status" className="flex min-w-0 items-center gap-2 ps-3">
+          <AudioLinesIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 truncate text-sm text-muted-foreground">
+            {statusText(gt, props.voiceMode)}
+          </span>
+        </span>
+        {resumable ? (
+          <Button
+            type="button"
+            size="sm-pill"
+            variant="ghost"
+            onPointerDown={keepFocus}
+            onClick={() => toggleVoiceMode(props.threadRef)}
+            className="shrink-0"
+          >
+            {gt({ context: "verb, resumes voice mode" })`Resume`}
+          </Button>
+        ) : null}
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              size="icon-sm-pill"
+              variant="ghost"
+              aria-label={gt`End voice mode`}
+              onPointerDown={keepFocus}
+              onClick={() => disableVoiceMode(props.threadRef)}
+              className="shrink-0"
+            />
+          }
+          label={gt`End voice mode`}
+        >
+          <XIcon />
+        </SharedTooltipTrigger>
+      </VoiceInputPill>
+    </div>
+  );
+}

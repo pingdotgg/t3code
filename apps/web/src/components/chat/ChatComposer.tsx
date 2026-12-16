@@ -184,6 +184,13 @@ import {
 } from "../../lib/attachmentUploadQueue";
 import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
+import {
+  ComposerVoiceModeButton,
+  ComposerVoiceModeStatus,
+  useComposerVoiceMode,
+  useVoiceModeHost,
+} from "../../voice-mode/ComposerVoiceMode";
+import { voiceModeTakesEscape } from "../../voice-mode/voiceModeStore";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import {
   useEnvironmentSpeechInput,
@@ -2408,9 +2415,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerSuggestionsVisible =
     composerMenuOpen && !hiddenThread && !speechInput.freezesEditor;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
+  // Voice mode belongs to a thread, so a draft or a queued-message edit does not offer it.
+  const voiceModeThreadRef =
+    routeKind === "server" && typeof composerDraftTarget !== "string" && !hiddenThread
+      ? routeThreadRef
+      : null;
+  const voiceMode = useComposerVoiceMode(voiceModeThreadRef);
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
+    escape: () => voiceModeThreadRef !== null && voiceModeTakesEscape(voiceModeThreadRef),
     menuOpen: composerSuggestionsVisible,
     disabled: dictationDisabled,
     terminalOpen,
@@ -2449,7 +2463,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // Another draft's recording dims this mic in place, so the footer keeps its width.
   const showMic = speechInput.available || speechDownload || speechInput.busyElsewhere;
   const speechControls =
-    showMic || speechInput.state.phase === "error" ? (
+    showMic || speechInput.state.phase === "error" || voiceModeThreadRef !== null ? (
       <>
         <ComposerSpeechNotice
           state={speechInput.state}
@@ -2463,6 +2477,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onCancelDownload={() => void speechInput.setup.cancelDownload()}
           onSkipPostProcessing={() => speechInput.skipPostProcessing()}
         />
+        {voiceMode &&
+        speechDownload === null &&
+        speechInput.state.phase !== "error" &&
+        speechInput.state.phase !== "post-processing" ? (
+          <ComposerVoiceModeStatus threadRef={voiceMode.threadRef} voiceMode={voiceMode.view} />
+        ) : null}
         {showMic ? (
           <ComposerSpeechControls
             floatingStatus
@@ -2476,6 +2496,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             onStop={() => void speechInput.stop()}
             onCancel={() => speechInput.cancel()}
             onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+          />
+        ) : null}
+        {voiceModeThreadRef ? (
+          <ComposerVoiceModeButton
+            threadRef={voiceModeThreadRef}
+            voiceMode={voiceMode?.view ?? null}
+            micShown={Boolean(showMic)}
+            disabled={dictationDisabled || speechInput.busyElsewhere}
+            shortcutLabel={shortcutLabelForCommand(keybindings, "composer.voiceMode", {
+              context: { terminalFocus: false, terminalOpen },
+            })}
           />
         ) : null}
       </>
@@ -2971,6 +3002,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submitComposerRef.current = (mode, intent, options) =>
       submitComposerStable(undefined, mode, intent, options);
   }, [submitComposerStable]);
+  useVoiceModeHost({
+    threadRef: voiceModeThreadRef,
+    ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
+    speech: speechInput,
+    submit: () => submitComposerRef.current(),
+    embedded: backgroundThread,
+  });
   useDictationSubmissionShortcut({
     enabled: voiceInputActive && !speechInput.preparing,
     onKeyDown: (event) => {
