@@ -14,6 +14,8 @@ describe("desktop-approved window capture shortcut labels", () => {
     ["Ctrl++", ["Ctrl", "+"]],
     ["<Control>Page_Up", ["Ctrl", "PageUp"]],
     ["<Shift>Page_Down", ["⇧", "PageDown"]],
+    ["Press <Control>equal", ["Ctrl", "="]],
+    ["Press <Super>Print", ["Super", "Printscreen"]],
   ])("formats %s using the shared keycap labels", (label, expected) => {
     const shortcut = parseDesktopSnapShotShortcut(label);
     expect(shortcut).not.toBeNull();
