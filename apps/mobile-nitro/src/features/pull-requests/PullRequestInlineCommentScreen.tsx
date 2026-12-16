@@ -139,6 +139,7 @@ export function PullRequestInlineCommentScreen() {
             // Remounts with the saved draft once the file is read.
             key={store.ready ? "ready" : "loading"}
             {...completions.inputProps}
+            onBeforeTextChange={(edit) => (store.ready ? edit.proposedText : edit.text)}
             multiline
             defaultValue={body}
             placeholder={m(msg("Write feedback on this line…"))}
