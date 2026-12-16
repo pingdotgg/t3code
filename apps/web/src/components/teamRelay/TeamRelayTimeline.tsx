@@ -48,7 +48,7 @@ export function TeamRelayTimeline({
   onStartReached,
   receipt,
 }: {
-  /** The read-receipt line, under this person's last message. */
+  /** The read-receipt line, shown inside this person's last message. */
   readonly receipt?: { readonly messageId: string; readonly line: ReactNode } | null;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly status: "loading" | "error" | "ready";
@@ -222,9 +222,9 @@ export function TeamRelayTimeline({
                     handlers={handlers}
                     highlighted={highlightedId === item.id}
                     busy={busy}
+                    receipt={receipt?.messageId === item.id ? receipt.line : undefined}
                   />
                 )}
-                {receipt && receipt.messageId === item.id ? receipt.line : null}
               </div>
             );
           }}

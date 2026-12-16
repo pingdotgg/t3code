@@ -18,6 +18,7 @@ import {
   TeamRelayError,
   ThreadId,
   teamRelayConversationKey,
+  teamRelayForwardComment,
   type Bot,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
@@ -154,6 +155,8 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   const relayed: Array<NostrEvent> = [];
   const refusedKinds: Array<number> = [];
   const hidden = new Set<string>();
+  /** Blossom blobs by sha256, with the groups each was uploaded for; a get needs one of them. */
+  const blobs = new Map<string, { bytes: Uint8Array; mime: string; groups: Set<string> }>();
   const conns = new Set<Conn>();
   const stored = yield* Queue.unbounded<NostrEvent>();
   const personOf = (pubkey: string) => people.get(pubkey);
@@ -201,6 +204,7 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
     )
       return false;
     if (Array.isArray(filter.kinds) && !filter.kinds.includes(event.kind)) return false;
+    if (Array.isArray(filter.ids) && !filter.ids.includes(event.id)) return false;
     if (Array.isArray(filter.authors) && !filter.authors.includes(event.pubkey)) return false;
     if (typeof filter.since === "number" && event.created_at < filter.since) return false;
     if (typeof filter.until === "number" && event.created_at > filter.until) return false;
@@ -533,6 +537,45 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
       Effect.gen(function* () {
         const reply = (body: unknown, status = 200) =>
           HttpClientResponse.fromWeb(request, Response.json(body, { status }));
+        const path = new URL(request.url).pathname;
+        if (path === "/upload" || /^\/[0-9a-f]{64}$/.test(path)) {
+          const blossom = JSON.parse(
+            Buffer.from(
+              (request.headers["authorization"] ?? "").replace(/^Nostr /, ""),
+              "base64",
+            ).toString(),
+          ) as NostrEvent;
+          const person = personOf(blossom.pubkey);
+          const readable = (groupId: string) => {
+            const channel = channels.get(groupId);
+            return (
+              person !== undefined &&
+              channel !== undefined &&
+              (channel.members.has(person.id) || channel.kind === "public")
+            );
+          };
+          if (path === "/upload") {
+            const groupId = tagValue(blossom, "h") ?? "";
+            if (!person || !channels.get(groupId)?.members.has(person.id))
+              return reply({ error: "not a member" }, 403);
+            const bytes = request.body._tag === "Uint8Array" ? request.body.body : new Uint8Array();
+            const sha = tagValue(blossom, "x")!;
+            const blob = blobs.get(sha) ?? {
+              bytes,
+              mime: "application/octet-stream",
+              groups: new Set(),
+            };
+            blob.groups.add(groupId);
+            blobs.set(sha, blob);
+            return reply({ sha256: sha, size: bytes.length, url: `https://blossom.test/${sha}` });
+          }
+          const blob = blobs.get(path.slice(1));
+          if (!blob || ![...blob.groups].some(readable)) return reply({ error: "not found" }, 404);
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response(blob.bytes, { headers: { "content-type": blob.mime } }),
+          );
+        }
         if (request.method === "GET") return reply({ pubkey: publicKeyOf(RELAY_KEY) });
         const auth = JSON.parse(
           Buffer.from(
@@ -806,6 +849,7 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   return {
     people,
     events,
+    blobs,
     relayed,
     refusedKinds,
     socket,
@@ -1474,6 +1518,198 @@ describe("TeamRelayChat", () => {
         }),
       );
     },
+  );
+
+  it.effect(
+    "forwards a message as a new one the forwarder signs, re-sharing its files or leaving them out",
+    () =>
+      withRelay({ checkLevels: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const launch = (yield* chat.act({ _tag: "createChannel", name: "Launch", private: true }))
+            .groupId!;
+          const uploaded = (yield* chat.act({
+            _tag: "upload",
+            groupId: launch,
+            name: "plan.txt",
+            mime: "text/plain",
+            dataBase64: Buffer.from("the plan").toString("base64"),
+          })).attachment!;
+          // A file the relay never stored for any group Alice can read: it can't be carried.
+          const missing = {
+            sha256: "f".repeat(64),
+            name: "gone.pdf",
+            mime: "application/pdf",
+            size: 3,
+          };
+          const original = (yield* chat.act({
+            _tag: "post",
+            groupId: launch,
+            content: "ship it\nfriday",
+            attachments: [uploaded, missing],
+          })).eventId!;
+          const dm = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+
+          const forwarded = yield* chat.act({
+            _tag: "forward",
+            sourceGroupId: launch,
+            eventId: original,
+            groupId: dm,
+            comment: "fyi",
+          });
+
+          const event = fake.events.find((e) => e.id === forwarded.eventId)!;
+          expect(event.pubkey).toBe(ALICE);
+          expect(tagValue(event, "h")).toBe(dm);
+          expect(tagValues(event, "p")).toEqual([]);
+          expect(event.tags.filter((t) => t[0] === "imeta").map((t) => t[1])).toEqual([
+            `x ${uploaded.sha256}`,
+          ]);
+          expect(fake.blobs.get(uploaded.sha256)?.groups).toEqual(new Set([launch, dm]));
+          // Clients without forwards read the comment and a quote of the original.
+          expect(event.content).toBe(
+            "fyi\n\n↪ Forwarded from Alice\n> ship it\n> friday\n> (1 file, 1 file not included)",
+          );
+          const [message] = (yield* chat.history({ conversation: { _tag: "group", groupId: dm } }))
+            .messages;
+          expect(teamRelayForwardComment(message!.content)).toBe("fyi");
+          // Bob isn't in the private channel, so the forward doesn't name it.
+          expect(message!.forwarded).toEqual({
+            id: original,
+            author: ALICE,
+            createdAt: NOW,
+            content: "ship it\nfriday",
+            source: { _tag: "other" },
+            origin: TeamRelayChat.forwardOrigin(launch, original),
+            omittedAttachments: 1,
+          });
+          expect(message!.attachments.map((a) => a.sha256)).toEqual([uploaded.sha256]);
+        }),
+      ),
+  );
+
+  it.effect(
+    "names a source only when the destination could read it, and keeps a forward's original",
+    () =>
+      withRelay({ checkLevels: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const general = (yield* chat.act({
+            _tag: "createChannel",
+            name: "General",
+            private: false,
+          })).groupId!;
+          yield* fake.addMember(general, "p-bob");
+          const bob = yield* bobConnection(fake);
+          const bobPost = signEvent(BOB_KEY, {
+            kind: KIND.chat,
+            created_at: NOW - 60,
+            tags: [["h", general]],
+            content: "numbers are in",
+          });
+          yield* bob.publish(bobPost);
+          const dm = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          const first = yield* chat.act({
+            _tag: "forward",
+            sourceGroupId: general,
+            eventId: bobPost.id,
+            groupId: dm,
+          });
+          const ops = (yield* chat.act({ _tag: "createChannel", name: "Ops", private: true }))
+            .groupId!;
+          const again = yield* chat.act({
+            _tag: "forward",
+            sourceGroupId: dm,
+            eventId: first.eventId!,
+            groupId: ops,
+            comment: "look",
+          });
+          // The fake relay names a channel by its id.
+          const name = (yield* chat.overview).channels.find((c) => c.groupId === general)!.name;
+          const fromDm = (yield* chat.history({ conversation: { _tag: "group", groupId: dm } }))
+            .messages[0]!.forwarded;
+          expect(fromDm).toMatchObject({
+            author: BOB,
+            source: { _tag: "channel", name },
+          });
+          const twice = (yield* chat.history({ conversation: { _tag: "group", groupId: ops } }))
+            .messages[0]!;
+          expect(twice.id).toBe(again.eventId);
+          expect(twice.forwarded).toEqual({
+            id: bobPost.id,
+            author: BOB,
+            createdAt: NOW - 60,
+            content: "numbers are in",
+            source: { _tag: "channel", name },
+            origin: TeamRelayChat.forwardOrigin(general, bobPost.id),
+          });
+          expect(teamRelayForwardComment(twice.content)).toBe("look");
+
+          // A DM source says only that it was a DM.
+          const mine = (yield* chat.act({ _tag: "post", groupId: dm, content: "between us" }))
+            .eventId!;
+          yield* chat.act({ _tag: "forward", sourceGroupId: dm, eventId: mine, groupId: ops });
+          const fromPrivate = (yield* chat.history({
+            conversation: { _tag: "group", groupId: ops },
+          })).messages.at(-1)!;
+          expect(fromPrivate.forwarded?.source).toEqual({ _tag: "dm" });
+          expect(fromPrivate.content).toBe(
+            "↪ Forwarded from Alice in a direct message\n> between us",
+          );
+        }),
+      ),
+  );
+
+  it.effect(
+    "refuses a forward from a conversation it can't read or into one it can't post in",
+    () =>
+      withRelay({ checkLevels: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const bob = yield* bobConnection(fake);
+          const secret = signEvent(BOB_KEY, {
+            kind: KIND.groupCreate,
+            created_at: NOW - 10,
+            tags: [["h", "bob-secret"], ["name", "Secret"], ["private"]],
+            content: "",
+          });
+          yield* bob.publish(secret);
+          const hidden = signEvent(BOB_KEY, {
+            kind: KIND.chat,
+            created_at: NOW - 5,
+            tags: [["h", "bob-secret"]],
+            content: "not for Alice",
+          });
+          yield* bob.publish(hidden);
+          const open = signEvent(BOB_KEY, {
+            kind: KIND.groupCreate,
+            created_at: NOW - 10,
+            tags: [["h", "bob-open"], ["name", "Open"], ["public"]],
+            content: "",
+          });
+          yield* bob.publish(open);
+          const dm = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          const mine = (yield* chat.act({ _tag: "post", groupId: dm, content: "hello" })).eventId!;
+
+          expect(
+            yield* Effect.flip(
+              chat.act({
+                _tag: "forward",
+                sourceGroupId: "bob-secret",
+                eventId: hidden.id,
+                groupId: dm,
+              }),
+            ),
+          ).toMatchObject({ reason: "refused", detail: "You can't see that message." });
+          // A public channel Alice hasn't joined is readable, but not hers to post in.
+          expect(
+            yield* Effect.flip(
+              chat.act({ _tag: "forward", sourceGroupId: dm, eventId: mine, groupId: "bob-open" }),
+            ),
+          ).toMatchObject({ reason: "refused", detail: "You can't post in that conversation." });
+          expect(fake.events.filter((e) => tagValue(e, "t3_forward") !== undefined)).toEqual([]);
+        }),
+      ),
   );
 
   it.effect("posts an agent's message as this person, labeled with the agent's thread", () => {

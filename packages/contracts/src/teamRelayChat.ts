@@ -84,6 +84,60 @@ export const TeamRelayChatSendState = Schema.Literals([
 ]);
 export type TeamRelayChatSendState = typeof TeamRelayChatSendState.Type;
 
+/**
+ * Where a forwarded message came from, as much as the destination may know: a DM never names its
+ * people, and a channel is named only when everyone in the destination could already read it.
+ */
+export const TeamRelayForwardSource = Schema.Union([
+  Schema.TaggedStruct("dm", {}),
+  Schema.TaggedStruct("channel", { name: Schema.String }),
+  Schema.TaggedStruct("other", {}),
+]);
+export type TeamRelayForwardSource = typeof TeamRelayForwardSource.Type;
+
+/**
+ * A forwarded message's snapshot of the original, taken when it was forwarded (tag
+ * `["t3_forward", json]`). The forwarder signs the copy; `origin` lets a viewer who can read the
+ * original's conversation find it without telling anyone else which conversation that is.
+ */
+export const TeamRelayForward = Schema.Struct({
+  id: EventId,
+  author: Pubkey,
+  createdAt: Schema.Number,
+  content: Schema.String,
+  source: TeamRelayForwardSource,
+  /** sha256 of `${groupId}\n${id}` for the original's conversation. */
+  origin: Sha256,
+  /** Files of the original that couldn't be shared to the destination and aren't attached. */
+  omittedAttachments: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+});
+export type TeamRelayForward = typeof TeamRelayForward.Type;
+
+export const TEAM_RELAY_FORWARD_TAG = "t3_forward";
+
+/**
+ * A forward's text ends with a quote of the original, so clients that don't know forwards still
+ * show it. The quote's lines start with "> ", so the real header is the last one after a blank line.
+ */
+export const TEAM_RELAY_FORWARD_HEADER = "↪ Forwarded from ";
+
+/** The forwarder's own comment: a forward's text without its trailing quote. */
+export const teamRelayForwardComment = (content: string): string => {
+  if (
+    content.startsWith(TEAM_RELAY_FORWARD_HEADER) &&
+    !content.includes(`\n\n${TEAM_RELAY_FORWARD_HEADER}`)
+  )
+    return "";
+  const at = content.lastIndexOf(`\n\n${TEAM_RELAY_FORWARD_HEADER}`);
+  return at === -1 ? content : content.slice(0, at).trimEnd();
+};
+
+/** Puts an edited comment back in front of the forward's quote. */
+export const teamRelayForwardWithComment = (content: string, comment: string): string => {
+  const quote = content.slice(teamRelayForwardComment(content).length).trimStart();
+  return comment.trim() === "" ? quote : `${comment.trimEnd()}\n\n${quote}`;
+};
+
 export const TeamRelayChatMessage = Schema.Struct({
   id: Schema.String,
   author: Pubkey,
@@ -144,6 +198,8 @@ export const TeamRelayChatMessage = Schema.Struct({
   pinned: Schema.optionalKey(Schema.Boolean),
   /** The `op` tag of the event, so a client matches its own pending send. */
   clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
+  /** A forward: `content` is the forwarder's comment followed by a quote of `forwarded`. */
+  forwarded: Schema.optionalKey(TeamRelayForward),
 });
 export type TeamRelayChatMessage = typeof TeamRelayChatMessage.Type;
 
@@ -412,6 +468,17 @@ export const TeamRelayChatAction = Schema.Union([
     alsoToChannel: Schema.optionalKey(Schema.Boolean),
     /** Mentioned people and bots, one NIP-27 `p` tag each; a mention wakes a bot. */
     mentions: Schema.optionalKey(Schema.Array(Pubkey)),
+    clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
+  }),
+  /**
+   * Copies a message this person can read into a conversation they can post in, as a new message
+   * they sign. Files are shared to the destination again, or left out and counted.
+   */
+  Schema.TaggedStruct("forward", {
+    sourceGroupId: GroupId,
+    eventId: EventId,
+    groupId: GroupId,
+    comment: Schema.optionalKey(Schema.String),
     clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
   }),
   Schema.TaggedStruct("edit", {

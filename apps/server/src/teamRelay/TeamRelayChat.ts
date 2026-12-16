@@ -15,10 +15,14 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils";
 import {
+  TEAM_RELAY_FORWARD_HEADER,
+  TEAM_RELAY_FORWARD_TAG,
   TEAM_RELAY_MAX_UPLOAD_BYTES,
   TeamRelayError,
+  TeamRelayForward,
   TeamRelayIdentity,
   TeamRelayThreadActivity,
   teamRelayBotState,
@@ -33,6 +37,7 @@ import {
   type TeamRelayChatMessage,
   type TeamRelayChatOverview,
   type TeamRelayChatSubscribeInput,
+  type TeamRelayForwardSource,
   type TeamRelayPersonStatus,
   type TeamRelayPresenceStatus,
   type TeamRelayThreadActivityEntry,
@@ -150,6 +155,7 @@ const decodeIdentity = Schema.decodeUnknownEffect(TeamRelayIdentity);
 const decodeActivity = Schema.decodeOption(Schema.fromJsonString(TeamRelayThreadActivity));
 const encodeProfile = Schema.encodeSync(ProfileContent);
 const encodePayload = Schema.encodeSync(ThreadActionPayload);
+const encodeForward = Schema.encodeSync(Schema.fromJsonString(TeamRelayForward));
 
 const refused = (detail: string) => new TeamRelayError({ reason: "refused", detail });
 
@@ -161,6 +167,54 @@ const attachmentTag = (a: TeamRelayAttachment) => [
   `size ${a.size}`,
   `name ${a.name}`,
 ];
+
+/** Names a message's conversation only to someone who already knows its group id. */
+export const forwardOrigin = (groupId: string, eventId: string) =>
+  bytesToHex(sha256(new TextEncoder().encode(`${groupId}\n${eventId}`)));
+
+/**
+ * What the destination may learn about where a message came from. A channel is named only when
+ * it is public or everyone in the destination is already in it.
+ */
+const forwardSourceOf = (
+  source: TeamRelayChatChannel,
+  destination: TeamRelayChatChannel,
+): TeamRelayForwardSource =>
+  source.kind === "dm"
+    ? { _tag: "dm" }
+    : source.kind !== "t3_thread" &&
+        (source.kind === "public" ||
+          destination.members.every((member) => source.members.includes(member)))
+      ? { _tag: "channel", name: source.name }
+      : { _tag: "other" };
+
+/** The quote clients without forwards show: a header line, then the original as "> " lines. */
+const forwardText = (input: {
+  readonly comment: string;
+  readonly authorName: string;
+  readonly forward: TeamRelayForward;
+  readonly attached: number;
+}) => {
+  const { source, content, omittedAttachments } = input.forward;
+  const where =
+    source._tag === "dm"
+      ? " in a direct message"
+      : source._tag === "channel"
+        ? ` in #${source.name}`
+        : "";
+  const files = [
+    ...(input.attached > 0 ? [`${input.attached} file${input.attached === 1 ? "" : "s"}`] : []),
+    ...(omittedAttachments
+      ? [`${omittedAttachments} file${omittedAttachments === 1 ? "" : "s"} not included`]
+      : []),
+  ];
+  const quote = [
+    `${TEAM_RELAY_FORWARD_HEADER}${input.authorName}${where}`,
+    ...(content === "" ? [] : content.split("\n").map((line) => `> ${line}`)),
+    ...(files.length > 0 ? [`> (${files.join(", ")})`] : []),
+  ].join("\n");
+  return input.comment.trim() === "" ? quote : `${input.comment.trimEnd()}\n\n${quote}`;
+};
 
 const activityOf = (event: NostrEvent): TeamRelayThreadActivityEntry | null => {
   const activity = decodeActivity(event.content);
@@ -1034,6 +1088,88 @@ const make = Effect.gen(function* () {
           content: action.content,
         });
         return { eventId: event.id };
+      }
+      case "forward": {
+        const view = yield* overview;
+        const destination = view.channels.find((c) => c.groupId === action.groupId);
+        if (
+          !destination?.member ||
+          destination.archived === true ||
+          destination.kind === "t3_thread"
+        )
+          return yield* refused("You can't post in that conversation.");
+        const source = view.channels.find((c) => c.groupId === action.sourceGroupId);
+        const [original] = source
+          ? yield* s.connection.query([
+              { kinds: [KIND.chat], ids: [action.eventId], "#h": [source.groupId], limit: 1 },
+            ])
+          : [];
+        if (!source || !original) return yield* refused("You can't see that message.");
+        const [message] = yield* s.messages.project([original], false);
+        // Forwarding a forward passes on the original, not the middle copy or its comment.
+        const earlier = message!.forwarded;
+        const originGroup = earlier
+          ? view.channels.find((c) => forwardOrigin(c.groupId, earlier.id) === earlier.origin)
+          : source;
+        const where = originGroup
+          ? forwardSourceOf(originGroup, destination)
+          : earlier?.source._tag === "dm"
+            ? earlier.source
+            : ({ _tag: "other" } as const);
+        // Files live in group-scoped storage: each is fetched with this person's access and
+        // stored for the destination, or left out when that fails or it's too large to carry.
+        const attachments: Array<TeamRelayAttachment> = [];
+        let omitted = earlier?.omittedAttachments ?? 0;
+        for (const attachment of message!.attachments) {
+          if (source.groupId === destination.groupId) {
+            attachments.push(attachment);
+            continue;
+          }
+          const copied = yield* relay.blossomDownload(attachment.sha256).pipe(
+            Effect.flatMap((file) =>
+              file.bytes.length > TEAM_RELAY_MAX_UPLOAD_BYTES
+                ? Effect.succeed(false)
+                : relay
+                    .blossomUpload({
+                      groupId: destination.groupId,
+                      bytes: file.bytes,
+                      mime: attachment.mime,
+                    })
+                    .pipe(Effect.map((uploaded) => uploaded.sha256 === attachment.sha256)),
+            ),
+            Effect.orElseSucceed(() => false),
+          );
+          if (copied) attachments.push(attachment);
+          else omitted += 1;
+        }
+        const forward: TeamRelayForward = {
+          id: earlier?.id ?? message!.id,
+          author: earlier?.author ?? message!.author,
+          createdAt: earlier?.createdAt ?? message!.createdAt,
+          content: earlier?.content ?? message!.content,
+          source: where,
+          origin: earlier?.origin ?? forwardOrigin(source.groupId, message!.id),
+          ...(omitted > 0 ? { omittedAttachments: omitted } : {}),
+        };
+        const authorName =
+          view.people.find((person) => person.pubkey === forward.author)?.displayName ??
+          forward.author.slice(0, 8);
+        // No mention tags: a forward never wakes a bot or pings the people it quotes.
+        const event = yield* publishAs(s, {
+          kind: KIND.chat,
+          tags: [
+            ["h", destination.groupId],
+            [TEAM_RELAY_FORWARD_TAG, encodeForward(forward)],
+            ...attachments.map(attachmentTag),
+          ],
+          content: forwardText({
+            comment: action.comment ?? "",
+            authorName,
+            forward,
+            attached: attachments.length,
+          }),
+        });
+        return { groupId: destination.groupId, eventId: event.id };
       }
       case "edit": {
         const event = yield* publishAs(s, {

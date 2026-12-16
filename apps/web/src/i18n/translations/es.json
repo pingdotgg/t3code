@@ -24309,6 +24309,30 @@
   "f296cd36add85c0c": "Categorías de emoji",
   "189f0ba3e3edc4ca": "Resultados de búsqueda",
   "57e14dce15c5b6b3": "No se encontraron emoji",
+  "eaeb235c4f274138": "in a direct message",
+  "b9b51398c44732ee": ["in #", ["channel"]],
+  "44dfdadaa05baf44": ["Forwarded message from ", ["name"]],
+  "36365b2ca9573b27": "A copy from when it was forwarded. Later edits to the original don't show here.",
+  "c3ceb17b6b4ff811": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " file couldn't be shared here and isn't included."],
+        "other": [["count"], " files couldn't be shared here and aren't included."]
+      }
+    ]
+  ],
+  "c15b87556f2f9400": ["Forwarded to ", ["name"]],
+  "14e90a20c5b36889": "Find a conversation or person",
+  "ec5892cc285d726c": "No conversation or person matches.",
+  "3bf74308b36e3c5d": "Forward to",
+  "346ea95e9bfdf322": "New DM",
+  "52832212c72a0e56": "(no text)",
+  "5f8718fb62eeaa72": "Forward message",
+  "6c3c3b76cc9191b6": "It's sent as a new message from you, with a copy of this message as it is now.",
+  "34f9d6a0ce6eb3e7": "Add a message (optional)",
+  "6ffeef4e714290b0": "Send",
   "b06360152d836eb5": ["Reacción ", ["emoji"], " de ", ["names"]],
   "5c1d678f68ebfb29": [["emoji"], " ", ["count"]],
   "8e69d098fd523c77": ["Última respuesta hoy a las ", ["time"]],
@@ -24338,6 +24362,7 @@
   "074c1681d01d9883": "Enviado por un agente",
   "4767d43a11b09217": "Bot",
   "7a2c3d73da12adc3": "Abrir el hilo del bot",
+  "05df0aa18bce5f75": "Forward…",
   "4202251f37f64a0f": "Copiar selección",
   "3975dc1fe8960d84": "Copiar texto",
   "754d86e69b0674a2": "Marcar como no leído desde aquí",

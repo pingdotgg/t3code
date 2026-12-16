@@ -2,6 +2,8 @@ import type { LegendListRef } from "@legendapp/list/react";
 import { readReceiptSummary, receiptsOf } from "@t3tools/client-runtime/state/team-relay-presence";
 import {
   teamRelayConversationKey,
+  teamRelayForwardComment,
+  teamRelayForwardWithComment,
   teamRelayThreadActionAllowed,
   type EnvironmentId,
   type TeamRelayAttachment,
@@ -42,6 +44,7 @@ import { WorkspacePaneContext } from "../split/splitViewContext";
 import { markMessagingConversationOnScreen } from "./messagingOnScreen";
 import { TeamRelayConversationHeader } from "./TeamRelayConversationHeader";
 import { TeamRelayConversationIntro } from "./TeamRelayConversationIntro";
+import { TeamRelayForwardDialog } from "./TeamRelayForwardDialog";
 import type { TeamRelayMessageCapabilities, TeamRelayMessageHandlers } from "./TeamRelayMessageRow";
 import { TeamRelayPeopleProvider, TeamRelayPersonPopover } from "./TeamRelayProfile";
 import {
@@ -128,6 +131,7 @@ export function TeamRelayConversationPane({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [editing, setEditing] = useState<TeamRelayChatMessage | null>(null);
   const [removing, setRemoving] = useState<TeamRelayChatMessage | null>(null);
+  const [forwarding, setForwarding] = useState<TeamRelayChatMessage | null>(null);
   const linkedReply = jump?.page?.messages.find((message) => message.id === jump.messageId)?.rootId;
   const [threadRoot, setThreadRoot] = useState<string | null>(linkedReply ?? null);
   const list = useRef<LegendListRef>(null);
@@ -198,6 +202,7 @@ export function TeamRelayConversationPane({
     edit: plain,
     pin: plain && member,
     markUnread: true,
+    forward: groupId !== null,
   };
   const readCursor = holdRead || awayFromEnd ? null : nextReadCursor(items, channel?.readCursor);
   const presenceNow = usePresenceClock();
@@ -279,7 +284,10 @@ export function TeamRelayConversationPane({
         _tag: "edit",
         groupId,
         eventId: editing.id,
-        content: submit.content,
+        // A forward's edit changes only the comment; the quote stays for clients without forwards.
+        content: editing.forwarded
+          ? teamRelayForwardWithComment(editing.content, submit.content)
+          : submit.content,
         clientOperationId: submit.clientOperationId,
       };
     } else if (conversation._tag === "confidential") {
@@ -365,6 +373,7 @@ export function TeamRelayConversationPane({
       setEditing(message);
     },
     onRemove: (message) => setRemoving(message),
+    onForward: (message) => setForwarding(message),
     onReact: (message, emoji, mine) => {
       if (groupId === null) return;
       void act(
@@ -691,7 +700,11 @@ export function TeamRelayConversationPane({
                       groupId={groupId}
                       channelName={channelLabel}
                       members={channel?.members ?? []}
-                      initialDraft={editing?.content ?? ""}
+                      initialDraft={
+                        editing?.forwarded
+                          ? teamRelayForwardComment(editing.content)
+                          : (editing?.content ?? "")
+                      }
                       autoFocus={editing !== null}
                       label={
                         promptMode
@@ -779,6 +792,15 @@ export function TeamRelayConversationPane({
               setInfoOpen(false);
               onBack();
             }}
+          />
+        ) : null}
+        {forwarding !== null && groupId !== null ? (
+          <TeamRelayForwardDialog
+            environmentId={environmentId}
+            overview={overview}
+            sourceGroupId={groupId}
+            message={forwarding}
+            onClose={() => setForwarding(null)}
           />
         ) : null}
         <AlertDialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>

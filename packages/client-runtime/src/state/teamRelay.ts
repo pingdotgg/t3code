@@ -317,7 +317,9 @@ function createTeamRelayChatAtoms<R, E>(
       tag: WS_METHODS.teamRelayChatAction,
       scheduler: commandScheduler,
       onSuccess: ({ environmentId, input }, registry) =>
-        ["createChannel", "join", "leave", "startDm", "sendConfidential"].includes(input._tag ?? "")
+        ["createChannel", "join", "leave", "startDm", "sendConfidential", "forward"].includes(
+          input._tag ?? "",
+        )
           ? refreshOverview(environmentId, registry)
           : Effect.void,
     }),
