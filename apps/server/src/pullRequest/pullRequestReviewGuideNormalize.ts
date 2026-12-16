@@ -44,7 +44,10 @@ export function parseReviewGuideChange(nameOnly: string, patch: string): ReviewG
   let current: FileHunks | null = null;
   // Inside a file's hunks a `--- ` or `+++ ` line is a removed or added source line, not a header.
   let inHunks = false;
-  for (const line of patch.split(/\r?\n/)) {
+  for (const match of patch.matchAll(/(?:^|\n)((?:diff --git |--- |\+\+\+ |@@)[^\n]*)/g)) {
+    const raw = match[1]!;
+    const line =
+      raw.endsWith("\r") && match.index + match[0].length < patch.length ? raw.slice(0, -1) : raw;
     if (line.startsWith("diff --git ")) {
       oldPath = null;
       current = null;
