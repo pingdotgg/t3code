@@ -1,4 +1,3 @@
-import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   AuthSourceControlWriteScope,
@@ -29,7 +28,6 @@ const state = vi.hoisted(() => ({
   hasServerThread: true,
   statusAtom: null as unknown,
   refsAtom: null as unknown,
-  shellAtom: null as unknown,
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -102,6 +100,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
     useProjects: (() => []) as never,
     useQuietThreadShell: threadShell as never,
     readThreadShell: threadShell as never,
+    useThreadIssueLinks: (() => state.issues) as never,
     useServerConfigs: (() =>
       new Map(
         state.configLoaded
@@ -116,19 +115,6 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
             ]
           : [],
       )) as never,
-  };
-});
-vi.mock(import("~/state/threads"), async (importOriginal) => {
-  const actual = await importOriginal();
-  const { Atom: ReactivityAtom } = await import("effect/reactivity");
-  const shellAtom = ReactivityAtom.make<unknown>(null);
-  state.shellAtom = shellAtom;
-  return {
-    ...actual,
-    environmentThreadShells: {
-      ...actual.environmentThreadShells,
-      quietThreadShellAtom: (() => shellAtom) as never,
-    },
   };
 });
 vi.mock(import("~/state/session"), async (importOriginal) => {
@@ -190,7 +176,6 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
   };
 });
 
-import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -223,23 +208,6 @@ function setup(input: {
   state.pullRequests = input.pullRequests ?? [];
   state.issues = input.issues ?? [];
   state.hasServerThread = input.hasServerThread ?? true;
-  if (state.shellAtom !== null) {
-    appAtomRegistry.set(
-      state.shellAtom as Atom.Writable<unknown>,
-      state.hasServerThread
-        ? {
-            id: "thread",
-            environmentId: "environment",
-            projectId: "project",
-            worktreePath: state.folder,
-            branch: null,
-            runtime: null,
-            pullRequests: state.pullRequests,
-            issues: state.issues,
-          }
-        : null,
-    );
-  }
   state.statusAtom = input.repo
     ? Atom.make(
         AsyncResult.success({
@@ -319,64 +287,62 @@ function Panel({
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
   return (
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <ChatCanvasContext
-        value={{
-          container,
-          lane: { padding: 48, minChatWidth: 640 },
-          layout: resolveChatCanvasLayout({ container, preview: null }),
-          previewKey: null,
-          measureDetailsCard: noop,
-          detailsCardTopInset: 0,
-          preferredDetailsCard: placement,
-          detailsCardPlacement: placement,
-        }}
-      >
-        <ThreadDetailsPanel
-          anchor={fixture.anchor}
-          handle={fixture.handle}
-          environmentId={threadRef.environmentId}
-          threadId={threadRef.threadId}
-          projectId={ProjectId.make("project")}
-          {...(draftId ? { draftId } : {})}
-          composerDraftTarget={draftId ?? threadRef}
-          worktreePath={
-            worktreePath !== undefined
-              ? worktreePath
-              : draftEnvMode === undefined
-                ? state.folder
-                : null
-          }
-          isServerThread={draftEnvMode === undefined}
-          activeProjectName={state.workspaceRoot === SCRATCH_ROOT ? "No project" : "plain"}
-          activeProjectScripts={withScripts ? [] : undefined}
-          preferredScriptId={null}
-          keybindings={[]}
-          availableEditors={[]}
-          showOpenInPicker={false}
-          openInShortcutEnabled={false}
-          gitCwd={state.folder}
-          workspaceMutationId={null}
-          isGitRepo={isGitRepo}
-          offersWorkspaceModes={offersWorkspaceModes}
-          forceNewWorktree={forceNewWorktree}
-          envLocked={draftEnvMode === undefined}
-          availableEnvironments={onMachines ? machines : []}
-          {...(onMachines ? { onEnvironmentChange: noop } : {})}
-          onEnvModeChange={noop}
-          envMode={draftEnvMode ?? "local"}
-          startFromOrigin={false}
-          onStartFromOriginChange={noop}
-          onComposerFocusRequest={noop}
-          onRunProjectScript={noop}
-          onAddProjectScript={scriptResult}
-          onUpdateProjectScript={scriptResult}
-          onDeleteProjectScript={scriptResult}
-          usage={{} as never}
-          taskList={null}
-        />
-      </ChatCanvasContext>
-    </RegistryContext.Provider>
+    <ChatCanvasContext
+      value={{
+        container,
+        lane: { padding: 48, minChatWidth: 640 },
+        layout: resolveChatCanvasLayout({ container, preview: null }),
+        previewKey: null,
+        measureDetailsCard: noop,
+        detailsCardTopInset: 0,
+        preferredDetailsCard: placement,
+        detailsCardPlacement: placement,
+      }}
+    >
+      <ThreadDetailsPanel
+        anchor={fixture.anchor}
+        handle={fixture.handle}
+        environmentId={threadRef.environmentId}
+        threadId={threadRef.threadId}
+        projectId={ProjectId.make("project")}
+        {...(draftId ? { draftId } : {})}
+        composerDraftTarget={draftId ?? threadRef}
+        worktreePath={
+          worktreePath !== undefined
+            ? worktreePath
+            : draftEnvMode === undefined
+              ? state.folder
+              : null
+        }
+        isServerThread={draftEnvMode === undefined}
+        activeProjectName={state.workspaceRoot === SCRATCH_ROOT ? "No project" : "plain"}
+        activeProjectScripts={withScripts ? [] : undefined}
+        preferredScriptId={null}
+        keybindings={[]}
+        availableEditors={[]}
+        showOpenInPicker={false}
+        openInShortcutEnabled={false}
+        gitCwd={state.folder}
+        workspaceMutationId={null}
+        isGitRepo={isGitRepo}
+        offersWorkspaceModes={offersWorkspaceModes}
+        forceNewWorktree={forceNewWorktree}
+        envLocked={draftEnvMode === undefined}
+        availableEnvironments={onMachines ? machines : []}
+        {...(onMachines ? { onEnvironmentChange: noop } : {})}
+        onEnvModeChange={noop}
+        envMode={draftEnvMode ?? "local"}
+        startFromOrigin={false}
+        onStartFromOriginChange={noop}
+        onComposerFocusRequest={noop}
+        onRunProjectScript={noop}
+        onAddProjectScript={scriptResult}
+        onUpdateProjectScript={scriptResult}
+        onDeleteProjectScript={scriptResult}
+        usage={{} as never}
+        taskList={null}
+      />
+    </ChatCanvasContext>
   );
 }
 
