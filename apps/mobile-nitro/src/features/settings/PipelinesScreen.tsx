@@ -435,6 +435,24 @@ function PipelineEditor(props: {
           disabled={disabled}
           onChange={(name) => setDraft((current) => ({ ...current, name }))}
         />
+        <ToggleRow
+          key="prompt-optional"
+          title={m(msg("Start without a prompt"))}
+          value={draft.promptOptional}
+          disabled={disabled}
+          onChange={(promptOptional) => setDraft((current) => ({ ...current, promptOptional }))}
+        />
+        {draft.promptOptional ? (
+          <FormField
+            key="default-prompt"
+            label={m(msg("Default prompt (optional)"))}
+            placeholder={m(msg`Used as ${{ input: "{{input}}" }} when you start without a prompt`)}
+            defaultValue={draft.defaultPrompt}
+            disabled={disabled}
+            multiline
+            onChange={(defaultPrompt) => setDraft((current) => ({ ...current, defaultPrompt }))}
+          />
+        ) : null}
       </GroupedSection>
       {draft.steps.map((step, index) => (
         <StepSection

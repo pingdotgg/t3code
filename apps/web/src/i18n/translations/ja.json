@@ -23032,10 +23032,10 @@
   "08f33bc5c4b000c6": "コーディネーターのチャットは利用できません。",
   "43aa34b36c281a80": "パイプラインを開始できませんでした。",
   "8ea341bc1e9c6c0b": "実行中",
-  "2dd42284e686b948": [
+  "a2cad1e7788ab260": [
     "Cancel \"",
     ["name"],
-    "\"?\\nThe running step is stopped. You can retry or skip it afterwards."
+    "\"?\nThe running step is stopped. You can retry or skip it afterwards."
   ],
   "7760192626f9dace": [
     [
@@ -23106,10 +23106,10 @@
     ]
   ],
   "65bff35152f2c7f2": "ステップを 1 つ以上追加してください。",
-  "c31e00973caa61b0": [
+  "fb3c3a836a8e643d": [
     "Rerun from \"",
     ["name"],
-    "\"?\\nThis step and every step after it run again. Earlier steps keep their results."
+    "\"?\nThis step and every step after it run again. Earlier steps keep their results."
   ],
   "0f93fcac5b061130": ["任意、最大 ", ["max"], " 個"],
   "f2f0123fedd40a9b": "コーディネーター",
@@ -23237,6 +23237,11 @@
     { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "issue ブランチ 名前 テンプレート start chat run pipeline linear jira github",
+  "2177f6ff8c459cc7": "デフォルトのプロンプト",
+  "c13627d3e48f5169": ["プロンプトなしで開始したときに ", ["input"], " として使われます"],
+  "48903c003c93a135": "プロンプトなしで開始",
+  "d332899b8b5aa4c2": "空のメッセージで実行を開始できます。",
+  "06c6b470a57638f1": "任意：このまま送信するとパイプラインを開始します",
   "07ea34ffce6bb928": "外部サービスがこのアドレスに到達できるよう、設定 → 共有とアクセスで公開URLを設定するかトンネルを開始してください。",
   "921e77439f856dd0": "このアドレスを呼び出せるのはこのコンピューターだけです。設定 → 共有とアクセスで公開URLを設定してください。",
   "1a523045037ebfc0": "この環境のアドレスに到達できる場所ならどこでも動作します(Tailscale経由など)。外部サービス向けには公開URLを設定してください。",

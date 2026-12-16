@@ -12,7 +12,7 @@ const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
 export interface RenderPipelinePromptInput {
   readonly snapshot: PipelineSnapshot;
   readonly stepIndex: number;
-  /** The user's starting prompt. */
+  /** The user's starting prompt; when empty, `{{input}}` is the snapshot's default prompt. */
   readonly input: string;
   /** Run state per step, index-aligned with `snapshot.steps`. */
   readonly steps: ReadonlyArray<{
@@ -47,7 +47,7 @@ export function renderPipelinePrompt(input: RenderPipelinePromptInput): { prompt
     const reference = pipelineTemplateReferences(placeholder)[0];
     switch (reference?.kind) {
       case "input":
-        return input.input;
+        return input.input.trim().length === 0 ? snapshot.defaultPrompt : input.input;
       case "previous":
         return previousOutput();
       case "step": {

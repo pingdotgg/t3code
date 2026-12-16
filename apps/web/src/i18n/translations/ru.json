@@ -25590,10 +25590,10 @@
   "08f33bc5c4b000c6": "Чат координатора недоступен.",
   "43aa34b36c281a80": "Не удалось запустить пайплайн.",
   "8ea341bc1e9c6c0b": "Running",
-  "2dd42284e686b948": [
+  "a2cad1e7788ab260": [
     "Cancel \"",
     ["name"],
-    "\"?\\nThe running step is stopped. You can retry or skip it afterwards."
+    "\"?\nThe running step is stopped. You can retry or skip it afterwards."
   ],
   "7760192626f9dace": [
     [
@@ -25664,10 +25664,10 @@
     ]
   ],
   "65bff35152f2c7f2": "Добавьте хотя бы один шаг.",
-  "c31e00973caa61b0": [
+  "fb3c3a836a8e643d": [
     "Rerun from \"",
     ["name"],
-    "\"?\\nThis step and every step after it run again. Earlier steps keep their results."
+    "\"?\nThis step and every step after it run again. Earlier steps keep their results."
   ],
   "0f93fcac5b061130": ["необязательно, до ", ["max"]],
   "f2f0123fedd40a9b": "Координатор",
@@ -25795,6 +25795,11 @@
     { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "issue ветка имя шаблон start chat run pipeline linear jira github",
+  "2177f6ff8c459cc7": "Промпт по умолчанию",
+  "c13627d3e48f5169": ["Используется как ", ["input"], ", если запуск начат без промпта"],
+  "48903c003c93a135": "Запуск без промпта",
+  "d332899b8b5aa4c2": "Запуск можно начать с пустым сообщением.",
+  "06c6b470a57638f1": "Необязательно: отправьте как есть, чтобы запустить пайплайн",
   "07ea34ffce6bb928": "Задайте публичный URL или запустите туннель в Настройки → Общий доступ, чтобы внешние сервисы могли обращаться к этому адресу.",
   "921e77439f856dd0": "Обратиться к этому адресу может только этот компьютер. Задайте публичный URL в Настройки → Общий доступ.",
   "1a523045037ebfc0": "Работает везде, где доступен адрес этой среды, например через Tailscale. Задайте публичный URL для внешних сервисов.",

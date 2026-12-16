@@ -898,6 +898,8 @@ it.effect(
                       id: "pipeline:feature-delivery",
                       name: "Feature delivery",
                       steps: [],
+                      promptOptional: false,
+                      defaultPrompt: "",
                       updatedAt: "2026-10-28T10:00:00.000Z",
                     },
                   ],

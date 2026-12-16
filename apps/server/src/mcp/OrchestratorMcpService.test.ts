@@ -4764,13 +4764,15 @@ describe("OrchestratorMcpService pipelines", () => {
     id: PipelineId.make("pipeline:feature-delivery"),
     name: "Feature delivery",
     steps: [step("plan", "Plan", "approval-required"), step("build", "Build", "full-access")],
+    promptOptional: false,
+    defaultPrompt: "",
     createdAt: at,
     updatedAt: at,
   };
   const run = (overrides: Partial<PipelineRun> = {}): PipelineRun => ({
     id: PipelineRunId.make("pipeline-run:one"),
     pipelineId: definition.id,
-    definition: { name: definition.name, steps: definition.steps },
+    definition: { name: definition.name, steps: definition.steps, defaultPrompt: "" },
     projectId,
     parentThreadId: ThreadId.make("thread:pipeline-parent"),
     input: "Add dark mode",
@@ -4905,6 +4907,8 @@ describe("OrchestratorMcpService pipelines", () => {
                   id: input.id ?? PipelineId.make(`pipeline:${input.commandId ?? "new"}`),
                   name: input.name,
                   steps: input.steps,
+                  promptOptional: input.promptOptional ?? false,
+                  defaultPrompt: input.defaultPrompt ?? "",
                   createdAt: at,
                   updatedAt: at,
                 },
@@ -5112,6 +5116,7 @@ describe("OrchestratorMcpService pipelines", () => {
           {
             pipelineId: definition.id,
             name: "Feature delivery",
+            promptOptional: false,
             steps: [
               {
                 stepId: "plan",
@@ -5160,6 +5165,8 @@ describe("OrchestratorMcpService pipelines", () => {
         pipelineId: definition.id,
         name: "Feature delivery",
         updatedAt: at,
+        promptOptional: false,
+        defaultPrompt: "",
         steps: definition.steps.map((entry, index) => ({
           stepId: entry.id,
           name: entry.name,
@@ -5908,6 +5915,7 @@ describe("OrchestratorMcpService pipelines", () => {
           run: {
             definition: {
               name: definition.name,
+              defaultPrompt: "",
               steps: definition.steps.map((entry) => ({
                 ...entry,
                 runtimeMode: "approval-required",

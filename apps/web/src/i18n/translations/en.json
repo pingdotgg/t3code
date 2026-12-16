@@ -23772,10 +23772,10 @@
   "08f33bc5c4b000c6": "The coordinator chat is not available.",
   "43aa34b36c281a80": "Failed to start the pipeline.",
   "8ea341bc1e9c6c0b": "Running",
-  "2dd42284e686b948": [
+  "a2cad1e7788ab260": [
     "Cancel \"",
     ["name"],
-    "\"?\\nThe running step is stopped. You can retry or skip it afterwards."
+    "\"?\nThe running step is stopped. You can retry or skip it afterwards."
   ],
   "7760192626f9dace": [
     [
@@ -23846,10 +23846,10 @@
     ]
   ],
   "65bff35152f2c7f2": "Add at least one step.",
-  "c31e00973caa61b0": [
+  "fb3c3a836a8e643d": [
     "Rerun from \"",
     ["name"],
-    "\"?\\nThis step and every step after it run again. Earlier steps keep their results."
+    "\"?\nThis step and every step after it run again. Earlier steps keep their results."
   ],
   "0f93fcac5b061130": ["optional, up to ", ["max"]],
   "f2f0123fedd40a9b": "Coordinator",
@@ -23989,6 +23989,11 @@
     }
   ],
   "d7a973bd7ad555e8": "issue branch name template start chat run pipeline linear jira github",
+  "2177f6ff8c459cc7": "Default prompt",
+  "c13627d3e48f5169": ["Used as ", ["input"], " when you start without a prompt"],
+  "48903c003c93a135": "Start without a prompt",
+  "d332899b8b5aa4c2": "You can start a run with an empty message.",
+  "06c6b470a57638f1": "Optional: send as is to start the pipeline",
   "07ea34ffce6bb928": "Set a public URL or start a tunnel in Settings → Sharing & access so outside services can reach this address.",
   "921e77439f856dd0": "Only this computer can call this address. Set a public URL in Settings → Sharing & access.",
   "1a523045037ebfc0": "Works wherever this environment's address is reachable, for example over Tailscale. Set a public URL for outside services.",

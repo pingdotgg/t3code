@@ -440,6 +440,36 @@ function PipelineForm({
             placeholder={gt`Plan, build, review`}
             onChange={(name) => setDraft({ ...draft, name })}
           />
+          <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+            <Text textRole="body" className="min-w-0 flex-1 text-foreground">
+              <T>Start without a prompt</T>
+            </Text>
+            <ThemedSwitch
+              accessibilityLabel={gt`Start without a prompt`}
+              value={draft.promptOptional}
+              disabled={saving}
+              onValueChange={(promptOptional) => setDraft({ ...draft, promptOptional })}
+            />
+          </View>
+          {draft.promptOptional ? (
+            <View className="gap-2 border-t border-border-subtle px-4 py-3">
+              <Text className="text-sm text-foreground-muted">
+                <T>Default prompt (optional)</T>
+              </Text>
+              <RNTextInput
+                accessibilityLabel={gt`Default prompt`}
+                value={draft.defaultPrompt}
+                readOnly={saving}
+                onChangeText={(defaultPrompt) => setDraft({ ...draft, defaultPrompt })}
+                multiline
+                scrollEnabled
+                textAlignVertical="top"
+                placeholder={gt`Used as ${{ input: "{{input}}" }} when you start without a prompt`}
+                placeholderTextColorClassName="accent-foreground-muted"
+                className="max-h-32 min-h-16 font-sans text-base text-foreground"
+              />
+            </View>
+          ) : null}
         </SettingsSection>
 
         {draft.steps.map((step, index) => (

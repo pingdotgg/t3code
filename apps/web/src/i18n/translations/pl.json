@@ -25756,10 +25756,10 @@
   "08f33bc5c4b000c6": "Czat koordynatora jest niedostępny.",
   "43aa34b36c281a80": "Nie udało się uruchomić potoku.",
   "8ea341bc1e9c6c0b": "Running",
-  "2dd42284e686b948": [
+  "a2cad1e7788ab260": [
     "Cancel \"",
     ["name"],
-    "\"?\\nThe running step is stopped. You can retry or skip it afterwards."
+    "\"?\nThe running step is stopped. You can retry or skip it afterwards."
   ],
   "7760192626f9dace": [
     [
@@ -25830,10 +25830,10 @@
     ]
   ],
   "65bff35152f2c7f2": "Dodaj co najmniej jeden krok.",
-  "c31e00973caa61b0": [
+  "fb3c3a836a8e643d": [
     "Rerun from \"",
     ["name"],
-    "\"?\\nThis step and every step after it run again. Earlier steps keep their results."
+    "\"?\nThis step and every step after it run again. Earlier steps keep their results."
   ],
   "0f93fcac5b061130": ["opcjonalnie, maks. ", ["max"]],
   "f2f0123fedd40a9b": "Koordynator",
@@ -25961,6 +25961,11 @@
     { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "zgłoszenie gałąź nazwa szablon start chat run pipeline linear jira github",
+  "2177f6ff8c459cc7": "Domyślny prompt",
+  "c13627d3e48f5169": ["Używany jako ", ["input"], ", gdy uruchamiasz bez promptu"],
+  "48903c003c93a135": "Uruchamiaj bez promptu",
+  "d332899b8b5aa4c2": "Możesz uruchomić przebieg z pustą wiadomością.",
+  "06c6b470a57638f1": "Opcjonalnie: wyślij bez zmian, aby uruchomić pipeline",
   "07ea34ffce6bb928": "Ustaw publiczny adres URL lub uruchom tunel w Ustawienia → Udostępnianie i dostęp, aby usługi zewnętrzne mogły dotrzeć pod ten adres.",
   "921e77439f856dd0": "Tylko ten komputer może wywołać ten adres. Ustaw publiczny adres URL w Ustawienia → Udostępnianie i dostęp.",
   "1a523045037ebfc0": "Działa wszędzie tam, gdzie adres tego środowiska jest osiągalny, na przykład przez Tailscale. Ustaw publiczny adres URL dla usług zewnętrznych.",

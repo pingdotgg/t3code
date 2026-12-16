@@ -208,13 +208,9 @@ const handlers = {
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        // Without either, the pipeline service refuses unless the pipeline's prompt is optional.
         if (input.issue === undefined) {
-          if (input.prompt === undefined)
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: "Pass prompt, issue, or both.",
-            });
-          return yield* service.startPipeline(scope, { ...input, prompt: input.prompt });
+          return yield* service.startPipeline(scope, { ...input, prompt: input.prompt ?? "" });
         }
         const { caller } = yield* readCaller();
         const plan = yield* prepareMcpIssueLaunch(

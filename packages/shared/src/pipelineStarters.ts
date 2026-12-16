@@ -17,6 +17,9 @@ export interface PipelineStarter {
   /** One line shown next to the name when offering the starter as a template. */
   readonly description: string;
   readonly steps: ReadonlyArray<PipelineStarterStep>;
+  /** Seeded only: an upgrade replaces the steps and leaves these as the user set them. */
+  readonly promptOptional?: boolean;
+  readonly defaultPrompt?: string;
   /**
    * `pipelineStarterFingerprint` of each step list this starter shipped with before. A saved copy
    * that still matches one was never edited, so the server upgrades it to the current steps.
@@ -377,9 +380,87 @@ Finish with the path to the guide and a three-line summary.`,
   ],
 };
 
+const BACKLOG_TRIAGE_PIPELINE: PipelineStarter = {
+  key: "backlog-triage",
+  name: "Backlog triage",
+  description: "Triage → Refine with me → Launch delivery",
+  promptOptional: true,
+  defaultPrompt: "all",
+  steps: [
+    step({
+      id: "triage",
+      name: "Triage",
+      modelSelection: claude("claude-opus-5-5", "medium"),
+      promptTemplate: `You are the first step of a backlog triage pipeline. The next step refines tickets with me one at a time and sees only what you write. Do not change tickets, code or files.
+
+Scope and current focus (a team or project, optionally a milestone, cycle or label to focus on; "all" means everything I can see):
+{{input}}
+
+Use whatever issue tracker tools you have (MCP servers, T3 issue tools, a forge CLI). Never assume a tracker, team, state, milestone or label name: look them up.
+
+1. Collect: find who I am in the tracker, and the workflow states whose type or meaning is triage, backlog or todo (not started). Fetch every open ticket in those states that is unassigned or assigned to me, within the scope. Page until there are no more results.
+2. Filter: skip tickets that are out of scope for this pass. If the input names a current focus, skip what lies outside it. Otherwise infer it from the tracker: for example, tickets in later milestones or cycles, or labelled or described as deferred. State the rule you applied, and list each skipped ticket in one line with the reason.
+3. Check relevance in parallel: for each repository involved, find its default branch from git (for example \`git symbolic-ref refs/remotes/origin/HEAD\`), fetch it, since local checkouts can be stale, and read code from it (for example \`git show origin/<branch>:<path>\`) without switching this checkout. Split the candidates into a few batches and give each to a read-only subagent. For each ticket it reads the full ticket, its comments and the state of related tickets, checks the code, and checks for conflicts with decisions in other tickets and docs. It returns: a verdict (STILL RELEVANT / PARTLY DONE / OBSOLETE / CONFLICTS / BLOCKED), evidence (file:line, ticket IDs), a one-line explanation a newcomer understands, a value estimate, the decision still open for me, and the repository the code lives in.
+4. Rank: pick the 10 most valuable tickets that are still worth doing.
+
+Finish with:
+- One compact table of the top 10: ticket ID, milestone or cycle (or "none"), one-line explanation, state.
+- The obvious close candidates, listed separately with their evidence and whether the work shipped, without discussing them.
+- Per top ticket: verdict, evidence, value, open decision, assignee, related and blocking tickets (with their merge or pull requests), and the repository its code lives in.
+- The tracker and tools you used, my identity there, the names of its done and canceled states, and the scope rule from step 2.`,
+    }),
+    step({
+      id: "refine",
+      name: "Refine with me",
+      modelSelection: claude("claude-opus-5-5", "medium"),
+      promptTemplate: `Refine these triaged tickets with me, one at a time.
+
+Triage results:
+{{steps.triage.output}}
+
+1. Go through the top tickets in rank order. Ask about each with your question tool, one ticket per question:
+   - Start with the ticket ID and its milestone or cycle (or "none").
+   - Explain it in at most three short, plain sentences, with no code identifiers.
+   - Offer 2–3 options with the recommended one first, plus "Not now".
+   - Assign the ticket to me when you ask about it.
+2. Act on my answer:
+   - "Not now": unassign me.
+   - Cancel or close: keep me assigned, set the state, and comment the reason.
+   - Otherwise: comment "Refined with <my name> (<today's date>)" with the decision and the evidence, and make the edits we agreed (state, milestone or cycle, due date, parent or related links).
+3. Offer all close candidates in one batch question. Close each one I confirm with a comment giving the reason and keep me assigned. Use the done state instead of canceled when the work actually shipped.
+4. Do not file new tickets: propose follow-ups to me instead.
+5. If you have a memory tool, save a short project memory: the decisions and the closed tickets.
+
+Finish with, per refined ticket: ID, title, milestone or cycle, decision, the points decided (to pass on as "Decided, do not ask"), edits made, blockers with their merge or pull request links, and the repository its code lives in. Then list the closed, deferred and "Not now" tickets, and the follow-ups I accepted.`,
+    }),
+    step({
+      id: "launch",
+      name: "Launch delivery",
+      modelSelection: claude("claude-sonnet-5-5", "medium"),
+      pauseBefore: true,
+      promptTemplate: `Start delivery pipelines for the refined tickets I want built now.
+
+Refined tickets:
+{{steps.refine.output}}
+
+1. List my pipelines with \`list_pipelines\` and pick the one meant for delivering a change; if none fits or several do, ask me. Ask me with your question tool which tickets to deliver now. Propose groups of related tickets that should share one merge or pull request, and let me confirm them.
+2. Preflight every group before you start it:
+   - Project: find the project in the app's project list whose repository holds the tickets' code, and pass its projectId explicitly. Never take it from this run, this chat or other runs. If none or several match, ask me.
+   - Blockers: check that each blocking merge or pull request is really merged, with the forge's CLI or API (find which from the repository's remote; if there is none, ask me). A tracker state does not count. If one is not merged, ask me.
+   - Brief: the tickets' text plus every refinement decision under "Decided, do not ask". It must never contradict a ticket; if it would, ask me.
+   - The brief also says: never push to a colleague's branch, make a new branch, credit them and link from their merge or pull request; propose follow-up tickets to me instead of filing them; poll anything you wait on in the background instead of ending a turn to wait for a message.
+3. Start each group with \`start_pipeline\`, \`worktree: true\` and the group's projectId. For a group of one ticket, pass it as \`issue\` and the brief as \`prompt\`. Do not wait for the runs to finish.
+4. If you have a memory tool, add the launched runs to the project memory.
+
+Finish with a table: group, tickets, project, run link. Then list what you did not start and why.`,
+    }),
+  ],
+};
+
 export const PIPELINE_STARTERS: ReadonlyArray<PipelineStarter> = [
   FEATURE_DELIVERY_PIPELINE,
   PR_VISUAL_REVIEW_PIPELINE,
+  BACKLOG_TRIAGE_PIPELINE,
 ];
 
 export const withStarterRuntimeMode = (

@@ -578,6 +578,8 @@ export function Composer(props: {
   readonly onFocusChange?: (focused: boolean) => void;
   /** A draft that starts a pipeline: the steps pick their own models. */
   readonly pipelineDraft?: boolean;
+  /** Send is offered with an empty draft, for a pipeline that starts without a prompt. */
+  readonly allowsEmptySend?: boolean;
   /** The server keeps attachments and context on a pipeline start; older ones take text only. */
   readonly pipelineAttachments?: boolean;
   /** An existing thread's run: Stop, Resume, the send-mode menu and approvals a send declines. */
@@ -870,7 +872,7 @@ export function Composer(props: {
     !savingEdit &&
     !uploading &&
     !handingOff;
-  const canSend = hasContent && sendOpen && !dictating;
+  const canSend = (hasContent || props.allowsEmptySend === true) && sendOpen && !dictating;
   // Dictation's send finishes the recording; the draft's content is checked once the transcript lands.
   const canSendDictation =
     sendOpen &&

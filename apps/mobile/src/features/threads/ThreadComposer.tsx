@@ -150,6 +150,8 @@ export interface ThreadComposerProps {
   readonly isDraft?: boolean;
   /** A draft that starts a pipeline: the steps pick their own models. */
   readonly pipelineDraft?: boolean;
+  /** Send is offered with an empty draft, for a pipeline that starts without a prompt. */
+  readonly allowsEmptySend?: boolean;
   /** The server keeps attachments and context on a pipeline start; older ones take text only. */
   readonly pipelineAttachments?: boolean;
   readonly canOperateThread: boolean;
@@ -613,7 +615,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     queuedEdit?.saving !== true &&
     sendBlockedReason === null &&
     !modelUnavailable;
-  const canSend = canSendAfterDictation && hasContent && !isSubmissionLocked;
+  const canSend =
+    canSendAfterDictation && (hasContent || props.allowsEmptySend === true) && !isSubmissionLocked;
   const canTapSend = isRecordingDictation
     ? canSendAfterDictation && !voiceInput.sendPending && !voiceInput.rawAudio
     : canSend;

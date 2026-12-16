@@ -226,7 +226,7 @@ function PipelineRunStatusBar(props: {
 
   const confirmCancel = async () => {
     if (busy) return;
-    const message = gt`Cancel "${{ name: run.definition.name }}"?\\nThe running step is stopped. You can retry or skip it afterwards.`;
+    const message = gt`Cancel "${{ name: run.definition.name }}"?\nThe running step is stopped. You can retry or skip it afterwards.`;
     const confirmed =
       (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
     if (!confirmed) return;
@@ -454,7 +454,7 @@ function PipelineRunPanelBody(props: {
 
   const confirmRerun = async (stepIndex: number) => {
     if (busy) return;
-    const message = gt`Rerun from "${{ name: stepName(run, stepIndex, m) }}"?\\nThis step and every step after it run again. Earlier steps keep their results.`;
+    const message = gt`Rerun from "${{ name: stepName(run, stepIndex, m) }}"?\nThis step and every step after it run again. Earlier steps keep their results.`;
     const confirmed = (await requestConfirmDialog(message)) ?? window.confirm(message);
     if (!confirmed) return;
     await perform(`rerun:${stepIndex}`, gt`Could not rerun step`, () =>

@@ -24193,10 +24193,10 @@
   "08f33bc5c4b000c6": "La discussion avec le coordinateur n’est pas disponible.",
   "43aa34b36c281a80": "Échec du démarrage du pipeline.",
   "8ea341bc1e9c6c0b": "En cours",
-  "2dd42284e686b948": [
+  "a2cad1e7788ab260": [
     "Cancel \"",
     ["name"],
-    "\"?\\nThe running step is stopped. You can retry or skip it afterwards."
+    "\"?\nThe running step is stopped. You can retry or skip it afterwards."
   ],
   "7760192626f9dace": [
     [
@@ -24267,10 +24267,10 @@
     ]
   ],
   "65bff35152f2c7f2": "Ajoutez au moins une étape.",
-  "c31e00973caa61b0": [
+  "fb3c3a836a8e643d": [
     "Rerun from \"",
     ["name"],
-    "\"?\\nThis step and every step after it run again. Earlier steps keep their results."
+    "\"?\nThis step and every step after it run again. Earlier steps keep their results."
   ],
   "0f93fcac5b061130": ["facultatif, jusqu’à ", ["max"]],
   "f2f0123fedd40a9b": "Coordinateur",
@@ -24402,6 +24402,11 @@
     { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "ticket branche nom modèle start chat run pipeline linear jira github",
+  "2177f6ff8c459cc7": "Prompt par défaut",
+  "c13627d3e48f5169": ["Utilisé comme ", ["input"], " quand vous démarrez sans prompt"],
+  "48903c003c93a135": "Démarrer sans prompt",
+  "d332899b8b5aa4c2": "Vous pouvez lancer une exécution avec un message vide.",
+  "06c6b470a57638f1": "Facultatif : envoyez tel quel pour lancer le pipeline",
   "07ea34ffce6bb928": "Définissez une URL publique ou démarrez un tunnel dans Réglages → Partage et accès pour que les services externes atteignent cette adresse.",
   "921e77439f856dd0": "Seul cet ordinateur peut appeler cette adresse. Définissez une URL publique dans Réglages → Partage et accès.",
   "1a523045037ebfc0": "Fonctionne partout où l'adresse de cet environnement est joignable, par exemple via Tailscale. Définissez une URL publique pour les services externes.",

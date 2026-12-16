@@ -89,6 +89,14 @@ export const ensurePipelineSchema = Effect.gen(function* () {
     yield* sql`ALTER TABLE pipeline_runs ADD COLUMN input_context_chips_json TEXT NOT NULL DEFAULT '[]'`;
   }
 
+  const pipelineColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(pipelines)`;
+  if (!pipelineColumns.some((column) => column.name === "prompt_optional")) {
+    yield* sql`ALTER TABLE pipelines ADD COLUMN prompt_optional INTEGER NOT NULL DEFAULT 0`;
+  }
+  if (!pipelineColumns.some((column) => column.name === "default_prompt")) {
+    yield* sql`ALTER TABLE pipelines ADD COLUMN default_prompt TEXT NOT NULL DEFAULT ''`;
+  }
+
   yield* sql`
     CREATE TABLE IF NOT EXISTS pipeline_starter_seeds (
       starter_key TEXT PRIMARY KEY,

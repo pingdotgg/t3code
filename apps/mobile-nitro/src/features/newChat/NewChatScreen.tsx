@@ -611,11 +611,16 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         <Composer
           threadRef={threadRef}
           bottomInset={insets.bottom}
-          placeholder={m(msg("Ask anything"))}
+          placeholder={
+            pipeline.promptOptional
+              ? m(msg("Optional: send as is to start the pipeline"))
+              : m(msg("Ask anything"))
+          }
           accessory={accessory}
           onFocusChange={setFocused}
           onSend={send}
           pipelineDraft={pipeline.pipelineId !== null}
+          allowsEmptySend={pipeline.promptOptional}
           pipelineAttachments={pipeline.attachmentsSupported}
         />
       )}

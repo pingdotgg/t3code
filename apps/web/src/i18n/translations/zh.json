@@ -22477,10 +22477,10 @@
   "08f33bc5c4b000c6": "协调者聊天不可用。",
   "43aa34b36c281a80": "启动流水线失败。",
   "8ea341bc1e9c6c0b": "Running",
-  "2dd42284e686b948": [
+  "a2cad1e7788ab260": [
     "Cancel \"",
     ["name"],
-    "\"?\\nThe running step is stopped. You can retry or skip it afterwards."
+    "\"?\nThe running step is stopped. You can retry or skip it afterwards."
   ],
   "7760192626f9dace": [
     [
@@ -22551,10 +22551,10 @@
     ]
   ],
   "65bff35152f2c7f2": "请至少添加一个步骤。",
-  "c31e00973caa61b0": [
+  "fb3c3a836a8e643d": [
     "Rerun from \"",
     ["name"],
-    "\"?\\nThis step and every step after it run again. Earlier steps keep their results."
+    "\"?\nThis step and every step after it run again. Earlier steps keep their results."
   ],
   "0f93fcac5b061130": ["可选，最多 ", ["max"], " 个"],
   "f2f0123fedd40a9b": "协调者",
@@ -22682,6 +22682,11 @@
     { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "issue 分支 名称 模板 start chat run pipeline linear jira github",
+  "2177f6ff8c459cc7": "默认提示词",
+  "c13627d3e48f5169": ["在不带提示词启动时用作 ", ["input"]],
+  "48903c003c93a135": "无需提示词即可启动",
+  "d332899b8b5aa4c2": "你可以用空消息启动运行。",
+  "06c6b470a57638f1": "可选：直接发送即可启动流水线",
   "07ea34ffce6bb928": "请在“设置 → 共享与访问”中设置公开 URL 或启动隧道,以便外部服务能够访问此地址。",
   "921e77439f856dd0": "只有这台电脑可以调用此地址。请在“设置 → 共享与访问”中设置公开 URL。",
   "1a523045037ebfc0": "只要此环境的地址可达就能使用,例如通过 Tailscale。请为外部服务设置公开 URL。",

@@ -22867,10 +22867,10 @@
   "08f33bc5c4b000c6": "코디네이터 채팅을 사용할 수 없습니다.",
   "43aa34b36c281a80": "파이프라인을 시작하지 못했습니다.",
   "8ea341bc1e9c6c0b": "Running",
-  "2dd42284e686b948": [
+  "a2cad1e7788ab260": [
     "Cancel \"",
     ["name"],
-    "\"?\\nThe running step is stopped. You can retry or skip it afterwards."
+    "\"?\nThe running step is stopped. You can retry or skip it afterwards."
   ],
   "7760192626f9dace": [
     [
@@ -22941,10 +22941,10 @@
     ]
   ],
   "65bff35152f2c7f2": "단계를 하나 이상 추가하세요.",
-  "c31e00973caa61b0": [
+  "fb3c3a836a8e643d": [
     "Rerun from \"",
     ["name"],
-    "\"?\\nThis step and every step after it run again. Earlier steps keep their results."
+    "\"?\nThis step and every step after it run again. Earlier steps keep their results."
   ],
   "0f93fcac5b061130": ["선택 사항, 최대 ", ["max"], "개"],
   "f2f0123fedd40a9b": "코디네이터",
@@ -23072,6 +23072,11 @@
     { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "이슈 브랜치 이름 템플릿 start chat run pipeline linear jira github",
+  "2177f6ff8c459cc7": "기본 프롬프트",
+  "c13627d3e48f5169": ["프롬프트 없이 시작할 때 ", ["input"], "(으)로 사용됩니다"],
+  "48903c003c93a135": "프롬프트 없이 시작",
+  "d332899b8b5aa4c2": "빈 메시지로 실행을 시작할 수 있습니다.",
+  "06c6b470a57638f1": "선택 사항: 그대로 보내면 파이프라인이 시작됩니다",
   "07ea34ffce6bb928": "외부 서비스가 이 주소에 접근할 수 있도록 설정 → 공유 및 액세스에서 공개 URL을 설정하거나 터널을 시작하세요.",
   "921e77439f856dd0": "이 컴퓨터만 이 주소를 호출할 수 있습니다. 설정 → 공유 및 액세스에서 공개 URL을 설정하세요.",
   "1a523045037ebfc0": "이 환경의 주소에 접근할 수 있는 곳이면 어디서나 작동합니다(예: Tailscale). 외부 서비스에는 공개 URL을 설정하세요.",
