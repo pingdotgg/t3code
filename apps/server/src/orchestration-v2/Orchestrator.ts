@@ -6259,7 +6259,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : linked;
           const existing = links.find(visible);
           if (existing === undefined) return thread;
-          const watch =
+          let watch =
             command.type === "thread.pull-request-watch.sync"
               ? existing.watch?.startedAt === command.startedAt
                 ? syncedPullRequestWatch(existing.watch, command)
@@ -6313,6 +6313,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     command.until,
                     mergeWaitRunId,
                   );
+          // A remote push may have superseded the previous answer. An unread watch
+          // holds completion and triggers a fresh host read without restarting the watch.
+          if (
+            command.type === "thread.pull-request.watch" &&
+            command.relinkRunId !== undefined &&
+            watch
+          ) {
+            watch = withoutChecksAnswer(watch);
+          }
           if (watch === existing.watch && links === linked) return thread;
           const final =
             command.type === "thread.pull-request-watch.sync" && watch === undefined

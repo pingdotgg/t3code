@@ -945,25 +945,13 @@ const make = Effect.gen(function* () {
 
   const relinkWatched = Effect.fnUntraced(function* (
     thread: OrchestrationV2ThreadShell,
-    link: ThreadPullRequestLink,
+    targets: ReadonlyArray<ResolvedTarget>,
   ) {
-    if (link.watch?.until !== "merged" || thread.activeRunId === null) return;
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
-    if (scope.thread?.threadId !== thread.id || scope.thread.subagent) return;
-    const result = yield* engine
-      .dispatch({
-        type: "thread.pull-request.watch",
-        commandId: yield* commandId("mcp-pr-relink", thread.id),
-        threadId: thread.id,
-        host: link.host,
-        repository: link.repository,
-        number: link.number,
-        watching: true,
-        until: "checks",
-        relinkRunId: thread.activeRunId,
-      })
+    if (scope.thread?.threadId !== thread.id || scope.thread.subagent) return [];
+    return yield* watches
+      .relink(thread, targets)
       .pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError)));
-    return result.storedEvents.length > 0;
   });
 
   const relinkHint = (urls: readonly string[]) =>
@@ -1008,11 +996,11 @@ const make = Effect.gen(function* () {
           threadPullRequestKeysEqual(link, target),
         );
         if (existing && existing.source !== "stack-dismissed") {
-          const released = yield* relinkWatched(thread, existing);
+          const released = yield* relinkWatched(thread, [target]);
           return {
             ...target,
             alreadyLinked: true,
-            ...(released ? { next: relinkHint([target.url]) } : next),
+            ...(released.length ? { next: relinkHint(released) } : next),
           };
         }
         const alreadyLinked = yield* engine
@@ -1052,12 +1040,7 @@ const make = Effect.gen(function* () {
           );
         const fresh = targets.filter((target) => !isLinked(target));
         const alreadyLinked = targets.filter(isLinked);
-        const released: string[] = [];
-        for (const link of visibleThreadPullRequests(links)) {
-          if (alreadyLinked.some((target) => threadPullRequestKeysEqual(link, target))) {
-            if (yield* relinkWatched(thread, link)) released.push(link.url);
-          }
-        }
+        const released = yield* relinkWatched(thread, alreadyLinked);
         yield* Effect.forEach(fresh, (target) =>
           Effect.gen(function* () {
             yield* engine.dispatch({

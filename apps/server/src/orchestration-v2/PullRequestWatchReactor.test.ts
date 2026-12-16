@@ -1261,11 +1261,18 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           dispatchMode: { type: "queue_after_active" },
         });
         const run = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs.at(-1)!;
-        yield* orchestrator.dispatch({
-          type: "thread.pull-request-watch.checks-reopen",
-          commandId: CommandId.make(`${threadId}-push`),
-          threadId,
-        });
+        // A remote push need not reopen checks locally. Both watches still say green.
+        for (const { number, watch } of original) {
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request-watch.sync",
+            commandId: CommandId.make(`${threadId}-previous-${number}`),
+            threadId,
+            ...key,
+            number,
+            startedAt: watch!.startedAt,
+            watch: { ...watch!, headSha: "previous", passed: true, checksPending: false },
+          });
+        }
         if (mode === "renew") yield* own(8, "renew");
         const relink = (number: number, tag: string) =>
           orchestrator.dispatch({
@@ -1316,6 +1323,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           yield* setBackground(false);
         }
         for (const { number } of original) yield* relink(number, "link");
+        for (const link of (yield* shell)!.pullRequests!) {
+          const retained = mode === "monitor" || (mode === "renew" && link.number === 8);
+          assert.equal(link.watch?.checksPending, retained ? false : undefined);
+        }
         const now = yield* DateTime.now;
         yield* eventSink.commitCommand({
           commandId: CommandId.make(`${threadId}-end`),

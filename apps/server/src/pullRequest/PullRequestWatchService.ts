@@ -27,6 +27,7 @@ import {
   threadPullRequestKeyOf,
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
+  visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 
 export class PullRequestWatchFailedError extends Schema.TaggedError<PullRequestWatchFailedError>()(
@@ -59,6 +60,10 @@ export class PullRequestWatchThreadNotFoundError extends Schema.TaggedError<Pull
 export class PullRequestWatchService extends Context.Service<
   PullRequestWatchService,
   {
+    readonly relink: (
+      thread: OrchestrationV2ThreadShell,
+      targets: ReadonlyArray<ResolvedTarget>,
+    ) => Effect.Effect<ReadonlyArray<string>, Orchestrator.OrchestratorV2Error>;
     readonly setWatching: (input: {
       readonly threadId: ThreadId;
       readonly target: PullRequestTarget;
@@ -249,7 +254,36 @@ const make = Effect.gen(function* () {
     };
   }, Effect.scoped);
 
-  return PullRequestWatchService.of({ setWatching });
+  const relink = Effect.fn("PullRequestWatchService.relink")(function* (
+    thread: OrchestrationV2ThreadShell,
+    targets: ReadonlyArray<ResolvedTarget>,
+  ) {
+    const released: string[] = [];
+    if (thread.activeRunId === null || targets.length === 0) return released;
+    for (const link of visibleThreadPullRequests(threadPullRequestsOf(thread))) {
+      if (
+        link.watch?.until !== "merged" ||
+        !targets.some((target) => threadPullRequestKeysEqual(link, target))
+      )
+        continue;
+      const uuid = yield* random.uuidV4().pipe(Effect.orDie);
+      const result = yield* engine.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`server:mcp-pr-relink:${thread.id}:${uuid}`),
+        threadId: thread.id,
+        host: link.host,
+        repository: link.repository,
+        number: link.number,
+        watching: true,
+        until: "checks",
+        relinkRunId: thread.activeRunId,
+      });
+      if (result.storedEvents.length > 0) released.push(link.url);
+    }
+    return released;
+  });
+
+  return PullRequestWatchService.of({ setWatching, relink });
 });
 
 export const layer = Layer.effect(PullRequestWatchService, make);
