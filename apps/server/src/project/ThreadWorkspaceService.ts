@@ -72,7 +72,7 @@ export class ThreadWorkspaceService extends Context.Service<
     }) => Effect.Effect<
       {
         readonly projectId: ProjectId;
-        readonly cwd: string;
+        readonly cwd: string | null;
         readonly movesWhenTurnEnds: boolean;
       },
       ThreadWorkspaceError
@@ -119,6 +119,15 @@ const make = Effect.gen(function* () {
     const token = ++nextDeferredToken;
     deferredTokens.set(threadId, token);
     return token;
+  };
+  const invalidateDeferredToken = (threadId: ThreadId) => {
+    ++nextDeferredToken;
+    deferredTokens.delete(threadId);
+  };
+  const clearDeferredToken = (threadId: ThreadId, token: number) => {
+    if (deferredTokens.get(threadId) === token) {
+      deferredTokens.delete(threadId);
+    }
   };
   const isCurrentDeferredToken = (threadId: ThreadId, token: number) =>
     deferredTokens.get(threadId) === token;
@@ -216,7 +225,7 @@ const make = Effect.gen(function* () {
     "ThreadWorkspaceService.promote",
   )(
     (input) => {
-      issueDeferredToken(input.threadId);
+      invalidateDeferredToken(input.threadId);
       return promoteUnlocked(input.threadId);
     },
     (effect, input) => moves.withLock(input.threadId, effect),
@@ -249,6 +258,7 @@ const make = Effect.gen(function* () {
       Stream.runHead,
       Effect.timeoutOption(DEFERRED_WORKSPACE_WAIT),
       Effect.ignoreCause({ log: true }),
+      Effect.ensuring(Effect.sync(() => clearDeferredToken(threadId, token))),
       Effect.forkIn(layerScope),
     );
   };
@@ -258,7 +268,7 @@ const make = Effect.gen(function* () {
   )(
     function* (input) {
       const { thread, folder, moveSet } = yield* validatePromote(input.threadId);
-      issueDeferredToken(input.threadId);
+      invalidateDeferredToken(input.threadId);
       let selfBusy = false;
       for (const candidate of moveSet.values()) {
         const records = yield* threads
@@ -562,7 +572,7 @@ const make = Effect.gen(function* () {
     "ThreadWorkspaceService.moveWorkspace",
   )(
     function* (input) {
-      issueDeferredToken(input.threadId);
+      invalidateDeferredToken(input.threadId);
       const plan = yield* planMove(input);
       if (plan.blocker !== null) {
         return yield* moveBlockerError(plan.blocker);
@@ -572,6 +582,12 @@ const make = Effect.gen(function* () {
     (effect, input) => moves.withLock(input.threadId, effect),
   );
 
+  const readWorkspaceMoveBlocker = (threadId: ThreadId) =>
+    threads.getThreadRecords(threadId, ["runs", "runtimeRequests"], { turnItemTypes: [] }).pipe(
+      Effect.flatMap(threads.getWorkspaceMoveBlocker),
+      Effect.orElseSucceed(() => null),
+    );
+
   const moveAfterTurnEnds = (
     threadId: ThreadId,
     target: ThreadWorkspaceDestination,
@@ -580,13 +596,14 @@ const make = Effect.gen(function* () {
     const token = issueDeferredToken(threadId);
     const tryMove = Effect.fn("ThreadWorkspaceService.tryDeferredMove")(function* () {
       if (!isCurrentDeferredToken(threadId, token)) return true;
-      const blocker = yield* threads
-        .getThreadRecords(threadId, ["runs", "runtimeRequests"], { turnItemTypes: [] })
-        .pipe(
-          Effect.flatMap(threads.getWorkspaceMoveBlocker),
-          Effect.orElseSucceed(() => null),
-        );
-      if (blocker === "unfinished-work" || blocker === "checkpoint-capture") {
+      let blocker = yield* readWorkspaceMoveBlocker(threadId);
+      while (blocker === "checkpoint-capture") {
+        // Checkpoint capture settles in the outbox after events commit without emitting a later thread event.
+        yield* threads.awaitUnsettledCheckpointCaptures(threadId);
+        if (!isCurrentDeferredToken(threadId, token)) return true;
+        blocker = yield* readWorkspaceMoveBlocker(threadId);
+      }
+      if (blocker === "unfinished-work") {
         return false;
       }
       if (!isCurrentDeferredToken(threadId, token)) return true;
@@ -607,6 +624,7 @@ const make = Effect.gen(function* () {
       Stream.runHead,
       Effect.timeoutOption(DEFERRED_WORKSPACE_WAIT),
       Effect.ignoreCause({ log: true }),
+      Effect.ensuring(Effect.sync(() => clearDeferredToken(threadId, token))),
       Effect.forkIn(layerScope),
     );
   };
@@ -615,7 +633,7 @@ const make = Effect.gen(function* () {
     Effect.fn("ThreadWorkspaceService.moveWorkspaceForAgent")(
       function* (input) {
         const plan = yield* planMove(input);
-        issueDeferredToken(input.threadId);
+        invalidateDeferredToken(input.threadId);
         if (plan.blocker === null) {
           const moved = yield* executePlannedMove(plan);
           return { ...moved, movesWhenTurnEnds: false };
@@ -630,9 +648,13 @@ const make = Effect.gen(function* () {
         const plannedCwd =
           plan.directoryTarget?.type === "project-directory"
             ? plan.directoryTarget.path
-            : (plan.resolvedDirectoryPath ??
-              plan.existingScratchPath ??
-              plan.project.workspaceRoot);
+            : plan.isScratch &&
+                plan.resolvedDirectoryPath === null &&
+                plan.existingScratchPath === null
+              ? null
+              : (plan.resolvedDirectoryPath ??
+                plan.existingScratchPath ??
+                plan.project.workspaceRoot);
         return { projectId: plan.projectId, cwd: plannedCwd, movesWhenTurnEnds: true };
       },
       (effect, input) => moves.withLock(input.threadId, effect),

@@ -299,11 +299,11 @@ version_t3() {
   case "$1" in "$2"/*) ;; *) return 1 ;; esac
   case "${1#"$2"/}" in */*/*) return 1 ;; */t3) return 0 ;; *) return 1 ;; esac
 }
+real_versions_dir="$(CDPATH='' cd -P -- "$versions_dir" 2>/dev/null && pwd || printf '%s' "$versions_dir")"
 slot_empty=true
 if [ -e "${bin_dir}/t3" ] || [ -L "${bin_dir}/t3" ]; then
   slot_empty=false
   owned=false
-  real_versions_dir="$(CDPATH='' cd -P -- "$versions_dir" && pwd)"
   if [ -L "${bin_dir}/t3" ]; then
     existing="$(readlink "${bin_dir}/t3" 2>/dev/null || true)"
     case "$existing" in /*) ;; *) existing="${bin_dir}/${existing}" ;; esac

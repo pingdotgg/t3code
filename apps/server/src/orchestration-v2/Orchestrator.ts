@@ -570,6 +570,7 @@ export interface OrchestratorV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
+  readonly awaitUnsettledCheckpointCaptures: (threadId: ThreadId) => Effect.Effect<void>;
   readonly hasUnreadSteer: (
     threadId: ThreadId,
     messageId: MessageId,
@@ -3936,6 +3937,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       effectOutbox
         .hasUnsettledCheckpointCapture(threadId)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+  );
+
+  const awaitUnsettledCheckpointCaptures = Effect.fn(
+    "Orchestrator.awaitUnsettledCheckpointCaptures",
+  )(
+    function* (threadId: ThreadId) {
+      const effectIds = yield* effectOutbox.listUnsettledCheckpointCaptureEffectIds(threadId);
+      yield* Effect.forEach(effectIds, effectOutbox.awaitSettled, { discard: true });
+    },
+    (effect) => Effect.ignore(effect),
   );
 
   const getWorkspaceMoveBlocker: OrchestratorV2Shape["getWorkspaceMoveBlocker"] = Effect.fn(
@@ -19977,6 +19988,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture,
+    awaitUnsettledCheckpointCaptures,
     hasUnreadSteer: Effect.fn("Orchestrator.hasUnreadSteer")(
       function* (threadId: ThreadId, messageId: MessageId) {
         // The item starts completed. A provider that buffers the steer marks it pending during delivery.

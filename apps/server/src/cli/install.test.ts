@@ -107,8 +107,24 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       });
       assert.isTrue(directory.onPath);
       assert.isUndefined(directory.shadowedBy);
+      const realBinDir = yield* fs.realPath(path.join(root, "bin"));
       const recorded = yield* fs.readFileString(path.join(runtimeDir, "launchers"));
-      assert.equal(recorded, `\n${yield* fs.realPath(path.join(root, "bin"))}/t3\n`);
+      assert.equal(recorded, `\n${realBinDir}/t3\n\n${realBinDir}/mncode\n\n${realBinDir}/mn\n`);
+      assert.equal(
+        yield* fs.readFileString(path.join(realBinDir, "mncode")),
+        posixLauncherScript(executable),
+      );
+      assert.equal(
+        yield* fs.readFileString(path.join(realBinDir, "mn")),
+        posixLauncherScript(executable),
+      );
+      // A foreign alias is left untouched without blocking t3 install.
+      const mncodeAlias = path.join(realBinDir, "mncode");
+      yield* fs.writeFileString(mncodeAlias, "#!/bin/sh\necho custom-mncode\n");
+      yield* provide(installCli());
+      assert.equal(yield* fs.readFileString(mncodeAlias), "#!/bin/sh\necho custom-mncode\n");
+      yield* fs.remove(mncodeAlias);
+      yield* fs.remove(path.join(realBinDir, "mn"));
 
       yield* fs.remove(link);
       yield* fs.writeFileString(link, "#!/bin/sh\n");

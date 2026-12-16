@@ -30,6 +30,7 @@ import {
   type ApplicationStoredEvent,
   CheckpointId,
   CheckpointRef,
+  CheckpointScopeId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -5102,6 +5103,114 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         const movedEvent = yield* Fiber.join(moveCommitted);
         assert.isTrue(Option.isSome(movedEvent));
         assert.equal((yield* shellOf(threadId))?.projectId, projC);
+
+        // Regression: deferred move waits for unsettled checkpoint.capture without requiring another thread event, and scratch returns cwd=null while deferred.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("agent-move-start-turn-checkpoint"),
+          threadId,
+          messageId: MessageId.make("agent-move-msg-checkpoint"),
+          text: "Move after checkpoint settles.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const deferredScratch = yield* workspace.moveWorkspaceForAgent({
+          threadId,
+          target: { type: "scratch" },
+          byOwnAgent: true,
+        });
+        assert.deepEqual(deferredScratch, {
+          projectId: SCRATCH_PROJECT_ID,
+          cwd: null,
+          movesWhenTurnEnds: true,
+        });
+
+        // Supersede with a concrete destination project whose root exists in layerScratchPromotionTest (which stubs folderForThread -> None).
+        const deferredCheckpointMove = yield* workspace.moveWorkspaceForAgent({
+          threadId,
+          target: { type: "project", projectId: projA },
+          byOwnAgent: true,
+        });
+        assert.deepEqual(deferredCheckpointMove, {
+          projectId: projA,
+          cwd: destA,
+          movesWhenTurnEnds: true,
+        });
+
+        const captureEffectId = "effect:checkpoint.capture:agent-move-capture";
+        const { runs: secondRuns } = yield* orchestrator.getThreadProjection(threadId);
+        const secondRun = secondRuns.at(-1)!;
+        const captureNow = yield* DateTime.now;
+        yield* outbox.cancelUnsettled({
+          threadId,
+          effectTypes: ["provider-turn.start", "thread-title.generate"],
+          reason: "turn completed in checkpoint fixture",
+        });
+        yield* outbox.enqueue([
+          {
+            id: captureEffectId,
+            commandId: CommandId.make("agent-move-capture-cmd"),
+            threadId,
+            request: {
+              type: "checkpoint.capture",
+              runId: secondRun.id,
+              scopeId: CheckpointScopeId.make(`thread:${threadId}`),
+            },
+          },
+        ]);
+        let claimedCapture = false;
+        for (let i = 0; i < 10; i++) {
+          const claimed = yield* outbox.claimNext({ workerId: "capture-test-worker" });
+          if (Option.isNone(claimed)) break;
+          if (claimed.value.id === captureEffectId) {
+            claimedCapture = true;
+            break;
+          }
+          yield* outbox.succeed({ effectId: claimed.value.id, workerId: "capture-test-worker" });
+        }
+        assert.isTrue(claimedCapture);
+
+        const checkpointSequence = yield* orchestrator.getThreadEventSequence(threadId);
+        const checkpointMoved = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: checkpointSequence,
+            eventType: "thread.metadata-updated",
+          })
+          .pipe(Stream.runHead, Effect.forkScoped);
+
+        yield* eventSink.writeWithEffects({
+          commandId: CommandId.make("agent-move-complete-turn-before-capture"),
+          events: [
+            {
+              id: EventId.make("agent-move-run-completed-2"),
+              type: "run.updated",
+              threadId,
+              runId: secondRun.id,
+              occurredAt: captureNow,
+              payload: {
+                ...secondRun,
+                status: "completed",
+                startedAt: captureNow,
+                completedAt: captureNow,
+              },
+            },
+          ],
+          effects: [],
+        });
+        yield* Effect.yieldNow;
+        assert.equal((yield* shellOf(threadId))?.projectId, projC);
+
+        assert.isTrue(
+          yield* outbox.succeed({ effectId: captureEffectId, workerId: "capture-test-worker" }),
+        );
+        const movedAfterCapture = yield* Fiber.join(checkpointMoved);
+        assert.isTrue(Option.isSome(movedAfterCapture));
+        assert.equal((yield* shellOf(threadId))?.projectId, projA);
       }).pipe(Effect.scoped),
   );
 

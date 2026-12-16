@@ -85,49 +85,89 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const realVersionsDir = yield* fs
     .realPath(versionsDir)
     .pipe(Effect.orElseSucceed(() => versionsDir));
-  const current = windows
-    ? yield* fs.readFileString(link).pipe(
-        Effect.map(generatedWindowsShimTarget),
-        Effect.flatMap((target) =>
-          target === undefined
-            ? Effect.undefined
-            : fs.realPath(target).pipe(Effect.orElseSucceed(() => target)),
-        ),
-        Effect.option,
-      )
-    : yield* fs.readLink(link).pipe(
-        Effect.flatMap((target) =>
-          fs.realPath(link).pipe(Effect.orElseSucceed(() => path.resolve(binDir, target))),
-        ),
-        // Not a link: the script this command and the install scripts write.
-        Effect.catch(() =>
-          readPosixLauncherTarget(link).pipe(
-            Effect.flatMap((target) =>
-              target === undefined
-                ? Effect.undefined
-                : fs.realPath(target).pipe(Effect.orElseSucceed(() => target)),
+  const checkSlot = Effect.fn("cli.install.checkSlot")(function* (targetPath: string) {
+    const current = windows
+      ? yield* fs.readFileString(targetPath).pipe(
+          Effect.map(generatedWindowsShimTarget),
+          Effect.flatMap((target) =>
+            target === undefined
+              ? Effect.undefined
+              : fs.realPath(target).pipe(Effect.orElseSucceed(() => target)),
+          ),
+          Effect.option,
+        )
+      : yield* fs.readLink(targetPath).pipe(
+          Effect.flatMap((target) =>
+            fs.realPath(targetPath).pipe(Effect.orElseSucceed(() => path.resolve(binDir, target))),
+          ),
+          // Not a link: the script this command and the install scripts write.
+          Effect.catch(() =>
+            readPosixLauncherTarget(targetPath).pipe(
+              Effect.flatMap((target) =>
+                target === undefined
+                  ? Effect.undefined
+                  : fs.realPath(target).pipe(Effect.orElseSucceed(() => target)),
+              ),
             ),
           ),
-        ),
-        Effect.option,
-        Effect.map(Option.filter((target) => target !== undefined)),
-      );
-  // A dangling symlink is occupied too: writing the shim would follow it.
-  const occupied =
-    Option.isSome(current) ||
-    (yield* fs.exists(link)) ||
-    Option.isSome(yield* fs.readLink(link).pipe(Effect.option));
-  if (
-    occupied &&
-    !(
+          Effect.option,
+          Effect.map(Option.filter((target) => target !== undefined)),
+        );
+    // A dangling symlink is occupied too: writing the shim would follow it.
+    const occupied =
+      Option.isSome(current) ||
+      (yield* fs.exists(targetPath)) ||
+      Option.isSome(yield* fs.readLink(targetPath).pipe(Effect.option));
+    const owned =
       Option.isSome(current) &&
       current.value !== undefined &&
       (isVersionExecutable(path, versionsDir, current.value) ||
         isVersionExecutable(path, realVersionsDir, current.value) ||
         // This home's desktop launcher, which install.sh also replaces.
-        current.value === path.join(path.dirname(runtimeDir), "bin", name))
-    )
+        current.value === path.join(path.dirname(runtimeDir), "bin", name));
+    return { occupied, owned };
+  });
+
+  const writeLauncher = Effect.fn("cli.install.writeLauncher")(function* (
+    cmdName: string,
+    targetPath: string,
+    occupied: boolean,
   ) {
+    // An empty spot is created exclusively, so a file that appears after the check above is kept.
+    if (windows) {
+      yield* fs
+        .writeFileString(
+          targetPath,
+          `@echo off\r\n"${executable}" %*`,
+          occupied ? {} : { flag: "wx" },
+        )
+        .pipe(Effect.mapError(failed(`Could not write ${targetPath}.`)));
+    } else {
+      yield* writePosixLauncher({
+        launcher: targetPath,
+        executable,
+        exclusive: !occupied,
+      }).pipe(Effect.mapError(failed(`Could not write ${targetPath}.`)));
+    }
+    const recordedPath = path.join(
+      yield* fs.realPath(binDir).pipe(Effect.orElseSucceed(() => binDir)),
+      cmdName,
+    );
+    yield* recordPinnedRuntimeLauncher({
+      baseDir: path.dirname(runtimeDir),
+      launcher: recordedPath,
+    }).pipe(
+      Effect.catch(() =>
+        Console.error(
+          `Warning: could not record ${recordedPath} in ${path.join(runtimeDir, "launchers")}. Cleanup may remove the version it runs.`,
+        ),
+      ),
+    );
+    return recordedPath;
+  });
+
+  const primary = yield* checkSlot(link);
+  if (primary.occupied && !primary.owned) {
     return yield* new CliInstallError({
       reason: `Another t3 is already at ${link}. Remove it, then run this again.`,
     });
@@ -136,32 +176,17 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   yield* fs
     .makeDirectory(binDir, { recursive: true })
     .pipe(Effect.mapError(failed(`Could not create ${binDir}.`)));
-  // An empty spot is created exclusively, so a file that appears after the check above is kept.
-  if (windows) {
-    yield* fs
-      .writeFileString(link, `@echo off\r\n"${executable}" %*`, occupied ? {} : { flag: "wx" })
-      .pipe(Effect.mapError(failed(`Could not write ${link}.`)));
-  } else {
-    yield* writePosixLauncher({ launcher: link, executable, exclusive: !occupied }).pipe(
-      Effect.mapError(failed(`Could not write ${link}.`)),
-    );
-  }
-
   // Pruning keeps what recorded launchers point at; a background service cannot see binDir otherwise.
-  const recorded = path.join(
-    yield* fs.realPath(binDir).pipe(Effect.orElseSucceed(() => binDir)),
-    name,
-  );
-  yield* recordPinnedRuntimeLauncher({
-    baseDir: path.dirname(runtimeDir),
-    launcher: recorded,
-  }).pipe(
-    Effect.catch(() =>
-      Console.error(
-        `Warning: could not record ${recorded} in ${path.join(runtimeDir, "launchers")}. Cleanup may remove the version it runs.`,
-      ),
-    ),
-  );
+  const recorded = yield* writeLauncher(name, link, primary.occupied);
+
+  for (const aliasBase of ["mncode", "mn"]) {
+    const aliasName = windows ? `${aliasBase}.cmd` : aliasBase;
+    const aliasPath = path.join(binDir, aliasName);
+    const slot = yield* checkSlot(aliasPath);
+    if (!slot.occupied || slot.owned) {
+      yield* writeLauncher(aliasName, aliasPath, slot.occupied);
+    }
+  }
 
   // resolve() drops trailing separators, so `~/.local/bin/` on PATH still matches.
   const normalize = (value: string) =>

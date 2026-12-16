@@ -227,6 +227,29 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
       expect(await NodeFSP.readFile(link, "utf8")).toBe(
         launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3")),
       );
+
+      // Fresh install when t3 is missing while an owned mncode alias symlink already exists must not hit unbound real_versions_dir under set -u.
+      const freshAliasDir = NodePath.join(root, "fresh-alias-bin");
+      await NodeFSP.mkdir(freshAliasDir, { recursive: true });
+      await NodeFSP.symlink(
+        NodePath.join(home, "runtime/versions/1.0.0/t3"),
+        NodePath.join(freshAliasDir, "mncode"),
+      );
+      const freshWithAlias = await installOver({
+        script: "install.sh",
+        home,
+        binDir: freshAliasDir,
+      });
+      expect(freshWithAlias.code, freshWithAlias.output).toBe(0);
+      expect(await NodeFSP.readFile(NodePath.join(freshAliasDir, "t3"), "utf8")).toBe(
+        launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3")),
+      );
+      expect(await NodeFSP.readFile(NodePath.join(freshAliasDir, "mncode"), "utf8")).toBe(
+        launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3")),
+      );
+      expect(await NodeFSP.readFile(NodePath.join(freshAliasDir, "mn"), "utf8")).toBe(
+        launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3")),
+      );
     } finally {
       await NodeFSP.rm(root, { recursive: true, force: true });
     }

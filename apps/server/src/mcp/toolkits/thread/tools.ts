@@ -304,7 +304,7 @@ const ThreadMoveWorkspaceTool = Tool.make("mn_thread_move_workspace", {
   }),
   success: Schema.Struct({
     projectId: ProjectId,
-    cwd: Schema.String,
+    cwd: Schema.NullOr(Schema.String),
     movesWhenTurnEnds: Schema.Boolean,
   }),
 })
