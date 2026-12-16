@@ -527,6 +527,26 @@ import {
   LinearAgentStatus,
   LinearAgentStatusInput,
 } from "./linearAgent.ts";
+import {
+  JiraAgentAccountInput,
+  JiraAgentCheckPublicUrlInput,
+  JiraAgentDeleteRouteInput,
+  JiraAgentError,
+  JiraAgentFindUsersInput,
+  JiraAgentFindUsersResult,
+  JiraAgentListAccountsResult,
+  JiraAgentListProjectsResult,
+  JiraAgentPublicUrlCheckResult,
+  JiraAgentSaveRouteInput,
+  JiraAgentSelectAccountInput,
+  JiraAgentSessionLink,
+  JiraAgentSetEnabledInput,
+  JiraAgentShowWebhookResult,
+  JiraAgentStartTestInput,
+  JiraAgentStatus,
+  JiraAgentStatusInput,
+  JiraAgentWebhookChoiceInput,
+} from "./jiraAgent.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -769,6 +789,23 @@ export const WS_METHODS = {
   linearAgentListTeams: "linearAgent.listTeams",
   linearAgentSaveRoute: "linearAgent.saveRoute",
   linearAgentStartTest: "linearAgent.startTest",
+  jiraAgentSubscribeStatus: "jiraAgent.subscribeStatus",
+  jiraAgentSubscribeSessions: "jiraAgent.subscribeSessions",
+  jiraAgentCheckPublicUrl: "jiraAgent.checkPublicUrl",
+  jiraAgentListAccounts: "jiraAgent.listAccounts",
+  jiraAgentSelectAccount: "jiraAgent.selectAccount",
+  jiraAgentReconnect: "jiraAgent.reconnect",
+  jiraAgentRemoveAccount: "jiraAgent.removeAccount",
+  jiraAgentSetEnabled: "jiraAgent.setEnabled",
+  jiraAgentRegisterWebhook: "jiraAgent.registerWebhook",
+  jiraAgentShowWebhook: "jiraAgent.showWebhook",
+  jiraAgentChooseWebhook: "jiraAgent.chooseWebhook",
+  jiraAgentRemoveWebhook: "jiraAgent.removeWebhook",
+  jiraAgentListProjects: "jiraAgent.listProjects",
+  jiraAgentSaveRoute: "jiraAgent.saveRoute",
+  jiraAgentDeleteRoute: "jiraAgent.deleteRoute",
+  jiraAgentFindUsers: "jiraAgent.findUsers",
+  jiraAgentStartTest: "jiraAgent.startTest",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2753,6 +2790,112 @@ const WsLinearAgentStartTestRpc = Rpc.make(WS_METHODS.linearAgentStartTest, {
   error: LinearAgentRpcError,
 });
 
+const JiraAgentRpcError = Schema.Union([JiraAgentError, EnvironmentAuthorizationError]);
+
+const WsJiraAgentSubscribeStatusRpc = Rpc.make(WS_METHODS.jiraAgentSubscribeStatus, {
+  payload: JiraAgentStatusInput,
+  success: JiraAgentStatus,
+  error: JiraAgentRpcError,
+  stream: true,
+});
+
+const WsJiraAgentSubscribeSessionsRpc = Rpc.make(WS_METHODS.jiraAgentSubscribeSessions, {
+  payload: JiraAgentStatusInput,
+  success: Schema.Array(JiraAgentSessionLink),
+  error: JiraAgentRpcError,
+  stream: true,
+});
+
+const WsJiraAgentCheckPublicUrlRpc = Rpc.make(WS_METHODS.jiraAgentCheckPublicUrl, {
+  payload: JiraAgentCheckPublicUrlInput,
+  success: JiraAgentPublicUrlCheckResult,
+  error: JiraAgentRpcError,
+});
+
+const WsJiraAgentListAccountsRpc = Rpc.make(WS_METHODS.jiraAgentListAccounts, {
+  payload: JiraAgentStatusInput,
+  success: JiraAgentListAccountsResult,
+  error: JiraAgentRpcError,
+});
+
+const WsJiraAgentSelectAccountRpc = Rpc.make(WS_METHODS.jiraAgentSelectAccount, {
+  payload: JiraAgentSelectAccountInput,
+  success: JiraAgentStatus,
+  error: JiraAgentRpcError,
+});
+
+const WsJiraAgentReconnectRpc = Rpc.make(WS_METHODS.jiraAgentReconnect, {
+  payload: JiraAgentAccountInput,
+  success: JiraAgentStatus,
+  error: JiraAgentRpcError,
+});
+
+const WsJiraAgentRemoveAccountRpc = Rpc.make(WS_METHODS.jiraAgentRemoveAccount, {
+  payload: JiraAgentAccountInput,
+  success: JiraAgentStatus,
+  error: JiraAgentRpcError,
+});
+
+const WsJiraAgentSetEnabledRpc = Rpc.make(WS_METHODS.jiraAgentSetEnabled, {
+  payload: JiraAgentSetEnabledInput,
+  success: JiraAgentStatus,
+  error: JiraAgentRpcError,
+});
+
+const WsJiraAgentRegisterWebhookRpc = Rpc.make(WS_METHODS.jiraAgentRegisterWebhook, {
+  payload: JiraAgentAccountInput,
+  success: JiraAgentStatus,
+  error: JiraAgentRpcError,
+});
+
+const WsJiraAgentShowWebhookRpc = Rpc.make(WS_METHODS.jiraAgentShowWebhook, {
+  payload: JiraAgentAccountInput,
+  success: JiraAgentShowWebhookResult,
+  error: JiraAgentRpcError,
+});
+
+const WsJiraAgentChooseWebhookRpc = Rpc.make(WS_METHODS.jiraAgentChooseWebhook, {
+  payload: JiraAgentWebhookChoiceInput,
+  success: JiraAgentStatus,
+  error: JiraAgentRpcError,
+});
+
+const WsJiraAgentRemoveWebhookRpc = Rpc.make(WS_METHODS.jiraAgentRemoveWebhook, {
+  payload: JiraAgentAccountInput,
+  success: JiraAgentStatus,
+  error: JiraAgentRpcError,
+});
+
+const WsJiraAgentListProjectsRpc = Rpc.make(WS_METHODS.jiraAgentListProjects, {
+  payload: JiraAgentAccountInput,
+  success: JiraAgentListProjectsResult,
+  error: JiraAgentRpcError,
+});
+
+const WsJiraAgentSaveRouteRpc = Rpc.make(WS_METHODS.jiraAgentSaveRoute, {
+  payload: JiraAgentSaveRouteInput,
+  success: JiraAgentStatus,
+  error: JiraAgentRpcError,
+});
+
+const WsJiraAgentDeleteRouteRpc = Rpc.make(WS_METHODS.jiraAgentDeleteRoute, {
+  payload: JiraAgentDeleteRouteInput,
+  success: JiraAgentStatus,
+  error: JiraAgentRpcError,
+});
+
+const WsJiraAgentFindUsersRpc = Rpc.make(WS_METHODS.jiraAgentFindUsers, {
+  payload: JiraAgentFindUsersInput,
+  success: JiraAgentFindUsersResult,
+  error: JiraAgentRpcError,
+});
+
+const WsJiraAgentStartTestRpc = Rpc.make(WS_METHODS.jiraAgentStartTest, {
+  payload: JiraAgentStartTestInput,
+  success: JiraAgentStatus,
+  error: JiraAgentRpcError,
+});
+
 const WsPipelinesSubscribeRpc = Rpc.make(WS_METHODS.pipelinesSubscribe, {
   payload: PipelineListInput,
   success: PipelineListResult,
@@ -3049,6 +3192,23 @@ export const WsRpcGroup = RpcGroup.make(
   WsLinearAgentListTeamsRpc,
   WsLinearAgentSaveRouteRpc,
   WsLinearAgentStartTestRpc,
+  WsJiraAgentSubscribeStatusRpc,
+  WsJiraAgentSubscribeSessionsRpc,
+  WsJiraAgentCheckPublicUrlRpc,
+  WsJiraAgentListAccountsRpc,
+  WsJiraAgentSelectAccountRpc,
+  WsJiraAgentReconnectRpc,
+  WsJiraAgentRemoveAccountRpc,
+  WsJiraAgentSetEnabledRpc,
+  WsJiraAgentRegisterWebhookRpc,
+  WsJiraAgentShowWebhookRpc,
+  WsJiraAgentChooseWebhookRpc,
+  WsJiraAgentRemoveWebhookRpc,
+  WsJiraAgentListProjectsRpc,
+  WsJiraAgentSaveRouteRpc,
+  WsJiraAgentDeleteRouteRpc,
+  WsJiraAgentFindUsersRpc,
+  WsJiraAgentStartTestRpc,
   WsPipelinesSubscribeRpc,
   WsPipelinesUpsertRpc,
   WsPipelinesDeleteRpc,

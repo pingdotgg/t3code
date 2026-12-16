@@ -15,6 +15,14 @@
       "types": "./src/searchQueryHistory.ts",
       "default": "./src/searchQueryHistory.ts"
     },
+    "./jira-agent": {
+      "types": "./src/jiraAgent/atoms.ts",
+      "default": "./src/jiraAgent/atoms.ts"
+    },
+    "./jira-agent/presentation": {
+      "types": "./src/jiraAgent/presentation.ts",
+      "default": "./src/jiraAgent/presentation.ts"
+    },
     "./linear-agent": {
       "types": "./src/linearAgent/atoms.ts",
       "default": "./src/linearAgent/atoms.ts"

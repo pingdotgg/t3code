@@ -433,7 +433,7 @@ describe("JiraIssueTracker", () => {
         const { tracker, requests } = fakeJira({
           "GET /rest/api/3/issue/HELP-3": () =>
             issue("HELP-3", { project: { key: "HELP", projectTypeKey: "service_desk" } }),
-          "POST /rest/api/3/issue/HELP-3/comment": () => ({}),
+          "POST /rest/api/3/issue/HELP-3/comment": () => ({ id: "900" }),
         });
         const api = yield* tracker;
         const help = { ...target, scope: "HELP", key: "HELP-3" };
@@ -504,7 +504,7 @@ describe("JiraIssueTracker", () => {
           "POST /jira/rest/api/2/issue": () => ({ key: "ENG-3" }),
           "GET /jira/rest/api/2/issue/HELP-3": () =>
             issue("HELP-3", { project: { key: "HELP", projectTypeKey: "service_desk" } }),
-          "POST /jira/rest/api/2/issue/HELP-3/comment": () => ({}),
+          "POST /jira/rest/api/2/issue/HELP-3/comment": () => ({ id: "900" }),
         },
         { token: "pat", fields: { site: "https://jira.acme.test/jira/browse/ENG-1", email: "-" } },
       );

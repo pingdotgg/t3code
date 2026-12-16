@@ -2,8 +2,6 @@
  * The facade over the Linear agent that RPC, CLI, HTTP and MCP use: the status the wizard and
  * Settings render, and every setup mutation. Mutations refuse while a managed policy forbids it.
  */
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- The public URL self-test needs a nonce and an HMAC.
-import * as NodeCrypto from "node:crypto";
 import {
   LINEAR_AGENT_NEW_APP_URL,
   LINEAR_AGENT_PING_PATH,
@@ -30,7 +28,6 @@ import {
   LinearAgentApi,
   type LinearAgentApiError,
 } from "@t3tools/issue-tracker-linear/server/LinearAgentApi";
-import { normalizePublicUrl } from "@t3tools/shared/publicUrl";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -43,9 +40,10 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { HttpClient } from "effect/http";
 
-import * as ManagedLimits from "../policy/managedLimits.ts";
+import * as PublicUrlCheck from "../issueAgent/publicUrlCheck.ts";
+import * as IssueAgentPolicy from "../issueAgent/policyBlock.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PublicAccess from "../publicAccess/PublicAccess.ts";
 import { response as responseActivity, thought as thoughtActivity } from "./activityMapping.ts";
@@ -55,9 +53,6 @@ import * as LinearAgentStore from "./LinearAgentStore.ts";
 import { armTestProgress, patchTestProgress, readTestProgress } from "./testProgress.ts";
 
 const DEFAULT_APP_NAME = "J4 Code";
-const PING_TIMEOUT = "10 seconds";
-/** A ping answer is a few dozen bytes; whatever sends more is not this server. */
-const PING_MAX_BYTES = 4_096;
 /** A connected workspace that never delivered a webhook this long after install is suspicious. */
 const FIRST_DELIVERY_GRACE_MS = 10 * 60_000;
 const TEST_GRACE_MS = 2 * 60_000;
@@ -77,91 +72,28 @@ const encodeCheck = Schema.encodeSync(Schema.fromJsonString(LinearAgentPublicUrl
 const decodeCheck = Schema.decodeUnknownOption(
   Schema.fromJsonString(LinearAgentPublicUrlCheckResult),
 );
-const PingBody = Schema.Struct({ proof: Schema.String });
-const decodePing = Schema.decodeUnknownOption(Schema.fromJsonString(PingBody));
 const statusEquivalence = Schema.toEquivalence(LinearAgentStatus);
 
-// Per process: another J4 server behind the same tunnel cannot answer for this one.
-const PING_KEY = NodeCrypto.randomBytes(32);
-
-/** What this server answers to a self-test nonce. */
-export const pingProof = (nonce: string) =>
-  NodeCrypto.createHmac("sha256", PING_KEY).update(nonce).digest("hex");
+export const pingProof = PublicUrlCheck.pingProof;
 
 const fail = (code: LinearAgentError["code"], message: string) =>
   new LinearAgentError({ code, message });
 
 const isoNow = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 
-export interface PolicyBlock {
-  readonly organization: string;
-  readonly reason: string;
-  readonly code: NonNullable<LinearAgentStatus["blockedReasonCode"]>;
-}
+export type PolicyBlock = IssueAgentPolicy.PolicyBlock<"linear-agent">;
 
 /** Why the managed policy forbids the Linear agent, or null. public access and webhooks both matter. */
-export function policyBlock(
+export const policyBlock = (
   policy: Pick<ManagedPolicy.ManagedPolicy["Service"], "document">,
-): PolicyBlock | null {
-  const linear = ManagedPolicy.deniedBy(policy, "linearAgent");
-  if (linear !== undefined) {
-    return { organization: linear, reason: "the Linear agent is off", code: "linear-agent" };
-  }
-  const organization = policy.document?.organization;
-  if (organization !== undefined && !ManagedLimits.allowsPublicAccess(policy)) {
-    return { organization, reason: "public access is off", code: "public-access" };
-  }
-  const webhooks = ManagedPolicy.deniedBy(policy, "webhookTasks");
-  if (webhooks !== undefined) {
-    return { organization: webhooks, reason: "webhooks are off", code: "webhook-tasks" };
-  }
-  return null;
-}
+): PolicyBlock | null =>
+  IssueAgentPolicy.policyBlock(policy, {
+    capability: "linearAgent",
+    name: "the Linear agent",
+    code: "linear-agent",
+  });
 
-export const blockedMessage = (block: PolicyBlock) => `Blocked by ${block.organization} policy`;
-
-const describeError = (error: unknown): string => {
-  const parts: Array<string> = [];
-  let current: unknown = error;
-  for (let depth = 0; depth < 4 && current !== undefined && current !== null; depth += 1) {
-    if (typeof current === "object") {
-      if ("message" in current) parts.push(String(current.message));
-      current = "cause" in current ? current.cause : undefined;
-    } else {
-      parts.push(String(current));
-      break;
-    }
-  }
-  return parts.join(" ").toLowerCase();
-};
-
-const classifyFailure = (error: unknown): LinearAgentPublicUrlCheckResult["failure"] => {
-  if (typeof error === "object" && error !== null && "_tag" in error) {
-    if (error._tag === "TimeoutError") return "timeout";
-  }
-  const text = describeError(error);
-  if (/enotfound|eai_again|getaddrinfo|dns/u.test(text)) return "dns";
-  if (/cert|tls|ssl|self.signed|unable to verify/u.test(text)) return "tls";
-  if (/timeout|timed out/u.test(text)) return "timeout";
-  return "unreachable";
-};
-
-const failureMessage = (failure: NonNullable<LinearAgentPublicUrlCheckResult["failure"]>) => {
-  switch (failure) {
-    case "invalid":
-      return "That is not a usable URL.";
-    case "dns":
-      return "The name does not resolve. Check the spelling and your DNS record.";
-    case "tls":
-      return "The TLS certificate was refused. Use a certificate from a public authority.";
-    case "timeout":
-      return "The host did not answer in time. Check the tunnel or port forwarding.";
-    case "unreachable":
-      return "The host could not be reached. Check that the tunnel or port forwarding is up.";
-    case "other-host":
-      return "Something answered, but it is not this server. Check where the URL points.";
-  }
-};
+export const blockedMessage = IssueAgentPolicy.blockedMessage;
 
 const toLink = (row: LinearAgentStore.SessionRow): LinearAgentSessionLink => ({
   sessionId: row.sessionId,
@@ -533,66 +465,20 @@ const make = Effect.gen(function* () {
     if (!hadToken) yield* notifyChanged;
     // Only the effective address: a client never makes this server fetch an origin it names.
     const target = Option.getOrElse(yield* resolveBase, () => "");
-    const startedAt = yield* Clock.currentTimeMillis;
-    const checkedAt = isoNow(startedAt) as LinearAgentPublicUrlCheckResult["checkedAt"];
-    const result = (
-      fields: Pick<
-        LinearAgentPublicUrlCheckResult,
-        "url" | "ok" | "failure" | "warning" | "latencyMs"
-      >,
-    ): LinearAgentPublicUrlCheckResult => ({
-      ...fields,
-      checkedAt,
-      message: fields.failure === null ? null : failureMessage(fields.failure),
+    const probe = yield* PublicUrlCheck.probePublicUrl({
+      httpClient,
+      target,
+      pingPath: LINEAR_AGENT_PING_PATH,
+      insecureWarning: "http is not encrypted. Linear may refuse it.",
     });
-    const normalized = normalizePublicUrl(target);
-    if (!normalized.ok) {
-      return {
-        ...result({ url: target, ok: false, failure: "invalid", warning: null, latencyMs: null }),
-        message: normalized.reason,
-      };
-    }
-    const warning = normalized.insecure ? "http is not encrypted. Linear may refuse it." : null;
-    const nonce = NodeCrypto.randomBytes(12).toString("hex");
-    const response = yield* HttpClientRequest.get(
-      `${normalized.url}${LINEAR_AGENT_PING_PATH}`,
-    ).pipe(
-      HttpClientRequest.setUrlParam("nonce", nonce),
-      httpClient.execute,
-      Effect.flatMap((res) => {
-        // A redirect (not followed) or an error page is something other than this server.
-        if (res.status !== 200) return Effect.succeed(null);
-        let size = 0;
-        return res.stream.pipe(
-          Stream.takeUntil((chunk) => (size += chunk.length) > PING_MAX_BYTES),
-          Stream.runCollect,
-          Effect.map((chunks) =>
-            size > PING_MAX_BYTES ? null : Buffer.concat(Array.from(chunks)).toString("utf8"),
-          ),
-          Effect.orElseSucceed(() => null),
-        );
-      }),
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      Effect.timeout(PING_TIMEOUT),
-      Effect.result,
-    );
-    const finishedAt = yield* Clock.currentTimeMillis;
-    const latencyMs = Math.max(0, finishedAt - startedAt);
-    const checked =
-      response._tag === "Failure"
-        ? result({
-            url: normalized.url,
-            ok: false,
-            failure: classifyFailure(response.failure),
-            warning,
-            latencyMs: null,
-          })
-        : response.success !== null &&
-            Option.exists(decodePing(response.success), (body) => body.proof === pingProof(nonce))
-          ? result({ url: normalized.url, ok: true, failure: null, warning, latencyMs })
-          : result({ url: normalized.url, ok: false, failure: "other-host", warning, latencyMs });
+    const { startedAtMs, ...fields } = probe;
+    const checked: LinearAgentPublicUrlCheckResult = {
+      ...fields,
+      checkedAt: isoNow(startedAtMs) as LinearAgentPublicUrlCheckResult["checkedAt"],
+    };
+    if (probe.failure === "invalid") return checked;
     // The address may have changed while the check ran; a check of the old one is not kept.
-    if (Option.getOrNull(yield* resolveBase) === normalized.url) {
+    if (Option.getOrNull(yield* resolveBase) === probe.url) {
       yield* store.setConfig(CONFIG.publicUrlCheck, encodeCheck(checked));
     }
     return checked;
