@@ -817,6 +817,8 @@ export interface ProjectionStoreV2Shape {
     options?: {
       /** Limits catch-up scans to active listed threads that may be live or completed after this UTC ISO cutoff, plus live subagent children. */
       readonly completedAfter?: string;
+      /** Also returns unsettled results completed after this UTC ISO cutoff, and future snoozes. */
+      readonly retainedResultsAfter?: string;
     },
   ) => Effect.Effect<
     { readonly threads: ReadonlyArray<AgentAwarenessThread> },
@@ -12627,6 +12629,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         threadId?: ThreadId,
         options?: {
           readonly completedAfter?: string;
+          readonly retainedResultsAfter?: string;
         },
       ) {
         const { threadRows, providerThreadRows, pendingTurnItemRows } = yield* sql.withTransaction(
@@ -12643,6 +12646,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE ${activeListedShellSql}
                   AND (
                     ${mayBeLiveSql}
+                    OR (${options.retainedResultsAfter !== undefined}
+                      AND (
+                        ${indexedField("$.snoozedUntil")} > ${completedAfter}
+                        -- Matches projectThreadAwarenessV2: only settling a result removes it.
+                        OR (COALESCE(${indexedField("$.settledOverride")}, '') <> 'settled'
+                          AND EXISTS (
+                            SELECT 1 FROM orchestration_v2_projection_runs r
+                            WHERE r.thread_id = t.thread_id
+                              AND r.completed_at IS NOT NULL
+                              AND r.completed_at > ${options.retainedResultsAfter ?? ""}
+                              AND r.status NOT IN ('queued', 'cancelled')
+                          ))
+                      )
+                    )
                     OR EXISTS (
                       SELECT 1 FROM orchestration_v2_projection_runs r
                       WHERE r.thread_id = t.thread_id
