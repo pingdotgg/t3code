@@ -560,10 +560,12 @@ function wordEndAt(text: string, word: string, at: number): number {
     if (!COMBINING_ACCENT.test(text[end]!)) afterLetter = ALPHANUMERIC.test(text[end]!);
     end++;
     // The query composes "ト\u3099" to "ド" before folding. Consume the mark only
-    // for pairs that actually compose, keeping the highlight in source offsets.
+    // for pairs that actually compose, keeping the highlight in source offsets. A mark
+    // the query holds next is its own: halfwidth "ｶ" folds to "カ" but never composed.
     if (
       end < text.length &&
       KANA_VOICING_MARK.test(text[end]!) &&
+      word[index + 1] !== text[end] &&
       text.slice(end - 1, end + 1).normalize("NFC").length === 1
     ) {
       end++;

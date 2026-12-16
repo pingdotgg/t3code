@@ -409,12 +409,17 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(scoreSearchTerms(foldSearchQuery("deploy"), ["De\u0301ploy"])?.ranges).toEqual([
       { start: 0, end: "De\u0301ploy".length },
     ]);
-    const kana = "パッケージ".normalize("NFD");
-    for (const query of ['"パッケージ"', "パッケージ"]) {
-      expect(search(query, thread(kana))).toMatchObject({
-        quality: 1.5,
-        ranges: [{ start: 0, end: kana.length }],
-      });
+    // Halfwidth "ｶ" folds to "カ" but never composes with its mark, so the query keeps it.
+    for (const [title, typed] of [
+      ["パッケージ".normalize("NFD"), "パッケージ"],
+      ["ｶ゙イド", "ｶ゙イド"],
+    ] as const) {
+      for (const query of [`"${typed}"`, typed]) {
+        expect(search(query, thread(title))).toMatchObject({
+          quality: 1.5,
+          ranges: [{ start: 0, end: title.length }],
+        });
+      }
     }
     const nfcPrefix = search("cafe", thread("Caféteria"));
     expect(search("cafe", thread("Cafe\u0301teria"))).toMatchObject({
