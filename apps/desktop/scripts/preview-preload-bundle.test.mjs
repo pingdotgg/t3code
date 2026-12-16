@@ -72,7 +72,7 @@ it("gives the page's world a function that runs without the preload's scope", as
 });
 
 it("gives the page's world the chrome object Google's sign-in expects of Chrome", async () => {
-  const execution = await pageWorldExecution("preview-chrome-preload");
+  const execution = await pageWorldExecution("preview-session-preload");
 
   const page = new JSDOM("<!doctype html>", { runScripts: "outside-only" });
   NodeVM.runInContext(`(${execution.func})()`, page.getInternalVMContext());

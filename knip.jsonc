@@ -100,7 +100,7 @@
         "src/serverCompileCache.ts!",
         "src/main.ts!",
         "src/preload.ts!",
-        "src/preview-chrome-preload.ts!",
+        "src/preview-session-preload.ts!",
         "src/preview-pick-preload.ts!",
         "src/preview-pip-preload.ts!",
         "src/mac-permission-preload.ts!",

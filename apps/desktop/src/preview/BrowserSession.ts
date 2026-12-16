@@ -725,7 +725,7 @@ ${{ url: truncateForPrompt(url) }}`),
           // A Chrome User-Agent with Electron's empty `chrome` object fails Google's sign-in check.
           browserSession.registerPreloadScript({
             type: "frame",
-            filePath: environment.previewChromePreloadPath,
+            filePath: environment.previewSessionPreloadPath,
           });
           // Each session has its own dictionaries; the app window's follow the OS the same way.
           if (platform !== "darwin") {

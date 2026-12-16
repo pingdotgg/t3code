@@ -104,7 +104,7 @@ const layerDialog = Layer.succeed(ElectronDialog.ElectronDialog, {
 const layerEnvironment = Layer.succeed(
   DesktopEnvironment.DesktopEnvironment,
   DesktopEnvironment.DesktopEnvironment.of({
-    previewChromePreloadPath: "/app/preview-chrome-preload.cjs",
+    previewSessionPreloadPath: "/app/preview-session-preload.cjs",
   } as DesktopEnvironment.DesktopEnvironment["Service"]),
 );
 const layer = BrowserSession.layer.pipe(

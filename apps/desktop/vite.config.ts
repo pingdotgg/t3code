@@ -192,7 +192,7 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
-      entry: ["src/preview-chrome-preload.ts"],
+      entry: ["src/preview-session-preload.ts"],
     },
     {
       // Sandboxed preloads must be self-contained, without shared runtime chunks.
