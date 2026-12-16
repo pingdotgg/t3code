@@ -1,3 +1,5 @@
+import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
+
 const PDF_PAGE_GAP = 16;
 export const PDF_MIN_ZOOM = 0.25;
 export const PDF_MAX_ZOOM = 3;
@@ -88,6 +90,7 @@ export function pdfPageText(
 // thread does.
 function foldPdfFindCharacters(text: string) {
   return text
+    .normalize("NFC")
     .toLowerCase()
     .replace(/i\u0307/g, "i")
     .replace(/ς/g, "σ")
@@ -167,11 +170,11 @@ export function pdfFindMatchRuns(runs: readonly string[], query: string) {
   const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
   const hits = runs.map(() => false);
   if (!needle.trim()) return hits;
-  for (
-    let match = text.indexOf(needle);
-    match !== -1;
-    match = text.indexOf(needle, match + needle.length)
-  )
-    for (let index = match; index < match + needle.length; index++) hits[owner[index]!] = true;
+  // A letter and its accent can land in separate runs, so a match can be longer than the query.
+  const lengths: number[] = [];
+  const offsets = findThreadSearchOccurrences(text, needle, lengths);
+  for (const [i, start] of offsets.entries()) {
+    for (let index = start; index < start + lengths[i]!; index++) hits[owner[index]!] = true;
+  }
   return hits;
 }
