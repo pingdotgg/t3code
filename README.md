@@ -31,7 +31,7 @@ DIGIMONDO GmbH maintains it. Upstream is merged in every week.
 - **Host capacity.** New turns wait in a queue while the machine has no headroom.
 - **HTML full screen.** A chat link to an `.html` file opens full screen.
 - **No telemetry.** No product analytics, tracing or crash reports leave the app.
-- **No hosted relay.** Builds ship without upstream's tunnel service. Connect remote devices over your local network or Tailscale.
+- **No hosted relay.** Builds ship without upstream's tunnel service. Connect remote devices over your local network or Tailscale, or set a public URL and optionally a tunnel helper: see [Expose this host](./docs/user/expose-host.md).
 
 ## Install
 
@@ -44,6 +44,7 @@ J4 Code needs one agent that is installed and signed in. For example, install [C
 The [docs](./docs/README.md) come from upstream and are merged with it, so they say "T3 Code" where the app says "J4 Code". Their install pages describe upstream's own downloads; for J4 Code use the release notes instead.
 
 - [Remote access from a phone or another machine](./docs/user/remote-access.md)
+- [Expose this host to the internet](./docs/user/expose-host.md)
 - [Permission modes](./docs/user/permission-modes.md)
 - [Source control and issue trackers](./docs/user/source-control.md)
 - [Pipelines](./docs/user/pipelines.md)
@@ -59,6 +60,6 @@ Problems with J4 Code belong in this repository. Please don't report them to ups
 
 The source code is licensed under the [MIT License](./LICENSE).
 
-That license does not cover T3 Tools, Inc.'s trademarks. "T3 Code", "T3 Connect", "T3 Tools", the T3 wordmark, logos and application icons belong to T3 Tools, Inc.; see upstream's [TRADEMARK.md](./TRADEMARK.md). The T3 brand files are still in this source tree because it tracks upstream. J4 Code's releases replace them with its own name and icons at build time and fail the build if a T3 mark would ship.
+That license does not cover T3 Tools, Inc.'s trademarks. "T3 Code", "T3 Tools", the T3 wordmark, logos and application icons belong to T3 Tools, Inc.; see upstream's [TRADEMARK.md](./TRADEMARK.md). The T3 brand files are still in this source tree because it tracks upstream. J4 Code's releases replace them with its own name and icons at build time and fail the build if a T3 mark would ship.
 
 If you fork J4 Code and publish it, use your own name and icons for it as well.

@@ -156,7 +156,8 @@ function summarizeLimits(
     providers,
     updates,
   } = document.limits ?? {};
-  const connect = ManagedLimits.allowsConnect({ document });
+  // The summary field keeps its wire name; it now means public access.
+  const connect = ManagedLimits.allowsPublicAccess({ document });
   return {
     ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
     ...(clients === undefined ? {} : { clients }),

@@ -2678,9 +2678,6 @@
   "01072a167f10eb08": "Komprimerar…",
   "cd7b04b6cf312a8e": "Komprimerades automatiskt innan cachen gick ut",
   "29996e99c60908c9": "Kontexten komprimerades före sändning",
-  "b4dc01021faf4127": "Länka den här miljön till T3 Connect för en publik URL.",
-  "c197c95f5ed66584": "Bara den här datorn kan anropa den här adressen. Länka T3 Connect för en publik URL.",
-  "656bc2938fa43ab7": "Fungerar där den här miljöns adress kan nås, till exempel via Tailscale eller din egen proxy. Länka T3 Connect för en publik URL.",
   "50bf2c8a1914d74d": "Inte längre registrerat på den här servern",
   "ff740b9a85183f7a": "Körs som en del av andra arbetsflöden",
   "3a22d6e521b377c5": "Startas manuellt",
@@ -24113,7 +24110,10 @@
   "3c108ab0412f14e0": [["tracker"], "-ärende, ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Ögonblicksbild från när det bifogades; senare ändringar i ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " ingår inte."
   ],
   "5c6d2bdababdf950": ["Okända variabler lämnas tomma: ", ["variables"]],
@@ -24121,11 +24121,52 @@
   "4841c359c0d32f00": ["Tom: ", ["tracker"], "s eget grennamn"],
   "ec57cbdf4e7a70fd": ["Tom: ", ["template"]],
   "f1731333328dc006": "Grennamn från ärenden",
-  "502afcff4f953ecb": ["Till exempel ", { "i": 1, "v": "v" }],
+  "502afcff4f953ecb": [
+    "Till exempel ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "059ca9b9b1bf48b1": [
     "Grenen som Start chat och Run pipeline skapar från ett ärende. Variabler:",
     " ",
-    { "i": 1, "v": "v" }
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
-  "d7a973bd7ad555e8": "ärende gren namn mall start chat run pipeline linear jira github"
+  "d7a973bd7ad555e8": "ärende gren namn mall start chat run pipeline linear jira github",
+  "07ea34ffce6bb928": "Ange en offentlig URL eller starta en tunnel i Inställningar → Delning och åtkomst så att externa tjänster når den här adressen.",
+  "921e77439f856dd0": "Bara den här datorn kan anropa den här adressen. Ange en offentlig URL i Inställningar → Delning och åtkomst.",
+  "1a523045037ebfc0": "Fungerar överallt där den här miljöns adress kan nås, till exempel via Tailscale. Ange en offentlig URL för externa tjänster.",
+  "1f0691bd4fff8c78": "Offentlig åtkomst",
+  "de065b26b3fbf0ff": "Tailscale Funnel",
+  "18d704f379fc1e76": "zrok",
+  "ead52ef9a15beecd": "ngrok",
+  "301de55e96a5000f": "cloudflared",
+  "6196ed86970fdc02": ["Startar ", ["provider"], "…"],
+  "3a4aa2530ed8abba": [["provider"], " misslyckades: ", ["error"]],
+  "68e532e9a48f99b6": ["Kommandot ", ["provider"], " är inte installerat på den här datorn."],
+  "27100ae53c4f7802": "Adressen som andra enheter och webhook-avsändare använder för att nå den här datorn utanför ditt nätverk.",
+  "eb5335502063224c": "Offentlig adress",
+  "c2bb7bdea2c7834c": [["organization"], "s policy tillåter inte offentlig åtkomst."],
+  "e96ae5c71eadd36c": "Egen URL",
+  "cda9f0dad3bbf130": "Tunnel",
+  "5a534074706292c8": "När en omvänd proxy eller din egen tunnel redan vidarebefordrar till den här datorn.",
+  "379dbacf4974b6d1": "Offentlig URL",
+  "99bbd65be2ce941d": "T3 Code startar leverantörens kommandoradsverktyg åt dig. Installera det först.",
+  "c14630c4226b7dc5": "Tunnelleverantör",
+  "fabcff1ff0bcacc5": "Reserverat delningsnamn",
+  "1b2c7d1a1a0b0f08": "Statisk domän",
+  "4e01bda2d24c108c": "Valfritt. En reserverad zrok-delning behåller samma URL mellan omstarter.",
+  "d55eb2797872cceb": "Valfritt. En statisk ngrok-domän behåller samma URL mellan omstarter.",
+  "9ed14e710f23028a": "Funnel-port",
+  "d38a7b040f9acfae": "Tailscale Funnel serverar HTTPS på port 443, 8443 eller 10000.",
+  "66496eaeeae5e720": "Kopiera offentlig URL",
+  "cae7801f15290072": "Ange en absolut http(s)-adress utan sökväg, till exempel https://hooks.example.com.",
+  "02b86c3d4b149867": "Den här adressen använder http://, så kopplingsuppgifter skickas okrypterade.",
+  "589a0bdfa1ea09ac": "Utan ett reserverat namn ändras den här URL:en varje gång tunneln startar, så den passar inte för webhooks.",
+  "b848773fd942cc02": "Installera",
+  "fdef8400d13eb7f4": "offentlig url tunnel tailscale funnel zrok ngrok cloudflared webhook kopplingslänk internet utifrån adress"
 }

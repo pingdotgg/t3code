@@ -1663,6 +1663,16 @@ const SETTINGS_SEARCH_ITEMS = [
     cloudOnly: true,
   },
   {
+    id: "public-access",
+    title: msg("Public access"),
+    to: "/settings/access",
+    searchTerms: [
+      msg(
+        "public url tunnel tailscale funnel zrok ngrok cloudflared webhook pairing link internet outside address",
+      ),
+    ],
+  },
+  {
     id: "mcp-url",
     localEnvironmentOnly: true,
     title: msg("MCP URL"),

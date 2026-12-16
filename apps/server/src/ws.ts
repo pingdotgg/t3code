@@ -112,6 +112,7 @@ import {
   type ResolvedKeybindingsConfig,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig as ClientServerConfig,
+  type ServerPublicAccess,
   type ServerConfigStreamEvent,
   type ServerDirectEndpoint,
   type ServerLifecycleStreamEvent,
@@ -291,6 +292,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as PublicAccess from "./publicAccess/PublicAccess.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
@@ -405,7 +407,11 @@ const withLateConfigDiscovery = <E, R>(
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   environmentLabel: Effect.Effect<string>,
   scratchRoot: Effect.Effect<Option.Option<string>>,
-  options?: { readonly discoveryDeltas?: boolean },
+  options?: {
+    readonly discoveryDeltas?: boolean;
+    /** Public access states after the snapshot's; each resends the snapshot. */
+    readonly publicAccessChanges?: Stream.Stream<ServerPublicAccess>;
+  },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
   // A settings change can rename the environment; its label rides along to the accumulator.
@@ -471,11 +477,18 @@ const withLateConfigDiscovery = <E, R>(
         )
       : Stream.empty;
 
+  const latePublicAccess = (options?.publicAccessChanges ?? Stream.empty).pipe(
+    Stream.map((status) => ({ type: "publicAccessChanged" as const, status })),
+  );
+
   return Stream.merge(
     labelledUpdates,
     Stream.merge(
       lateEditorConfig,
-      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratchRoot)),
+      Stream.merge(
+        lateRemoteOpenTargets,
+        Stream.merge(lateDirectEndpoints, Stream.merge(lateScratchRoot, latePublicAccess)),
+      ),
     ),
   ).pipe(
     Stream.mapAccum(
@@ -531,6 +544,13 @@ const withLateConfigDiscovery = <E, R>(
                   : { version: 1, type: "snapshot", config: next },
               ],
             ];
+          }
+          case "publicAccessChanged": {
+            if (JSON.stringify(current.publicAccess) === JSON.stringify(event.status)) {
+              return [current, []];
+            }
+            const next = { ...current, publicAccess: event.status };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "scratchRootResolved": {
             const next = { ...current, scratchWorkspaceRoot: event.root };
@@ -2174,6 +2194,7 @@ export const layerWsRpc = (
       const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
       const remoteOpenTargets = yield* RemoteOpenTargets.RemoteOpenTargets;
       const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
+      const publicAccess = yield* PublicAccess.PublicAccess;
       const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
       const review = yield* ReviewService.ReviewService;
       const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
@@ -2612,6 +2633,7 @@ export const layerWsRpc = (
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
+          publicAccess: yield* publicAccess.status,
           shellResumeCompletionMarker: true,
           shellThreadFamilies: true,
           threadLinkMetadata: true,
@@ -4743,7 +4765,10 @@ export const layerWsRpc = (
                 { resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
                 managedFolders.settledScratchRoot,
-                { discoveryDeltas: input.discoveryDeltas === true },
+                {
+                  discoveryDeltas: input.discoveryDeltas === true,
+                  publicAccessChanges: publicAccess.changes,
+                },
               );
               const events = Stream.concat(
                 rpcInitialItems([

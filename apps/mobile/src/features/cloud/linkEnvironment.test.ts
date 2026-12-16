@@ -20,16 +20,8 @@ import * as MobileStorage from "../../persistence/mobile-storage";
 
 import { linkEnvironmentToCloudWithPreference } from "./linkEnvironment";
 
-vi.mock("expo-constants", () => ({
-  default: {
-    expoConfig: {
-      extra: {
-        relay: {
-          url: "https://relay.example.test",
-        },
-      },
-    },
-  },
+vi.mock("./publicConfig", () => ({
+  resolveCloudPublicConfig: () => ({ relay: { url: "https://relay.example.test" } }),
 }));
 
 vi.mock("expo-device", () => ({

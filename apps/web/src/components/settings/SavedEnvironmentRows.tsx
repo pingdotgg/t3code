@@ -1012,6 +1012,7 @@ export function CloudRemoteEnvironmentRows({
   readonly only?: EnvironmentId;
 }) {
   if (only !== undefined) {
+    if (!hasCloudPublicConfig()) return null;
     return (
       <CloudEnvironmentConnectRows
         only={only}

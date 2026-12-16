@@ -7159,9 +7159,6 @@
   "01072a167f10eb08": "Komprimerar…",
   "cd7b04b6cf312a8e": "Komprimerades automatiskt innan cachen gick ut",
   "29996e99c60908c9": "Kontexten komprimerades före sändning",
-  "b4dc01021faf4127": "Länka den här miljön till T3 Connect för en publik URL.",
-  "c197c95f5ed66584": "Bara den här datorn kan anropa den här adressen. Länka T3 Connect för en publik URL.",
-  "656bc2938fa43ab7": "Fungerar där den här miljöns adress kan nås, till exempel via Tailscale eller din egen proxy. Länka T3 Connect för en publik URL.",
   "50bf2c8a1914d74d": "Inte längre registrerat på den här servern",
   "ff740b9a85183f7a": "Körs som en del av andra arbetsflöden",
   "3a22d6e521b377c5": "Startas manuellt",
@@ -14824,5 +14821,8 @@
   "7974314a8f53c841": "Överordnad",
   "027aed91f4bf7e21": "Underärenden",
   "9a6712f830b49d1e": "Blockerar",
-  "a4627c1533e29c7d": "Prioritet"
+  "a4627c1533e29c7d": "Prioritet",
+  "07ea34ffce6bb928": "Ange en offentlig URL eller starta en tunnel i Inställningar → Delning och åtkomst så att externa tjänster kan nå den här adressen.",
+  "921e77439f856dd0": "Bara den här datorn kan anropa den här adressen. Ange en offentlig URL i Inställningar → Delning och åtkomst.",
+  "1a523045037ebfc0": "Fungerar överallt där den här miljöns adress kan nås, till exempel via Tailscale. Ange en offentlig URL för externa tjänster."
 }

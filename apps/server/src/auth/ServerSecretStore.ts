@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import { isDormantConnectSecret } from "../cloud/dormantConnectSecrets.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 const secretStoreErrorContext = {
@@ -192,24 +193,26 @@ export const make = Effect.gen(function* () {
     Option.isNone(secret) || secret.value.byteLength > 0;
 
   const get: ServerSecretStore["Service"]["get"] = (name) =>
-    resolveSecretPath(name).pipe(
-      Effect.flatMap((secretPath) =>
-        fileSystem.readFile(secretPath).pipe(
-          Effect.map((bytes) => Option.some(Uint8Array.from(bytes))),
-          Effect.catch((cause) =>
-            cause.reason._tag === "NotFound"
-              ? Effect.succeedNone
-              : Effect.fail(
-                  new SecretStoreReadError({
-                    resource: `secret ${name}`,
-                    cause,
-                  }),
-                ),
+    isDormantConnectSecret(name)
+      ? Effect.succeedNone
+      : resolveSecretPath(name).pipe(
+          Effect.flatMap((secretPath) =>
+            fileSystem.readFile(secretPath).pipe(
+              Effect.map((bytes) => Option.some(Uint8Array.from(bytes))),
+              Effect.catch((cause) =>
+                cause.reason._tag === "NotFound"
+                  ? Effect.succeedNone
+                  : Effect.fail(
+                      new SecretStoreReadError({
+                        resource: `secret ${name}`,
+                        cause,
+                      }),
+                    ),
+              ),
+            ),
           ),
-        ),
-      ),
-      Effect.withSpan("ServerSecretStore.get", { attributes: routineSpan }),
-    );
+          Effect.withSpan("ServerSecretStore.get", { attributes: routineSpan }),
+        );
 
   const set: ServerSecretStore["Service"]["set"] = (name, value) =>
     resolveSecretPath(name).pipe(
@@ -346,23 +349,25 @@ export const make = Effect.gen(function* () {
     );
 
   const remove: ServerSecretStore["Service"]["remove"] = (name) =>
-    resolveSecretPath(name).pipe(
-      Effect.flatMap((secretPath) =>
-        fileSystem.remove(secretPath).pipe(
-          Effect.catch((cause) =>
-            cause.reason._tag === "NotFound"
-              ? Effect.void
-              : Effect.fail(
-                  new SecretStoreRemoveError({
-                    resource: `secret ${name}`,
-                    cause,
-                  }),
-                ),
+    isDormantConnectSecret(name)
+      ? Effect.void
+      : resolveSecretPath(name).pipe(
+          Effect.flatMap((secretPath) =>
+            fileSystem.remove(secretPath).pipe(
+              Effect.catch((cause) =>
+                cause.reason._tag === "NotFound"
+                  ? Effect.void
+                  : Effect.fail(
+                      new SecretStoreRemoveError({
+                        resource: `secret ${name}`,
+                        cause,
+                      }),
+                    ),
+              ),
+            ),
           ),
-        ),
-      ),
-      Effect.withSpan("ServerSecretStore.remove"),
-    );
+          Effect.withSpan("ServerSecretStore.remove"),
+        );
 
   return ServerSecretStore.of({
     directory: serverConfig.secretsDir,

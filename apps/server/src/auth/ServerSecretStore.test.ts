@@ -71,6 +71,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
     }).pipe(Effect.provide(layerServerSecretStore())),
   );
 
+  it.effect("hides secrets left by a T3 Connect link and never deletes them", () =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      const fileSystem = yield* FileSystem.FileSystem;
+      yield* secretStore.set("cloud-relay-url", new TextEncoder().encode("https://relay.example"));
+
+      assert.isTrue(Option.isNone(yield* secretStore.get("cloud-relay-url")));
+      yield* secretStore.remove("cloud-relay-url");
+      assert.isTrue(yield* fileSystem.exists(`${secretStore.directory}/cloud-relay-url.bin`));
+    }).pipe(Effect.provide(layerServerSecretStore())),
+  );
+
   it.effect("refuses a name that would leave the secrets directory", () =>
     Effect.gen(function* () {
       const secretStore = yield* ServerSecretStore.ServerSecretStore;

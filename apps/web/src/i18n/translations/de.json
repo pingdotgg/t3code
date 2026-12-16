@@ -2692,9 +2692,6 @@
   "01072a167f10eb08": "Wird komprimiert…",
   "cd7b04b6cf312a8e": "Vor Ablauf des Caches automatisch komprimiert",
   "29996e99c60908c9": "Kontext vor dem Senden komprimiert",
-  "b4dc01021faf4127": "Verknüpfe diese Umgebung mit T3 Connect, um eine öffentliche URL zu erhalten.",
-  "c197c95f5ed66584": "Nur dieser Computer kann diese Adresse aufrufen. Verknüpfe T3 Connect für eine öffentliche URL.",
-  "656bc2938fa43ab7": "Funktioniert überall, wo die Adresse dieser Umgebung erreichbar ist, zum Beispiel über Tailscale oder deinen eigenen Proxy. Verknüpfe T3 Connect für eine öffentliche URL.",
   "50bf2c8a1914d74d": "Auf diesem Server nicht mehr registriert",
   "ff740b9a85183f7a": "Läuft als Teil anderer Workflows",
   "3a22d6e521b377c5": "Wird von Hand gestartet",
@@ -24339,7 +24336,10 @@
   "3c108ab0412f14e0": [["tracker"], "-Issue, ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Momentaufnahme beim Anhängen; spätere Änderungen in ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " sind nicht enthalten."
   ],
   "5c6d2bdababdf950": ["Unbekannte Variablen bleiben leer: ", ["variables"]],
@@ -24347,11 +24347,56 @@
   "4841c359c0d32f00": ["Leer: eigener Branch-Name von ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Leer: ", ["template"]],
   "f1731333328dc006": "Branch-Namen aus Issues",
-  "502afcff4f953ecb": ["Zum Beispiel ", { "i": 1, "v": "v" }],
+  "502afcff4f953ecb": [
+    "Zum Beispiel ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "059ca9b9b1bf48b1": [
     "Der Branch, den Start chat und Run pipeline aus einem Issue erstellen. Variablen:",
     " ",
-    { "i": 1, "v": "v" }
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
-  "d7a973bd7ad555e8": "issue branch name namensvorlage vorlage start chat run pipeline linear jira github"
+  "d7a973bd7ad555e8": "issue branch name namensvorlage vorlage start chat run pipeline linear jira github",
+  "07ea34ffce6bb928": "Lege in Einstellungen → Freigabe & Zugriff eine öffentliche URL fest oder starte einen Tunnel, damit externe Dienste diese Adresse erreichen können.",
+  "921e77439f856dd0": "Nur dieser Computer kann diese Adresse aufrufen. Lege in Einstellungen → Freigabe & Zugriff eine öffentliche URL fest.",
+  "1a523045037ebfc0": "Funktioniert überall dort, wo die Adresse dieser Umgebung erreichbar ist, zum Beispiel über Tailscale. Lege für externe Dienste eine öffentliche URL fest.",
+  "1f0691bd4fff8c78": "Öffentlicher Zugriff",
+  "de065b26b3fbf0ff": "Tailscale Funnel",
+  "18d704f379fc1e76": "zrok",
+  "ead52ef9a15beecd": "ngrok",
+  "301de55e96a5000f": "cloudflared",
+  "6196ed86970fdc02": [["provider"], " wird gestartet…"],
+  "3a4aa2530ed8abba": [["provider"], " ist fehlgeschlagen: ", ["error"]],
+  "68e532e9a48f99b6": ["Der Befehl ", ["provider"], " ist auf diesem Rechner nicht installiert."],
+  "27100ae53c4f7802": "Die Adresse, über die andere Geräte und Webhook-Absender diesen Rechner von außerhalb deines Netzwerks erreichen.",
+  "eb5335502063224c": "Öffentliche Adresse",
+  "c2bb7bdea2c7834c": [
+    "Die Richtlinie von ",
+    ["organization"],
+    " erlaubt keinen öffentlichen Zugriff."
+  ],
+  "e96ae5c71eadd36c": "Eigene URL",
+  "cda9f0dad3bbf130": "Tunnel",
+  "5a534074706292c8": "Wenn ein Reverse-Proxy oder dein eigener Tunnel bereits an diesen Rechner weiterleitet.",
+  "379dbacf4974b6d1": "Öffentliche URL",
+  "99bbd65be2ce941d": "T3 Code startet das Kommandozeilenwerkzeug des Anbieters für dich. Installiere es vorher.",
+  "c14630c4226b7dc5": "Tunnel-Anbieter",
+  "fabcff1ff0bcacc5": "Reservierter Share-Name",
+  "1b2c7d1a1a0b0f08": "Statische Domain",
+  "4e01bda2d24c108c": "Optional. Ein reservierter zrok-Share behält dieselbe URL über Neustarts hinweg.",
+  "d55eb2797872cceb": "Optional. Eine statische ngrok-Domain behält dieselbe URL über Neustarts hinweg.",
+  "9ed14e710f23028a": "Funnel-Port",
+  "d38a7b040f9acfae": "Tailscale Funnel stellt HTTPS auf Port 443, 8443 oder 10000 bereit.",
+  "66496eaeeae5e720": "Öffentliche URL kopieren",
+  "cae7801f15290072": "Gib eine absolute http(s)-Adresse ohne Pfad ein, zum Beispiel https://hooks.example.com.",
+  "02b86c3d4b149867": "Diese Adresse verwendet http://, daher werden Kopplungsdaten unverschlüsselt übertragen.",
+  "589a0bdfa1ea09ac": "Ohne reservierten Namen ändert sich diese URL bei jedem Start des Tunnels und eignet sich nicht für Webhooks.",
+  "b848773fd942cc02": "Installieren",
+  "fdef8400d13eb7f4": "öffentliche url tunnel tailscale funnel zrok ngrok cloudflared webhook kopplungslink internet außen adresse"
 }

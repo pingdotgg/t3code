@@ -7192,9 +7192,6 @@
   "01072a167f10eb08": "Wird komprimiert…",
   "cd7b04b6cf312a8e": "Vor Ablauf des Caches automatisch komprimiert",
   "29996e99c60908c9": "Kontext vor dem Senden komprimiert",
-  "b4dc01021faf4127": "Verknüpfe diese Umgebung mit T3 Connect, um eine öffentliche URL zu erhalten.",
-  "c197c95f5ed66584": "Nur dieser Computer kann diese Adresse aufrufen. Verknüpfe T3 Connect für eine öffentliche URL.",
-  "656bc2938fa43ab7": "Funktioniert überall, wo die Adresse dieser Umgebung erreichbar ist, zum Beispiel über Tailscale oder deinen eigenen Proxy. Verknüpfe T3 Connect für eine öffentliche URL.",
   "50bf2c8a1914d74d": "Auf diesem Server nicht mehr registriert",
   "ff740b9a85183f7a": "Läuft als Teil anderer Workflows",
   "3a22d6e521b377c5": "Wird von Hand gestartet",
@@ -15004,5 +15001,8 @@
   "7974314a8f53c841": "Übergeordnet",
   "027aed91f4bf7e21": "Unter-Issues",
   "9a6712f830b49d1e": "Blockiert",
-  "a4627c1533e29c7d": "Priorität"
+  "a4627c1533e29c7d": "Priorität",
+  "07ea34ffce6bb928": "Lege in Einstellungen → Freigabe & Zugriff eine öffentliche URL fest oder starte einen Tunnel, damit externe Dienste diese Adresse erreichen können.",
+  "921e77439f856dd0": "Nur dieser Computer kann diese Adresse aufrufen. Lege in Einstellungen → Freigabe & Zugriff eine öffentliche URL fest.",
+  "1a523045037ebfc0": "Funktioniert überall dort, wo die Adresse dieser Umgebung erreichbar ist, zum Beispiel über Tailscale. Lege für externe Dienste eine öffentliche URL fest."
 }

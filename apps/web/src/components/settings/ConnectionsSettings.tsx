@@ -49,6 +49,8 @@ import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
+import { PublicAccessSection } from "./PublicAccessSection";
+import { publicAccessAdvertisedEndpoint } from "@t3tools/client-runtime/state/public-access";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
@@ -826,7 +828,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const connectApprovalOff =
     accessEnvironment?.serverConfig?.settings.requireConnectDeviceApproval === false;
   const requestConnectRevoke = (title: string, revoke: () => Promise<void>) => {
-    if (connectApprovalOff && canWriteAccess) setPendingConnectRevoke({ title, revoke });
+    if (hasCloudPublicConfig() && connectApprovalOff && canWriteAccess)
+      setPendingConnectRevoke({ title, revoke });
     else void revoke();
   };
   const requireConnectApproval = () =>
@@ -878,6 +881,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const defaultDesktopAdvertisedEndpointKey = defaultDesktopAdvertisedEndpoint
     ? endpointDefaultPreferenceKey(defaultDesktopAdvertisedEndpoint)
     : null;
+  // Pairing links prefer the public address so they work off the local network.
+  const publicAccessEndpoint = publicAccessAdvertisedEndpoint(
+    accessEnvironment?.serverConfig?.publicAccess,
+    gt`Public access`,
+  );
   const handleSetDefaultAdvertisedEndpoint = (endpoint: AdvertisedEndpoint) => {
     setDefaultAdvertisedEndpointKey(endpointDefaultPreferenceKey(endpoint));
   };
@@ -1195,8 +1203,16 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     <PairingClientsList
       servedByEnvironment={isPrimaryAccess}
       endpointUrl={desktopServerExposureState?.endpointUrl}
-      endpoints={visibleDesktopAdvertisedEndpoints}
-      defaultEndpointKey={defaultDesktopAdvertisedEndpointKey}
+      endpoints={
+        publicAccessEndpoint
+          ? [publicAccessEndpoint, ...visibleDesktopAdvertisedEndpoints]
+          : visibleDesktopAdvertisedEndpoints
+      }
+      defaultEndpointKey={
+        publicAccessEndpoint
+          ? endpointDefaultPreferenceKey(publicAccessEndpoint)
+          : defaultDesktopAdvertisedEndpointKey
+      }
       isLoading={isLoadingDesktopAccessManagement}
       pairingLinks={pairingLinks}
       createdPairingCredentials={createdPairingCredentials}
@@ -1491,6 +1507,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : null}
           </SettingsSection>
 
+          <PublicAccessSection environmentId={accessEnvironmentId} />
           {canReadAccess || canWriteAccess ? (
             <FoldedSettingsSection
               id="authorized-clients"
@@ -1542,7 +1559,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               </ScrollArea>
             </FoldedSettingsSection>
           ) : null}
-          {canReadAccess &&
+          {hasCloudPublicConfig() &&
+          canReadAccess &&
           connectDevices !== null &&
           (connectDeviceRequests.length > 0 || connectDevices.length > 0) ? (
             <ConnectDeviceApprovalSettings
@@ -1553,11 +1571,13 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               requestRevoke={requestConnectRevoke}
             />
           ) : null}
-          <RevokeConnectDeviceDialog
-            request={pendingConnectRevoke}
-            onClose={() => setPendingConnectRevoke(null)}
-            requireApproval={requireConnectApproval}
-          />
+          {hasCloudPublicConfig() ? (
+            <RevokeConnectDeviceDialog
+              request={pendingConnectRevoke}
+              onClose={() => setPendingConnectRevoke(null)}
+              requireApproval={requireConnectApproval}
+            />
+          ) : null}
           <AlertDialog
             open={pendingDesktopServerExposureMode !== null && canManageLocalBackend}
             onOpenChange={(open) => {

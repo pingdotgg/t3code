@@ -2671,9 +2671,6 @@
   "01072a167f10eb08": "Compactando…",
   "cd7b04b6cf312a8e": "Compactado automaticamente antes de o cache expirar",
   "29996e99c60908c9": "Contexto compactado antes do envio",
-  "b4dc01021faf4127": "Vincule este ambiente ao T3 Connect para ter uma URL pública.",
-  "c197c95f5ed66584": "Só este computador pode acessar este endereço. Vincule o T3 Connect para ter uma URL pública.",
-  "656bc2938fa43ab7": "Funciona onde o endereço deste ambiente for acessível, por exemplo pelo Tailscale ou pelo seu próprio proxy. Vincule o T3 Connect para ter uma URL pública.",
   "50bf2c8a1914d74d": "Não está mais registrado neste servidor",
   "ff740b9a85183f7a": "Executa como parte de outros workflows",
   "3a22d6e521b377c5": "Iniciado manualmente",
@@ -24288,7 +24285,10 @@
   "3c108ab0412f14e0": ["Issue de ", ["tracker"], ", ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Captura feita no momento do anexo; edições posteriores em ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " não são incluídas."
   ],
   "5c6d2bdababdf950": ["Variáveis desconhecidas ficam vazias: ", ["variables"]],
@@ -24296,11 +24296,52 @@
   "4841c359c0d32f00": ["Vazio: nome de branch nativo de ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Vazio: ", ["template"]],
   "f1731333328dc006": "Nomes de branch a partir de issues",
-  "502afcff4f953ecb": ["Por exemplo ", { "i": 1, "v": "v" }],
+  "502afcff4f953ecb": [
+    "Por exemplo ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "059ca9b9b1bf48b1": [
     "O branch que Start chat e Run pipeline criam a partir de uma issue. Variáveis:",
     " ",
-    { "i": 1, "v": "v" }
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
-  "d7a973bd7ad555e8": "issue branch nome modelo start chat run pipeline linear jira github"
+  "d7a973bd7ad555e8": "issue branch nome modelo start chat run pipeline linear jira github",
+  "07ea34ffce6bb928": "Defina uma URL pública ou inicie um túnel em Configurações → Compartilhamento e acesso para que serviços externos alcancem este endereço.",
+  "921e77439f856dd0": "Somente este computador pode chamar este endereço. Defina uma URL pública em Configurações → Compartilhamento e acesso.",
+  "1a523045037ebfc0": "Funciona onde quer que o endereço deste ambiente seja alcançável, por exemplo via Tailscale. Defina uma URL pública para serviços externos.",
+  "1f0691bd4fff8c78": "Acesso público",
+  "de065b26b3fbf0ff": "Tailscale Funnel",
+  "18d704f379fc1e76": "zrok",
+  "ead52ef9a15beecd": "ngrok",
+  "301de55e96a5000f": "cloudflared",
+  "6196ed86970fdc02": ["Iniciando ", ["provider"], "…"],
+  "3a4aa2530ed8abba": [["provider"], " falhou: ", ["error"]],
+  "68e532e9a48f99b6": ["O comando ", ["provider"], " não está instalado nesta máquina."],
+  "27100ae53c4f7802": "O endereço que outros dispositivos e remetentes de webhooks usam para alcançar esta máquina de fora da sua rede.",
+  "eb5335502063224c": "Endereço público",
+  "c2bb7bdea2c7834c": ["A política de ", ["organization"], " não permite acesso público."],
+  "e96ae5c71eadd36c": "URL personalizada",
+  "cda9f0dad3bbf130": "Túnel",
+  "5a534074706292c8": "Para quando um proxy reverso ou seu próprio túnel já encaminha para esta máquina.",
+  "379dbacf4974b6d1": "URL pública",
+  "99bbd65be2ce941d": "O T3 Code inicia a ferramenta de linha de comando do provedor para você. Instale-a primeiro.",
+  "c14630c4226b7dc5": "Provedor do túnel",
+  "fabcff1ff0bcacc5": "Nome de compartilhamento reservado",
+  "1b2c7d1a1a0b0f08": "Domínio estático",
+  "4e01bda2d24c108c": "Opcional. Um compartilhamento reservado do zrok mantém a mesma URL entre reinicializações.",
+  "d55eb2797872cceb": "Opcional. Um domínio estático do ngrok mantém a mesma URL entre reinicializações.",
+  "9ed14e710f23028a": "Porta do Funnel",
+  "d38a7b040f9acfae": "O Tailscale Funnel serve HTTPS na porta 443, 8443 ou 10000.",
+  "66496eaeeae5e720": "Copiar URL pública",
+  "cae7801f15290072": "Informe um endereço http(s) absoluto sem caminho, como https://hooks.example.com.",
+  "02b86c3d4b149867": "Este endereço usa http://, então as credenciais de pareamento trafegam sem criptografia.",
+  "589a0bdfa1ea09ac": "Sem um nome reservado, esta URL muda a cada início do túnel e não serve para webhooks.",
+  "b848773fd942cc02": "Instalar",
+  "fdef8400d13eb7f4": "url pública túnel tailscale funnel zrok ngrok cloudflared webhook link de pareamento internet externo endereço"
 }

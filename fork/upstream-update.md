@@ -64,6 +64,41 @@ only commits. `main` stays as it was.
   URL and hosted OTLP key from the build environment. Take upstream's version and re-apply the
   chokepoint. If upstream adds a new outbound telemetry sink or Connect build key, switch it off the
   same way and say so in the report. Keep the tests asserting that nothing is exported.
+- **No T3 Connect / public access.** No Clerk sign-in, relay environment, relay webhook, relay push
+  or T3 Chat link, even when relay variables or relay secrets from a shared `~/.t3` are present. The
+  upstream Connect code stays in its files and is switched off at these chokepoints; take upstream's
+  version of a file and re-apply the chokepoint.
+  - Server: `allowsConnect` in `policy/managedLimits.ts` is always `false` (CloudLink, the managed
+    endpoint runtime and the relay client all already stand down on it; `allowsPublicAccess` keeps the
+    old formula, and the policy summary's `connect` field now means public access).
+    `hasCloudPublicConfig`, `relayUrlConfig` and `cloudCliOAuthConfig` in `cloud/publicConfig.ts` are
+    constants that never read the environment. `ServerSecretStore.get` and `remove` ignore every
+    `cloud-*` secret (`cloud/dormantConnectSecrets.ts`), so stored relay secrets are neither found nor
+    deleted. `binCli.ts` lists no `connect` (the `cloudEnabled` seam only serves upstream's tests),
+    `cli/up.ts` has no `--connect` flag, `cli/auth.ts` does not list `connect-device`, and
+    `layerScheduledTaskWebhookOrigin` in `server.ts` reads the public URL instead of the relay.
+  - Web, desktop, mobile: `hasCloudPublicConfig` in `apps/web/src/cloud/publicConfig.ts` and
+    `apps/mobile/src/features/cloud/publicConfig.ts` is always `false` and ignores `VITE_*`,
+    `EXPO_PUBLIC_*` and the desktop `connectConfig`; `apps/desktop/vite.config.ts` and
+    `apps/web/vite.config.ts` bake empty Clerk and relay values. The settings controls that were not
+    behind that check (the approval settings, "Skip requests older than") carry a small gate.
+    `apps/mobile-nitro` stays on the release-time rebrand; its scheduled-tasks screen still shows
+    "Skip requests older than".
+  - New fork code (keep): `apps/server/src/publicAccess/` (service, tunnel helpers),
+    `cli/publicAccess.ts` (`t3 environment public-url` and `tunnel`, `t3 pair --local`),
+    `packages/contracts/src/publicAccess.ts`, `packages/shared/src/publicUrl.ts`,
+    `PublicAccessSection.tsx`, `packages/client-runtime/src/state/publicAccess.ts`, and
+    `docs/user/expose-host.md`. The additive contract fields are `publicAccess` in the server
+    settings (and its patch, which needs the access scope) and in the server config snapshot, which
+    `ws.ts` resends when it changes. `ScheduledTaskWebhookOrigin.relayHookBaseUrl` keeps its name but
+    now holds `<public URL>/api/hooks`.
+  - `docs/user/t3-connect-troubleshooting.md` stays deleted: resolve a modify/delete conflict by
+    deleting it. `t3ConnectTroubleshootingUrl` in `packages/contracts/src/environmentHttp.ts` and two
+    mentions in `scripts/check-changed.ts` and `.github/scripts/ci-changes.cjs` still name it; they
+    serve dormant code, leave them. Strip Connect from any upstream user doc the same way.
+  - If upstream adds a new Connect entry point, CLI command, setting or relay call, switch it off at a
+    chokepoint here and say so in the report. Keep the tests asserting that Connect stays off
+    (`cloud/connectUnavailable.test.ts`, the web and mobile `publicConfig` tests).
 - **J4 Code releases.** `fork/` and `.github/workflows/fork-*.yml`. See [README.md](README.md).
 - **J4 Code Nitro.** `rebrand.ts source` rebrands `apps/mobile-nitro` and strips T3 Connect from it
   at release time only, with patterns that fail when upstream moves what they match. After the

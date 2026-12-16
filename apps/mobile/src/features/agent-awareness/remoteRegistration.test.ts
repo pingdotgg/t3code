@@ -92,6 +92,16 @@ vi.mock("expo-constants", () => ({
   },
 }));
 
+// The shipped config ignores app config; these tests drive the relay URL through it.
+vi.mock("../cloud/publicConfig", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../cloud/publicConfig")>();
+  return {
+    ...actual,
+    resolveCloudPublicConfig: () =>
+      actual.resolveCloudPublicConfig(Constants.expoConfig?.extra as never),
+  };
+});
+
 vi.mock("expo-widgets", () => ({
   addPushToStartTokenListener: vi.fn(() => ({ remove: vi.fn() })),
 }));
