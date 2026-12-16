@@ -7229,6 +7229,21 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         }),
         { matched: [], unmatchedKind: "finished" },
       );
+      assert.deepStrictEqual(
+        yield* awaitTasks({
+          providerThread: {
+            ...h.providerThread,
+            nativeThreadRef: {
+              driver: ClaudeAdapter.CLAUDE_PROVIDER,
+              nativeId: "other-native-session",
+              strength: "strong",
+            },
+          },
+          taskIds: [WAKE_TASK_ID],
+          awaited: true,
+        }),
+        { matched: [], unmatchedKind: "never_listed" },
+      );
       yield* h.finishTurn();
     }).pipe(Effect.provide(layerAdapterTest)),
   );

@@ -21,11 +21,6 @@ const groupsHidden = Effect.map(
 );
 const withoutGroup = <T extends { readonly group?: unknown }>({ group: _, ...thread }: T) => thread;
 
-const UNMATCHED_WAIT_CODES = {
-  finished: "task_not_found_finished",
-  never_listed: "task_not_found_never_listed",
-} as const;
-
 const handlers = {
   orchestrator_capabilities: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
@@ -88,7 +83,16 @@ const handlers = {
           needsUserAction: input.needsUserAction === true,
         })
         .pipe(
-          Effect.mapError((cause) => {
+          Effect.catch((cause) => {
+            if (cause.reason === "unmatched" && cause.unmatchedKind === "finished") {
+              return Effect.succeed({
+                matched: [],
+                unmatched: input.taskIds,
+                status: "already_finished" as const,
+                message:
+                  "A requested background task already finished. No wait was registered. Read its output now. To find running task IDs, use `t3_thread_read` for this thread and check `pendingBackgroundTasks`.",
+              });
+            }
             const failure = new OrchestratorMcpFailure({
               code:
                 cause.reason === "unmatched"
@@ -98,12 +102,13 @@ const handlers = {
                     : "orchestration_error",
               message: cause.message,
             });
-            // The agent reads one failure; analytics also learns whether the id was ever a task.
-            return cause.unmatchedKind === undefined
-              ? failure
-              : Object.defineProperty(failure, ToolFailures.FailureCode, {
-                  value: UNMATCHED_WAIT_CODES[cause.unmatchedKind],
-                });
+            return Effect.fail(
+              cause.unmatchedKind === "never_listed"
+                ? Object.defineProperty(failure, ToolFailures.FailureCode, {
+                    value: "task_not_found_never_listed",
+                  })
+                : failure,
+            );
           }),
         );
     }),

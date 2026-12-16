@@ -925,7 +925,7 @@ it.effect.each([
 );
 
 it.effect(
-  "t3_background_wait marks work from a turn Claude started before T3 started its run and reports unmatched tasks as task_not_found",
+  "t3_background_wait marks running work, reports unknown IDs, and directs completed waits to their output",
   () =>
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
@@ -942,18 +942,22 @@ it.effect(
         );
       const result = yield* callWait(["checks"]);
       expect(result.structuredContent).toEqual({ matched: ["checks"], unmatched: [] });
+      const partial = yield* callWait(["checks", "finished"]);
+      expect(partial.structuredContent).toEqual({ matched: ["checks"], unmatched: ["finished"] });
       const analytics: { code?: string } = {};
       const missing = yield* callWait(["missing"]).pipe(
         Effect.provideService(ToolFailures.ToolCallFailure, analytics),
       );
       expect(declaredFailure(missing)).toMatchObject({ code: "task_not_found" });
       expect(analytics.code).toBe("task_not_found");
-      const finished = yield* callWait(["finished"]).pipe(
-        Effect.provideService(ToolFailures.ToolCallFailure, analytics),
-      );
-      // The agent reads the same failure either way; only analytics tells the two apart.
-      expect(declaredFailure(finished)).toEqual(declaredFailure(missing));
-      expect(analytics.code).toBe("task_not_found_finished");
+      const finished = yield* callWait(["finished"]);
+      expect(finished.isError).toBe(false);
+      expect(finished.structuredContent).toEqual({
+        matched: [],
+        unmatched: ["finished"],
+        status: "already_finished",
+        message: expect.stringContaining("Read its output now."),
+      });
     }).pipe(
       Effect.provide(
         layerOrchestratorServer({
@@ -961,7 +965,10 @@ it.effect(
           wrapThreads: () => ({
             awaitBackgroundTasks: ({ threadId, taskIds }) =>
               taskIds.includes("checks")
-                ? Effect.succeed({ matched: taskIds, unmatched: [] })
+                ? Effect.succeed({
+                    matched: ["checks"],
+                    unmatched: taskIds.filter((taskId) => taskId !== "checks"),
+                  })
                 : Effect.fail(
                     new ThreadManagement.ThreadManagementBackgroundWaitError({
                       threadId,

@@ -7118,7 +7118,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           new Map<string, OrchestrationV2PendingBackgroundTask>(),
         );
         // Outlives the roster entry, so an unmatched wait can tell a late call from a made-up id.
-        const listedBackgroundTaskIds = yield* Ref.make(new Set<string>());
+        const listedBackgroundTaskOwners = yield* Ref.make(new Map<string, string>());
         // Roster entries carry only Claude's task id; the timeline item is keyed by the tool call.
         const toolUseIdsByTaskId = yield* Ref.make(new Map<string, string>());
         const claudeMonitors = yield* Ref.make<{
@@ -8110,7 +8110,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
         });
 
-        const rememberOpaqueTasks = (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) =>
+        const rememberOpaqueTasks = (
+          nativeThreadId: string,
+          tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+        ) =>
           tasks.length === 0
             ? Effect.void
             : Ref.update(lastKnownOpaqueTasks, (current) => {
@@ -8123,11 +8126,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return updated;
               }).pipe(
                 Effect.andThen(
-                  Ref.update(listedBackgroundTaskIds, (current) => {
-                    if (tasks.every((task) => current.has(task.taskId))) return current;
-                    const updated = new Set(current);
-                    for (const task of tasks) updated.add(task.taskId);
-                    for (const oldest of updated) {
+                  Ref.update(listedBackgroundTaskOwners, (current) => {
+                    if (tasks.every((task) => current.get(task.taskId) === nativeThreadId)) {
+                      return current;
+                    }
+                    const updated = new Map(current);
+                    for (const task of tasks) updated.set(task.taskId, nativeThreadId);
+                    for (const oldest of updated.keys()) {
                       if (updated.size <= LISTED_BACKGROUND_TASK_IDS_MAX) break;
                       updated.delete(oldest);
                     }
@@ -8159,7 +8164,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
               return updated;
             });
-            yield* rememberOpaqueTasks(tasks);
+            yield* rememberOpaqueTasks(nativeThreadId, tasks);
             if (tasks.length > 0) {
               yield* markWakeEligibleOpaqueBackgroundTasks(
                 nativeThreadId,
@@ -8209,7 +8214,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 [task.taskId],
               );
             }
-            yield* rememberOpaqueTasks([task]);
+            yield* rememberOpaqueTasks(nativeThreadId, [task]);
             yield* markWakeEligibleOpaqueBackgroundTasks(nativeThreadId, [task.taskId]);
           });
 
@@ -17524,8 +17529,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               );
               const matched = [...new Set(taskIds)].filter((taskId) => roster.has(taskId));
               if (matched.length === 0) {
-                const listed = yield* Ref.get(listedBackgroundTaskIds);
-                if (taskIds.some((taskId) => listed.has(taskId))) {
+                const listed = yield* Ref.get(listedBackgroundTaskOwners);
+                if (
+                  taskIds.some((taskId) => {
+                    const owner = listed.get(taskId);
+                    return (
+                      owner !== undefined && resolveAdoptedNativeThreadId(owner) === nativeThreadId
+                    );
+                  })
+                ) {
                   return { matched, unmatchedKind: "finished" as const };
                 }
                 // A full history has dropped ids, so an absent one may still have been listed.
