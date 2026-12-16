@@ -220,7 +220,8 @@ export function PreviewView({
   const addPreviewAnnotation = useComposerDraftStore((store) => store.addPreviewAnnotation);
   const addImage = useComposerDraftStore((store) => store.addImage);
   const composerRef = useComposerHandleContext();
-  const ownsPreviewActions = use(SplitPaneContext)?.active ?? true;
+  const splitPane = use(SplitPaneContext);
+  const ownsPreviewActions = splitPane?.active ?? true;
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
   const open = useAtomCommand(previewEnvironment.open);
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
@@ -969,6 +970,23 @@ export function PreviewView({
   const desktopSlotShown = Boolean(
     runtimeTabId && snapshot && !isServerTab && !showEmptyState && previewBridge,
   );
+  // HostedBrowserWebview replays guest presses and focus as pointerdowns outside the pane.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the root-mounted desktop guest for this visible tab
+  useEffect(() => {
+    if (!visible || !desktopSlotShown || !splitPane || splitPane.active || view !== window) return;
+    const activateGuest = (event: PointerEvent) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest("[data-preview-viewport]")?.getAttribute("data-preview-viewport") ===
+          runtimeTabId
+      ) {
+        splitPane.activate();
+      }
+    };
+    view.addEventListener("pointerdown", activateGuest, true);
+    return () => view.removeEventListener("pointerdown", activateGuest, true);
+  }, [desktopSlotShown, runtimeTabId, splitPane, view, visible]);
+
   const pageOverlays = (
     <>
       {runtimeTabId &&

@@ -75,12 +75,9 @@ export function removeSplitTreePane(tree: SplitTree, pane: string): SplitTree | 
   if ("pane" in tree) return tree.pane === pane ? null : tree;
   const first = removeSplitTreePane(tree.first, pane);
   const second = removeSplitTreePane(tree.second, pane);
-  if (!first || !second) return first ?? second;
-  const next = { ...tree, first, second };
-  // A run that lost a column (or row) shares the freed space evenly.
-  return runLength(next, tree.axis) === runLength(tree, tree.axis)
-    ? next
-    : balanceRun(next, tree.axis);
+  const next = first && second ? { ...tree, first, second } : (first ?? second);
+  // Collapsing a perpendicular split can expose more columns without freeing any width.
+  return next && inRun(tree, tree.axis, pane) ? balanceRun(next, tree.axis) : next;
 }
 
 function mapLeaves(
@@ -107,17 +104,19 @@ function balanceRun(node: SplitTree, axis: SplitAxis): SplitTree {
   );
 }
 
-// Gives every column (or row) sharing a run with the pane the same size.
+function inRun(tree: SplitTree, axis: SplitAxis, pane: string): boolean {
+  if ("pane" in tree) return tree.pane === pane;
+  return tree.axis === axis && (inRun(tree.first, axis, pane) || inRun(tree.second, axis, pane));
+}
+
 function equalizeRun(tree: SplitTree, axis: SplitAxis, pane: string): SplitTree {
-  if ("pane" in tree || !splitTreePanes(tree).includes(pane)) return tree;
-  if (tree.axis !== axis) {
-    return {
-      ...tree,
-      first: equalizeRun(tree.first, axis, pane),
-      second: equalizeRun(tree.second, axis, pane),
-    };
-  }
-  return balanceRun(tree, axis);
+  if ("pane" in tree) return tree;
+  if (inRun(tree, axis, pane)) return balanceRun(tree, axis);
+  return {
+    ...tree,
+    first: equalizeRun(tree.first, axis, pane),
+    second: equalizeRun(tree.second, axis, pane),
+  };
 }
 
 export function placeSplitTreePane(

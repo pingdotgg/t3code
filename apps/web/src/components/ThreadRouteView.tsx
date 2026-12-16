@@ -207,8 +207,10 @@ export function ThreadRouteView({
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
       clearPendingFileDropsForThread(target.threadRef);
       // A navigation under way, such as archive opening the project's draft, is not replaced.
-      if (onUnavailable && !background) onUnavailable();
-      else if (!background && !navigating) void navigate({ to: "/", replace: true });
+      if (!background && !navigating) {
+        if (onUnavailable) onUnavailable();
+        else void navigate({ to: "/", replace: true });
+      }
     }
   }, [background, bootstrapComplete, navigate, navigating, onUnavailable, renderState, target]);
 

@@ -41,7 +41,6 @@ const layoutSchema = Schema.Struct({
 });
 export type SplitLayout = typeof layoutSchema.Type;
 export type SplitPane = SplitLayout["panes"][number];
-export { splitRatio } from "./splitWorkspaceGeometry";
 
 export const emptySplitLayout: SplitLayout = {
   panes: [],
@@ -109,8 +108,13 @@ export function restoreSplitLayout(layout: SplitLayout): SplitLayout {
   };
 }
 
+let liveLayout: SplitLayout | undefined;
+
 export function readSplitLayout() {
-  return restoreSplitLayout(readLocalStorageValue(storageKey, emptySplitLayout, layoutSchema));
+  return (
+    liveLayout ??
+    restoreSplitLayout(readLocalStorageValue(storageKey, emptySplitLayout, layoutSchema))
+  );
 }
 
 export function readSplitDraftIds(): ReadonlySet<string> {
@@ -122,6 +126,7 @@ export function readSplitDraftIds(): ReadonlySet<string> {
 }
 
 export function saveSplitLayout(layout: SplitLayout) {
+  liveLayout = layout;
   try {
     setLocalStorageItem(storageKey, layout, layoutSchema);
   } catch {

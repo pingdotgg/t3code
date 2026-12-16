@@ -11,9 +11,14 @@ import {
   openSplitPane,
   promoteSplitPane,
   restoreSplitLayout,
-  splitRatio,
 } from "./splitWorkspace";
-import { placeSplitTreePane, presetSplitTree, splitGeometry } from "./splitWorkspaceGeometry";
+import {
+  placeSplitTreePane,
+  presetSplitTree,
+  removeSplitTreePane,
+  resizeSplitTree,
+  splitGeometry,
+} from "./splitWorkspaceGeometry";
 import type { ThreadRouteTarget } from "./threadRoutes";
 
 const server = (id: string, environment = "local") => ({
@@ -97,17 +102,23 @@ describe("split workspace", () => {
     expect(splitGeometry(layoutSplitTree(closed)).panes.get(first)).toEqual(bounds.get(first));
   });
 
-  it("lays out three equal columns and one full panel beside two stacked panels", () => {
-    const columns = splitGeometry(presetSplitTree(["a", "b", "c"], "columns"));
-    expect(columns.dividers).toHaveLength(2);
-    for (const bounds of columns.panes.values()) {
-      expect(bounds).toMatchObject({ y: 0, height: 1 });
-      expect(bounds.width).toBeCloseTo(1 / 3);
-    }
+  it("balances only the columns adjacent to a docked or closed pane", () => {
+    const outer = resizeSplitTree(presetSplitTree(["a", "b", "d"], "beside")!, "", 0.6);
+    const nested = placeSplitTreePane(outer, "c", "b", "right", false);
+    expect(splitGeometry(nested).panes.get("a")?.width).toBe(0.6);
 
-    const mixed = splitGeometry(presetSplitTree(["a", "b", "c"], "beside"));
-    expect(mixed.panes.get("a")).toEqual({ x: 0, y: 0, width: 0.5, height: 1 });
-    expect(mixed.panes.get("c")).toEqual({ x: 0.5, y: 0.5, width: 0.5, height: 0.5 });
+    const resized = resizeSplitTree(nested, "10", 0.75);
+    const closed = splitGeometry(removeSplitTreePane(resized, "d"));
+    expect(closed.panes.get("a")?.width).toBe(0.6);
+    expect(closed.panes.get("b")?.width).toBeCloseTo(0.3);
+  });
+
+  it("shares space across a surviving run only when it lost a pane", () => {
+    const columns = resizeSplitTree(presetSplitTree(["a", "b", "c"], "columns")!, "1", 0.75);
+    expect(splitGeometry(removeSplitTreePane(columns, "a")).panes.get("b")?.width).toBe(0.5);
+
+    const stacked = placeSplitTreePane(columns, "d", "a", "bottom", false);
+    expect(removeSplitTreePane(stacked, "d")).toEqual(columns);
   });
 
   it.each([
@@ -138,7 +149,5 @@ describe("split workspace", () => {
       orientation: "rows",
     });
     expect(restored).toEqual({ ...first, orientation: "rows", rows: 0.63, columns: 0.75 });
-    expect(splitRatio(Number.NaN)).toBe(0.5);
-    expect(splitRatio(-1)).toBe(0.25);
   });
 });

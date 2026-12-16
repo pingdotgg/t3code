@@ -20,7 +20,7 @@ import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/termin
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightPanelShortcuts";
 import type { BranchToolbarHandle } from "../BranchToolbar";
-import { setThreadFindSelection } from "./threadFindStore";
+import { setThreadFindSelection, type useThreadFindStore } from "./threadFindStore";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
   ESCAPE_LAYER_SELECTOR,
@@ -135,6 +135,7 @@ interface ChatShortcutsInput {
   };
   readonly threadFindActive: boolean;
   readonly threadFindKey?: string | null;
+  readonly threadFindStore?: typeof useThreadFindStore;
   /** Takes type-to-focus keys and the composer and branch toolbar chords. */
   readonly composerRef: ComposerHandleRef;
   readonly branchToolbarRef: { readonly current: BranchToolbarHandle | null };
@@ -200,7 +201,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       if (!input.threadFindKey) return false;
       const query = selectedThreadFindQuery(doc, input.threadFindKey);
       if (!query) return false;
-      setThreadFindSelection(input.threadFindKey, query);
+      setThreadFindSelection(input.threadFindKey, query, input.threadFindStore);
     }
     event.preventDefault();
     event.stopPropagation();
@@ -212,7 +213,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       ? event.target.closest("[data-split-pane]")
       : null;
     return (
-      !input.enabled ||
+      (!embedded && !input.enabled) ||
       (owner !== null && owner !== input.workspacePane.closest("[data-split-pane]"))
     );
   };

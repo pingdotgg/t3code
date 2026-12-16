@@ -58,7 +58,7 @@ import { toastManager } from "../ui/toast";
 import { AgentElapsed } from "./AgentElapsed";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
-import { closeThreadFindIn } from "./threadFindStore";
+import { closeThreadFindIn, useThreadFindWindowStore } from "./threadFindStore";
 import {
   projectionToTimingSource,
   resolvePanelSubagentStopTarget,
@@ -144,6 +144,7 @@ export default function SideThreadPane(props: {
   const gt = useGT();
   const m = useMessages();
   const threadRef = scopeThreadRef(parentRef.environmentId, threadId);
+  const findStore = useThreadFindWindowStore();
   const poppedOut = useThreadPopout(threadRef) !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the parent panel as host in the panel store, and closes this side chat's find with its pane
   useEffect(() => {
@@ -155,10 +156,10 @@ export default function SideThreadPane(props: {
       unhost();
       // Crossing the sheet breakpoint remounts the pane in the same commit, which re-hosts it.
       queueMicrotask(() => {
-        if (rightPanelHostRef(ref) === ref) closeThreadFindIn(scopedThreadKey(ref));
+        if (rightPanelHostRef(ref) === ref) closeThreadFindIn(scopedThreadKey(ref), findStore);
       });
     };
-  }, [parentRef, poppedOut, threadId]);
+  }, [findStore, parentRef, poppedOut, threadId]);
   const shell = useQuietThreadShell(threadRef);
   const bootstrapComplete = isThreadRouteSnapshotAuthoritative(
     useEnvironmentShellStatus(parentRef.environmentId),
