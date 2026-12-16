@@ -606,7 +606,7 @@ export function sidebarCardHeightRem(input: {
       20 +
       (input.middleFolds ? 0 : 24) +
       (input.bottomFolds ? 0 : input.titleLine === "bottom" ? 22 : 18) +
-      (input.activity ? 20 : 0) +
+      (input.activity ? 22 : 0) +
       (input.reservesWrappedTitle ? 20 : 0)) /
     16
   );
@@ -1153,7 +1153,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       render={
         <span
           data-sidebar-activity=""
-          className="flex h-5 min-w-0 shrink-0 items-center gap-1.5 text-xs text-info-foreground tabular-nums"
+          className="mt-0.5 flex h-5 min-w-0 shrink-0 items-center gap-1.5 text-xs text-info-foreground tabular-nums"
         />
       }
     >
@@ -1929,11 +1929,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       activity
         ? metaLine !== null && multiline
           ? outline
-            ? "[contain-intrinsic-size:auto_--spacing(15.5)]"
-            : "[contain-intrinsic-size:auto_--spacing(18.5)]"
+            ? "[contain-intrinsic-size:auto_--spacing(16)]"
+            : "[contain-intrinsic-size:auto_--spacing(19)]"
           : outline
-            ? "[contain-intrinsic-size:auto_--spacing(11)]"
-            : "[contain-intrinsic-size:auto_--spacing(14)]"
+            ? "[contain-intrinsic-size:auto_--spacing(11.5)]"
+            : "[contain-intrinsic-size:auto_--spacing(14.5)]"
         : metaLine !== null && multiline
           ? outline
             ? "[contain-intrinsic-size:auto_--spacing(10.5)]"

@@ -1380,6 +1380,16 @@ describe("sidebar thread card layout", () => {
     await expect.element(screen.getByText("Wait for capacity")).toBeVisible();
     const lines = screen.container.querySelectorAll<HTMLElement>("[data-sidebar-activity]");
     expect(lines).toHaveLength(3);
+    const activity = screen
+      .getByText("Build search index")
+      .element()
+      .closest("[data-sidebar-activity]")!;
+    const metadata = activity.previousElementSibling!;
+    const title = metadata.previousElementSibling!;
+    const upperGap = metadata.getBoundingClientRect().top - title.getBoundingClientRect().bottom;
+    expect(activity.getBoundingClientRect().top - metadata.getBoundingClientRect().bottom).toBe(
+      upperGap,
+    );
     for (const line of lines) {
       expect(line.getBoundingClientRect().height).toBe(20);
       expect(line.scrollWidth).toBeLessThanOrEqual(line.clientWidth);
