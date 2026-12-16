@@ -1,3 +1,4 @@
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
@@ -9,12 +10,13 @@ import { BotIcon, ChevronDownIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import {
-  closeBotShade,
+  closeBotPane,
   createBotThread,
   type BotThreadCreationFailure,
-  useBotShadeStore,
-} from "../botShade";
+  useBotPaneStore,
+} from "../botPane";
 import { ComposerHandleContext } from "../composerHandleContext";
+import { isElectron } from "../env";
 import { updateClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import type { SideChatParentPanel } from "../lib/sideChatPane";
@@ -26,103 +28,95 @@ import { useThreadPopout } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import ChatView from "./ChatView";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
-import { PortalContainerContext } from "./ui/portal-container";
-import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "./ui/sheet";
 import { Spinner } from "./ui/spinner";
 
 /**
- * The bot's conversation, pulled down over the main pane like a shade. The sidebar stays in view
- * beside it, so a press on the band (outside the shade) closes it again. Mounted inside the
- * sidebar provider, whose state and width place the container beside the sidebar.
+ * The bot's conversation in the main pane, over the page, which waits behind it as it was. The
+ * sidebar stays live beside it: its bot button closes the pane, and choosing a thread or a page
+ * there leaves it. Mounted in the main column, which it fills.
  */
-export function BotShade() {
+export function BotPane() {
   const target = useAtomValue(botTargetAtom);
-  return target === null ? null : <BotShadeSheet target={target} />;
+  return target === null ? null : <BotPaneView target={target} />;
 }
 
-export function BotShadeSheet({ target }: { readonly target: BotTarget }) {
-  const open = useBotShadeStore((state) => state.open);
+export function BotPaneView({ target }: { readonly target: BotTarget }) {
+  const open = useBotPaneStore((state) => state.open);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   return (
     <>
-      <div
-        ref={setContainer}
-        className="fixed inset-y-0 end-0 start-0 z-(--z-sheet) empty:hidden md:group-data-[sidebar-state=expanded]/sidebar-wrapper:start-(--sidebar-width)"
-      />
+      <div ref={setContainer} className="absolute inset-0 z-(--z-sheet) empty:hidden" />
       {container === null ? null : (
-        <PortalContainerContext value={container}>
-          <Sheet
-            open={open}
-            onOpenChange={(nextOpen, eventDetails) => {
-              if (nextOpen) return;
-              // Base UI's dismiss handler fires on held Esc repeats, and on an Esc a control
-              // already used. ProseMirror cancels every Esc in the editor, so there the composer
-              // stops the propagation of an Esc it used, and a cancelled one is still the shade's.
-              if (eventDetails.reason === "escape-key") {
-                const { event } = eventDetails;
-                const inEditor =
-                  event.target instanceof Element && event.target.closest(".ProseMirror");
-                if (event.repeat || (event.defaultPrevented && !inEditor)) {
-                  return eventDetails.cancel();
-                }
+        <DialogPrimitive.Root
+          open={open}
+          // Not modal: the sidebar beside the pane stays usable, and presses there never close it.
+          modal={false}
+          disablePointerDismissal
+          onOpenChange={(nextOpen, eventDetails) => {
+            if (nextOpen) return;
+            // Base UI's dismiss handler fires on held Esc repeats, on an Esc a control already
+            // used, and on an Esc pressed outside the pane, in the sidebar or a popup. ProseMirror
+            // cancels every Esc in the editor, so there the composer stops the propagation of an
+            // Esc it used, and a cancelled one is still the pane's.
+            if (eventDetails.reason === "escape-key") {
+              const { event } = eventDetails;
+              const { target } = event;
+              const outside =
+                target instanceof Node &&
+                target !== document.body &&
+                !popupRef.current?.contains(target);
+              const inEditor = target instanceof Element && target.closest(".ProseMirror");
+              if (event.repeat || outside || (event.defaultPrevented && !inEditor)) {
+                return eventDetails.cancel();
               }
-              closeBotShade();
-            }}
-          >
-            <SheetPopup
+            }
+            closeBotPane();
+          }}
+        >
+          <DialogPrimitive.Portal container={container}>
+            <DialogPrimitive.Popup
               ref={popupRef}
-              contained
-              side="top"
-              showCloseButton={false}
               initialFocus={popupRef}
-              className="row-span-2 mt-(--workspace-topbar-height)"
+              // Composer shortcuts and type-to-focus treat a sheet as a layer the chat may live in.
+              data-slot="sheet-popup"
+              className="absolute inset-0 flex min-h-0 min-w-0 flex-col bg-background surface-grain text-foreground outline-none"
             >
-              <PortalContainerContext value={undefined}>
-                <BotShadeBody target={target} />
-              </PortalContainerContext>
-            </SheetPopup>
-          </Sheet>
-        </PortalContainerContext>
+              <BotPaneBody target={target} />
+            </DialogPrimitive.Popup>
+          </DialogPrimitive.Portal>
+        </DialogPrimitive.Root>
       )}
     </>
   );
 }
 
-function BotShadeBody({ target }: { readonly target: BotTarget }) {
-  const gt = useGT();
+function BotPaneBody({ target }: { readonly target: BotTarget }) {
   const routeTarget = useThreadRouteTarget();
   const threadRef = scopeThreadRef(target.environmentId, target.threadId);
-  // The page now shows the bot itself; the shade is on its way up and must not be a second chat.
+  // The page now shows the bot itself; the pane is closing and must not be a second chat.
   const routeShowsBot =
     routeTarget?.kind === "server" &&
     routeTarget.threadRef.environmentId === target.environmentId &&
     routeTarget.threadRef.threadId === target.threadId;
   return (
     <>
-      <BotShadeHeader environmentId={target.environmentId} />
+      <BotPaneHeader environmentId={target.environmentId} />
       <div className="flex min-h-0 flex-1 flex-col">
         {routeShowsBot ? null : (
-          <BotShadeThread key={scopedThreadKey(threadRef)} target={target} threadRef={threadRef} />
+          <BotPaneThread key={scopedThreadKey(threadRef)} target={target} threadRef={threadRef} />
         )}
       </div>
-      <button
-        type="button"
-        aria-label={gt`Close bot`}
-        className="flex h-4 w-full shrink-0 cursor-pointer items-center justify-center hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        onClick={closeBotShade}
-      >
-        <span aria-hidden className="h-1 w-10 rounded-full bg-border" />
-      </button>
     </>
   );
 }
 
-function BotShadeHeader({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const identities = useEnvironmentIdentities();
   const botEnvironmentIds = useAtomValue(botEnvironmentIdsAtom);
@@ -130,10 +124,8 @@ function BotShadeHeader({ environmentId }: { readonly environmentId: Environment
     identities.find((identity) => identity.environmentId === id)?.label ?? id;
   const title = gt`Bot · ${{ machine: labelOf(environmentId) }}`;
   return (
-    <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
-      <SheetHeader className="sr-only">
-        <SheetTitle>{title}</SheetTitle>
-      </SheetHeader>
+    <WorkspacePageHeader electron={isElectron} className="gap-2">
+      <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
       <BotIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       {botEnvironmentIds.length > 1 ? (
         <Menu>
@@ -159,16 +151,16 @@ function BotShadeHeader({ environmentId }: { readonly environmentId: Environment
       ) : (
         <span className="min-w-0 truncate text-sm font-medium">{title}</span>
       )}
-    </div>
+    </WorkspacePageHeader>
   );
 }
 
-// The page behind is inert while the shade is open, so the only composer to focus is the shade's.
+// The page behind is inert while the pane is open, so the only composer to focus is the pane's.
 const focusComposerOnMount = (node: HTMLDivElement | null) => {
   if (node !== null) requestWorkspaceFocus({ area: "composer" });
 };
 
-function BotShadeThread({
+function BotPaneThread({
   target,
   threadRef,
 }: {
@@ -179,11 +171,11 @@ function BotShadeThread({
   const shell = useQuietThreadShell(threadRef);
   const poppedOut = useThreadPopout(threadRef) !== undefined;
   const threadKey = scopedThreadKey(threadRef);
-  const failure = useBotShadeStore((state) =>
+  const failure = useBotPaneStore((state) =>
     state.creation?.threadKey === threadKey ? state.creation.failure : null,
   );
   const missing = shell === null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates the bot thread on its machine when the shade shows a bot that has none yet
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates the bot thread on its machine when the pane shows a bot that has none yet
   useEffect(() => {
     if (missing) createBotThread(target);
   }, [missing, target]);

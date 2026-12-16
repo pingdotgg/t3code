@@ -46,7 +46,7 @@ import {
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
-import { isBotShadeOpen, openBotShade } from "../botShade";
+import { isBotPaneOpen, openBotPane } from "../botPane";
 import { botTargetAtom } from "../state/bot";
 import { toastManager } from "./ui/toast";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
@@ -216,11 +216,11 @@ export function startThreadNotifications(
     if (isThreadPopoutFocused(threadRef)) return;
     const shownBot = registry.get(botTargetAtom);
     const isShownBot = shownBot?.environmentId === environmentId && shownBot.threadId === thread.id;
-    // The shown bot opens in its shade, wherever the route is.
+    // The shown bot opens in its pane, wherever the route is.
     const openThread = () => {
       if (revealThreadPopout(threadRef)) return;
       if (isShownBot) {
-        openBotShade(router);
+        openBotPane(router);
         return;
       }
       void router.navigate({
@@ -232,7 +232,7 @@ export function startThreadNotifications(
       inAppNotificationsEnabled &&
       document.visibilityState === "visible" &&
       document.hasFocus() &&
-      !(isShownBot && isBotShadeOpen()) &&
+      !(isShownBot && isBotPaneOpen()) &&
       // The main window has only a placeholder for a popped-out thread.
       (active.environmentId !== environmentId ||
         active.threadId !== thread.id ||

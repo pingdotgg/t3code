@@ -17,7 +17,7 @@ import { AtomRegistry } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef } from "react";
 
-import { isBotShadeOpen } from "../botShade";
+import { isBotPaneOpen } from "../botPane";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { useClosedViewStore } from "../closedViewStore";
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -378,7 +378,7 @@ export function ReopenClosedViewShortcut() {
       if (
         event.defaultPrevented ||
         isCommandPaletteOpen() ||
-        isBotShadeOpen() ||
+        isBotPaneOpen() ||
         useClosedViewStore.getState().entries.length === 0 ||
         (event.target instanceof HTMLElement && event.target.closest("[data-keybinding-capture]"))
       )
@@ -403,7 +403,7 @@ export function ReopenClosedViewShortcut() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     const unsubscribe = window.desktopBridge?.onMenuAction((action) => {
-      if (action === "view.reopenClosed" && !isCommandPaletteOpen() && !isBotShadeOpen())
+      if (action === "view.reopenClosed" && !isCommandPaletteOpen() && !isBotPaneOpen())
         enqueueReopen();
     });
     return () => {

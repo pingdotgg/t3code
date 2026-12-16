@@ -146,7 +146,7 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
-import { isBotShadeOpen } from "../botShade";
+import { closeBotPane, isBotPaneOpen } from "../botPane";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
@@ -1765,6 +1765,8 @@ export default function Sidebar({
   })();
 
   const navigateToThread = (threadRef: ScopedThreadRef, state?: HistoryState) => {
+    // The bot pane closes when the route changes; choosing the thread it covers changes none.
+    closeBotPane();
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
     }
@@ -1813,6 +1815,7 @@ export default function Sidebar({
   };
 
   const navigateToDraft = (draftId: DraftId) => {
+    closeBotPane();
     clearSelection();
     if (isMobile) {
       setOpenMobile(false);
@@ -3642,7 +3645,7 @@ export default function Sidebar({
         event.repeat ||
         isCommandPaletteOpen() ||
         isModelPickerOpen() ||
-        isBotShadeOpen()
+        isBotPaneOpen()
       ) {
         return;
       }

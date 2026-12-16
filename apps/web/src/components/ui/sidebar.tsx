@@ -901,6 +901,8 @@ const sidebarMenuButtonVariants = cva(
       variant: {
         default: "font-medium text-sidebar-muted-foreground/80",
         outline: "bg-sidebar-control-surface ring-1 ring-sidebar-border",
+        /** Stands for a pane beside the sidebar: while active it takes the pane's surface and joins it. */
+        pane: "font-medium text-sidebar-muted-foreground/80 data-[active=true]:rounded-r-none data-[active=true]:bg-background data-[active=true]:surface-grain data-[active=true]:text-foreground data-[active=true]:[&>svg]:text-foreground",
       },
     },
   },
