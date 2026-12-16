@@ -15488,7 +15488,7 @@
   "ecf6d25bd856417f": "Environment connected",
   "3b10ff2dab001152": [["environment"], " can now be reached over SSH ", ["host"], "."],
   "21dd63edce4ce9e5": [["host"], " is ready over an SSH-managed tunnel."],
-  "1014ef76458c0da3": "macOS may be blocking T3 Code from your local network. Turn on T3 Code in System Settings → Privacy & Security → Local Network, then quit and reopen T3 Code.",
+  "e336cce974758b7b": "macOS may be blocking T3 Code from your local network. Turn on T3 Code in System Settings → Privacy & Security → Local Network. If it is already on, turn it off and on again.",
   "1ccb63be368ad475": [["environment"], " now has another way to connect."],
   "51b74d20061e5f02": "PAIRCODE",
   "4a3e39e3a6861334": "Could not add the route.",

@@ -4,21 +4,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg, plural, part as gtPart } from "gt-react";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
-import {
-  getPairingTokenFromUrl,
-  resolveRemotePairingTarget,
-  setPairingTokenOnUrl,
-} from "@t3tools/shared/remote";
-import {
-  isLocalLoopbackHost,
-  isPrivateNetworkHost,
-  isSharedAddressSpaceHost,
-  isTailnetHost,
-  normalizeHostname,
-} from "@t3tools/shared/hostClassification";
-import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
-import * as Schema from "effect/Schema";
+import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import type { MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
@@ -306,37 +292,6 @@ export function parseRemotePairingFields(
     throw new Error(resolve(msg("Enter a pairing code.")));
   }
   return { host, pairingCode };
-}
-
-const isConnectionTransientError = Schema.is(ConnectionTransientError);
-
-/**
- * macOS Local Network privacy drops a denied app's LAN connections before any response, and
- * Chromium's fetch reports that only as a transport error, so the address is all there is to go on.
- */
-export function mayBeBlockedByMacLocalNetworkPrivacy(input: {
-  readonly error: unknown;
-  readonly pairing: { readonly host: string; readonly pairingCode: string };
-  readonly isDesktop: boolean;
-  readonly platform: string;
-}): boolean {
-  if (!input.isDesktop || !isMacPlatform(input.platform)) return false;
-  if (!isConnectionTransientError(input.error) || input.error.reason !== "network") return false;
-  let hostname: string;
-  try {
-    hostname = normalizeHostname(
-      new URL(resolveRemotePairingTarget(input.pairing).httpBaseUrl).hostname,
-    );
-  } catch {
-    return false;
-  }
-  return (
-    isPrivateNetworkHost(hostname) &&
-    !isLocalLoopbackHost(hostname) &&
-    !hostname.endsWith(".localhost") &&
-    !isTailnetHost(hostname) &&
-    !isSharedAddressSpaceHost(hostname)
-  );
 }
 
 export function formatDesktopSshConnectionError(

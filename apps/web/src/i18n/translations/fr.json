@@ -15756,7 +15756,7 @@
   "ecf6d25bd856417f": "Environnement connecté",
   "3b10ff2dab001152": [["environment"], " est maintenant joignable via SSH ", ["host"], "."],
   "21dd63edce4ce9e5": [["host"], " est prêt via un tunnel géré par SSH."],
-  "1014ef76458c0da3": "macOS bloque peut-être l’accès de T3 Code à votre réseau local. Activez T3 Code dans Réglages Système → Confidentialité et sécurité → Réseau local, puis quittez et rouvrez T3 Code.",
+  "e336cce974758b7b": "macOS bloque peut-être l’accès de T3 Code à votre réseau local. Activez T3 Code dans Réglages Système → Confidentialité et sécurité → Réseau local. S’il est déjà activé, désactivez-le puis réactivez-le.",
   "1ccb63be368ad475": [["environment"], " dispose maintenant d’un autre moyen de connexion."],
   "51b74d20061e5f02": "CODEAPPAIRAGE",
   "4a3e39e3a6861334": "Impossible d’ajouter la route.",

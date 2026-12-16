@@ -4,9 +4,11 @@ import {
   AVAILABLE_CONNECTION_STATE,
   type ConnectionDiagnosis,
   connectionDiagnosisText,
+  connectionRouteKind,
   connectionRoutes,
   hasRelayRoute,
   presentConnectionDiagnosis,
+  routeHttpBaseUrl,
 } from "@t3tools/client-runtime/connection";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -15,6 +17,11 @@ import { ChevronRightIcon } from "lucide-react";
 
 import { APP_VERSION } from "~/branding";
 import { environmentCatalog } from "~/connection/catalog";
+import {
+  MAC_LOCAL_NETWORK_PRIVACY_HINT,
+  mayBeBlockedByMacLocalNetworkPrivacy,
+} from "~/connection/localNetworkPrivacy";
+import { isElectron } from "~/env";
 import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
@@ -54,7 +61,24 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
           m,
         )
       : null;
-  return { diagnosis, state, relayOnly };
+  const blockedByMac =
+    diagnosis !== null &&
+    mayBeBlockedByMacLocalNetworkPrivacy({
+      error: state.lastFailure,
+      httpBaseUrls: routes.flatMap((route) => {
+        const url = connectionRouteKind(route) === "lan" ? routeHttpBaseUrl(route) : null;
+        return url === null ? [] : [url];
+      }),
+      isDesktop: isElectron,
+      platform: navigator.platform,
+    });
+  return {
+    diagnosis: blockedByMac
+      ? { ...diagnosis, steps: [m(MAC_LOCAL_NETWORK_PRIVACY_HINT), ...diagnosis.steps] }
+      : diagnosis,
+    state,
+    relayOnly,
+  };
 }
 
 /** The failure headline alone, for banners outside Settings. */
