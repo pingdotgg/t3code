@@ -50,6 +50,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
+import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
@@ -91,7 +92,7 @@ import {
 } from "./providerPolicy.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
-import { PROJECT_TRACKED_FOLDERS_MAX } from "./project.ts";
+import { PROJECT_TRACKED_FOLDERS_MAX, ProjectIconOverride } from "./project.ts";
 import {
   TurnTokenUsage,
   ToolActivitySurface,
@@ -576,8 +577,21 @@ export function missingWorkspacePath(message: string | null | undefined): string
 export const ThreadGroup = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^[^\p{Cc}]+$/u)),
+  icon: Schema.optional(ProjectIconOverride),
 });
 export type ThreadGroup = typeof ThreadGroup.Type;
+
+const iconKey = (icon: ProjectIconOverride | undefined) =>
+  icon === undefined
+    ? ""
+    : icon.kind === "emoji"
+      ? `emoji:${icon.emoji}`
+      : `${icon.kind}:${icon.kind === "lucide" ? icon.name : icon.text}:${icon.color}`;
+
+export const sameThreadGroup = (
+  a: ThreadGroup | null | undefined,
+  b: ThreadGroup | null | undefined,
+) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
@@ -1676,6 +1690,14 @@ export type OrchestrationV2Notification = typeof OrchestrationV2Notification.Typ
 export const OrchestrationV2IdleCompaction = Schema.Literals(["beforeCacheExpires", "onReturn"]);
 export type OrchestrationV2IdleCompaction = typeof OrchestrationV2IdleCompaction.Type;
 
+/**
+ * The pixel sizes of local images an assistant message embeds, keyed by the normalized markdown
+ * destination, read once the message finished. Clients size image placeholders from them before
+ * each file's asset URL arrives, so the timeline does not jump as images resolve.
+ */
+export const OrchestrationV2MessageMediaSizes = Schema.Record(Schema.String, AssetImageDimensions);
+export type OrchestrationV2MessageMediaSizes = typeof OrchestrationV2MessageMediaSizes.Type;
+
 export const OrchestrationV2ConversationMessage = Schema.Struct({
   notification: Schema.optional(OrchestrationV2Notification),
   ...OrchestrationV2CreationFields,
@@ -1698,6 +1720,7 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   text: Schema.String,
   context: Schema.optional(OrchestrationMessageContext),
   attachments: Schema.Array(ChatAttachment),
+  mediaSizes: Schema.optional(OrchestrationV2MessageMediaSizes),
   streaming: Schema.Boolean,
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
@@ -2185,6 +2208,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       text: Schema.String,
       textOmitted: DedupedBodyMarker,
       attachments: Schema.optional(Schema.Array(ChatAttachment)),
+      mediaSizes: OrchestrationV2ConversationMessage.fields.mediaSizes,
       streaming: Schema.Boolean,
     }),
     Schema.Struct({
@@ -3542,6 +3566,7 @@ export const OrchestrationV2Command = Schema.Union([
         titleSeed: Schema.optional(TrimmedNonEmptyString),
         scheduledTaskId: Schema.optional(ScheduledTaskId),
         senderThreadId: Schema.optional(ThreadId),
+        linkedSender: Schema.optional(OrchestrationV2LinkedSender),
         outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
@@ -3956,6 +3981,8 @@ export const OrchestrationV2Command = Schema.Union([
     decision: Schema.optional(ProviderApprovalDecision),
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
+    /** Applies only when a message-mode answer starts a turn on an idle thread. */
+    modelSelection: Schema.optional(ModelSelection),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
     /** Who answered, stamped by the server. Absent when the responder is unknown. */
     createdBy: Schema.optional(OrchestrationV2Actor),
@@ -4696,6 +4723,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   acceptCompactItemBodies: Schema.optionalKey(Schema.Boolean),
   /** The client accepts bounded snapshots that omit off-window completed assistant messages. */
   acceptPrunedOffWindowMessages: Schema.optionalKey(Schema.Boolean),
+  /** The client draws history gaps, so a bounded snapshot may carry `historyGapCursor`. */
+  acceptHistoryGap: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
 
@@ -4706,6 +4735,12 @@ export const OrchestrationV2ThreadDetailSnapshot = Schema.Struct({
   historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   hasMoreHistory: Schema.optionalKey(Schema.Boolean),
   latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  /**
+   * Set only for clients that accept a history gap: the newest turn is too long to load whole,
+   * so the window holds its prompt, then the turn's latest rows. This cursor loads the rows
+   * between them, newest first; `historyCursor` loads the rows before the prompt.
+   */
+  historyGapCursor: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type OrchestrationV2ThreadDetailSnapshot = typeof OrchestrationV2ThreadDetailSnapshot.Type;
 
@@ -4717,6 +4752,7 @@ export const OrchestrationV2ThreadBoundedSnapshot = withRecordIdTable(
     historyCursor: Schema.NullOr(TrimmedNonEmptyString),
     hasMoreHistory: Schema.Boolean,
     latestLocalTurnOrdinal: Schema.NullOr(NonNegativeInt),
+    historyGapCursor: Schema.optionalKey(TrimmedNonEmptyString),
     /**
      * Set only for clients that opted in: `projection.turnItems` omits the items
      * of local visible rows, which lead the full list. Clients must restore them
@@ -4852,7 +4888,10 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
       hasMoreHistory: Schema.optionalKey(Schema.Boolean),
       latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+      historyGapCursor: Schema.optionalKey(TrimmedNonEmptyString),
       turnItemsOmitLocalVisible: Schema.optionalKey(Schema.Literal(true)),
+      /** For linked thread views that opt in to reusing an unchanged snapshot. */
+      snapshotHash: Schema.optionalKey(Schema.String),
       idTable: IdTableMarker,
     }),
     Schema.Struct({

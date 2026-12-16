@@ -16,7 +16,9 @@ import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
 import {
   buildDiffReviewComment,
+  diffSelectionBottom,
   relocateDiffReviewComment,
+  resolveDiffReviewPosition,
   restoreDiffReviewCommentRange,
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
@@ -168,6 +170,18 @@ export function AnnotatableCodeView({
   const [draftText, setDraftText] = useState("");
 
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
+  const selectedFileDiff = selectedLines ? filesByKey.get(selectedLines.id)?.fileDiff : undefined;
+  if (selectedLines && selectedFileDiff && !draft && options.diffStyle === "unified") {
+    // Pierre pins the + to the lower endpoint. Stacked context rows have no left-side gutter.
+    const bottom = diffSelectionBottom(selectedFileDiff, selectedLines.range);
+    if (
+      bottom.side === "deletions" &&
+      resolveDiffReviewPosition(selectedFileDiff, bottom.lineNumber, bottom.side)?.kind !==
+        "deleted"
+    ) {
+      setSelectedLines(null);
+    }
+  }
   if (
     draft !== null &&
     !filesByKey.has(draft.fileKey) &&
