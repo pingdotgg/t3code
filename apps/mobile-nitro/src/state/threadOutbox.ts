@@ -464,7 +464,10 @@ function drain(sending: ReadonlyArray<QueuedNewChat>) {
 
 let started: Promise<boolean> | undefined;
 
-/** A failed read leaves the saved chats untouched and lets the next send retry startup. */
+/**
+ * Reads the saved outbox and sends whatever can go. Call once at app start. A failed read
+ * resolves false and is retried by the next send, so the saved file is never overwritten unread.
+ */
 export function startThreadOutbox(): Promise<boolean> {
   started ??= t3Platform()
     .readCacheFile(OUTBOX_FILE)
@@ -491,9 +494,10 @@ export function startThreadOutbox(): Promise<boolean> {
 }
 
 /**
- * A null result means the read failed before queueing, so the draft is safe to restore.
- * Writes can fail after delivery starts, so they still reject. On success, `queued` means
- * the chat is waiting for its environment.
+ * Saves the chat and resolves once it is on disk, as apps/mobile's outbox does: the outbox sends
+ * it from there, so the caller never waits on the server. `queued` when its environment is not
+ * ready, so it lists as Unsent rather than starting now. Null when the saved outbox could not be
+ * read: nothing was queued, so the caller keeps the draft.
  */
 export async function enqueueNewChat(
   chat: QueuedNewChat,
