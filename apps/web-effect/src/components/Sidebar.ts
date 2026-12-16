@@ -409,12 +409,12 @@ const mainAppPages = Stream.unwrap(
  * by an unsaved-changes prompt), or goes elsewhere, which cancels the drop, as Stay at the prompt
  * does.
  */
-export const heldFileDropOutcome = (id: string, thread: ScopedThreadRef) =>
+export const heldFileDropOutcome = (id: string, dropTarget: ScopedThreadRef | string) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const router = yield* Router.Router;
       const registry = yield* AtomRegistry.AtomRegistry;
-      const target = AppRoute.print(threadRoute(thread));
+      const target = AppRoute.print(fileDropRoute(dropTarget));
       const landed = router.changes.pipe(
         Stream.zipWithIndex,
         // The first value is where the drop started; it is the thread only if the drop's own
@@ -445,6 +445,38 @@ export class ReturnToMainApp extends Command.Service<ReturnToMainApp>()("sidebar
       (router) =>
         ({ url }) =>
           router.navigate(url).pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
+/** Where a file drop's files are attached: the thread, or the unsent draft by its composer key. */
+const fileDropRoute = (target: ScopedThreadRef | string) => {
+  const draftId = typeof target === "string" ? draftIdOfComposerKey(target) : null;
+  return typeof target !== "string"
+    ? threadRoute(target)
+    : draftId === null
+      ? AppRoute.NewThread({ search: {} })
+      : AppRoute.Draft({ params: { draftId } });
+};
+
+/** apps/web's queuePendingFileDrop for a draft: its composer takes the files in once it shows. */
+export class AttachDroppedDraftFiles extends Command.Service<AttachDroppedDraftFiles>()(
+  "sidebar/AttachDroppedDraftFiles",
+  {
+    args: { key: Schema.String, files: Schema.Array(Schema.instanceOf(File)) },
+    success: Component.Noop,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AtomRegistry.AtomRegistry,
+      (registry) =>
+        ({ key, files }) =>
+          Effect.sync(() => {
+            registry.update(PendingFileDrops.family(key), (queued) => [...queued, ...files]);
+            return Component.noop;
+          }),
     ),
   );
 }
@@ -1427,21 +1459,45 @@ export const SidebarNoDeps = SidebarDef.make({
               (() => {
                 const count = ($.model.fileDrops ?? 0) + 1;
                 const id = `sidebar-file-drop-${count}`;
-                return $.evolve({ fileDrops: count, heldFileDrop: { id, thread, files } }).run(
-                  Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop),
-                );
+                return $.evolve({
+                  fileDrops: count,
+                  heldFileDrop: { id, target: thread, files },
+                }).run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop));
               })(),
       ).evolve({ searchFileDrop: null }),
     EnteredSearchResultFileDrop: ($, { thread }) => $.evolve({ searchFileDrop: threadKey(thread) }),
     LeftSearchResultFileDrop: ($, { thread }) =>
       $.model.searchFileDrop === threadKey(thread) ? $.evolve({ searchFileDrop: null }) : $.model,
+    DroppedFilesOnDraft: ($, { key, files }) => {
+      const cleared = $.evolve({ draftFileDrop: null });
+      if (files.length === 0 || draftIdOfComposerKey(key) === null) return cleared;
+      if ($.props.activeDraftKey === key) {
+        return cleared.run(AttachDroppedDraftFiles.make({ key, files }));
+      }
+      const count = ($.model.fileDrops ?? 0) + 1;
+      return cleared
+        .evolve({
+          fileDrops: count,
+          heldFileDrop: { id: `sidebar-file-drop-${count}`, target: key, files },
+          selection: [],
+        })
+        .run(Router.push(AppRoute, fileDropRoute(key)).pipe(Command.asNoop));
+    },
+    EnteredDraftFileDrop: ($, { key }) => $.evolve({ draftFileDrop: key }),
+    LeftDraftFileDrop: ($, { key }) =>
+      $.model.draftFileDrop === key ? $.evolve({ draftFileDrop: null }) : $.model,
     ArrivedForFileDrop: ($, { id }) => {
       const held = $.model.heldFileDrop;
       if (held === undefined || held.id !== id) return $.model;
-      return $.combine(
-        ($) => $.evolve({ heldFileDrop: undefined }),
-        attachDroppedFiles(held.thread, held.files),
-      );
+      const { target, files } = held;
+      return typeof target === "string"
+        ? $.evolve({ heldFileDrop: undefined }).run(
+            AttachDroppedDraftFiles.make({ key: target, files }),
+          )
+        : $.combine(
+            ($) => $.evolve({ heldFileDrop: undefined }),
+            attachDroppedFiles(target, files),
+          );
     },
     LeftHeldFileDrop: ($, { id }) =>
       $.model.heldFileDrop?.id === id ? $.evolve({ heldFileDrop: undefined }) : $.model,
@@ -1577,7 +1633,7 @@ export const SidebarNoDeps = SidebarDef.make({
         ),
       heldFileDrop !== undefined &&
         Subscription.make("held-file-drop", heldFileDrop.id, (id) =>
-          heldFileDropOutcome(id, heldFileDrop.thread),
+          heldFileDropOutcome(id, heldFileDrop.target),
         ),
       model.projectScopeKeys.length > 0 &&
         Subscription.make(
@@ -2010,6 +2066,7 @@ export const SidebarNoDeps = SidebarDef.make({
           ...DraftBlock(h, listedDrafts(model, unsentDraftProjectKey), derived.projectByKey, m, {
             layout: rowLayoutOf(model.settings.rowLayout),
             activeKey: h.props.activeDraftKey ?? null,
+            fileDragOver: model.draftFileDrop ?? null,
           }),
           derived.folders === null &&
           nothingActive &&
@@ -2710,6 +2767,7 @@ export const Sidebar = SidebarNoDeps.pipe(
     CreateGuestShare.layer,
     LoadOlderSettled.layer,
     AttachDroppedFiles.layer,
+    AttachDroppedDraftFiles.layer,
     OpenDroppedFolders.layer,
     CopyReference.layer,
   ]),

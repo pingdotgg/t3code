@@ -386,10 +386,13 @@ export const SidebarModel = Schema.Struct({
   heldFileDrop: Schema.optional(
     Schema.Struct({
       id: Schema.String,
-      thread: ScopedThreadRef,
+      /** The thread, or the unsent draft's composer key (`draft:<draftId>`). */
+      target: Schema.Union([ScopedThreadRef, Schema.String]),
       files: Schema.Array(Schema.instanceOf(File)),
     }),
   ),
+  /** The unsent draft row a file drag is over, by its composer key. */
+  draftFileDrop: Schema.optional(Schema.NullOr(Schema.String)),
   /** Numbers each drop's navigation, so only that navigation hands its files over. */
   fileDrops: Schema.optional(Schema.Number),
   /** A file drag is over the thread list, which adds dropped folders as projects. */
@@ -657,6 +660,10 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ClosedSnoozeMenu: {},
   PickedSnoozePreset: { thread: ScopedThreadRef, presetId: Schema.String },
   DroppedFilesOnThread: { thread: ScopedThreadRef, files: Schema.Array(Schema.instanceOf(File)) },
+  /** Files dropped on an unsent draft's row, by its composer key: its composer attaches them. */
+  DroppedFilesOnDraft: { key: Schema.String, files: Schema.Array(Schema.instanceOf(File)) },
+  EnteredDraftFileDrop: { key: Schema.String },
+  LeftDraftFileDrop: { key: Schema.String },
   /** The drop's own navigation committed, perhaps after an unsaved-changes prompt let it through. */
   ArrivedForFileDrop: { id: Schema.String },
   /** Another navigation came first, so the held drop is cancelled. */

@@ -45,6 +45,7 @@ import {
 import { DataProjectIconPicker } from "../settings/DataProjectIconPicker.ts";
 
 import { Icons } from "../Icons.ts";
+import { draftIdOfComposerKey } from "./draftSessions.ts";
 import { SidebarIcons } from "./SidebarIcons.ts";
 import {
   filterProjectsByQuery,
@@ -1169,6 +1170,8 @@ export function DraftBlock(
     readonly layout: SidebarRowLayout;
     /** The draft the route shows, which apps/web draws as the active row. */
     readonly activeKey: string | null;
+    /** The draft row a file drag is over. */
+    readonly fileDragOver?: string | null;
   },
 ) {
   const height = draftCardHeightRem(options.layout);
@@ -1192,23 +1195,36 @@ export function DraftBlock(
     const label = [preview, m(msg("Unsent draft")), project?.title ?? null]
       .filter((entry) => entry !== null && entry !== "")
       .join(", ");
+    // apps/web: files dropped on a draft session's row go to its composer.
+    const takesFiles = draftIdOfComposerKey(draft.key) !== null;
+    const surface = h.div
+      .attr("role", "button")
+      .attr("tabindex", "0")
+      .attr("aria-label", label)
+      .attr("aria-current", active ? "page" : undefined)
+      .ref(ThreadRowRef.at(draftRowId(draft.key)))
+      .attr("data-sidebar-row", draftRowId(draft.key))
+      .class(
+        "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        active
+          ? "bg-sidebar-row-active forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+          : "bg-warning/4 hover:bg-warning/8",
+        options.fileDragOver === draft.key ? "ring-1 ring-inset ring-primary/70" : "",
+      );
+    const row = takesFiles
+      ? surface
+          .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+          .on("dragenter", () => SidebarMessage.EnteredDraftFileDrop({ key: draft.key }))
+          .on("dragleave", () => SidebarMessage.LeftDraftFileDrop({ key: draft.key }))
+          .on("drop", ({ files }) =>
+            SidebarMessage.DroppedFilesOnDraft({ key: draft.key, files: [...files] }),
+          )
+      : surface;
     return h.li
       .key(`draft:${draft.key}`)
       .class("list-none py-0.5")
       .children(
-        h.div
-          .attr("role", "button")
-          .attr("tabindex", "0")
-          .attr("aria-label", label)
-          .attr("aria-current", active ? "page" : undefined)
-          .ref(ThreadRowRef.at(draftRowId(draft.key)))
-          .attr("data-sidebar-row", draftRowId(draft.key))
-          .class(
-            "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            active
-              ? "bg-sidebar-row-active forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
-              : "bg-warning/4 hover:bg-warning/8",
-          )
+        row
           .on("click", () => SidebarMessage.PressedOpenDraft({ key: draft.key }))
           .on(
             "keydown",

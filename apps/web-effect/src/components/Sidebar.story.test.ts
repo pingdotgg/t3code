@@ -22,13 +22,14 @@ import { SidebarRequestError } from "../services/SidebarApi.ts";
 import { serverConfig } from "../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import {
+  AttachDroppedDraftFiles,
   AttachDroppedFiles,
   heldFileDropOutcome,
   SidebarEvents,
   SidebarMessage,
   SidebarNoDeps,
 } from "./Sidebar.ts";
-import { AppRoute, threadRoute } from "../routes.ts";
+import { AppRoute, DraftId, threadRoute } from "../routes.ts";
 import { SidebarOperation, type SidebarSettings } from "./sidebar/sidebarSchema.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
 import {
@@ -176,6 +177,31 @@ describe("Sidebar", () => {
       .expectExact(AttachDroppedFiles.make({ thread: second!.ref, files: [file], locale: "en" }))
       .resolve(AttachDroppedFiles, SidebarMessage.SucceededAttachFiles({ thread: second!.ref }));
     assert.isUndefined(key(left));
+  });
+
+  it("attaches files dropped on an unsent draft's row to its composer, as apps/web", () => {
+    const file = new File(["notes"], "notes.txt", { type: "text/plain" });
+    const key = "draft:draft-1";
+    const attach = AttachDroppedDraftFiles.make({ key, files: [file] });
+    // The draft on screen takes them at once.
+    story({ ...props, activeDraftKey: key })
+      .send(SidebarMessage.DroppedFilesOnDraft({ key, files: [file] }))
+      .expectExact(attach)
+      .resolve(AttachDroppedDraftFiles, Component.noop);
+    // Another draft's take them once the navigation to it commits.
+    const away = story()
+      .send(SidebarMessage.DroppedFilesOnDraft({ key, files: [file] }))
+      .expectExact(
+        Router.Push.make({
+          route: AppRoute.Draft({ params: { draftId: DraftId.make("draft-1") } }),
+        }),
+      )
+      .resolve(Router.Push, "blocked");
+    const held = away.current.subscriptions().find((entry) => entry.includes("held-file-drop"))!;
+    away
+      .subscription(held, SidebarMessage.ArrivedForFileDrop({ id: "sidebar-file-drop-1" }))
+      .expectExact(attach)
+      .resolve(AttachDroppedDraftFiles, Component.noop);
   });
 
   it.effect(
