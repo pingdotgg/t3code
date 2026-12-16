@@ -376,10 +376,18 @@ const build = Effect.fn("scriptcIsland.build")(function* (input: {
       }
     }
   }
-  if (libnodeOut !== null) {
-    for (const outputPath of [runtimeOut, clientOut, undiciOut, stageDir, out]) {
-      if (pathsOverlap(libnodeOut, outputPath)) {
-        return yield* fail("libnode output overlaps island output", libnodeOut);
+  const buildOutputs = [
+    runtimeOut,
+    clientOut,
+    undiciOut,
+    stageDir,
+    out,
+    ...(libnodeOut === null ? [] : [libnodeOut]),
+  ];
+  for (const [index, left] of buildOutputs.entries()) {
+    for (const right of buildOutputs.slice(index + 1)) {
+      if (pathsOverlap(left, right)) {
+        return yield* fail("island build outputs overlap", `${left} <> ${right}`);
       }
     }
   }
