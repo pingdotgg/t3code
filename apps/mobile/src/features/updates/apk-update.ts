@@ -75,17 +75,19 @@ export function createApkUpdater(options: {
   let autoInstallPending = false;
   let permissionRequired = false;
 
-  const fail = async (error: unknown) => {
+  const fail = async (error: unknown, signal: AbortSignal) => {
     const message =
       error instanceof Error
         ? error.message
         : (await getMessages().catch(() => mSource))(msg("Could not update the app."));
+    if (signal.aborted) return;
     options.onStateChange({ status: "error", message });
   };
 
   const install = (requestPermission = true): Promise<void> => {
     if (!pending || !options.isForeground()) return Promise.resolve();
     const update = pending;
+    const signal = cancellation.signal;
     if (installation) {
       return installation.update === update
         ? installation.promise
@@ -108,7 +110,7 @@ export function createApkUpdater(options: {
       } catch (error) {
         if (pending !== update) return;
         pending = undefined;
-        await fail(error);
+        await fail(error, signal);
       } finally {
         installation = undefined;
       }
@@ -190,7 +192,7 @@ export function createApkUpdater(options: {
       } catch (error) {
         if (!signal.aborted) {
           if (pending) await foreground();
-          else await fail(error);
+          else await fail(error, signal);
         }
       } finally {
         inFlight = undefined;

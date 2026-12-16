@@ -52,6 +52,13 @@ function refreshFailureMessage(cause: Cause.Cause<unknown>, m: M): string {
   return errorDisplayMessage(error, m) ?? m(msg("Failed to refresh git status."));
 }
 
+let statusRefreshErrorToken = 0;
+
+function setStatusRefreshError(message: string | null): void {
+  statusRefreshErrorToken += 1;
+  setPendingConnectionError(message);
+}
+
 // Selecting a thread or reconnecting its environment refreshes the checkout's
 // status once, shared by every sheet that shows it.
 const selectedThreadStatusRevalidation = createVcsStatusRevalidationAtomFamily({
@@ -60,12 +67,16 @@ const selectedThreadStatusRevalidation = createVcsStatusRevalidationAtomFamily({
   connected: environmentConnectedAtom,
   onRefreshed: (result) => {
     if (AsyncResult.isSuccess(result)) {
-      setPendingConnectionError(null);
+      setStatusRefreshError(null);
       return;
     }
+    const token = ++statusRefreshErrorToken;
     void getMessages()
-      .then((m) => setPendingConnectionError(refreshFailureMessage(result.cause, m)))
-      .catch(() => setPendingConnectionError(refreshFailureMessage(result.cause, mSource)));
+      .catch(() => mSource)
+      .then((m) => {
+        if (token !== statusRefreshErrorToken) return;
+        setPendingConnectionError(refreshFailureMessage(result.cause, m));
+      });
   },
 });
 
@@ -189,10 +200,10 @@ export function useSelectedThreadGitActions(
           execute,
         );
     if (AsyncResult.isFailure(result)) {
-      setPendingConnectionError(refreshFailureMessage(result.cause, m));
+      setStatusRefreshError(refreshFailureMessage(result.cause, m));
       return null;
     }
-    setPendingConnectionError(null);
+    setStatusRefreshError(null);
     return result.value;
   };
 

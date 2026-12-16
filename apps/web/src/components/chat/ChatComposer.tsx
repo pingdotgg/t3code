@@ -2835,6 +2835,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           prompt: transcribedText,
           submissionTarget: capturedSubmissionTarget,
           event: undefined,
+          resolve: m,
           onSend: (sendEvent) => {
             capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, {
               prompt: transcribedText,
@@ -2920,6 +2921,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       prompt: promptRef.current,
       submissionTarget,
       event,
+      resolve: m,
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
         onSend(
