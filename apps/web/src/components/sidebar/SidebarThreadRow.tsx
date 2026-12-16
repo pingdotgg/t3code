@@ -2026,7 +2026,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "pullRequest":
         return prBadge;
       case "issues":
-        return issueBadge;
+        // A Jira session's thread always links its issue, so the badge is never alone when it shows.
+        return issueBadge === null ? null : (
+          <>
+            {issueBadge}
+            <JiraAgentThreadIndicator
+              environmentId={thread.environmentId}
+              threadId={thread.id}
+              variant="badge"
+            />
+          </>
+        );
       case "agents":
         return (
           <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center gap-1">

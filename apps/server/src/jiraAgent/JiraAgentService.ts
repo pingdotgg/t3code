@@ -98,8 +98,12 @@ const jiraFailure = (error: IssueTrackerError | JiraAgentError) =>
         error.detail,
       );
 
+// Before the first route exists `project in ()` is invalid JQL; the ingress checks routes after it
+// fetches the issue anyway, so an unrestricted filter is safe until routes are saved.
 const webhookJql = (projectKeys: ReadonlyArray<string>) =>
-  `project in (${projectKeys.map((key) => `"${key.replace(/"/gu, "")}"`).join(", ")})`;
+  projectKeys.length === 0
+    ? "project is not EMPTY"
+    : `project in (${projectKeys.map((key) => `"${key.replace(/"/gu, "")}"`).join(", ")})`;
 
 const toLink = (row: SessionRow, accountSiteUrl: string | null): JiraAgentSessionLink => ({
   sessionId: row.sessionId,
