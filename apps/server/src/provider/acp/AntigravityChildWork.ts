@@ -8,6 +8,11 @@ import * as NodeURL from "node:url";
 import type {
   OrchestrationV2NativeChildStep,
   OrchestrationV2NativeChildWork,
+  OrchestrationV2SwarmBoard,
+  OrchestrationV2SwarmEdge,
+  OrchestrationV2SwarmMember,
+  OrchestrationV2SwarmMessage,
+  OrchestrationV2SwarmOverview,
 } from "@t3tools/contracts";
 import type {
   AcpPromptBackgroundActivity,
@@ -2368,4 +2373,412 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
     try: read,
     catch: (cause) => new AntigravityChildWorkReadError({ cause }),
   }).pipe(Effect.orElseSucceed(() => undefined));
+});
+
+const MAX_SWARM_BOARD_BYTES = 2 * 1024 * 1024;
+const MAX_SWARM_VIEW_BYTES = 64 * 1024;
+const MAX_SWARM_MESSAGES = 500;
+const MENTION_PATTERN = /(?:^|[^A-Za-z0-9_@])@([A-Za-z0-9][A-Za-z0-9_-]*)/g;
+
+const decodeSwarmBoardRoster = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      title: Schema.optional(Schema.String),
+      members: Schema.optional(
+        Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            conversation_id: Schema.optional(Schema.String),
+            role: Schema.optional(Schema.String),
+            model: Schema.optional(Schema.String),
+            applied_model: Schema.optional(Schema.String),
+            desired_model: Schema.optional(Schema.String),
+            killed: Schema.optional(Schema.Boolean),
+            desired_state: Schema.optional(Schema.String),
+            phase: Schema.optional(Schema.String),
+            wake_mode: Schema.optional(Schema.String),
+            last_read_seq: Schema.optional(Schema.Number),
+          }),
+        ),
+      ),
+    }),
+  ),
+);
+
+const decodeSwarmBoardLine = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      seq: Schema.Number,
+      agent: Schema.String,
+      text: Schema.String,
+      time: Schema.optional(Schema.String),
+      channel: Schema.optional(Schema.String),
+    }),
+  ),
+);
+
+const decodeSwarmView = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      as_of_seq: Schema.optional(Schema.Number),
+      updated_at: Schema.optional(Schema.String),
+      headline: Schema.optional(Schema.String),
+      phase: Schema.optional(
+        Schema.Struct({
+          label: Schema.optional(Schema.String),
+          index: Schema.optional(Schema.Number),
+          total: Schema.optional(Schema.Number),
+        }),
+      ),
+      attention: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            kind: Schema.optional(Schema.String),
+            severity: Schema.optional(Schema.String),
+            title: Schema.String,
+            why: Schema.optional(Schema.String),
+          }),
+        ),
+      ),
+      workstreams: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            title: Schema.String,
+            owners: Schema.optional(Schema.Array(Schema.String)),
+            state: Schema.optional(Schema.String),
+            note: Schema.optional(Schema.String),
+          }),
+        ),
+      ),
+      milestones: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            text: Schema.String,
+          }),
+        ),
+      ),
+      risks: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            text: Schema.String,
+          }),
+        ),
+      ),
+    }),
+  ),
+);
+
+function extractSwarmMentions(
+  textValue: string,
+  memberNames: ReadonlyMap<string, string>,
+): { readonly mentions: Array<string>; readonly all: boolean } {
+  const mentions = new Set<string>();
+  let all = false;
+  for (const match of textValue.matchAll(MENTION_PATTERN)) {
+    const token = match[1]?.toLowerCase();
+    if (!token) continue;
+    if (token === "all") {
+      all = true;
+      continue;
+    }
+    const canonical = memberNames.get(token);
+    if (canonical !== undefined) mentions.add(canonical);
+  }
+  return { mentions: [...mentions], all };
+}
+
+async function readMemberTranscriptSummary(
+  profileRoot: string,
+  conversationId: string,
+): Promise<{ readonly steps: number; readonly activity: string | null }> {
+  if (!NATIVE_ID.test(conversationId)) return { steps: 0, activity: null };
+  const transcript = await antigravityManagedPath(
+    profileRoot,
+    ["antigravity-acp", "brain", conversationId, ".system_generated", "logs", "transcript.jsonl"],
+    "file",
+  );
+  if (transcript === undefined) return { steps: 0, activity: null };
+  const handle = await NodeFSP.open(
+    transcript.path,
+    NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+  );
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size === 0) return { steps: 0, activity: null };
+    const tailStart = Math.max(0, stat.size - TRANSCRIPT_BYTE_CAP);
+    const buffer = Buffer.alloc(stat.size - tailStart);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, tailStart);
+    const chunk = buffer.subarray(0, bytesRead).toString("utf8");
+    const lineStart = tailStart > 0 ? Math.max(0, chunk.indexOf("\n") + 1) : 0;
+    let steps = 0;
+    let activity: string | null = null;
+    for (const line of chunk.slice(lineStart).split("\n")) {
+      const parsed = Option.getOrUndefined(decodeTranscriptLine(line));
+      if (parsed === undefined) continue;
+      steps = Math.max(steps, parsed.step_index + 1);
+      const lastCall = parsed.tool_calls?.at(-1)?.name;
+      if (lastCall && lastCall !== "swarm_wait") {
+        activity = lastCall;
+      } else if (parsed.content && parsed.type === "PLANNER_RESPONSE") {
+        const firstLine = parsed.content.trim().split("\n")[0] ?? "";
+        if (firstLine) activity = firstLine.slice(0, 120);
+      }
+    }
+    return { steps, activity };
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Reads the Antigravity native swarm board (`members.json`, `board.jsonl`, optional `view.json`,
+ * and bounded member transcript summaries) for a coordinator session. Returns `null` if no swarm
+ * exists for `rootSessionId`.
+ */
+export const readAntigravitySwarmBoard = Effect.fn("readAntigravitySwarmBoard")(function* (input: {
+  readonly profileDirectory: string;
+  readonly rootSessionId: string;
+}): Effect.fn.Return<OrchestrationV2SwarmBoard | null> {
+  if (!NATIVE_ID.test(input.rootSessionId)) return null;
+  const read = async (): Promise<OrchestrationV2SwarmBoard | null> => {
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    if (profileRoot === undefined) return null;
+
+    const membersFile = await antigravityManagedPath(
+      profileRoot,
+      [
+        "antigravity-acp",
+        "brain",
+        input.rootSessionId,
+        ".system_generated",
+        "swarm",
+        "members.json",
+      ],
+      "file",
+    );
+    if (membersFile === undefined || membersFile.info.size > MAX_STEP_BYTES) return null;
+    const rawRoster = await NodeFSP.readFile(membersFile.path, "utf8").catch(() => undefined);
+    if (rawRoster === undefined) return null;
+    const decodedRoster = Option.getOrUndefined(decodeSwarmBoardRoster(rawRoster));
+    const rosterMembers = decodedRoster?.members;
+    if (rosterMembers === undefined) return null;
+
+    const canonicalNames = new Map<string, string>();
+    for (const name of Object.keys(rosterMembers)) {
+      canonicalNames.set(name.toLowerCase(), name);
+    }
+
+    const messages: Array<OrchestrationV2SwarmMessage> = [];
+    let truncated = false;
+    const boardFile = await antigravityManagedPath(
+      profileRoot,
+      [
+        "antigravity-acp",
+        "brain",
+        input.rootSessionId,
+        ".system_generated",
+        "swarm",
+        "board.jsonl",
+      ],
+      "file",
+    );
+    if (boardFile !== undefined && boardFile.info.size > 0) {
+      const handle = await NodeFSP.open(
+        boardFile.path,
+        NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+      );
+      try {
+        const stat = await handle.stat();
+        const tailStart = Math.max(0, stat.size - MAX_SWARM_BOARD_BYTES);
+        if (tailStart > 0) truncated = true;
+        const buffer = Buffer.alloc(stat.size - tailStart);
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, tailStart);
+        const chunk = buffer.subarray(0, bytesRead).toString("utf8");
+        const lineStart = tailStart > 0 ? Math.max(0, chunk.indexOf("\n") + 1) : 0;
+        for (const line of chunk.slice(lineStart).split("\n")) {
+          if (!line.trim()) continue;
+          const decodedLine = Option.getOrUndefined(decodeSwarmBoardLine(line));
+          if (decodedLine === undefined) continue;
+          const { mentions, all } = extractSwarmMentions(decodedLine.text, canonicalNames);
+          messages.push({
+            seq: Math.max(0, Math.trunc(decodedLine.seq)),
+            agent: decodedLine.agent,
+            text: decodedLine.text,
+            time: decodedLine.time ?? null,
+            mentions,
+            all,
+            channel: decodedLine.channel?.trim() || "main",
+          });
+        }
+      } finally {
+        await handle.close();
+      }
+    }
+
+    const head = messages.reduce((max, message) => Math.max(max, message.seq), 0);
+    const channels = ["main"];
+    const channelSet = new Set(channels);
+    const postCounts = new Map<string, number>();
+    const lastPostSeqs = new Map<string, number>();
+    const lastPostTimes = new Map<string, string | null>();
+    const edgeStats = new Map<string, { direct: number; viaAll: number }>();
+
+    const allMemberNames = Object.keys(rosterMembers);
+    for (const message of messages) {
+      if (!channelSet.has(message.channel)) {
+        channelSet.add(message.channel);
+        channels.push(message.channel);
+      }
+      postCounts.set(message.agent, (postCounts.get(message.agent) ?? 0) + 1);
+      lastPostSeqs.set(message.agent, message.seq);
+      lastPostTimes.set(message.agent, message.time);
+
+      const directTargets = new Set(message.mentions);
+      for (const target of directTargets) {
+        if (target === message.agent) continue;
+        const key = `${message.agent}\0${target}`;
+        const prev = edgeStats.get(key) ?? { direct: 0, viaAll: 0 };
+        prev.direct += 1;
+        edgeStats.set(key, prev);
+      }
+      if (message.all) {
+        for (const target of allMemberNames) {
+          if (target === message.agent || directTargets.has(target)) continue;
+          const key = `${message.agent}\0${target}`;
+          const prev = edgeStats.get(key) ?? { direct: 0, viaAll: 0 };
+          prev.viaAll += 1;
+          edgeStats.set(key, prev);
+        }
+      }
+    }
+
+    const edges: Array<OrchestrationV2SwarmEdge> = [...edgeStats.entries()].map(([key, counts]) => {
+      const [from = "", to = ""] = key.split("\0");
+      return {
+        from,
+        to,
+        count: counts.direct + counts.viaAll,
+        direct: counts.direct,
+        viaAll: counts.viaAll,
+      };
+    });
+
+    const boundedMessages =
+      messages.length > MAX_SWARM_MESSAGES
+        ? ((truncated = true), messages.slice(-MAX_SWARM_MESSAGES))
+        : messages;
+
+    const memberEntries = Object.entries(rosterMembers);
+    const summaries = await Promise.all(
+      memberEntries.map(([, member]) =>
+        member.conversation_id
+          ? readMemberTranscriptSummary(profileRoot, member.conversation_id).catch(() => ({
+              steps: 0,
+              activity: null,
+            }))
+          : Promise.resolve({ steps: 0, activity: null }),
+      ),
+    );
+
+    const members: Array<OrchestrationV2SwarmMember> = memberEntries.map(
+      ([name, member], index) => {
+        const killed =
+          member.killed === true || member.desired_state === "KILLED" || member.phase === "KILLED";
+        const stopped = member.desired_state === "STOPPED" || member.phase === "STOPPED";
+        const working =
+          !killed &&
+          !stopped &&
+          member.wake_mode === "working" &&
+          (member.desired_state === undefined || member.desired_state === "RUNNING") &&
+          (member.phase === undefined || member.phase === "RUNNING");
+        const status = killed ? "killed" : working ? "working" : "waiting";
+        const lastRead = Math.max(0, Math.trunc(member.last_read_seq ?? 0));
+        const summary = summaries[index] ?? { steps: 0, activity: null };
+        return {
+          name,
+          conversationId: member.conversation_id ?? "",
+          role: member.role ?? "worker",
+          model: member.model ?? member.applied_model ?? member.desired_model ?? null,
+          status,
+          wakeMode: member.wake_mode ?? null,
+          posts: postCounts.get(name) ?? 0,
+          unread: killed ? 0 : Math.max(0, head - lastRead),
+          steps: summary.steps,
+          activity: status === "working" ? summary.activity : null,
+          lastPostSeq: lastPostSeqs.get(name) ?? 0,
+          lastPostTime: lastPostTimes.get(name) ?? null,
+        };
+      },
+    );
+
+    let overview: OrchestrationV2SwarmOverview | null = null;
+    const viewFile = await antigravityManagedPath(
+      profileRoot,
+      ["antigravity-acp", "brain", input.rootSessionId, ".system_generated", "swarm", "view.json"],
+      "file",
+    );
+    if (viewFile !== undefined && viewFile.info.size <= MAX_SWARM_VIEW_BYTES) {
+      const rawView = await NodeFSP.readFile(viewFile.path, "utf8").catch(() => undefined);
+      const parsedView = rawView ? Option.getOrUndefined(decodeSwarmView(rawView)) : undefined;
+      if (parsedView !== undefined) {
+        overview = {
+          headline: parsedView.headline ?? "",
+          phaseLabel: parsedView.phase?.label ?? null,
+          phaseIndex:
+            parsedView.phase?.index !== undefined
+              ? Math.max(0, Math.trunc(parsedView.phase.index))
+              : null,
+          phaseTotal:
+            parsedView.phase?.total !== undefined
+              ? Math.max(0, Math.trunc(parsedView.phase.total))
+              : null,
+          updatedAt: parsedView.updated_at ?? null,
+          asOfSeq: Math.max(0, Math.trunc(parsedView.as_of_seq ?? 0)),
+          attention: (parsedView.attention ?? []).map((item) => ({
+            id: item.id,
+            kind: item.kind ?? "fyi",
+            severity: item.severity ?? "low",
+            title: item.title,
+            why: item.why ?? "",
+          })),
+          workstreams: (parsedView.workstreams ?? []).map((item) => ({
+            id: item.id,
+            title: item.title,
+            owners: [...(item.owners ?? [])],
+            state: item.state ?? "active",
+            note: item.note ?? "",
+          })),
+          milestones: (parsedView.milestones ?? []).map((item) => ({
+            id: item.id,
+            text: item.text,
+          })),
+          risks: (parsedView.risks ?? []).map((item) => ({
+            id: item.id,
+            text: item.text,
+          })),
+        };
+      }
+    }
+
+    return {
+      swarmId: input.rootSessionId,
+      title: decodedRoster?.title?.trim() || `Swarm ${input.rootSessionId.slice(0, 8)}`,
+      head,
+      members,
+      messages: boundedMessages,
+      edges,
+      channels,
+      overview,
+      truncated,
+    };
+  };
+
+  return yield* Effect.tryPromise({
+    try: read,
+    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+  }).pipe(Effect.orElseSucceed(() => null));
 });

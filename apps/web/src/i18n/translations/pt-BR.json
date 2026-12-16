@@ -8416,7 +8416,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitação de alteração", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8425,7 +8429,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitações de alteração", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -12083,6 +12091,82 @@
   "32906eedaf3f26c6": ["Parar ", ["name"]],
   "933754876d6ccd32": "Parar",
   "b7fc3c8b11777d62": ["Abrir ", ["name"]],
+  "da0bdab17f2259aa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " post"],
+        "other": [["count"], " posts"]
+      }
+    ]
+  ],
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " step"],
+        "other": [["count"], " steps"]
+      }
+    ]
+  ],
+  "bd0ffb51a2580d07": "Swarm mention graph",
+  "c349038d9bf5447a": "Refresh swarm board",
+  "f0184da87bd7157c": "Swarm board views",
+  "29f0824614831f53": "Overview",
+  "050d3f17bdc875ca": "Attention",
+  "2984f2fc750478b4": "Workstreams",
+  "598f3a01302edaf4": "Milestones",
+  "e258a12adba5a5ce": "Risks",
+  "bc6cc3c6881bb16a": "Follow",
+  "af2a8c8e49a54e6d": "Showing latest posts",
+  "0a5309a7f63e34be": "No matching posts yet.",
+  "e831460b5404d289": "→ @all",
+  "58a56cb3f0905132": "Show more",
+  "533018e3ea7291c5": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " stopped"
+  ],
+  "24d6b77df95f50ac": "Hide stopped",
+  "84e803ae2c6fd640": "Show stopped",
+  "ff1728d6a7065373": "Working",
+  "ee2e4562ff3c6874": "Waiting",
+  "7cda14a9e8aaefb0": "Stopped",
+  "49db64f9a5b15360": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " unread"
+  ],
+  "46ad6663c6a31439": "Interactions",
+  "ec8a3ea34314e429": "No @mentions posted yet.",
+  "567123419562a1c5": " (@all)",
+  "50b0522e0dae1bcb": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " working · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " waiting ·",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " posts"
+  ],
+  "f1f55521bea76543": "Board",
+  "77778bad196b035f": "Members",
+  "185e29153da33222": "Graph",
   "c85769280573010d": ["Iniciar ", ["name"]],
   "3e25582e410be2d4": "Abrir",
   "106257ae43a893f4": "Iniciar",
@@ -13630,7 +13714,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quer mesclar em ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quer mesclar em ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
   "0132728080519974": [
     "Falha ao copiar o link ",
@@ -15282,7 +15376,14 @@
   "90084d8fffa782d8": "Vinculado por você",
   "d7ed527e069220cf": "Criado a partir desta thread",
   "8f6d43742110dd63": "Vinculado pelo agente",
-  "a3d03da7c8b9912e": ["vinculado", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrado na pilha",
   "edd5611a96a67013": "Dispensado",
   "3d6039f3e56f6448": "Aguardando o estado do host",
@@ -15315,10 +15416,24 @@
   "5f029a6440de2840": "Itens vinculados indisponíveis",
   "f4c3f09d10b451b3": "O ambiente da thread não está disponível.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculado"], "other": [["count"], " vinculados"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculado"],
+        "other": [["count"], " vinculados"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " aberto"], "other": [["count"], " abertos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aberto"],
+        "other": [["count"], " abertos"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito",
   "15a560968264b0ed": "Abrir",
@@ -16007,7 +16122,16 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -23321,6 +23445,7 @@
   "d5955ff43dc976f4": "Janelas destacadas de thread",
   "0419a86dcbff1088": "beta popout destacar flutuante independente thread janela",
   "1157f537c401b4c1": "Mostrar subagentes",
+  "6f3eaf65fc5197c6": "Show swarm board",
   "812a2837be6f89a7": "Esta conversa ainda não tem subagentes.",
   "af78759c2937cec5": "Ainda não há subagentes nesta conversa.",
   "9a471246c0b75e69": "Subagentes",
@@ -23333,6 +23458,18 @@
   "ab3eb29c2afd79f9": "Precisa de resposta",
   "bb587c71ad619254": "Não foi possível carregar os subagentes",
   "56a3cb02e961194c": "Nenhum subagente ainda",
+  "78fd6b4fbfd33603": "Subagents",
+  "9de0c8a43625017a": "Swarm Board",
+  "7b79d961477d4e6b": "Attention",
+  "1a53c1391b2ee2ed": "Workstreams",
+  "4f2a710fb2bfebc8": "Milestones",
+  "7952efcffb955f3b": "Risks",
+  "ef661707313d2bbd": "Search board posts…",
+  "10376207e422f366": "Search board posts",
+  "fe09db2ecc58ba1b": "Filter by channel",
+  "265e04944b2215b3": "All channels",
+  "86fc9294cf571d67": "Filter by member",
+  "e8d47bfe6c6751c9": "From anyone",
   "1108860eb12b1a2c": "Abrir os painéis de subagentes, pull requests e alterações proativamente",
   "5343a6d5a58c9fee": "Abre primeiro os subagentes ativos e os pull requests vinculados. Caso contrário, abre Alterações para edições em pelo menos 3 arquivos ou 50 linhas.",
   "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão",

@@ -4406,6 +4406,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getThreadProjection: "orchestration.getThreadProjection",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
+  getSwarmBoard: "orchestration.getSwarmBoard",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
@@ -5067,6 +5068,120 @@ export class OrchestrationV2GetNativeChildWorkError extends Schema.TaggedError<O
   }
 }
 
+export const OrchestrationV2GetSwarmBoardInput = Schema.Struct({
+  threadId: ThreadId,
+});
+export type OrchestrationV2GetSwarmBoardInput = typeof OrchestrationV2GetSwarmBoardInput.Type;
+
+export const OrchestrationV2SwarmMemberStatus = Schema.Literals(["working", "waiting", "killed"]);
+export type OrchestrationV2SwarmMemberStatus = typeof OrchestrationV2SwarmMemberStatus.Type;
+
+export const OrchestrationV2SwarmMember = Schema.Struct({
+  name: Schema.String,
+  conversationId: Schema.String,
+  role: Schema.String,
+  model: Schema.NullOr(Schema.String),
+  status: OrchestrationV2SwarmMemberStatus,
+  wakeMode: Schema.NullOr(Schema.String),
+  posts: NonNegativeInt,
+  unread: NonNegativeInt,
+  steps: NonNegativeInt,
+  activity: Schema.NullOr(Schema.String),
+  lastPostSeq: NonNegativeInt,
+  lastPostTime: Schema.NullOr(Schema.String),
+});
+export type OrchestrationV2SwarmMember = typeof OrchestrationV2SwarmMember.Type;
+
+export const OrchestrationV2SwarmMessage = Schema.Struct({
+  seq: NonNegativeInt,
+  agent: Schema.String,
+  text: Schema.String,
+  time: Schema.NullOr(Schema.String),
+  mentions: Schema.Array(Schema.String),
+  all: Schema.Boolean,
+  channel: Schema.String,
+});
+export type OrchestrationV2SwarmMessage = typeof OrchestrationV2SwarmMessage.Type;
+
+export const OrchestrationV2SwarmEdge = Schema.Struct({
+  from: Schema.String,
+  to: Schema.String,
+  count: NonNegativeInt,
+  direct: NonNegativeInt,
+  viaAll: NonNegativeInt,
+});
+export type OrchestrationV2SwarmEdge = typeof OrchestrationV2SwarmEdge.Type;
+
+export const OrchestrationV2SwarmOverview = Schema.Struct({
+  headline: Schema.String,
+  phaseLabel: Schema.NullOr(Schema.String),
+  phaseIndex: Schema.NullOr(NonNegativeInt),
+  phaseTotal: Schema.NullOr(NonNegativeInt),
+  updatedAt: Schema.NullOr(Schema.String),
+  asOfSeq: NonNegativeInt,
+  attention: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      kind: Schema.String,
+      severity: Schema.String,
+      title: Schema.String,
+      why: Schema.String,
+    }),
+  ),
+  workstreams: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      owners: Schema.Array(Schema.String),
+      state: Schema.String,
+      note: Schema.String,
+    }),
+  ),
+  milestones: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      text: Schema.String,
+    }),
+  ),
+  risks: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      text: Schema.String,
+    }),
+  ),
+});
+export type OrchestrationV2SwarmOverview = typeof OrchestrationV2SwarmOverview.Type;
+
+export const OrchestrationV2SwarmBoard = Schema.Struct({
+  swarmId: TrimmedNonEmptyString,
+  title: Schema.String,
+  head: NonNegativeInt,
+  members: Schema.Array(OrchestrationV2SwarmMember),
+  messages: Schema.Array(OrchestrationV2SwarmMessage),
+  edges: Schema.Array(OrchestrationV2SwarmEdge),
+  channels: Schema.Array(Schema.String),
+  overview: Schema.NullOr(OrchestrationV2SwarmOverview),
+  truncated: Schema.Boolean,
+});
+export type OrchestrationV2SwarmBoard = typeof OrchestrationV2SwarmBoard.Type;
+
+export const OrchestrationV2GetSwarmBoardResult = Schema.Struct({
+  board: Schema.NullOr(OrchestrationV2SwarmBoard),
+});
+export type OrchestrationV2GetSwarmBoardResult = typeof OrchestrationV2GetSwarmBoardResult.Type;
+
+export class OrchestrationV2GetSwarmBoardError extends Schema.TaggedError<OrchestrationV2GetSwarmBoardError>()(
+  "OrchestrationV2GetSwarmBoardError",
+  {
+    threadId: ThreadId,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return "Failed to read the swarm board.";
+  }
+}
+
 const WORKFLOW_FILE_ERROR_MESSAGES = {
   "invalid-path": "Workflow files must be absolute paths with the expected extension.",
   "root-unavailable": "Workflow file root unavailable.",
@@ -5274,6 +5389,10 @@ export const OrchestrationV2RpcSchemas = {
   getNativeChildWork: {
     input: OrchestrationV2GetNativeChildWorkInput,
     output: OrchestrationV2GetNativeChildWorkResult,
+  },
+  getSwarmBoard: {
+    input: OrchestrationV2GetSwarmBoardInput,
+    output: OrchestrationV2GetSwarmBoardResult,
   },
   getTurnItem: {
     input: OrchestrationV2GetTurnItemInput,

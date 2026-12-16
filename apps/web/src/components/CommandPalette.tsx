@@ -90,6 +90,7 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import { useSwarmBoardModeStore } from "./chat/swarmBoardStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
@@ -1832,6 +1833,19 @@ function OpenCommandPaletteDialog(props: {
       disabled: !hasSubagents,
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
+        useSwarmBoardModeStore.getState().setMode(threadRef, "subagents");
+        useRightPanelStore.getState().open(threadRef, "subagents");
+      },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:open-thread-swarm-board",
+      searchTerms: ["swarm", "board", "members", "graph", "overview", "antigravity"],
+      title: gt`Show swarm board`,
+      disabled: !hasSubagents,
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useSwarmBoardModeStore.getState().setMode(threadRef, "swarm");
         useRightPanelStore.getState().open(threadRef, "subagents");
       },
     });

@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { textDirection } from "~/textDirection";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   sideThreadComposer,
   sideThreadKindOf,
@@ -27,6 +27,7 @@ import {
 import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
+  type OrchestrationV2GetSwarmBoardResult,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
@@ -45,7 +46,7 @@ import {
   GitForkIcon,
   SquareIcon,
 } from "lucide-react";
-import { createContext, Fragment, use, useState, type ReactNode } from "react";
+import { createContext, Fragment, use, useEffect, useState, type ReactNode } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
@@ -87,6 +88,8 @@ import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { phaseElapsed } from "./ThreadLineageWorkflowRow";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
+import { ThreadSwarmBoardPanel } from "./ThreadSwarmBoardPanel";
+import { useSwarmBoardModeStore } from "./swarmBoardStore";
 import {
   resolvePanelSubagentStopTarget,
   toSubagentElapsedInput,
@@ -861,6 +864,35 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     resolve: m,
   });
 
+  const swarmBoardQuery = useEnvironmentQuery<OrchestrationV2GetSwarmBoardResult, unknown>(
+    orchestrationEnvironment.swarmBoard({
+      environmentId,
+      input: { threadId },
+    }),
+  );
+  const swarmBoard = swarmBoardQuery.data?.board ?? null;
+  const storedPanelMode = useSwarmBoardModeStore(
+    (state) => state.modeByThreadKey[scopedThreadKey(threadRef)],
+  );
+  const setPanelMode = useSwarmBoardModeStore((state) => state.setMode);
+  const panelMode =
+    swarmBoard === null
+      ? "subagents"
+      : (storedPanelMode ?? (overview.rows.length === 0 ? "swarm" : "subagents"));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the swarm board endpoint on an interval while the Swarm Board tab is open
+  useEffect(() => {
+    if (swarmBoard === null || panelMode !== "swarm") return;
+    const hasWorking = swarmBoard.members.some((member) => member.status === "working");
+    const timer = window.setInterval(
+      () => {
+        swarmBoardQuery.refresh();
+      },
+      hasWorking ? 2_000 : 6_000,
+    );
+    return () => window.clearInterval(timer);
+  }, [panelMode, swarmBoard, swarmBoardQuery]);
+
   const projects = allProjects.filter((project) => project.environmentId === environmentId);
   const openInMain = (targetThreadId: ThreadId) => {
     if (targetThreadId === threadId) return;
@@ -886,7 +918,37 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     }
   };
 
-  if (overview.rows.length === 0) {
+  const childThreadByConversationId = new Map<string, ThreadId>();
+  if (swarmBoard !== null) {
+    for (const member of swarmBoard.members) {
+      if (!member.conversationId) continue;
+      const prefix = `@${member.name}`;
+      const match = overview.rows.find((row) => {
+        if (row.childThreadId === null) return false;
+        const rawTitle = row.subagent?.title?.trim() ?? "";
+        return rawTitle === prefix || rawTitle.startsWith(`${prefix} (`);
+      });
+      if (match?.childThreadId) {
+        childThreadByConversationId.set(member.conversationId, match.childThreadId);
+      }
+    }
+  }
+
+  const openSwarmMemberThread = (targetThreadId: ThreadId) => {
+    const target = openSideThread({
+      threadRef: scopeThreadRef(environmentId, targetThreadId),
+      panelRef: threadRef,
+      intent: "primary",
+      navigate: (ref) =>
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(ref),
+        }),
+    });
+    if (target === "panel") focusOpenedPanelThread(threadRef, targetThreadId);
+  };
+
+  if (overview.rows.length === 0 && swarmBoard === null) {
     const loadingEmpty =
       familyReadState === "pending" ||
       (familyReadState !== "failed" &&
@@ -960,43 +1022,101 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
         }}
       >
         <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
-          <ScrollArea scrollFade className="min-h-0 flex-1">
-            <div className="flex flex-col p-1.5">
-              <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
-                {overview.rows.map((row) => (
-                  <SubagentRowItem key={row.key} row={row} />
-                ))}
-              </ul>
-              {familyReadState === "failed" ? (
-                <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
-                  <span className="min-w-0 truncate">
-                    <T>Could not load subagents</T>
-                  </span>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => threadFamilies.refresh(appAtomRegistry, environmentId, threadId)}
-                  >
-                    <T>Retry</T>
-                  </Button>
-                </div>
-              ) : null}
+          {swarmBoard !== null ? (
+            <div className="flex items-center gap-1 border-b border-border/60 px-2 py-1.5">
+              <button
+                type="button"
+                onClick={() => setPanelMode(threadRef, "subagents")}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-2xs font-medium transition-colors",
+                  panelMode === "subagents"
+                    ? "bg-accent text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <T>Subagents</T>
+                <span className="tabular-nums text-muted-foreground">{overview.totalCount}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanelMode(threadRef, "swarm")}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-2xs font-medium transition-colors",
+                  panelMode === "swarm"
+                    ? "bg-accent text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <span
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    swarmBoard.members.some((member) => member.status === "working")
+                      ? "bg-success animate-pulse"
+                      : "bg-muted-foreground/50",
+                  )}
+                  aria-hidden
+                />
+                <T>Swarm Board</T>
+                <span className="tabular-nums text-muted-foreground">
+                  {swarmBoard.messages.length}
+                </span>
+              </button>
             </div>
-          </ScrollArea>
+          ) : null}
 
-          <footer className="flex items-center justify-between border-t border-border/60 px-2.5 py-1.5 text-2xs text-muted-foreground">
-            <span className="min-w-0 truncate tabular-nums">
-              {summarizeSubagentStatuses(overview.statuses, m)}
-              {" · "}
-              {gt`${plural(
-                { count: overview.totalCount },
-                {
-                  one: part`${{ count: overview.totalCount }} subagent`,
-                  other: part`${{ count: overview.totalCount }} subagents`,
-                },
-              )}`}
-            </span>
-          </footer>
+          {panelMode === "swarm" && swarmBoard !== null ? (
+            <div className="min-h-0 flex-1">
+              <ThreadSwarmBoardPanel
+                board={swarmBoard}
+                isRefreshing={swarmBoardQuery.isPending}
+                onRefresh={swarmBoardQuery.refresh}
+                childThreadByConversationId={childThreadByConversationId}
+                onOpenThread={openSwarmMemberThread}
+              />
+            </div>
+          ) : (
+            <>
+              <ScrollArea scrollFade className="min-h-0 flex-1">
+                <div className="flex flex-col p-1.5">
+                  <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
+                    {overview.rows.map((row) => (
+                      <SubagentRowItem key={row.key} row={row} />
+                    ))}
+                  </ul>
+                  {familyReadState === "failed" ? (
+                    <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
+                      <span className="min-w-0 truncate">
+                        <T>Could not load subagents</T>
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() =>
+                          threadFamilies.refresh(appAtomRegistry, environmentId, threadId)
+                        }
+                      >
+                        <T>Retry</T>
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              </ScrollArea>
+
+              <footer className="flex items-center justify-between border-t border-border/60 px-2.5 py-1.5 text-2xs text-muted-foreground">
+                <span className="min-w-0 truncate tabular-nums">
+                  {summarizeSubagentStatuses(overview.statuses, m)}
+                  {" · "}
+                  {gt`${plural(
+                    { count: overview.totalCount },
+                    {
+                      one: part`${{ count: overview.totalCount }} subagent`,
+                      other: part`${{ count: overview.totalCount }} subagents`,
+                    },
+                  )}`}
+                </span>
+              </footer>
+            </>
+          )}
         </div>
       </PanelCtx>
     </TooltipProvider>

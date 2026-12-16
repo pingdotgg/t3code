@@ -200,6 +200,12 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
+    swarmBoard: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:swarm-board",
+      tag: ORCHESTRATION_V2_WS_METHODS.getSwarmBoard,
+      staleTimeMs: 1_500,
+      idleTtlMs: 30_000,
+    }),
     stopWorkflow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:stop-workflow",
       tag: ORCHESTRATION_V2_WS_METHODS.stopWorkflow,
