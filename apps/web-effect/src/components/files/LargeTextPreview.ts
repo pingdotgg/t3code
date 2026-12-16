@@ -53,6 +53,8 @@ const LargeTextPreviewProps = Schema.Struct({
   delimiter: Schema.NullOr(Schema.Literals([",", "\t"])),
   /** Renders the file as Markdown resolving links against this workspace; null shows source. */
   markdownCwd: Schema.NullOr(Schema.String),
+  /** The Markdown file's folder, which its relative links and images resolve from. */
+  markdownBaseDir: Schema.optional(Schema.String),
   /** A small table's text, which the worker reads instead of `url` (apps/web's table preview). */
   text: Schema.optional(Schema.String),
   /** The thread whose asset URLs load the Markdown's workspace images. */
@@ -423,6 +425,7 @@ const LargeTextPreviewNoDeps = Html.component({
           loading: !model.done,
           theme: props.theme,
           cwd: props.markdownCwd,
+          ...(props.markdownBaseDir ? { baseDir: props.markdownBaseDir } : {}),
           positionKey: props.positionKey ?? props.url,
           findRequest: props.findRequest ?? 0,
           ...(props.keybindings ? { keybindings: props.keybindings } : {}),

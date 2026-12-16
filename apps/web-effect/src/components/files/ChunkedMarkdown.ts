@@ -434,6 +434,8 @@ export const ChunkedMarkdown = Html.component({
     theme: Schema.Literals(["dark", "light"]),
     /** Workspace-relative links and images resolve against this checkout. */
     cwd: Schema.String,
+    /** The file's folder, which its relative links and images resolve from. */
+    baseDir: Schema.optional(Schema.String),
     threadId: Schema.optional(ThreadId),
     /** Names the file per environment and thread, so its reading position is kept. */
     positionKey: Schema.String,
@@ -503,6 +505,7 @@ export const ChunkedMarkdown = Html.component({
             className: "t3-words-markdown t3-chat-markdown mx-auto max-w-4xl px-6",
             findText: false,
             cwd: props.cwd,
+            ...(props.baseDir ? { baseDir: props.baseDir } : {}),
             ...(props.threadId ? { threadId: props.threadId } : {}),
             ...(footnotes ? { footnotes } : {}),
           },

@@ -11,6 +11,7 @@ import {
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
+import { fileMarkdownBaseDir } from "../../lib/markdown/fileLinks.ts";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { binaryPreviewKind, filePreviewKind, officePreviewKind } from "@t3tools/shared/filePreview";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
@@ -1684,6 +1685,9 @@ export const FilePreviewNoDeps = Html.component({
               ? filePreviewDelimiter({ name: props.relativePath })
               : null,
           markdownCwd: largeMarkdown ? props.cwd : null,
+          ...(largeMarkdown && props.cwd
+            ? { markdownBaseDir: fileMarkdownBaseDir(props.cwd, props.relativePath) }
+            : {}),
           ...(props.threadId ? { threadId: props.threadId } : {}),
           ...(largeMarkdown
             ? {
@@ -1797,7 +1801,9 @@ export const FilePreviewNoDeps = Html.component({
                 theme: props.theme,
                 className: "t3-words-markdown t3-chat-markdown mx-auto max-w-4xl px-6 py-5",
                 findText: false,
-                ...(props.cwd ? { cwd: props.cwd } : {}),
+                ...(props.cwd
+                  ? { cwd: props.cwd, baseDir: fileMarkdownBaseDir(props.cwd, props.relativePath) }
+                  : {}),
                 ...(props.threadId ? { threadId: props.threadId } : {}),
               },
             }),
@@ -1877,7 +1883,7 @@ export const FilePreviewNoDeps = Html.component({
                           : markdown && !sourceShown
                             ? withFind(
                                 markdownScroller(h).children(
-                                  // Workspace-relative links and images resolve against the checkout.
+                                  // Relative links and images resolve from the file's folder, as apps/web.
                                   ChatMarkdown(h, {
                                     key: "markdown",
                                     props: {
@@ -1888,7 +1894,15 @@ export const FilePreviewNoDeps = Html.component({
                                       findText: false,
                                       // apps/web: a writable file's task checkboxes toggle and save.
                                       editableTasks: writable && !readOnly,
-                                      ...(props.cwd ? { cwd: props.cwd } : {}),
+                                      ...(props.cwd
+                                        ? {
+                                            cwd: props.cwd,
+                                            baseDir: fileMarkdownBaseDir(
+                                              props.cwd,
+                                              props.relativePath,
+                                            ),
+                                          }
+                                        : {}),
                                       ...(props.threadId ? { threadId: props.threadId } : {}),
                                     },
                                     onEmit: (event) =>

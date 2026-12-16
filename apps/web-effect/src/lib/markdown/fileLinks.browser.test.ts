@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 
 import { markdownFindText, markdownMathRanges, renderWordsHtml } from "../wordsMarkdown.ts";
-import { fileChipLabels, findFileChips } from "./fileLinks.ts";
+import { fileChipLabels, fileMarkdownBaseDir, findFileChips } from "./fileLinks.ts";
 
 const rendered = (markdown: string) => {
   const template = document.createElement("template");
@@ -119,4 +119,19 @@ it("opens a name.ext:line or dotfile link the sanitizer read as a URL scheme, as
     ["/repo/README.md", 3],
     ["/2026/report.md", undefined],
   ]);
+});
+
+it("resolves a Markdown file's links from its folder, a POSIX backslash staying in the name, as apps/web (#56486)", () => {
+  expect(fileMarkdownBaseDir("/repo", "docs/guide.md")).toBe("/repo/docs/");
+  expect(fileMarkdownBaseDir("/repo", "docs/a\\b.md")).toBe("/repo/docs/");
+  expect(fileMarkdownBaseDir("/repo", "a\\b.md")).toBe("/repo");
+  expect(fileMarkdownBaseDir("C:\\repo", "docs\\guide.md")).toBe("C:\\repo\\docs\\");
+  expect(fileMarkdownBaseDir("\\\\server\\share", "docs/guide.md")).toBe(
+    "\\\\server\\share\\docs\\",
+  );
+  // A relative link in that file names a file beside it.
+  const [chip] = findFileChips(rendered("[Setup](setup.md)"), "/repo", {
+    baseDir: fileMarkdownBaseDir("/repo", "docs/guide.md"),
+  });
+  expect(chip?.chip.filePath).toBe("/repo/docs/setup.md");
 });

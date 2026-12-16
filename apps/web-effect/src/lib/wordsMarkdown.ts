@@ -1445,6 +1445,8 @@ const MarkdownArgs = {
   changeRequest: Schema.optional(ChangeRequest),
   /** The thread's checkout: workspace-relative file paths resolve against it. */
   cwd: Schema.optional(Schema.String),
+  /** A Markdown file's folder: its relative links and images resolve from it instead of `cwd`. */
+  baseDir: Schema.optional(Schema.String),
   environmentLabels: Schema.optional(EnvironmentLabels),
   /** The message's server: a thread link on its origin is a thread link. */
   serverOrigin: Schema.optional(Schema.String),
@@ -1474,6 +1476,7 @@ interface MarkdownInput {
   readonly locale?: string | undefined;
   readonly changeRequest?: { readonly provider: string; readonly url: string } | null | undefined;
   readonly cwd?: string | undefined;
+  readonly baseDir?: string | undefined;
   readonly environmentLabels?: Readonly<Record<string, string>> | undefined;
   readonly serverOrigin?: string | undefined;
   readonly windowsDrivePaths?: boolean | undefined;
@@ -1751,7 +1754,7 @@ function renderMarkdown(
     });
     prepareImages(
       template.content,
-      input.cwd,
+      input.baseDir ?? input.cwd,
       handlers.images !== null,
       resolve,
       input.locale ?? DEFAULT_LOCALE,
@@ -1772,6 +1775,7 @@ function renderMarkdown(
     fileChips(node, input.cwd, handlers.chips, resolve, {
       windowsDrivePaths: input.windowsDrivePaths,
       homeDirectory: input.homeDirectory,
+      baseDir: input.baseDir,
     });
     decorateLinks(node, input, resolve);
     const pendingTasks = taskLists(
@@ -1845,6 +1849,7 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   a.changeRequest?.provider === b.changeRequest?.provider &&
   a.changeRequest?.url === b.changeRequest?.url &&
   a.cwd === b.cwd &&
+  a.baseDir === b.baseDir &&
   a.editableTasks === b.editableTasks &&
   sameLabels(a.environmentLabels, b.environmentLabels) &&
   a.serverOrigin === b.serverOrigin &&
@@ -2886,6 +2891,8 @@ export const ChatMarkdown = Html.component({
     findText: Schema.Boolean,
     changeRequest: Schema.optional(ChangeRequest),
     cwd: Schema.optional(Schema.String),
+    /** A Markdown file's folder: its relative links and images resolve from it instead of `cwd`. */
+    baseDir: Schema.optional(Schema.String),
     /** The owner handles `ChatMarkdownEvents`: chips open on click, shell blocks offer Run. */
     actions: Schema.optional(Schema.Boolean),
     /** The message's thread: host images and media previews load through its asset URLs. */
@@ -3303,6 +3310,7 @@ export const ChatMarkdown = Html.component({
             ...(locale ? { locale } : {}),
             ...(props.changeRequest ? { changeRequest: props.changeRequest } : {}),
             ...(props.cwd ? { cwd: props.cwd } : {}),
+            ...(props.baseDir ? { baseDir: props.baseDir } : {}),
             ...(props.environmentLabels ? { environmentLabels: props.environmentLabels } : {}),
             ...(h.reads.serverOrigin ? { serverOrigin: h.reads.serverOrigin } : {}),
             ...(h.reads.hostPaths?.windowsDrivePaths === false ? { windowsDrivePaths: false } : {}),

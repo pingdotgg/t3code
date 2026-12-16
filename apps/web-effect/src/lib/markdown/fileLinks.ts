@@ -3,6 +3,7 @@ import {
   buildFileLinkParentSuffixByPath,
   fileLinkLabel,
   parseFileUrlHref,
+  resolvePathLinkTarget,
   splitFilePathPosition,
 } from "@t3tools/shared/fileLinks";
 import {
@@ -14,6 +15,7 @@ import {
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import {
   isAbsolutePath,
+  isWindowsAbsolutePath,
   isWindowsDrivePath,
   workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
@@ -81,15 +83,30 @@ export function resolveInlineCodeChip(
   codeText: string,
   cwd: string | undefined,
   homeDirectory?: string,
+  baseDir = cwd,
 ): FileChip | null {
   const candidate = inlineCodeFilePathCandidate(codeText);
-  return candidate === null ? null : resolveFileChip(candidate, cwd, cwd, homeDirectory);
+  return candidate === null ? null : resolveFileChip(candidate, cwd, baseDir, homeDirectory);
 }
 
 /** What the thread's host says about paths: see `MarkdownHostPaths`. */
 export interface HostPaths {
   readonly windowsDrivePaths?: boolean | undefined;
   readonly homeDirectory?: string | undefined;
+  /** A Markdown file's folder, which its relative links resolve from; else `cwd`. */
+  readonly baseDir?: string | undefined;
+}
+
+/** apps/web's fileMarkdownBaseDir: the folder a Markdown file's relative links and images resolve from. */
+export function fileMarkdownBaseDir(cwd: string, relativePath: string): string {
+  const slash = relativePath.lastIndexOf("/");
+  // A backslash separates folders only on Windows; on POSIX it is part of a name.
+  const lastSeparator = isWindowsAbsolutePath(cwd)
+    ? Math.max(slash, relativePath.lastIndexOf("\\"))
+    : slash;
+  return lastSeparator >= 0
+    ? resolvePathLinkTarget(relativePath.slice(0, lastSeparator + 1), cwd)
+    : cwd;
 }
 
 /** A link written to a folder ends in a separator; apps/web asks the host, which costs a request. */
@@ -188,7 +205,7 @@ export function findFileChips(
     const chip = resolveFileChip(
       fileUrl ? `${fileUrl.path}${fileUrl.hash}` : raw,
       cwd,
-      cwd,
+      host.baseDir ?? cwd,
       host.homeDirectory,
     );
     if (chip !== null) {
@@ -206,7 +223,7 @@ export function findFileChips(
     // Code in a link's label is part of that link, so it is no chip and shares no label.
     if (code.closest("a") !== null) continue;
     const text = code.textContent ?? "";
-    const chip = resolveInlineCodeChip(text, cwd, host.homeDirectory);
+    const chip = resolveInlineCodeChip(text, cwd, host.homeDirectory, host.baseDir ?? cwd);
     // On a host that cannot open drive paths, `C:\x` in code names a file on another machine.
     if (chip !== null && host.windowsDrivePaths === false && isWindowsDrivePath(chip.filePath)) {
       continue;
