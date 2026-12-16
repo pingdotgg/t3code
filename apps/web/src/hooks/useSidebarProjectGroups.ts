@@ -23,7 +23,7 @@ import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore"
 import { useClientSettings } from "./useSettings";
 
 interface ProjectSortRankEntry {
-  readonly projectKey: string;
+  readonly physicalProjectKey: string;
   readonly threadRank: number | null;
   readonly fallbackRank: number;
 }
@@ -39,7 +39,7 @@ function sameProjectSortRanks(previous: ProjectSortRanks, next: ProjectSortRanks
     const left = previous[index]!;
     const right = next[index]!;
     if (
-      left.projectKey !== right.projectKey ||
+      left.physicalProjectKey !== right.physicalProjectKey ||
       left.threadRank !== right.threadRank ||
       left.fallbackRank !== right.fallbackRank
     ) {
@@ -103,10 +103,10 @@ const projectSortRanksAtomFamily = Atom.family(
         Number.isFinite(timestamp) ? (rankByTimestamp.get(timestamp) ?? -1) : -1;
 
       const ranks: Array<ProjectSortRankEntry> = [];
-      for (const [projectKey, fallback] of fallbackTimestampByKey) {
-        const threadTimestamp = maxThreadTimestampByKey.get(projectKey);
+      for (const [physicalProjectKey, fallback] of fallbackTimestampByKey) {
+        const threadTimestamp = maxThreadTimestampByKey.get(physicalProjectKey);
         ranks.push({
-          projectKey,
+          physicalProjectKey,
           threadRank: threadTimestamp === undefined ? null : toRank(threadTimestamp),
           fallbackRank: toRank(fallback),
         });
@@ -137,7 +137,9 @@ export function sortLogicalProjectsByRanks<
   },
 >(projects: readonly TProject[], ranks: ProjectSortRanks): TProject[] {
   if (ranks.length === 0) return [...projects];
-  const rankByProjectKey = new Map(ranks.map((entry) => [entry.projectKey, entry] as const));
+  const rankByProjectKey = new Map(
+    ranks.map((entry) => [entry.physicalProjectKey, entry] as const),
+  );
   return projects
     .map((project) => {
       let bestThreadRank: number | null = null;
