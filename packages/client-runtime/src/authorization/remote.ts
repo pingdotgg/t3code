@@ -253,10 +253,11 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
 }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
   const fallbackProof = input.fallbackProof;
-  return yield* issueWebSocketTicketWithFallback(
-    input.use,
-    (use) =>
-      hedgeIdempotentRequest(
+  // Each hedged attempt runs the whole exchange, so its own 404 can fall back to the bare path.
+  return yield* hedgeIdempotentRequest(
+    issueWebSocketTicketWithFallback(
+      input.use,
+      (use) =>
         Effect.gen(function* () {
           // The proof names the path it signs, so the fallback request needs its own.
           // Signed outside the request wrapper so a signer failure is not mapped to a fetch error.
@@ -272,8 +273,8 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
               : client.webSocketTicketFor({ headers, params: { use } }),
           );
         }),
-      ),
-    fallbackProof !== undefined,
+      fallbackProof !== undefined,
+    ),
   );
 });
 

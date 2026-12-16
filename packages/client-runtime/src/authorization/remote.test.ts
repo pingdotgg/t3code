@@ -389,4 +389,38 @@ describe("remote environment authorization", () => {
       expect(fetches).toBe(0);
     }),
   );
+
+  it.effect("falls back to the bare ticket path from a hedged attempt while the first hangs", () =>
+    Effect.gen(function* () {
+      const attempts: Array<{
+        readonly url: string;
+        readonly resolve: (response: Response) => void;
+      }> = [];
+      const fetchFn = ((input) =>
+        new Promise<Response>((resolve) => {
+          attempts.push({ url: String(input), resolve });
+        })) satisfies typeof fetch;
+      const fiber = yield* resolveRemoteDpopWebSocketConnectionUrl({
+        wsBaseUrl: "wss://remote.example.com/",
+        httpBaseUrl: "https://remote.example.com/",
+        accessToken: "dpop-access-token",
+        createProof: () => Effect.succeed("proof"),
+      }).pipe(provideRemoteHttp(fetchFn), Effect.forkChild({ startImmediately: true }));
+
+      yield* TestClock.adjust(Duration.seconds(2));
+      expect(attempts).toHaveLength(2);
+      attempts[1]?.resolve(Response.json({ message: "Not Found" }, { status: 404 }));
+      yield* TestClock.adjust(Duration.millis(1));
+      expect(attempts.map((attempt) => attempt.url)).toEqual([
+        "https://remote.example.com/api/auth/websocket-ticket/rpc",
+        "https://remote.example.com/api/auth/websocket-ticket/rpc",
+        "https://remote.example.com/api/auth/websocket-ticket",
+      ]);
+      attempts[2]?.resolve(
+        Response.json({ ticket: "old-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+      );
+      const url = new URL(yield* Fiber.join(fiber));
+      expect(url.searchParams.get("wsTicket")).toBe("old-ticket");
+    }),
+  );
 });
