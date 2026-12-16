@@ -7,7 +7,7 @@ export interface ResizeBounds {
 
 interface ResizeSession {
   width: number;
-  edge: "left" | "right";
+  edge: "left" | "right" | "bottom";
   /** The first `resize` argument is clamped; the second retains pointer intent. */
   bounds: ResizeBounds;
   resize: (width: number, rawWidth: number) => number;
@@ -34,6 +34,9 @@ interface ActiveDrag<T extends HTMLElement> {
 
 function createResizeDrag<T extends HTMLElement>() {
   let drag: ActiveDrag<T> | null = null;
+
+  const coordinate = (event: PointerEvent<T>, session: ResizeSession) =>
+    session.edge === "bottom" ? event.clientY : event.clientX;
 
   const flush = () => {
     const active = drag;
@@ -69,7 +72,7 @@ function createResizeDrag<T extends HTMLElement>() {
     const active = drag;
     if (!active || active.pointerId !== event.pointerId) return;
     event.preventDefault();
-    if (usePosition) active.pendingX = event.clientX;
+    if (usePosition) active.pendingX = coordinate(event, active.session);
     finish(usePosition || !active.session.cancelOnInterrupt);
   };
 
@@ -96,26 +99,27 @@ function createResizeDrag<T extends HTMLElement>() {
       const onBlur = () => finish(!session.cancelOnInterrupt);
       const doc = event.currentTarget.ownerDocument;
       doc.defaultView?.addEventListener("blur", onBlur);
+      const position = coordinate(event, session);
       drag = {
         session,
         target: event.currentTarget,
         pointerId: event.pointerId,
-        startX: event.clientX,
-        pendingX: event.clientX,
+        startX: position,
+        pendingX: position,
         width: session.width,
         moved: false,
         frame: null,
         onBlur,
       };
-      doc.body.style.cursor = "col-resize";
+      doc.body.style.cursor = session.edge === "bottom" ? "row-resize" : "col-resize";
       doc.body.style.userSelect = "none";
     },
     onPointerMove(event: PointerEvent<T>) {
       const active = drag;
       if (!active || active.pointerId !== event.pointerId) return;
       event.preventDefault();
-      active.pendingX = event.clientX;
-      if (Math.abs(event.clientX - active.startX) > 2) active.moved = true;
+      active.pendingX = coordinate(event, active.session);
+      if (Math.abs(active.pendingX - active.startX) > 2) active.moved = true;
       if (active.frame !== null) return;
       active.frame = requestAnimationFrame(() => {
         active.frame = null;

@@ -122,6 +122,7 @@ function LabsSettings() {
         <BoringSidebarRow />
         <ThreadGroupsRow />
         <ThreadGroupTintRow />
+        <SplitWorkspaceRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
@@ -228,6 +229,27 @@ function BoringSidebarMultilineRow() {
             updateSettings({ boringSidebarMultilineRows: Boolean(checked) })
           }
           aria-label={gt`Two-line folder rows`}
+        />
+      }
+    />
+  );
+}
+
+function SplitWorkspaceRow() {
+  const searchableSetting = useSearchableSetting();
+  const enabled = useScopedSettings((settings) => settings.splitWorkspaceEnabled);
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("split-workspace")}
+      devicePreference
+      description={gt`Use up to four main threads in one workspace on wide screens.`}
+      control={
+        <Switch
+          checked={enabled}
+          onCheckedChange={(checked) => updateSettings({ splitWorkspaceEnabled: Boolean(checked) })}
+          aria-label={gt`Split Workspace`}
         />
       }
     />

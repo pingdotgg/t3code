@@ -2,6 +2,14 @@
 
 Use a separate thread for each task. Choose **New worktree** when a task needs its own Git branch and working directory; threads sharing a checkout share its branch, so T3 Code blocks branch switches while one is running.
 
+## Work in multiple threads on one screen
+
+In the web or desktop app, enable **Settings → Labs → Split Workspace**. On wide screens, right-click a sidebar thread and choose **Open to the side**, or drag the sidebar thread toward the edge of a conversation. The highlighted rectangle shows where the new panel will open. Dropping a thread directly onto a composer still attaches it as context. Use **New thread in a split panel** in the chat header to open a separate draft.
+
+You can view up to four conversations, including threads from different projects or worktrees. Choose an arrangement from **Choose panel layout** when three or four panels are open. You can line them up, stack them, or place one beside or above the others. Resize each split with its divider. Drag a panel by its grip toward an edge to split there, or toward the center of another panel to swap the two. You can also use arrow keys on the divider or grip. Click inside a panel to direct keyboard shortcuts to that conversation.
+
+Maximizing a panel temporarily hides the other conversations. Closing a panel leaves the conversation and any running turn available in the sidebar. The app remembers the layout across reloads. On narrow screens, it shows the active conversation until the window is wide enough for the layout again.
+
 ## Start a thread
 
 - **Web and desktop**: **New thread** opens the project picker when you have multiple open projects (unless the sidebar is filtered to one project). `Shift`-click to start in the current project. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.

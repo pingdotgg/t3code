@@ -16,7 +16,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, Columns2 } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -27,6 +27,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
+import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
@@ -65,6 +66,7 @@ interface ChatHeaderProps {
   parentThreadLink: { threadId: ThreadId; title: string } | null;
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
+  onNewThreadInPane?: () => void;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
@@ -92,6 +94,7 @@ export const ChatHeader = memo(function ChatHeader({
   onOpenThread,
   rightPanelOpen,
   onNewThreadInProject,
+  onNewThreadInPane,
   onOpenProjectSettings,
   onFindInThread,
 }: ChatHeaderProps) {
@@ -454,6 +457,21 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {onNewThreadInPane && canOperateThread ? (
+        <SharedTooltipTrigger
+          label={gt`New thread in a split panel`}
+          render={
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              onClick={onNewThreadInPane}
+              aria-label={gt`New thread in a split panel`}
+            />
+          }
+        >
+          <Columns2 />
+        </SharedTooltipTrigger>
+      ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

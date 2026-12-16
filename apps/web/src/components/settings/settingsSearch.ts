@@ -586,6 +586,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
   },
   {
+    id: "split-workspace",
+    title: msg("Split Workspace"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta split panels multiple threads side by side")],
+  },
+  {
     id: "thread-popout-windows",
     title: msg("Thread pop-out windows"),
     to: "/settings/labs",

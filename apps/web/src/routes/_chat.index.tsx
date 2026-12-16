@@ -15,6 +15,9 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useDeadlinePassed } from "../hooks/useDeadline";
+import { useClientSettings, useClientSettingsHydrationStatus } from "../hooks/useSettings";
+import { readSplitLayout } from "../splitWorkspace";
+import { buildThreadRouteParams } from "../threadRoutes";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
   readProject,
@@ -52,6 +55,14 @@ function IndexDraftLanding() {
   const connected = useConnectedEnvironmentIds();
   const handleNewThread = useNewThreadHandler();
   const router = useRouter();
+  const splitEnabled = useClientSettings((settings) => settings.splitWorkspaceEnabled);
+  const settingsHydration = useClientSettingsHydrationStatus();
+  const [savedTarget] = useState(() => {
+    const layout = readSplitLayout();
+    return layout.panes.find((pane) => pane.id === layout.active)?.target;
+  });
+  const resumeSplit = splitEnabled ? savedTarget : undefined;
+  const waitingForSavedWorkspace = savedTarget !== undefined && settingsHydration === "pending";
   // Read at effect time; this page can stay mounted while the router is already navigating away.
   const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
   const startedAttemptRef = useRef<number | null>(null);
@@ -87,8 +98,25 @@ function IndexDraftLanding() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
   useEffect(() => {
+    if (waitingForSavedWorkspace || !isStillOnIndex()) return;
+    if (resumeSplit) {
+      if (resumeSplit.kind === "server") {
+        void router.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(resumeSplit.threadRef),
+          replace: true,
+        });
+      } else {
+        void router.navigate({
+          to: "/draft/$draftId",
+          params: { draftId: resumeSplit.draftId },
+          replace: true,
+        });
+      }
+      return;
+    }
     // Starting a draft after the user has left would replace the page they picked.
-    if (mostRecentProject === null || startedAttemptRef.current === attempt || !isStillOnIndex()) {
+    if (mostRecentProject === null || startedAttemptRef.current === attempt) {
       return;
     }
     const projectRef = scopeProjectRef(mostRecentProject.environmentId, mostRecentProject.id);
@@ -105,8 +133,9 @@ function IndexDraftLanding() {
       .catch(() => {
         setStartState((state) => ({ ...state, failed: true }));
       });
-  }, [attempt, handleNewThread, mostRecentProject]);
+  }, [attempt, handleNewThread, mostRecentProject, resumeSplit, router, waitingForSavedWorkspace]);
 
+  if (resumeSplit || waitingForSavedWorkspace) return null;
   if (mostRecentProject !== null) {
     return startState.failed ? (
       <DraftStartError

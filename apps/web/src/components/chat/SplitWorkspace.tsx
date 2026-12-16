@@ -1,0 +1,628 @@
+import { useNavigate } from "@tanstack/react-router";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useGT } from "gt-react";
+import { Columns2, GripHorizontal, LayoutGrid, Maximize2, Minimize2, Rows2, X } from "lucide-react";
+import { type CSSProperties, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import {
+  ComposerHandleContext,
+  useComposerHandleContext,
+  type ComposerHandleRef,
+} from "../../composerHandleContext";
+import { useComposerDraftStore, type DraftId } from "../../composerDraftStore";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { cn } from "../../lib/utils";
+import {
+  applySplitTree,
+  closeSplitPane,
+  findSplitPane,
+  layoutSplitTree,
+  MAX_SPLIT_PANES,
+  moveSplitPane,
+  navigateSplitLayout,
+  openSplitPane,
+  promoteSplitPane,
+  readSplitLayout,
+  saveSplitLayout,
+  SPLIT_DROP_ATTRIBUTE,
+  SPLIT_DROP_EVENT,
+  SPLIT_OPEN_EVENT,
+  SPLIT_PREVIEW_EVENT,
+  SPLIT_WORKSPACE_QUERY,
+  splitTargetKey,
+  type SplitThreadDrop,
+  type SplitLayout,
+  type SplitPane,
+} from "../../splitWorkspace";
+import {
+  fullSplitBounds,
+  placeSplitTreePane,
+  presetSplitTree,
+  resizeSplitTree,
+  splitGeometry,
+  splitPlacement,
+  type SplitBounds,
+  type SplitEdge,
+  type SplitPlacement,
+  type SplitPreset,
+} from "../../splitWorkspaceGeometry";
+import { buildThreadRouteParams, type ThreadRouteTarget } from "../../threadRoutes";
+import { ThreadRouteView } from "../ThreadRouteView";
+import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { SidebarInset } from "../ui/sidebar";
+import { toastManager } from "../ui/toast";
+import { SplitWorkspaceDivider } from "./SplitWorkspaceDivider";
+import { createSplitFindStore } from "./threadFindStore";
+import { SplitPaneContext } from "./splitPaneContext";
+
+function resolveTarget(target: ThreadRouteTarget): ThreadRouteTarget {
+  if (target.kind === "server") return target;
+  const ref = useComposerDraftStore.getState().getPromotedDraftRedirect(target.draftId);
+  return ref ? { kind: "server", threadRef: ref } : target;
+}
+
+function boundsStyle(bounds: SplitBounds): CSSProperties {
+  return {
+    left: `${bounds.x * 100}%`,
+    top: `${bounds.y * 100}%`,
+    width: `${bounds.width * 100}%`,
+    height: `${bounds.height * 100}%`,
+  };
+}
+
+interface DockPreview {
+  readonly destination: string;
+  readonly source: string | null;
+  readonly placement: SplitPlacement;
+}
+
+function dockPlacement(
+  element: HTMLElement,
+  point: SplitThreadDrop["point"],
+  moving: boolean,
+  orientation: SplitLayout["orientation"],
+) {
+  const bounds = element.getBoundingClientRect();
+  return splitPlacement(
+    (point.x - bounds.left) / bounds.width,
+    (point.y - bounds.top) / bounds.height,
+    moving,
+    orientation,
+  );
+}
+
+export const SplitWorkspace = memo(function SplitWorkspace({
+  target,
+  background,
+}: {
+  target: ThreadRouteTarget;
+  background: boolean;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const globalComposerRef = useComposerHandleContext();
+  const wide = useMediaQuery(SPLIT_WORKSPACE_QUERY);
+  const [layout, setLayout] = useState(() =>
+    navigateSplitLayout(readSplitLayout(), target, resolveTarget),
+  );
+  const routeKey = splitTargetKey(target);
+  const [lastRouteKey, setLastRouteKey] = useState(routeKey);
+  // Browser navigation reuses the active slot, or selects the existing slot for that URL.
+  if (lastRouteKey !== routeKey) {
+    setLastRouteKey(routeKey);
+    setLayout(navigateSplitLayout(layout, target, resolveTarget));
+  }
+  const latest = useRef(layout);
+  const grid = useRef<HTMLDivElement>(null);
+  const requestedFocus = useRef<string | null>(null);
+  const [maximized, setMaximized] = useState<string | null>(null);
+  const shownMaximized = wide && maximized === layout.active ? maximized : null;
+  const isolated = shownMaximized ?? (wide ? null : layout.active);
+  const count = layout.panes.length;
+  const pendingSource = useRef<string | null>(null);
+  const [dockPreview, setDockPreview] = useState<DockPreview | null>(null);
+  const [resizePreview, setResizePreview] = useState<{ path: string; ratio: number } | null>(null);
+  const tree = layoutSplitTree(layout);
+  const geometry = splitGeometry(
+    tree && resizePreview ? resizeSplitTree(tree, resizePreview.path, resizePreview.ratio) : tree,
+  );
+  const previewSource = dockPreview?.source ?? "";
+  const previewBounds =
+    dockPreview && tree
+      ? splitGeometry(
+          placeSplitTreePane(
+            tree,
+            previewSource,
+            dockPreview.destination,
+            dockPreview.placement,
+            dockPreview.source !== null,
+          ),
+        ).panes.get(previewSource)
+      : undefined;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route/layout to event handlers and device storage
+  useLayoutEffect(() => {
+    latest.current = layout;
+    saveSplitLayout(layout);
+    const focusId = requestedFocus.current;
+    if (focusId !== null) {
+      requestedFocus.current = null;
+      const pane = grid.current?.querySelector<HTMLElement>(
+        `[data-split-pane="${CSS.escape(focusId)}"]`,
+      );
+      pane?.focus({ preventScroll: true });
+    }
+  }, [layout]);
+
+  const navigateToTarget = (next: ThreadRouteTarget) => {
+    if (splitTargetKey(next) === routeKey) return;
+    if (next.kind === "draft") {
+      void navigate({ to: "/draft/$draftId", params: { draftId: next.draftId }, replace: true });
+    } else {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(next.threadRef),
+        replace: true,
+      });
+    }
+  };
+  const updateLayout = (next: SplitLayout) => {
+    latest.current = next;
+    setLayout(next);
+  };
+  const activate = useStableCallback((id: string) => {
+    const current = latest.current;
+    const pane = current.panes.find((candidate) => candidate.id === id);
+    if (!pane || current.active === id || background) return;
+    setMaximized(null);
+    updateLayout({ ...current, active: id });
+    navigateToTarget(resolveTarget(pane.target));
+  });
+  const add = useStableCallback(
+    (incoming: ThreadRouteTarget, placement?: { paneId: string; edge: SplitEdge }) => {
+      if (!wide || background) return false;
+      const current = latest.current;
+      const next = openSplitPane(current, incoming, resolveTarget, placement);
+      if (next === current) {
+        toastManager.add({ type: "info", title: gt`All workspace panels are in use` });
+        return false;
+      }
+      setMaximized(null);
+      requestedFocus.current = next.active;
+      updateLayout(next);
+      navigateToTarget(resolveTarget(incoming));
+      return true;
+    },
+  );
+  const openDraft = useStableCallback((draftId: DraftId) => add({ kind: "draft", draftId }));
+  const close = useStableCallback((id: string, unavailable: boolean = false) => {
+    const current = latest.current;
+    const next = closeSplitPane(current, id);
+    if (current === next) return;
+    updateLayout(next);
+    if (current.active !== id) return;
+    setMaximized(null);
+    const nextPane = next.panes.find((pane) => pane.id === next.active);
+    if (nextPane && !background) {
+      requestedFocus.current = nextPane.id;
+      navigateToTarget(resolveTarget(nextPane.target));
+    } else if (!nextPane && !background) {
+      saveSplitLayout(next);
+      void navigate({ to: "/", replace: unavailable });
+    }
+  });
+  const promote = useStableCallback((id: string, ref: ScopedThreadRef) => {
+    const current = latest.current;
+    const pane = current.panes.find((candidate) => candidate.id === id);
+    if (pane?.target.kind !== "draft") return;
+    const next = promoteSplitPane(current, id, ref);
+    updateLayout(next);
+    if (next.active === id && !background) navigateToTarget({ kind: "server", threadRef: ref });
+  });
+  const maximize = useStableCallback((id: string) => {
+    activate(id);
+    setMaximized((current) => (current === id ? null : id));
+  });
+  const move = useStableCallback(
+    (source: string, destination: string, placement?: SplitPlacement) => {
+      const current = latest.current;
+      const next = moveSplitPane(current, source, destination, placement);
+      if (next !== current) updateLayout(next);
+    },
+  );
+  const moveBy = useStableCallback((id: string, offset: number) => {
+    const panes = latest.current.panes;
+    const targetPane = panes[panes.findIndex((pane) => pane.id === id) + offset];
+    if (targetPane) move(id, targetPane.id);
+  });
+  const resize = useStableCallback((path: string, ratio: number) => {
+    const current = latest.current;
+    const root = layoutSplitTree(current);
+    if (root) updateLayout(applySplitTree(current, resizeSplitTree(root, path, ratio)));
+  });
+  const previewResize = useStableCallback((path: string, ratio: number | null) => {
+    setResizePreview(ratio === null ? null : { path, ratio });
+  });
+  const choosePreset = useStableCallback((preset: SplitPreset) => {
+    const current = latest.current;
+    const root = presetSplitTree(
+      current.panes.map((pane) => pane.id),
+      preset,
+    );
+    if (!root) return;
+    const orientation = preset === "rows" || preset === "above" ? "rows" : "columns";
+    setMaximized(null);
+    updateLayout(applySplitTree({ ...current, orientation }, root));
+  });
+  const changeOrientation = useStableCallback(() => {
+    const root = layoutSplitTree(latest.current);
+    choosePreset(root && "axis" in root && root.axis === "rows" ? "columns" : "rows");
+  });
+
+  const showDock = (
+    source: string | null,
+    element: HTMLElement,
+    point: SplitThreadDrop["point"],
+  ) => {
+    const destination = element.dataset.splitPane;
+    if (!destination || destination === source || background || !wide) {
+      setDockPreview(null);
+      return;
+    }
+    const placement = dockPlacement(element, point, source !== null, latest.current.orientation);
+    setDockPreview((previous) =>
+      previous?.destination === destination &&
+      previous.source === source &&
+      previous.placement === placement
+        ? previous
+        : { destination, source, placement },
+    );
+  };
+  const sidebarPoint = useStableCallback((event: Event) => {
+    const detail = (event as CustomEvent<SplitThreadDrop | null>).detail;
+    const element = event.target;
+    if (!detail || !(element instanceof HTMLElement)) {
+      setDockPreview(null);
+      return;
+    }
+    const current = latest.current;
+    const existing = findSplitPane(current, detail.target, resolveTarget);
+    if (!existing && current.panes.length >= MAX_SPLIT_PANES) {
+      setDockPreview(null);
+      return;
+    }
+    showDock(existing?.id ?? null, element, detail.point);
+  });
+  const externalDrop = useStableCallback((event: Event) => {
+    setDockPreview(null);
+    const element = event.target;
+    if (!(element instanceof HTMLElement) || !element.dataset.splitPane) return;
+    const { target: incoming, point } = (event as CustomEvent<SplitThreadDrop>).detail;
+    const current = latest.current;
+    const id = element.dataset.splitPane;
+    const existing = findSplitPane(current, incoming, resolveTarget);
+    const placement = dockPlacement(element, point, existing !== undefined, current.orientation);
+    if (existing) {
+      move(existing.id, id, placement);
+      activate(existing.id);
+      event.preventDefault();
+    } else if (placement !== "center" && add(incoming, { paneId: id, edge: placement })) {
+      event.preventDefault();
+    }
+  });
+  const nativeStart = useStableCallback((id: string) => {
+    pendingSource.current = id;
+  });
+  const nativePoint = useStableCallback((element: HTMLElement, point: SplitThreadDrop["point"]) => {
+    if (pendingSource.current) showDock(pendingSource.current, element, point);
+  });
+  const nativeEnd = useStableCallback(() => {
+    pendingSource.current = null;
+    setDockPreview(null);
+  });
+  const nativeDrop = useStableCallback(
+    (source: string, element: HTMLElement, point: SplitThreadDrop["point"]) => {
+      const id = element.dataset.splitPane;
+      if (id) move(source, id, dockPlacement(element, point, true, latest.current.orientation));
+      nativeEnd();
+    },
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- receives sidebar menu, drag preview and drop events
+  useEffect(() => {
+    const element = grid.current;
+    const open = (event: Event) => {
+      add((event as CustomEvent<ThreadRouteTarget>).detail);
+    };
+    window.addEventListener(SPLIT_OPEN_EVENT, open);
+    element?.addEventListener(SPLIT_PREVIEW_EVENT, sidebarPoint);
+    element?.addEventListener(SPLIT_DROP_EVENT, externalDrop);
+    return () => {
+      window.removeEventListener(SPLIT_OPEN_EVENT, open);
+      element?.removeEventListener(SPLIT_PREVIEW_EVENT, sidebarPoint);
+      element?.removeEventListener(SPLIT_DROP_EVENT, externalDrop);
+    };
+  }, [add, externalDrop, sidebarPoint]);
+
+  return (
+    <SidebarInset className="h-svh min-h-0 overflow-hidden md:h-dvh" inert={background}>
+      <div
+        ref={grid}
+        className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
+        data-split-workspace=""
+        onDragLeave={(event) => {
+          if (!(
+            event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)
+          )) {
+            setDockPreview(null);
+          }
+        }}
+      >
+        {layout.panes.map((pane) => (
+          <WorkspacePane
+            key={pane.id}
+            pane={pane}
+            active={layout.active === pane.id}
+            hidden={isolated !== null && isolated !== pane.id}
+            background={background}
+            wide={wide}
+            count={count}
+            bounds={isolated ? fullSplitBounds : (geometry.panes.get(pane.id) ?? fullSplitBounds)}
+            rowsFirst={tree !== null && "axis" in tree && tree.axis === "rows"}
+            maximized={shownMaximized === pane.id}
+            canReorder={isolated === null && count > 1}
+            globalComposerRef={globalComposerRef}
+            onActivate={activate}
+            onClose={close}
+            onPromote={promote}
+            onMaximize={maximize}
+            onOrientation={changeOrientation}
+            onPreset={choosePreset}
+            onMoveBy={moveBy}
+            onNativeStart={nativeStart}
+            onNativePoint={nativePoint}
+            onNativeDrop={nativeDrop}
+            onNativeEnd={nativeEnd}
+            onOpenDraft={openDraft}
+          />
+        ))}
+        {wide && !isolated
+          ? geometry.dividers.map((divider) => (
+              <SplitWorkspaceDivider
+                key={divider.path}
+                {...divider}
+                container={grid}
+                onPreviewResize={previewResize}
+                onResize={resize}
+              />
+            ))
+          : null}
+        {wide && !background && previewBounds ? (
+          <div
+            aria-hidden="true"
+            data-split-drop-preview=""
+            className="pointer-events-none absolute z-20 p-1.5"
+            style={boundsStyle(previewBounds)}
+          >
+            <div className="grid size-full place-items-center rounded-lg border-2 border-primary/60 bg-primary/15">
+              <span className="rounded-md border border-primary/30 bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-sm">
+                {dockPreview?.placement === "center" ? gt`Swap panels` : gt`Split here`}
+              </span>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </SidebarInset>
+  );
+});
+
+const PANE_DRAG_TYPE = "application/x-t3code-split-pane";
+
+const WorkspacePane = memo(function WorkspacePane(props: {
+  pane: SplitPane;
+  active: boolean;
+  hidden: boolean;
+  background: boolean;
+  wide: boolean;
+  count: number;
+  bounds: SplitBounds;
+  rowsFirst: boolean;
+  maximized: boolean;
+  canReorder: boolean;
+  globalComposerRef: ComposerHandleRef | null;
+  onActivate: (id: string) => void;
+  onClose: (id: string, unavailable?: boolean) => void;
+  onPromote: (id: string, ref: ScopedThreadRef) => void;
+  onMaximize: (id: string) => void;
+  onOrientation: () => void;
+  onPreset: (preset: SplitPreset) => void;
+  onMoveBy: (id: string, offset: number) => void;
+  onNativeStart: (id: string) => void;
+  onNativePoint: (element: HTMLElement, point: SplitThreadDrop["point"]) => void;
+  onNativeDrop: (id: string, element: HTMLElement, point: SplitThreadDrop["point"]) => void;
+  onNativeEnd: () => void;
+  onOpenDraft: (draftId: DraftId) => void;
+}) {
+  const { active, background, pane, hidden, wide, onActivate, onClose, onPromote } = props;
+  const gt = useGT();
+  const composerRef = useRef<ComposerHandleRef["current"]>(null);
+  const [findStore] = useState(createSplitFindStore);
+  const eligibleDropTarget = wide && !background && !hidden;
+  const unavailable = useStableCallback(() => onClose(pane.id, true));
+  const promoted = useStableCallback((ref: ScopedThreadRef) => onPromote(pane.id, ref));
+
+  return (
+    <section
+      aria-label={gt`Thread panel`}
+      tabIndex={-1}
+      data-split-pane={pane.id}
+      data-split-active={active ? "" : undefined}
+      {...(eligibleDropTarget ? { [SPLIT_DROP_ATTRIBUTE]: "" } : {})}
+      hidden={hidden}
+      inert={background || hidden}
+      style={boundsStyle(props.bounds)}
+      className={cn("absolute min-h-0 min-w-0 overflow-hidden", !hidden && "flex flex-col")}
+      onPointerDownCapture={(event) => {
+        if (!(event.target instanceof Element && event.target.closest("[data-split-controls]")))
+          onActivate(pane.id);
+      }}
+      onFocusCapture={(event) => {
+        if (!(event.target instanceof Element && event.target.closest("[data-split-controls]")))
+          onActivate(pane.id);
+      }}
+      onDragOver={(event) => {
+        if (!props.canReorder || !event.dataTransfer.types.includes(PANE_DRAG_TYPE)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        props.onNativePoint(event.currentTarget, { x: event.clientX, y: event.clientY });
+      }}
+      onDrop={(event) => {
+        const source = event.dataTransfer.getData(PANE_DRAG_TYPE);
+        if (!source || !props.canReorder) return;
+        event.preventDefault();
+        event.stopPropagation();
+        props.onNativeDrop(source, event.currentTarget, { x: event.clientX, y: event.clientY });
+      }}
+    >
+      {wide && props.count > 1 ? (
+        <div
+          data-split-controls=""
+          className={cn(
+            "relative z-10 flex h-7 shrink-0 items-center justify-end border-b px-1",
+            active ? "border-primary/50 bg-muted/50" : "border-border",
+          )}
+        >
+          {props.canReorder ? (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              className="mr-auto cursor-grab"
+              aria-label={gt`Move panel`}
+              draggable
+              onDragStart={(event) => {
+                event.dataTransfer.setData(PANE_DRAG_TYPE, pane.id);
+                event.dataTransfer.effectAllowed = "move";
+                props.onNativeStart(pane.id);
+              }}
+              onDragEnd={props.onNativeEnd}
+              onKeyDown={(event) => {
+                const offset =
+                  event.key === "ArrowLeft" || event.key === "ArrowUp"
+                    ? -1
+                    : event.key === "ArrowRight" || event.key === "ArrowDown"
+                      ? 1
+                      : 0;
+                if (offset === 0) return;
+                event.preventDefault();
+                event.stopPropagation();
+                props.onMoveBy(pane.id, offset);
+              }}
+            >
+              <GripHorizontal />
+            </Button>
+          ) : null}
+          {props.count === 2 ? (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              onClick={props.onOrientation}
+              aria-label={
+                props.rowsFirst ? gt`Arrange panels in columns` : gt`Arrange panels in rows`
+              }
+            >
+              {props.rowsFirst ? <Columns2 /> : <Rows2 />}
+            </Button>
+          ) : (
+            <WorkspaceLayoutMenu count={props.count} onChoose={props.onPreset} />
+          )}
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            onClick={() => props.onMaximize(pane.id)}
+            aria-label={props.maximized ? gt`Restore workspace` : gt`Maximize panel`}
+          >
+            {props.maximized ? <Minimize2 /> : <Maximize2 />}
+          </Button>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            onClick={() => onClose(pane.id)}
+            aria-label={gt`Close panel`}
+          >
+            <X />
+          </Button>
+        </div>
+      ) : null}
+      <ComposerHandleContext value={composerRef}>
+        <SplitPaneContext
+          value={{
+            active: active && !background && !hidden,
+            findStore,
+            canOpenPane: wide && props.count < MAX_SPLIT_PANES,
+            globalComposerRef: props.globalComposerRef,
+            openDraft: props.onOpenDraft,
+          }}
+        >
+          <ThreadRouteView
+            target={pane.target}
+            background={background}
+            pane={{ ownsRoute: active, hidden, onUnavailable: unavailable, onPromoted: promoted }}
+          />
+        </SplitPaneContext>
+      </ComposerHandleContext>
+    </section>
+  );
+});
+
+function WorkspaceLayoutMenu({
+  count,
+  onChoose,
+}: {
+  count: number;
+  onChoose: (preset: SplitPreset) => void;
+}) {
+  const gt = useGT();
+  const options: { preset: SplitPreset; label: string }[] = [
+    { preset: "columns", label: gt`Side by side` },
+    { preset: "rows", label: gt`Stacked` },
+    { preset: "beside", label: count === 3 ? gt`One beside two` : gt`One beside three` },
+    { preset: "above", label: count === 3 ? gt`One above two` : gt`One above three` },
+    ...(count === 4 ? [{ preset: "grid" as const, label: gt`Two by two` }] : []),
+  ];
+  return (
+    <Menu>
+      <MenuTrigger
+        render={<Button size="icon-xs" variant="ghost" aria-label={gt`Choose panel layout`} />}
+      >
+        <LayoutGrid />
+      </MenuTrigger>
+      <MenuPopup align="end">
+        {options.map(({ preset, label }) => {
+          const miniature = splitGeometry(
+            presetSplitTree(
+              Array.from({ length: count }, (_, index) => String(index)),
+              preset,
+            ),
+          );
+          return (
+            <MenuItem key={preset} onClick={() => onChoose(preset)}>
+              <span
+                aria-hidden="true"
+                className="relative h-4 w-5 shrink-0 overflow-hidden rounded-sm bg-muted"
+              >
+                {[...miniature.panes].map(([id, bounds]) => (
+                  <span key={id} className="absolute p-px" style={boundsStyle(bounds)}>
+                    <span className="block size-full rounded-xs bg-muted-foreground/65" />
+                  </span>
+                ))}
+              </span>
+              {label}
+            </MenuItem>
+          );
+        })}
+      </MenuPopup>
+    </Menu>
+  );
+}

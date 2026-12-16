@@ -94,6 +94,7 @@ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
 import { createDeferredStorage } from "./lib/storage";
 import { questionAttachmentDraftId } from "./questionAttachments";
+import { emptySplitLayout, saveSplitLayout } from "./splitWorkspace";
 
 function makeImage(input: {
   id: string;
@@ -1102,6 +1103,30 @@ describe("composerDraftStore project draft thread mapping", () => {
     );
     expect(useComposerDraftStore.getState().getDraftThread(draftId)?.threadId).toBe(threadId);
     expect(draftByKey(draftId)?.prompt).toBe("keep me around");
+  });
+
+  it("persists an empty unmapped draft while its split workspace pane still references it", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    saveSplitLayout({
+      ...emptySplitLayout,
+      active: "first",
+      panes: [{ id: "first", target: { kind: "draft", draftId } }],
+    });
+    try {
+      store.setProjectDraftThreadId(projectRef, otherDraftId, { threadId: otherThreadId });
+      const state = useComposerDraftStore.getState();
+      expect(state.getDraftSession(draftId)).not.toBeNull();
+      expect(
+        partializeComposerDraftStoreState(state).draftThreadsByThreadKey[draftId],
+      ).toMatchObject({ threadId });
+      saveSplitLayout(emptySplitLayout);
+      expect(
+        partializeComposerDraftStoreState(state).draftThreadsByThreadKey[draftId],
+      ).toBeUndefined();
+    } finally {
+      saveSplitLayout(emptySplitLayout);
+    }
   });
 
   it("does not clear composer drafts for existing server threads during promotion cleanup", () => {

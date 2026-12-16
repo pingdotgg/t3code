@@ -10,9 +10,11 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
-import { useEffect, useState } from "react";
+import { use, useEffect, useLayoutEffect, useState } from "react";
 
 import ChatView from "./ChatView";
+import { SplitPaneContext } from "./chat/splitPaneContext";
+import { registerSplitThreadFind } from "./chat/threadFindStore";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
@@ -84,11 +86,21 @@ export function useThreadLoadFailure(
 export function ThreadRouteView({
   target,
   background = false,
+  pane,
 }: {
   target: ThreadRouteTarget;
   background?: boolean;
+  pane?: {
+    ownsRoute: boolean;
+    hidden: boolean;
+    onUnavailable: () => void;
+    onPromoted: (ref: ScopedThreadRef) => void;
+  };
 }) {
   const navigate = useNavigate();
+  const ownsRoute = pane?.ownsRoute ?? true;
+  const onUnavailable = pane?.onUnavailable;
+  const onPromoted = pane?.onPromoted;
   // Matches still name the thread being left while a navigation away from it loads.
   const navigating = useRouterState({ select: (state) => state.isLoading });
   const draftId = target.kind === "draft" ? target.draftId : null;
@@ -99,6 +111,14 @@ export function ThreadRouteView({
     draftId === null ? null : store.getPromotedDraftRedirect(draftId),
   );
   const serverThreadRef = target.kind === "server" ? target.threadRef : null;
+  const findStore = use(SplitPaneContext)?.findStore;
+  const splitFindKey =
+    findStore && pane && serverThreadRef ? scopedThreadKey(serverThreadRef) : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes find actions to this pane's store while it shows the thread
+  useLayoutEffect(() => {
+    const ref = splitFindKey ? parseScopedThreadKey(splitFindKey) : null;
+    if (ref && findStore) return registerSplitThreadFind(ref, findStore);
+  }, [findStore, splitFindKey]);
   const serverThreadShell = useQuietThreadShell(serverThreadRef);
   // One view per thread: its own window has the chat, so this one offers the way back.
   const poppedOut = useThreadPopout(serverThreadRef) !== undefined;
@@ -187,21 +207,35 @@ export function ThreadRouteView({
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
       clearPendingFileDropsForThread(target.threadRef);
       // A navigation under way, such as archive opening the project's draft, is not replaced.
-      if (!background && !navigating) {
-        void navigate({ to: "/", replace: true });
-      }
+      if (onUnavailable && !background) onUnavailable();
+      else if (!background && !navigating) void navigate({ to: "/", replace: true });
     }
-  }, [background, bootstrapComplete, navigate, navigating, renderState, target]);
+  }, [background, bootstrapComplete, navigate, navigating, onUnavailable, renderState, target]);
+
+  const draftHidden =
+    draftSession !== null &&
+    hiddenKeys.has(
+      threadKey({ environmentId: draftSession.environmentId, threadId: draftSession.threadId }),
+    );
+  const redirectHidden = draftRedirect != null && hiddenKeys.has(threadKey(draftRedirect));
+  const unavailable =
+    hiddenByTagFilter ||
+    (target.kind === "draft" &&
+      (draftHidden || redirectHidden || (!draftSession && !draftRedirect))) ||
+    (offShellBlocked && bootstrapComplete && unlistedThread !== null);
+  const promoted =
+    target.kind === "draft" && draftSession === null && !unavailable ? draftRedirect : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates the owning workspace when a pane target is hidden, discarded, or promoted
+  useEffect(() => {
+    if (background) return;
+    if (unavailable) onUnavailable?.();
+    else if (promoted) onPromoted?.(promoted);
+  }, [background, onPromoted, onUnavailable, promoted, unavailable]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
   if (target.kind === "draft") {
-    if (
-      draftSession &&
-      hiddenKeys.has(
-        threadKey({ environmentId: draftSession.environmentId, threadId: draftSession.threadId }),
-      )
-    ) {
+    if (draftHidden) {
       // A draft whose thread is already live and hidden (mid-promotion): never mount it.
       redirect = <Navigate to="/" replace />;
     } else if (draftSession) {
@@ -215,7 +249,7 @@ export function ThreadRouteView({
           forceExpandedMobileComposer
         />
       );
-    } else if (draftRedirect && hiddenKeys.has(threadKey(draftRedirect))) {
+    } else if (redirectHidden) {
       // Back to a promoted draft whose thread is now hidden: never mount it.
       redirect = <Navigate to="/" replace />;
     } else if (draftRedirect && hidingAnywhere && draftRedirectShell === null) {
@@ -266,6 +300,19 @@ export function ThreadRouteView({
         threadId={target.threadRef.threadId}
         routeKind="server"
       />
+    );
+  }
+
+  if (pane) {
+    return (
+      <div
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden [contain:layout]"
+        inert={background || pane.hidden}
+      >
+        <BackgroundThreadContext value={background || !ownsRoute}>
+          <HiddenThreadContext value={background || pane.hidden}>{view}</HiddenThreadContext>
+        </BackgroundThreadContext>
+      </div>
     );
   }
 

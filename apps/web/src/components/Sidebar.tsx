@@ -145,6 +145,8 @@ import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { useClientSettings } from "../hooks/useSettings";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { SPLIT_OPEN_EVENT, SPLIT_WORKSPACE_QUERY } from "../splitWorkspace";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import {
@@ -1106,7 +1108,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
   const acknowledgeWoke = useMarkThreadVisited();
   // A Settings or Usage modal keeps the thread behind it current.
-  const routeTarget = useShownThreadRouteTarget().shownTarget;
+  const { shownTarget: routeTarget, modalOpen } = useShownThreadRouteTarget();
+  const splitEnabled = useClientSettings((settings) => settings.splitWorkspaceEnabled);
+  const splitWide = useMediaQuery(SPLIT_WORKSPACE_QUERY);
+  const canSplit = splitEnabled && splitWide && routeTarget !== null && !modalOpen;
   // Read matches, not location, so this agrees with the params routeTarget reads.
   const routeUtilityPathname = useMatches({
     select: (matches) =>
@@ -2138,7 +2143,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       groupDragThreads(dragKey)[0]?.group?.name ||
       (threadRef && readThreadShell(threadRef)?.title.trim()) ||
       gt`Thread`;
-    moveThreadContextDragGhost(point, { title, count: threads.length });
+    moveThreadContextDragGhost(
+      point,
+      { title, count: threads.length },
+      threads.length === 1 ? threads[0] : undefined,
+    );
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
@@ -3363,6 +3372,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 // With Labs off, an open window still offers its way back.
                 canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
                 isPoppedOut: wasPoppedOut,
+                canOpenToSide: canSplit && !wasPoppedOut,
                 ...(threadKey === routeThreadKey
                   ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
                   : {}),
@@ -3408,6 +3418,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "ungroup":
             void setThreadGroups(ungrouped([thread]));
+            return;
+          case "open-to-side":
+            window.dispatchEvent(
+              new CustomEvent(SPLIT_OPEN_EVENT, {
+                detail: { kind: "server", threadRef },
+              }),
+            );
             return;
           case "popout":
             if (wasPoppedOut) closeThreadPopout(threadRef);
