@@ -248,7 +248,10 @@ function sameProjectionArray<T>(
   if (previous.length !== next.length) return false;
   const replacedIndex = getProjectionArrayReplacementIndex(previous, next);
   if (replacedIndex !== undefined) return same(previous[replacedIndex]!, next[replacedIndex]!);
-  return previous.every((item, index) => same(item, next[index]!));
+  for (let index = 0; index < previous.length; index += 1) {
+    if (!same(previous[index]!, next[index]!)) return false;
+  }
+  return true;
 }
 
 function sameVisibleTurnItemStructure(before: VisibleTurnItem, after: VisibleTurnItem): boolean {

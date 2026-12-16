@@ -1,4 +1,5 @@
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
+import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
 import type { ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
 import {
@@ -3239,12 +3240,13 @@ export function buildThreadFeed(
   ) {
     return previous.feed;
   }
+  const hasAttempts = (options?.attempts?.length ?? 0) > 0;
   let attemptByRootNodeId:
     | Map<OrchestrationV2ExecutionNode["id"], OrchestrationV2RunAttempt>
     | undefined;
   let nodeById: Map<OrchestrationV2ExecutionNode["id"], OrchestrationV2ExecutionNode> | undefined;
   const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null => {
-    if (item.nodeId === null || item.runId === null) return null;
+    if (!hasAttempts || item.nodeId === null || item.runId === null) return null;
     if (attemptByRootNodeId === undefined) {
       attemptByRootNodeId = new Map();
       for (const attempt of options?.attempts ?? []) {
@@ -3255,13 +3257,20 @@ export function buildThreadFeed(
         nodeById.set(node.id, node);
       }
     }
-    let nodeId: OrchestrationV2ExecutionNode["id"] | null = item.nodeId;
-    const visited = new Set<OrchestrationV2ExecutionNode["id"]>();
+    const firstAttempt = attemptByRootNodeId.get(item.nodeId);
+    if (firstAttempt?.runId === item.runId) return firstAttempt.id;
+    let node = nodeById!.get(item.nodeId);
+    if (node === undefined) return null;
+    const firstRootAttempt = attemptByRootNodeId.get(node.rootNodeId);
+    if (firstRootAttempt?.runId === item.runId) return firstRootAttempt.id;
+    let nodeId = node.parentNodeId;
+    if (nodeId === null) return null;
+    const visited = new Set<OrchestrationV2ExecutionNode["id"]>([item.nodeId]);
     while (nodeId !== null && !visited.has(nodeId)) {
       visited.add(nodeId);
       const directAttempt = attemptByRootNodeId.get(nodeId);
       if (directAttempt?.runId === item.runId) return directAttempt.id;
-      const node = nodeById!.get(nodeId);
+      node = nodeById!.get(nodeId);
       if (node === undefined) return null;
       const rootAttempt = attemptByRootNodeId.get(node.rootNodeId);
       if (rootAttempt?.runId === item.runId) return rootAttempt.id;
@@ -3274,13 +3283,27 @@ export function buildThreadFeed(
   // An answer that started a later run stays a normal message at that run's position.
   const foldedAnswerRunIdByMessageId = new Map<string, RunId | null>();
   const delegatedChildrenByRun = new Map<RunId, Set<string>>();
-  for (const { item } of visibleTurnItems) {
+  // A stopped compaction's own row already says it stopped. A `/compact` run stopped
+  // before its provider started has no such row, so it keeps the interrupted one.
+  const compactPromptRunIds = new Set<RunId>();
+  const compactedRunIds = new Set<RunId>();
+  for (let i = 0; i < visibleTurnItems.length; i += 1) {
+    const item = visibleTurnItems[i]!.item;
     if (item.type === "user_input_request" && item.questionAnswer) {
       foldedAnswerRunIdByMessageId.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
     } else if (item.type === "subagent" && item.origin === "app_owned" && item.runId !== null) {
-      const children = delegatedChildrenByRun.get(item.runId) ?? new Set<string>();
-      children.add(item.subagentId);
-      delegatedChildrenByRun.set(item.runId, children);
+      const children = delegatedChildrenByRun.get(item.runId);
+      if (children !== undefined) children.add(item.subagentId);
+      else delegatedChildrenByRun.set(item.runId, new Set([item.subagentId]));
+    } else if (
+      item.type === "user_message" &&
+      item.runId !== null &&
+      item.attachments.length === 0 &&
+      isCompactionCommandMessage({ role: "user", text: item.text, attachments: item.attachments })
+    ) {
+      compactPromptRunIds.add(item.runId);
+    } else if (item.type === "compaction" && item.runId !== null) {
+      compactedRunIds.add(item.runId);
     }
   }
 
@@ -3294,7 +3317,9 @@ export function buildThreadFeed(
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
     setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
   ) {
-    const firstChanged = firstChangedIndex(previous.rows, visibleTurnItems);
+    const firstChanged =
+      getProjectionArrayReplacementIndex(previous.rows, visibleTurnItems) ??
+      firstChangedIndex(previous.rows, visibleTurnItems);
     restartIndex = previous.restarts.length - 1;
     while (restartIndex >= 0 && previous.restarts[restartIndex]!.row > firstChanged) {
       restartIndex -= 1;
@@ -3308,18 +3333,6 @@ export function buildThreadFeed(
 
   const entries: RawThreadFeedEntry[] = [];
   const entryRows: number[] = [];
-  // A stopped compaction's own row already says it stopped. A `/compact` run stopped
-  // before its provider started has no such row, so it keeps the interrupted one.
-  const compactPromptRunIds = new Set<RunId>();
-  const compactedRunIds = new Set<RunId>();
-  for (const { item } of visibleTurnItems) {
-    if (item.runId === null) continue;
-    if (item.type === "user_message" && isCompactionCommandMessage({ role: "user", ...item })) {
-      compactPromptRunIds.add(item.runId);
-    } else if (item.type === "compaction") {
-      compactedRunIds.add(item.runId);
-    }
-  }
   for (let index = restart?.row ?? 0; index < visibleTurnItems.length; index += 1) {
     const row: ThreadHistoryRow = visibleTurnItems[index]!;
     const item = row.item;

@@ -54,23 +54,25 @@ export function getShellArrayReplacementIndex<T>(
   return shellArrayReplacements.get(previous)?.get(next);
 }
 
-function recordShellArrayReplacement<T>(
-  previous: ReadonlyArray<T>,
-  next: ReadonlyArray<T>,
-  index: number,
-): void {
-  let transitions = shellArrayReplacements.get(previous);
-  if (transitions === undefined) {
-    transitions = new WeakMap();
-    shellArrayReplacements.set(previous, transitions);
+function findIndexById<T extends { readonly id: unknown }>(
+  items: ReadonlyArray<T>,
+  id: unknown,
+): number {
+  for (let i = 0; i < items.length; i += 1) {
+    if (items[i]!.id === id) return i;
   }
-  transitions.set(next, index);
+  return -1;
 }
 
 function replaceAt<T>(items: ReadonlyArray<T>, index: number, item: T): ReadonlyArray<T> {
   const next = items.slice();
   next[index] = item;
-  recordShellArrayReplacement(items, next, index);
+  let transitions = shellArrayReplacements.get(items);
+  if (transitions === undefined) {
+    transitions = new WeakMap();
+    shellArrayReplacements.set(items, transitions);
+  }
+  transitions.set(next, index);
   return next;
 }
 
@@ -79,7 +81,7 @@ function removeById<T extends { readonly id: unknown }>(
   id: unknown,
 ): ReadonlyArray<T> {
   if (items.length === 0) return items;
-  const index = items.findIndex((candidate) => candidate.id === id);
+  const index = findIndexById(items, id);
   if (index === -1) return items;
   if (items.length === 1) return [];
   const next = items.slice();
@@ -182,7 +184,7 @@ function applyActiveThreadPatch(
   snapshot: OrchestrationV2ShellSnapshot,
   event: Extract<ShellStreamEvent, { readonly kind: "thread.patched" }>,
 ): OrchestrationV2ShellSnapshot | null {
-  const existingIndex = snapshot.threads.findIndex((thread) => thread.id === event.threadId);
+  const existingIndex = findIndexById(snapshot.threads, event.threadId);
   if (existingIndex === -1) return null;
   const existing = snapshot.threads[existingIndex]!;
   const patched = applyShellStreamThreadPatch(existing, event.patch);
@@ -211,9 +213,7 @@ export function applyShellStreamEvent(
       // repositoryIdentity while an earlier snapshot already resolved it.
       // Keep the prior identity for the same workspace root so multi-env
       // grouping does not split until a full snapshot refresh arrives.
-      const previousIndex = snapshot.projects.findIndex(
-        (project) => project.id === event.project.id,
-      );
+      const previousIndex = findIndexById(snapshot.projects, event.project.id);
       const previous = previousIndex === -1 ? undefined : snapshot.projects[previousIndex];
       const project = retainRepositoryIdentity(previous, event.project);
       if (previous !== undefined && sameData(previous, project)) {
@@ -236,9 +236,7 @@ export function applyShellStreamEvent(
       };
     case "thread.updated": {
       const existingIndex =
-        event.location === "active"
-          ? snapshot.threads.findIndex((thread) => thread.id === event.thread.id)
-          : -1;
+        event.location === "active" ? findIndexById(snapshot.threads, event.thread.id) : -1;
       const existing = existingIndex === -1 ? undefined : snapshot.threads[existingIndex];
       if (existing !== undefined && sameData(existing, event.thread)) {
         return { ...snapshot, snapshotSequence: event.sequence };

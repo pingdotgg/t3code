@@ -288,9 +288,13 @@ export function pendingSubagentRequestsByThread(
 const sameRequests = (
   left: ReadonlyMap<ThreadId, RolledUpRequest>,
   right: ReadonlyMap<ThreadId, RolledUpRequest>,
-) =>
-  left.size === right.size &&
-  [...right].every(([threadId, request]) => left.get(threadId) === request);
+): boolean => {
+  if (left.size !== right.size) return false;
+  for (const [threadId, request] of right) {
+    if (left.get(threadId) !== request) return false;
+  }
+  return true;
+};
 
 export function childThreadInputsTitle(
   children: ReadonlyArray<Pick<EnvironmentThreadShell, "hasPendingApprovals" | "lineage">>,
@@ -488,7 +492,10 @@ export function createEnvironmentThreadShellAtoms(input: {
       scopedThreads.set(thread, byEnvironment);
     }
     const request = subagentRequests.get(thread.id) ?? null;
-    const remote = remoteWork?.has(threadKey({ environmentId, threadId: thread.id })) === true;
+    const remote =
+      remoteWork !== undefined &&
+      remoteWork.size > 0 &&
+      remoteWork.has(threadKey({ environmentId, threadId: thread.id }));
     const key = `${environmentId}:${request ?? ""}:${remote}`;
     let value = byEnvironment.get(key);
     if (value === undefined) {
@@ -537,9 +544,10 @@ export function createEnvironmentThreadShellAtoms(input: {
   );
 
   // Parents with a task at work on another connected environment.
-  let previousRemoteWork: ReadonlySet<string> = new Set();
+  const EMPTY_REMOTE_WORK: ReadonlySet<string> = new Set();
+  let previousRemoteWork: ReadonlySet<string> = EMPTY_REMOTE_WORK;
   const remoteWorkAtom = Atom.make((get) => {
-    const next = new Set<string>();
+    let next: Set<string> | undefined;
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       if (get(input.connectionPhaseAtom(environmentId)) !== "connected") continue;
       for (const thread of get(environmentThreadsAtom(environmentId))) {
@@ -550,15 +558,24 @@ export function createEnvironmentThreadShellAtoms(input: {
           thread.archivedAt === null &&
           delegatedChildIsWorking(thread)
         ) {
+          next ??= new Set();
           next.add(threadKey(parent));
         }
       }
     }
-    if (
-      next.size === previousRemoteWork.size &&
-      [...next].every((key) => previousRemoteWork.has(key))
-    ) {
+    if (next === undefined) {
+      previousRemoteWork = EMPTY_REMOTE_WORK;
       return previousRemoteWork;
+    }
+    if (next.size === previousRemoteWork.size) {
+      let same = true;
+      for (const key of next) {
+        if (!previousRemoteWork.has(key)) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return previousRemoteWork;
     }
     previousRemoteWork = next;
     return next;
@@ -582,13 +599,27 @@ export function createEnvironmentThreadShellAtoms(input: {
   // Side chats by parent, built once per change for every parent's row. Without side chats
   // it stays the same empty map, so those rows do no work.
   const environmentSideChatsByParentAtom = Atom.family((environmentId: EnvironmentId) => {
+    let previousThreads: ReadonlyArray<OrchestrationV2ThreadShell> | undefined;
     let previous: ReadonlyMap<
       ThreadId,
       ReadonlyArray<OrchestrationV2ThreadShell>
     > = EMPTY_SIDE_CHATS_BY_PARENT;
     return Atom.make((get) => {
+      const threads = get(environmentThreadsAtom(environmentId));
+      if (previousThreads !== undefined) {
+        const replacedIndex = getShellArrayReplacementIndex(previousThreads, threads);
+        if (
+          replacedIndex !== undefined &&
+          previousThreads[replacedIndex]?.lineage.sideChat !== true &&
+          threads[replacedIndex]?.lineage.sideChat !== true
+        ) {
+          previousThreads = threads;
+          return previous;
+        }
+      }
+      previousThreads = threads;
       let byParent: Map<ThreadId, OrchestrationV2ThreadShell[]> | undefined;
-      for (const thread of get(environmentThreadsAtom(environmentId))) {
+      for (const thread of threads) {
         const parentId = thread.lineage.parentThreadId;
         if (thread.lineage.sideChat !== true || parentId === null) continue;
         byParent ??= new Map();
@@ -603,15 +634,20 @@ export function createEnvironmentThreadShellAtoms(input: {
       let sameMap = byParent.size === previous.size;
       for (const [parentId, siblings] of byParent) {
         const prior = previous.get(parentId);
-        if (
-          prior !== undefined &&
-          prior.length === siblings.length &&
-          prior.every((row, index) => row === siblings[index])
-        ) {
-          byParent.set(parentId, prior as OrchestrationV2ThreadShell[]);
-        } else {
-          sameMap = false;
+        if (prior !== undefined && prior.length === siblings.length) {
+          let sameSiblings = true;
+          for (let index = 0; index < prior.length; index += 1) {
+            if (prior[index] !== siblings[index]) {
+              sameSiblings = false;
+              break;
+            }
+          }
+          if (sameSiblings) {
+            byParent.set(parentId, prior as OrchestrationV2ThreadShell[]);
+            continue;
+          }
         }
+        sameMap = false;
       }
       if (sameMap) return previous;
       previous = byParent;
@@ -713,6 +749,10 @@ export function createEnvironmentThreadShellAtoms(input: {
       const rolledUp =
         get(delegatedSubagentRequestsAtom).get(environmentId) ??
         get(localSubagentRequestsAtom(environmentId));
+      if (rolledUp.size === 0) {
+        previous = EMPTY_SUBAGENT_REQUESTS;
+        return previous;
+      }
       const next = new Map<ThreadId, PendingSubagentRequest>();
       for (const [threadId, request] of rolledUp) {
         next.set(threadId, request === "user_only_input" ? "user_input" : request);
@@ -796,15 +836,17 @@ export function createEnvironmentThreadShellAtoms(input: {
           previousRefs !== undefined && threadRefsEqual(previousRefs, refs) ? previousRefs : refs,
         );
       }
-      const previousProjectIds = [...previous.keys()];
-      if (
-        next.size === previous.size &&
-        [...next].every(
-          ([projectId, refs], index) =>
-            previousProjectIds[index] === projectId && previous.get(projectId) === refs,
-        )
-      ) {
-        return previous;
+      if (next.size === previous.size) {
+        const previousEntries = previous.entries();
+        let unchanged = true;
+        for (const [projectId, refs] of next) {
+          const priorEntry = previousEntries.next().value;
+          if (priorEntry === undefined || priorEntry[0] !== projectId || priorEntry[1] !== refs) {
+            unchanged = false;
+            break;
+          }
+        }
+        if (unchanged) return previous;
       }
       previous = next;
       return previous;

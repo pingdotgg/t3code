@@ -757,14 +757,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     };
 
     const canCoalesceTextDeltas = (
-      prev: (typeof fresh)[number] | undefined,
+      prev: OrchestrationV2ThreadTextDelta,
+      expectedOffset: number,
       item: (typeof fresh)[number],
-    ): prev is OrchestrationV2ThreadTextDelta => {
-      if (prev === undefined || prev.kind !== "text-delta" || item.kind !== "text-delta") {
-        return false;
-      }
+    ): item is OrchestrationV2ThreadTextDelta => {
+      if (item.kind !== "text-delta") return false;
       if (prev.target !== item.target || prev.id !== item.id) return false;
-      if (prev.offset + prev.chunk.length !== item.offset) return false;
+      if (expectedOffset !== item.offset) return false;
       if (prev.target === "plan") {
         return item.target === "plan" && prev.mirrorItemId === item.mirrorItemId;
       }
@@ -779,18 +778,36 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       if (fresh.length <= 1) return fresh;
       let out: Array<(typeof fresh)[number]> | undefined;
       for (let i = 0; i < fresh.length; i += 1) {
-        const item = fresh[i]!;
-        const prev = out !== undefined ? out[out.length - 1] : i > 0 ? fresh[i - 1] : undefined;
-        if (item.kind === "text-delta" && canCoalesceTextDeltas(prev, item)) {
-          out ??= fresh.slice(0, i);
-          out[out.length - 1] = {
-            ...item,
-            offset: prev.offset,
-            chunk: `${prev.chunk}${item.chunk}`,
-          };
-        } else if (out !== undefined) {
-          out.push(item);
+        const first = fresh[i]!;
+        if (first.kind === "text-delta") {
+          let runEnd = i;
+          let prevDelta = first;
+          let expectedOffset = first.offset + first.chunk.length;
+          while (runEnd + 1 < fresh.length) {
+            const candidate = fresh[runEnd + 1]!;
+            if (!canCoalesceTextDeltas(prevDelta, expectedOffset, candidate)) break;
+            runEnd += 1;
+            prevDelta = candidate;
+            expectedOffset += candidate.chunk.length;
+          }
+          if (runEnd > i) {
+            let chunk = first.chunk;
+            for (let k = i + 1; k <= runEnd; k += 1) {
+              chunk += (fresh[k] as OrchestrationV2ThreadTextDelta).chunk;
+            }
+            const merged: OrchestrationV2ThreadTextDelta = {
+              ...prevDelta,
+              offset: first.offset,
+              chunk,
+            };
+            if (i === 0 && runEnd === fresh.length - 1) return [merged];
+            out ??= fresh.slice(0, i);
+            out.push(merged);
+            i = runEnd;
+            continue;
+          }
         }
+        if (out !== undefined) out.push(first);
       }
       return out ?? fresh;
     })();
@@ -803,7 +820,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         let applied = false;
         let deleted = false;
         let mismatch: OrchestrationV2ThreadTextDelta | null = null;
-        const initialProjection = Option.isSome(initial.data) ? initial.data.value : null;
+        const trackTransitive = coalescedFresh.length > 1;
+        const initialProjection =
+          trackTransitive && Option.isSome(initial.data) ? initial.data.value : null;
         let msgReplacement: number | null | undefined = undefined;
         let itemReplacement: number | null | undefined = undefined;
         let visibleReplacement: number | null | undefined = undefined;
@@ -852,21 +871,27 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               committedSequence = item.sequence;
               continue;
             }
-            const prevProj = Option.isSome(current.data) ? current.data.value : null;
+            const prevProj =
+              initialProjection !== null && Option.isSome(current.data) ? current.data.value : null;
             const [ok, next] = applyTextDelta(current, item);
             if (!ok) {
               mismatch = item;
               break;
             }
-            trackReplacements(prevProj, Option.isSome(next.data) ? next.data.value : null);
+            if (initialProjection !== null) {
+              trackReplacements(prevProj, Option.isSome(next.data) ? next.data.value : null);
+            }
             current = next;
             committedSequence = item.sequence;
             applied = true;
             continue;
           }
-          const prevProj = Option.isSome(current.data) ? current.data.value : null;
+          const prevProj =
+            initialProjection !== null && Option.isSome(current.data) ? current.data.value : null;
           const [step, next] = applyEvent(current, item);
-          trackReplacements(prevProj, Option.isSome(next.data) ? next.data.value : null);
+          if (initialProjection !== null) {
+            trackReplacements(prevProj, Option.isSome(next.data) ? next.data.value : null);
+          }
           current = next;
           committedSequence = item.sequence;
           if (step._tag === "delete") {
