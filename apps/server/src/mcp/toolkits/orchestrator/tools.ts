@@ -93,7 +93,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start one child without parent history. Copy the user's words verbatim into `userRequest`. Only the brief goes in `task`. T3 supplies the worker protocol. Separate checkout or PR per child: `isolation:'worktree'` (optional `workspaceFolder` in multi-folder projects; falls back to 'shared' when no Git repo is available). Keep `taskId` for `task_status` and `task_cancel`. Never forward secrets.",
+    "Start one child without parent history. Put only the brief in `task`. T3 injects worker protocol by role. Keep `taskId` for `task_status` and `task_cancel`. Never forward secrets.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
