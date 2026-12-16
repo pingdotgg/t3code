@@ -1,4 +1,8 @@
-import { isLocalLoopbackHost, isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
+import {
+  isLocalLoopbackHost,
+  isPrivateNetworkHost,
+  normalizeHostname,
+} from "@t3tools/shared/hostClassification";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -20,7 +24,7 @@ const isLocalNetworkProbeTarget = (rawUrl: string): boolean => {
   return (
     url !== null &&
     (url.protocol === "http:" || url.protocol === "https:") &&
-    (isPrivateNetworkHost(url.hostname) || url.hostname.endsWith(".lan")) &&
+    (isPrivateNetworkHost(url.hostname) || normalizeHostname(url.hostname).endsWith(".lan")) &&
     !isLocalLoopbackHost(url.hostname)
   );
 };
