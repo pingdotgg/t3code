@@ -35,7 +35,7 @@ import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg, select, getMessages, type M, mSource } from "gt-react-native";
+import { msg, select, getMessages, type M } from "gt-react-native";
 
 import { createDebugLogger } from "../lib/debugLog";
 import type { DraftComposerAttachment } from "../lib/composerImages";
@@ -898,6 +898,8 @@ export function createThreadOutboxDelivery(): {
         serverConfig,
         settings.modelSelection,
         thread.projectId,
+        false,
+        m,
       );
       return yield* restoreQueuedMessage(queuedMessage, `${title}. ${detail}`);
     }
@@ -924,12 +926,7 @@ export function createThreadOutboxDelivery(): {
       });
       if (AsyncResult.isFailure(runtimeResult)) {
         if (!hasAccess()) return;
-        const failure = reportCommandFailure(
-          queuedMessage,
-          runtimeResult,
-          "settings-sync",
-          mSource,
-        );
+        const failure = reportCommandFailure(queuedMessage, runtimeResult, "settings-sync", m);
         if (failure?.action === "restore") {
           return yield* restoreQueuedMessage(queuedMessage, failure.message);
         }
@@ -950,12 +947,7 @@ export function createThreadOutboxDelivery(): {
       });
       if (AsyncResult.isFailure(interactionResult)) {
         if (!hasAccess()) return;
-        const failure = reportCommandFailure(
-          queuedMessage,
-          interactionResult,
-          "settings-sync",
-          mSource,
-        );
+        const failure = reportCommandFailure(queuedMessage, interactionResult, "settings-sync", m);
         if (failure?.action === "restore") {
           return yield* restoreQueuedMessage(queuedMessage, failure.message);
         }
@@ -999,6 +991,8 @@ export function createThreadOutboxDelivery(): {
         currentConfig,
         settings.modelSelection,
         thread.projectId,
+        false,
+        m,
       );
       return yield* restoreQueuedMessage(persistedMessage, `${title}. ${detail}`);
     }
@@ -1036,7 +1030,7 @@ export function createThreadOutboxDelivery(): {
         queuedMessage,
         compactionResult,
         "start-turn",
-        mSource,
+        m,
       );
       if (compactionFailure?.action === "retry") return yield* retryDelivery;
       if (compactionFailure?.action === "restore") {
@@ -1078,7 +1072,7 @@ export function createThreadOutboxDelivery(): {
       },
     });
     if (AsyncResult.isFailure(deliveryResult) && !hasAccess()) return;
-    const failure = reportCommandFailure(queuedMessage, deliveryResult, "start-turn", mSource);
+    const failure = reportCommandFailure(queuedMessage, deliveryResult, "start-turn", m);
     if (failure?.action === "retry") {
       return yield* retryDelivery;
     }
@@ -1126,6 +1120,8 @@ export function createThreadOutboxDelivery(): {
         serverConfig,
         settings.modelSelection,
         creation.projectId,
+        false,
+        m,
       );
       return yield* restoreQueuedMessage(queuedMessage, `${title}. ${detail}`);
     }
@@ -1172,6 +1168,8 @@ export function createThreadOutboxDelivery(): {
         currentConfig,
         settings.modelSelection,
         creation.projectId,
+        false,
+        m,
       );
       return yield* restoreQueuedMessage(persistedMessage, `${title}. ${detail}`);
     }
@@ -1196,7 +1194,7 @@ export function createThreadOutboxDelivery(): {
         yield* preserveUploadedAttachmentsForEditor(queuedMessage, persistedMessage);
         return;
       }
-      const failure = reportCommandFailure(queuedMessage, checkout, "start-turn", mSource);
+      const failure = reportCommandFailure(queuedMessage, checkout, "start-turn", m);
       if (failure?.action === "retry") return yield* retryDelivery;
       if (failure?.action === "restore")
         return yield* restoreQueuedMessage(persistedMessage, failure.message);
@@ -1266,38 +1264,41 @@ export function createThreadOutboxDelivery(): {
     }
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
-      input: buildProjectThreadStartTurnInput({
-        projectId: creation.projectId,
-        projectCwd,
-        threadId: queuedMessage.threadId,
-        commandId: queuedMessage.commandId,
-        messageId: queuedMessage.messageId,
-        createdAt: queuedMessage.createdAt,
-        titleText: queuedMessage.text,
-        ...serializeComposerMessageForServer(
-          trimMessageText(queuedMessage.text),
-          uploadedComposerContext(
-            queuedMessage.context,
-            queuedMessage.attachments,
-            prepared.attachments,
+      input: buildProjectThreadStartTurnInput(
+        {
+          projectId: creation.projectId,
+          projectCwd,
+          threadId: queuedMessage.threadId,
+          commandId: queuedMessage.commandId,
+          messageId: queuedMessage.messageId,
+          createdAt: queuedMessage.createdAt,
+          titleText: queuedMessage.text,
+          ...serializeComposerMessageForServer(
+            trimMessageText(queuedMessage.text),
+            uploadedComposerContext(
+              queuedMessage.context,
+              queuedMessage.attachments,
+              prepared.attachments,
+            ),
           ),
-        ),
-        uploadedAttachments: prepared.attachments,
-        modelSelection: sendSettings.modelSelection,
-        runtimeMode: sendSettings.runtimeMode,
-        interactionMode: sendSettings.interactionMode,
-        workspaceMode: workspace.workspaceMode,
-        branch: workspace.branch,
-        worktreePath: workspace.worktreePath,
-        startFromOrigin: workspace.startFromOrigin ?? false,
-        ...(workspace.repositories === undefined
-          ? {}
-          : { worktreeRepositories: workspace.repositories }),
-        worktreeBranchName: buildTemporaryWorktreeBranchName(randomHex),
-      }),
+          uploadedAttachments: prepared.attachments,
+          modelSelection: sendSettings.modelSelection,
+          runtimeMode: sendSettings.runtimeMode,
+          interactionMode: sendSettings.interactionMode,
+          workspaceMode: workspace.workspaceMode,
+          branch: workspace.branch,
+          worktreePath: workspace.worktreePath,
+          startFromOrigin: workspace.startFromOrigin ?? false,
+          ...(workspace.repositories === undefined
+            ? {}
+            : { worktreeRepositories: workspace.repositories }),
+          worktreeBranchName: buildTemporaryWorktreeBranchName(randomHex),
+        },
+        m,
+      ),
     });
     if (AsyncResult.isFailure(deliveryResult) && !hasAccess()) return;
-    const failure = reportCommandFailure(queuedMessage, deliveryResult, "start-turn", mSource);
+    const failure = reportCommandFailure(queuedMessage, deliveryResult, "start-turn", m);
     if (failure?.action === "retry") {
       return yield* retryDelivery;
     }

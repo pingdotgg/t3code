@@ -129,10 +129,10 @@ const SKILL_SOURCE_SYMBOL_BY_KIND: Record<ProviderSkillSourceKind, AppSymbolName
   other: "cube",
 };
 
-function itemIcon(item: ComposerCommandItem): AppSymbolName | null {
+function itemIcon(item: ComposerCommandItem, resolve: MessageResolver): AppSymbolName | null {
   switch (item.type) {
     case "pull-request":
-      return pullRequestStatus(item.pullRequest).icon;
+      return pullRequestStatus(item.pullRequest, resolve).icon;
     case "slash-command":
     case "provider-slash-command":
       return "terminal";
@@ -198,9 +198,10 @@ const CommandRow = memo(function CommandRow(props: {
   readonly isSlashSkill: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { themeVariables } = useAppearancePreferences();
 
-  const iconName = itemIcon(props.item);
+  const iconName = itemIcon(props.item, m);
 
   return (
     <Pressable
@@ -229,7 +230,7 @@ const CommandRow = memo(function CommandRow(props: {
           size={14}
           tintColorClassName={
             props.item.type === "pull-request"
-              ? pullRequestStatus(props.item.pullRequest).tint
+              ? pullRequestStatus(props.item.pullRequest, m).tint
               : "accent-icon-subtle"
           }
           type="monochrome"

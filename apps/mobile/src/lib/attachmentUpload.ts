@@ -6,7 +6,7 @@ import {
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { msg, getMessages, type M, mSource } from "gt-react-native";
+import { msg, getMessages, type M } from "gt-react-native";
 
 import type {
   ChatFileAttachment,
@@ -129,9 +129,9 @@ export type PrepareTurnAttachmentsResult =
   | { readonly status: "abandoned" };
 
 /** Promote Files-picked images consistently in headers, payloads and references or ChatImageAttachment rejects them. */
-function composerAttachmentWireMimeType(attachment: DraftComposerAttachment): string {
+function composerAttachmentWireMimeType(attachment: DraftComposerAttachment, m: M): string {
   if (!isComposerImageAttachment(attachment)) return attachment.mimeType;
-  return supportedImageWireMimeType(attachment, mSource);
+  return supportedImageWireMimeType(attachment, m);
 }
 
 function supportedImageWireMimeType(
@@ -151,11 +151,12 @@ function supportedImageWireMimeType(
 function uploadedReference(
   attachment: DraftComposerAttachment,
   id: string,
+  m: M,
 ): ChatImageAttachment | ChatFileAttachment {
   const fields = {
     id,
     name: attachment.name,
-    mimeType: composerAttachmentWireMimeType(attachment),
+    mimeType: composerAttachmentWireMimeType(attachment, m),
     sizeBytes: attachment.sizeBytes,
   };
   return isComposerImageAttachment(attachment)
@@ -167,10 +168,10 @@ function uploadedReference(
       };
 }
 
-function attachmentUploadInput(attachment: DraftComposerAttachment) {
+function attachmentUploadInput(attachment: DraftComposerAttachment, m: M) {
   const fields = { name: attachment.name, sizeBytes: attachment.sizeBytes };
   return isComposerImageAttachment(attachment)
-    ? { ...fields, mimeType: supportedImageWireMimeType(attachment, mSource) }
+    ? { ...fields, mimeType: supportedImageWireMimeType(attachment, m) }
     : { type: "file" as const, ...fields, mimeType: attachment.mimeType };
 }
 
@@ -263,7 +264,7 @@ const uploadFileBytes = Effect.fn("ComposerAttachments.uploadFileBytes")(functio
   const result = yield* Effect.tryPromise({
     try: async (signal) => {
       const m = await getMessages();
-      requireUploadAccess(environmentId, mSource);
+      requireUploadAccess(environmentId, m);
       const prepared = appAtomRegistry.get(
         environmentSession.preparedConnectionValueAtom(environmentId),
       );
@@ -285,7 +286,7 @@ const uploadFileBytes = Effect.fn("ComposerAttachments.uploadFileBytes")(functio
         result = await file.upload(url, {
           httpMethod: "POST",
           uploadType: fs.UploadType.BINARY_CONTENT,
-          headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
+          headers: { "Content-Type": composerAttachmentWireMimeType(attachment, m) },
           signal,
           // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
           onProgress: ({ bytesSent, totalBytes }) => {
@@ -363,6 +364,7 @@ const uploadNoiseFile = Effect.fn("ComposerAttachments.uploadNoiseFile")(functio
   attachment: DraftComposerAttachment,
   onProgress?: (progress: number) => void,
 ) {
+  const m = yield* Effect.promise(() => getMessages());
   const fs = yield* Effect.promise(() => import("expo-file-system"));
   const file = yield* uploadSource(attachment, fs);
   const handle = yield* Effect.acquireRelease(
@@ -375,10 +377,9 @@ const uploadNoiseFile = Effect.fn("ComposerAttachments.uploadNoiseFile")(functio
       catch: attachmentUploadError,
     }).pipe(Effect.uninterruptible);
   return yield* Effect.acquireUseRelease(
-    transfer.beginUpload(attachmentUploadInput(attachment)),
+    transfer.beginUpload(attachmentUploadInput(attachment, m)),
     ({ attachmentId }) =>
       Effect.gen(function* () {
-        const m = yield* Effect.promise(() => getMessages());
         let offset = 0;
         while (offset < attachment.sizeBytes) {
           const data = yield* read(
@@ -423,7 +424,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
 ) {
   const m = yield* Effect.promise(() => getMessages());
   yield* Effect.try({
-    try: () => requireUploadAccess(environmentId, mSource),
+    try: () => requireUploadAccess(environmentId, m),
     catch: attachmentUploadError,
   });
   const transfer = yield* noiseTransferForUpload(environmentId);
@@ -442,7 +443,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
     }
   }
   yield* Effect.try({
-    try: () => requireUploadAccess(environmentId, mSource),
+    try: () => requireUploadAccess(environmentId, m),
     catch: attachmentUploadError,
   });
   if (transfer) return yield* uploadNoiseFile(transfer, attachment, onProgress);
@@ -457,7 +458,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
     createUploadUrl: attachmentEnvironment.createUploadUrl,
     remove: attachmentEnvironment.remove,
     environmentId,
-    upload: attachmentUploadInput(attachment),
+    upload: attachmentUploadInput(attachment, m),
     // Resolve at transfer time; reconnects may change the base URL.
     resolveUploadUrl: (relativeUrl) => {
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return null;
@@ -533,8 +534,9 @@ export const prepareTurnAttachments = Effect.fn("prepareTurnAttachments")(functi
     } satisfies PreparedTurnAttachments as PrepareTurnAttachmentsResult;
   }
 
+  const m = yield* Effect.promise(() => getMessages());
   yield* Effect.try({
-    try: () => requireUploadAccess(environmentId, mSource),
+    try: () => requireUploadAccess(environmentId, m),
     catch: attachmentUploadError,
   });
   const uploadedAttachments: UploadedMobileAttachment[] = [];
@@ -546,7 +548,7 @@ export const prepareTurnAttachments = Effect.fn("prepareTurnAttachments")(functi
     }
     const uploadedId = yield* input.uploadAttachment(attachment);
     pendingAttachmentIds.push(uploadedId);
-    uploadedAttachments.push(uploadedReference(attachment, uploadedId));
+    uploadedAttachments.push(uploadedReference(attachment, uploadedId, m));
   }
 
   const draftAttachments = withUploadedMobileAttachmentReferences({

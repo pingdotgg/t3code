@@ -581,10 +581,13 @@ function ThreadSettingsSessionProvider(
     pendingModel ? option.key === pendingModel.key : isApplied(option);
 
   const displayedDescriptors = pendingModel
-    ? resolveProviderOptionDescriptors({
-        capabilities: pendingModel.capabilities,
-        selections: pendingModel.selection.options,
-      })
+    ? resolveProviderOptionDescriptors(
+        {
+          capabilities: pendingModel.capabilities,
+          selections: pendingModel.selection.options,
+        },
+        messages,
+      )
     : props.optionDescriptors;
   const promptTraits = getPromptControlledTraits(displayedDescriptors, displayedPrompt);
   const appliedModel =
@@ -1761,10 +1764,13 @@ export function ExistingThreadSettingsRouteScreen({
         updateModelSelection(selection);
       }}
       restoreSelection={withRememberedModelOptions}
-      optionDescriptors={resolveProviderOptionDescriptors({
-        capabilities: currentModelOption?.capabilities,
-        selections: modelSelection.options,
-      })}
+      optionDescriptors={resolveProviderOptionDescriptors(
+        {
+          capabilities: currentModelOption?.capabilities,
+          selections: modelSelection.options,
+        },
+        m,
+      )}
       onUpdateOptionSelections={(options) => {
         rememberModelOptions(modelSelection.instanceId, modelSelection.model, options ?? []);
         updateModelSelection({ ...modelSelection, options });
@@ -1782,12 +1788,16 @@ export function ExistingThreadSettingsRouteScreen({
 
 /** RNS owns nested sheet dismissal; Reasoning and Runtime remain ordinary pushes. */
 export function NewTaskThreadSettingsRouteScreen() {
+  const m = useMessages();
   const flow = useNewTaskFlow();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
-  const optionDescriptors = resolveProviderOptionDescriptors({
-    capabilities: flow.selectedModelOption?.capabilities,
-    selections: flow.selectedModel?.options,
-  });
+  const optionDescriptors = resolveProviderOptionDescriptors(
+    {
+      capabilities: flow.selectedModelOption?.capabilities,
+      selections: flow.selectedModel?.options,
+    },
+    m,
+  );
 
   return (
     <ThreadSettingsPickerScreen

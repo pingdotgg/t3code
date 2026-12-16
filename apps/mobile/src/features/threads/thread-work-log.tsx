@@ -1277,7 +1277,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     !row.workEntry.questionAnswer &&
     !(shownItem.type === "notification" && row.fetchesDetail)
       ? fetchedItem && !isRead
-        ? formatItemFullDetail(row.projectedItem, fetchedItem)
+        ? formatItemFullDetail(row.projectedItem, fetchedItem, messages)
         : row.getFullDetail()
       : null;
   const outputImages = expanded && fetchedItem ? turnItemOutputImages(fetchedItem) : [];

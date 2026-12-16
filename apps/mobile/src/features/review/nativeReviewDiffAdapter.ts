@@ -19,6 +19,8 @@ import {
 import type { ReviewInlineComment } from "./reviewCommentSelection";
 import { msg, mSource } from "gt-react-native";
 
+import type { MessageResolver } from "../../i18n/messages";
+
 const NATIVE_REVIEW_MAX_WORD_DIFF_RANGE_COUNT = 4;
 const NATIVE_REVIEW_MAX_WORD_DIFF_COVERAGE = 0.45;
 // Keep eager word matching within the old 2,000-row budget while retaining more rendered rows.
@@ -320,7 +322,7 @@ function noticeRowsForFile(
     return [];
   }
 
-  const previewState = getReviewFilePreviewState(file);
+  const previewState = getReviewFilePreviewState(file, m as unknown as MessageResolver);
   if (previewState.kind === "suppressed" && previewState.reason === "non-text") {
     return [
       createNoticeRow(

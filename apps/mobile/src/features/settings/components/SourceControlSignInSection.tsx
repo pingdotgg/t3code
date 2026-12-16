@@ -1,6 +1,6 @@
 import type { EnvironmentId, SourceControlSignInPrompt } from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useGT, type M, mSource } from "gt-react-native";
+import { useGT, useMessages, type M } from "gt-react-native";
 import {
   readHostCredentialSettings,
   sourceControlClients,
@@ -111,6 +111,7 @@ export function AppSignInRow(props: {
   readonly disabled: boolean;
 }) {
   const t = useUiTranslation();
+  const m = useMessages();
   const gt = useGT();
   const { environment, definition, appSignIn } = props;
   const environmentId = environment.environmentId;
@@ -160,7 +161,7 @@ export function AppSignInRow(props: {
     const started = await start({ environmentId, input });
     if (started._tag !== "Success") {
       setPending(null);
-      Dialog.alert(t("Could not start the sign-in"), t(failureMessage(started.cause, mSource)));
+      Dialog.alert(t("Could not start the sign-in"), t(failureMessage(started.cause, m)));
       return;
     }
     const prompt = started.value;
@@ -172,7 +173,7 @@ export function AppSignInRow(props: {
     attempt.current = null;
     setPending(null);
     if (finished._tag !== "Success") {
-      Dialog.alert(t("Sign-in did not finish"), t(failureMessage(finished.cause, mSource)));
+      Dialog.alert(t("Sign-in did not finish"), t(failureMessage(finished.cause, m)));
     }
   };
 
