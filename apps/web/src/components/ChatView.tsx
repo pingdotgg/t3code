@@ -49,6 +49,7 @@ import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
+import { useCatchUpBannerItem } from "./chat/ComposerCatchUp";
 import { useEditClashBannerItem } from "./chat/ComposerEditClash";
 import {
   isThreadEnvironmentLocked,
@@ -3191,7 +3192,14 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadShell,
     isWorking || composerHasPrompt,
   );
+  const catchUpBannerItem = useCatchUpBannerItem({
+    threadRef: activeThreadRef,
+    shell: activeThreadShell,
+    checkpoints: turnDiffSummaries,
+    messages: serverProjection?.messages ?? [],
+  });
   const composerBannerItems = (() => {
+    const catchUpItems = catchUpBannerItem === null ? [] : [catchUpBannerItem];
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
     const editClashItems = editClashBannerItem === null ? [] : [editClashBannerItem];
     const fallbackSelection = draftFallback?.selection;
@@ -3271,6 +3279,7 @@ export default function ChatView(props: ChatViewProps) {
         ...usageLimitsItems,
         ...projectCloneItems,
         ...editClashItems,
+        ...catchUpItems,
         ...freshSessionItems,
         ...heldSendItems,
         ...systemComposerBannerItems,
@@ -3285,6 +3294,7 @@ export default function ChatView(props: ChatViewProps) {
       ...usageLimitsItems,
       ...projectCloneItems,
       ...editClashItems,
+      ...catchUpItems,
       ...freshSessionItems,
       ...heldSendItems,
       ...systemComposerBannerItems,
