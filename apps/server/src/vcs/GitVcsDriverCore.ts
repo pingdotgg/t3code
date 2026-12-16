@@ -366,7 +366,12 @@ function parseReviewNumstatWithMeta(stdout: string): ParsedReviewNumstat {
     const previousPath = match[3] === "" ? fields[++index]! : null;
     const filePath = previousPath !== null ? fields[++index]! : match[3]!;
     const changeType = changeTypes.get(filePath);
-    const binary = match[1] === "-" || isBinaryFormat(filePath);
+    const meta = rawByPath.get(filePath);
+    // A symlink's content is its target path, whatever its name says.
+    const symlink =
+      meta !== undefined &&
+      [meta.oldMode, meta.newMode].every((mode) => mode === "120000" || mode === "000000");
+    const binary = match[1] === "-" || (!symlink && isBinaryFormat(filePath));
     if (binary) binaryPaths.add(filePath);
     files.push({
       path: filePath,
@@ -4544,14 +4549,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? Effect.void
             : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
       );
+    // Each reader re-hashes every stat-stale file itself, so the refresh saves the hashes first.
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
-    const [statusResult, numstatResult, [hasPrimaryRemote, defaultBranch]] = yield* withPrivateLfs(
-      (env) =>
+    const [[statusResult, numstatResult], [hasPrimaryRemote, defaultBranch]] =
+      yield* withPrivateLfs((env) =>
         Effect.all(
           [
-            readStatus(env),
-            (includeNumstat ? readWorkingTree(pinnedHead ?? "HEAD", env) : Effect.succeed([])).pipe(
-              Effect.result,
+            (indexPath
+              ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env)
+              : Effect.void
+            ).pipe(
+              Effect.andThen(
+                Effect.all(
+                  [
+                    readStatus(env),
+                    (includeNumstat
+                      ? readWorkingTree(pinnedHead ?? "HEAD", env)
+                      : Effect.succeed([])
+                    ).pipe(Effect.result),
+                  ],
+                  { concurrency: "unbounded" },
+                ),
+              ),
             ),
             (statusCacheKey
               ? Cache.get(primaryRemoteExistsCache, statusCacheKey)
@@ -4570,11 +4589,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ),
               ),
             ),
-            indexPath ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env) : Effect.void,
           ],
           { concurrency: "unbounded" },
         ),
-    );
+      );
     if (statusResult === null) {
       return NON_REPOSITORY_STATUS_DETAILS;
     }
