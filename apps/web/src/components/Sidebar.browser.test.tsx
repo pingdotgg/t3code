@@ -1259,6 +1259,15 @@ describe("sidebar thread card layout", () => {
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     const proj = project("t3code");
+    const minute = "2026-12-16T08:43";
+    vi.mocked(useNowMinute).mockReturnValue(minute);
+    stack.defer(() => {
+      vi.mocked(useNowMinute).mockReset();
+    });
+    const now = Date.parse(`${minute}:00.000Z`);
+    const started = new Date(now - 14 * 60_000).toISOString();
+    const waitingSince = new Date(now - 9 * 60_000).toISOString();
+    const retryAt = new Date(now + 6 * 60_000).toISOString();
     const workingWithSubagents = makeThreadFixture({
       environmentId: proj.environmentId,
       id: ThreadId.make("thread-working-subagents"),
@@ -1270,13 +1279,13 @@ describe("sidebar thread card layout", () => {
         providerInstanceId: ProviderInstanceId.make("codex"),
         providerName: "codex",
         lastError: null,
-        updatedAt: "2026-06-20T00:05:00.000Z",
+        updatedAt: waitingSince,
       },
       latestRun: {
         runId: RunId.make("run-active"),
         status: "running",
-        requestedAt: "2026-06-20T00:00:00.000Z",
-        startedAt: "2026-06-20T00:00:00.000Z",
+        requestedAt: started,
+        startedAt: started,
         completedAt: null,
         assistantMessageId: null,
       },
@@ -1305,7 +1314,7 @@ describe("sidebar thread card layout", () => {
       latestRun: {
         ...running.latestRun!,
         status: "completed",
-        completedAt: "2026-06-20T00:05:00.000Z",
+        completedAt: waitingSince,
       },
       runningSubagentCount: 0,
       pendingBackgroundTasks: [395, 396].map((number) => ({
@@ -1325,7 +1334,7 @@ describe("sidebar thread card layout", () => {
           kind: "background_task",
           awaited: true,
           description: "Wait for capacity",
-          nextRetryAt: "2026-12-16T07:30:00.000Z",
+          nextRetryAt: retryAt,
         },
       ],
     });
@@ -1377,7 +1386,7 @@ describe("sidebar thread card layout", () => {
     }
     expect(
       screen.container.querySelector("[data-sidebar-activity] time")?.getAttribute("datetime"),
-    ).toBe("2026-12-16T07:30:00.000Z");
+    ).toBe(retryAt);
   });
 
   it("shows the running subagents badge on a Working thread with no pending background tasks", async () => {

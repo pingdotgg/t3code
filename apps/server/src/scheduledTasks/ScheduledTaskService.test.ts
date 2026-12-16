@@ -976,6 +976,7 @@ it.effect("only opted-in retries hold a completed thread and Stop pauses only th
       assert.deepStrictEqual(yield* ids, []);
       const { task } = yield* save("retry", true);
       assert.isTrue(task.awaitedRetry);
+      if (!task.nextRunAt) throw new Error("Expected the next retry time");
       assert.deepStrictEqual((yield* threads.getThreadShell(threadId))?.pendingBackgroundTasks, []);
       yield* sink.write({
         events: [

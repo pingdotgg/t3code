@@ -333,7 +333,7 @@ function validateRetry(
   caller: ThreadId | undefined,
   target: ThreadId | null,
   mode: ScheduledTaskThreadMode,
-  schedule: ScheduledTask["schedule"],
+  schedule: Pick<ScheduledTask["schedule"], "type">,
 ) {
   return caller !== target || mode !== "continue" || schedule.type === "webhook"
     ? failure(

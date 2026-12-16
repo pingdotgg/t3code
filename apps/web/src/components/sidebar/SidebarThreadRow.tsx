@@ -55,7 +55,6 @@ import {
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
-  GitPullRequestIcon,
   PinIcon,
   PinOffIcon,
   SquarePenIcon,
@@ -152,6 +151,7 @@ import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   SidebarThreadHostPressureIcon,
@@ -1148,20 +1148,25 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     messages,
   );
   const activityLine = activity && (
-    <span
-      data-sidebar-activity=""
-      title={activity.title}
-      className="flex h-5 min-w-0 shrink-0 items-center gap-1.5 text-xs text-info-foreground tabular-nums"
+    <SharedTooltipTrigger
+      label={activity.title}
+      render={
+        <span
+          data-sidebar-activity=""
+          className="flex h-5 min-w-0 shrink-0 items-center gap-1.5 text-xs text-info-foreground tabular-nums"
+        />
+      }
     >
       {activity.watches ? (
-        <GitPullRequestIcon aria-hidden className="size-3.5 shrink-0" />
+        <PullRequestGlyph.pullRequest aria-hidden className="size-3.5 shrink-0" />
       ) : activity.nextRetryAt ? (
         <AlarmClockIcon aria-hidden className="size-3.5 shrink-0" />
       ) : activity.percent !== null ? (
         <svg
           aria-hidden
           viewBox="0 0 16 16"
-          className="size-3.5 shrink-0 -rotate-90 fill-none stroke-current stroke-2"
+          fill="none"
+          className="size-3.5 shrink-0 -rotate-90 stroke-current stroke-2"
         >
           <circle cx="8" cy="8" r="6" opacity="0.22" />
           <circle
@@ -1187,7 +1192,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       ) : activity.percent !== null ? (
         <span className="ms-auto shrink-0 font-medium">{activity.percent}%</span>
       ) : null}
-    </span>
+    </SharedTooltipTrigger>
   );
   const shouldRecede = shouldRecedeThreadListRow({
     status,
