@@ -93,9 +93,9 @@ const inviteFallback = (input: {
 }) => {
   const what =
     input.scope === "conversation"
-      ? `Invited this conversation to the TruCode thread "${input.title}"`
-      : `Invited ${input.invitees === 1 ? "1 person" : `${input.invitees} people`} to a TruCode thread`;
-  const line = `${what} (${levelLabel[input.level]}). Join from Messaging in TruCode.`;
+      ? `Invited this conversation to the TruHub thread "${input.title}"`
+      : `Invited ${input.invitees === 1 ? "1 person" : `${input.invitees} people`} to a TruHub thread`;
+  const line = `${what} (${levelLabel[input.level]}). Join from Messaging in TruHub.`;
   return input.note ? `${input.note}\n\n${line}` : line;
 };
 
