@@ -37,6 +37,20 @@ function composedCharacters(text: string): string[] {
   return chars;
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+// A bold part is shaped alone, so a highlight inside 👍🏽 or किताबें takes the whole cluster.
+function wholeGraphemes(value: string, indices: ReadonlyArray<number>): number[] {
+  const segments = graphemes.segment(value);
+  const whole: number[] = [];
+  for (const [start, end] of groupMatchRanges(indices)) {
+    const last = segments.containing(end - 1)!;
+    const from = Math.max(segments.containing(start)!.index, (whole.at(-1) ?? -1) + 1);
+    for (let i = from; i < last.index + last.segment.length; i += 1) whole.push(i);
+  }
+  return whole;
+}
+
 function fileName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
@@ -92,7 +106,7 @@ function findMatchIndices(value: string, queryChars: ReadonlyArray<string>): num
     }
   }
 
-  return queryIndex === queryChars.length ? indices : null;
+  return queryIndex === queryChars.length ? wholeGraphemes(value, indices) : null;
 }
 
 export function groupMatchRanges(
