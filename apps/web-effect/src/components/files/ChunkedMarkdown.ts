@@ -197,6 +197,65 @@ const HEADING_TAG = /^h[1-6]$/i;
 const rowIndexOf = (row: Element) => Number(row.getAttribute("data-markdown-find-row"));
 
 /**
+ * apps/web's copyEnclosedMarkdown: the list draws only some pieces, so a selection that holds all
+ * of it copies the file's source in its place, keeping any selected text around it.
+ */
+function copyEnclosedMarkdown(event: ClipboardEvent, list: Element, markdown: string) {
+  const { ownerDocument } = list;
+  const selection = ownerDocument.getSelection();
+  if (!event.clipboardData || selection?.rangeCount !== 1) return;
+  const range = selection.getRangeAt(0);
+  const listRange = ownerDocument.createRange();
+  listRange.selectNode(list);
+  type Point = readonly [Node, number];
+  const listStart: Point = [listRange.startContainer, listRange.startOffset];
+  const listEnd: Point = [listRange.endContainer, listRange.endOffset];
+  const selectionStart: Point = [range.startContainer, range.startOffset];
+  const selectionEnd: Point = [range.endContainer, range.endOffset];
+  // A span whose end comes before its start collapses to no text.
+  const span = (from: Point, to: Point) => {
+    const part = ownerDocument.createRange();
+    part.setStart(...from);
+    part.setEnd(...to);
+    return part;
+  };
+  const startsOutside = range.compareBoundaryPoints(Range.START_TO_START, listRange) <= 0;
+  const endsOutside = range.compareBoundaryPoints(Range.END_TO_END, listRange) >= 0;
+  // A page-wide Select All in Chromium can end in the last row's text instead of past the list,
+  // so a side inside the list counts only if it leaves none of the list's text out. A selection
+  // wholly inside the list is left to the drawn pieces.
+  if (
+    !(startsOutside || endsOutside) ||
+    !range.intersectsNode(list) ||
+    (!startsOutside && span(listStart, selectionStart).toString().trim()) ||
+    (!endsOutside && span(selectionEnd, listEnd).toString().trim())
+  ) {
+    return;
+  }
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  // Selection text keeps the page's line breaks between blocks; Range.toString drops them.
+  const textOf = (part: Range) => {
+    selection.removeAllRanges();
+    selection.addRange(part);
+    return selection.toString();
+  };
+  const text = [
+    textOf(span(selectionStart, listStart)),
+    markdown,
+    textOf(span(listEnd, selectionEnd)),
+  ]
+    .filter((part) => part.trim())
+    .join("\n");
+  if (anchorNode && focusNode) {
+    selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+  }
+  event.preventDefault();
+  // A drawn piece's own handler may already have written just its part.
+  event.clipboardData.clearData();
+  event.clipboardData.setData("text/plain", text);
+}
+
+/**
  * The scroller's own behaviour, as apps/web's ChunkedMarkdown: Cmd/Ctrl+A selects the file, and
  * copying all of it copies the whole file though only some pieces are drawn; a footnote or
  * heading link jumps to its target in another piece; the reading position is kept for the next
@@ -266,22 +325,9 @@ const MountChunkedScroller = Mount.makeStream(
         };
         const onCopy = (event: ClipboardEvent) => {
           const list = node.querySelector('[data-slot="virtual-list"]');
-          const selection = node.ownerDocument.getSelection();
-          if (!list || !selection?.rangeCount || !event.clipboardData) return;
-          // Chromium's containsNode says false for a list selected through its parent's children.
-          const range = selection.getRangeAt(0);
-          const listRange = node.ownerDocument.createRange();
-          listRange.selectNode(list);
-          if (
-            range.compareBoundaryPoints(Range.START_TO_START, listRange) > 0 ||
-            range.compareBoundaryPoints(Range.END_TO_END, listRange) < 0
-          ) {
-            return;
+          if (list !== null) {
+            copyEnclosedMarkdown(event, list, joinMarkdownChunks(args.pieces.split.chunks));
           }
-          event.preventDefault();
-          // A drawn piece's own handler already wrote just its part.
-          event.clipboardData.clearData();
-          event.clipboardData.setData("text/plain", joinMarkdownChunks(args.pieces.split.chunks));
         };
         const onClick = (event: MouseEvent) => {
           const href = fragmentHrefOf(event);

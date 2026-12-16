@@ -255,3 +255,32 @@ it.live("Find counts a file link's chip in a piece not drawn, as apps/web (#5095
     );
   }).pipe(Effect.provide(TestLayer)),
 );
+
+it.live(
+  "copying a page-wide Select All that ends in the last drawn row copies the whole file, as apps/web (#57019)",
+  () =>
+    Effect.gen(function* () {
+      const { container } = yield* mountPreview(text);
+      const list = container.querySelector('[data-slot="virtual-list"]');
+      const drawn = list?.querySelectorAll("p") ?? [];
+      const last = drawn[drawn.length - 1]?.lastChild;
+      if (!list || !last) throw new Error("no drawn rows");
+      // Chromium can end a page-wide Select All in the last row's text rather than past the list.
+      const range = document.createRange();
+      range.setStartBefore(container);
+      range.setEnd(last, last.textContent?.length ?? 0);
+      const selection = document.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      const event = new ClipboardEvent("copy", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: new DataTransfer(),
+      });
+      list.dispatchEvent(event);
+      selection?.removeAllRanges();
+      const copied = event.clipboardData?.getData("text/plain") ?? "";
+      expect(copied).toContain("Paragraph 0 says");
+      expect(copied).toContain(`Paragraph ${PARAGRAPHS - 1} says`);
+    }).pipe(Effect.provide(TestLayer)),
+);
