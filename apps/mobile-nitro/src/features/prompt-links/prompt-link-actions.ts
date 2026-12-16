@@ -9,6 +9,7 @@ import {
   readComposerDraft,
   waitForComposerDraftsLoaded,
 } from "../../state/composerDrafts.ts";
+import { activeComposerDraftKey } from "../../state/threadRun.ts";
 import { alert, copyText, showAlert } from "../../ui/uikit.ts";
 import { queueComposerDraft } from "../thread/Composer.tsx";
 import { linkedThreadDraftAction } from "./prompt-link-model.ts";
@@ -37,22 +38,28 @@ export async function applyLinkedPromptToThreadDraft(
     );
     return;
   }
-  const draftKey = `${ref.environmentId}:${ref.threadId}`;
-  const action = linkedThreadDraftAction(
-    readComposerDraft(draftKey).text,
-    prompt.text,
-    readDraftAttachments(draftKey).length > 0,
-  );
-  if (action !== "ask") {
-    if (action === "fill") replaceDraftWithPrompt(ref, draftKey, prompt.text);
-    showPromptLinkNotice(notice);
+  for (;;) {
+    const draftKey = activeComposerDraftKey(ref);
+    const action = linkedThreadDraftAction(
+      readComposerDraft(draftKey).text,
+      prompt.text,
+      readDraftAttachments(draftKey).length > 0,
+    );
+    if (action !== "ask") {
+      if (action === "fill") replaceDraftWithPrompt(ref, draftKey, prompt.text);
+      showPromptLinkNotice(notice);
+      return;
+    }
+    const index = await showAlert(m(msg("Linked prompt ready. Replace draft?")), notice, [
+      { title: m(msg("Keep mine")), style: "cancel" },
+      { title: m(msg({ context: "verb, replaces the draft" })`Replace`), style: "default" },
+    ]);
+    if (index !== 1) return;
+    // A queued edit may have opened or closed while the question was up; ask about that draft.
+    if (activeComposerDraftKey(ref) !== draftKey) continue;
+    replaceDraftWithPrompt(ref, draftKey, prompt.text);
     return;
   }
-  const index = await showAlert(m(msg("Linked prompt ready. Replace draft?")), notice, [
-    { title: m(msg("Keep mine")), style: "cancel" },
-    { title: m(msg({ context: "verb, replaces the draft" })`Replace`), style: "default" },
-  ]);
-  if (index === 1) replaceDraftWithPrompt(ref, draftKey, prompt.text);
 }
 
 export function copyPromptLink(prompt: string): void {

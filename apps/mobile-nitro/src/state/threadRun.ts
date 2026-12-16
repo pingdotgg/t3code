@@ -258,9 +258,13 @@ export function activeComposerDraftKey(ref: ThreadRef): string {
   return edit === null ? threadKey(ref) : queuedRunEditDraftKey(ref, edit.runId);
 }
 
+/** The queued text an edit's draft was seeded from, so an untouched copy is never resumed. */
+const editBaseKey = (editKey: string) => `${editKey}~base`;
+
 function clearQueuedRunEditDraft(ref: ThreadRef, runId: RunId) {
   const key = queuedRunEditDraftKey(ref, runId);
   clearComposerDraft(key);
+  clearComposerDraft(editBaseKey(key));
   clearDraftAttachments(key, ref.environmentId);
 }
 
@@ -296,9 +300,15 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   if (previous !== null && previous.runId !== edit.runId) {
     clearQueuedRunEditDraft(ref, previous.runId);
   }
-  // A revision saved before the app was closed resumes instead of being replaced.
+  // A revision saved before the app was closed resumes, unless the queued text changed since.
   const editKey = queuedRunEditDraftKey(ref, edit.runId);
-  if (readComposerDraft(editKey).text === "") setComposerDraftText(editKey, edit.originalText);
+  const saved = readComposerDraft(editKey).text;
+  const base = readComposerDraft(editBaseKey(editKey)).text;
+  if (saved === "" || saved === base || base !== edit.originalText) {
+    clearComposerDraft(editKey);
+    setComposerDraftText(editKey, edit.originalText);
+    setComposerDraftText(editBaseKey(editKey), edit.originalText);
+  }
   queuedRunEdits.begin(threadKey(ref), edit, {
     runs: makeQueuedRunsAtom({
       threadId: ref.threadId,
