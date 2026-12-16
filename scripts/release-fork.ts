@@ -58,7 +58,7 @@ function main() {
 
   const tag = lastTag();
   const titles = tag
-    ? run("git", ["log", `${tag}..HEAD`, "--format=%s"])
+    ? run("git", ["log", "--first-parent", `${tag}..HEAD`, "--format=%s"])
         .split("\n")
         .filter(Boolean)
     : [];
