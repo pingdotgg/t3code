@@ -84,7 +84,11 @@ export interface LinkedRelayEnvironment {
   /** Optional fault returned on `/connect`. */
   connectFault?:
     | null
-    | { readonly kind: "tunnel_not_enabled"; readonly traceId?: string }
+    | {
+        readonly kind: "tunnel_not_enabled";
+        readonly traceId?: string;
+        readonly delay?: Duration.Input;
+      }
     | { readonly kind: "unavailable"; readonly status?: number }
     | { readonly kind: "silent" }
     | { readonly kind: "delay"; readonly delay: Duration.Input }
@@ -293,6 +297,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
           } else if (fault.kind === "gate") {
             yield* Deferred.await(fault.gate);
           } else if (fault.kind === "tunnel_not_enabled") {
+            if (fault.delay !== undefined) yield* Effect.sleep(fault.delay);
             return Response.json(
               {
                 _tag: "RelayEnvironmentConnectNotAuthorizedError",
