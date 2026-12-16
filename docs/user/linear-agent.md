@@ -31,7 +31,7 @@ domain.
 
 If the public URL changes later, for example after a tunnel restart, the Linear settings and the
 setup show a notice. Linear keeps posting to the old URL until you replace the webhook URL and the
-callback URLs in the Linear app with the new ones shown there. Then click **I updated the Linear
+redirect URIs in the Linear app with the new ones shown there. Then click **I updated the Linear
 app**. On the command line, `t3 linear setup` prints the new URLs and asks you to confirm, without
 asking for the app's secrets again. `t3 linear status` reports a changed public URL too.
 
@@ -43,19 +43,24 @@ not installed, or no public URL is set, the notice says so and links to Public a
 ## 2. Create the Linear app
 
 Open <https://linear.app/settings/api/applications/new> as a workspace admin. J4 Code shows the
-exact values to paste:
+exact values to paste into the form:
 
-- **Callback URLs**: `<public URL>/api/linear-agent/oauth/callback` and
+- **Application name**. Developer name, Developer URL and Description can be anything.
+- **Redirect URIs**, one per line: `<public URL>/api/linear-agent/oauth/callback` and
   `http://localhost:<port>/api/linear-agent/oauth/callback` (for installing from a browser on the
   host).
-- **Webhook URL**: `<public URL>/api/hooks/linear-agent/<secret token>`. The token is generated for
-  you and is part of the address.
-- **Webhook categories**: Agent session events, Permission changes, Inbox notifications, OAuth app
-  revoked.
-- **Scopes**: `read write app:assignable app:mentionable comments:create issues:create`.
+- **Webhooks**: turn them on. **Webhook URL** is `<public URL>/api/hooks/linear-agent/<secret token>`.
+  The token is generated for you and is part of the address.
+- **App events**: Agent session events, Permission changes and Inbox notifications.
+  **Authorization events**: OAuth authorization events.
+- Leave **Public** and **Client credentials** off.
 
-Then copy the client ID, client secret and webhook signing secret back into J4 Code. Secrets are
-saved and never shown again, only their last characters.
+The form has no field for scopes. J4 Code requests `read write app:assignable app:mentionable
+comments:create issues:create` when you install.
+
+Linear shows the **Webhook signing secret** on the form. Click **Create**, then copy the client ID and
+client secret from the application page. Paste all three into J4 Code. Secrets are saved and never
+shown again, only their last characters.
 
 ## 3. Install it
 

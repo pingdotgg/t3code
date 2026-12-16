@@ -22667,7 +22667,10 @@
   "3c108ab0412f14e0": [["tracker"], " issue，", ["identifier"], "：", ["title"]],
   "41bac1a94e190990": [
     "附加时生成的快照；之后在 ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " 中的修改不会包含在内。"
   ],
   "5c6d2bdababdf950": ["未知变量会留空：", ["variables"]],
@@ -22675,11 +22678,20 @@
   "4841c359c0d32f00": ["留空：使用 ", ["tracker"], " 自己的分支名称"],
   "ec57cbdf4e7a70fd": ["留空：", ["template"]],
   "f1731333328dc006": "来自 issue 的分支名称",
-  "502afcff4f953ecb": ["例如 ", { "i": 1, "v": "v" }],
+  "502afcff4f953ecb": [
+    "例如 ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "059ca9b9b1bf48b1": [
     "Start chat 和 Run pipeline 从 issue 创建的分支。变量：",
     " ",
-    { "i": 1, "v": "v" }
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "d7a973bd7ad555e8": "issue 分支 名称 模板 start chat run pipeline linear jira github",
   "2177f6ff8c459cc7": "默认提示词",
@@ -22775,16 +22787,11 @@
   "8d7a2877c3100bf7": "This connection can't change settings, so the setup is read-only.",
   "33a2b84d08be3775": "Could not save the app.",
   "f2b0930d0a0ba74f": "Application name",
-  "901cd115db93fa15": "Callback URL",
-  "199b0a8f1bc25fa8": "Webhook categories",
-  "129ec60ded602890": "Scopes",
   "355420556bea2dd8": "Client ID",
   "2751d02415c11c11": "Client secret",
   "7dbd8aaee4d83832": ["saved ", ["_gt_1"]],
   "9ca20b1ce50761f9": "Webhook signing secret",
-  "327097b82413d10c": "Create an OAuth application in Linear with the values below, enable webhooks, then paste the client ID, client secret and webhook signing secret it gives you.",
   "d43a2fa801b185ff": "Create the app in Linear",
-  "6c6e01fde575d393": "Turn on the app's \"Agent\" options so people can mention and assign it.",
   "031c7b56dc7ac2c6": "Required.",
   "f676a3095449322c": "Saved. Secrets stay on the server.",
   "3a1e5b0f197435e5": ["App user: ", ["name"]],
@@ -22843,14 +22850,6 @@
   "77ec40033e65ed11": "linear agent mention assign webhook public url oauth app workspace install team route set up wizard",
   "d18112c4282b2ff7": "Open Public access settings",
   "3c8b0cbdacf1cb70": "No public URL is set and no tunnel is running.",
-  "0cb49b6d10a30ce2": [
-    "The Linear app still points at ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". In Linear, replace the webhook URL and the callback URLs with the ones shown here, then confirm."
-  ],
   "ebd6b71d8c252f84": "I updated the Linear app",
   "143d060b363f1047": "Check the public URL in step 1 to get the webhook URL.",
   "2c0a752f6ec22046": "The tunnel is starting. The Linear agent receives events again once it is up.",
@@ -22859,7 +22858,6 @@
     " Linear cannot reach this host. Fix the tunnel in Settings → Sharing & access on desktop or web."
   ],
   "27cc568d321f904e": "This host has no public URL, so Linear cannot reach it. Set it in Settings → Sharing & access on desktop or web.",
-  "07cb86fe5f077bf3": "The public URL changed. Update the webhook and callback URLs in your Linear OAuth app; J4 Code on desktop or web shows the new ones.",
   "50163bb2bfe8a7fb": [
     "Linear app set up for",
     " ",
@@ -22892,5 +22890,26 @@
       "v": "v"
     },
     ", update the Linear app."
+  ],
+  "9490880e381f1b95": "The public URL changed. Update the webhook URL and redirect URIs in your Linear OAuth app; J4 Code on desktop or web shows the new ones.",
+  "f8b057cfdb5b61c1": "Redirect URIs",
+  "e433700aa49ee828": "App events",
+  "8be288c1ec251134": "Authorization events",
+  "5048205e65c0e511": "Create an OAuth application in Linear with the values below. Developer name, Developer URL and Description can be anything. Linear shows the webhook signing secret on the form, and the client ID and client secret after you click Create. Paste all three here.",
+  "7473a4ec267e11ea": [
+    "Turn on Webhooks and tick these events. Leave Public and Client credentials off. Linear has no field for scopes: J4 Code requests ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " when you install."
+  ],
+  "e12eb863d7d52549": [
+    "The Linear app still points at ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". In Linear, replace the webhook URL and the redirect URIs with the ones shown here, then confirm."
   ]
 }

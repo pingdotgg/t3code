@@ -13885,12 +13885,12 @@
     " Linear cannot reach this host. Fix the tunnel in Settings → Sharing & access on desktop or web."
   ],
   "27cc568d321f904e": "This host has no public URL, so Linear cannot reach it. Set it in Settings → Sharing & access on desktop or web.",
-  "07cb86fe5f077bf3": "The public URL changed. Update the webhook and callback URLs in your Linear OAuth app; J4 Code on desktop or web shows the new ones.",
   "de065b26b3fbf0ff": "Tailscale Funnel",
   "18d704f379fc1e76": "zrok",
   "ead52ef9a15beecd": "ngrok",
   "301de55e96a5000f": "cloudflared",
   "6196ed86970fdc02": ["Starting ", ["provider"], "…"],
   "3a4aa2530ed8abba": [["provider"], " failed: ", ["error"]],
-  "68e532e9a48f99b6": ["The ", ["provider"], " command is not installed on this machine."]
+  "68e532e9a48f99b6": ["The ", ["provider"], " command is not installed on this machine."],
+  "9490880e381f1b95": "The public URL changed. Update the webhook URL and redirect URIs in your Linear OAuth app; J4 Code on desktop or web shows the new ones."
 }

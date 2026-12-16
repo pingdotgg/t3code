@@ -29,12 +29,13 @@ export const LINEAR_AGENT_SCOPES = [
   "comments:create",
   "issues:create",
 ] as const;
-export const LINEAR_AGENT_WEBHOOK_CATEGORIES = [
+// Named as Linear's "new application" form names them.
+export const LINEAR_AGENT_APP_EVENTS = [
   "Agent session events",
   "Permission changes",
   "Inbox notifications",
-  "OAuth app revoked",
 ] as const;
+export const LINEAR_AGENT_AUTHORIZATION_EVENTS = ["OAuth authorization events"] as const;
 export const LINEAR_AGENT_NEW_APP_URL = "https://linear.app/settings/api/applications/new";
 
 export const LinearAgentInstallStatus = Schema.Literals([
@@ -183,7 +184,8 @@ export const LinearAgentStatus = Schema.Struct({
   /** No delivery arrived after a test; Linear may have disabled the webhook. */
   webhookMaybeDisabled: Schema.Boolean,
   scopes: Schema.Array(Schema.String),
-  webhookCategories: Schema.Array(Schema.String),
+  appEvents: Schema.Array(Schema.String),
+  authorizationEvents: Schema.Array(Schema.String),
   newAppUrl: Schema.String,
   test: LinearAgentTestProgress,
 });

@@ -119,20 +119,28 @@ function formatPublicUrlCheck(check: LinearAgentPublicUrlCheckResult): string {
 export function formatLinearAppInstructions(
   status: Pick<
     Status,
-    "appName" | "callbackUrls" | "webhookUrl" | "webhookCategories" | "scopes" | "newAppUrl"
+    | "appName"
+    | "callbackUrls"
+    | "webhookUrl"
+    | "appEvents"
+    | "authorizationEvents"
+    | "scopes"
+    | "newAppUrl"
   >,
 ): ReadonlyArray<string> {
   return [
     `Create a Linear OAuth application at ${status.newAppUrl} and enter:`,
     `  Application name:  ${status.appName}`,
-    "  Callback URLs:",
+    "  Redirect URIs (one per line):",
     ...status.callbackUrls.map((url) => `    ${url}`),
-    "  Enable webhooks, with:",
+    "  Turn on Webhooks, with:",
     `    Webhook URL:     ${status.webhookUrl ?? "(check the public URL first)"}`,
-    `    Categories:      ${status.webhookCategories.join(", ")}`,
-    `  Scopes:            ${status.scopes.join(" ")}`,
+    `    App events:      ${status.appEvents.join(", ")}`,
+    `    Authorization events: ${status.authorizationEvents.join(", ")}`,
+    "  Leave Public and Client credentials off.",
+    `  Scopes (requested when you install, nothing to enter): ${status.scopes.join(" ")}`,
     "",
-    "Then copy the client ID, client secret and webhook signing secret from the application page.",
+    "Then copy the webhook signing secret from the form, and the client ID and client secret from the application page after you create it.",
   ];
 }
 
@@ -221,7 +229,7 @@ export function formatStatus(
     lines.push(noPublicUrlText(publicAccess));
   } else if (status.publicUrlChanged) {
     lines.push(
-      `The public URL changed (the Linear app uses ${status.appUrl}). Update its webhook and callback URLs, then run \`t3 linear setup\` to confirm.`,
+      `The public URL changed (the Linear app uses ${status.appUrl}). Update its webhook URL and redirect URIs, then run \`t3 linear setup\` to confirm.`,
     );
   }
   if (status.webhookMaybeDisabled) {
@@ -517,7 +525,7 @@ const appUrlStep = Effect.fn("cli.linear.appUrlStep")(function* (api: LinearApi,
     "",
     `The public URL changed. The Linear app still uses ${status.appUrl}.`,
     "In the Linear app's settings, replace:",
-    "  Callback URLs:",
+    "  Redirect URIs:",
     ...status.callbackUrls.map((url) => `    ${url}`),
     `  Webhook URL:       ${status.webhookUrl ?? "(check the public URL first)"}`,
     "",

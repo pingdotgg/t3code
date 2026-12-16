@@ -48,7 +48,8 @@ const base = {
   lastDeliveryAt: null,
   webhookMaybeDisabled: false,
   scopes: ["read", "write"],
-  webhookCategories: ["Agent session events"],
+  appEvents: ["Agent session events"],
+  authorizationEvents: ["OAuth authorization events"],
   newAppUrl: "https://linear.app/settings/api/applications/new",
   test: {
     sessionId: null,

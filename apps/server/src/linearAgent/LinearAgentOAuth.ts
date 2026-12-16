@@ -326,7 +326,7 @@ const make = Effect.gen(function* () {
     if (outcome._tag !== "ok" || outcome.body.refresh_token === undefined) {
       return yield* linearError(
         "linear-failed",
-        "Linear refused the install. Check the client ID, client secret and callback URL.",
+        "Linear refused the install. Check the client ID, client secret and redirect URIs.",
       );
     }
     const accessToken = outcome.body.access_token;

@@ -261,7 +261,7 @@ export function linearAgentPublicUrlWarning(
     case "changed":
       return resolve(
         msg(
-          "The public URL changed. Update the webhook and callback URLs in your Linear OAuth app; J4 Code on desktop or web shows the new ones.",
+          "The public URL changed. Update the webhook URL and redirect URIs in your Linear OAuth app; J4 Code on desktop or web shows the new ones.",
         ),
       );
   }

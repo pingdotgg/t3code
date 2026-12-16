@@ -1,5 +1,5 @@
 import type { EnvironmentId, LinearAgentStatus } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -71,8 +71,9 @@ export function WizardCreateAppStep({
     <div className="space-y-4 text-sm">
       <p className="text-muted-foreground">
         <T>
-          Create an OAuth application in Linear with the values below, enable webhooks, then paste
-          the client ID, client secret and webhook signing secret it gives you.
+          Create an OAuth application in Linear with the values below. Developer name, Developer URL
+          and Description can be anything. Linear shows the webhook signing secret on the form, and
+          the client ID and client secret after you click Create. Paste all three here.
         </T>
       </p>
       <Button
@@ -95,9 +96,7 @@ export function WizardCreateAppStep({
             />
           </div>
         </Field>
-        {status.callbackUrls.map((url) => (
-          <CopyRow key={url} label={gt`Callback URL`} value={url} />
-        ))}
+        <CopyRow label={gt`Redirect URIs`} value={status.callbackUrls.join("\n")} multiline />
         {status.webhookUrl ? (
           <CopyRow label={gt`Webhook URL`} value={status.webhookUrl} />
         ) : (
@@ -105,14 +104,18 @@ export function WizardCreateAppStep({
             <T>Check the public URL in step 1 to get the webhook URL.</T>
           </p>
         )}
+        <CopyRow label={gt`App events`} value={status.appEvents.join("\n")} multiline />
         <CopyRow
-          label={gt`Webhook categories`}
-          value={status.webhookCategories.join("\n")}
+          label={gt`Authorization events`}
+          value={status.authorizationEvents.join("\n")}
           multiline
         />
-        <CopyRow label={gt`Scopes`} value={status.scopes.join(",")} />
         <p className="text-xs text-muted-foreground">
-          <T>Turn on the app's "Agent" options so people can mention and assign it.</T>
+          <T>
+            Turn on Webhooks and tick these events. Leave Public and Client credentials off. Linear
+            has no field for scopes: J4 Code requests <Var>{status.scopes.join(", ")}</Var> when you
+            install.
+          </T>
         </p>
       </div>
       <div className="space-y-3">

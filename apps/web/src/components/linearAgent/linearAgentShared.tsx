@@ -289,13 +289,11 @@ export function PublicUrlNotice({
           <p>
             <T>
               The Linear app still points at <Var>{status.appUrl}</Var>. In Linear, replace the
-              webhook URL and the callback URLs with the ones shown here, then confirm.
+              webhook URL and the redirect URIs with the ones shown here, then confirm.
             </T>
           </p>
           {status.webhookUrl ? <CopyRow label={gt`Webhook URL`} value={status.webhookUrl} /> : null}
-          {status.callbackUrls.map((url) => (
-            <CopyRow key={url} label={gt`Callback URL`} value={url} />
-          ))}
+          <CopyRow label={gt`Redirect URIs`} value={status.callbackUrls.join("\n")} multiline />
           <div>
             <Button size="xs" variant="outline" disabled={saving} onClick={() => void confirm()}>
               <T>I updated the Linear app</T>

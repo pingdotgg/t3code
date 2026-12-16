@@ -24335,7 +24335,10 @@
   "3c108ab0412f14e0": [["tracker"], "-Issue, ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Momentaufnahme beim Anhängen; spätere Änderungen in ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " sind nicht enthalten."
   ],
   "5c6d2bdababdf950": ["Unbekannte Variablen bleiben leer: ", ["variables"]],
@@ -24343,11 +24346,20 @@
   "4841c359c0d32f00": ["Leer: eigener Branch-Name von ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Leer: ", ["template"]],
   "f1731333328dc006": "Branch-Namen aus Issues",
-  "502afcff4f953ecb": ["Zum Beispiel ", { "i": 1, "v": "v" }],
+  "502afcff4f953ecb": [
+    "Zum Beispiel ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "059ca9b9b1bf48b1": [
     "Der Branch, den Start chat und Run pipeline aus einem Issue erstellen. Variablen:",
     " ",
-    { "i": 1, "v": "v" }
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "d7a973bd7ad555e8": "issue branch name namensvorlage vorlage start chat run pipeline linear jira github",
   "2177f6ff8c459cc7": "Standard-Prompt",
@@ -24447,16 +24459,11 @@
   "8d7a2877c3100bf7": "Diese Verbindung kann keine Einstellungen ändern, deshalb ist die Einrichtung schreibgeschützt.",
   "33a2b84d08be3775": "Die App konnte nicht gespeichert werden.",
   "f2b0930d0a0ba74f": "Anwendungsname",
-  "901cd115db93fa15": "Callback-URL",
-  "199b0a8f1bc25fa8": "Webhook-Kategorien",
-  "129ec60ded602890": "Scopes",
   "355420556bea2dd8": "Client-ID",
   "2751d02415c11c11": "Client-Secret",
   "7dbd8aaee4d83832": ["gespeichert ", ["_gt_1"]],
   "9ca20b1ce50761f9": "Webhook-Signaturgeheimnis",
-  "327097b82413d10c": "Erstelle in Linear eine OAuth-Anwendung mit den folgenden Werten, aktiviere Webhooks und füge dann die Client-ID, das Client-Secret und das Webhook-Signaturgeheimnis ein, die du erhältst.",
   "d43a2fa801b185ff": "App in Linear erstellen",
-  "6c6e01fde575d393": "Aktiviere die Option „Agent“ der App, damit sie erwähnt und zugewiesen werden kann.",
   "031c7b56dc7ac2c6": "Erforderlich.",
   "f676a3095449322c": "Gespeichert. Geheimnisse bleiben auf dem Server.",
   "3a1e5b0f197435e5": ["App-Benutzer: ", ["name"]],
@@ -24515,14 +24522,6 @@
   "77ec40033e65ed11": "linear agent erwähnung zuweisen webhook öffentliche url oauth app workspace installieren team route einrichten assistent linear agent mention assign public url set up wizard",
   "d18112c4282b2ff7": "Einstellungen für öffentlichen Zugriff öffnen",
   "3c8b0cbdacf1cb70": "Es ist keine öffentliche URL festgelegt und kein Tunnel läuft.",
-  "0cb49b6d10a30ce2": [
-    "Die Linear-App verweist noch auf ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Ersetze in Linear die Webhook-URL und die Callback-URLs durch die hier gezeigten und bestätige dann."
-  ],
   "ebd6b71d8c252f84": "Ich habe die Linear-App aktualisiert",
   "143d060b363f1047": "Prüfe in Schritt 1 die öffentliche URL, um die Webhook-URL zu erhalten.",
   "2c0a752f6ec22046": "Der Tunnel wird gestartet. Der Linear-Agent empfängt wieder Ereignisse, sobald er läuft.",
@@ -24531,11 +24530,17 @@
     " Linear kann diesen Host nicht erreichen. Repariere den Tunnel in Einstellungen → Freigabe & Zugriff auf dem Desktop oder im Web."
   ],
   "27cc568d321f904e": "Dieser Host hat keine öffentliche URL, daher kann Linear ihn nicht erreichen. Lege sie in Einstellungen → Freigabe & Zugriff auf dem Desktop oder im Web fest.",
-  "07cb86fe5f077bf3": "Die öffentliche URL hat sich geändert. Aktualisiere die Webhook- und Callback-URLs in deiner Linear-OAuth-App; J4 Code auf dem Desktop oder im Web zeigt die neuen an.",
   "50163bb2bfe8a7fb": [
     "Linear-App eingerichtet für",
     " ",
-    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
   ],
   "57c29bcbe2a1209b": "Prüfe zuerst die öffentliche URL.",
   "2ede5bdabb89a175": "Die öffentliche URL ist ungültig.",
@@ -24552,7 +24557,31 @@
   "535ca5bc0a034c80": [
     "Linear kann diesen Host nicht erreichen, daher empfängt der Agent keine Ereignisse. Lege eine öffentliche URL fest oder starte einen Tunnel in Einstellungen → Freigabe & Zugriff. Wenn die neue öffentliche URL von",
     " ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " abweicht, aktualisiere die Linear-App."
+  ],
+  "9490880e381f1b95": "Die öffentliche URL hat sich geändert. Aktualisiere die Webhook-URL und die Redirect-URIs in deiner Linear-OAuth-App; J4 Code auf dem Desktop oder im Web zeigt die neuen an.",
+  "f8b057cfdb5b61c1": "Redirect-URIs",
+  "e433700aa49ee828": "App-Ereignisse",
+  "8be288c1ec251134": "Autorisierungsereignisse",
+  "5048205e65c0e511": "Erstelle in Linear eine OAuth-Anwendung mit den Werten unten. Entwicklername, Entwickler-URL und Beschreibung können beliebig sein. Linear zeigt das Webhook-Signing-Secret im Formular, die Client-ID und das Client-Secret erst nach einem Klick auf Create. Füge alle drei hier ein.",
+  "7473a4ec267e11ea": [
+    "Aktiviere Webhooks und hake diese Ereignisse an. Lass Public und Client credentials aus. Linear hat kein Feld für Scopes: J4 Code fordert ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bei der Installation an."
+  ],
+  "e12eb863d7d52549": [
+    "Die Linear-App verweist noch auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Ersetze in Linear die Webhook-URL und die Redirect-URIs durch die hier gezeigten und bestätige dann."
   ]
 }
