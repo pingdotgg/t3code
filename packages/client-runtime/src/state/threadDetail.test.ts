@@ -303,6 +303,65 @@ describe("timelineVisibleTurnItemsAtom", () => {
     registry.dispose();
   });
 
+  it("follows a streaming reply's first visible text", () => {
+    const stateAtom = Atom.make(
+      AsyncResult.success({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some<OrchestrationV2ThreadProjection>(withItem({ ...assistant, text: "" })),
+      }),
+    );
+    const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+    const timelineAtom = details.timelineVisibleTurnItemsAtom(ref);
+    const registry = AtomRegistry.make();
+    registry.mount(timelineAtom);
+    const push = (text: string) =>
+      registry.set(
+        stateAtom,
+        AsyncResult.success({
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          data: Option.some(withItem({ ...assistant, text, updatedAt: later }, later)),
+        }),
+      );
+    const blank = registry.get(timelineAtom);
+
+    push(" \t\n");
+    expect(registry.get(timelineAtom)).toBe(blank);
+
+    push("\u00a0\ufeff");
+    expect(registry.get(timelineAtom)).toBe(blank);
+
+    push("\nHi");
+    expect(registry.get(timelineAtom)[0]?.item).toMatchObject({ text: "\nHi" });
+    registry.dispose();
+  });
+
+  it.each(["\0", "\b", "\x1b"])(
+    "treats ASCII control character %j as non-blank like String.prototype.trim",
+    (control) => {
+      const stateAtom = Atom.make(
+        AsyncResult.success({
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          data: Option.some<OrchestrationV2ThreadProjection>(withItem({ ...assistant, text: "" })),
+        }),
+      );
+      const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+      const timelineAtom = details.timelineVisibleTurnItemsAtom(ref);
+      const registry = AtomRegistry.make();
+      registry.mount(timelineAtom);
+      const blank = registry.get(timelineAtom);
+
+      registry.set(
+        stateAtom,
+        AsyncResult.success({
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          data: Option.some(withItem({ ...assistant, text: control, updatedAt: later }, later)),
+        }),
+      );
+      expect(registry.get(timelineAtom)).not.toBe(blank);
+      expect(registry.get(timelineAtom)[0]?.item).toMatchObject({ text: control });
+      registry.dispose();
+    },
+  );
   it("holds quiet and timeline atoms steady across text-delta chunks until done", () => {
     const initial = withItem(assistant);
     const stateAtom = Atom.make(

@@ -31,6 +31,26 @@ export type SettledThreadTimestampInput = Pick<
   "settledAt" | "latestUserMessageAt" | "latestRun" | "updatedAt"
 >;
 
+function maxTimestampMs(current: number, iso: string | null | undefined): number {
+  if (iso == null) return current;
+  const parsed = toSortableTimestamp(iso);
+  return parsed !== null && parsed > current ? parsed : current;
+}
+
+function resolveThreadActivityTimestampMs(
+  thread: Pick<EnvironmentThreadShell, "latestUserMessageAt" | "latestRun" | "updatedAt">,
+): number {
+  let latestMs = maxTimestampMs(Number.NEGATIVE_INFINITY, thread.latestUserMessageAt);
+  const run = thread.latestRun;
+  if (run != null) {
+    latestMs = maxTimestampMs(latestMs, run.requestedAt);
+    latestMs = maxTimestampMs(latestMs, run.startedAt);
+    latestMs = maxTimestampMs(latestMs, run.completedAt);
+  }
+  if (latestMs !== Number.NEGATIVE_INFINITY) return latestMs;
+  return toSortableTimestamp(thread.updatedAt) ?? 0;
+}
+
 export function resolveSettledThreadTimestamp(thread: SettledThreadTimestampInput): string | null {
   if (thread.settledAt != null && toSortableTimestamp(thread.settledAt) !== null) {
     return thread.settledAt;
@@ -62,20 +82,31 @@ export function resolveThreadActivityTimestamp(
 export function sortSettledThreads<T extends SettledThreadTimestampInput & { readonly id: string }>(
   threads: readonly T[],
 ): T[] {
-  return threads
-    .map((thread) => {
-      const settled = toSortableTimestamp(thread.settledAt ?? undefined);
-      if (settled !== null) return { thread, timestampMs: settled };
-      const timestamp = resolveThreadActivityTimestamp(thread);
-      return { thread, timestampMs: timestamp === null ? 0 : Date.parse(timestamp) };
-    })
-    .sort(
-      (left, right) =>
-        right.timestampMs - left.timestampMs ||
-        // Plain order, as the server pages ties (ids mix upper and lower case).
-        (left.thread.id < right.thread.id ? -1 : left.thread.id > right.thread.id ? 1 : 0),
-    )
-    .map(({ thread }) => thread);
+  const len = threads.length;
+  if (len < 2) return [...threads];
+  const decorated = new Array<{ readonly thread: T; readonly timestampMs: number }>(len);
+  for (let i = 0; i < len; i += 1) {
+    const thread = threads[i]!;
+    let timestampMs: number;
+    if (thread.settledAt != null) {
+      const settledMs = toSortableTimestamp(thread.settledAt);
+      timestampMs = settledMs !== null ? settledMs : resolveThreadActivityTimestampMs(thread);
+    } else {
+      timestampMs = resolveThreadActivityTimestampMs(thread);
+    }
+    decorated[i] = { thread, timestampMs };
+  }
+  decorated.sort(
+    (left, right) =>
+      right.timestampMs - left.timestampMs ||
+      // Plain order, as the server pages ties (ids mix upper and lower case).
+      (left.thread.id < right.thread.id ? -1 : left.thread.id > right.thread.id ? 1 : 0),
+  );
+  const result = new Array<T>(len);
+  for (let i = 0; i < len; i += 1) {
+    result[i] = decorated[i]!.thread;
+  }
+  return result;
 }
 
 function getFirstSortableTimestamp(...values: Array<string | null | undefined>): number | null {
@@ -311,13 +342,27 @@ export function activeThreadSortKey(thread: {
 
 export function activeOrderKeyAt(timestamp: number): string {
   let value = IMPLIED_KEY_MAX_MS - Math.min(Math.max(timestamp, 0), IMPLIED_KEY_MAX_MS);
-  let digits = "";
-  for (let index = 0; index < IMPLIED_KEY_WIDTH; index += 1) {
-    digits = String.fromCharCode(97 + (value % 26)) + digits;
-    value = Math.floor(value / 26);
-  }
+  const c9 = 97 + (value % 26);
+  value = Math.floor(value / 26);
+  const c8 = 97 + (value % 26);
+  value = Math.floor(value / 26);
+  const c7 = 97 + (value % 26);
+  value = Math.floor(value / 26);
+  const c6 = 97 + (value % 26);
+  value = Math.floor(value / 26);
+  const c5 = 97 + (value % 26);
+  value = Math.floor(value / 26);
+  const c4 = 97 + (value % 26);
+  value = Math.floor(value / 26);
+  const c3 = 97 + (value % 26);
+  value = Math.floor(value / 26);
+  const c2 = 97 + (value % 26);
+  value = Math.floor(value / 26);
+  const c1 = 97 + (value % 26);
+  value = Math.floor(value / 26);
+  const c0 = 97 + (value % 26);
   // A trailing "a" leaves no room to place a thread directly above this one.
-  return `${LEADING_ORDER_TIER}${digits}n`;
+  return `${LEADING_ORDER_TIER}${String.fromCharCode(c0, c1, c2, c3, c4, c5, c6, c7, c8, c9)}n`;
 }
 
 export function sortActiveThreadsByOrderKey<

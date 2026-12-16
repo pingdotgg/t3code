@@ -46,28 +46,63 @@ export function reuseUnchanged<T>(previous: unknown, next: T): T {
   }
   if (Array.isArray(next)) {
     const before = previous as ReadonlyArray<unknown>;
-    let same = before.length === next.length;
-    const merged = next.map((item, index) => {
-      const reused = reuseUnchanged(before[index], item);
-      if (reused !== before[index]) same = false;
-      return reused;
-    });
-    return (same ? previous : merged) as T;
+    let merged: Array<unknown> | undefined;
+    const sameLength = before.length === next.length;
+    for (let index = 0; index < next.length; index += 1) {
+      const reused = reuseUnchanged(before[index], next[index]);
+      if (merged !== undefined) {
+        merged[index] = reused;
+      } else if (!sameLength || !Object.is(reused, before[index])) {
+        merged = next.slice();
+        for (let copy = 0; copy < index; copy += 1) {
+          merged[copy] = before[copy];
+        }
+        merged[index] = reused;
+      }
+    }
+    return (merged === undefined ? (sameLength ? previous : next) : merged) as T;
   }
   // Decoded settings carry Durations, which are fresh instances on every push.
   if (Equal.isEqual(next)) return (Equal.equals(previous, next) ? previous : next) as T;
-  if (Object.getPrototypeOf(next) !== Object.prototype) return next;
+  if (
+    Object.getPrototypeOf(previous) !== Object.prototype ||
+    Object.getPrototypeOf(next) !== Object.prototype
+  ) {
+    return next;
+  }
   const before = previous as Record<string, unknown>;
   const after = next as Record<string, unknown>;
-  const keys = Object.keys(after);
-  let same = keys.length === Object.keys(before).length;
-  const merged: Record<string, unknown> = {};
-  for (const key of keys) {
-    const reused = reuseUnchanged(before[key], after[key]);
-    if (reused !== before[key] || !(key in before)) same = false;
-    merged[key] = reused;
+  let beforeCount = 0;
+  for (const key in before) {
+    if (Object.hasOwn(before, key)) beforeCount += 1;
   }
-  return (same ? previous : merged) as T;
+  let afterCount = 0;
+  let merged: Record<string, unknown> | undefined;
+  for (const key in after) {
+    if (!Object.hasOwn(after, key)) continue;
+    afterCount += 1;
+    const hasKey = Object.hasOwn(before, key);
+    const reused = hasKey ? reuseUnchanged(before[key], after[key]) : after[key];
+    if (merged !== undefined) {
+      merged[key] = reused;
+    } else if (!hasKey || !Object.is(reused, before[key])) {
+      merged = {};
+      for (const priorKey in after) {
+        if (priorKey === key) break;
+        if (Object.hasOwn(after, priorKey)) merged[priorKey] = before[priorKey];
+      }
+      merged[key] = reused;
+    }
+  }
+  if (merged !== undefined) return merged as T;
+  if (afterCount !== beforeCount) {
+    const pruned: Record<string, unknown> = {};
+    for (const key in after) {
+      if (Object.hasOwn(after, key)) pruned[key] = before[key];
+    }
+    return pruned as T;
+  }
+  return previous as T;
 }
 
 type ServerProviders = ServerConfig["providers"];
