@@ -19,6 +19,7 @@ import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { desktopLinkSchemes } from "@t3tools/shared/url";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
@@ -2931,7 +2932,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       protocols: [
         {
           name: "Aegis Code",
-          schemes: ["t3code", "t3code-dev"],
+          schemes: [...desktopLinkSchemes(false), ...desktopLinkSchemes(true)],
         },
         {
           name: "Web site URL",
@@ -2987,7 +2988,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       protocols: [
         {
           name: "Aegis Code",
-          schemes: ["t3code", "t3code-dev"],
+          schemes: [...desktopLinkSchemes(false), ...desktopLinkSchemes(true)],
         },
       ],
       desktop: {

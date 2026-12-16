@@ -73,6 +73,7 @@ const layerHandler = (
     readonly existingEntry?: string;
     readonly iconSource?: string;
     readonly iconWriteError?: PlatformError.PlatformError;
+    readonly mode?: DesktopLinuxUrlHandler.LinuxDesktopEntryMode;
   } = {},
 ) =>
   DesktopLinuxUrlHandler.layer.pipe(
@@ -115,7 +116,17 @@ const layerHandler = (
               : Effect.sync(() => {
                   recorded.icons.push({ path, bytes: [...bytes] });
                 }),
-          readFileString: () => Effect.succeed(input.existingEntry ?? ""),
+          readFileString: (path) =>
+            input.existingEntry !== undefined
+              ? Effect.succeed(input.existingEntry)
+              : Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "readFileString",
+                    pathOrDescriptor: path,
+                  }),
+                ),
           makeDirectory: (path) =>
             Effect.sync(() => {
               recorded.directories.push(path);
@@ -137,7 +148,9 @@ const layerHandler = (
             };
             if (childProcess.command === "update-desktop-database") {
               assert.isTrue(
-                recorded.files.length > 0 || input.existingEntry !== undefined,
+                recorded.files.length > 0 ||
+                  input.existingEntry !== undefined ||
+                  input.mode === "system",
                 "the desktop entry must exist before refreshing the MIME cache",
               );
             }
@@ -172,7 +185,7 @@ const runRegister = (
 ) =>
   Effect.gen(function* () {
     const handler = yield* DesktopLinuxUrlHandler.DesktopLinuxUrlHandler;
-    yield* handler.register;
+    yield* handler.register(input.mode ?? "fallback");
   }).pipe(Effect.provide(layerHandler(recorded, input)));
 
 const emptyRecording = (): RecordedRegistration => ({
@@ -188,7 +201,7 @@ describe("DesktopLinuxUrlHandler", () => {
     const entry = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
       displayName: "Aegis Code (Nightly)",
       execTarget: '/home/al ice/Apps/T3 "100%" $HOME\\x.AppImage',
-      scheme: "t3code",
+      schemes: ["aegiscode", "t3code"],
       iconPath: "/home/al ice/icons/T3\\x.png",
     });
 
@@ -200,7 +213,7 @@ describe("DesktopLinuxUrlHandler", () => {
     );
     assert.include(entry, "NoDisplay=true");
     assert.notInclude(entry, "StartupWMClass=");
-    assert.include(entry, "MimeType=x-scheme-handler/t3code;");
+    assert.include(entry, "MimeType=x-scheme-handler/aegiscode;x-scheme-handler/t3code;");
     assert.include(entry, "Icon=/home/al ice/icons/T3\\\\x.png");
   });
 
@@ -221,7 +234,7 @@ describe("DesktopLinuxUrlHandler", () => {
       const previousEntry = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
         displayName: "Aegis Code (Beta)",
         execTarget: previous,
-        scheme: "t3code",
+        schemes: ["t3code"],
       });
       assert.equal(
         DesktopLinuxUrlHandler.replacedVersionedAppImagePath({
@@ -251,7 +264,10 @@ describe("DesktopLinuxUrlHandler", () => {
           recorded.files[0]?.content,
           "Exec=/home/alice/Applications/T3-Code.AppImage %U",
         );
-        assert.include(recorded.files[0]?.content, "MimeType=x-scheme-handler/t3code;");
+        assert.include(
+          recorded.files[0]?.content,
+          "MimeType=x-scheme-handler/aegiscode;x-scheme-handler/t3code;",
+        );
         assert.deepEqual(recorded.commands, [
           {
             command: "update-desktop-database",
@@ -259,7 +275,12 @@ describe("DesktopLinuxUrlHandler", () => {
           },
           {
             command: "xdg-mime",
-            args: ["default", "dev.kpit.aegiscode.desktop", "x-scheme-handler/t3code"],
+            args: [
+              "default",
+              "dev.kpit.aegiscode.desktop",
+              "x-scheme-handler/aegiscode",
+              "x-scheme-handler/t3code",
+            ],
           },
         ]);
       });
@@ -277,10 +298,40 @@ describe("DesktopLinuxUrlHandler", () => {
         DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
           displayName: "Aegis Code (Alpha)",
           execTarget: process.execPath,
-          scheme: "t3code",
+          schemes: ["aegiscode", "t3code"],
           iconPath: "/home/alice/.local/share/icons/dev.kpit.aegiscode.desktop.png",
         }),
       );
+    });
+  });
+
+  it.effect.each([
+    { mode: "system" as const, name: "dev.kpit.aegiscode.desktop" },
+    { mode: "isolated" as const, name: "dev.kpit.aegiscode.url-handler.desktop" },
+  ])("registers the $mode handler without overwriting the system launcher", ({ mode, name }) => {
+    const recorded = emptyRecording();
+    return Effect.gen(function* () {
+      yield* runRegister(recorded, { mode });
+      assert.deepEqual(
+        recorded.files.map(({ path }) => path),
+        mode === "system" ? [] : [`/home/alice/.local/share/applications/${name}`],
+      );
+      assert.deepEqual(recorded.commands.at(-1), {
+        command: "xdg-mime",
+        args: ["default", name, "x-scheme-handler/aegiscode", "x-scheme-handler/t3code"],
+      });
+    });
+  });
+
+  it.effect("does not overwrite or register a custom desktop entry", () => {
+    const recorded = emptyRecording();
+    return Effect.gen(function* () {
+      yield* runRegister(recorded, {
+        mode: "isolated",
+        existingEntry: "[Desktop Entry]\nName=Custom\n",
+      });
+      assert.deepEqual(recorded.files, []);
+      assert.deepEqual(recorded.commands, []);
     });
   });
 
@@ -304,7 +355,7 @@ describe("DesktopLinuxUrlHandler", () => {
         existingEntry: DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
           displayName: "Aegis Code (Alpha)",
           execTarget: "/home/alice/Applications/T3-Code.AppImage",
-          scheme: "t3code",
+          schemes: ["aegiscode", "t3code"],
           iconPath: "/home/alice/.local/share/icons/dev.kpit.aegiscode.desktop.png",
         }),
       });
@@ -318,7 +369,12 @@ describe("DesktopLinuxUrlHandler", () => {
         },
         {
           command: "xdg-mime",
-          args: ["default", "dev.kpit.aegiscode.desktop", "x-scheme-handler/t3code"],
+          args: [
+            "default",
+            "dev.kpit.aegiscode.desktop",
+            "x-scheme-handler/aegiscode",
+            "x-scheme-handler/t3code",
+          ],
         },
       ]);
     });
@@ -333,7 +389,7 @@ describe("DesktopLinuxUrlHandler", () => {
         existingEntry: DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
           displayName: "Aegis Code (Alpha)",
           execTarget: "/home/alice/Applications/T3-Code.AppImage",
-          scheme: "t3code",
+          schemes: ["aegiscode", "t3code"],
           iconPath,
         }),
       });
@@ -495,7 +551,7 @@ interface ThemeIconRun {
 const registerWithRealFileSystem = (run: ThemeIconRun) =>
   Effect.gen(function* () {
     const handler = yield* DesktopLinuxUrlHandler.DesktopLinuxUrlHandler;
-    yield* handler.register;
+    yield* handler.register("fallback");
   }).pipe(
     Effect.provide(
       DesktopLinuxUrlHandler.layer.pipe(
@@ -507,6 +563,7 @@ const registerWithRealFileSystem = (run: ThemeIconRun) =>
                 Effect.map((path) =>
                   makeEnvironment(path, {
                     linuxApplicationsDir: path.join(run.root, "applications"),
+                    linuxDesktopEntryName: "com.t3tools.T3Code.desktop",
                   }),
                 ),
               ),

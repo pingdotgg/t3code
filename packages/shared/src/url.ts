@@ -6,3 +6,9 @@ export function parseUrl(value: string, base?: string): URL | null {
     return null;
   }
 }
+
+export const desktopLinkSchemes = (development: boolean) =>
+  development ? (["aegiscode-dev", "t3code-dev"] as const) : (["aegiscode", "t3code"] as const);
+
+export const isAppLinkProtocol = (protocol: string): boolean =>
+  /^(?:aegiscode(?:-dev)?|t3code(?:-[a-z]+)?):$/u.test(protocol);

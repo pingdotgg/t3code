@@ -17,6 +17,7 @@ const {
   execFileSyncMock,
   readFileSyncMock,
   symlinkSyncMock,
+  unlinkSyncMock,
 } = vi.hoisted(() => ({
   appendSwitchMock: vi.fn(),
   getSwitchValueMock: vi.fn(),
@@ -29,6 +30,7 @@ const {
   execFileSyncMock: vi.fn(),
   readFileSyncMock: vi.fn(),
   symlinkSyncMock: vi.fn(),
+  unlinkSyncMock: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
@@ -54,6 +56,7 @@ vi.mock("node:fs", () => ({
   writeFileSync: writeFileSyncMock,
   copyFileSync: copyFileSyncMock,
   symlinkSync: symlinkSyncMock,
+  unlinkSync: unlinkSyncMock,
 }));
 
 vi.mock("node:child_process", () => ({
@@ -61,6 +64,7 @@ vi.mock("node:child_process", () => ({
 }));
 
 import * as DesktopConfig from "./DesktopConfig.ts";
+import { renderUrlHandlerDesktopEntry } from "./DesktopLinuxUrlHandler.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 
 describe("DesktopPreReadyPlatform", () => {
@@ -74,8 +78,79 @@ describe("DesktopPreReadyPlatform", () => {
     writeFileSyncMock.mockReset();
     copyFileSyncMock.mockReset();
     execFileSyncMock.mockReset();
-    readFileSyncMock.mockReset().mockReturnValue("{}");
+    readFileSyncMock.mockReset().mockImplementation((path: string) => {
+      if (path.endsWith(".desktop")) throw new Error("ENOENT");
+      return "{}";
+    });
     symlinkSyncMock.mockReset();
+    unlinkSyncMock.mockReset();
+  });
+
+  it.effect.each([
+    { appImage: false, userEntry: "missing", mode: "system" },
+    { appImage: false, userEntry: "generated", mode: "system" },
+    { appImage: false, userEntry: "custom", mode: "isolated" },
+    { appImage: true, userEntry: "generated", mode: "isolated" },
+    { appImage: false, userEntry: "generated", mode: "isolated", legacySystemEntry: true },
+  ])("preserves the installed launcher ($userEntry override, AppImage: $appImage)", (input) => {
+    vi.stubEnv("VITE_DEV_SERVER_URL", "");
+    const desktopName = "dev.kpit.aegiscode.desktop";
+    const legacyPath = `/xdg/applications/${desktopName}`;
+    const legacy = renderUrlHandlerDesktopEntry({
+      displayName: "Aegis Code (Beta)",
+      execTarget: "/Applications/Aegis Code-0.1.8-x86_64.AppImage",
+      iconPath: `/xdg/icons/${desktopName}.png`,
+      schemes: ["t3code"],
+    });
+    readFileSyncMock.mockImplementation((path: string) => {
+      if (path === `/distribution/applications/${desktopName}`) {
+        const publicMime = input.legacySystemEntry ? "" : "x-scheme-handler/aegiscode;";
+        return `[Desktop Entry]\nType=Application\nMimeType=${publicMime}x-scheme-handler/t3code;\n`;
+      }
+      if (path === legacyPath && input.userEntry !== "missing") {
+        return input.userEntry === "generated" ? legacy : `${legacy}Comment=My shortcut\n`;
+      }
+      throw new Error("ENOENT");
+    });
+
+    return Effect.gen(function* () {
+      const options = yield* DesktopPreReadyPlatform.make;
+      assert.equal(options.linuxDesktopEntryMode, input.mode);
+      assert.deepEqual(
+        unlinkSyncMock.mock.calls,
+        input.userEntry === "generated" ? [[legacyPath]] : [],
+      );
+      assert.equal(
+        writeFileSyncMock.mock.calls.some(([path]) => path === legacyPath),
+        false,
+      );
+      assert.equal(setDesktopNameMock.mock.lastCall?.[0], desktopName);
+      const isolatedEntry = writeFileSyncMock.mock.calls.find(
+        ([path]) => path === "/xdg/applications/dev.kpit.aegiscode.url-handler.desktop",
+      )?.[1];
+      assert.equal(isolatedEntry !== undefined, input.mode === "isolated");
+      if (input.appImage) {
+        assert.deepEqual(symlinkSyncMock.mock.calls, [
+          ["current.AppImage", "/Applications/Aegis Code-0.1.8-x86_64.AppImage"],
+        ]);
+        assert.include(isolatedEntry, "Exec=/Applications/current.AppImage %U");
+        assert.isBelow(
+          symlinkSyncMock.mock.invocationCallOrder[0]!,
+          unlinkSyncMock.mock.invocationCallOrder[0]!,
+        );
+      }
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(
+        DesktopConfig.layerTest({
+          XDG_DATA_HOME: "/xdg",
+          XDG_DATA_DIRS: "/distribution",
+          APPIMAGE: input.appImage ? "/Applications/current.AppImage" : undefined,
+          APPIMAGE_SILENT_INSTALL: input.appImage ? "true" : undefined,
+        }),
+      ),
+      Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+    );
   });
 
   it.effect("persists Linux scaling synchronously across relaunches and settings rewrites", () => {
@@ -126,7 +201,14 @@ describe("DesktopPreReadyPlatform", () => {
 
   it.effect.each([
     { previousEntry: undefined, label: "missing" },
-    { previousEntry: 'Exec="/Applications/deleted-previous.AppImage" %U', label: "stale" },
+    {
+      previousEntry: renderUrlHandlerDesktopEntry({
+        displayName: "Aegis Code (Beta)",
+        execTarget: "/Applications/deleted-previous.AppImage",
+        schemes: ["t3code"],
+      }),
+      label: "stale",
+    },
   ])("prepares a $label Linux desktop entry before startup yields", ({ previousEntry }) => {
     vi.stubEnv("VITE_DEV_SERVER_URL", "");
     getSwitchValueMock.mockReturnValue("");
@@ -138,6 +220,9 @@ describe("DesktopPreReadyPlatform", () => {
     const iconBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
     readFileSyncMock.mockImplementation((path: string) => {
       if (path === iconSource) return iconBytes;
+      if (path === "/xdg/applications/dev.kpit.aegiscode.desktop" && previousEntry)
+        return previousEntry;
+      if (path.endsWith(".desktop")) throw new Error("ENOENT");
       return "{}";
     });
     setDesktopNameMock.mockImplementation((name: string) => {
@@ -170,7 +255,10 @@ describe("DesktopPreReadyPlatform", () => {
         assert.equal(identity.desktopName, "dev.kpit.aegiscode.desktop");
         assert.include(identity.desktopEntry ?? "", "Exec=/Applications/current.AppImage %U");
         assert.include(identity.desktopEntry ?? "", "Name=Aegis Code (Beta)");
-        assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/t3code;");
+        assert.include(
+          identity.desktopEntry ?? "",
+          "MimeType=x-scheme-handler/aegiscode;x-scheme-handler/t3code;",
+        );
         assert.include(
           identity.desktopEntry ?? "",
           "Icon=/xdg/icons/dev.kpit.aegiscode.desktop.png",
@@ -194,8 +282,21 @@ describe("DesktopPreReadyPlatform", () => {
       vi.stubEnv("VITE_DEV_SERVER_URL", "");
       getSwitchValueMock.mockReturnValue("");
       const entryPath = "/xdg/applications/dev.kpit.aegiscode.desktop";
-      const files = new Map([[entryPath, "Exec=/Applications/T3-Code-0.1.8-x86_64.AppImage %U\n"]]);
-      readFileSyncMock.mockImplementation((path: string) => files.get(path) ?? "{}");
+      const files = new Map([
+        [
+          entryPath,
+          renderUrlHandlerDesktopEntry({
+            displayName: "Aegis Code (Beta)",
+            execTarget: "/Applications/T3-Code-0.1.8-x86_64.AppImage",
+            schemes: ["t3code"],
+          }),
+        ],
+      ]);
+      readFileSyncMock.mockImplementation((path: string) => {
+        const contents = files.get(path);
+        if (contents === undefined) throw new Error("ENOENT");
+        return contents;
+      });
       writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
         files.set(path, String(contents));
       });
@@ -294,6 +395,7 @@ describe("DesktopPreReadyPlatform", () => {
           preReady: {
             linux: null,
             linuxPasswordStoreCommandLine: null,
+            linuxDesktopEntryMode: "fallback",
           },
         });
         assert.deepEqual(events, ["pre-ready", "clerk"]);

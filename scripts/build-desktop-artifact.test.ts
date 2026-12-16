@@ -619,6 +619,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
       assert.nestedPropertyVal(linux, "linux.executableName", "dev.kpit.aegiscode");
       assert.nestedPropertyVal(linux, "linux.desktop.entry.StartupWMClass", "dev.kpit.aegiscode");
+      assert.deepNestedPropertyVal(linux, "linux.protocols[0].schemes", [
+        "aegiscode",
+        "t3code",
+        "aegiscode-dev",
+        "t3code-dev",
+      ]);
       const fpm = (linux.deb as { fpm: string[] }).fpm;
       assert.include(fpm, `${metainfoPath}=/usr/share/metainfo/dev.kpit.aegiscode.metainfo.xml`);
       assert.isTrue(fpm.some((entry) => entry.endsWith("=/usr/share/doc/aegis-code/copyright")));
