@@ -19,6 +19,7 @@ import {
 import * as Option from "effect/Option";
 
 import { cn } from "../../lib/utils";
+import { isElectron } from "~/env";
 import { formatDesktopSshTarget } from "./EnvironmentRow";
 import { Input } from "../ui/input";
 import { CommandShortcut } from "../ui/command";
@@ -65,6 +66,7 @@ import {
   parsePairingUrlFields,
   parseRemotePairingFields,
   formatDesktopSshConnectionError,
+  mayBeBlockedByMacLocalNetworkPrivacy,
 } from "./ConnectionsSettings.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -264,10 +266,18 @@ export function AddEnvironmentDialog({
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
-        const message =
+        const failure =
           error instanceof Error
             ? (thrownErrorMessage(error, m) ?? error.message)
             : gt`Failed to add backend.`;
+        const message = mayBeBlockedByMacLocalNetworkPrivacy({
+          error,
+          pairing: remotePairingInput,
+          isDesktop: isElectron,
+          platform: navigator.platform,
+        })
+          ? `${failure} ${gt`macOS may be blocking T3 Code from your local network. Turn on T3 Code in System Settings → Privacy & Security → Local Network, then quit and reopen T3 Code.`}`
+          : failure;
         onErrorChange(message);
         toastManager.add(
           stackedThreadToast({

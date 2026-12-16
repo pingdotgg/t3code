@@ -17062,6 +17062,7 @@
     "."
   ],
   "21dd63edce4ce9e5": [["host"], " jest gotowy przez zarządzany tunel SSH."],
+  "1014ef76458c0da3": "macOS może blokować dostęp T3 Code do sieci lokalnej. Włącz T3 Code w Ustawieniach systemowych → Prywatność i ochrona → Sieć lokalna, a następnie zamknij i ponownie otwórz T3 Code.",
   "1ccb63be368ad475": ["Środowisko ", ["environment"], " ma teraz inny sposób połączenia."],
   "51b74d20061e5f02": "PAIRCODE",
   "4a3e39e3a6861334": "Nie udało się dodać trasy.",

@@ -15749,6 +15749,7 @@
   "ecf6d25bd856417f": "Umgebung verbunden",
   "3b10ff2dab001152": [["environment"], " ist jetzt über SSH ", ["host"], " erreichbar."],
   "21dd63edce4ce9e5": [["host"], " ist über einen SSH-verwalteten Tunnel bereit."],
+  "1014ef76458c0da3": "macOS blockiert möglicherweise den Zugriff von T3 Code auf dein lokales Netzwerk. Aktiviere T3 Code unter Systemeinstellungen → Datenschutz & Sicherheit → Lokales Netzwerk, beende T3 Code dann und öffne es erneut.",
   "1ccb63be368ad475": [["environment"], " hat jetzt eine weitere Verbindungsmöglichkeit."],
   "51b74d20061e5f02": "KOPPLUNGSCODE",
   "4a3e39e3a6861334": "Die Route konnte nicht hinzugefügt werden.",

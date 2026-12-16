@@ -15719,6 +15719,7 @@
   "ecf6d25bd856417f": "Ambiente conectado",
   "3b10ff2dab001152": [["environment"], " agora pode ser acessado via SSH em ", ["host"], "."],
   "21dd63edce4ce9e5": [["host"], " está pronto por um túnel gerenciado via SSH."],
+  "1014ef76458c0da3": "O macOS pode estar bloqueando o acesso do T3 Code à sua rede local. Ative o T3 Code em Ajustes do Sistema → Privacidade e Segurança → Rede Local e, depois, feche e abra o T3 Code novamente.",
   "1ccb63be368ad475": [["environment"], " agora tem outra forma de conexão."],
   "51b74d20061e5f02": "CODIGO",
   "4a3e39e3a6861334": "Não foi possível adicionar a rota.",

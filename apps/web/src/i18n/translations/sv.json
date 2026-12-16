@@ -15604,6 +15604,7 @@
   "ecf6d25bd856417f": "Miljön ansluten",
   "3b10ff2dab001152": [["environment"], " kan nu nås via SSH ", ["host"], "."],
   "21dd63edce4ce9e5": [["host"], " är redo via en SSH-hanterad tunnel."],
+  "1014ef76458c0da3": "macOS kan blockera T3 Code från ditt lokala nätverk. Slå på T3 Code i Systeminställningar → Integritet och säkerhet → Lokalt nätverk och avsluta sedan T3 Code och öppna det igen.",
   "1ccb63be368ad475": [["environment"], " har nu ytterligare ett sätt att ansluta."],
   "51b74d20061e5f02": "PARKOPPLINGSKOD",
   "4a3e39e3a6861334": "Kunde inte lägga till rutten.",
