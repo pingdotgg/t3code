@@ -93,6 +93,7 @@ import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./T
 import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
+import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
@@ -1162,7 +1163,20 @@ function ThreadRouteContent(
     setActivity((current) =>
       current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
     );
+  const turnSubagents = useThreadTurnSubagents(
+    props.inspectorPresentation ? null : selectedThreadDetailRef,
+  );
   const activityItems: AppBarMenuItem[] = [];
+  if (turnSubagents !== null && selectedThreadDetailRef !== null && !props.inspectorPresentation) {
+    activityItems.push({
+      id: "thread-agents",
+      title: gt("Agents"),
+      icon: "person.2",
+      onPress: () => {
+        navigation.navigate("ThreadAgents", selectedThreadDetailRef);
+      },
+    });
+  }
   if (canShowSideChats) {
     activityItems.push({
       id: "thread-side-chats",
