@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
@@ -439,5 +440,51 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       expect(identity?.owner).toBe("T3Tools");
       expect(identity?.name).toBe("t3code");
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
+  // A stalled filesystem (a FUSE mount, a slow disk) makes Git time out. That says nothing about
+  // the repository, so it must not read as a confirmed "no identity" that splits a project group.
+  it.effect.each([["rev-parse"], ["remote"]] as const)(
+    "does not report a timed-out git %s as a resolved folder without a repository",
+    ([stalledCommand]) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-repository-identity-timeout-test-",
+        });
+        yield* git(cwd, ["init"]);
+        yield* git(cwd, ["remote", "add", "origin", "git@github.com:T3Tools/t3code.git"]);
+
+        const runner = yield* ProcessRunner.ProcessRunner;
+        let stalled = false;
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              stalled && input.command === "git" && input.args.includes(stalledCommand)
+                ? Effect.succeed({
+                    stdout: "",
+                    stderr: "",
+                    code: null,
+                    timedOut: true,
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                    stdoutInvalidUtf8: false,
+                    stderrInvalidUtf8: false,
+                  })
+                : runner.run(input),
+          }),
+        );
+
+        const resolved = yield* resolver.resolve(cwd);
+        expect(resolved?.canonicalKey).toBe("github.com/t3tools/t3code");
+
+        stalled = true;
+        const exit = yield* Effect.exit(resolver.resolve(cwd, { refresh: true }));
+
+        expect(
+          Exit.isSuccess(exit) && exit.value === null,
+          "a Git timeout should not succeed as a confirmed null identity",
+        ).toBe(false);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 });

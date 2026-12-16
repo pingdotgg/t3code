@@ -4147,6 +4147,8 @@
     "."
   ],
   "bea831d808c58a30": "Aktualizacja serwera nie powiodła się:",
+  "806f44c2bf6a1aa6": "Narzędzia T3 Code",
+  "4794fd5ae2302a97": ["Zawsze dozwolone: ", ["count"]],
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",
   "1f18ce565b54190e": [
     [
@@ -4356,6 +4358,7 @@
     ]
   ],
   "a413c99814db28ad": "Zatwierdzanie hooków push",
+  "c28f422543af48ca": "Zawsze zezwalaj w tym projekcie",
   "a27e1df3756e7612": "Uruchomić hooki push tego repozytorium?",
   "cd0fd292769f4198": "Plik hooka",
   "86fd5e56fce46f08": "Skonfigurowany hook",
@@ -9351,6 +9354,8 @@
   "455a49ba1fb24aef": "Nowy terminal",
   "cbbd08753f9cc234": ["Zamknij terminal (", ["shortcut"], ")"],
   "c058cbab7f260701": "Zamknij terminal",
+  "f438fadd0a448d3c": ["Ukryj terminal (", ["shortcut"], ")"],
+  "e78f574e0e98f656": "Ukryj terminal",
   "9b1326a11cfe3308": "Nie ma jeszcze sesji terminala dla tego wątku.",
   "f49a87f1d9610d58": "Uruchamia się podczas uruchamiania wątku worktree i przy przywracaniu jego folderu",
   "98afc858aabb8604": "Uruchamia się podczas usuwania worktree wątku",
@@ -11150,6 +11155,9 @@
     " tokenów"
   ],
   "5e304d3afa0b58f1": "Ucięte przez sterowanie",
+  "4e3942af3dfcf2dc": "Synchronizuj minimapę z dźwiękiem systemowym",
+  "73b77a70fe8f8de2": "Widoczna minimapa automatycznie reaguje na wszystkie dźwięki urządzenia, w tym rozmowy i powiadomienia. Uruchomienie wymaga dostępu do ekranu. Przechwytywanie obrazu kończy się natychmiast. Dźwięk pozostaje na urządzeniu i nigdy nie jest zapisywany.",
+  "823d3d690f50920d": "Nie udało się rozpocząć synchronizacji z dźwiękiem systemowym. Sprawdź uprawnienia dostępu do ekranu i dźwięku systemowego.",
   "a060187e70ab99ff": "Nowy model",
   "9c02cb24883723b8": "Nowy",
   "6be60e9733a1cef6": "Usuń z ulubionych",
@@ -16726,6 +16734,7 @@
   "7b11edc242a29002": "Recenzowanie",
   "5fdab46eb9ca236f": "Autorstwo",
   "bfe64d19a9ab2aa8": "Gotowość do scalenia",
+  "414c9ade40857df8": "Numer",
   "b6edb2d330721604": "Czekające na mnie",
   "331f9006b4859f9c": "Najnowsze",
   "982b7558f3bba684": "Najstarsze",
@@ -18881,6 +18890,9 @@
   "7e162f5e585f704e": "Wątek: Zatrzymaj",
   "fc6b079f314157b8": "Wątek: Poprzedni",
   "1c49865d3474a6fc": "Wątek: Następny",
+  "b81f5fc9003057ee": "Wątek: Poprzednia tura",
+  "173fd40dfa216f55": "Wątek: Następna tura",
+  "30d79ff11cedf981": "Wątek: Przełącz stan przeczytania",
   "f3d8f81de0f3f663": "Wątek: Dokończ",
   "81af34b9e2bb4ed7": "Wątek: Przypnij",
   "8298dd9ebe225f36": "Wątek: Wygeneruj ponownie tytuł",
@@ -20578,6 +20590,8 @@
   "b885cead8901c361": "Tytuł okna czytnika ekranu",
   "6e01051c277edcf0": "Streamowanie odpowiedzi",
   "bcc780e6b128c078": "Sprawdzanie aktualizacji dostawców",
+  "43ce31475247915b": "Automatycznie aktualizuj CLI dostawców",
+  "f1dda22dd1fee9bf": "Instaluj nowsze narzędzia CLI dostawców, gdy żaden agent nie pracuje. Wymaga sprawdzania aktualizacji dostawców; przypięte lub ręcznie zainstalowane CLI pozostają bez zmian.",
   "57f49234792f5ab8": "Kontynuuj wątki po restartach",
   "786cf46a0c226dc5": "Aktywność w tle",
   "ed2b58aa84b4ca1c": "Nie usypiaj podczas pracy agentów",
@@ -22197,7 +22211,10 @@
   "c8d5543577ecec87": "Zresetuj instrukcje tytułów wątków do domyślnych",
   "4a1a459e284d0d3e": "Ograniczaj tytuły do kilku słów. Zaczynaj od głównego tematu.",
   "66029954dc3532cb": "Serwery MCP",
-  "c5f83d20a9dc96d6": "Serwery MCP dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "1ed037385c0ab77b": "Serwery tego projektu",
+  "c05d6d0dace18dc4": "Dostają je tylko agenci pracujący w tym projekcie.",
+  "a9a28873cfcc18bd": "Te serwery dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "87fb3f6be3f8e816": ["Cofnij zgodę na użycie ", ["tool"]],
   "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
   "7f29049c25857579": ["Wylogowano z ", ["server"]],
   "50c4ca8304c74866": ["Nie udało się usunąć ", ["server"]],
@@ -22235,8 +22252,10 @@
   "56f2dbd498ad43c7": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
   "6e26e63dc5feafca": "Używa nagłówków",
   "f32721eb9465ffc3": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
+  "2c61b7165fa9c4bb": "Używa ustawionych tu nagłówków. Każdy agent w tym projekcie go dostaje.",
   "599789f783e8fee1": "Bez logowania",
   "9eac33b5dfe37339": "Nie wymaga logowania. Każdy agent go dostaje.",
+  "c81395b5770debd2": "Nie wymaga logowania. Każdy agent w tym projekcie go dostaje.",
   "df44fd2648fe2216": "Działa na tym komputerze; agenci uruchamiają go sami.",
   "9707bea3eb79cb1a": "Nieszyfrowane HTTP do innego komputera; T3 Code nie wyśle tam logowania.",
   "87f474254f5564fe": "Wyłączony w ustawieniach.",
@@ -22365,6 +22384,7 @@
   "635dac88b4f0e978": ["Anuluj pobieranie ", ["name"]],
   "0387aace40c65bee": ["Przestań używać swojego pliku ", ["name"], "; plik zostaje na dysku"],
   "d810ec7c6078968a": ["Usuń ", ["name"]],
+  "929573e3cfc82ae9": "Jednocześnie można pobierać lub zmieniać tylko jeden model. Poczekaj na zakończenie bieżącej operacji i spróbuj ponownie.",
   "07eef13e9bd59a25": "Dodaj słowa oddzielone przecinkami",
   "79bd76f73cb78738": ["Dodaj słowo lub frazę do ", ["label"]],
   "77c7740b0f77268b": ["Alias dla ", ["term"]],
@@ -25262,5 +25282,88 @@
         "stopped": "Zatrzymano przeszukiwanie narzędzi T3"
       }
     ]
-  ]
+  ],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Ustawiono widżety ekranu początkowego ", ["count"], " razy"],
+        "many": ["Ustawiono widżety ekranu początkowego ", ["count"], " razy"],
+        "one": ["Ustawiono widżet ekranu początkowego ", ["count"], " raz"],
+        "other": ["Ustawiono widżety ekranu początkowego ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano ustawić widżety ekranu początkowego ", ["count"], " razy"],
+        "many": ["Próbowano ustawić widżety ekranu początkowego ", ["count"], " razy"],
+        "one": ["Próbowano ustawić widżet ekranu początkowego ", ["count"], " raz"],
+        "other": ["Próbowano ustawić widżety ekranu początkowego ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " razy"],
+        "many": ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " razy"],
+        "one": ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " raz"],
+        "other": ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " razy"],
+        "many": ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " razy"],
+        "one": ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " raz"],
+        "other": ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Usunięto widżety ekranu początkowego ", ["count"], " razy"],
+        "many": ["Usunięto widżety ekranu początkowego ", ["count"], " razy"],
+        "one": ["Usunięto widżet ekranu początkowego ", ["count"], " raz"],
+        "other": ["Usunięto widżety ekranu początkowego ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"],
+        "many": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"],
+        "one": ["Próbowano usunąć widżet ekranu początkowego ", ["count"], " raz"],
+        "other": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Widżet ekranu głównego",
+  "f50e3d0a2b067ba7": "Widżety ekranu głównego nie są obsługiwane na tej platformie. Następna wersja aplikacji T3 Code na telefon pozwoli dodać ten widżet.",
+  "a0a40e4f3b7652dd": [["label"], ": wpisy"],
+  "6bfbb7478e35f0f6": "słownik",
+  "08af79b31299d04c": [
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
+  ],
+  "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
+  "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
+  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej."
 }

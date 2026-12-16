@@ -3,6 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 const shell = vi.hoisted(() => ({ openExternal: vi.fn(async (_url: string) => undefined) }));
+const forwardState = vi.hoisted(() => ({ fail: false }));
 
 vi.mock("~/env", () => ({ isElectron: true }));
 vi.mock(import("../../state/portForwards"), async (importOriginal) => ({
@@ -10,11 +11,14 @@ vi.mock(import("../../state/portForwards"), async (importOriginal) => ({
   canForwardPorts: () => true,
   useForwardLocality: () => "remote" as const,
   usePortForwards: () => [],
-  forwardPort: (async (environmentId: string, remotePort: number) => ({
-    environmentId,
-    remotePort,
-    localPort: 45000,
-  })) as never,
+  forwardPort: (async (environmentId: string, remotePort: number) => {
+    if (forwardState.fail) throw new Error("forward failed");
+    return {
+      environmentId,
+      remotePort,
+      localPort: 45000,
+    };
+  }) as never,
 }));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -59,11 +63,66 @@ const panel = (threadId: string) => (
   />
 );
 
-it("opens a remote server in the system browser through the forward a modified click starts", async () => {
+const reservedWindow = () => ({
+  location: { href: "" },
+  close: vi.fn(),
+  opener: null as unknown,
+});
+
+const withDesktopBridge = (enabled: boolean): Disposable => {
+  const previous = window.desktopBridge;
+  if (enabled) {
+    window.desktopBridge = {} as never;
+  } else {
+    delete window.desktopBridge;
+  }
+  return {
+    [Symbol.dispose]() {
+      if (previous === undefined) {
+        delete window.desktopBridge;
+      } else {
+        window.desktopBridge = previous;
+      }
+    },
+  };
+};
+
+const setup = (options: { failForward?: boolean } = {}) => {
+  forwardState.fail = options.failForward ?? false;
   shell.openExternal.mockClear();
+};
+
+it("opens a remote server in the system browser through the forward a modified click starts", async () => {
+  setup();
+  using _desktop = withDesktopBridge(true);
   await using _screen = await render(panel("a"));
   await page.getByText("localhost:3000", { exact: true }).click({ modifiers: ["ControlOrMeta"] });
   await vi.waitFor(() =>
     expect(shell.openExternal).toHaveBeenCalledWith("http://localhost:45000/"),
   );
+});
+
+it("reserves a browser tab before the probe so a modified click is not blocked", async () => {
+  setup();
+  using _desktop = withDesktopBridge(false);
+  const reserved = reservedWindow();
+  await using _screen = await render(panel("a"));
+  using openSpy = vi.spyOn(window, "open").mockReturnValue(reserved as unknown as Window);
+  await page.getByText("localhost:3000", { exact: true }).click({ modifiers: ["ControlOrMeta"] });
+  await vi.waitFor(() => expect(reserved.location.href).toBe("http://localhost:45000/"));
+  expect(openSpy).toHaveBeenCalledWith("", "_blank");
+  expect(reserved.opener).toBeNull();
+  expect(reserved.close).not.toHaveBeenCalled();
+  expect(shell.openExternal).not.toHaveBeenCalled();
+});
+
+it("closes the reserved browser tab when the forward fails", async () => {
+  setup({ failForward: true });
+  using _desktop = withDesktopBridge(false);
+  const reserved = reservedWindow();
+  await using _screen = await render(panel("a"));
+  using _openSpy = vi.spyOn(window, "open").mockReturnValue(reserved as unknown as Window);
+  await page.getByText("localhost:3000", { exact: true }).click({ modifiers: ["ControlOrMeta"] });
+  await vi.waitFor(() => expect(reserved.close).toHaveBeenCalled());
+  expect(reserved.location.href).toBe("");
 });

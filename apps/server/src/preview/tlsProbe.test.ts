@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- the test drives real TLS and plain servers; the dribble server ticks in a plain Node callback, outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- the test drives real TLS and plain servers; the dribble server ticks in a plain Node callback, outside the Effect runtime.
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";

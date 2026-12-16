@@ -81,11 +81,15 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
           environmentId,
           Stream.suspend(() =>
             followLinkedThread({
-              items: subscribe(WS_METHODS.peerLinksSubscribeThread, {
-                ...input,
-                acceptCompactTurnItems: true,
-                acceptDedupedBodies: true,
-              }),
+              items: ({ acceptTextDeltas, ifSnapshotMatches }) =>
+                subscribe(WS_METHODS.peerLinksSubscribeThread, {
+                  ...input,
+                  ifSnapshotMatches,
+                  acceptCompactTurnItems: true,
+                  acceptDedupedBodies: true,
+                  ...(acceptTextDeltas ? { acceptTextDeltas: true } : {}),
+                  acceptCompactItemBodies: true,
+                }),
               historyPage: (cursor) =>
                 request(WS_METHODS.peerLinksThreadHistoryPage, { ...input, cursor }),
               previous: registry.get(kept),

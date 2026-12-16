@@ -14,7 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { useMessages, T, useGT, Var } from "gt-react";
-import { isElectron } from "~/env";
+
 import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { type MouseEvent, useState } from "react";
 
@@ -119,7 +119,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
     // drop user activation during that wait and block the later open. window.open with
     // noopener,noreferrer returns null, so reserve without features and null the opener
     // instead — same protection, usable reference. Desktop opens through the bridge.
-    const pending = external && !isElectron ? window.open("", "_blank") : null;
+    const pending = external && !window.desktopBridge ? window.open("", "_blank") : null;
     if (pending) pending.opener = null;
     const openReserved = async (): Promise<boolean> => {
       // Discovered listeners are listed as plain HTTP; an HTTPS-only dev server would fail there.
