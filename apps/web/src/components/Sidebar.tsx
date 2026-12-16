@@ -3759,11 +3759,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     else openCommandPalette({ open: "new-thread-in" });
   };
 
+  const splitDropWorktree = useClientSettings((s) => s.splitDropWorktree);
   const createSplitNewThread = async (template?: SessionTemplate) => {
     let created: { draftId: DraftId } | null = null;
     const startTemplate = withSessionTemplate(handleNewThread, template);
     const record: typeof handleNewThread = async (projectRef, options) => {
-      const result = await startTemplate(projectRef, { ...options, fresh: true });
+      const result = await startTemplate(projectRef, {
+        ...options,
+        fresh: true,
+        ...(splitDropWorktree && !template ? { envMode: "worktree" as const } : {}),
+      });
       created = result;
       return result;
     };

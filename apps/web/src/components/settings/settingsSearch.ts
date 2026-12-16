@@ -1023,6 +1023,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("default workspace mode draft local worktree")],
   },
   {
+    id: "split-drop-worktree",
+    title: msg("Split view worktrees"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("new session dropped split view own worktree isolate")],
+  },
+  {
     id: "worktree-submodules",
     title: msg("Submodules"),
     to: "/settings/worktrees",

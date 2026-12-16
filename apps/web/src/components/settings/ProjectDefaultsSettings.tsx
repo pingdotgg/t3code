@@ -9,7 +9,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
-import { useClientSettings } from "../../hooks/useSettings";
+import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import {
   defaultModelSelectionsAreMixed,
   getCustomModelOptionsByInstance,
@@ -268,6 +268,21 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     />
   );
 
+  const splitDropRow = !isProjectScope ? (
+    <SettingsRow
+      {...searchableSetting("split-drop-worktree")}
+      title={gt`Split view worktrees`}
+      description={gt`New sessions dropped into split view start in their own worktree, so two agents never edit the same folder.`}
+      control={
+        <Switch
+          checked={clientSettings.splitDropWorktree}
+          onCheckedChange={(checked) => void updateClientSettings({ splitDropWorktree: checked })}
+          aria-label={gt`Start split view sessions in a new worktree`}
+        />
+      }
+    />
+  ) : null;
+
   const fallbackRow = !isProjectScope ? (
     <SettingsRow
       serverScoped
@@ -359,6 +374,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           {modelRow}
           {fallbackRow}
           {workspaceRow}
+          {splitDropRow}
         </>
       ) : category === "general" ? (
         <>
@@ -437,6 +453,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
             }
           />
           {workspaceRow}
+          {splitDropRow}
         </>
       ) : (
         <>
