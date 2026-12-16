@@ -22,6 +22,7 @@ import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as RelayDb from "../db.ts";
 import * as EnvironmentCredentials from "./EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
+import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 import * as RelayConfiguration from "../Config.ts";
 
@@ -146,6 +147,7 @@ const make = Effect.gen(function* () {
   const transactions = yield* RelayDb.RelayTransactions;
   const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
   const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+  const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const proofReplay = yield* DpopProofs.DpopProofReplay;
   const relayTokens = yield* RelayTokens.RelayTokens;
   const config = yield* RelayConfiguration.RelayConfiguration;
@@ -362,9 +364,48 @@ const make = Effect.gen(function* () {
           stage: "validate_endpoint",
         });
       }
+      const tunnelId = provisioned?.runtime.tunnelId;
+      // An unlink or eviction racing this link may have claimed the tunnel since provisioning.
+      const confirmTunnel =
+        provisioned === null || tunnelId === undefined
+          ? Effect.void
+          : allocations
+              .confirmLinked({
+                userId: input.userId,
+                environmentId: verified.environmentId,
+                tunnelId,
+                generation: provisioned.generation,
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ManagedEndpointProvider.ManagedEndpointProvisioningFailed({
+                      userId: input.userId,
+                      environmentId: verified.environmentId,
+                      stage: "commit-link",
+                      tunnelId,
+                      cause,
+                    }),
+                ),
+                Effect.flatMap((confirmed) =>
+                  confirmed
+                    ? Effect.void
+                    : Effect.fail(
+                        new ManagedEndpointProvider.ManagedEndpointProvisioningFailed({
+                          userId: input.userId,
+                          environmentId: verified.environmentId,
+                          stage: "commit-link",
+                          reason: "claim-lost",
+                          tunnelId,
+                        }),
+                      ),
+                ),
+              );
       const environmentCredential = yield* transactions
         .withTransaction(
+          // After the upsert: recovery registration also locks the link row before the allocation.
           links.upsert({ ...input, proof: verified, endpoint }).pipe(
+            Effect.andThen(confirmTunnel),
             Effect.andThen(
               credentials.create({
                 environmentId: verified.environmentId,

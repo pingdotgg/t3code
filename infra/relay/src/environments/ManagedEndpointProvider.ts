@@ -67,6 +67,7 @@ const ManagedEndpointProvisioningStage = Schema.Literals([
   "verify-endpoint",
   "verify-tunnel",
   "sync-origin",
+  "commit-link",
 ]);
 
 const ManagedEndpointProvisioningFailureReason = Schema.Literals([
@@ -147,6 +148,8 @@ export type ManagedEndpointProviderError =
 export interface ManagedEndpointProvisioningResult {
   readonly endpoint: RelayManagedEndpoint;
   readonly runtime: RelayManagedEndpointRuntimeConfig;
+  /** The allocation generation this result was read at; a link commits against it. */
+  readonly generation: number;
 }
 
 export type ManagedEndpointOriginSyncResult = "ready" | "recovery_required";
@@ -786,6 +789,7 @@ const make = Effect.gen(function* () {
         tunnelId,
         tunnelName: allocation.tunnelName,
       },
+      generation: allocation.generation,
     });
   });
 
@@ -949,7 +953,7 @@ const make = Effect.gen(function* () {
                     })
                     .pipe(
                       Effect.map((updated) =>
-                        updated ? ("configured" as const) : ("stale" as const),
+                        updated === null ? ("stale" as const) : ("configured" as const),
                       ),
                     ),
               ),
@@ -1629,7 +1633,7 @@ const make = Effect.gen(function* () {
       });
     }
     const { dnsRecordId, dnsGeneration, connectorToken } = provisionedTunnel.value;
-    const ready = yield* allocations
+    const readyGeneration = yield* allocations
       .markReady({
         userId: input.userId,
         environmentId: input.environmentId,
@@ -1652,7 +1656,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-    if (!ready) {
+    if (readyGeneration === null) {
       return yield* new ManagedEndpointProvisioningFailed({
         userId: input.userId,
         environmentId: input.environmentId,
@@ -1673,6 +1677,7 @@ const make = Effect.gen(function* () {
         tunnelId: tunnel.id,
         tunnelName: tunnel.name,
       },
+      generation: readyGeneration,
     } satisfies ManagedEndpointProvisioningResult;
   });
 

@@ -63,6 +63,7 @@ export class ManagedEndpointAllocationPersistenceError extends Schema.TaggedErro
       "lock-tunnel",
       "claim-release",
       "claim-deprovision",
+      "confirm-linked",
       "remove-claimed",
       "get-by-tunnel-name",
     ]),
@@ -124,6 +125,11 @@ interface ClaimManagedEndpointDeprovisionInput extends ManagedEndpointAllocation
   readonly generation: number;
 }
 
+interface ConfirmLinkedManagedEndpointInput extends ManagedEndpointAllocationKey {
+  readonly tunnelId: string;
+  readonly generation: number;
+}
+
 interface RemoveClaimedManagedEndpointAllocationInput extends ManagedEndpointAllocationKey {
   readonly generation: number;
 }
@@ -148,7 +154,7 @@ export class ManagedEndpointAllocations extends Context.Service<
     ) => Effect.Effect<number | null, ManagedEndpointAllocationPersistenceError>;
     readonly markReady: (
       input: MarkManagedEndpointReadyInput,
-    ) => Effect.Effect<boolean, ManagedEndpointAllocationPersistenceError>;
+    ) => Effect.Effect<number | null, ManagedEndpointAllocationPersistenceError>;
     readonly enableRecovery: (
       input: EnableManagedEndpointRecoveryInput,
     ) => Effect.Effect<boolean, ManagedEndpointAllocationPersistenceError>;
@@ -172,6 +178,14 @@ export class ManagedEndpointAllocations extends Context.Service<
     ) => Effect.Effect<number | null, ManagedEndpointAllocationPersistenceError>;
     readonly removeClaimed: (
       input: RemoveClaimedManagedEndpointAllocationInput,
+    ) => Effect.Effect<boolean, ManagedEndpointAllocationPersistenceError>;
+    /**
+     * Run inside the link transaction with the generation provisioning returned: false means a
+     * teardown or release claimed the allocation since. Moving the generation makes a later
+     * teardown claim stand down.
+     */
+    readonly confirmLinked: (
+      input: ConfirmLinkedManagedEndpointInput,
     ) => Effect.Effect<boolean, ManagedEndpointAllocationPersistenceError>;
   }
 >()("t3code-relay/environments/ManagedEndpointAllocations") {}
@@ -375,9 +389,9 @@ const make = Effect.gen(function* () {
             eq(relayManagedEndpointAllocations.generation, input.generation),
           ),
         )
-        .returning({ environmentId: relayManagedEndpointAllocations.environmentId })
+        .returning({ generation: relayManagedEndpointAllocations.generation })
         .pipe(
-          Effect.map((rows) => rows.length > 0),
+          Effect.map((rows) => rows[0]?.generation ?? null),
           Effect.mapError(
             (cause) =>
               new ManagedEndpointAllocationPersistenceError({
@@ -633,6 +647,35 @@ const make = Effect.gen(function* () {
                 stage: "database-request",
                 userId: input.userId,
                 environmentId: input.environmentId,
+                cause,
+              }),
+          ),
+        );
+    }),
+    confirmLinked: Effect.fn("relay.managed_endpoint_allocations.confirm_linked")(function* (
+      input: ConfirmLinkedManagedEndpointInput,
+    ) {
+      return yield* db
+        .update(relayManagedEndpointAllocations)
+        .set({ generation: sql`${relayManagedEndpointAllocations.generation} + 1` })
+        .where(
+          and(
+            whereAllocation(input),
+            eq(relayManagedEndpointAllocations.tunnelId, input.tunnelId),
+            eq(relayManagedEndpointAllocations.generation, input.generation),
+          ),
+        )
+        .returning({ generation: relayManagedEndpointAllocations.generation })
+        .pipe(
+          Effect.map((rows) => rows.length > 0),
+          Effect.mapError(
+            (cause) =>
+              new ManagedEndpointAllocationPersistenceError({
+                operation: "confirm-linked",
+                stage: "database-request",
+                userId: input.userId,
+                environmentId: input.environmentId,
+                tunnelId: input.tunnelId,
                 cause,
               }),
           ),
