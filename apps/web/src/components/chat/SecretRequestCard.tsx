@@ -1,5 +1,6 @@
 import { pipe } from "effect/Function";
 import {
+  localPasswordPending,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -38,7 +39,7 @@ import {
   MinusIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { useContext, useId, useRef, useState, type FormEvent } from "react";
+import { useContext, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 
 import { environmentThreadStateAtom } from "../../state/threads";
@@ -127,6 +128,51 @@ function useSecretRequestSources(environmentId: EnvironmentId) {
   return canUseReferences && hasFeatureFlag(config, "secretProviders")
     ? secretRequestSources(config, config?.settings.secretProviders ?? {}, messages)
     : NO_SOURCES;
+}
+
+// The same live request can be open on the host Mac and on a paired Mac.
+// Queue the start so React's setup/cleanup probe cannot consume a real prompt.
+export function MacRequestCheck({
+  request,
+  notify,
+}: {
+  readonly request: string;
+  readonly notify: NonNullable<import("@t3tools/contracts").DesktopBridge["passwordCheck"]>;
+}) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tie native sign-in lifetime to this specific pending card.
+  useEffect(() => {
+    let closed = false;
+    let started = false;
+    queueMicrotask(() => {
+      if (closed) return;
+      started = true;
+      void notify({ request, pending: true }).catch(() => {});
+    });
+    return () => {
+      closed = true;
+      if (started) void notify({ request, pending: false }).catch(() => {});
+    };
+  }, [request, notify]);
+  return null;
+}
+
+function LiveMacRequest({
+  environmentId,
+  item,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly item: SecretRequestItem;
+}) {
+  const pending = useAtomValue(environmentThreadStateAtom(environmentId, item.threadId), (result) =>
+    localPasswordPending(item, result),
+  );
+  const notify = window.desktopBridge?.passwordCheck;
+  return pending && notify && item.runId ? (
+    <MacRequestCheck
+      notify={notify}
+      request={JSON.stringify([environmentId, item.threadId, item.runId, item.id])}
+    />
+  ) : null;
 }
 
 function PendingSecretRequestForm(props: {
@@ -352,6 +398,12 @@ function PendingSecretRequestForm(props: {
             </Button>
           </div>
         </div>
+        {import.meta.env.DEV &&
+        window.desktopBridge?.passwordCheck &&
+        !multiple &&
+        !item.delivery ? (
+          <LiveMacRequest environmentId={props.environmentId} item={item} />
+        ) : null}
         {import.meta.env.DEV &&
         window.desktopBridge?.localPassword &&
         !multiple &&

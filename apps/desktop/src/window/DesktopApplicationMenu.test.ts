@@ -65,6 +65,7 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
 } satisfies ElectronApp.ElectronApp["Service"]);
 
 interface MenuServices {
+  readonly development?: boolean;
   readonly checkResult?: DesktopUpdateCheckResult;
   readonly shownMessageBox?: Deferred.Deferred<Electron.MessageBoxOptions>;
 }
@@ -174,7 +175,14 @@ const configureMenu = (
         Layer.provideMerge(layerElectronApp),
         Layer.provideMerge(
           DesktopEnvironment.layer({ ...environmentInput, ...environment }).pipe(
-            Layer.provide(Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({}))),
+            Layer.provide(
+              Layer.mergeAll(
+                NodeServices.layer,
+                DesktopConfig.layerTest(
+                  services.development ? { VITE_DEV_SERVER_URL: "http://127.0.0.1:3000" } : {},
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -253,6 +261,20 @@ const pressPasteAsText = (
 };
 
 describe("DesktopApplicationMenu", () => {
+  it.effect("offers the local 1Password check only in a development Mac client", () =>
+    Effect.gen(function* () {
+      for (const platform of ["darwin", "linux", "win32"] as const) {
+        for (const development of [true, false]) {
+          const menu = yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+          yield* configureMenu(yield* Deferred.make<string>(), menu, { platform }, { development });
+          const view = (yield* Deferred.await(menu)).find((item) => item.label === "View");
+          if (!Array.isArray(view?.submenu)) throw new Error("Missing View menu");
+          const check = view.submenu.find((item) => item.label === "Check 1Password on This Mac");
+          assert.equal(typeof check?.click === "function", platform === "darwin" && development);
+        }
+      }
+    }),
+  );
   it.effect.each(["linux"] as const)(
     "leaves the %s accelerator to Chromium instead of injecting a paste",
     (platform) =>

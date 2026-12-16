@@ -46,3 +46,26 @@ it("requires a click for each send and discards a result arriving after the card
   await pending.promise;
   expect(answers).toEqual(["demo-marker"]);
 });
+
+import { MacRequestCheck } from "./SecretRequestCard";
+import { StrictMode } from "react";
+
+it("starts once for a live card, then stops the same check on settlement", async () => {
+  const calls: Array<{ request: string; pending: boolean }> = [];
+  const notify = async (input: { request: string; pending: boolean }) => {
+    calls.push(input);
+  };
+  const check = (
+    <StrictMode>
+      <MacRequestCheck request="card" notify={notify} />
+    </StrictMode>
+  );
+  await using screen = await render(check, { router: false });
+  await expect.poll(() => calls.length).toBe(1);
+  await screen.rerender(check);
+  await screen.rerender(<div />);
+  expect(calls).toEqual([
+    { request: "card", pending: true },
+    { request: "card", pending: false },
+  ]);
+});

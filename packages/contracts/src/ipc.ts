@@ -1155,7 +1155,12 @@ export const DesktopPasswordResult = Schema.Union([
 ]);
 export type DesktopPasswordResult = typeof DesktopPasswordResult.Type;
 
+export const DesktopPasswordCheck = Schema.Struct({
+  request: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)),
+  pending: Schema.Boolean,
+});
 export interface DesktopBridge {
+  passwordCheck?: (input: typeof DesktopPasswordCheck.Type) => Promise<void>;
   localPassword?: (input: DesktopPasswordAction) => Promise<DesktopPasswordResult>;
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;

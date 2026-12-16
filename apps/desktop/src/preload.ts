@@ -298,6 +298,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),
   ...(clientPlatform === "darwin"
     ? {
+        passwordCheck: (input: Parameters<NonNullable<DesktopBridge["passwordCheck"]>>[0]) =>
+          ipcRenderer.invoke(IpcChannels.PASSWORD_CHECK_CHANNEL, input),
         localPassword: (input: Parameters<NonNullable<DesktopBridge["localPassword"]>>[0]) => {
           if (input.action.type !== "status" && !navigator.userActivation.isActive)
             return Promise.resolve({ type: "cancelled" } as const);

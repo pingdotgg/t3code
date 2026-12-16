@@ -1,5 +1,6 @@
 import {
   DesktopPasswordAction,
+  DesktopPasswordCheck,
   DesktopPasswordResult,
   type DesktopPasswordResult as Result,
 } from "@t3tools/contracts";
@@ -12,7 +13,9 @@ import { getDesktopUrl } from "../../electron/ElectronProtocol.ts";
 import { DesktopEnvironment } from "../../app/DesktopEnvironment.ts";
 import { ElectronWindow } from "../../electron/ElectronWindow.ts";
 import { m } from "../../i18n/messages.ts";
-import { LOCAL_PASSWORD_CHANNEL } from "../channels.ts";
+import * as Schema from "effect/Schema";
+import { requestChecks } from "../../window/OnePasswordCheck.ts";
+import { PASSWORD_CHECK_CHANNEL, LOCAL_PASSWORD_CHANNEL } from "../channels.ts";
 import { makeIpcMethod } from "../DesktopIpc.ts";
 import { performLocalPassword } from "./localPasswordAction.ts";
 
@@ -80,5 +83,33 @@ export const localPassword = makeIpcMethod({
         return unavailable;
       }
     });
+  }),
+});
+
+// A paired Mac can be in the background. Only a pre-enabled sign-in check
+// is allowed here. Reading a linked value still needs the focused send path.
+export const passwordCheck = makeIpcMethod({
+  channel: PASSWORD_CHECK_CHANNEL,
+  payload: DesktopPasswordCheck,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.passwordCheck")(function* (input, event) {
+    const env = yield* DesktopEnvironment;
+    if (!env.isDevelopment || env.platform !== "darwin" || !event || !requestChecks.enabled) return;
+    const main = yield* (yield* ElectronWindow).main;
+    if (Option.isNone(main)) return;
+    const window = main.value;
+    if (
+      window.isDestroyed() ||
+      event.sender.id !== window.webContents.id ||
+      event.senderFrame !== window.webContents.mainFrame
+    )
+      return;
+    if (
+      input.pending &&
+      ((yield* DesktopCustomFrontend).current() !== undefined ||
+        !window.webContents.getURL().startsWith(getDesktopUrl(true)))
+    )
+      return;
+    requestChecks.observe(input.request, input.pending);
   }),
 });

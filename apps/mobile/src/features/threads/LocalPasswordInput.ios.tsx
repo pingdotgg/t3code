@@ -8,6 +8,8 @@ import {
   type LocalPasswordDestination,
 } from "@t3tools/client-runtime/secret-request";
 import Constants from "expo-constants";
+import { ClipboardPasteButton, isPasteButtonAvailable } from "expo-clipboard";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffectEvent, useContext, useLayoutEffect, useRef, useState } from "react";
 import { AppState, View, type TextInputInstance } from "react-native";
@@ -48,12 +50,13 @@ function AvailableInput({
     pending && current
       ? localPasswordDestination(item, current.connection, current.session, shell)
       : null;
-  const [review, setReview] = useState<string | null>(null);
+  const [review, setReview] = useState<{ key: string; paste: boolean } | null>(null);
+  const [openFailed, setOpenFailed] = useState<string | null>(null);
   const key =
     current && destination && focused && enabled
       ? JSON.stringify([current.generation, destination.key])
       : null;
-  if (review !== null && review !== key) setReview(null);
+  if (review !== null && review.key !== key) setReview(null);
   if (!key || !destination || !current) {
     if (!enabled || !focused) return children;
     const insecure =
@@ -71,15 +74,30 @@ function AvailableInput({
       </>
     );
   }
-  if (review !== key)
+  if (review?.key !== key)
     return (
       <>
         <Button
-          label={gt`Use Password AutoFill`}
-          icon={{ ios: "key.fill", android: "lock" }}
+          label={gt`Open 1Password`}
+          icon={{ ios: "lock.open", android: "lock" }}
           tone="primary"
           fullWidth
-          onPress={() => setReview(key)}
+          onPress={() => {
+            if (AppState.currentState !== "active") return;
+            setOpenFailed(null);
+            setReview({ key, paste: true });
+            // No item, request text, host URL or callback goes into the app link.
+            void tryOpenExternalUrl("onepassword://", "secret-request").then((opened) => {
+              if (!opened) setOpenFailed(key);
+            });
+          }}
+        />
+        <Button
+          label={gt`Use Password AutoFill`}
+          icon={{ ios: "key.fill", android: "lock" }}
+          tone="secondary"
+          fullWidth
+          onPress={() => setReview({ key, paste: false })}
         />
         {children}
       </>
@@ -88,6 +106,8 @@ function AvailableInput({
     <PasswordReview
       key={key}
       destination={destination}
+      paste={review.paste}
+      openFailed={openFailed === key}
       onCancel={() => setReview(null)}
       onSend={(password) => {
         setReview(null);
@@ -107,10 +127,14 @@ function AvailableInput({
 
 export function PasswordReview({
   destination,
+  paste = false,
+  openFailed = false,
   onSend,
   onCancel,
 }: {
   readonly destination: LocalPasswordDestination;
+  readonly paste?: boolean;
+  readonly openFailed?: boolean;
   readonly onSend: (password: string) => void;
   readonly onCancel: () => void;
 }) {
@@ -128,6 +152,13 @@ export function PasswordReview({
     field.current?.clear();
     setReady(false);
   }
+  function select(value: string) {
+    if (closed.current) return;
+    const problem = localPasswordError(value, m);
+    setError(value ? problem : null);
+    selected.current = problem === null ? value : "";
+    setReady(problem === null);
+  }
   const abandon = useEffectEvent(() => {
     clear();
     onCancel();
@@ -139,9 +170,8 @@ export function PasswordReview({
     const subscription = AppState.addEventListener("change", (state) => {
       setActive(state === "active");
       // Face ID temporarily takes focus without abandoning the picker.
-      if (state === "background") {
-        abandon();
-      }
+      // An empty paste destination may survive the trip to 1Password.
+      if (state === "background" && (!paste || selected.current)) abandon();
     });
     return () => {
       subscription.remove();
@@ -149,7 +179,7 @@ export function PasswordReview({
       selected.current = "";
       input?.clear();
     };
-  }, []);
+  }, [paste]);
   return (
     <View className="gap-3">
       <AppText className="font-t3-medium text-sm text-foreground">
@@ -159,28 +189,53 @@ export function PasswordReview({
         {destination.environmentId} · {destination.threadTitle}
       </AppText>
       <AppText className="font-sans text-sm text-foreground-muted">{gt`This host receives the password and may store it.`}</AppText>
-      <View>
-        <AppTextInput
-          ref={field}
-          autoFocus
-          secureTextEntry
-          textContentType="password"
-          autoCorrect={false}
-          autoCapitalize="none"
-          spellCheck={false}
-          accessibilityLabel={gt`Password`}
-          placeholder={gt`Choose a login above the keyboard`}
-          returnKeyType="done"
-          onChangeText={(value) => {
-            if (closed.current) return;
-            const problem = localPasswordError(value, m);
-            setError(value ? problem : null);
-            selected.current = problem === null ? value : "";
-            setReady(problem === null);
-          }}
-        />
-        {!active ? <View className="absolute inset-0 bg-card-alt" /> : null}
-      </View>
+      {paste ? (
+        <AppText className="font-sans text-sm text-foreground-muted">
+          {openFailed
+            ? gt`Open 1Password manually, then return here to paste.`
+            : gt`Copy the password in 1Password, then return here and tap Paste.`}
+        </AppText>
+      ) : null}
+      {paste && isPasteButtonAvailable ? (
+        ready ? (
+          <AppText
+            accessibilityLabel={gt`Password`}
+            className="text-center text-base text-foreground"
+          >
+            ••••••••
+          </AppText>
+        ) : active ? (
+          <ClipboardPasteButton
+            acceptedContentTypes={["plain-text"]}
+            style={{ width: "100%", height: 48 }}
+            onPress={(payload) => {
+              if (
+                payload.type === "text" &&
+                AppState.currentState === "active" &&
+                !selected.current
+              )
+                select(payload.text);
+            }}
+          />
+        ) : null
+      ) : (
+        <View>
+          <AppTextInput
+            ref={field}
+            autoFocus={!paste}
+            secureTextEntry
+            textContentType={paste ? "none" : "password"}
+            autoCorrect={false}
+            autoCapitalize="none"
+            spellCheck={false}
+            accessibilityLabel={gt`Password`}
+            placeholder={paste ? gt`Password` : gt`Choose a login above the keyboard`}
+            returnKeyType="done"
+            onChangeText={select}
+          />
+          {!active ? <View className="absolute inset-0 bg-card-alt" /> : null}
+        </View>
+      )}
       {error ? (
         <AppText accessibilityRole="alert" className="text-danger-foreground">
           {error}
@@ -188,6 +243,7 @@ export function PasswordReview({
       ) : null}
       <Button
         label={gt`Send once`}
+        tone="primary"
         disabled={!ready || !active}
         fullWidth
         onPress={() => {
