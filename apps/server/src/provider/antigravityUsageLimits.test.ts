@@ -293,6 +293,42 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("reports no warning when every group is informational with no buckets", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        // Reported for a Google Workspace account by agy 1.5.32 (exit code 0).
+        const payload = {
+          status: "SUCCESS",
+          command: {
+            name: "usage",
+            data: {
+              groups: [
+                {
+                  name: "Gemini Models",
+                  description:
+                    "Your Gemini usage draws from your quota, with optional pay-as-you-go overages managed by your administrator. Contact your administrator for usage details.",
+                  buckets: [],
+                },
+                {
+                  name: "Third-Party Models",
+                  description:
+                    "Not included in base quota. Usage is billed pay-as-you-go. Contact your administrator for access.",
+                  buckets: [],
+                },
+              ],
+            },
+          },
+        };
+        const usage = yield* probeWith({
+          script: `printf '%s' ${shellQuote(JSON.stringify(payload))}`,
+        });
+        const limits = yield* usage.probe;
+        expect(limits.windows).toEqual([]);
+        expect(limits.unavailable?.reason).not.toBe("probeFailed");
+        expect(limits.unavailable?.message).toBeUndefined();
+      }).pipe(Effect.scoped),
+    );
+
     it.effect.each([
       {
         name: "the token file's account",
