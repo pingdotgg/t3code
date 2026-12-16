@@ -672,6 +672,12 @@ describe("extractTerminalLinks", () => {
       "src/Program.fs:10:5",
     ],
     ["src/Module.vb(10,5)", ": error BC30451: 'x' is not declared.", "src/Module.vb:10:5"],
+    [
+      "Program.cs(12,5)",
+      ": warning CA1822: Member 'Run' does not access instance data",
+      "Program.cs:12:5",
+    ],
+    ["src/Foo.cs(3,1)", ": warning IDE0005: Using directive is unnecessary.", "src/Foo.cs:3:1"],
     ["main.d(12,5)", ": Error: undefined identifier `x`", "main.d:12:5"],
     ["source/app.d(3)", ": Deprecation: use `y` instead", "source/app.d:3"],
     ["main.pas(12,5)", ' Error: Identifier not found "x"', "main.pas:12:5"],
