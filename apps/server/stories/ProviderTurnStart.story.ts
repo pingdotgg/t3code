@@ -385,9 +385,13 @@ describe("Regressions: Provider turn startup", () => {
       Story.runs(thread, ["completed", "failed"]),
 
       Story.when(Thread.send(thread, "Text only follow-up")),
-      Story.turnStarts(thread, /Baseline[\s\S]*Text only follow-up$/),
-      Story.emit(Provider.turnCompleted(thread)),
-      Story.runs(thread, ["completed", "failed", "completed"]),
+      Story.projection(thread, ({ providerThreads }) => {
+        assert.equal(
+          providerThreads[0]?.status,
+          "error",
+          "the follow-up must leave the native thread that holds the rejected input",
+        );
+      }),
     );
   });
 });

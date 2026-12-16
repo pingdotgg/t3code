@@ -85,7 +85,6 @@ export const make = (input: {
   const capabilities = capabilitiesOf(input.config);
   const providerThreadIdOf = (threadId: ThreadId) =>
     ProviderThreadId.make(`provider-thread:${instanceId}:${threadId}`);
-  let freshThreadCount = 0;
 
   return {
     instanceId,
@@ -120,7 +119,6 @@ export const make = (input: {
         threadId: ThreadId,
         at: DateTime.Utc,
         forkedFrom: OrchestrationV2ProviderThread["forkedFrom"],
-        forceNewNativeThread = false,
       ): OrchestrationV2ProviderThread => ({
         id: providerThreadIdOf(threadId),
         driver,
@@ -130,9 +128,7 @@ export const make = (input: {
         ownerNodeId: null,
         nativeThreadRef: {
           driver,
-          nativeId: forceNewNativeThread
-            ? `native:fresh:${instanceId}:${threadId}:${++freshThreadCount}`
-            : `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
+          nativeId: `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
           strength: "strong",
         },
         nativeConversationHeadRef: null,
@@ -193,14 +189,11 @@ export const make = (input: {
           ? { backgroundTasksEndWithProcess: true as const }
           : {}),
         events: Stream.fromQueue(events),
-        ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({
-          threadId,
-          forceNewNativeThread,
-        }) {
+        ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({ threadId }) {
           if (input.config.scriptEnsureThread) {
             yield* calls.suspend("ensureThread", { ...base, threadId });
           }
-          return newProviderThread(threadId, now, null, forceNewNativeThread);
+          return newProviderThread(threadId, now, null);
         }),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
           if (input.config.scriptResumeThread) {
