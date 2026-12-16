@@ -144,7 +144,13 @@ export function HtmlRenderFrame(props: {
               src={expandedSrc}
               htmlRender={props.htmlRender}
               threadRef={props.threadRef}
-              onClose={() => setExpandedSrc(null)}
+              onClose={() => {
+                setExpandedSrc(null);
+                // The inline page remounts on close, so re-mint a URL that expired meanwhile.
+                if (loaded !== null && loaded.expiresAt - Date.now() <= MIN_URL_LIFE_MS) {
+                  setLoaded(null);
+                }
+              }}
             />
           ) : null}
         </>
