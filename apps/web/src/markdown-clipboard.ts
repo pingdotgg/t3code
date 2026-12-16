@@ -398,8 +398,15 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   return parts.join("") + plain.slice(resultEnd);
 }
 
+function encodeBareDestination(href: string): string {
+  return href.replace(/[ \p{Cc}]/gu, (char) => encodeURIComponent(char));
+}
+
 function markdownAnchor(label: string, href: string, inTableCell: boolean): string {
-  const destination = escapeTablePipes(href.replace(/[\\()]/g, "\\$&"), inTableCell);
+  const destination = escapeTablePipes(
+    encodeBareDestination(href).replace(/[\\()]/g, "\\$&"),
+    inTableCell,
+  );
   // Prose leaves `]` bare, but inside a label it would end the label.
   // Drive paths keep backslash escapes literally, so encode `]` as a character reference there.
   const text = outsideCode(label, (prose) =>
