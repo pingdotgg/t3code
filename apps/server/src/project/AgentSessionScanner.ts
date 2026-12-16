@@ -550,11 +550,24 @@ const CLAUDE_TITLE_PREAMBLE =
 const PI_SKILL_BLOCK =
   /^<skill name="([^"]+)" location="[^"]+">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]+))?$/;
 
+// A literal `<file>` inside a comment, CDATA section or raw text isn't a nested file.
+function piLiteralCloser(token: string, name: string | undefined): RegExp | undefined {
+  if (token === "<!--") return /--!?>/g;
+  if (token === "<![CDATA[") return /\]\]>/g;
+  if (token === "<?") return /\?>/g;
+  if (name && /^(?:script|style|textarea|title)$/i.test(name) && !token.endsWith("/>")) {
+    return new RegExp(`</${name}\\s*>`, "gi");
+  }
+  return undefined;
+}
+
 // Pi prefixes the request with consecutive @files. Text starts on the next line;
 // an image has only optional [Image ...] hints. Stop at the first non-attachment.
 function piFilesEnd(text: string): number {
   const file = /<file name="([^"\r\n]+)">(?=\n|\[Image[: ]|<\/file>)/y;
-  const tag = /(?:^[ \t]*)?<file(?:\s[^<>]*)?>|<\/file>/gm;
+  // Read whole opening tags so markup in quoted attributes stays inside them.
+  const tag =
+    /<\/file>|(?:^[ \t]*)?(<!--|<!\[CDATA\[|<\?|<([A-Za-z][\w:.-]*)(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?\/?>)/gm;
   let end = 0;
   while (true) {
     file.lastIndex = end;
@@ -567,14 +580,24 @@ function piFilesEnd(text: string): number {
     const markup = text.slice(file.lastIndex).trimStart().startsWith("<");
     tag.lastIndex = file.lastIndex;
     let depth = 1;
+    let unterminated = false;
     while (depth > 0) {
       const match = tag.exec(text);
       if (!match) return end;
-      if (match[0] !== "</file>") {
-        if (!markup && text[match.index - 1] !== "\n") continue;
-        if (!match[0].endsWith("/>")) depth++;
-      } else if (depth > 1 || !multiline || text[match.index - 1] === "\n") {
-        depth--;
+      const [, opener, name] = match;
+      const lineStart = text[match.index - 1] === "\n";
+      if (!opener) {
+        if (depth > 1 || !multiline || lineStart) depth--;
+      } else if (unterminated || (!markup && !lineStart)) {
+        continue;
+      } else if (name === "file") {
+        if (!opener.endsWith("/>")) depth++;
+      } else {
+        const closer = piLiteralCloser(opener, name);
+        if (!closer) continue;
+        closer.lastIndex = tag.lastIndex;
+        if (closer.test(text)) tag.lastIndex = closer.lastIndex;
+        else unterminated = true;
       }
     }
     if (tag.lastIndex === text.length) return text.length;
