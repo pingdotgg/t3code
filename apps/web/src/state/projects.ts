@@ -1,6 +1,11 @@
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
 import { createProjectEnvironmentAtoms } from "@t3tools/client-runtime/state/projects";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
+import {
+  buildProjectGroups,
+  memberIconFallbacks,
+  type ProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { WS_METHODS } from "@t3tools/contracts";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -9,6 +14,7 @@ import { environmentShell, environmentSnapshotAtom, expectsPrimaryEnvironment } 
 import { parseScopedProjectKey } from "@t3tools/client-runtime/environment";
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { serverEnvironment } from "./server";
 
 export const environmentProjects = createEnvironmentProjectAtoms({
@@ -16,6 +22,30 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   snapshotAtom: environmentSnapshotAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
+
+// Share one lookup across sidebar rows and thread chips without rebuilding it on thread updates.
+export const projectIconFallbacksByKeyAtom = Atom.family((settings: ProjectGroupingSettings) =>
+  Atom.make(
+    (get) =>
+      new Map(
+        buildProjectGroups({
+          projects: get(environmentProjects.projectsAtom),
+          settings,
+          preferredEnvironmentId: get(primaryEnvironmentIdAtom),
+          groupScratchProjects: true,
+        }).flatMap((group) => {
+          const members = group.members.map((member) => member.project);
+          return members.flatMap((member) => {
+            const fallbacks = memberIconFallbacks(members, group.representative, member);
+            return fallbacks.length > 0
+              ? [[`${member.environmentId}:${member.id}`, fallbacks] as const]
+              : [];
+          });
+        }),
+      ),
+  ).pipe(Atom.withLabel("web-project-icon-fallbacks")),
+);
+
 export const projectEnvironment = createProjectEnvironmentAtoms(connectionAtomRuntime, {
   projectAtom: environmentProjects.projectAtom,
 });
