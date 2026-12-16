@@ -16,11 +16,10 @@ import type {
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import type { AnyRouter } from "@tanstack/react-router";
 import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
-import { msg, type Msg } from "gt-react";
+import { getMessages, type M, mSource, msg, type Msg, onLocaleChange } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
-import { m } from "../i18n/messages";
 import { isWindowsPlatform } from "../lib/utils";
 import { syncSidebarModeForSection } from "../sidebarModeStore";
 import { environmentPresentations } from "../state/presentation";
@@ -38,6 +37,13 @@ import {
 } from "./teamRelay/messagingOnScreen";
 import { teamRelayChatEnvironmentIdAtom } from "./teamRelay/teamRelayAvailability";
 import { toastManager } from "./ui/toast";
+
+// Upstream dropped the global resolver; this one follows the active locale once it has loaded.
+let m: M = mSource;
+const refreshMessages = () =>
+  void getMessages().then((resolved) => {
+    m = resolved;
+  });
 
 const ATTACHMENT_LINES = {
   image: msg("Sent an image"),
@@ -154,6 +160,8 @@ export function startMessagingNotifications(
     ((environmentId: EnvironmentId) =>
       registry.get(environmentPresentations.serverConfigsAtom).get(environmentId)?.settings
         .messagingDoNotDisturb === true);
+  refreshMessages();
+  const stopObservingLocale = onLocaleChange(refreshMessages);
   const pending = new Map<string, PendingConversation>();
   let notificationSequence = 0;
   let watching: { environmentId: EnvironmentId; stop: () => void } | null = null;
@@ -388,6 +396,7 @@ export function startMessagingNotifications(
     unsubscribeShown();
     unsubscribeSettings();
     unsubscribeEnvironment();
+    stopObservingLocale();
     watching?.stop();
     watching = null;
     clearAll();

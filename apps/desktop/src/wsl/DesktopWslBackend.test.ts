@@ -148,7 +148,7 @@ describe("DesktopWslBackend", () => {
       assert.isFalse(yield* recordFailure({ reason: "Node.js not found", fatal: true }));
       assert.deepEqual(yield* backend.lastPreflightError, Option.some("Node.js not found"));
 
-      yield* recordOwnershipFailure();
+      yield* recordOwnershipFailure({});
       const refusal = yield* backend.lastPreflightError;
       assert.include(Option.getOrThrow(refusal), "Another T3 Code server");
       yield* backend.reconcile;
@@ -157,15 +157,22 @@ describe("DesktopWslBackend", () => {
 
       yield* clearFailure(new URL("http://127.0.0.1:41773"), 123);
       assert.deepEqual(yield* backend.lastPreflightError, Option.none());
-      yield* recordOwnershipFailure();
+      yield* recordOwnershipFailure({});
       const settings = yield* DesktopAppSettings.DesktopAppSettings;
       yield* settings.setWslDistro("Debian");
       yield* backend.reconcile;
       assert.equal(startCount, 2);
       assert.deepEqual(yield* backend.lastPreflightError, Option.none());
       const nextSpec = registeredSpec;
-      if (nextSpec?.onStateDirOwned === undefined) throw new Error("Expected ownership callback");
-      yield* nextSpec.onStateDirOwned();
+      if (!nextSpec?.onStartupFailure) throw new Error("Expected startup failure callback");
+      yield* nextSpec.onStartupFailure({
+        kind: "incompatible-database",
+        reason: "Incompatible database",
+        output: "",
+      });
+      yield* backend.reconcile;
+      assert.equal(startCount, 2);
+      assert.deepEqual(yield* backend.lastPreflightError, Option.some("Incompatible database"));
       yield* settings.setWslBackendEnabled(false);
       yield* backend.reconcile;
       yield* settings.setWslBackendEnabled(true);

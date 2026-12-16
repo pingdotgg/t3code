@@ -58,6 +58,10 @@ const legacyUpstreamIds = new Map<number, string>(
   forkMigrationEntries.map(([id, name]) => [id + LEGACY_UPSTREAM_OFFSET, name]),
 );
 
+/** A fork migration an older build recorded in upstream's ledger, before adoptLegacyForkMigrations moves it. */
+export const isLegacyForkMigrationRow = (row: { readonly id: number; readonly name: string }) =>
+  legacyUpstreamIds.get(row.id) === row.name;
+
 const tableExists = Effect.fn("ForkMigrations.tableExists")(function* (table: string) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${table}`;

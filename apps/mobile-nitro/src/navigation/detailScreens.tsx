@@ -11,6 +11,7 @@ import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
 import { ImagePreviewScreen } from "../features/files/FilePreviews.tsx";
 import { ThreadFileScreen } from "../features/files/FileScreen.tsx";
 import { ThreadFilesScreen } from "../features/files/FilesScreen.tsx";
+import { VideoPreviewScreen } from "../features/files/VideoFilePreview.tsx";
 import { IssueEditScreen } from "../features/issues/IssueEditScreen.tsx";
 import { IssueFilterSearchScreen } from "../features/issues/IssueFilterSearchScreen.tsx";
 import { IssueAssigneesScreen, IssueLabelsScreen } from "../features/issues/IssuePickerScreens.tsx";
@@ -107,7 +108,9 @@ export function detailScreens(m: MessageResolver) {
         name="PullRequest"
         component={PullRequestScreen}
         getId={({ params }) =>
-          `${params.environmentId}:${params.projectId}:${params.host ?? ""}:${params.repository}:${params.number}`
+          params.fromLinkedList
+            ? undefined
+            : `${params.environmentId}:${params.projectId}:${params.host ?? ""}:${params.repository}:${params.number}`
         }
         options={({ route }) => ({ title: route.params.title })}
       />
@@ -232,6 +235,11 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadAttachment"
         component={ThreadAttachmentScreen}
         options={({ route }) => ({ title: route.params.attachment.name })}
+      />
+      <DetailStack.Screen
+        name="VideoPreview"
+        component={VideoPreviewScreen}
+        options={({ route }) => ({ title: route.params.name })}
       />
       <DetailStack.Screen
         name="ImagePreview"

@@ -1,7 +1,7 @@
 {
   "name": "@effect/platform-deno",
   "type": "module",
-  "version": "4.1.6",
+  "version": "4.2.0",
   "license": "MIT",
   "description": "Platform specific implementations for the Deno runtime",
   "homepage": "https://effect.website",
@@ -80,6 +80,6 @@
     "@testcontainers/redis": "^12.2.2",
     "@types/deno": "^2.7.0",
     "effect": "workspace:^",
-    "tinybench": "^6.2.4"
+    "tinybench": "^6.2.5"
   }
 }

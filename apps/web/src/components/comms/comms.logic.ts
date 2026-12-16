@@ -4,7 +4,7 @@ import type {
   TeamRelayOrgRole,
   TeamRelayStatus,
 } from "@t3tools/contracts";
-import { mFallback, msg, type M } from "gt-react";
+import { mSource, msg, type M } from "gt-react";
 
 export type CommsTab = "chat" | "bots" | "people" | "org" | "compliance";
 
@@ -64,7 +64,7 @@ const isSystemReason = (reason: string): reason is RoutineSystemPauseReason =>
   Object.hasOwn(SYSTEM_PAUSE_REASONS, reason);
 
 /** Who paused a routine or bot, and why: system reasons in words, others in their own. */
-export function routinePauseText(pause: RoutinePauseRecord, resolve: M = mFallback): string {
+export function routinePauseText(pause: RoutinePauseRecord, resolve: M = mSource): string {
   if (pause.reason === "disabled") {
     return pause.by === "bot"
       ? resolve(msg("Turned off by the bot"))
@@ -85,7 +85,7 @@ export function routinePauseText(pause: RoutinePauseRecord, resolve: M = mFallba
 const usd = (amount: number) => `$${amount.toFixed(2)}`;
 
 /** Today's estimated spend, against its budget when there is one. */
-export function spendText(spent: number, budget: number | null, resolve: M = mFallback): string {
+export function spendText(spent: number, budget: number | null, resolve: M = mSource): string {
   const amount = usd(spent);
   return budget === null
     ? resolve(msg`${{ amount }} today`)

@@ -127,6 +127,7 @@ const harness = (world: World, settings?: Settings) =>
         ),
         Layer.succeed(
           TeamRelayChat.TeamRelayChat,
+          // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork test from before the rule; TeamRelayChat has no in-memory layer yet.
           TeamRelayChat.TeamRelayChat.of({
             overview: Effect.die("not in this test"),
             history: () => Effect.die("not in this test"),

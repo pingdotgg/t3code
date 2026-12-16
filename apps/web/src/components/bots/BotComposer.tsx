@@ -7,7 +7,7 @@ import { type ReactNode, useRef, useState } from "react";
 
 import { composerSubmissionIntentForKey } from "~/composer-logic";
 import { useClientSettings } from "~/hooks/useSettings";
-import { useSoftwareKeyboardOpen } from "~/hooks/useSoftwareKeyboardOpen";
+import { useHasSoftwareKeyboard, useSoftwareKeyboardOpen } from "~/hooks/useSoftwareKeyboardOpen";
 import { cn } from "~/lib/utils";
 import { useDictationShortcut } from "~/speech/useDictationShortcut";
 import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
@@ -60,6 +60,7 @@ export function BotComposer({
   const richTextEnabled = useClientSettings((settings) => settings.composerRichTextEnabled);
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
+  const hasSoftwareKeyboard = useHasSoftwareKeyboard();
   const sendMessage = useAtomCommand(botsEnvironment.message, {
     label: "message bot",
     reportFailure: false,
@@ -158,6 +159,7 @@ export function BotComposer({
         draftThreadRoute: false,
       },
       isSoftwareKeyboardOpen,
+      hasSoftwareKeyboard,
       isDraftThread: false,
       isRunning: false,
       sendShortcut,
@@ -258,32 +260,28 @@ export function BotComposer({
                       onPreviousPendingQuestion={() => {}}
                       onInterrupt={() => {}}
                       hideCompactToggle={dictationTakesFooter}
-                      speechNotice={
-                        <ComposerSpeechNotice
+                    >
+                      <ComposerSpeechNotice
+                        state={speechInput.state}
+                        download={null}
+                        disabled={disabled || sending}
+                        onStart={() => void speechInput.start()}
+                        onCancel={() => speechInput.cancel()}
+                        onCancelDownload={() => void speechInput.setup.cancelDownload()}
+                        onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+                      />
+                      {speechInput.available ? (
+                        <ComposerSpeechControls
+                          floatingStatus
                           state={speechInput.state}
-                          download={null}
+                          shortcutLabel={dictationShortcutLabel}
                           disabled={disabled || sending}
                           onStart={() => void speechInput.start()}
+                          onStop={() => void speechInput.stop()}
                           onCancel={() => speechInput.cancel()}
-                          onCancelDownload={() => void speechInput.setup.cancelDownload()}
                           onSkipPostProcessing={() => speechInput.skipPostProcessing()}
                         />
-                      }
-                      speechAction={
-                        speechInput.available ? (
-                          <ComposerSpeechControls
-                            floatingStatus
-                            state={speechInput.state}
-                            shortcutLabel={dictationShortcutLabel}
-                            disabled={disabled || sending}
-                            onStart={() => void speechInput.start()}
-                            onStop={() => void speechInput.stop()}
-                            onCancel={() => speechInput.cancel()}
-                            onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-                          />
-                        ) : null
-                      }
-                    >
+                      ) : null}
                       <VoiceInputSetup
                         environmentId={speechInput.transcriptionEnvironmentId}
                         open={speechInput.setup.open}

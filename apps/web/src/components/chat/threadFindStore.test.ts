@@ -11,8 +11,10 @@ import {
   openThreadFindOnQuery,
   retainThreadFindForRoute,
   setThreadFindQuery,
+  threadFindStoreOf,
   useThreadFindStore,
 } from "./threadFindStore";
+import { type ThreadPopout, useThreadPopoutStore } from "../../threadPopoutStore";
 
 const threadRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));
 const otherRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-2"));
@@ -82,6 +84,27 @@ describe("thread find store", () => {
     openThreadFindOnQuery(threadKey, { query: "x" });
     retainThreadFindForRoute({ modalPage: false, threadRef: null });
     expect(useThreadFindStore.getState().threadKey).toBeNull();
+  });
+
+  it("gives a thread in its own window a find the main window's leaves alone", () => {
+    setup();
+    const popoutWindow = {} as Window;
+    const popoutKey = "env-1:thread-2";
+    const popout = { key: popoutKey, threadRef: otherRef, window: popoutWindow } as ThreadPopout;
+    useThreadPopoutStore.setState({ popouts: [popout] });
+    openThreadFindOnQuery(threadKey, { query: "main" });
+    openThreadFindOnQuery(popoutKey, { query: "popout" });
+    expect(useThreadFindStore.getState()).toMatchObject({ threadKey, query: "main" });
+    expect(threadFindStoreOf(popoutWindow).getState()).toMatchObject({
+      threadKey: popoutKey,
+      query: "popout",
+    });
+
+    // The route is the main window's, so leaving its thread closes its find only.
+    retainThreadFindForRoute({ modalPage: false, threadRef: null });
+    expect(useThreadFindStore.getState().threadKey).toBeNull();
+    expect(threadFindStoreOf(popoutWindow).getState().query).toBe("popout");
+    useThreadPopoutStore.setState({ popouts: [] });
   });
 });
 

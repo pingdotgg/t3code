@@ -140,7 +140,8 @@ export interface RuntimePolicyV2Shape {
     readonly modelSelection: ModelSelection;
     /** Rollback opens a session without starting a turn. */
     readonly messageId: MessageId | null;
-  }) => Effect.Effect<ProviderAdapter.ProviderAdapterV2RuntimePolicy, RuntimePolicyV2Error>;
+    readonly includeWorkspace?: boolean;
+  }) => Effect.Effect<ProviderAdapter.ProviderAdapterRuntimePolicy, RuntimePolicyV2Error>;
 }
 
 export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePolicyV2Shape>()(
@@ -438,7 +439,7 @@ export const layerEnforcingBotPolicy: Layer.Layer<
             : {}),
         };
         if (isHelper) {
-          return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
             ...policy,
             bot: {
               toolPolicy: helperToolPolicy(bot.toolPolicy, bot.gateway?.name),
@@ -469,7 +470,7 @@ export const layerEnforcingBotPolicy: Layer.Layer<
           ownerTurn: identity.ownerGatewayEligible,
           ...(bot.gateway === undefined ? {} : { reserved: [bot.gateway.name] }),
         });
-        return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
           bot:
             bot.gateway === undefined
@@ -542,6 +543,14 @@ export const layerFromProjectStore: Layer.Layer<
               }),
             ),
           ));
+        const policy = {
+          runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
+          interactionMode: input.thread.interactionMode,
+          cwd,
+          ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+        };
+        if (input.includeWorkspace === false)
+          return ProviderAdapter.ProviderAdapterRuntimePolicy.make(policy);
         // The turn can still run in its own cwd, as a single-folder thread does.
         const workspace = yield* workspaceFolders
           .forThread({
@@ -555,11 +564,8 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
-        return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
-          interactionMode: input.thread.interactionMode,
-          cwd,
-          ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+        return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          ...policy,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
         });
       }),
@@ -578,7 +584,7 @@ export function layerWithOverride(
         resolve: (input) =>
           base.resolve(input).pipe(
             Effect.map((policy) =>
-              ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              ProviderAdapter.ProviderAdapterRuntimePolicy.make({
                 ...policy,
                 ...(override.cwd === undefined ? {} : { cwd: override.cwd }),
                 ...(override.approvalPolicy === undefined

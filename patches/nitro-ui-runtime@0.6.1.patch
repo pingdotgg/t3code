@@ -1,0 +1,72 @@
+diff --git a/android/CMakeLists.txt b/android/CMakeLists.txt
+index 963b4a76571eed790f8312a0fdc2c435c09ad7dc..9ee7f0b925f816b53308963cd41d994e0b55712b 100644
+--- a/android/CMakeLists.txt
++++ b/android/CMakeLists.txt
+@@ -108,7 +108,10 @@ if(NITRO_UI_DEV_TOOLS)
+   target_compile_definitions(NitroUIRuntime PRIVATE NITRO_UI_DEV_TOOLS)
+ endif()
+ 
+-target_sources(NitroUIRuntime PRIVATE "${NITRO_UI_RENDERER}/android/src/main/cpp/ImagePixels.cpp")
++target_sources(NitroUIRuntime PRIVATE
++  "${NITRO_UI_RENDERER}/android/src/main/cpp/ImagePixels.cpp"
++  "${NITRO_UI_RENDERER}/android/src/main/cpp/AndroidViewFastPath.cpp"
++)
+ target_include_directories(NitroUIRuntime PRIVATE "${NITRO_UI_RENDERER}/android/src/main/cpp")
+ target_link_libraries(NitroUIRuntime PRIVATE jnigraphics android)
+ 
+diff --git a/android/src/main/cpp/AndroidRuntime.cpp b/android/src/main/cpp/AndroidRuntime.cpp
+index 0862ffde54335b9d43bd89761bab0e433e194a4a..ce093b9a49479d28f939791f73be8407eb6a9978 100644
+--- a/android/src/main/cpp/AndroidRuntime.cpp
++++ b/android/src/main/cpp/AndroidRuntime.cpp
+@@ -1,6 +1,7 @@
+ #include "AndroidRuntime.hpp"
+ #include "AssetBuffer.hpp"
+ #include "MappedFileBuffer.hpp"
++#include "AndroidViewFastPath.hpp"
+ #include <NitroModules/InstallNitro.hpp>
+ #include <NitroUILayout/InstallHermesBindings.hpp>
+ #include <NitroUINetworking/WebSocketRuntime.hpp>
+@@ -27,6 +28,7 @@ AndroidRuntime::AndroidRuntime() {
+     _dispatcher->withJSEntry(*_runtime, [&] {
+       layout::installHermesBindings(*_runtime);
+       install(*_runtime, _dispatcher);
++      renderer::installAndroidViewFastPath(*_runtime, _dispatcher);
+       networking::WebSocketRuntime::install(_dispatcher);
+ #ifdef NITRO_UI_STATIC_FRAMEWORK
+       _runtime->evaluateSHUnit(sh_export_nitro_framework);
+@@ -38,6 +40,7 @@ AndroidRuntime::AndroidRuntime() {
+   }
+ }
+ AndroidRuntime::~AndroidRuntime() {
++  renderer::teardownAndroidViewFastPath();
+   networking::WebSocketRuntime::close();
+   _dispatcher->invalidate();
+ }
+@@ -62,6 +65,7 @@ void AndroidRuntime::setActiveNative(bool active) {
+   _dispatcher->setActive(active);
+ }
+ void AndroidRuntime::handleMemoryPressureNative() {
++  renderer::notifyAndroidMemoryPressure();
+   _dispatcher->runAsync([runtime = _runtime.get()] { runtime->instrumentation().collectGarbage("memory-pressure"); });
+ }
+ void AndroidRuntime::registerNatives() {
+diff --git a/android/src/main/cpp/OnLoad.cpp b/android/src/main/cpp/OnLoad.cpp
+index 7bf1c879a1b8c2c2f9aa624df4f8b9b4320eb926..6813c26940171acb1d6cdc2598224edc25935539 100644
+--- a/android/src/main/cpp/OnLoad.cpp
++++ b/android/src/main/cpp/OnLoad.cpp
+@@ -2,6 +2,7 @@
+ #include "NitroUIAppOnLoad.hpp"
+ #include "LayoutNode.hpp"
+ #include "ImagePixels.hpp"
++#include "AndroidViewFastPath.hpp"
+ #include <NitroOnLoad.hpp>
+ #include <NitroUICore/private/NitroUICoreOnLoad.hpp>
+ #ifdef NITRO_UI_DEV_TOOLS
+@@ -24,6 +25,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
+     margelo::nitro::navigation::registerAllNatives();
+     margelo::nitro::renderer::LayoutNode::registerNatives();
+     margelo::nitro::renderer::ImagePixels::registerNatives();
++    margelo::nitro::renderer::registerAndroidViewFastPathNatives();
+     margelo::nitro::runtime::AndroidRuntime::registerNatives();
+     nitroUIRegisterAppNatives();
+   });

@@ -85,6 +85,7 @@ export * from "./kev.ts";
 export * from "./routineImport.ts";
 export * from "./botSkills.ts";
 export * from "./botRoutineProposals.ts";
+export * from "./homeWidget.ts";
 export * from "./milestones.ts";
 export * from "./workflow.ts";
 export * from "./worktreeMcp.ts";

@@ -171,7 +171,11 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
   expect(platform.recorder.uri).not.toBeNull();
   await controller.start();
   expect(controller.currentState.phase).toBe("idle");
-  expect(commitDraft).toHaveBeenCalledWith("bonjour", { start: 7, end: 7 });
+  expect(commitDraft).toHaveBeenCalledExactlyOnceWith(
+    "bonjour",
+    { start: 7, end: 7 },
+    expect.any(Function),
+  );
   expect(requests).toHaveLength(2);
   for (const request of requests) {
     expect([...new Float32Array(request.pcm.slice().buffer)]).toEqual([

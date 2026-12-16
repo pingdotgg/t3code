@@ -25,9 +25,9 @@ import * as BotThreads from "../bots/BotThreads.ts";
 import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../bots/toolPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TeamRelay from "../teamRelay/TeamRelay.ts";
-import { AntigravityProviderCapabilitiesV2 } from "./Adapters/AntigravityAdapterV2.ts";
-import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { AntigravityProviderCapabilities } from "./Adapters/AntigravityAdapter.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 
@@ -35,9 +35,9 @@ const claude = ProviderInstanceId.make("claudeAgent");
 const codex = ProviderInstanceId.make("codex");
 const antigravity = ProviderInstanceId.make("antigravity");
 const capabilities = new Map<ProviderInstanceId, OrchestrationV2ProviderCapabilities>([
-  [claude, ClaudeProviderCapabilitiesV2],
-  [codex, CodexProviderCapabilitiesV2],
-  [antigravity, AntigravityProviderCapabilitiesV2],
+  [claude, ClaudeProviderCapabilities],
+  [codex, CodexProviderCapabilities],
+  [antigravity, AntigravityProviderCapabilities],
 ]);
 const botThreadId = ThreadId.make("thread:bot");
 const plainThreadId = ThreadId.make("thread:plain");
@@ -88,7 +88,7 @@ const layer = (
           RuntimePolicy.RuntimePolicyV2.of({
             resolve: ({ thread }) =>
               Effect.succeed(
-                ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+                ProviderAdapter.ProviderAdapterRuntimePolicy.make({
                   runtimeMode: thread.runtimeMode,
                   interactionMode: "default",
                   cwd: "/repo",
