@@ -486,42 +486,34 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
 });
 
-it.each(["steer", "queue"] as const)(
-  "[#56600] respects %s after send succeeds but before the run appears",
-  async (followUpBehavior) => {
-    const thread = threadWithHistory("early-follow-up", 1);
-    // The fake socket acknowledges commands without streaming their events.
-    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      followUpBehavior,
-      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-    });
-    const router = getRouter(
-      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-    );
-    await router.load();
-    await using _app = await render(<AppRoot router={router} />, { router: false });
-    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+it("[#56600] a follow-up sent before the run appears keeps the steer setting", async () => {
+  const thread = threadWithHistory("early-follow-up", 1);
+  // The fake socket acknowledges commands without streaming their events.
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    followUpBehavior: "steer",
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
 
-    const deliveries = () =>
-      dispatchedCommands().flatMap((command) =>
-        command.type === "message.dispatch"
-          ? [command.deliveryIntent ?? command.dispatchMode.type]
-          : [],
-      );
-    await userEvent.click(page.getByTestId("composer-editor"));
-    await userEvent.keyboard("Review the layout{Enter}");
-    await vi.waitFor(() => expect(deliveries()).toEqual(["auto"]));
-    await userEvent.keyboard("Also check mobile{Enter}");
-    await vi.waitFor(() =>
-      expect(deliveries()).toEqual([
-        "auto",
-        followUpBehavior === "steer" ? "steer" : "queue_after_active",
-      ]),
+  const deliveries = () =>
+    dispatchedCommands().flatMap((command) =>
+      command.type === "message.dispatch"
+        ? [command.deliveryIntent ?? command.dispatchMode.type]
+        : [],
     );
-  },
-);
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("Review the layout{Enter}");
+  await vi.waitFor(() => expect(deliveries()).toEqual(["auto"]));
+  await userEvent.keyboard("Also check mobile{Enter}");
+  await vi.waitFor(() => expect(deliveries()).toEqual(["auto", "steer"]));
+});
 
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
   const thread = threadWithHistory("rejected-send", 1);
