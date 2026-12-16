@@ -243,8 +243,11 @@ interface TestCapturedPreviewImage {
 }
 
 type TestDisplayMediaHandler = (
-  request: { readonly frame: { readonly frameTreeNodeId: number } | null },
-  callback: (streams: { video?: unknown }) => void,
+  request: {
+    readonly frame: { readonly frameTreeNodeId: number } | null;
+    readonly audioRequested?: boolean;
+  },
+  callback: (streams: { video?: unknown; audio?: unknown }) => void,
 ) => void;
 
 interface TestHostWebContents {
@@ -1884,6 +1887,28 @@ describe("PreviewManager", () => {
         expect(grants).toEqual([{}, { video: { routingId: 41 } }]);
         yield* manager.stopRecording("tab_race_a");
       }),
+    ),
+  );
+
+  effectIt.effect("only gives system audio to the app's own frame", () =>
+    withManager(
+      (manager) =>
+        Effect.gen(function* () {
+          const host = makeTestHostWebContents();
+          yield* manager.setMainWindow({
+            isDestroyed: () => false,
+            once: vi.fn(),
+            webContents: host,
+          } as never);
+          const grants: Array<{ video?: unknown; audio?: unknown }> = [];
+          for (const frame of [{ frameTreeNodeId: 999 }, null, host.mainFrame])
+            host.displayMediaHandler()?.({ frame, audioRequested: true }, (value) => {
+              grants.push(value);
+            });
+
+          expect(grants).toEqual([{}, {}, { video: host.mainFrame, audio: "loopback" }]);
+        }),
+      "linux",
     ),
   );
 

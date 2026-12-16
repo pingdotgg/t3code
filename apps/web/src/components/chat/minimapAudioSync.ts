@@ -92,17 +92,29 @@ async function syncSystemAudio(current: Session, stop: () => void) {
   // Electron requires a desktop video track alongside loopback audio. Never request a
   // microphone or a camera. Drop video before inspecting or processing the stream.
   const desktop = { chromeMediaSource: "desktop" };
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { mandatory: desktop },
-    video: { mandatory: { ...desktop, maxFrameRate: 1 } },
-  } as MediaStreamConstraints);
+  // On Wayland, desktop video opens the screen picker on every request. There the desktop
+  // app answers getDisplayMedia with this window as the video, so no picker is needed.
+  // Voice processing would filter music out.
+  const stream = await (window.desktopBridge?.getClientPlatform() === "linux"
+    ? navigator.mediaDevices.getDisplayMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        video: { frameRate: 1 },
+      })
+    : navigator.mediaDevices.getUserMedia({
+        audio: { mandatory: desktop },
+        video: { mandatory: { ...desktop, maxFrameRate: 1 } },
+      } as MediaStreamConstraints));
   for (const video of stream.getVideoTracks()) video.stop();
   current.requesting = false;
   // A system permission dialog can briefly blur the window. Share the pending
   // request across refocus, but never keep a stream if the rail has gone away.
   if (rails.size === 0) current.controller.abort();
   const [track] = stream.getAudioTracks();
-  if (signal.aborted || track?.label !== "System Audio" || track.readyState !== "live") {
+  if (
+    signal.aborted ||
+    track?.label.toLowerCase() !== "system audio" ||
+    track.readyState !== "live"
+  ) {
     for (const audio of stream.getAudioTracks()) audio.stop();
     throw new Error("System audio unavailable");
   }
