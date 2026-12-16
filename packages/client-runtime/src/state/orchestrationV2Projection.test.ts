@@ -24,6 +24,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   applyOrchestrationV2ProjectionEvent,
+  applyOrchestrationV2ProjectionEvents,
   applyOrchestrationV2ThreadTextDelta,
   getProjectionArrayReplacementIndex,
 } from "./orchestrationV2Projection.ts";
@@ -1335,5 +1336,70 @@ describe("compacted reasoning live settle", () => {
       textOmitted: true,
       streaming: false,
     });
+  });
+});
+
+describe("applyOrchestrationV2ProjectionEvents", () => {
+  it("matches sequential application across a rollback burst followed by new items", () => {
+    const runs: OrchestrationV2Run[] = Array.from({ length: 5 }, (_, index) => ({
+      ...run,
+      id: RunId.make(`run-burst-${index}`),
+      ordinal: index + 1,
+      status: "completed" as const,
+    }));
+    const items: OrchestrationV2TurnItem[] = runs.map((entry, index) => ({
+      ...commandItem(`item-burst-${index}`, "out", index + 1),
+      runId: entry.id,
+    }));
+    const projection: OrchestrationV2ThreadProjection = {
+      ...emptyProjection,
+      runs,
+      turnItems: items,
+      visibleTurnItems: items.map((item, position) => ({
+        position,
+        visibility: "local" as const,
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      })),
+    };
+    const trailingItem = {
+      ...commandItem("item-after-rollback", "fresh", 2),
+      runId: runs[0]!.id,
+    };
+    const events: OrchestrationV2DomainEvent[] = [
+      ...runs.slice(1).map(
+        (entry, index) =>
+          ({
+            id: EventId.make(`event-rollback-run-${index}`),
+            type: "run.updated",
+            threadId,
+            runId: entry.id,
+            occurredAt: now,
+            payload: { ...entry, status: "rolled_back" as const },
+          }) as OrchestrationV2DomainEvent,
+      ),
+      {
+        id: EventId.make("event-after-rollback-item"),
+        type: "turn-item.updated",
+        threadId,
+        runId: runs[0]!.id,
+        occurredAt: now,
+        payload: trailingItem,
+      } as OrchestrationV2DomainEvent,
+    ];
+
+    const batched = applyOrchestrationV2ProjectionEvents(projection, events);
+    const sequential = events.reduce<OrchestrationV2ThreadProjection | null>(
+      (current, event) => applyOrchestrationV2ProjectionEvent(current, event),
+      projection,
+    );
+    expect(batched?.visibleTurnItems.map((row) => [row.sourceItemId, row.position])).toEqual(
+      sequential?.visibleTurnItems.map((row) => [row.sourceItemId, row.position]),
+    );
+    expect(batched?.visibleTurnItems.map((row) => row.sourceItemId)).toEqual([
+      items[0]!.id,
+      trailingItem.id,
+    ]);
   });
 });
