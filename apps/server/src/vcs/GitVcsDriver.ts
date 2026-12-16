@@ -1410,8 +1410,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     | undefined;
   const prepareCheckpoint = Effect.fn("GitVcsDriver.checkpoints.prepareCheckpoint")(
     function* (cwd: string) {
-      const { head, indexPath, topLevel } = yield* resolveCaptureRepository(cwd);
-      if (!head || !indexPath || topLevel !== cwd) return;
+      const { head, indexPath, gitCommonDir, prefix } = yield* resolveCaptureRepository(cwd);
+      if (!head || !indexPath || prefix !== "") return;
       const source = yield* fileSystem.open(indexPath, { flag: "r" });
       const { size, mtime } = yield* source.stat;
       if (size < 44n || size > maxPreparedBytes || Option.isNone(mtime)) return;
@@ -1427,6 +1427,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // Even a Git index rewrite can run a hook or inspect racy files. Keep it away from
       // the working tree and never fetch missing objects on behalf of an unsent prompt.
       const directory = yield* fileSystem.makeTempDirectoryScoped({
+        // TMPDIR can be inside the project and get staged by a concurrent capture.
+        directory: gitCommonDir,
         prefix: "t3-checkpoint-prep-",
       });
       const workTree = path.join(directory, "worktree");
