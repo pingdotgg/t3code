@@ -125,6 +125,7 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
     Effect.orElseSucceed(() => undefined),
   );
   const parent = yield* threads.getThreadShell(parentId).pipe(Effect.orElseSucceed(() => null));
+  // A subagent made before subagents stopped inheriting groups still carries its parent's.
   if (parent === null || !canShareGroup(parent)) return;
   const made = parent.group ? undefined : newGroupFor(parent);
   let group = parent.group ?? made;
