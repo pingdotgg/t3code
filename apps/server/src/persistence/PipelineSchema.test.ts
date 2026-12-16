@@ -105,31 +105,49 @@ describe("Pipeline schema", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("a server start adds a fork table to a database already at the migration head", () => {
-    const dbPath = NodePath.join(
-      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "j4-fork-schema-")),
-      "state.sqlite",
-    );
+  it.effect("a server start adds fork tables and columns to a database already at the head", () => {
+    const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "j4-fork-schema-"));
+    const dbPath = NodePath.join(tempDir, "state.sqlite");
     const open = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
       effect.pipe(
         Effect.provide(
           SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
         ),
       );
+    const forkSchema = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const pipelineColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(pipelines)`;
+      const objects = yield* sql<{ readonly name: string; readonly sql: string }>`
+        SELECT name, sql FROM sqlite_schema
+        WHERE name LIKE 'linear_agent%' OR name LIKE 'idx_linear_agent%' OR name LIKE 'pipeline%'
+        ORDER BY name
+      `;
+      const [head] = yield* sql<{ readonly id: number }>`
+        SELECT MAX(migration_id) AS id FROM effect_sql_migrations
+      `;
+      return { columns: pipelineColumns.map((column) => column.name), objects, head: head?.id };
+    });
     return Effect.gen(function* () {
+      const created = yield* open(forkSchema);
       yield* open(
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           yield* sql`DROP TABLE linear_agent_installs`;
+          yield* sql`ALTER TABLE pipelines DROP COLUMN prompt_optional`;
+          yield* sql`ALTER TABLE pipelines DROP COLUMN default_prompt`;
         }),
       );
-      const rows = yield* open(
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          return yield* sql`SELECT * FROM linear_agent_installs`;
-        }),
-      );
-      assert.deepStrictEqual(rows, []);
-    });
+
+      const repaired = yield* open(forkSchema);
+      assert.deepStrictEqual(repaired.objects, created.objects);
+      assert.deepStrictEqual(repaired.columns, created.columns);
+      assert.include(repaired.columns, "prompt_optional");
+      assert.include(repaired.columns, "default_prompt");
+      assert.strictEqual(repaired.head, migrationManifest.at(-1)?.[0]);
+
+      assert.deepStrictEqual(yield* open(forkSchema), repaired);
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+    );
   });
 });
