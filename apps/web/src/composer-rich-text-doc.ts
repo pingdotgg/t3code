@@ -292,6 +292,8 @@ function markInputRuleOutsideCode(find: RegExp, type: MarkType) {
       const textStart = range.from + match[0].indexOf(content);
       const textEnd = textStart + content.length;
       if (touchesMarkdownSource(state, range.from, range.to)) return null;
+      // CommonMark, and pasted text, leave delimiters that touch whitespace inside literal.
+      if (/^\s|\s$/.test(content)) return null;
       if (
         code &&
         (state.doc.rangeHasMark(range.from + match[0].search(/\S/), textStart, code) ||

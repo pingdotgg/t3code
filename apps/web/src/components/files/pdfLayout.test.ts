@@ -53,6 +53,7 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes(page, "quarterly report")).toBe(true);
     expect(pdfFindIncludes(page, "bud-get")).toBe(false);
     expect(pdfFindIncludes(page, " ")).toBe(false);
+    expect(pdfFindIncludes("Q3 Quarterly\noutlook", "QUARTERLY")).toBe(true);
 
     expect(pdfFindIncludes("Milk: ½ cup", "1/2 cup")).toBe(true);
     expect(pdfFindIncludes("1/4 cup", "¼ cup")).toBe(true);
