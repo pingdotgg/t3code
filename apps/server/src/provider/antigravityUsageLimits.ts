@@ -235,7 +235,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       token ? usageHome : undefined,
       caBundlePath,
     );
-    const args = ["--log-file", logFile, "usage", "--json"];
+    // The real HOME can hold a standalone `modelProvider: "gemini"`, which exits without GEMINI_API_KEY.
+    const args = ["--log-file", logFile, "--settings", '{"modelProvider":""}', "usage", "--json"];
     const resolved = yield* resolveSpawnCommand(executable.executablePath, args, { env });
     const child = yield* spawner.spawn(
       ChildProcess.make(resolved.command, resolved.args, {
