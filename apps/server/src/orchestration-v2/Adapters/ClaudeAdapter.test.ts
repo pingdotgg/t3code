@@ -6308,7 +6308,61 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           { id: "task-1", text: "Inspect", status: "completed" },
           { id: "task-2", text: "Implemented", status: "completed" },
         ]);
+        yield* hTasks.startTurn("What's left?");
+        yield* emitTaskCall(hTasks, {
+          name: "TaskList",
+          input: {},
+          output: { tasks: [{ id: "3", subject: "Old task", status: "pending", blockedBy: [] }] },
+        });
+        yield* hTasks.finishTurn();
+        const snapshot = todoPlans().at(-1)!;
+        assert.equal(snapshot.steps[0]?.text, "Old task");
+        assert.deepEqual(snapshot.continuationStepIds, []);
+        assert.deepEqual(firstPlan.continuationStepIds, ["task-1", "task-2"]);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("counts a new parent task even when the first saved snapshot already contains it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-create-" });
+      const h = yield* makeClaudeHarness({
+        environment: {
+          CLAUDE_CONFIG_DIR: path.relative(CLAUDE_TEST_RUNTIME_POLICY.cwd ?? ".", dir),
+        },
+      });
+      const folder = path.join(dir, "tasks", h.threadId);
+      yield* fs.makeDirectory(folder, { recursive: true });
+      for (const [id, subject] of [
+        ["1", "Old"],
+        ["2", "New"],
+      ] as const) {
+        yield* fs.writeFileString(
+          path.join(folder, id + ".json"),
+          encodeJsonString({
+            id,
+            subject,
+            status: "pending",
+            description: "",
+            blocks: [],
+            blockedBy: [],
+          }),
+        );
+      }
+      yield* h.startTurn("Create New", { nativeThreadHasTurns: true });
+      yield* emitTaskCall(h, {
+        name: "TaskCreate",
+        input: { subject: "New", description: "New" },
+        output: { task: { id: "2", subject: "New" } },
+      });
+      yield* h.finishTurn();
+      const plan = h.harness.eventsOf("plan.updated").at(-1)?.plan;
+      assert.isTrue(plan?.kind === "todo_list");
+      if (plan?.kind !== "todo_list") return;
+      assert.lengthOf(plan.steps, 2);
+      assert.deepEqual(plan.continuationStepIds, ["task-2"]);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each(["thread", "session"] as const)(

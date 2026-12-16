@@ -13,6 +13,33 @@ import * as DateTime from "effect/DateTime";
 describe("Spec: Steering & Completion Races", () => {
   const story = Story.make({ name: "steering-completion" });
 
+  it.effect("continues unfinished work without a goal and stops on an unchanged plan", () => {
+    const t = Thread.ref("unfinished-plan");
+    const report = (id: string, firstDone: boolean) =>
+      Story.emit(
+        Provider.plan(t, {
+          id,
+          kind: "todo_list",
+          steps: [
+            { id: "one", text: "Build", status: firstDone ? "completed" : "running" },
+            { id: "two", text: "Verify", status: "pending" },
+          ],
+        }),
+      );
+    return story(
+      Story.runningTurn(t, "Build and verify"),
+      report("initial", false),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.turnStarts(t, /unfinished steps/),
+      report("progress", true),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.turnStarts(t, /unfinished steps/),
+      report("unchanged", true),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.runs(t, ["completed", "completed", "completed"]),
+    );
+  });
+
   it.effect(
     "promotes a steering message to the next run when completion wins during delivery",
     () => {
@@ -31,6 +58,41 @@ describe("Spec: Steering & Completion Races", () => {
         // Server automatically starts a fresh run for the steering message.
         Story.turnStarts(t1, "follow-up"),
         Story.runs(t1, ["completed", "running"]),
+      );
+    },
+  );
+
+  it.effect(
+    "an awaited monitor owns its wake and a later question cannot revive the old plan",
+    () => {
+      const t = Thread.ref("awaited-plan");
+      return story(
+        Story.runningTurn(t, "Wait for the build"),
+        Story.emit(
+          Provider.plan(t, {
+            id: "waiting",
+            kind: "todo_list",
+            steps: [{ id: "verify", text: "Verify build", status: "pending" }],
+          }),
+        ),
+        Story.emit(
+          Provider.backgroundTasks(t, [{ taskId: "build", kind: "monitor", awaited: true }]),
+        ),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.runs(t, ["completed"]),
+        Story.emit(Provider.backgroundTasks(t, [])),
+        Story.when(Thread.send(t, "What was the last result?")),
+        Story.turnStarts(t, "What was the last result?"),
+        Story.emit(
+          Provider.plan(t, {
+            id: "read-only-snapshot",
+            kind: "todo_list",
+            steps: [{ id: "verify", text: "Verify build", status: "pending" }],
+            continuationStepIds: [],
+          }),
+        ),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.runs(t, ["completed", "completed"]),
       );
     },
   );

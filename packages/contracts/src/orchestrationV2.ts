@@ -1803,6 +1803,8 @@ export const OrchestrationV2PlanArtifact = Schema.Union([
     explanation: Schema.optional(Schema.String),
     /** The run that sent the latest update; a later turn can update a list another run wrote. */
     reportedByRunId: Schema.optional(RunId),
+    /** Shared lists can include unrelated work. Only these steps belong to the reporting turn. */
+    continuationStepIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   }),
 ]);
 export type OrchestrationV2PlanArtifact = typeof OrchestrationV2PlanArtifact.Type;

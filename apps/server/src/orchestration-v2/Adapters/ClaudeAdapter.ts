@@ -6168,6 +6168,7 @@ interface ActiveClaudeTurnContext {
   readonly startedAt: DateTime.Utc;
   readonly itemOrdinals: Map<string, number>;
   readonly planIds: Map<string, OrchestrationV2PlanArtifact["id"]>;
+  readonly changedTaskIds: Set<string>;
   readonly assistant: {
     fallbackText: string;
     // Result-only replies of steered segments that ended before the current one.
@@ -6654,6 +6655,7 @@ function applyClaudeTaskTool(
   toolName: string,
   input: unknown,
   result: unknown,
+  changedTaskIds: Set<string> | undefined,
 ): ClaudeTaskList | undefined {
   if (toolName === "TaskList") {
     const listed = claudeTaskField(result, "tasks");
@@ -6678,6 +6680,8 @@ function applyClaudeTaskTool(
       fromText?.subject ??
       claudeTaskString(input, "subject");
     if (id === undefined || text === undefined) return undefined;
+    // On a cold read the saved list may already contain the just-created task.
+    changedTaskIds?.add(`task-${id}`);
     return new Map(tasks).set(id, { text, status: "pending" });
   }
   if (
@@ -6692,12 +6696,14 @@ function applyClaudeTaskTool(
   if (id === undefined || task === undefined) return undefined;
   const nativeStatus = claudeTaskField(input, "status");
   if (nativeStatus === "deleted") {
+    changedTaskIds?.delete(`task-${id}`);
     const next = new Map(tasks);
     next.delete(id);
     return next;
   }
   const text = claudeTaskString(input, "subject") ?? task.text;
   const status = claudeTaskStatus(nativeStatus) ?? task.status;
+  if (status !== task.status) changedTaskIds?.add(`task-${id}`);
   if (text === task.text && status === task.status) return undefined;
   return new Map(tasks).set(id, { text, status });
 }
@@ -10256,6 +10262,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly nativeItemId: string;
           readonly kind: "todo_list" | "proposed_plan";
           readonly steps?: ReadonlyArray<OrchestrationV2PlanStep>;
+          readonly continuationStepIds?: ReadonlyArray<string>;
           readonly markdown?: string;
         }) {
           const updatedAt = yield* DateTime.now;
@@ -10293,6 +10300,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   kind: "todo_list",
                   status: todoStatus,
                   steps,
+                  ...(input.continuationStepIds === undefined
+                    ? {}
+                    : { continuationStepIds: input.continuationStepIds }),
                 }
               : {
                   id: planId,
@@ -14154,6 +14164,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   toolCall.toolName,
                   claudeNativeToolInputValue(toolCall.input),
                   outputValue,
+                  parentToolUseId === null ? context.changedTaskIds : undefined,
                 ) ?? storedTaskList;
               yield* Ref.set(
                 taskListsByNativeThread,
@@ -14165,6 +14176,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   nativeItemId: `claude-tasks:${context.providerTurnId}`,
                   kind: "todo_list",
                   steps: claudeTaskSteps(taskList),
+                  continuationStepIds: [...context.changedTaskIds],
                 }).pipe(Effect.orDie);
               }
             }
@@ -16300,6 +16312,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               startedAt,
               itemOrdinals: new Map(),
               planIds: new Map(),
+              changedTaskIds: new Set(),
               assistant: {
                 fallbackText: "",
                 earlierFallbackText: "",

@@ -383,6 +383,7 @@ export const ProviderEvents = {
       | {
           readonly id: string;
           readonly kind: "todo_list";
+          readonly continuationStepIds?: ReadonlyArray<string>;
           readonly steps: ReadonlyArray<{
             readonly id: string;
             readonly text: string;
@@ -407,7 +408,7 @@ export const ProviderEvents = {
             plan:
               input.kind === "proposed_plan"
                 ? { ...scope, kind: "proposed_plan", markdown: input.markdown }
-                : { ...scope, kind: "todo_list", steps: [...input.steps] },
+                : { ...scope, ...input, id: planId },
           },
         ],
         ingested: (event) =>

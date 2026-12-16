@@ -517,6 +517,7 @@ const PROMPT_NARROWING_BLOCKING_FILTERS = [
 ] as const satisfies ReadonlyArray<keyof ProjectionRecordFilter>;
 
 export interface ProjectionRecordFilter {
+  readonly activePlansReportedByRun?: RunId;
   readonly providerThreadIds?: ReadonlyArray<ProviderThreadId>;
   /** Only provider threads visible to this thread with pending background tasks. */
   readonly providerThreadsWithPendingBackgroundTasksOnly?: true;
@@ -5916,7 +5917,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : window === undefined
               ? sql<PayloadRow>`
                 SELECT payload_json FROM orchestration_v2_projection_plans
-                WHERE thread_id = ${threadId} ORDER BY plan_id ASC
+                WHERE thread_id = ${threadId}
+                ${
+                  filter?.activePlansReportedByRun === undefined
+                    ? sql``
+                    : sql`
+                  AND status = 'active'
+                  AND COALESCE(json_extract(payload_json, '$.reportedByRunId'), run_id) = ${filter.activePlansReportedByRun}
+                `
+                }
+                ORDER BY plan_id ASC
               `
               : sql<PayloadRow>`
                 SELECT payload_json FROM orchestration_v2_projection_plans AS plan
