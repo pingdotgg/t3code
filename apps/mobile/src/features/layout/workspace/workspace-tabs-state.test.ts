@@ -114,6 +114,11 @@ vi.mock("../../../components/ui/NativeThemeHost.android", () => ({
 vi.mock("../../../state/workspace", () => ({
   useWorkspaceState: () => ({ state: { hasConnections: true } }),
 }));
+vi.mock("../../../state/bot", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { botTargetAtom: Atom.make(null) };
+});
+vi.mock("../../bot/BotFab", () => ({ BotFab: () => null }));
 vi.mock("react-native", () => ({
   BackHandler: {
     addEventListener: (_event: string, listener: () => boolean) => {

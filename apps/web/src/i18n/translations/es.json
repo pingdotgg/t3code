@@ -23487,5 +23487,6 @@
   "5a20ce87f1d5a3b3": ["Abrir el bot (", ["shortcut"], ")"],
   "2bac26b8d2d195af": "Bot",
   "a449b9aed355f5e7": "Escribe al bot",
-  "da9f94b14e21abcb": [["count"], " en cola"]
+  "da9f94b14e21abcb": [["count"], " en cola"],
+  "39e168c4c0b8e593": ["Cerrar el bot (", ["shortcut"], ")"]
 }

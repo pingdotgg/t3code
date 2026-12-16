@@ -130,7 +130,7 @@ function OpenVideoPreviewModal(props: {
       statusBarTranslucent
       navigationBarTranslucent
     >
-      {/* The modal is its own window; the screen it opens from may sit below the bot band. */}
+      {/* The modal is its own window; the screen it opens from may have dropped its top inset. */}
       <SafeAreaProvider style={{ flex: 1 }}>
         <View className="flex-1 bg-black">
           <SafeAreaView edges={["top", "bottom"]} style={{ flex: 1 }}>

@@ -128,7 +128,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
-import { openBotShade } from "../botShade";
+import { openBotPane } from "../botPane";
 import { botTargetAtom } from "../state/bot";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
@@ -1632,12 +1632,12 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:open-bot",
-      searchTerms: ["bot", "assistant", "shade"],
+      searchTerms: ["bot", "assistant", "pane"],
       title: gt`Open bot`,
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "bot.toggle",
       run: async () => {
-        openBotShade(router);
+        openBotPane(router);
       },
     });
   }

@@ -95,7 +95,7 @@ import {
 } from "~/components/ui/empty";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
 import { SidebarInset } from "~/components/ui/sidebar";
-import { isBotShadeOpen } from "~/botShade";
+import { isBotPaneOpen } from "~/botPane";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
@@ -549,7 +549,7 @@ export function IssuesPage() {
     if (
       event.defaultPrevented ||
       isCommandPaletteOpen() ||
-      isBotShadeOpen() ||
+      isBotPaneOpen() ||
       panelSurface === null
     )
       return;

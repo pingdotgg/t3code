@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useLocation, useMatches, useRouter, type AnyRouter } from "@tanstack/react-router";
 
-import { isBotShadeOpen } from "../botShade";
+import { isBotPaneOpen } from "../botPane";
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { isElectron } from "../env";
@@ -41,7 +41,7 @@ import {
   usePanelNavigationSuppression,
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
-import { BotShade } from "./BotShade";
+import { BotPane } from "./BotPane";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
@@ -169,8 +169,8 @@ function registerNavigationHistoryCommands(router: AnyRouter): () => void {
     },
     {
       capture: true,
-      // The bot shade covers the page; going back would leave it.
-      when: (event) => !isKeybindingCaptureTarget(event) && !isBotShadeOpen(),
+      // The bot pane covers the page; going back would leave it.
+      when: (event) => !isKeybindingCaptureTarget(event) && !isBotPaneOpen(),
       context: () => ({
         ...readRoutePanelsOpen(router),
         usagePageOpen: readUsagePageOpen(router),
@@ -246,8 +246,8 @@ function registerThreadUndoCommands(
     {},
     {
       capture: true,
-      // The bot shade owns the keyboard while open, so its composer keeps its own undo.
-      when: () => threadSidebarShown() && !isBotShadeOpen(),
+      // The bot pane owns the keyboard while open, so its composer keeps its own undo.
+      when: () => threadSidebarShown() && !isBotPaneOpen(),
       onKeyDown: (event) => {
         // Cancel a held key's repeats so they cannot fall through to the
         // editor's own undo, even after the last notice is gone.
@@ -514,8 +514,12 @@ export function AppSidebarLayout({
             </Sidebar>
           </>
         ) : null}
-        <ThreadTabMemoryContext value={sidebarTabMemory}>{children}</ThreadTabMemoryContext>
-        <BotShade />
+        {/* A sidebar resize sets --sidebar-width only on release, so the bot pane fills the main
+            column from inside it to follow the sidebar's edge during the drag. */}
+        <div className="relative flex min-w-0 flex-1">
+          <ThreadTabMemoryContext value={sidebarTabMemory}>{children}</ThreadTabMemoryContext>
+          <BotPane />
+        </div>
         <BackgroundThreadAnnouncer />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}

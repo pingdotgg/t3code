@@ -23558,5 +23558,6 @@
   "5a20ce87f1d5a3b3": ["Bot öffnen (", ["shortcut"], ")"],
   "2bac26b8d2d195af": "Bot",
   "a449b9aed355f5e7": "Dem Bot schreiben",
-  "da9f94b14e21abcb": [["count"], " in der Warteschlange"]
+  "da9f94b14e21abcb": [["count"], " in der Warteschlange"],
+  "39e168c4c0b8e593": ["Bot schließen (", ["shortcut"], ")"]
 }

@@ -13,7 +13,7 @@ import { useGT, useMessages } from "gt-react";
 import { BotIcon } from "lucide-react";
 import { memo } from "react";
 
-import { openBotShade, useBotShadeStore } from "../../botShade";
+import { closeBotPane, openBotPane, useBotPaneStore } from "../../botPane";
 import type { MessageResolver } from "../../i18n/messages";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { cn } from "../../lib/utils";
@@ -25,37 +25,57 @@ import { environmentThreadDetails } from "../../state/threads";
 import { liveWorkEntryLabel, timelineEntryStartsResponse } from "../chat/MessagesTimeline.logic";
 import { resolveThreadStatusPill } from "../Sidebar.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SidebarMenuButton, useSidebarMobile } from "../ui/sidebar";
+import { SidebarMenuButton, useSidebar } from "../ui/sidebar";
 import { WorkingDuration } from "./SidebarThreadRow";
 
 // The bot's conversation never ends, so only the tail is read; the current step is always there.
 const ACTIVITY_TURN_ITEM_TAIL = 40;
 
-/** The bot's band at the top of the sidebar: its state at a glance, and the way to its shade. */
+/** The bot's band at the top of the sidebar: its state at a glance, and the way to its pane. */
 export const SidebarBotBand = memo(function SidebarBotBand() {
   const target = useAtomValue(botTargetAtom);
   return target === null ? null : <BotBand target={target} />;
 });
 
-function BotBand({ target }: { readonly target: BotTarget }) {
+export function BotBand({ target }: { readonly target: BotTarget }) {
   const gt = useGT();
   const router = useRouter();
-  const { isMobile, setOpenMobile } = useSidebarMobile();
-  const shadeOpen = useBotShadeStore((state) => state.open);
+  const { isMobile, setOpenMobile, state } = useSidebar();
+  const paneOpen = useBotPaneStore((store) => store.open);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const shortcut = shortcutLabelForCommand(keybindings, "bot.toggle");
   const threadRef = scopeThreadRef(target.environmentId, target.threadId);
   const shell = useQuietThreadShell(threadRef);
-  const label = shortcut ? gt`Open bot (${{ shortcut }})` : gt`Open bot`;
+  // Beside the open pane the button is its tab, which closes it. The mobile sheet only opens it.
+  const joined = paneOpen && !isMobile && state === "expanded";
+  const label = joined
+    ? shortcut
+      ? gt`Close bot (${{ shortcut }})`
+      : gt`Close bot`
+    : shortcut
+      ? gt`Open bot (${{ shortcut }})`
+      : gt`Open bot`;
   return (
-    <div className="pb-1.5 pointer-coarse:pb-4">
+    <div
+      className={cn(
+        "pb-1.5 pointer-coarse:pb-4",
+        // Joined, the button reaches over the sidebar's padding and edge line into the pane.
+        joined && "-mr-[calc(var(--sidebar-content-inset)_+_1px)]",
+      )}
+    >
       <SharedTooltipTrigger
         render={
           <SidebarMenuButton
-            isActive={shadeOpen}
+            variant="pane"
+            isActive={joined}
+            aria-expanded={paneOpen}
             onClick={() => {
+              if (joined) {
+                closeBotPane();
+                return;
+              }
               if (isMobile) setOpenMobile(false);
-              openBotShade(router);
+              openBotPane(router);
             }}
           />
         }

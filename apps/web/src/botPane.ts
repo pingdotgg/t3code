@@ -20,8 +20,8 @@ export type BotThreadCreationFailure =
   | { readonly kind: "no-model" }
   | { readonly kind: "error"; readonly error: unknown };
 
-interface BotShadeState {
-  /** Whether the bot conversation is pulled down over the main pane. It never changes the route. */
+interface BotPaneState {
+  /** Whether the main pane shows the bot conversation over the page. It never changes the route. */
   readonly open: boolean;
   /** The bot thread being created on its machine; a failure stays until the next attempt. */
   readonly creation: {
@@ -30,12 +30,12 @@ interface BotShadeState {
   } | null;
 }
 
-export const useBotShadeStore = create<BotShadeState>(() => ({ open: false, creation: null }));
+export const useBotPaneStore = create<BotPaneState>(() => ({ open: false, creation: null }));
 
-export const isBotShadeOpen = () => useBotShadeStore.getState().open;
+export const isBotPaneOpen = () => useBotPaneStore.getState().open;
 
-export function closeBotShade(): void {
-  useBotShadeStore.setState({ open: false });
+export function closeBotPane(): void {
+  useBotPaneStore.setState({ open: false });
 }
 
 function routeShowsBot(router: AnyRouter, target: BotTarget): boolean {
@@ -47,11 +47,11 @@ function routeShowsBot(router: AnyRouter, target: BotTarget): boolean {
 }
 
 /**
- * Pulls the shade down. A page that already shows the bot keeps it, and its composer takes focus
- * instead, so the bot never has two chats at once. Settings and Usage cover the main pane, so
- * from there the bot opens as its page. False when no machine offers a bot.
+ * Shows the bot in the main pane. A page that already shows the bot keeps it, and its composer
+ * takes focus instead, so the bot never has two chats at once. Settings and Usage cover the main
+ * pane, so from there the bot opens as its page. False when no machine offers a bot.
  */
-export function openBotShade(router: AnyRouter): boolean {
+export function openBotPane(router: AnyRouter): boolean {
   const target = appAtomRegistry.get(botTargetAtom);
   if (target === null) return false;
   if (isAppModalPage(router.state.location.pathname)) {
@@ -62,28 +62,28 @@ export function openBotShade(router: AnyRouter): boolean {
   } else if (routeShowsBot(router, target)) {
     requestWorkspaceFocus({ area: "composer" });
   } else {
-    useBotShadeStore.setState({ open: true });
+    useBotPaneStore.setState({ open: true });
   }
   return true;
 }
 
-export function toggleBotShade(router: AnyRouter): boolean {
-  if (!isBotShadeOpen()) return openBotShade(router);
-  closeBotShade();
+export function toggleBotPane(router: AnyRouter): boolean {
+  if (!isBotPaneOpen()) return openBotPane(router);
+  closeBotPane();
   return true;
 }
 
 /**
- * Going to another page closes the shade, so it never covers the page the user went to. Losing
- * the last bot closes it too, so an open shade always has a bot and the page behind never stays
- * inert under a shade that is not there.
+ * Going to another page closes the pane, so it never covers the page the user went to. Losing
+ * the last bot closes it too, so an open pane always has a bot and the page behind never stays
+ * inert under a pane that is not there.
  */
-export function startBotShadeTracking(router: AnyRouter): () => void {
+export function startBotPaneTracking(router: AnyRouter): () => void {
   const stopRoute = router.subscribe("onBeforeLoad", ({ pathChanged }) => {
-    if (pathChanged) closeBotShade();
+    if (pathChanged) closeBotPane();
   });
   const stopTarget = appAtomRegistry.subscribe(botTargetAtom, (target) => {
-    if (target === null) closeBotShade();
+    if (target === null) closeBotPane();
   });
   return () => {
     stopRoute();
@@ -91,28 +91,28 @@ export function startBotShadeTracking(router: AnyRouter): () => void {
   };
 }
 
-/** Creates the bot thread, empty, the first time its shade opens; an attempt under way is kept. */
+/** Creates the bot thread, empty, the first time its pane opens; an attempt under way is kept. */
 export function createBotThread(target: BotTarget): void {
   const threadKey = scopedThreadKey({
     environmentId: target.environmentId,
     threadId: target.threadId,
   });
-  const current = useBotShadeStore.getState().creation;
+  const current = useBotPaneStore.getState().creation;
   if (current?.threadKey === threadKey && current.failure === null) return;
   const input = botThreadLaunchDefaults(target.environmentId);
   if (input === null) {
-    useBotShadeStore.setState({ creation: { threadKey, failure: { kind: "no-model" } } });
+    useBotPaneStore.setState({ creation: { threadKey, failure: { kind: "no-model" } } });
     return;
   }
-  useBotShadeStore.setState({ creation: { threadKey, failure: null } });
+  useBotPaneStore.setState({ creation: { threadKey, failure: null } });
   void runAtomCommand(
     appAtomRegistry,
     projectEnvironment.ensureBotThread,
     { environmentId: target.environmentId, input },
     { reportFailure: false },
   ).then((result) => {
-    if (useBotShadeStore.getState().creation?.threadKey !== threadKey) return;
-    useBotShadeStore.setState({
+    if (useBotPaneStore.getState().creation?.threadKey !== threadKey) return;
+    useBotPaneStore.setState({
       creation:
         result._tag === "Failure" && !isAtomCommandInterrupted(result)
           ? { threadKey, failure: { kind: "error", error: squashAtomCommandFailure(result) } }

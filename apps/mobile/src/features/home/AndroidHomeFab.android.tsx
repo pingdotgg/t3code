@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { use, useCallback, useRef, useState, type ComponentProps } from "react";
 import {
   useWindowDimensions,
@@ -7,6 +8,8 @@ import {
 } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScrollComposeButton } from "../../components/ScrollComposeButton.android";
+import { botTargetAtom } from "../../state/bot";
+import { BotFab } from "../bot/BotFab";
 import {
   androidHomeFabPosition,
   type AndroidHomeFabLayout as SharedAndroidHomeFabLayout,
@@ -32,6 +35,8 @@ import {
   useAndroidFloatingTabs,
 } from "../settings/appearance/AppearancePreferencesProvider";
 
+const BOT_FAB_GAP = 16;
+
 export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidHomeFabLayout>) {
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const insets = useSafeAreaInsets();
@@ -39,8 +44,9 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   const { fontScale } = useWindowDimensions();
   const [layoutWidth, setLayoutWidth] = useState<number | null>(null);
   const { state } = useWorkspaceState();
+  const botTarget = useAtomValue(botTargetAtom);
   const [expanded, setExpanded] = useState(true);
-  const { scale, fabSize } = useAndroidControlSizing();
+  const { scale, fabSize, iconSize } = useAndroidControlSizing();
   const enabledTabs = useEnabledNavigationTabs();
   const floatingWidth = props.paneWidth ?? layoutWidth;
   const barWidth =
@@ -81,23 +87,42 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     suppressedCount === 0 &&
     (!props.sidebar || floatingTabsEnabled) &&
     state.hasConnections;
-  const showFab = fabActive && !keyboardVisible && floatingWidth !== null;
+  // Where the rail holds New thread instead, the bot button takes the FAB's slot.
+  const botActive = botTarget !== null && active && suppressedCount === 0 && state.hasConnections;
+  const buttonsShown = !keyboardVisible && floatingWidth !== null;
+  const showFab = fabActive && buttonsShown;
   const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
+  const composePosition = floatingTabsEnabled
+    ? floatingTabsComposePosition(insets.bottom, size, props.paneWidth)
+    : fabPosition;
+  const botLift = botActive && fabActive ? size + BOT_FAB_GAP : 0;
+  const botPosition =
+    botLift === 0
+      ? fabPosition
+      : "right" in composePosition
+        ? { right: composePosition.right, bottom: composePosition.bottom + botLift }
+        : {
+            left: composePosition.left + composePosition.width - size,
+            bottom: composePosition.bottom + botLift,
+          };
   const bottomClearance = floatingTabsEnabled
-    ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size
-    : Math.max(workspace?.bottomClearance ?? 0, fabPosition.bottom + size + 16);
+    ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size + botLift
+    : Math.max(workspace?.bottomClearance ?? 0, fabPosition.bottom + size + botLift + 16);
   const context =
-    active && (floatingTabsEnabled || fabActive) && workspace
+    active && (floatingTabsEnabled || fabActive || botActive) && workspace
       ? { ...workspace, bottomClearance }
       : workspace;
   // Floating navigation already reports its row, FAB included, through bottomClearance.
-  const fabTop = fabActive && !floatingTabsEnabled ? fabPosition.bottom + size : undefined;
+  const fabTop =
+    (fabActive || botActive) && !floatingTabsEnabled
+      ? fabPosition.bottom + size + botLift
+      : undefined;
   const contentInsets =
     active && props.reserveSafeAreaBottom
       ? floatingTabsEnabled
         ? { ...insets, bottom: bottomClearance }
-        : fabActive
-          ? { ...insets, bottom: Math.max(insets.bottom, fabPosition.bottom + size) }
+        : fabTop !== undefined
+          ? { ...insets, bottom: Math.max(insets.bottom, fabTop) }
           : insets
       : insets;
 
@@ -121,12 +146,11 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
           expanded={floatingTabsEnabled ? false : expanded}
           onPress={props.onStartNewTask}
           className="absolute"
-          style={
-            floatingTabsEnabled
-              ? floatingTabsComposePosition(insets.bottom, size, props.paneWidth)
-              : fabPosition
-          }
+          style={composePosition}
         />
+      ) : null}
+      {botActive && buttonsShown ? (
+        <BotFab target={botTarget} size={size} iconSize={iconSize} style={botPosition} />
       ) : null}
     </View>
   );
