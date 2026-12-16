@@ -6,6 +6,7 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { createRef } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -67,12 +68,22 @@ describe("HtmlRenderDocument", () => {
     const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
     const onClose = vi.fn();
+    const frameRef = createRef<HTMLIFrameElement>();
     await using _screen = await render(
       <HtmlRenderDialog
-        src={src}
         htmlRender={{ attachmentId: "report", title: "Report", height: 300 }}
+        contentHeight={undefined}
+        frameRef={frameRef}
         onClose={onClose}
-      />,
+      >
+        <HtmlRenderDocument
+          frameRef={frameRef}
+          src={src}
+          title="Report"
+          className="block size-full"
+          onUnhandledEscape={onClose}
+        />
+      </HtmlRenderDialog>,
     );
 
     const frame = page.getByRole("dialog").getByTitle("Report");
