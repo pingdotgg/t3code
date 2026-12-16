@@ -90,6 +90,7 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ExecutionNode,
   ModelSelection,
+  OrchestrationV2PendingBackgroundTask,
   OrchestrationV2PlanArtifact,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderFailure,
@@ -436,6 +437,7 @@ export const CodexProviderCapabilities = {
     emitsToolOutput: true,
     supportsMcpTools: true,
     supportsDynamicToolCallbacks: true,
+    supportsBackgroundWait: true,
   },
   approvals: {
     supportsCommandApproval: true,
@@ -3559,6 +3561,48 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
          * items mid-flight (no item/completed). Emit terminal turn items before
          * turn.terminal so the projection never keeps a forever-running command card.
          */
+        // Codex reports background terminals only as command items, so the ones the agent waits
+        // on are published on the root provider thread until they end.
+        const awaitedCommands = new Map<
+          string,
+          { readonly nativeThreadId: string; readonly task: OrchestrationV2PendingBackgroundTask }
+        >();
+        const publishAwaitedCommands = Effect.fnUntraced(function* (nativeThreadId: string) {
+          const providerThread = rootProviderThreads.get(nativeThreadId);
+          if (providerThread === undefined) return;
+          const updated: OrchestrationV2ProviderThread = {
+            ...providerThread,
+            pendingBackgroundTasks: [...awaitedCommands.values()].flatMap((awaited) =>
+              awaited.nativeThreadId === nativeThreadId ? [awaited.task] : [],
+            ),
+            updatedAt: yield* DateTime.now,
+          };
+          rootProviderThreads.set(nativeThreadId, updated);
+          const turnRunning = [...(yield* Ref.get(activeTurns)).values()].some(
+            (context) =>
+              context.subagent === null &&
+              context.providerThread.nativeThreadRef?.nativeId === nativeThreadId,
+          );
+          yield* emitProviderEvent({
+            type: "provider_thread.updated",
+            driver: CODEX_PROVIDER,
+            providerThread: updated,
+            // No run reads this stream between turns, so the session stores the snapshot itself.
+            ...(turnRunning ? {} : { sessionScoped: true }),
+          });
+        });
+        const releaseAwaitedCommands = Effect.fnUntraced(function* (itemIds: Iterable<string>) {
+          const nativeThreadIds = new Set<string>();
+          for (const itemId of itemIds) {
+            const awaited = awaitedCommands.get(itemId);
+            if (awaited === undefined) continue;
+            awaitedCommands.delete(itemId);
+            nativeThreadIds.add(awaited.nativeThreadId);
+          }
+          for (const nativeThreadId of nativeThreadIds)
+            yield* publishAwaitedCommands(nativeThreadId);
+        });
+
         const terminalizeRunningCommandItems = Effect.fn(
           "CodexAdapter.terminalizeRunningCommandItems",
         )(function* (
@@ -3632,6 +3676,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               turnItem,
             });
           }
+          yield* releaseAwaitedCommands(only ?? [...items.values()].map((tracked) => tracked.id));
         });
 
         const terminateBackgroundTerminal = Effect.fn("CodexAdapter.terminateBackgroundTerminal")(
@@ -6770,6 +6815,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ...artifacts,
                   sessionScoped: settledUnknown,
                 });
+                yield* releaseAwaitedCommands([item.id]);
                 if (
                   settled &&
                   context.subagent === null &&
@@ -9714,6 +9760,52 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 return true;
             }
             return false;
+          }),
+          awaitBackgroundTasks: Effect.fn("CodexAdapter.awaitBackgroundTasks")(function* ({
+            providerThread,
+            taskIds,
+            awaited,
+            needsUserAction,
+          }) {
+            const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+            if (nativeThreadId == null) return { matched: [] };
+            const turns = [
+              ...(yield* Ref.get(activeTurns)).values(),
+              ...(yield* Ref.get(settledTurns)).values(),
+            ];
+            const running = yield* Ref.get(runningCommandItemsByTurn);
+            const commands = turns.flatMap((context) =>
+              context.subagent === null &&
+              context.providerThread.nativeThreadRef?.nativeId === nativeThreadId
+                ? [...(running.get(context.nativeTurnId)?.values() ?? [])]
+                : [],
+            );
+            // The agent sees a command's process id as its session id; either names it.
+            const matched = [...new Set(taskIds)].filter((taskId) => {
+              const command = commands.find(
+                (candidate) => candidate.id === taskId || candidate.processId === taskId,
+              );
+              if (command === undefined) return false;
+              if (!awaited) {
+                awaitedCommands.delete(command.id);
+                return true;
+              }
+              const description = command.command.trim();
+              awaitedCommands.set(command.id, {
+                nativeThreadId,
+                task: {
+                  taskId: command.id,
+                  kind: "command",
+                  command: command.command,
+                  ...(description.length === 0 ? {} : { description }),
+                  awaited: true,
+                  ...(needsUserAction === true ? { needsUserAction: true } : {}),
+                },
+              });
+              return true;
+            });
+            if (matched.length > 0) yield* publishAwaitedCommands(nativeThreadId);
+            return { matched };
           }),
           ensureThread: (threadInput) =>
             rejectIfRetired.pipe(

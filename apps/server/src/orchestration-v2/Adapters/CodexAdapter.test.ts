@@ -58,6 +58,7 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -4699,6 +4700,58 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
           awaited: true,
         }),
         { matched: [taskId] },
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("holds the thread on an awaited background command until it finishes", () =>
+    Effect.gen(function* () {
+      const releaseCmd = yield* Deferred.make<void>();
+      const { harness, thread, continuationSignal } = yield* openCodexHarness({
+        scenario: "codex-bg-await-release",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const emit = (status: "inProgress" | "completed") =>
+                controller.emitCommand({
+                  threadId,
+                  turnId,
+                  id: "bg-cmd",
+                  command: BG_COMMAND,
+                  processId: "4242",
+                  status,
+                  ...(status === "completed" ? { aggregatedOutput: "CODEX_BG_WAKE_DONE\n" } : {}),
+                });
+              yield* emit("inProgress");
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              yield* controller.schedule(
+                Deferred.await(releaseCmd).pipe(Effect.andThen(emit("completed"))),
+              );
+            }),
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/backgroundTerminals/list"
+              ? Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null })
+              : fallback(),
+        },
+      });
+      yield* thread.turn("Run the tests in the background and wait for the result.");
+      // The agent names the command by the session id Codex shows it.
+      assert.deepEqual(
+        yield* harness.session.awaitBackgroundTasks!({
+          providerThread: thread.currentProviderThread(),
+          taskIds: ["4242"],
+          awaited: true,
+        }),
+        { matched: ["4242"] },
+      );
+      yield* harness.awaitEventOf("provider_thread.updated", (e) =>
+        backgroundWorkHoldsCompletion(e.providerThread.pendingBackgroundTasks ?? []),
+      );
+      yield* Deferred.succeed(releaseCmd, undefined);
+      yield* Queue.take(continuationSignal);
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.pendingBackgroundTasks?.length === 0,
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
