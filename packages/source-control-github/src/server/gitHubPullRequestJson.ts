@@ -84,6 +84,7 @@ import type {
   ConversationComment,
   ConversationThreads,
   ConversationThreadComments,
+  GitActor,
   PullRequestConversation,
   ReactionGroup,
   ReviewDismissals,
@@ -467,24 +468,25 @@ function toRequestedTeam(raw: object | null | undefined): PullRequestActor | nul
 }
 
 function toCommitActor(raw: {
+  readonly avatarUrl: string | null;
   readonly email?: string | null | undefined;
   readonly login?: string | null | undefined;
   readonly name?: string | null | undefined;
 }): PullRequestActor | null {
   // Unlinked commit signatures have no login; preserve name/email so co-authors remain visible.
   const login = trimmed(raw.login) ?? trimmed(raw.name) ?? trimmed(raw.email);
-  return login === null ? null : { login, name: trimmed(raw.name), avatarUrl: null };
+  return login === null ? null : { login, name: trimmed(raw.name), avatarUrl: raw.avatarUrl };
 }
 
-function toGraphqlCommitActor(raw: {
-  readonly name?: string | null | undefined;
-  readonly avatarUrl?: string | null | undefined;
-  readonly user?: { readonly login?: string | null | undefined } | null | undefined;
-}): PullRequestActor | null {
+function toGraphqlCommitActor(raw: GitActor): PullRequestActor | null {
   const login = trimmed(raw.user?.login) ?? trimmed(raw.name);
   return login === null
     ? null
-    : { login, name: trimmed(raw.name), avatarUrl: trimmed(raw.avatarUrl) };
+    : {
+        login,
+        name: trimmed(raw.name),
+        avatarUrl: trimmed(raw.user?.avatarUrl) ?? trimmed(raw.avatarUrl),
+      };
 }
 
 function toState(raw: {
@@ -1332,6 +1334,10 @@ export function toPullRequestActivityPage(
               authors: nodesOf(commit.authors).map((author) => ({
                 ...author,
                 login: author.user?.login ?? null,
+                avatarUrl:
+                  author.user && author.user.login === pr.author?.login
+                    ? trimmed(pr.author.avatarUrl)
+                    : null,
               })),
             })),
           ),
