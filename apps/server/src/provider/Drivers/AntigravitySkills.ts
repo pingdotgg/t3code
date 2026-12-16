@@ -185,11 +185,13 @@ const readAntigravityPluginManifest = Effect.fn("readAntigravityPluginManifest")
     const decoded = decodePluginManifest(raw.replace(/^\uFEFF/, ""));
     if (decoded._tag === "None") return undefined;
     const { disabled, $schema, skills } = decoded.value;
-    const skillPaths =
-      typeof $schema === "string" && $schema.startsWith(AGENT_PLUGINS_SCHEMA_PREFIX)
-        ? []
-        : (skills ?? []);
-    return { disabled: disabled === true, skillPaths };
+    const agentPlugins =
+      typeof $schema === "string" && $schema.startsWith(AGENT_PLUGINS_SCHEMA_PREFIX);
+    return {
+      disabled: disabled === true,
+      agentPlugins,
+      skillPaths: agentPlugins ? [] : (skills ?? []),
+    };
   }
   return undefined;
 });
@@ -225,6 +227,7 @@ export const readAntigravityPluginDirectoryLink = Effect.fn("readAntigravityPlug
 interface AntigravityPluginEntry {
   readonly directory: string;
   readonly disabledByDefault: boolean;
+  readonly agentPlugins: boolean;
   readonly skillPaths: ReadonlyArray<string>;
 }
 
@@ -278,6 +281,7 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
     plugins.set(name, {
       directory,
       disabledByDefault: manifest.disabled,
+      agentPlugins: manifest.agentPlugins,
       skillPaths: manifest.skillPaths,
     });
   }
@@ -344,7 +348,7 @@ export const readAntigravityPlugins = Effect.fn("readAntigravityPlugins")(functi
   );
   return [...plugins]
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-    .map(([name, { directory, skillPaths }]) => ({ name, directory, skillPaths }));
+    .map(([name, plugin]) => ({ name, ...plugin }));
 });
 
 type ParseYamlDocument = typeof import("yaml").parse;
