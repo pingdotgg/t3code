@@ -11,6 +11,7 @@ import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contrac
 import { useEffect, useState, type ReactNode, type Ref } from "react";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
 import {
   buildDiffReviewComment,
@@ -42,6 +43,81 @@ type DiffCommentLineAnnotation = DiffLineAnnotation<DiffCommentAnnotationGroup>;
 export type AnnotatableCodeViewHandle = CodeViewHandle<DiffCommentAnnotationGroup, undefined>;
 const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
 const EMPTY_ANNOTATIONS: DiffCommentLineAnnotation[] = [];
+
+interface DraftTextStore {
+  readonly get: (entryId: string) => string;
+  readonly set: (entryId: string, text: string) => void;
+  readonly clear: (entryId?: string) => void;
+}
+
+function createDraftTextStore(): DraftTextStore {
+  let activeId: string | null = null;
+  let activeText = "";
+  return {
+    get: (entryId) => (activeId === entryId ? activeText : ""),
+    set: (entryId, text) => {
+      activeId = entryId;
+      activeText = text;
+    },
+    clear: (entryId) => {
+      if (entryId === undefined || activeId === entryId) {
+        activeId = null;
+        activeText = "";
+      }
+    },
+  };
+}
+
+interface DiffCommentDraftComposerProps {
+  readonly entryId: string;
+  readonly draftTextStore: DraftTextStore;
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly projectId?: ProjectId | null | undefined;
+  readonly ownerKey: string;
+  readonly rangeLabel: string;
+  readonly onCancel: (entryId: string) => void;
+  readonly onSubmit: (entryId: string, text: string) => void;
+}
+
+function DiffCommentDraftComposer({
+  entryId,
+  draftTextStore,
+  environmentId,
+  projectId,
+  ownerKey,
+  rangeLabel,
+  onCancel,
+  onSubmit,
+}: DiffCommentDraftComposerProps) {
+  const gt = useGT();
+  const [text, setText] = useState(() => draftTextStore.get(entryId));
+  const handleTextChange = (nextText: string) => {
+    draftTextStore.set(entryId, nextText);
+    setText(nextText);
+  };
+  return (
+    <DiffCommentAnnotation
+      environmentId={environmentId}
+      projectId={projectId}
+      ownerKey={ownerKey}
+      kind="draft"
+      rangeLabel={rangeLabel}
+      text={text}
+      onTextChange={handleTextChange}
+      onCancel={() => onCancel(entryId)}
+      onComment={(submittedText) => onSubmit(entryId, submittedText)}
+      onDelete={() => onCancel(entryId)}
+      secondaryAction={{
+        label: gt({
+          context: "verb, quotes selected code into the prompt",
+        })`Quote`,
+        icon: <QuoteIcon className="size-3" aria-hidden="true" />,
+        allowEmpty: true,
+        onAction: (submittedText) => onSubmit(entryId, submittedText),
+      }}
+    />
+  );
+}
 
 function annotationSide(range: SelectedLineRange): AnnotationSide {
   return (range.endSide ?? range.side) === "deletions" ? "deletions" : "additions";
@@ -156,7 +232,7 @@ export function AnnotatableCodeView({
     fileVersion: number;
     comment: ReviewCommentContext;
   } | null>(null);
-  const [draftText, setDraftText] = useState("");
+  const [draftTextStore] = useState(createDraftTextStore);
 
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
   const selectedFileDiff = selectedLines ? filesByKey.get(selectedLines.id)?.fileDiff : undefined;
@@ -182,7 +258,6 @@ export function AnnotatableCodeView({
     )
   ) {
     setDraft(null);
-    setDraftText("");
     setSelectedLines(null);
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft store; a refreshed diff moves the lines they quote, so their label and excerpt follow
@@ -299,20 +374,22 @@ export function AnnotatableCodeView({
   const removeEntry = (entryId: string) => {
     setSelectedLines(null);
     if (draft?.comment.id === entryId) {
+      draftTextStore.clear(entryId);
       setDraft(null);
-      setDraftText("");
     } else {
       removeReviewComment(composerDraftTarget, entryId);
     }
   };
+  const removeEntryStable = useStableCallback(removeEntry);
 
   const submitEntry = (entryId: string, text: string) => {
     if (draft?.comment.id !== entryId) return;
+    draftTextStore.clear(entryId);
     addReviewComment(composerDraftTarget, { ...draft.comment, text: text.trim() });
     setSelectedLines(null);
     setDraft(null);
-    setDraftText("");
   };
+  const submitEntryStable = useStableCallback(submitEntry);
 
   const beginComment = (range: SelectedLineRange | null, context: DiffSelectionContext) => {
     if (!range) return;
@@ -331,7 +408,7 @@ export function AnnotatableCodeView({
       text: "",
     });
     if (!comment) return;
-    setDraftText("");
+    draftTextStore.clear();
     setDraft({
       fileKey: item.id,
       filePath,
@@ -383,26 +460,43 @@ export function AnnotatableCodeView({
           <div
             className={hasDraft ? "py-1" : "divide-y divide-border/30 border-y border-border/30"}
           >
-            {annotation.metadata.entries.map((entry) => (
-              <DiffCommentAnnotation
-                key={entry.id}
-                environmentId={environmentId}
-                projectId={projectId}
-                ownerKey={JSON.stringify([
-                  environmentId,
-                  composerDraftTarget,
-                  codeViewKey,
-                  entry.id,
-                ])}
-                kind={entry.kind}
-                rangeLabel={entry.rangeLabel}
-                text={entry.kind === "draft" ? draftText : entry.text}
-                onTextChange={setDraftText}
-                onCancel={() => removeEntry(entry.id)}
-                onComment={(text) => submitEntry(entry.id, text)}
-                onDelete={() => removeEntry(entry.id)}
-              />
-            ))}
+            {annotation.metadata.entries.map((entry) => {
+              const ownerKey = JSON.stringify([
+                environmentId,
+                composerDraftTarget,
+                codeViewKey,
+                entry.id,
+              ]);
+              if (entry.kind === "draft") {
+                return (
+                  <DiffCommentDraftComposer
+                    key={entry.id}
+                    entryId={entry.id}
+                    draftTextStore={draftTextStore}
+                    environmentId={environmentId}
+                    projectId={projectId}
+                    ownerKey={ownerKey}
+                    rangeLabel={entry.rangeLabel}
+                    onCancel={removeEntryStable}
+                    onSubmit={submitEntryStable}
+                  />
+                );
+              }
+              return (
+                <DiffCommentAnnotation
+                  key={entry.id}
+                  environmentId={environmentId}
+                  projectId={projectId}
+                  ownerKey={ownerKey}
+                  kind="comment"
+                  rangeLabel={entry.rangeLabel}
+                  text={entry.text}
+                  onCancel={() => removeEntryStable(entry.id)}
+                  onComment={(text) => submitEntryStable(entry.id, text)}
+                  onDelete={() => removeEntryStable(entry.id)}
+                />
+              );
+            })}
           </div>
         );
       }}
