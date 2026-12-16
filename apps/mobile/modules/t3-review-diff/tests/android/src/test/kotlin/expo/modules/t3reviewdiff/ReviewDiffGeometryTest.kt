@@ -337,7 +337,7 @@ class ReviewDiffGeometryTest {
     try {
       // Drive the production collapse path from its full decoded payload boundary.
       parent.javaClass.getDeclaredField("rows").apply { isAccessible = true }.set(parent, input)
-      call(parent, "rebuildVisibleRows")
+      call(parent, "rebuildVisibleRows", null)
       for (wrap in listOf(false, true)) {
         parent.setStyleJson("{\"wordWrap\":$wrap}")
         reference.setStyleJson("{\"wordWrap\":$wrap}")
@@ -466,7 +466,7 @@ class ReviewDiffGeometryTest {
     return constructor.newInstance(id, enumValue)
   }
 
-  private fun call(target: Any, name: String, vararg args: Any): Any? = target.javaClass
+  private fun call(target: Any, name: String, vararg args: Any?): Any? = target.javaClass
     .declaredMethods.single { it.name == name && it.parameterCount == args.size }
     .apply { isAccessible = true }.invoke(target, *args)
 
