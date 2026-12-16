@@ -69,6 +69,7 @@ import {
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
+import { cacheSuccessfulEffect } from "../SuccessfulEffectCache.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
@@ -194,7 +195,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
     const adapterContext = yield* Effect.context<ClaudeDriverEnv | Scope.Scope>();
-    const loadOrchestrationAdapter = yield* Effect.cached(
+    const loadOrchestrationAdapter = yield* cacheSuccessfulEffect(
       Effect.gen(function* () {
         const adapterModule = yield* Effect.promise(
           () => import("../../orchestration-v2/Adapters/ClaudeAdapter.ts"),

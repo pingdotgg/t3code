@@ -18,7 +18,7 @@ export const makeLazyProviderAdapter = (input: {
   readonly requiresInstallationWhileRunning?: boolean;
   readonly viewedIdlePolicy?: () => ProviderAdapter.ViewedIdlePolicy;
   readonly hasNeedsOwnTurn?: boolean;
-  /** `Effect.cached` is itself effectful, so callers pass the memoized effect it returns. */
+  /** Callers pass the memoized load effect because cache construction is itself effectful. */
   readonly load: Effect.Effect<ProviderAdapter.ProviderAdapter["Service"], unknown>;
 }): ProviderAdapter.ProviderAdapter["Service"] => {
   const loadAs = (

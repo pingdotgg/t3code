@@ -19,6 +19,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { cacheSuccessfulEffect } from "./SuccessfulEffectCache.ts";
 
 export type ProviderOrchestrationAdapterInfrastructure =
   | ClaudeAgentSdkQueryRunner
@@ -77,7 +78,7 @@ const layerClaudeQueryRunner = Layer.effect(
       | ProviderEventLoggers.ProviderEventLoggers
       | Scope.Scope
     >();
-    const loadContext = yield* Effect.cached(
+    const loadContext = yield* cacheSuccessfulEffect(
       Effect.promise(() => import("../orchestration-v2/Adapters/ClaudeAdapter.ts")).pipe(
         Effect.flatMap((adapterModule) => Layer.build(adapterModule.layerQueryRunner)),
         Effect.provide(runnerServices),
@@ -117,7 +118,7 @@ const layerCodexAppServerClientFactory = Layer.effect(
       | ProviderEventLoggers.ProviderEventLoggers
       | Scope.Scope
     >();
-    const loadContext = yield* Effect.cached(
+    const loadContext = yield* cacheSuccessfulEffect(
       Effect.promise(() => import("../orchestration-v2/Adapters/CodexAdapter.ts")).pipe(
         Effect.flatMap((adapterModule) => Layer.build(adapterModule.layerAppServerClientFactory)),
         Effect.provide(factoryServices),

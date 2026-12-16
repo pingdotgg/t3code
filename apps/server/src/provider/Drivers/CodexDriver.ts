@@ -80,6 +80,7 @@ import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { cacheSuccessfulEffect } from "../SuccessfulEffectCache.ts";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -289,7 +290,7 @@ export const CodexDriver: ProviderDriver<
       );
 
     const adapterContext = yield* Effect.context<CodexDriverEnv | Scope.Scope>();
-    const loadOrchestrationAdapter = yield* Effect.cached(
+    const loadOrchestrationAdapter = yield* cacheSuccessfulEffect(
       Effect.gen(function* () {
         const adapterModule = yield* Effect.promise(
           () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),

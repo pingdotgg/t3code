@@ -42,6 +42,7 @@ import {
 import { codexContinuationIdentity } from "./CodexHomeLayout.ts";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { HttpClient } from "effect/http";
+import { cacheSuccessfulEffect } from "../SuccessfulEffectCache.ts";
 const DRIVER = ProviderDriverKind.make("codex");
 const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
   "downloading",
@@ -343,7 +344,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   // already wraps openSession in withAccess, so resolve without re-entering it.
   const models = snapshot.getSnapshot.pipe(Effect.map((value) => value.models));
   const adapterContext = yield* Effect.context<CodexAdapterDriverEnv | Scope.Scope>();
-  const loadOrchestrationAdapter = yield* Effect.cached(
+  const loadOrchestrationAdapter = yield* cacheSuccessfulEffect(
     Effect.gen(function* () {
       const adapterModule = yield* Effect.promise(
         () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),

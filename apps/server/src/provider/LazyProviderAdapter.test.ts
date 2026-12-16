@@ -10,6 +10,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as Effect from "effect/Effect";
 
 import { makeLazyProviderAdapter } from "./LazyProviderAdapter.ts";
+import { cacheSuccessfulEffect } from "./SuccessfulEffectCache.ts";
 
 const instanceId = ProviderInstanceId.make("lazy-provider-test");
 const driver = ProviderDriverKind.make("lazyProviderTest");
@@ -29,7 +30,7 @@ describe("LazyProviderAdapter", () => {
   it.effect("constructs the provider runtime once, on first use", () =>
     Effect.gen(function* () {
       let loads = 0;
-      const load = yield* Effect.cached(
+      const load = yield* cacheSuccessfulEffect(
         Effect.sync(() => {
           loads += 1;
           return makeConcreteAdapter({
@@ -63,6 +64,41 @@ describe("LazyProviderAdapter", () => {
         true,
       );
       assert.strictEqual(loads, 1);
+    }),
+  );
+
+  it.effect("retries provider runtime construction after a failure", () =>
+    Effect.gen(function* () {
+      let loads = 0;
+      const load = yield* cacheSuccessfulEffect(
+        Effect.suspend(() => {
+          loads += 1;
+          return loads === 1
+            ? Effect.fail("temporary construction failure")
+            : Effect.succeed(makeConcreteAdapter());
+        }),
+      );
+      const adapter = makeLazyProviderAdapter({
+        instanceId,
+        driver,
+        hasNeedsOwnTurn: true,
+        load,
+      });
+      const needsOwnTurn = adapter.needsOwnTurn;
+      if (needsOwnTurn === undefined) return assert.fail("needsOwnTurn is missing");
+      const turnInput = {
+        text: "continue",
+        providerThreadId: ProviderThreadId.make("provider-thread"),
+      };
+
+      const failure = yield* needsOwnTurn(turnInput).pipe(Effect.flip);
+      assert.instanceOf(failure, ProviderAdapter.ProviderAdapterProtocolError);
+      assert.strictEqual(loads, 1);
+
+      assert.strictEqual(yield* needsOwnTurn(turnInput), false);
+      assert.strictEqual(loads, 2);
+      assert.strictEqual(yield* needsOwnTurn(turnInput), false);
+      assert.strictEqual(loads, 2);
     }),
   );
 
