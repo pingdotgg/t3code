@@ -833,7 +833,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       /**
        * Muse's own list decides which of a finished turn's tool calls still run. It is read
        * before the turn's terminal so the roster is right when the run settles. An unreadable
-       * list changes nothing: it can neither confirm new work nor show that a monitor ended.
+       * list cannot show that a monitor ended, and keeps the calls Muse marked `background` or
+       * the agent waits on, until a readable list or Stop settles them.
        */
       const refreshBackgroundTasks = Effect.fnUntraced(function* (turn: ActiveTurn) {
         if (backgroundTasks.size === 0 && ![...turn.items.values()].some(mayOutlive)) {
@@ -854,18 +855,24 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             ),
           ),
         );
-        if (Option.isNone(listed)) return;
-        const running = new Set(
-          listed.value.tasks.flatMap((task) => (task.status === "inProgress" ? [task.taskId] : [])),
+        const running = Option.map(
+          listed,
+          ({ tasks }) =>
+            new Set(tasks.flatMap((task) => (task.status === "inProgress" ? [task.taskId] : []))),
         );
+        const outlives = (item: MuseItem) =>
+          Option.isSome(running)
+            ? running.value.has(item.itemId)
+            : item.background === true || awaitedTasks.has(item.itemId);
         let changed = false;
-        for (const [taskId, task] of backgroundTasks)
-          if (task.kind === "monitor" && !running.has(taskId)) {
-            changed = true;
-            backgroundTasks.delete(taskId);
-          }
+        if (Option.isSome(running))
+          for (const [taskId, task] of backgroundTasks)
+            if (task.kind === "monitor" && !running.value.has(taskId)) {
+              changed = true;
+              backgroundTasks.delete(taskId);
+            }
         for (const item of turn.items.values())
-          if (mayOutlive(item) && running.has(item.itemId) && !backgroundTasks.has(item.itemId)) {
+          if (mayOutlive(item) && outlives(item) && !backgroundTasks.has(item.itemId)) {
             changed = true;
             backgroundTasks.set(item.itemId, {
               kind: item.status === "inProgress" ? "command" : "monitor",

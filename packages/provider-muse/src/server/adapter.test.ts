@@ -1245,7 +1245,7 @@ describe("MuseAdapter", () => {
         awaited: true,
       });
       assert.deepStrictEqual(marked.matched, ["mon-1"]);
-      fake.queueResponse("task/list", runningTasks("mon-1"));
+      fake.queueResponse("task/list", new Error("task/list unavailable"));
       yield* fake.emit("turn/completed", { turnId: first.nativeId, terminal: "completed" });
       yield* first.turn.awaitTerminal();
       const monitor = [
@@ -1260,8 +1260,10 @@ describe("MuseAdapter", () => {
         harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks;
       assert.deepStrictEqual(roster(), monitor);
 
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
       const second = yield* startTurn(thread, fake);
-      fake.queueResponse("task/list", new Error("task/list unavailable"));
+      fake.queueResponse("task/list", runningTasks("mon-1"));
       yield* fake.emit("turn/completed", { turnId: second.nativeId, terminal: "completed" });
       yield* second.turn.awaitTerminal();
       assert.deepStrictEqual(roster(), monitor);
