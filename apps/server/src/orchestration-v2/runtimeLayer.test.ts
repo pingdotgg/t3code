@@ -31,6 +31,7 @@ import {
   CheckpointId,
   CheckpointRef,
   CommandId,
+  ComposerContextId,
   EnvironmentId,
   EventId,
   MessageId,
@@ -67,6 +68,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -3398,6 +3400,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         ThreadId.make("lifecycle-sleeper-20"),
       )).thread;
       const subagentId = ThreadId.make("lifecycle-sleeper-subagent");
+      const subagentRunId = RunId.make("lifecycle-sleeper-subagent-run");
       yield* (yield* EventSink.EventSinkV2).write({
         events: [
           {
@@ -3417,8 +3420,44 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               },
             },
           },
+          {
+            id: EventId.make("lifecycle-sleeper-subagent-run"),
+            type: "run.created",
+            threadId: subagentId,
+            runId: subagentRunId,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              id: subagentRunId,
+              threadId: subagentId,
+              ordinal: 1,
+              providerInstanceId: modelSelection.instanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("lifecycle-sleeper-subagent-message"),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: yield* DateTime.now,
+              startedAt: yield* DateTime.now,
+              completedAt: yield* DateTime.now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
         ],
       });
+      // Nor does a fork of it join that stale group.
+      const subagentForkId = ThreadId.make("lifecycle-sleeper-subagent-fork");
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("lifecycle-sleeper-subagent-fork"),
+        sourceThreadId: subagentId,
+        targetThreadId: subagentForkId,
+        sourcePoint: { type: "run", runId: subagentRunId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      assert.isNull((yield* orchestrator.getThreadProjection(subagentForkId)).thread.group ?? null);
       const joinerId = ThreadId.make("lifecycle-joiner");
       yield* orchestrator.dispatch({
         ...create,
@@ -3755,6 +3794,114 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.thread.settledOverride, "settled");
     }),
+  );
+
+  it.effect.each(["blank", "chip"] as const)(
+    "titles a voice-only thread again once its first turn completes (%s text)",
+    (text) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make(`runtime-layer-voice-title-${text}`);
+        const recording = {
+          type: "file" as const,
+          id: createAttachmentId(threadId)!,
+          name: "recording-1734300000000.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 32_044,
+        };
+        const chip = {
+          kind: "file" as const,
+          contextId: ComposerContextId.make(`file_${recording.id}`),
+          label: "Voice",
+        };
+
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`runtime-layer-voice-title-${text}-create`),
+          threadId,
+          projectId: ProjectId.make(`runtime-layer-voice-title-${text}-project`),
+          title: "New thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: "/tmp/runtime-layer-voice-title",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`runtime-layer-voice-title-${text}-message`),
+          threadId,
+          messageId: MessageId.make(`runtime-layer-voice-title-${text}-message`),
+          titleSeed: "Voice",
+          ...(text === "blank"
+            ? { text: "" }
+            : {
+                text: formatComposerContextReference(chip),
+                context: {
+                  version: 1,
+                  records: [
+                    {
+                      ...chip,
+                      version: 1,
+                      attachmentId: recording.id,
+                      name: recording.name,
+                      mimeType: recording.mimeType,
+                      sizeBytes: recording.sizeBytes,
+                    },
+                  ],
+                },
+              }),
+          attachments: [recording],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
+        if (run === undefined) return yield* Effect.die(new Error("Run missing."));
+        const requestId = `command:voice-thread-title:${run.id}`;
+
+        const retitled = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: 0,
+            eventType: "thread.metadata-updated",
+          })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "thread.metadata-updated" &&
+                stored.event.payload.titleRegeneration?.requestId === requestId,
+            ),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          commandId: CommandId.make(`runtime-layer-voice-title-${text}-completed`),
+          events: [
+            {
+              id: EventId.make(`runtime-layer-voice-title-${text}-completed`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+        yield* Fiber.join(retitled);
+
+        const effect = yield* effectOutbox.get(`effect:${requestId}:thread-title.generate`);
+        assert.deepEqual(Option.getOrUndefined(effect)?.request, {
+          type: "thread-title.generate",
+          kind: { type: "regenerate" },
+        });
+      }),
   );
 
   // An unsettle on an already active thread keeps its unsettledAt, so only its event shows it.

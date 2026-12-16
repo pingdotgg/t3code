@@ -52,7 +52,10 @@ const JOINER = /(?<=[\p{L}\p{M}])[\u200C\u200D](?=[\p{L}\p{M}])/u.source;
 // A bare path keeps ’ between letters or digits, as in `docs/team’s-notes.md`.
 const BARE_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._$+@-]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}])|${JOINER})`;
 // GNU Make starts a fatal diagnostic with the file and line, e.g. `Makefile:2: *** missing separator`.
-const MAKE_LOCATION = String.raw`^(?:GNUmakefile|[Mm]akefile|${BARE_CHAR}+\.mk):\d+(?=: \*{3} )`;
+// A failed recipe names it in brackets, e.g. `make: *** [Makefile:2: all] Error 1`; a sub-make's
+// `make[1]:` names a makefile in the folder it entered, so it stays unlinked.
+const MAKE_FILE = String.raw`(?:GNUmakefile|[Mm]akefile|${BARE_CHAR}+\.mk):\d+`;
+const MAKE_LOCATION = String.raw`(?:^${MAKE_FILE}(?=: \*{3} )|(?<=^g?make: (?:\*{3} )?\[)${MAKE_FILE}(?=: ))`;
 // Perl's `die` and `warn` name a script or module without a slash, e.g. `Died at app.pl line 3.`.
 const PERL_LOCATION = String.raw`(?<=\bat )${BARE_CHAR}+\.(?:p[lm]|t)(?= line \d+[.,])`;
 // GNU sed names a `-f` script as given, e.g. `sed: file fix.sed line 2: unknown option to s`.
@@ -61,6 +64,12 @@ const SED_LOCATION = String.raw`(?<=^sed: file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\
 const AWK_LOCATION = String.raw`(?<=^[gm]?awk: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?::\d+(?=: )|(?=: line \d+:))`;
 // glibc names a failed `assert`'s source as compiled, after the program, e.g. `app: main.c:12: main: Assertion `x' failed.`.
 const GLIBC_ASSERT_LOCATION = String.raw`(?<=^[^\s:]+: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:[^\x60]+: )?Assertion \x60.+' failed\.$)`;
+// gcc and clang name each including file as compiled, e.g. `In file included from main.c:1:` and
+// gcc's `                 from main.c:1:` under it.
+const INCLUDE_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^(?:In file included | {17})from )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=[:,]$)`,
+  "u",
+);
 // macOS `assert` and Swift runtime errors name the source as compiled, e.g. `..., file main.c, line 12.`.
 const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
@@ -531,12 +540,14 @@ export function extractTerminalLinks(
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const swiftFile = continues ? null : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
+  const includeFile = continues ? null : INCLUDE_LOCATION_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
     [
       ...(dashScript ? [dashScript] : []),
       ...(swiftFile ? [swiftFile] : []),
+      ...(includeFile ? [includeFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],

@@ -425,6 +425,11 @@ describe("DocumentText", () => {
         '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
         '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr descr="./icon.png"/></pic:nvPicPr></pic:pic>' +
         "</a:graphicData></a:graphic></wp:inline></w:drawing>";
+      const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
+      const fraction = (numerator: string, denominator: string, properties = "") =>
+        `<eq:f>${properties}<eq:num>${numerator}</eq:num><eq:den>${denominator}</eq:den></eq:f>`;
+      const half = fraction(mathRun("1"), mathRun("2"));
+      const compound = fraction(mathRun("a+b"), mathRun("2c"));
       const cases: ReadonlyArray<{
         readonly ext: string;
         readonly parts: Readonly<Record<string, string>>;
@@ -435,7 +440,7 @@ describe("DocumentText", () => {
           ext: "docx",
           parts: {
             "word/document.xml":
-              '<w:document xmlns:w="urn:w" xmlns:wps="urn:wps"><w:body>' +
+              '<w:document xmlns:w="urn:w" xmlns:wps="urn:wps" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
               '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Report &amp; totals</w:t></w:r></w:p>' +
               "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>34</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
               "<w:p><w:r><w:t>Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins></w:p>" +
@@ -455,6 +460,14 @@ describe("DocumentText", () => {
               picture('<wp:docPr descr="Logo"/>') +
               "</w:r></w:p>" +
               '<w:p><w:pPr><w:pStyle w:val="ImageCaption"/></w:pPr><w:r><w:t>Logo</w:t></w:r></w:p>' +
+              "<w:p><w:r>" +
+              picture('<wp:docPr descr="Yield 1/2; scale by (a+b)/(2c)"/>') +
+              "</w:r></w:p>" +
+              `<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr><w:r><w:t>Yield </w:t></w:r><eq:oMath>${half}${mathRun("; scale by ")}${compound}</eq:oMath></w:p>` +
+              `<w:p><w:r><w:t>Add 2</w:t></w:r><eq:oMath>${half}</eq:oMath><w:r><w:t> cups</w:t></w:r></w:p>` +
+              `<w:p><eq:oMath>${fraction(half, mathRun("3"))}${mathRun("; stack ")}${fraction(mathRun("n"), mathRun("k"), '<eq:fPr><eq:type eq:val="noBar"/></eq:fPr>')}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${fraction(mathRun("1"), mathRun("x"))}${mathRun("y vs ")}${fraction(mathRun("1"), mathRun("xy"))}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath xmlns:eq="urn:other">${half}</eq:oMath></w:p>` +
               "</w:body></w:document>",
             "word/media/black.bmp": "\0".repeat(64 * 1024),
             "word/embeddings/unused.bin": "\0".repeat(33 * 1024 * 1024),
@@ -465,6 +478,7 @@ describe("DocumentText", () => {
             "Fee $700",
             "Callout box",
             "Open T3 & Co first.\n\nLogo",
+            "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12",
           ],
           absent: [
             "$500",
@@ -472,6 +486,7 @@ describe("DocumentText", () => {
             "Picture",
             "Divider",
             "Logo\n\nLogo",
+            "Yield 1/2; scale by (a+b)/(2c)\n\nYield",
             "[Extracted text truncated",
           ],
         },
@@ -507,13 +522,17 @@ describe("DocumentText", () => {
             "ppt/_rels/presentation.xml.rels":
               '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
             "ppt/slides/slide1.xml":
-              '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Title One</a:t></a:r></a:p><a:p><a:r><a:t>Invoice INV-0042</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+              '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Title One</a:t></a:r></a:p><a:p><a:r><a:t>Invoice INV-0042</a:t></a:r></a:p>' +
+              `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
+              `<a:p><eq:oMath>${fraction(mathRun("1"), mathRun("𝑥"))}${mathRun("𝑦 vs ")}${fraction(mathRun("1"), mathRun("𝑥𝑦"))}</eq:oMath></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
             "ppt/slides/_rels/slide1.xml.rels":
               '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="notes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notes1.xml"/></Relationships>',
             "ppt/notesSlides/notes1.xml":
               '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
           },
-          expected: ["## Slide 1\nTitle One\nInvoice INV-0042\nNotes:\nConfirm the due date."],
+          expected: [
+            "## Slide 1\nTitle One\nInvoice INV-0042\nScale by (a+b)/(2c)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nNotes:\nConfirm the due date.",
+          ],
         },
         {
           ext: "odt",
@@ -610,9 +629,13 @@ describe("DocumentText", () => {
 
         if (!verifiedViaWorker.has(item.ext)) {
           verifiedViaWorker.add(item.ext);
-          if (item.ext === "docx") NodeFS.writeFileSync(path + ".txt", "Openfirst.");
+          if (item.ext === "docx") {
+            NodeFS.writeFileSync(path + ".txt", "Openfirst.");
+            NodeFS.writeFileSync(path + "-v2.txt", "Yield 12");
+          }
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
-          if (item.ext === "xlsx") NodeFS.writeFileSync(path + ".txt", "Stale text");
+          if (["pptx", "xlsx"].includes(item.ext))
+            NodeFS.writeFileSync(path + ".txt", "Stale text");
           if (item.ext === "epub") NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
           expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
           expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(extracted);
