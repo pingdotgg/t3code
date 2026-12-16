@@ -245,6 +245,7 @@ const launcherCall = (targets: ReadonlyArray<LauncherTarget>, words: ReadonlyArr
     selectedTarget === undefined
       ? undefined
       : mine.findLast((candidate) => candidate.target === selectedTarget);
+  if (selectedTarget !== undefined && targetMatch === undefined) return undefined;
   const target =
     targetMatch ?? mine.findLast((candidate) => candidate.session === named) ?? mine.at(-1)!;
   const bound = target.bound || targetMatch !== undefined;
@@ -715,8 +716,12 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
         blocks: Option.none(),
       }),
     makeDirectory: () => Effect.void,
+    makeTempFile: (options) =>
+      Effect.succeed(`${options?.directory ?? ""}/${options?.prefix ?? "tmp"}`),
     writeFileString: () => Effect.void,
     chmod: () => Effect.void,
+    rename: () => Effect.void,
+    remove: () => Effect.void,
   });
   const devices = Layer.effect(
     DeviceService.DeviceService,
