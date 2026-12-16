@@ -35,6 +35,7 @@ export const CLOUD_SPEECH_PROVIDER_NAMES = {
 /** Servers that predate OpenRouter report only the first two providers. */
 export const CloudSpeechKeys = Schema.Struct({
   codex: Schema.optionalKey(Schema.Boolean),
+  codexProfileUnreadable: Schema.optionalKey(Schema.Boolean),
   openai: Schema.Boolean,
   xai: Schema.Boolean,
   openrouter: Schema.optionalKey(Schema.Boolean),
@@ -128,6 +129,8 @@ export class CloudSpeechError extends Schema.TaggedError<CloudSpeechError>()(
 ) {
   override get message() {
     const name = CLOUD_SPEECH_PROVIDER_NAMES[this.provider];
+    if (this.provider === "codex" && this.reason === "unreadable-key")
+      return "Couldn’t read the Codex login. Check auth.json and its permissions on the selected environment and try again.";
     if (
       this.provider === "codex" &&
       (this.reason === "missing-key" || this.reason === "rejected-key")

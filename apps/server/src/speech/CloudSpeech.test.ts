@@ -449,18 +449,39 @@ it.effect("Codex uploads only the clip and stops using a signed-out profile", ()
       ),
     );
 
+    const config = ConfigProvider.layer(
+      ConfigProvider.fromEnv({ env: { T3_CODEX_DICTATION_HOME: home } }),
+    );
+    const configured = service.configured().pipe(Effect.provide(config));
     const transcribe = service
-      .transcribe(
-        "codex",
-        new Uint8Array(new Float32Array([0, 0.5]).buffer),
-        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-      )
-      .pipe(
-        Effect.provideService(FetchHttpClient.Fetch, upstream),
-        Effect.provide(
-          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3_CODEX_DICTATION_HOME: home } })),
-        ),
-      );
+      .transcribe("codex", new Uint8Array(new Float32Array([0, 0.5]).buffer), {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechHints: ["Server"],
+        speechCustomWords: [{ term: "T3 Code", aliases: [] }],
+      })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.provide(config));
+
+    // A directory in place of auth.json fails even when running as a privileged user.
+    yield* fs.makeDirectory(file);
+    expect(yield* Effect.flip(transcribe)).toMatchObject({
+      reason: "unreadable-key",
+      cause: { _tag: "CodexProfileError", stage: "read", cause: expect.anything() },
+    });
+    yield* fs.remove(file);
+    for (const invalid of [
+      '{"access_token":"secret"',
+      '{"auth_mode":"chatgpt","tokens":{"access_token":"secret"}}',
+    ]) {
+      yield* fs.writeFileString(file, invalid);
+      expect(yield* configured).toMatchObject({ codex: false, codexProfileUnreadable: true });
+      const failure = yield* Effect.flip(transcribe);
+      expect(failure).toMatchObject({
+        reason: "unreadable-key",
+        cause: { _tag: "CodexProfileError", stage: "decode", cause: expect.anything() },
+      });
+      expect(failure.message).not.toContain("secret");
+    }
+    expect(upstream).not.toHaveBeenCalled();
     yield* fs.writeFileString(
       file,
       JSON.stringify({
@@ -468,6 +489,7 @@ it.effect("Codex uploads only the clip and stops using a signed-out profile", ()
         tokens: { access_token: "test-login", account_id: "test-account" },
       }),
     );
+    expect(yield* configured).toMatchObject({ codex: true });
     expect(yield* transcribe).toBe("hello");
     const [url, init] = upstream.mock.calls[0]!;
     expect(String(url)).toBe("https://chatgpt.com/backend-api/transcribe");
