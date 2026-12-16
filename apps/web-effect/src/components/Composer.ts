@@ -333,7 +333,7 @@ import {
   VoiceLevelRow,
   VoiceSetupDialog,
 } from "./composer/ComposerVoice.ts";
-import { ComposerQuestionPanel } from "./composer/ComposerQuestionPanel.ts";
+import { ComposerQuestionPanel, QuestionOptionRef } from "./composer/ComposerQuestionPanel.ts";
 import {
   VoiceOwners,
   type VoiceJobStage,
@@ -8160,6 +8160,7 @@ export const ComposerNoDeps = ComposerDef.make({
       stopPhase: null,
       alternateHeld: false,
       questionDraft: null,
+      questionOptionsFocused: false,
       replyTo: savedContext?.replyTo ?? null,
       voiceTarget: "prompt",
       voiceQuestion: null,
@@ -8494,12 +8495,26 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     ElapsedOptionPause: ($, { requestId, questionId }) => {
       const question = openQuestion($.model, $.props);
-      return question !== null &&
-        question.pending.requestId === requestId &&
-        question.question.id === questionId
-        ? advanceQuestion($, question)
-        : $.model;
+      if (
+        question === null ||
+        question.pending.requestId !== requestId ||
+        question.question.id !== questionId
+      ) {
+        return $.model;
+      }
+      // apps/web: the next question's options replace the focused one, so focus would fall to
+      // <body>; it moves to the next question's picked option, or its first.
+      return $.model.questionOptionsFocused && !question.isLast
+        ? $.combine(
+            ($) => advanceQuestion($, question),
+            ($) => $.run(HtmlCommand.focus(QuestionOptionRef, silent)),
+          )
+        : advanceQuestion($, question);
     },
+    FocusedQuestionOptions: ($) =>
+      $.model.questionOptionsFocused ? $.model : $.evolve({ questionOptionsFocused: true }),
+    LeftQuestionOptions: ($) =>
+      $.model.questionOptionsFocused ? $.evolve({ questionOptionsFocused: false }) : $.model,
     ToggledQuestionOptions: ($) => {
       const question = openQuestion($.model, $.props);
       if (question === null) return $.model;

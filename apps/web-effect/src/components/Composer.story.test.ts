@@ -1104,6 +1104,20 @@ describe("Composer question", () => {
     );
   });
 
+  it("an option picked from the focused options keeps focus on the next question's options, as apps/web (#34637)", () => {
+    const s = startAsked();
+    const focusCommands = () =>
+      s.current.pending.filter((pending) => pending.command.name === "HtmlCommand.focus").length;
+    s.send(ComposerMessage.FocusedQuestionOptions()).send(
+      ComposerMessage.PickedQuestionOption({ value: "SQLite" }),
+    );
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    const before = focusCommands();
+    s.send(ComposerMessage.ElapsedOptionPause({ requestId, questionId: "db" }));
+    assert.strictEqual(s.current.model.questionDraft?.index, 1);
+    assert.strictEqual(focusCommands(), before + 1);
+  });
+
   it("a dropped thread and an @-picked one go in the answer as chips, and reach the agent as links, as apps/web", () => {
     const dropped = { threadId: ThreadId.make("thread-notes"), title: "Release notes" };
     const picked = { threadId: ThreadId.make("thread-relay"), title: "Relay fix" };

@@ -1,5 +1,5 @@
 import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
-import type { Html } from "effect/ui/html";
+import { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ChevronDown, X } from "lucide";
@@ -65,6 +65,9 @@ const CheckboxMark = (h: H, checked: boolean) =>
           ),
     );
 
+/** The open question's picked option, or its first: where focus lands when the question moves on. */
+export const QuestionOptionRef = Html.ref("ComposerQuestionOption", "button");
+
 interface QuestionPanelOptions {
   readonly busy: boolean;
   /** The modifier the option keys need, which the answer box's focus adds. */
@@ -118,6 +121,7 @@ export function ComposerQuestionPanel(
     ? m(msg("Show the question and its options"))
     : m(msg("Hide the question and its options"));
   const dismissLabel = m(msg("Dismiss question without answering"));
+  const questionTextId = `composer-question-${question.id}`.replace(/[^\w-]/g, "_");
   return h.div
     .attr("data-slot", "composer-banner")
     .attr("data-composer-banner-surface", "attached")
@@ -192,18 +196,31 @@ export function ComposerQuestionPanel(
           .class("max-h-[min(24rem,40dvh)] overflow-y-auto")
           .children(
             h.div.class("min-w-0 ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5").children(
-              questionMarkdown(h, options, {
-                key: "question",
-                markdown: question.question,
-                className: `pt-0.5 text-foreground/85 ${align}`,
-              }),
+              h.div.attr("id", questionTextId).children(
+                questionMarkdown(h, options, {
+                  key: "question",
+                  markdown: question.question,
+                  className: `pt-0.5 text-foreground/85 ${align}`,
+                }),
+              ),
               // Rows span the header's width, so the marks align with the question text and the
               // number keys sit under the dismiss button.
-              h.div.class("-ms-2 mt-1.5 sm:-ms-1.5").children(
-                question.options.map((option, index) => {
-                  const checked = progress.selected.includes(option.value);
-                  return h.div.key(`${question.id}:${option.value}`).children(
-                    h.button
+              h.div
+                .attr("role", "group")
+                .attr("aria-labelledby", questionTextId)
+                .class("-ms-2 mt-1.5 sm:-ms-1.5")
+                .on("focusin", () => ComposerMessage.FocusedQuestionOptions())
+                .on("focusout", ({ within }) =>
+                  within ? undefined : ComposerMessage.LeftQuestionOptions(),
+                )
+                .children(
+                  question.options.map((option, index) => {
+                    const checked = progress.selected.includes(option.value);
+                    const focusTarget =
+                      progress.selected.length === 0
+                        ? index === 0
+                        : option.value === progress.selected[0];
+                    const button = h.button
                       .attr("type", "button")
                       .attr("aria-pressed", checked ? "true" : "false")
                       .attr("disabled", disabled ? "" : undefined)
@@ -242,18 +259,20 @@ export function ComposerQuestionPanel(
                           h.span
                             .class("flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6")
                             .children(Kbd(h).children(`${options.shortcutPrefix}${index + 1}`)),
-                      ),
-                    // The preview sits outside the button: it can hold links.
-                    option.preview !== undefined &&
-                      option.preview.length > 0 &&
-                      questionMarkdown(h, options, {
-                        key: "preview",
-                        markdown: option.preview,
-                        className: "ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8",
-                      }),
-                  );
-                }),
-              ),
+                      );
+                    return h.div.key(`${question.id}:${option.value}`).children(
+                      focusTarget ? button.ref(QuestionOptionRef) : button,
+                      // The preview sits outside the button: it can hold links.
+                      option.preview !== undefined &&
+                        option.preview.length > 0 &&
+                        questionMarkdown(h, options, {
+                          key: "preview",
+                          markdown: option.preview,
+                          className: "ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8",
+                        }),
+                    );
+                  }),
+                ),
             ),
           ),
     );

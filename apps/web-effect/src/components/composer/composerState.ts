@@ -745,6 +745,8 @@ export const ComposerModel = Schema.Struct({
   alternateHeld: Schema.Boolean,
   /** The answers being given to `pendingQuestion`, while the thread's own draft waits. */
   questionDraft: Schema.NullOr(QuestionDraft),
+  /** Focus is on the open question's options, which keep it when the question moves on. */
+  questionOptionsFocused: Schema.Boolean,
   /**
    * apps/web's composer typing guard: prompt edits typed since the last 1.5 s pause, a send or
    * leaving the prompt. A question that arrives meanwhile is held back, so keys meant for the
@@ -1340,6 +1342,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PickedQuestionOption: { value: Schema.String },
   /** A single choice was shown picked for a moment, so the question moves on. */
   ElapsedOptionPause: { requestId: RuntimeRequestId, questionId: Schema.String },
+  FocusedQuestionOptions: {},
+  LeftQuestionOptions: {},
   ToggledQuestionOptions: {},
   PressedPreviousQuestion: {},
   PressedDismissQuestion: {},
