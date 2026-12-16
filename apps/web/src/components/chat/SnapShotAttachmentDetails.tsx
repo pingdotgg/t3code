@@ -1,5 +1,5 @@
 import type { SnapShotSource } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { useMessages, T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon, ImageIcon, TextIcon } from "lucide-react";
 import { Suspense, useRef, useState } from "react";
 
@@ -83,6 +83,7 @@ export function SnapShotCopyButton({
   onCopy: () => Promise<void>;
   side?: "top" | "right" | "bottom" | "left";
 }) {
+  const m = useMessages();
   const gt = useGT();
   const ref = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState(false);
@@ -106,6 +107,7 @@ export function SnapShotCopyButton({
                   showAnchoredCopyErrorToast(
                     ref,
                     error instanceof Error ? error : new Error(String(error)),
+                    m,
                   ),
               );
             }}

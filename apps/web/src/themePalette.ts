@@ -31,7 +31,11 @@ import {
   type ContextChipAccentKind,
 } from "./lib/contextChipAccents";
 
-import { m } from "./i18n/messages";
+import {
+  translatableError,
+  markedTextEnglish,
+  type MarkedText,
+} from "@t3tools/client-runtime/errors";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
@@ -597,10 +601,8 @@ function decodeThemeColors(colors: ThemeColors): ThemeColors {
     THEME_COLOR_ROLES.map((role) => {
       const color = toCanonicalThemeColor(colors[role]);
       if (!color) {
-        throw new Error(
-          m(
-            msg`The color for "${{ role }}" must be a literal CSS color such as oklch(0.62 0.2 280).`,
-          ),
+        throw translatableError(
+          msg`The color for "${{ role }}" must be a literal CSS color such as oklch(0.62 0.2 280).`,
         );
       }
       return [role, color];
@@ -1320,21 +1322,52 @@ export function getThemePreferenceMode(theme: ThemePreference): ThemeAppearance 
   return getThemeDefinition(theme)?.appearance ?? null;
 }
 
-export function themeIdFromName(name: string): string {
-  const label = name.trim().normalize("NFC").toLowerCase();
-  const normalized = label
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-  if (normalized || !label) return normalized || "custom-theme";
+function normalizeThemeName(name: string): string {
+  return name.trim().normalize("NFC").toLowerCase();
+}
 
-  // Names without ASCII letters or digits still need independent, stable ids.
+function themeNameSlug(normalizedName: string): string {
+  return normalizedName.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+const NON_LATIN_LETTER_OR_NUMBER = /(?![\p{Script=Latin}0-9])[\p{L}\p{N}]/u;
+
+export function themeIdFromName(name: string): string {
+  const label = normalizeThemeName(name);
+  if (!label) return "custom-theme";
+  const slug = themeNameSlug(label);
+  if (slug && !NON_LATIN_LETTER_OR_NUMBER.test(label)) return slug.slice(0, 48);
+
+  // The slug drops other scripts, so these names hash to stay apart. The slug's end survives the
+  // length cut because numbered copies are told apart by it.
   let hash = 2_166_136_261;
   for (let index = 0; index < label.length; index += 1) {
     hash ^= label.charCodeAt(index);
     hash = Math.imul(hash, 16_777_619);
   }
-  return `theme-${(hash >>> 0).toString(36)}`;
+  const hashed = `theme-${(hash >>> 0).toString(36)}`;
+  const tail = slug.slice(hashed.length + 1 - 48).replace(/^-+/, "");
+  return tail ? `${hashed}-${tail}` : hashed;
+}
+
+/**
+ * Mixed-script names used to get their bare slug as id, or `<slug>-vscode` from a VS Code import
+ * when the slug is reserved. An import that derives the newer id for a theme installed under
+ * that id takes the installed id, so it still updates that theme.
+ */
+export function withInstalledThemeId(
+  theme: ThemeDefinition,
+  installed: ReadonlyArray<ThemeDefinition>,
+): ThemeDefinition {
+  const label = normalizeThemeName(theme.label);
+  const slug = themeNameSlug(label).slice(0, 48);
+  const earlierId = RESERVED_THEME_IDS.has(slug) ? `${slug}-vscode` : slug;
+  if (!earlierId || earlierId === theme.id || theme.id !== themeIdFromName(label)) return theme;
+  if (installed.some((existing) => existing.id === theme.id)) return theme;
+  const earlier = installed.find(
+    (existing) => existing.id === earlierId && normalizeThemeName(existing.label) === label,
+  );
+  return earlier ? { ...theme, id: earlier.id } : theme;
 }
 
 export class ThemeLibraryStorageError extends Schema.TaggedError<ThemeLibraryStorageError>()(
@@ -1347,9 +1380,15 @@ export class ThemeLibraryStorageError extends Schema.TaggedError<ThemeLibrarySto
   },
 ) {
   override get message(): string {
-    return this.operation === "read"
-      ? m(msg`Failed to read the theme library from ${{ storageKey: this.storageKey }}.`)
-      : m(msg`Failed to write the theme library to ${{ storageKey: this.storageKey }}.`);
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [
+      this.operation === "read"
+        ? msg`Failed to read the theme library from ${{ storageKey: this.storageKey }}.`
+        : msg`Failed to write the theme library to ${{ storageKey: this.storageKey }}.`,
+    ];
   }
 }
 
@@ -1411,14 +1450,14 @@ function storedThemeHasCollectionId(storedTheme: unknown, collectionId: string):
 
 export function installCustomTheme(theme: ThemeDefinition): ThemeDefinition {
   if (RESERVED_THEME_IDS.has(theme.id)) {
-    throw new Error(m(msg`The theme id "${{ id: theme.id }}" is reserved.`));
+    throw translatableError(msg`The theme id "${{ id: theme.id }}" is reserved.`);
   }
   const library = getWritableCustomThemeLibrary();
   if (
     BUILT_IN_THEME_DEFINITIONS.some((existing) => existing.id === theme.id) ||
     library.storedThemes.some((storedTheme) => storedThemeHasId(storedTheme, theme.id))
   ) {
-    throw new Error(m(msg`A theme named "${{ label: theme.label }}" is already installed.`));
+    throw translatableError(msg`A theme named "${{ label: theme.label }}" is already installed.`);
   }
   const canonicalTheme = canonicalizeThemeDefinition(theme);
   const themes = [...library.themes, canonicalTheme];
@@ -1428,14 +1467,14 @@ export function installCustomTheme(theme: ThemeDefinition): ThemeDefinition {
 
 export function updateCustomTheme(theme: ThemeDefinition): ThemeDefinition {
   if (RESERVED_THEME_IDS.has(theme.id)) {
-    throw new Error(m(msg`The theme id "${{ id: theme.id }}" is reserved.`));
+    throw translatableError(msg`The theme id "${{ id: theme.id }}" is reserved.`);
   }
 
   const library = getWritableCustomThemeLibrary();
   const themes = library.themes;
   const themeIndex = themes.findIndex((existing) => existing.id === theme.id);
   if (themeIndex === -1) {
-    throw new Error(m(msg`The theme "${{ label: theme.label }}" is not installed.`));
+    throw translatableError(msg`The theme "${{ label: theme.label }}" is not installed.`);
   }
 
   const canonicalTheme = canonicalizeThemeDefinition(theme);
@@ -1461,14 +1500,14 @@ export function replaceCustomThemeCollection(
   themes: ReadonlyArray<ThemeDefinition>,
   options?: { expectedCollection?: ReadonlyArray<ThemeDefinition> },
 ): ReadonlyArray<ThemeDefinition> {
-  if (themes.length === 0) throw new Error(m(msg("A theme collection cannot be empty.")));
+  if (themes.length === 0) throw translatableError(msg("A theme collection cannot be empty."));
 
   const validated = themes.map((theme) => parseStoredTheme(theme));
   if (
     validated.some((theme) => theme === null || theme.collection?.id !== collectionId) ||
     new Set(validated.map((theme) => theme?.id)).size !== validated.length
   ) {
-    throw new Error(m(msg("That theme collection is invalid.")));
+    throw translatableError(msg("That theme collection is invalid."));
   }
   const replacement = validated as ThemeDefinition[];
   const library = readWritableCustomThemeLibrary();
@@ -1478,8 +1517,8 @@ export function replaceCustomThemeCollection(
     options?.expectedCollection &&
     JSON.stringify(currentCollection) !== JSON.stringify(options.expectedCollection)
   ) {
-    throw new Error(
-      m(msg("Your installed themes changed while this package was downloading. Try again.")),
+    throw translatableError(
+      msg("Your installed themes changed while this package was downloading. Try again."),
     );
   }
   const occupiedIds = new Set(BUILT_IN_THEME_DEFINITIONS.map((theme) => theme.id));
@@ -1496,8 +1535,8 @@ export function replaceCustomThemeCollection(
     (theme) => RESERVED_THEME_IDS.has(theme.id) || occupiedIds.has(theme.id),
   );
   if (conflictingTheme) {
-    throw new Error(
-      m(msg`A theme named "${{ label: conflictingTheme.label }}" is already installed.`),
+    throw translatableError(
+      msg`A theme named "${{ label: conflictingTheme.label }}" is already installed.`,
     );
   }
 
@@ -1539,45 +1578,41 @@ export function removeCustomThemes(themeIds: ReadonlyArray<string>): void {
 }
 
 function parseThemeColorOverrides(value: unknown): ThemeColorOverrides {
-  if (!isRecord(value)) throw new Error(m(msg("Theme colors must be objects.")));
+  if (!isRecord(value)) throw translatableError(msg("Theme colors must be objects."));
 
   const overrides: Partial<Record<ThemeColorRole, string>> = {};
   for (const [role, color] of Object.entries(value)) {
     if (!THEME_COLOR_ROLE_SET.has(role)) {
-      throw new Error(m(msg`"${{ role }}" is not a supported theme color role.`));
+      throw translatableError(msg`"${{ role }}" is not a supported theme color role.`);
     }
     const normalized = toCanonicalThemeColor(color);
     if (!normalized) {
-      throw new Error(
-        m(
-          msg`The color for "${{ role }}" must be a literal CSS color such as oklch(0.62 0.2 280).`,
-        ),
+      throw translatableError(
+        msg`The color for "${{ role }}" must be a literal CSS color such as oklch(0.62 0.2 280).`,
       );
     }
     overrides[role as ThemeColorRole] = normalized;
   }
   if (Object.keys(overrides).length === 0) {
-    throw new Error(m(msg("Add at least one color role to the theme file.")));
+    throw translatableError(msg("Add at least one color role to the theme file."));
   }
   return overrides;
 }
 
 function parseThemeSeedColor(name: string, value: unknown): string {
   if (typeof value !== "string" || !toCanonicalThemeColor(value)) {
-    throw new Error(m(msg`The theme's "${{ name }}" must be a literal CSS color.`));
+    throw translatableError(msg`The theme's "${{ name }}" must be a literal CSS color.`);
   }
   return value;
 }
 
 export function parseThemeFile(value: unknown): ThemeDefinition {
   if (!isRecord(value)) {
-    throw new Error(m(msg("Theme files must contain a JSON object.")));
+    throw translatableError(msg("Theme files must contain a JSON object."));
   }
   if (value.version !== THEME_FILE_VERSION) {
-    throw new Error(
-      m(
-        msg`This theme file uses an unsupported version. Expected ${{ version: THEME_FILE_VERSION }}.`,
-      ),
+    throw translatableError(
+      msg`This theme file uses an unsupported version. Expected ${{ version: THEME_FILE_VERSION }}.`,
     );
   }
 
@@ -1585,29 +1620,31 @@ export function parseThemeFile(value: unknown): ThemeDefinition {
   const appearance = value.appearance;
   const rawColors = value.colors;
   if (!isThemeLabel(name))
-    throw new Error(m(msg("Theme files need a name (48 characters or fewer).")));
+    throw translatableError(msg("Theme files need a name (48 characters or fewer)."));
   if (!isThemeAppearance(appearance)) {
-    throw new Error(m(msg('Theme files need an appearance of "light" or "dark".')));
+    throw translatableError(msg('Theme files need an appearance of "light" or "dark".'));
   }
-  if (!isRecord(rawColors)) throw new Error(m(msg("Theme files need a colors object.")));
+  if (!isRecord(rawColors)) throw translatableError(msg("Theme files need a colors object."));
 
   const id = value.id === undefined ? themeIdFromName(name) : value.id;
   if (!isThemeId(id)) {
-    throw new Error(m(msg("Theme ids may only contain lowercase letters, numbers, and hyphens.")));
+    throw translatableError(
+      msg("Theme ids may only contain lowercase letters, numbers, and hyphens."),
+    );
   }
   if (RESERVED_THEME_IDS.has(id)) {
-    throw new Error(m(msg`The theme id "${{ id }}" is reserved.`));
+    throw translatableError(msg`The theme id "${{ id }}" is reserved.`);
   }
 
   const overrides = parseThemeColorOverrides(rawColors);
   const collection = parseThemeCollection(value.collection);
   if (value.collection !== undefined && !collection) {
-    throw new Error(m(msg("Theme collections need a valid id and label.")));
+    throw translatableError(msg("Theme collections need a valid id and label."));
   }
 
   if (value.css !== undefined && !isThemeCss(value.css)) {
-    throw new Error(
-      m(msg`Theme CSS must be text of ${{ max: THEME_CSS_MAX_LENGTH }} characters or fewer.`),
+    throw translatableError(
+      msg`Theme CSS must be text of ${{ max: THEME_CSS_MAX_LENGTH }} characters or fewer.`,
     );
   }
 
@@ -1621,14 +1658,15 @@ export function parseThemeFile(value: unknown): ThemeDefinition {
       : getDefaultThemeColors(appearance);
   const variants: Partial<Record<ThemeAppearance, ThemeColors>> = {};
   if (value.variants !== undefined) {
-    if (!isRecord(value.variants)) throw new Error(m(msg("Theme variants must be an object.")));
+    if (!isRecord(value.variants))
+      throw translatableError(msg("Theme variants must be an object."));
     for (const [variantAppearance, variantColors] of Object.entries(value.variants)) {
       if (!isThemeAppearance(variantAppearance)) {
-        throw new Error(m(msg('Theme variants may only be named "light" or "dark".')));
+        throw translatableError(msg('Theme variants may only be named "light" or "dark".'));
       }
       if (variantAppearance === appearance) {
-        throw new Error(
-          m(msg`Theme variants must not repeat the base appearance "${{ appearance }}".`),
+        throw translatableError(
+          msg`Theme variants must not repeat the base appearance "${{ appearance }}".`,
         );
       }
       const variantFallback = getDefaultThemeColors(variantAppearance);
