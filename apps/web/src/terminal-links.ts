@@ -464,6 +464,8 @@ function maskPytestParameters(line: string): string {
   if (!line.includes(".py::") || !line.includes("]")) return line;
   const mask = (field: string) => {
     const start = field.search(/(?<=\.py::[\p{L}\p{M}\p{N}_:]+)\[/u);
+    const boundary = field.search(/\]\s/u);
+    if (boundary >= 0 && field.lastIndexOf("[") > boundary) return field;
     const end = field.lastIndexOf("]") + 1;
     if (start < 0 || end <= start || field.slice(0, start).includes("://")) return field;
     return field.slice(0, start) + " ".repeat(end - start) + field.slice(end);
@@ -471,9 +473,7 @@ function maskPytestParameters(line: string): string {
   const resultEnd = /\](?=\s+(?:-|PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS|RERUN)(?:\s|$))/u;
   const separator = line.search(resultEnd);
   if (separator >= 0) line = mask(line.slice(0, separator + 1)) + line.slice(separator + 1);
-  else if (/^\S+?\.py::/u.test(line) && line.endsWith("]") && !/\]\s+\S*\[/u.test(line)) {
-    line = mask(line);
-  }
+  else if (/^\S+?\.py::/u.test(line) && line.endsWith("]")) line = mask(line);
   return line.replace(/\S+/gu, mask);
 }
 
