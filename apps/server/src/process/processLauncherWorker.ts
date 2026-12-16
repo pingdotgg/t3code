@@ -153,6 +153,7 @@ const wirePipe = (
     trackRelay(socket);
     const readable = stream as NodeJS.ReadableStream;
     readable.on("data", (chunk) => {
+      if (socket.destroyed) return;
       if (!socket.write(chunk)) readable.pause();
     });
     socket.on("drain", () => readable.resume());
