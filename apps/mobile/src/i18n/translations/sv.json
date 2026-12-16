@@ -12406,6 +12406,8 @@
   "0014ce0aaf1bd68a": "Skrivskyddad",
   "048b8a737af895ac": "Inget i den här tråden ännu.",
   "d148218513d9950a": "Anslut till ett nätverk som den finns på, till exempel dess Tailscale-nätverk, och försök igen. Du kan fortsätta läsa här.",
+  "556fa7671769d5f8": "Autofyll kräver en säker anslutning. Välj T3 Connect eller HTTPS.",
+  "7fcf0446b678c25c": "Autofyll väntar på en verifierad session och en aktiv begäran.",
   "1127accc5978c431": "Autofyll lösenord",
   "84c033542220402c": "Välj en inloggning ovanför tangentbordet",
   "78d3bb06cee065a2": "Den här värden tar emot lösenordet och kan spara det.",

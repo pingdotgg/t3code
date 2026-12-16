@@ -12499,6 +12499,8 @@
   "0014ce0aaf1bd68a": "Somente leitura",
   "048b8a737af895ac": "Ainda não há nada nesta thread.",
   "d148218513d9950a": "Entre em uma rede em que ele esteja, como a rede Tailscale dele, e tente novamente. Você pode continuar lendo aqui.",
+  "556fa7671769d5f8": "O preenchimento automático exige uma conexão segura. Escolha T3 Connect ou HTTPS.",
+  "7fcf0446b678c25c": "O preenchimento automático aguarda uma sessão verificada e uma solicitação ativa.",
   "1127accc5978c431": "Usar preenchimento automático de senhas",
   "84c033542220402c": "Escolha um login acima do teclado",
   "78d3bb06cee065a2": "Este host receberá a senha e poderá armazená-la.",

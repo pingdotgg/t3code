@@ -13529,6 +13529,8 @@
   "0014ce0aaf1bd68a": "Tylko do odczytu",
   "048b8a737af895ac": "W tym wątku nie ma jeszcze niczego.",
   "d148218513d9950a": "Dołącz do sieci, w której się znajduje, np. jej sieci Tailscale, i spróbuj ponownie. Tutaj możesz dalej czytać.",
+  "556fa7671769d5f8": "Autouzupełnianie haseł wymaga bezpiecznego połączenia. Wybierz T3 Connect lub HTTPS.",
+  "7fcf0446b678c25c": "Autouzupełnianie haseł czeka na zweryfikowaną sesję i aktywne żądanie.",
   "1127accc5978c431": "Wypełnij hasło automatycznie",
   "84c033542220402c": "Wybierz login nad klawiaturą",
   "78d3bb06cee065a2": "Ten host otrzyma hasło i może je zapisać.",

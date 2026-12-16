@@ -54,7 +54,23 @@ function AvailableInput({
       ? JSON.stringify([current.generation, destination.key])
       : null;
   if (review !== null && review !== key) setReview(null);
-  if (!key || !destination || !current) return children;
+  if (!key || !destination || !current) {
+    if (!enabled || !focused) return children;
+    const insecure =
+      current &&
+      (!current.connection.httpBaseUrl.startsWith("https://") ||
+        !current.connection.socketUrl.startsWith("wss://"));
+    return (
+      <>
+        <AppText className="font-sans text-sm text-foreground-muted">
+          {insecure
+            ? gt`Password AutoFill needs a secure connection. Choose the T3 Connect route or HTTPS.`
+            : gt`Password AutoFill is waiting for a verified session and a live request.`}
+        </AppText>
+        {children}
+      </>
+    );
+  }
   if (review !== key)
     return (
       <>

@@ -12562,6 +12562,8 @@
   "0014ce0aaf1bd68a": "Lecture seule",
   "048b8a737af895ac": "Rien dans ce fil pour l’instant.",
   "d148218513d9950a": "Rejoignez un réseau sur lequel il se trouve, comme son réseau Tailscale, puis réessayez. Vous pouvez continuer à lire ici.",
+  "556fa7671769d5f8": "Le remplissage automatique nécessite une connexion sécurisée. Utilisez T3 Connect ou HTTPS.",
+  "7fcf0446b678c25c": "Le remplissage automatique attend une session vérifiée et une demande active.",
   "1127accc5978c431": "Remplir le mot de passe",
   "84c033542220402c": "Choisissez un identifiant au-dessus du clavier",
   "78d3bb06cee065a2": "Cet hôte recevra le mot de passe et pourra le conserver.",

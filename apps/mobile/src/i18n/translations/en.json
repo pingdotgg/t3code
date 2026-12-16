@@ -12309,6 +12309,8 @@
   "0014ce0aaf1bd68a": "Read-only",
   "048b8a737af895ac": "Nothing in this thread yet.",
   "d148218513d9950a": "Join a network it is on, such as its Tailscale network, and try again. You can keep reading here.",
+  "556fa7671769d5f8": "Password AutoFill needs a secure connection. Choose the T3 Connect route or HTTPS.",
+  "7fcf0446b678c25c": "Password AutoFill is waiting for a verified session and a live request.",
   "1127accc5978c431": "Use Password AutoFill",
   "84c033542220402c": "Choose a login above the keyboard",
   "78d3bb06cee065a2": "This host receives the password and may store it.",

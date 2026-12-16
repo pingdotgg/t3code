@@ -12516,6 +12516,8 @@
   "0014ce0aaf1bd68a": "Solo lectura",
   "048b8a737af895ac": "Aún no hay nada en este hilo.",
   "d148218513d9950a": "Únete a una red en la que esté, como su red de Tailscale, y vuelve a intentarlo. Puedes seguir leyendo aquí.",
+  "556fa7671769d5f8": "Autorrellenar requiere una conexión segura. Elige la ruta de T3 Connect o HTTPS.",
+  "7fcf0446b678c25c": "Autorrellenar espera una sesión verificada y una solicitud activa.",
   "1127accc5978c431": "Autorrellenar contraseña",
   "84c033542220402c": "Elige un inicio de sesión sobre el teclado",
   "78d3bb06cee065a2": "Este equipo recibirá la contraseña y podrá guardarla.",
