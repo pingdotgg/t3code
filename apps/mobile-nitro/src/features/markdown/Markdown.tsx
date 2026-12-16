@@ -1,12 +1,6 @@
 import { T3MarkdownView } from "app-t3markdown";
-import { memo, type ReactNode, useCallback, useContext } from "react";
-import {
-  registerView,
-  RootLayoutContext,
-  type SharedViewProps,
-  View,
-  viewPropsSetters,
-} from "nitro-ui-renderer";
+import { memo, type ReactNode, useCallback } from "react";
+import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -213,7 +207,6 @@ const MarkdownText = memo(function MarkdownText(props: {
 }) {
   const theme = useTheme();
   const typography = useAppearanceTypography();
-  const requestLayout = useContext(RootLayoutContext);
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
   const preparedText = markdownWithMultilineFileLinks(
@@ -230,8 +223,6 @@ const MarkdownText = memo(function MarkdownText(props: {
   const bind = useCallback(
     (view: T3MarkdownView | null) => {
       if (view === null) return;
-      // An image loading changes the height outside a commit, so the view asks for a layout pass.
-      if (requestLayout !== undefined) view.setOnLayoutInvalidated(requestLayout);
       if (onLinkPress !== undefined) {
         view.setOnLinkPress(onLinkPress);
       }
@@ -248,7 +239,6 @@ const MarkdownText = memo(function MarkdownText(props: {
         view.setOnBlockSlotsLayout(onBlockSlotsLayout);
       }
       return () => {
-        view.setOnLayoutInvalidated(undefined);
         view.setOnLinkPress(undefined);
         view.setOnLinkMenuAction(undefined);
         view.setOnImagePress(undefined);
@@ -256,14 +246,7 @@ const MarkdownText = memo(function MarkdownText(props: {
         view.setOnBlockSlotsLayout(undefined);
       };
     },
-    [
-      requestLayout,
-      onLinkPress,
-      onLinkMenuAction,
-      imagePress,
-      onTaskListItemPress,
-      onBlockSlotsLayout,
-    ],
+    [onLinkPress, onLinkMenuAction, imagePress, onTaskListItemPress, onBlockSlotsLayout],
   );
   return (
     <NativeMarkdown

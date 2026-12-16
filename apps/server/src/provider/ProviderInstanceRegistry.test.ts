@@ -175,7 +175,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     NodeCrypto.layer,
     layerTestHttpClient,
     ModelManifest.layerTest,
-    ServerSettings.layerTest(),
+    ServerSettings.layerTest({ enableProviderUpdateChecks: false }),
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make("00000000-0000-4000-8000-000000000001")),
     }),
@@ -184,14 +184,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       ProviderEventLoggers.ProviderEventLoggers,
       ProviderEventLoggers.NoOpProviderEventLoggers,
     ),
-    // A real lookup runs `npm view` with its cache in the temp base dir and can outlive that
-    // dir's removal at teardown; no test here checks version advisories.
-    Layer.succeed(ProviderLatestVersions.ProviderLatestVersions, {
-      cached: () => Effect.succeed(null),
-      lastKnown: () => Effect.succeed(null),
-      invalidate: () => Effect.void,
-      invalidateAll: Effect.void,
-    }),
+    ProviderLatestVersions.layer,
     McpProviderSessions.layer,
     ProviderInstallationGate.layer,
     ResetCreditCoordinator.layerTest,
