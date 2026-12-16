@@ -51,8 +51,8 @@ import {
   showThemeInspectorHover,
   type ThemeElementInspection,
 } from "./themeInspector";
-import { mFallback, msg, useGT, useMessages, plural, part, type Msg } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource, msg, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 const THEME_EDITOR_SIMPLE_ROLES: ReadonlyArray<ThemeColorRole> = ["canvas", "accent"];
 
@@ -259,7 +259,7 @@ function getThemeEditorColorFamily(role: ThemeColorRole): ThemeEditorColorFamily
   return THEME_EDITOR_COLOR_FAMILY_BY_ROLE.get(role) ?? null;
 }
 
-function themeEditorRoleLabel(role: ThemeColorRole, resolve: MessageResolver = m): string {
+function themeEditorRoleLabel(role: ThemeColorRole, resolve: MessageResolver = mSource): string {
   const family = getThemeEditorColorFamily(role);
   return family ? resolve(family.label) : getThemeRoleLabel(role, resolve);
 }
@@ -358,6 +358,7 @@ export function ThemeEditorPanel({
   seedName?: string | undefined;
   restoreTheme: () => void;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const messages = useMessages();
   const gt = useGT();
@@ -678,7 +679,7 @@ export function ThemeEditorPanel({
     };
     const showInspection = (inspection: ThemeElementInspection) => {
       hoverInspection = inspection;
-      showThemeInspectorHover(inspection, themeEditorRoleLabel(inspection.role));
+      showThemeInspectorHover(inspection, themeEditorRoleLabel(inspection.role, messages));
     };
     const handlePointerOver = (event: PointerEvent) => {
       const target = event.target;
@@ -746,7 +747,10 @@ export function ThemeEditorPanel({
       hoverFrame = requestAnimationFrame(() => {
         hoverFrame = null;
         if (hoverInspection) {
-          showThemeInspectorHover(hoverInspection, themeEditorRoleLabel(hoverInspection.role));
+          showThemeInspectorHover(
+            hoverInspection,
+            themeEditorRoleLabel(hoverInspection.role, messages),
+          );
         }
       });
     };
@@ -771,7 +775,7 @@ export function ThemeEditorPanel({
       if (hoverFrame !== null) cancelAnimationFrame(hoverFrame);
       clearThemeInspectorHover();
     };
-  }, [clearInspectorSelection, isInspecting, open, selectThemeRole]);
+  }, [clearInspectorSelection, isInspecting, messages, open, selectThemeRole]);
 
   const handleAdvancedChange = (checked: boolean) => {
     setIsAdvanced(checked);
@@ -1081,7 +1085,7 @@ export function ThemeEditorPanel({
         (family) =>
           !query ||
           foldSearchText(
-            [mFallback, messages]
+            [mSource, messages]
               .flatMap((resolve) => [
                 resolve(family.label),
                 ...family.roles.map((role) => getThemeRoleLabel(role, resolve)),

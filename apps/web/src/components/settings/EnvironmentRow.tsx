@@ -6,14 +6,14 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { DesktopSshEnvironmentTarget, EnvironmentMachineKind } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { msg, useMessages } from "gt-react";
+import { msg, useMessages, mSource } from "gt-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { usePreparedConnection } from "~/state/session";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 const T3_CONNECT_NAME = "T3 Connect";
 
@@ -27,7 +27,7 @@ export function formatDesktopSshTarget(target: DesktopSshEnvironmentTarget): str
 export function environmentTransportLabel(
   environment: EnvironmentPresentation,
   activeTarget: ConnectionTarget | null = null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const { entry } = environment;
   if (entry.target._tag === "PrimaryConnectionTarget") return resolve(msg("This machine"));

@@ -3,8 +3,8 @@ import { errorDisplayMessage, errorI18nMessage } from "@t3tools/client-runtime/e
 import * as Dialog from "../components/ui/Dialog";
 import type { AttachPreviewFile, MediaActionsSource } from "../lib/mediaActionsSource";
 import { useNavigation } from "@react-navigation/native";
-import { msg, useGT } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { msg, useGT, useMessages } from "gt-react-native";
+
 import {
   formatFilePathForClipboard,
   type MediaActionId,
@@ -58,6 +58,7 @@ export function useMediaActions(
     readonly onAttachFile?: AttachPreviewFile | undefined;
   },
 ) {
+  const m = useMessages();
   const t = useUiTranslation();
   const navigation = useNavigation();
   const gt = useGT();

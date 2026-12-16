@@ -46,8 +46,8 @@ import { MoreVertical, Plus as PlusIcon } from "lucide-react";
 import { useAtomMount } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
 import { useRef, useState } from "react";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
-import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
+import { msg, T, useGT, useMessages, type Msg, getMessages } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 import { ScreenRotationIcon } from "~/browser/ScreenRotationIcon";
 import { resolveEnvironmentOptionLabel } from "~/components/BranchToolbar.logic";
@@ -149,6 +149,7 @@ export async function clearBrowserProfileData(
   profileId: string,
   server?: ServerProfileData,
 ): Promise<void> {
+  const resolveNow = await getMessages();
   const desktopEnvironmentIds = bridge === null ? [] : environmentIds;
   const serverEnvironmentIds = server?.environmentIds ?? [];
   if (desktopEnvironmentIds.length === 0 && serverEnvironmentIds.length === 0) {
@@ -1070,6 +1071,7 @@ function DeviceIntegrationControls({
   agentAccessEnabled: boolean;
 }) {
   const t = useUiTranslation();
+  const m = useMessages();
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const canConfigure = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
@@ -1142,7 +1144,10 @@ function DeviceIntegrationControls({
                 void list({ environmentId, input: { updateTool: tool } })
                   .then((result) => {
                     if (result._tag === "Failure")
-                      setUpdateError({ tool, message: formatEnvironmentQueryError(result.cause) });
+                      setUpdateError({
+                        tool,
+                        message: formatEnvironmentQueryError(result.cause, m),
+                      });
                   })
                   .finally(() => setPending(null));
               }}
@@ -1605,11 +1610,14 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
                         setImportSession({
                           source,
                           environmentId: primaryEnvironment.environmentId,
-                          environmentName: resolveEnvironmentOptionLabel({
-                            isPrimary: true,
-                            environmentId: primaryEnvironment.environmentId,
-                            runtimeLabel: primaryEnvironment.label,
-                          }),
+                          environmentName: resolveEnvironmentOptionLabel(
+                            {
+                              isPrimary: true,
+                              environmentId: primaryEnvironment.environmentId,
+                              runtimeLabel: primaryEnvironment.label,
+                            },
+                            messages,
+                          ),
                         });
                       }}
                     >

@@ -12,8 +12,8 @@ import {
   type ReactNode,
 } from "react";
 import { PasswordResponses, TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
-import { msg, part, plural, useGT } from "gt-react";
-import { m } from "~/i18n/messages";
+import { msg, part, plural, useGT, useMessages } from "gt-react";
+
 import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
@@ -89,6 +89,7 @@ function PdfPage(props: {
   onPageLink: (index: number) => void;
   onOpenLink: ((url: string, event: MouseEvent) => void) | undefined;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const [links, setLinks] = useState<readonly PdfLink[]>([]);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -182,7 +183,7 @@ function PdfPage(props: {
       // Release operator lists when virtual pages leave the viewport.
       void Promise.allSettled([paint?.promise]).then(() => loadedPage?.cleanup());
     };
-  }, [pdf, index, width, onSize, onError]);
+  }, [pdf, index, width, onSize, onError, m]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Highlight pdf.js-owned text nodes and observe asynchronous text layer mutations for the current search query.
   useEffect(() => {
     const node = text.current;
@@ -268,6 +269,7 @@ export default function PdfViewer(props: {
   onOpenLink?: (url: string, event: MouseEvent) => void;
   actions?: ReactNode;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [savedPosition] = useState(() =>
@@ -394,7 +396,7 @@ export default function PdfViewer(props: {
       .catch((cause: unknown) => {
         if (!disposed && !controller.signal.aborted) {
           setDownloadTooLarge(previewDownloadFailure(cause));
-          setError(previewErrorText(cause, m(msg("Unable to open PDF."))));
+          setError(previewErrorText(cause, m(msg("Unable to open PDF.")), m));
         }
       })
       .finally(() => clearTimeout(timeout));
@@ -405,7 +407,7 @@ export default function PdfViewer(props: {
       clearTimeout(timeout);
       void task?.destroy();
     };
-  }, [src, revision, initialPage, savedPosition, allowLargeFile]);
+  }, [src, revision, initialPage, savedPosition, allowLargeFile, m]);
   const retry = () => {
     closeFind();
     setError(null);
@@ -657,7 +659,7 @@ export default function PdfViewer(props: {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [pdf, query]);
+  }, [pdf, query, m]);
   const nextMatch = () => {
     if (!matches.length) return;
     const next = (match + 1) % matches.length;

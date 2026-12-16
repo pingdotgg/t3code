@@ -8,8 +8,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Atom, type AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "../i18n/messages";
+import { msg, mSource } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 
 import { environmentSummaries } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
@@ -32,7 +32,7 @@ function unsupportedLookup(config: ServerConfig | null): ServerNpmReleaseError |
 
 export function npmReleaseFailureMessage(
   cause: Cause.Cause<unknown>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const error = Option.getOrUndefined(Cause.findErrorOption(cause));
   return isServerNpmReleaseError(error)

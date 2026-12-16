@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "vite-plus/test";
 import { STATIC_KEYBINDING_COMMANDS, type ResolvedKeybindingsConfig } from "@t3tools/contracts";
-import { mFallback, type Msg } from "gt-react";
+import { mSource, type Msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import {
   compileResolvedKeybindingsConfig,
@@ -51,7 +51,7 @@ describe("KeybindingsSettings.logic", () => {
     );
     const german = { Custom: "Benutzerdefiniert", Project: "Projekt" };
     const resolve = ((message: string | Msg) => {
-      const source = mFallback(message);
+      const source = mSource(message);
       return german[source as keyof typeof german] ?? source;
     }) as MessageResolver;
     const search = (query: string) =>

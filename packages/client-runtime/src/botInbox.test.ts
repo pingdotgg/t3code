@@ -10,7 +10,7 @@ import {
   type IsoDateTime,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -77,7 +77,7 @@ describe("bot inbox", () => {
     };
     for (const kind of Object.keys(expectedLabels) as BotRouterInboxItemKind[]) {
       expect(BOT_ROUTER_INBOX_KIND_LABELS[kind]).toBeDefined();
-      expect(mFallback(BOT_ROUTER_INBOX_KIND_LABELS[kind])).toBe(expectedLabels[kind]);
+      expect(mSource(BOT_ROUTER_INBOX_KIND_LABELS[kind])).toBe(expectedLabels[kind]);
     }
     expect([...BOT_SUPERVISION_VIEWS]).toEqual(["router", "lanes", "watchdog", "ledger"]);
   });
@@ -727,7 +727,7 @@ describe("bot supervision lane state", () => {
   });
 
   it("never marks a known non-failed target as failed because its lane failed", () => {
-    expect(mFallback(BOT_SUPERVISION_LANE_ERROR_LABEL)).toBe("Supervision error");
+    expect(mSource(BOT_SUPERVISION_LANE_ERROR_LABEL)).toBe("Supervision error");
     for (const targetStatus of ["completed", "running", "idle"] as const) {
       const lane = laneSummary({ targetStatus, laneStatus: "failed" });
       expect(hasBotSupervisionLaneError(lane)).toBe(true);

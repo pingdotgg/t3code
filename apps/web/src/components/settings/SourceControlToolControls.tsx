@@ -28,6 +28,7 @@ import {
   DialogFooter,
 } from "../ui/dialog";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useMessages } from "gt-react";
 
 export function SourceControlToolStatus({ tool }: { readonly tool: MaintainableTool }) {
   const t = useUiTranslation();
@@ -65,6 +66,7 @@ export function SourceControlToolControls({
   readonly oneClick?: boolean;
 }) {
   const t = useUiTranslation();
+  const m = useMessages();
   const canMaintain = useAtomValue(
     sourceControlEnvironment.startTool.permissionAtom(environmentId),
   );
@@ -111,7 +113,7 @@ export function SourceControlToolControls({
     });
     setPending(false);
     if (result._tag === "Success") setSelected(null);
-    else setError(t(formatEnvironmentQueryError(result.cause)));
+    else setError(formatEnvironmentQueryError(result.cause, m));
   };
   const confirm = async () => {
     if (!selected) return;

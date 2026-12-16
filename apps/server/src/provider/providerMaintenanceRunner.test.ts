@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { describe, it, assert } from "@effect/vitest";
@@ -28,7 +29,12 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
@@ -813,11 +819,26 @@ describe("providerMaintenanceRunner", () => {
               listInstances: Effect.succeed([instance]),
               getInstance: (id) => Effect.succeed(id === CODEX_INSTANCE_ID ? instance : undefined),
             }),
-            ServerSettings.layerTest(),
             Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
-            Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
-              resolveLink: () => Effect.die("unused"),
-            }),
+            Layer.effect(
+              SourceControlProviderRegistry.SourceControlProviderRegistry,
+              SourceControlProviderRegistry.makeWithProviders([]),
+            ).pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  VcsDriverRegistry.layer.pipe(
+                    Layer.provide(VcsProcess.layer),
+                    Layer.provide(VcsProjectConfig.layer),
+                  ),
+                  TestSourceControlHost.layer(),
+                  ServerConfig.layerTest(process.cwd(), { prefix: "t3-maint-sc-" }),
+                ),
+              ),
+              Layer.provide(NodeServices.layer),
+            ),
+          ).pipe(
+            Layer.provideMerge(ServerSettings.layerTest()),
+            Layer.provideMerge(NodeCrypto.layerSecureRandom),
           ),
         ),
       );

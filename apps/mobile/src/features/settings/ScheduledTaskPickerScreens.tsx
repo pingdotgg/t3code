@@ -40,6 +40,7 @@ function MissingTaskDraft() {
 }
 
 export function ScheduledTaskModelPickerRouteScreen() {
+  const m = useMessages();
   const navigation = useNavigation();
   const { editor, setEditor } = useScheduledTaskEditor();
   const config = useEnvironmentServerConfig(editor?.environmentId ?? null);
@@ -57,11 +58,14 @@ export function ScheduledTaskModelPickerRouteScreen() {
   );
   const optionDescriptors = useMemo(
     () =>
-      resolveProviderOptionDescriptors({
-        capabilities: selectedOption?.capabilities,
-        selections: selectedModel?.options,
-      }),
-    [selectedOption?.capabilities, selectedModel?.options],
+      resolveProviderOptionDescriptors(
+        {
+          capabilities: selectedOption?.capabilities,
+          selections: selectedModel?.options,
+        },
+        m,
+      ),
+    [selectedOption?.capabilities, selectedModel?.options, m],
   );
 
   if (!editor) return <MissingTaskDraft />;

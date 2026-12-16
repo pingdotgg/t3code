@@ -1,4 +1,5 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -15,6 +16,7 @@ type IssueEditParams = IssueParams & { readonly field: "title" | "body" };
 
 export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
   const t = useUiTranslation();
+  const m = useMessages();
   const params = route.params;
   const navigation = useNavigation();
   const target = issueTarget(params);
@@ -42,6 +44,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
         ...target,
         input: { ...target.input, ...(isTitle ? { title: value.trim() } : { body: value }) },
       }),
+      m,
     );
     inFlight.current = false;
     setBusy(false);

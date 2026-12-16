@@ -4,6 +4,7 @@ import type * as NodeChildProcess from "node:child_process";
 import * as NodeStream from "node:stream";
 import * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { supportsEnvChdir } from "@t3tools/shared/envTrampoline";
@@ -482,11 +483,17 @@ export const layer = Layer.unwrap(
   }),
 );
 
+export const SupportsEnvChdir = Context.Reference<() => Promise<boolean>>(
+  "t3/process/SpawnWorker/SupportsEnvChdir",
+  { defaultValue: () => supportsEnvChdir },
+);
+
 /** Workers on Linux where `NonBlockingSpawner` has no GNU `env -C` to use. */
 export const layerServer = Layer.unwrap(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
-    if (platform === "linux" && !(yield* Effect.promise(supportsEnvChdir))) return layer;
+    const checkEnvChdir = yield* SupportsEnvChdir;
+    if (platform === "linux" && !(yield* Effect.promise(checkEnvChdir))) return layer;
     return NodeChildProcessSpawner.layer;
   }),
 );

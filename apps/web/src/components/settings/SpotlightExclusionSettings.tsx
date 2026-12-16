@@ -6,7 +6,6 @@ import type { EnvironmentId, SpotlightExclusionStatus } from "@t3tools/contracts
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
-import { m } from "../../i18n/messages";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -27,6 +26,7 @@ interface ConfirmedSpotlightStatus {
 }
 
 export function SpotlightExclusionSettings() {
+  const m = useMessages();
   const gt = useGT();
   const messages = useMessages();
   const setting = useSearchableSetting();

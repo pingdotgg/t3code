@@ -6,7 +6,7 @@ import { requestThreadMessageJump } from "./threadMessageJump";
 import { threadForkFailure } from "./threadForkFailure";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import { msg, part, plural, useGT, useLocale, useMessages } from "gt-react-native";
-import { m } from "../../i18n/messages";
+
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { resolveWorktreeSetupAnchorIndex } from "./worktree-setup-state";
@@ -554,8 +554,8 @@ function UserMessageCopyButton(props: {
   readonly onCopy: (() => Promise<void>) | undefined;
   readonly tintColor: ColorValue;
 }) {
-  const gt = useGT();
   const m = useMessages();
+  const gt = useGT();
   const button = (
     <CopyTextButton
       accessibilityLabel={gt`Copy message`}
@@ -907,6 +907,7 @@ function MessageAttachmentFile(props: {
   readonly standaloneFile?: boolean;
   readonly available?: boolean;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const messages = useMessages();
@@ -1525,6 +1526,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const liveMarkdown = useLiveThreadLinkLabels(
     props.markdown,
     props.environmentId,
@@ -1583,7 +1585,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                   );
                   return;
                 }
-                const selectors = collectMobileAssistantTextSelectors(liveMarkdown, path, text);
+                const selectors = collectMobileAssistantTextSelectors(liveMarkdown, path, text, m);
                 if (selectors.length === 0) {
                   Dialog.alert(
                     gt`Unable to locate quote`,
@@ -3588,10 +3590,10 @@ function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: st
 }
 
 export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const locale = useLocale();
-  const m = useMessages();
   const formatMessageTime = useMessageTimeFormatter();
   const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);

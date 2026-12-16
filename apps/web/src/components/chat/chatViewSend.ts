@@ -16,12 +16,12 @@ import {
   wasBootstrapThreadNotCreated,
 } from "@t3tools/client-runtime/errors";
 import { Atom } from "effect/reactivity";
-import { msg, plural, part } from "gt-react";
+import { msg, plural, part, getMessages, type M, mSource } from "gt-react";
 import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { m } from "../../i18n/messages";
+
 import { readLocalApi } from "../../localApi";
 import {
   getUploadedAttachments,
@@ -106,6 +106,7 @@ export async function startFanoutThread(input: {
   readonly start: (threadId: ThreadId) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly openThread: (threadId: ThreadId) => void;
 }): Promise<boolean> {
+  const m = await getMessages();
   const { retryKey, uncertainSubmissions } = input;
   const uncertainThreadId = uncertainSubmissions.get(retryKey);
   const targetThreadId = uncertainThreadId ?? newThreadId();
@@ -288,13 +289,18 @@ export async function rewindToMessage(input: {
     };
   }) => Promise<AtomCommandResult<unknown, unknown>>;
 }): Promise<{ readonly error: string | null }> {
+  const mPromise = getMessages();
   const { message, environmentId, draftTarget } = input;
   try {
     if (input.composerHasPendingAttachments) {
-      throw new Error(m(msg("Wait for attachments to finish preparing before rewinding.")));
+      throw new Error(
+        (await mPromise)(msg("Wait for attachments to finish preparing before rewinding.")),
+      );
     }
     const connection = readPreparedConnection(environmentId);
-    if (!connection) throw new Error(m(msg("The environment is not connected.")));
+    if (!connection) {
+      throw new Error((await mPromise)(msg("The environment is not connected.")));
+    }
     const store = useComposerDraftStore.getState();
     const rewindKey = typeof draftTarget === "string" ? draftTarget : scopedThreadKey(draftTarget);
     let recall = recalledRewinds.get(rewindKey);
@@ -322,7 +328,9 @@ export async function rewindToMessage(input: {
         PROVIDER_SEND_TURN_MAX_ATTACHMENTS
     ) {
       throw new Error(
-        m(msg("Make room for this message's attachments in the composer before rewinding.")),
+        (await mPromise)(
+          msg("Make room for this message's attachments in the composer before rewinding."),
+        ),
       );
     }
     if (!isRetry) {
@@ -448,6 +456,7 @@ export async function rewindToMessage(input: {
       });
     };
     const requested = needed(store.getComposerDraft(draftTarget));
+    const m = await mPromise;
     const files =
       requested.length === 0
         ? []
@@ -562,7 +571,10 @@ export async function rewindToMessage(input: {
     return { error: null };
   } catch (error) {
     return {
-      error: error instanceof Error ? error.message : m(msg("Failed to revert thread state.")),
+      error:
+        error instanceof Error
+          ? error.message
+          : (await mPromise)(msg("Failed to revert thread state.")),
     };
   }
 }
@@ -631,11 +643,14 @@ export interface MultipleModelTarget {
  * The thread each selected model starts for a multiple-model send, in
  * selection order, or why that model cannot take the message.
  */
-export function resolveMultipleModelTargets(input: {
-  readonly selections: ReadonlyArray<ModelSelection>;
-  readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
-  readonly messageText: string;
-}): Array<MultipleModelTarget | { readonly error: string }> {
+export function resolveMultipleModelTargets(
+  input: {
+    readonly selections: ReadonlyArray<ModelSelection>;
+    readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
+    readonly messageText: string;
+  },
+  m: M = mSource,
+): Array<MultipleModelTarget | { readonly error: string }> {
   const { messageText } = input;
   return input.selections.map((selection) => {
     const provider = input.providerInstanceEntries.find(
@@ -644,7 +659,11 @@ export function resolveMultipleModelTargets(input: {
     if (!provider?.enabled || !provider.isAvailable || provider.status !== "ready") {
       return { error: m(msg`Provider for ${{ model: selection.model }} is unavailable.`) };
     }
-    const providerBlockReason = getAntigravitySendBlockReason(provider.snapshot, selection.model);
+    const providerBlockReason = getAntigravitySendBlockReason(
+      provider.snapshot,
+      selection.model,
+      m,
+    );
     if (providerBlockReason) return { error: providerBlockReason };
     const providerState = getComposerProviderState({
       provider: provider.driverKind,
@@ -683,6 +702,7 @@ export function prepareTurnAttachments(input: {
   const { environmentId, usesAttachmentUploads, draftTarget } = input;
   return Promise.all(
     input.attachments.map(async (attachment) => {
+      const m = await getMessages();
       if (usesAttachmentUploads) {
         await refreshExpiredAttachmentUploads({
           environmentId,

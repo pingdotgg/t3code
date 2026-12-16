@@ -33,9 +33,9 @@ import {
   type ConnectionCatalogEntry,
 } from "@t3tools/client-runtime/connection";
 import * as Option from "effect/Option";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, mSource } from "gt-react";
 import { agentActivityPrivacyDisclosure } from "@t3tools/shared/agentAwarenessCopy";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
@@ -103,7 +103,7 @@ type SavedBackendListRowProps = {
 export function savedBackendStatus(
   environment: EnvironmentPresentation,
   t: UiTranslator,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly text: string;
   readonly tone: "muted" | "error";

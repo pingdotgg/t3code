@@ -13,9 +13,9 @@ import {
 } from "@t3tools/contracts";
 import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
 import * as Equal from "effect/Equal";
-import { mFallback, msg, useGT, plural, part, type Msg } from "gt-react";
+import { mSource, msg, useGT, plural, part, type Msg, useMessages } from "gt-react";
 
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -55,11 +55,16 @@ const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<string, string | Msg> = {
   custom: msg({ context: "background activity power profile" })`Advanced`,
 };
 
-function formatValue(key: keyof ServerSettings, value: unknown, t: UiTranslator): string {
+function formatValue(
+  key: keyof ServerSettings,
+  value: unknown,
+  t: UiTranslator,
+  resolve: MessageResolver = mSource,
+): string {
   const translateLabel = (message: string | Msg) => {
-    const source = mFallback(message);
+    const source = mSource(message);
     const translated = t(source);
-    return translated !== source ? translated : m(message);
+    return translated !== source ? translated : resolve(message);
   };
   if (value === null || value === undefined) {
     return t(
@@ -146,6 +151,7 @@ export function settingInheritanceLayers(
   key: keyof ServerSettings,
   t: UiTranslator = translateUi.bind(null, "en"),
   field?: SettingField,
+  resolve: MessageResolver = mSource,
 ): readonly InheritanceLayer[] {
   const pick = (value: unknown): unknown => pickSettingField(value, field);
   const environmentValue = pick(settingValueForLayer(environmentSettings, key));
@@ -171,7 +177,10 @@ export function settingInheritanceLayers(
     layers.push({
       key: "project",
       label: t("Project"),
-      value: source === "project" ? formatValue(key, pick(target.settings[key]), t) : t("Inherits"),
+      value:
+        source === "project"
+          ? formatValue(key, pick(target.settings[key]), t, resolve)
+          : t("Inherits"),
       effective: source === "project",
       set: source === "project",
     });
@@ -179,7 +188,7 @@ export function settingInheritanceLayers(
   layers.push({
     key: "environment",
     label: target.label,
-    value: environmentSet ? formatValue(key, environmentValue, t) : t("Inherits"),
+    value: environmentSet ? formatValue(key, environmentValue, t, resolve) : t("Inherits"),
     effective: source === "environment" && environmentSet,
     set: environmentSet,
   });
@@ -187,7 +196,10 @@ export function settingInheritanceLayers(
     layers.push({
       key: "t3.json",
       label: "t3.json",
-      value: source === "t3.json" ? formatValue(key, pick(target.settings[key]), t) : t("Inherits"),
+      value:
+        source === "t3.json"
+          ? formatValue(key, pick(target.settings[key]), t, resolve)
+          : t("Inherits"),
       effective: source === "t3.json",
       set: source === "t3.json",
     });
@@ -197,7 +209,7 @@ export function settingInheritanceLayers(
   layers.push({
     key: "built-in",
     label: t("Default"),
-    value: formatValue(key, builtIn, t),
+    value: formatValue(key, builtIn, t, resolve),
     effective: source === "environment" && !environmentSet,
     set: true,
   });
@@ -246,6 +258,7 @@ export function SettingInheritance({
 }) {
   const t = useUiTranslation();
   const gt = useGT();
+  const m = useMessages();
   const scopeContext = useOptionalSettingsScope();
   const key = keys[0];
   if (!key || targets.length === 0) return null;
@@ -278,6 +291,7 @@ export function SettingInheritance({
       key,
       t,
       field,
+      m,
     );
     const winningLayer = layers.find((layer) => layer.effective);
     return [
@@ -517,6 +531,7 @@ export function SettingInheritance({
                                     field,
                                   ),
                                   t,
+                                  m,
                                 )
                               : null}
                           </span>

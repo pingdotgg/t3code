@@ -1,8 +1,8 @@
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
 import type { UiTranslator } from "@t3tools/shared/uiLocale";
-import { mFallback, msg, type Msg } from "gt-react-native";
+import { mSource, msg, type Msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 
@@ -335,7 +335,7 @@ export function filterSettingsSections<
   sections: readonly Section[],
   query: string,
   translate: UiTranslator = (message) => message,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): Section[] {
   const normalizedQuery = foldSearchQuery(query);
   const rows = sections.flatMap((section) =>
@@ -350,7 +350,7 @@ export function filterSettingsSections<
               row.label,
               translate(row.label),
               ...(section ? [section, translate(section)] : []),
-              ...(termsById.get(row.id) ?? []).flatMap((term) => [mFallback(term), resolve(term)]),
+              ...(termsById.get(row.id) ?? []).flatMap((term) => [mSource(term), resolve(term)]),
             ],
             options,
           ),

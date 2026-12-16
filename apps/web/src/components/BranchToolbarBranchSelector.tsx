@@ -507,7 +507,7 @@ export function BranchToolbarBranchSelector({
         stackedThreadToast({
           type: "error",
           title: gt`Failed to copy branch name`,
-          description: toBranchActionErrorMessage(error),
+          description: toBranchActionErrorMessage(error, messages),
         }),
       );
     });
@@ -730,7 +730,10 @@ export function BranchToolbarBranchSelector({
           stackedThreadToast({
             type: "error",
             title: gt`Failed to switch ref.`,
-            description: toBranchActionErrorMessage(squashAtomCommandFailure(checkoutResult)),
+            description: toBranchActionErrorMessage(
+              squashAtomCommandFailure(checkoutResult),
+              messages,
+            ),
           }),
         );
       }
@@ -782,7 +785,10 @@ export function BranchToolbarBranchSelector({
           stackedThreadToast({
             type: "error",
             title: gt`Failed to create and switch ref.`,
-            description: toBranchActionErrorMessage(squashAtomCommandFailure(createBranchResult)),
+            description: toBranchActionErrorMessage(
+              squashAtomCommandFailure(createBranchResult),
+              messages,
+            ),
           }),
         );
       }
@@ -941,6 +947,7 @@ export function BranchToolbarBranchSelector({
   const displayedPrStatus = prStatusIndicator(
     displayedPr,
     linkedStatus?.sourceControlProvider ?? branchStatusQuery.data?.sourceControlProvider,
+    messages,
   );
   const prNumber = currentLinkedPr?.number ?? displayedPr?.number;
   const prUrl = currentLinkedPr?.url ?? displayedPr?.url;

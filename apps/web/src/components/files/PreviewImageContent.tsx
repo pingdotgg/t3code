@@ -3,7 +3,7 @@ import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { observeResize } from "~/lib/observeResize";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { FileSurfaceAction, FileSurfaceFailure } from "./fileSurfaceChrome";
@@ -20,6 +20,7 @@ export default function PreviewImageContent(props: {
 }) {
   const t = useUiTranslation();
   const gt = useGT();
+  const m = useMessages();
   const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const [error, setError] = useState<string | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
@@ -191,7 +192,7 @@ export default function PreviewImageContent(props: {
               }}
               onDecodeError={(cause) => {
                 const tooLarge = previewDownloadFailure(cause);
-                const message = previewErrorText(cause, gt`Unable to load image.`);
+                const message = previewErrorText(cause, gt`Unable to load image.`, m);
                 setDownloadTooLarge(tooLarge);
                 setError(message);
                 if (!tooLarge) props.onError?.(message);

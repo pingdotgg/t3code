@@ -1,6 +1,6 @@
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -137,6 +137,7 @@ function ProviderSetupActions({
   readonly managedRuntime: boolean;
   readonly showAuthentication: boolean;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };

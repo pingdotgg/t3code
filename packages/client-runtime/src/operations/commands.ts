@@ -1,5 +1,5 @@
 import type { ProjectWorkspaceConfigInput } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import {
@@ -1284,7 +1284,7 @@ export const continueSideChat = Effect.fn("EnvironmentCommands.continueSideChat"
     creationSource: input.creationSource ?? "web",
     threadId: input.targetThreadId,
     projectId: input.projectId,
-    title: input.title ?? mFallback(msg("Side chat task")),
+    title: input.title ?? mSource(msg("Side chat task")),
     forkFrom: { threadId: input.sourceThreadId, runId: input.runId },
     modelSelection: input.modelSelection,
     runtimeMode: input.runtimeMode,
@@ -1300,7 +1300,7 @@ export const forkThreadToWorktree = Effect.fn("EnvironmentCommands.forkThreadToW
       creationSource: input.creationSource ?? "web",
       threadId: input.targetThreadId,
       projectId: input.projectId,
-      title: input.title ?? mFallback(msg("Forked task")),
+      title: input.title ?? mSource(msg("Forked task")),
       forkFrom: {
         threadId: input.sourceThreadId,
         runId: input.runId,

@@ -17,7 +17,7 @@ import type {
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { msg, select } from "gt-react";
+import { msg, select, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -43,8 +43,6 @@ import { usePreparePullRequestThreadAction } from "~/state/sourceControlActions"
 import { trackPendingDraftCheckout } from "~/lib/draftWorkspaceDefaults";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { pullRequestEnvironment } from "~/state/pullRequests";
-
-import { m } from "~/i18n/messages";
 
 import { toastManager } from "../ui/toast";
 import { offHeadPullRequestCheckoutToast } from "./pullRequestCheckoutToast";
@@ -388,6 +386,7 @@ export function usePullRequestHandoffs({
   environmentId: EnvironmentId;
   detail: PullRequestHandoffDetail | null;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const newThread = useNewThreadHandler();
   const prepareThread = usePreparePullRequestThreadAction({
@@ -512,6 +511,7 @@ export function usePullRequestHandoffs({
         title: t("Could not prepare the {term} checkout", { term: t(terminology.singular) }),
         description: checkoutFailureDescription(
           isAtomCommandInterrupted(prepared) ? undefined : squashAtomCommandFailure(prepared),
+          m,
         ),
       });
       return "failed";
@@ -543,7 +543,7 @@ export function usePullRequestHandoffs({
                       term: t(terminology.singular),
                     }),
             }
-          : offHeadPullRequestCheckoutToast(terminology),
+          : offHeadPullRequestCheckoutToast(terminology, m),
       );
       return;
     }
@@ -556,7 +556,7 @@ export function usePullRequestHandoffs({
             title: t("Checkout ready"),
             description: t("The task is in the composer. Read it over, then send."),
           }
-        : offHeadPullRequestCheckoutToast(terminology),
+        : offHeadPullRequestCheckoutToast(terminology, m),
     );
   };
 

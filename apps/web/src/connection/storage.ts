@@ -23,7 +23,8 @@ import {
   makeThreadCacheWriteOrder,
 } from "@t3tools/client-runtime/platform";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
-import { msg } from "gt-react";
+import { msg, getMessages } from "gt-react";
+import { translatableDetail, translatableMessage } from "@t3tools/client-runtime/errors";
 import {
   ConnectionTransientError,
   ConnectionBlockedError,
@@ -46,7 +47,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { m } from "../i18n/messages";
+
 import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 
@@ -124,7 +125,7 @@ const CATALOG_FAILURE = {
 function catalogError(operation: keyof typeof CATALOG_FAILURE, cause: unknown) {
   return new ConnectionTransientError({
     reason: "remote-unavailable",
-    detail: m(CATALOG_FAILURE[operation]({ cause: String(cause) })),
+    ...translatableDetail(CATALOG_FAILURE[operation]({ cause: String(cause) })),
   });
 }
 
@@ -164,7 +165,7 @@ const PERSISTENCE_FAILURE = {
 function persistenceError(operation: keyof typeof PERSISTENCE_FAILURE, cause: unknown) {
   return new Persistence.ConnectionPersistenceError({
     operation,
-    message: m(PERSISTENCE_FAILURE[operation]({ cause: String(cause) })),
+    ...translatableMessage(PERSISTENCE_FAILURE[operation]({ cause: String(cause) })),
   });
 }
 
@@ -172,9 +173,7 @@ const openDatabase = Effect.fn("web.connectionStorage.openDatabase")(function* (
   return yield* Effect.callback<IDBDatabase, ConnectionTransientError>((resume) => {
     if (typeof indexedDB === "undefined") {
       resume(
-        Effect.fail(
-          catalogError("open", m(msg("IndexedDB is unavailable in this browser context."))),
-        ),
+        Effect.fail(catalogError("open", msg("IndexedDB is unavailable in this browser context."))),
       );
       return;
     }
@@ -203,9 +202,7 @@ const openDatabase = Effect.fn("web.connectionStorage.openDatabase")(function* (
         }
       });
       request.addEventListener("error", () => {
-        resume(
-          Effect.fail(catalogError("open", request.error ?? m(msg("Unknown IndexedDB error")))),
-        );
+        resume(Effect.fail(catalogError("open", request.error ?? msg("Unknown IndexedDB error"))));
       });
       request.addEventListener("success", () => {
         resume(Effect.succeed(request.result));
@@ -290,9 +287,7 @@ function readDatabaseValueOnConnection(database: IDBDatabase, storeName: string,
       const request = database.transaction(storeName, "readonly").objectStore(storeName).get(key);
       request.addEventListener("error", () => {
         resume(
-          Effect.fail(
-            catalogError("read", request.error ?? m(msg("Unknown IndexedDB read error"))),
-          ),
+          Effect.fail(catalogError("read", request.error ?? msg("Unknown IndexedDB read error"))),
         );
       });
       request.addEventListener("success", () => {
@@ -319,7 +314,7 @@ function writeDatabaseValueOnConnection(
       transaction.addEventListener("abort", () => {
         resume(
           Effect.fail(
-            catalogError("write", transaction.error ?? m(msg("Unknown IndexedDB write error"))),
+            catalogError("write", transaction.error ?? msg("Unknown IndexedDB write error")),
           ),
         );
       });
@@ -353,7 +348,7 @@ function removeDatabaseValueOnConnection(
       transaction.addEventListener("abort", () => {
         resume(
           Effect.fail(
-            catalogError("remove", transaction.error ?? m(msg("Unknown IndexedDB remove error"))),
+            catalogError("remove", transaction.error ?? msg("Unknown IndexedDB remove error")),
           ),
         );
       });
@@ -378,7 +373,7 @@ function removeDatabaseValuesInRangeOnConnection(
       transaction.addEventListener("abort", () => {
         resume(
           Effect.fail(
-            catalogError("remove", transaction.error ?? m(msg("Unknown IndexedDB cursor error"))),
+            catalogError("remove", transaction.error ?? msg("Unknown IndexedDB cursor error")),
           ),
         );
       });
@@ -389,7 +384,7 @@ function removeDatabaseValuesInRangeOnConnection(
       request.addEventListener("error", () => {
         resume(
           Effect.fail(
-            catalogError("remove", request.error ?? m(msg("Unknown IndexedDB cursor error"))),
+            catalogError("remove", request.error ?? msg("Unknown IndexedDB cursor error")),
           ),
         );
       });
@@ -426,7 +421,7 @@ function saveQueryOnConnection(
       transaction.addEventListener("abort", () => {
         resume(
           Effect.fail(
-            catalogError("write", transaction.error ?? m(msg("Unknown IndexedDB write error"))),
+            catalogError("write", transaction.error ?? msg("Unknown IndexedDB write error")),
           ),
         );
       });
@@ -561,6 +556,7 @@ function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
   const bridge = window.desktopBridge;
   if (bridge !== undefined) {
     const save = async (raw: string, sshTunnelClaim?: string) => {
+      const m = await getMessages();
       if (!(await bridge.setConnectionCatalog(raw, sshTunnelClaim))) {
         throw new Error(m(msg("Desktop secure storage is unavailable in this system context.")));
       }
@@ -776,6 +772,7 @@ export function makeBrowserPullRequestRoutingPermissions(
       ).pipe(Effect.asVoid),
     ),
     set: Effect.fn("PullRequestRoutingPermissions.set")(function* (entry, permission) {
+      const m = yield* Effect.promise(() => getMessages());
       const connectionKey = pullRequestRoutingConnectionKey(entry);
       if (connectionKey === null)
         return yield* new ConnectionBlockedError({

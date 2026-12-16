@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import type { UiTranslator } from "@t3tools/shared/uiLocale";
 import { searchToolLabelParts } from "@t3tools/shared/toolActivity";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { TimelineEntry, WorkLogEntry } from "../../session-logic";
 import {
   liveWorkEntryLabel,
@@ -11,6 +11,7 @@ import {
   timelineEntryStartsResponse,
 } from "./MessagesTimeline.logic";
 import { markdownPlainText } from "./timelineMinimapItems";
+import { mSource } from "gt-react";
 
 export interface TurnMessage {
   readonly id: string;
@@ -123,7 +124,7 @@ export function turnDetail(
   workspaceRoot: string | undefined,
   knownTailId: string | null,
   t: UiTranslator,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   windowsHost = false,
 ): TurnDetail {
   const messages: TurnMessage[] = [];

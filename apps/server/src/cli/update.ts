@@ -608,11 +608,19 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         target.install({ allowDowngrade: input.allowDowngrade, start: restartService }),
       ),
       Effect.provide(
-        BootService.layer({
-          baseDir: input.baseDir,
-          logsDir: input.logsDir,
-          cliVersion: targetVersion,
-        }),
+        Layer.unwrap(
+          Effect.map(Effect.serviceOption(BootService.BootService), (existing) =>
+            Option.match(existing, {
+              onSome: (service) => Layer.succeed(BootService.BootService, service),
+              onNone: () =>
+                BootService.layer({
+                  baseDir: input.baseDir,
+                  logsDir: input.logsDir,
+                  cliVersion: targetVersion,
+                }),
+            }),
+          ),
+        ),
       ),
       Effect.mapError(
         (error) =>

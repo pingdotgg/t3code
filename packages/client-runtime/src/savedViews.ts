@@ -6,7 +6,7 @@ import {
   IssueListState,
   ProjectId,
 } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export const RequirementFilters = Schema.Struct({
@@ -56,7 +56,7 @@ export function savedViewNameError(
   name: string,
   views: ReadonlyArray<typeof SavedViewIdentity.Type>,
   editingId?: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   const trimmed = name.trim();
   if (!trimmed) return resolve(msg("Enter a name for this view."));

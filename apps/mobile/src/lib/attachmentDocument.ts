@@ -3,8 +3,8 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Dialog from "../components/ui/Dialog";
-import { msg, useMessages } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { msg, useMessages, getMessages } from "gt-react-native";
+
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
@@ -38,6 +38,7 @@ interface AttachmentTextKey {
 }
 
 async function readAttachmentText(key: AttachmentTextKey, signal: AbortSignal) {
+  const m = await getMessages();
   if (isLocalUri(key.uri)) {
     return readFilePreviewResponse({ ok: true, body: new File(key.uri).readableStream() }, signal);
   }
@@ -86,13 +87,16 @@ class AttachmentTextReadError extends Schema.TaggedError<
 // last reader interrupts the read, which aborts the fetch.
 export const attachmentTextAtom = Atom.family((key: AttachmentTextKey) =>
   Atom.make(
-    Effect.tryPromise({
-      try: (signal) => readAttachmentText(key, signal),
-      catch: (cause) =>
-        new AttachmentTextReadError({
-          message: errorDisplayMessage(cause, m) ?? m(msg("Could not read this file.")),
-          cause,
-        }),
+    Effect.gen(function* () {
+      const m = yield* Effect.promise(() => getMessages());
+      return yield* Effect.tryPromise({
+        try: (signal) => readAttachmentText(key, signal),
+        catch: (cause) =>
+          new AttachmentTextReadError({
+            message: errorDisplayMessage(cause, m) ?? m(msg("Could not read this file.")),
+            cause,
+          }),
+      });
     }),
   ).pipe(Atom.withLabel("attachment-text")),
 );
@@ -110,6 +114,7 @@ export function useAttachmentDocument(input: {
   readonly environmentId: EnvironmentId | null;
   readonly attachment: FileBackedComposerAttachment | null;
 }) {
+  const m = useMessages();
   const resolve = useMessages();
   const richKind = filePreviewKind(input);
   const fileKind =

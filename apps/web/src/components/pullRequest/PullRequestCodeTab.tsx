@@ -74,9 +74,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { mFallback, msg, T, useGT, useMessages, Var } from "gt-react";
-
-import { m } from "~/i18n/messages";
+import { mSource, msg, T, useGT, useMessages, Var } from "gt-react";
 
 import { observeIntersection } from "~/lib/observeIntersection";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -239,7 +237,7 @@ function parseSlice(slice: DiffSlice, cacheKey: string, ignoreWhitespace: boolea
     cacheKey,
     { compactPartialHunkOffsets: true, ignoreWhitespace },
     // Cached parses keep a raw patch's reason in English; the view resolves it in the UI language.
-    mFallback,
+    mSource,
   );
   parses.set(cacheKey, parsed);
   return parsed;
@@ -493,6 +491,7 @@ function PullRequestCodeTab({
   onRevealSettled?: ((revealUrl: string) => void) | undefined;
   revealRequest?: { readonly path: string; readonly nonce: number } | null;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const messages = useMessages();
@@ -1201,7 +1200,7 @@ function PullRequestCodeTab({
       (sourceFile && resolveDiffReviewAnchor(sourceFile, range, rangeComments)) ??
       resolveDiffReviewAnchor(file, range, rangeComments);
     if (anchor === null) {
-      if (explainInvalidSelection) explainUnanchoredReviewSelection();
+      if (explainInvalidSelection) explainUnanchoredReviewSelection(m);
       return;
     }
     setDraft({

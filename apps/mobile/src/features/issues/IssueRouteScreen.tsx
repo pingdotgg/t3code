@@ -251,12 +251,13 @@ function LinkedPullRequests(props: {
 }) {
   const t = useUiTranslation();
   const gt = useGT();
+  const messages = useMessages();
   const openPullRequest = useOpenIssueLinkedPullRequest(props.params);
   return (
     <View className="gap-2">
       <PullRequestSectionHeading>{t("Linked pull requests")}</PullRequestSectionHeading>
       {props.links.map((link) => {
-        const status = pullRequestStatus(link);
+        const status = pullRequestStatus(link, messages);
         return (
           <Pressable
             key={link.url}
@@ -537,6 +538,7 @@ export function IssueRoute({
 }) {
   const t = useUiTranslation();
   const gt = useGT();
+  const messages = useMessages();
   const identity = issueIdentity(params);
   const target = issueTarget(params);
   const navigation = useNavigation();
@@ -595,7 +597,7 @@ export function IssueRoute({
     if (busy !== null) return false;
     setBusy(kind);
     setMutationError(null);
-    const failure = issueCommandError(await command());
+    const failure = issueCommandError(await command(), messages);
     setBusy(null);
     setMutationError(failure);
     // The list beside this issue shows its state and comment count, and reads only when asked.

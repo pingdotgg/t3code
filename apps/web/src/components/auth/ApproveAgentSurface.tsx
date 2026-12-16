@@ -9,10 +9,8 @@ import {
 import { type AuthMcpApprovalDetails, EnvironmentId } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, getMessages } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
-
-import { m } from "../../i18n/messages";
 
 import { isElectron } from "../../env";
 import { runConnectMcpApproval } from "../../state/connectMcpApproval";
@@ -43,6 +41,7 @@ function connectTransport(
   const send = async (
     call: ConnectMcpApprovalCall,
   ): Promise<McpApprovalAnswer<AuthMcpApprovalDetails>> => {
+    const m = await getMessages();
     const result = await runConnectMcpApproval(environmentId, call);
     if (Result.isFailure(result)) {
       return {

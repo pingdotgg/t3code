@@ -1,4 +1,3 @@
-import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, useGT, useMessages } from "gt-react";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
@@ -637,6 +636,7 @@ function useChatMarkdownState(
   }: ChatMarkdownProps,
   streamingBlocks: ReadonlyArray<string> | null,
 ) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const messages = useMessages();
@@ -1463,6 +1463,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
   a: function MarkdownAnchor({ node, href, children, title: _title, ...props }) {
+    const m = useMessages();
     const t = useUiTranslation();
     const gt = useGT();
     const {

@@ -5,7 +5,7 @@ import { WorkspaceRepositoriesSettings } from "./WorkspaceRepositoriesSettings";
 import { ProjectConfigurationSettings } from "./ConfigurationSettings";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
-import { m as resolveMessage } from "../../i18n/messages";
+
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
@@ -93,6 +93,7 @@ function isGroupingSelection(value: unknown): value is SidebarProjectGroupingMod
 
 // Grouping overrides are client settings, so they stay editable without project write access.
 function CheckoutGroupingSelect({ member }: { member: SidebarProjectGroupMember }) {
+  const resolveMessage = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const m = useMessages();
@@ -291,6 +292,7 @@ function ProjectDetail({
   allMembers: ReadonlyArray<SidebarProjectGroupMember>;
   hasOtherMembers: boolean;
 }) {
+  const resolveMessage = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const navigate = useNavigate({ from: "/settings" });
@@ -376,7 +378,7 @@ function ProjectDetail({
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
 
   const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
-    if (checkProjectAccess(members, gt`Failed to remove project`)) return;
+    if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return;
     const api = readLocalApi();
     if (!api) return;
 
@@ -395,7 +397,7 @@ function ProjectDetail({
       api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
     );
     if (confirmed._tag === "Failure" || !confirmed.value) return;
-    if (checkProjectAccess(members, gt`Failed to remove project`)) return;
+    if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return;
 
     const draftStore = useComposerDraftStore.getState();
     const remainingMember = allMembers.find(
@@ -406,7 +408,7 @@ function ProjectDetail({
         ),
     );
     for (const member of members) {
-      if (checkProjectAccess([member], gt`Failed to remove project`)) return;
+      if (checkProjectAccess([member], gt`Failed to remove project`, resolveMessage)) return;
       const memberThreads = projectThreads.filter(
         (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
       );
@@ -421,7 +423,11 @@ function ProjectDetail({
         () => undefined,
       );
       if (result._tag === "Failure") {
-        reportProjectFailure(gt`Failed to remove "${{ title: member.title }}"`, result);
+        reportProjectFailure(
+          gt`Failed to remove "${{ title: member.title }}"`,
+          result,
+          resolveMessage,
+        );
         return;
       }
       const projectRef = scopeProjectRef(member.environmentId, member.id);

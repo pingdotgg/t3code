@@ -26,6 +26,7 @@ import {
   type CommentDraft,
   type ExcerptCommenting,
 } from "./GuideExcerpt";
+import { useMessages } from "gt-react";
 
 interface FileAnnotation {
   readonly pending: ReadonlyArray<PendingReviewComment>;
@@ -45,6 +46,7 @@ export function GuideFileDiff({
 }) {
   const resolvedTheme = useRenderedAppearance();
   const codeTheme = useCodeTheme();
+  const m = useMessages();
   const [draft, setDraft] = useState<CommentDraft | null>(null);
   // Loading the unchanged lines rewrites the diff it is given; the excerpts read the same file
   // as a patch, so this view expands a copy of its own.
@@ -83,7 +85,7 @@ export function GuideFileDiff({
   const beginComment = (range: SelectedLineRange | null, explainInvalidSelection = false) => {
     const next = commentDraftFor(file, range, commenting);
     if (next !== null) setDraft(next);
-    else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection();
+    else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection(m);
   };
   const interactive = commenting !== null && draft === null;
 

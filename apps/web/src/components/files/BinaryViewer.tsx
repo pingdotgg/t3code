@@ -7,7 +7,6 @@ import { msg, useGT, useMessages, plural, part } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { m } from "~/i18n/messages";
 
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 
@@ -119,6 +118,7 @@ export default function BinaryViewer(props: {
   readonly allowLargeFile?: boolean;
   readonly onLoadAnyway?: () => void;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const messages = useMessages();
   const gt = useGT();
@@ -195,7 +195,7 @@ export default function BinaryViewer(props: {
       if (result.type === "password") setIncorrectPassword(result.incorrect);
       else if (result.type === "error") {
         setDownloadTooLarge(result.code === "document-too-large" ? result : null);
-        setError(previewFailureText(result));
+        setError(previewFailureText(result, m));
       } else if (result.type === "archive") {
         setArchive(result);
         if (result.sizeBytes !== undefined) setSizeBytes(result.sizeBytes);
@@ -236,7 +236,7 @@ export default function BinaryViewer(props: {
         .catch((cause: unknown) => {
           if (controller.signal.aborted) return;
           setDownloadTooLarge(previewDownloadFailure(cause));
-          fail(previewErrorText(cause, m(msg("Could not read this file."))));
+          fail(previewErrorText(cause, m(msg("Could not read this file.")), m));
         });
     return () => {
       controller.abort();

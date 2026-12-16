@@ -23,7 +23,7 @@ import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-lab
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { translateUi, type UiTranslator } from "@t3tools/shared/uiLocale";
 import * as DateTime from "effect/DateTime";
-import { msg, T, Var } from "gt-react";
+import { msg, T, Var, mSource } from "gt-react";
 import {
   CircleDashedIcon,
   CircleStopIcon,
@@ -35,7 +35,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { Fragment } from "react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { isMacPlatform } from "~/lib/utils";
 import { isSensitiveBranchName } from "~/privacy/privacyMode";
@@ -70,7 +70,7 @@ export function childInputNowItem(
       intent?: SideThreadOpenIntent,
     ) => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   t: UiTranslator = translateUi.bind(null, "en"),
 ): (ThreadNowItem & { readonly waitingLabel: string }) | null {
   const { childThreadInputs, onOpenThread } = input;
@@ -134,7 +134,7 @@ export function goalNowItem(
     readonly isWorking: boolean;
     readonly onSendCommand: (text: string, failureMessage: string) => Promise<void>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ThreadNowItem {
   const { isWorking, onSendCommand } = input;
   const presentation = presentProviderGoal(input.goal, isWorking, resolve);
@@ -200,6 +200,7 @@ export function runStopNowItem(
     readonly onForceStop: () => void;
   },
   t: UiTranslator = translateUi.bind(null, "en"),
+  resolve: MessageResolver = mSource,
 ): ThreadNowItem {
   const unresponsive = input.stop.state === "unresponsive";
   const requestedAtMs = Date.parse(input.stop.requestedAt);
@@ -218,7 +219,7 @@ export function runStopNowItem(
       <>
         <span
           ref={tickTextContent(
-            (nowMs) => formatDuration(Math.max(1_000, nowMs - requestedAtMs), m),
+            (nowMs) => formatDuration(Math.max(1_000, nowMs - requestedAtMs), resolve),
             true,
           )}
           className="tabular-nums"
@@ -249,7 +250,7 @@ export function backgroundWorkNowItem(
       intent?: SideThreadOpenIntent,
     ) => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   t: UiTranslator = translateUi.bind(null, "en"),
 ): ThreadNowItem | null {
   const { onOpenThread } = input;
@@ -342,7 +343,7 @@ export function backgroundWorkNowItem(
         {startedAtMs === null ? null : (
           <span
             ref={tickTextContent(
-              (nowMs) => formatDuration(Math.max(1_000, nowMs - startedAtMs), m),
+              (nowMs) => formatDuration(Math.max(1_000, nowMs - startedAtMs), resolve),
               true,
             )}
             className="tabular-nums"
@@ -374,7 +375,7 @@ export function branchMismatchBannerItem(
     readonly onRestore: () => void;
     readonly onDismiss: () => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   const { mismatch } = input;
   const branchTooltip = (

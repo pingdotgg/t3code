@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { mFallback } from "gt-react";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -97,7 +97,7 @@ describe("localized Bot handoff prompts", () => {
 
   it("resolves work item and issue prompts through the supplied message resolver", () => {
     const translate = ((message: Parameters<MessageResolver>[0]) => {
-      const english = mFallback(message);
+      const english = mSource(message);
       if (typeof english !== "string") return english;
       if (english.startsWith("Pick up this work item")) return "接手这个工作项并推进到交付。";
       if (english.startsWith("Research this issue")) return "调研这个问题并在改代码前汇报影响面。";

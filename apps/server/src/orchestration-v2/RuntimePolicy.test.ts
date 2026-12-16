@@ -1,11 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as ProjectionStore from "./ProjectionStore.ts";
-import * as WorkspaceRepositoryResolver from "../workspace/WorkspaceRepositoryResolver.ts";
-import * as WorkspaceRestore from "../workspace/WorkspaceRestore.ts";
-import { EventId, ExecutionResourceId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import {
+  EventId,
+  ExecutionResourceId,
   type ManagedPolicySummary,
   type ModelSelection,
   type OrchestrationV2AppThread,
@@ -17,6 +15,8 @@ import {
   ThreadId,
   WorkspaceRevisionId,
 } from "@t3tools/contracts";
+import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -24,20 +24,25 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import * as ProjectStore from "./ProjectStore.ts";
-import * as RuntimePolicy from "./RuntimePolicy.ts";
-import { workspaceFixture } from "./testkit/workspaceFixtures.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as TerminalManager from "../terminal/Manager.ts";
-import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
-import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import * as WorkspaceRepositoryResolver from "../workspace/WorkspaceRepositoryResolver.ts";
+import * as WorkspaceRestore from "../workspace/WorkspaceRestore.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as RuntimePolicy from "./RuntimePolicy.ts";
+import { workspaceFixture } from "../../testkit/workspaceFixtures.ts";
 
 const projectId = ProjectId.make("project:runtime-policy");
 const providerInstanceId = ProviderInstanceId.make("codex");
@@ -112,19 +117,71 @@ const trackedWorkspace = {
   extraRoots: ["/elsewhere/docs"],
 };
 
-const layerWorkspaceFoldersTest = Layer.mock(WorkspaceFolders.WorkspaceFolders)({
-  forThread: (input) =>
-    Effect.succeed(input.worktreePath === null ? trackedWorkspace : noWorkspace),
-});
+const layerWorkspaceFoldersTest = Layer.succeed(
+  WorkspaceFolders.WorkspaceFolders,
+  WorkspaceFolders.WorkspaceFolders.of({
+    forThread: (input) =>
+      Effect.succeed(input.worktreePath === null ? trackedWorkspace : noWorkspace),
+    submodules: () => Effect.succeed([]),
+    list: () => Effect.succeed({ folders: [] }),
+    scan: () =>
+      Effect.succeed({
+        workspaceRoot: "/project-root",
+        isGitRepository: false,
+        codeWorkspaceFile: null,
+        folders: [],
+      }),
+  }),
+);
+
+function seededProjectStoreLayer(
+  trackedFolders: ReadonlyArray<{ readonly name: string; readonly path: string }> = [],
+  database: typeof SqlitePersistence.layerMemory = SqlitePersistence.layerMemory,
+) {
+  const store = ProjectStore.layer.pipe(Layer.provide(database));
+  return Layer.effect(
+    ProjectStore.ProjectStoreV2,
+    Effect.gen(function* () {
+      const projects = yield* ProjectStore.ProjectStoreV2;
+      yield* projects.apply({
+        sequence: 1,
+        eventId: EventId.make("event:runtime-policy:project"),
+        type: "project.created",
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: "2026-06-21T00:00:00.000Z",
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        payload: {
+          projectId,
+          title: "Project",
+          workspaceRoot: "/project-root",
+          defaultModelSelection: null,
+          scripts: [],
+          trackedFolders: [...trackedFolders],
+          createdAt: "2026-06-21T00:00:00.000Z",
+          updatedAt: "2026-06-21T00:00:00.000Z",
+        },
+      });
+      return projects;
+    }),
+  ).pipe(Layer.provide(store), Layer.provideMerge(database), Layer.orDie);
+}
 
 const layerWithPolicy = (
   policy?: ManagedPolicySummary,
-  settings: Partial<ServerSettingsValue> = {},
-  layerWorkspaceFolders: Layer.Layer<WorkspaceFolders.WorkspaceFolders> = layerWorkspaceFoldersTest,
+  options?: {
+    readonly settings?: Partial<ServerSettingsValue>;
+    readonly workspaceFolders?: Layer.Layer<WorkspaceFolders.WorkspaceFolders>;
+    readonly trackedFolders?: ReadonlyArray<{ readonly name: string; readonly path: string }>;
+    readonly database?: typeof SqlitePersistence.layerMemory;
+  },
 ) =>
   RuntimePolicy.layerFromProjectStore.pipe(
-    Layer.provide(ServerSettings.layerTest(settings, policy)),
-    Layer.provide(layerWorkspaceFolders),
+    Layer.provide(ServerSettings.layerTest(options?.settings ?? {}, policy)),
+    Layer.provide(options?.workspaceFolders ?? layerWorkspaceFoldersTest),
     Layer.provide(
       Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
         getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
@@ -134,29 +191,7 @@ const layerWithPolicy = (
         subscribeChanges: Effect.never,
       }),
     ),
-    Layer.provide(
-      Layer.mock(ProjectStore.ProjectStoreV2)({
-        get: () =>
-          Effect.succeedSome({
-            projectId,
-            title: "Project",
-            workspaceRoot: "/project-root",
-            defaultModelSelection: null,
-            defaultThreadEnvMode: null,
-            hasCustomTitle: false,
-            autoPull: false,
-            faviconPath: null,
-            projectIcon: null,
-            scripts: [],
-            trackedFolders: [],
-            pinnedAt: null,
-            archivedAt: null,
-            createdAt: "2026-06-21T00:00:00.000Z",
-            updatedAt: "2026-06-21T00:00:00.000Z",
-            deletedAt: null,
-          }),
-      }),
-    ),
+    Layer.provide(seededProjectStoreLayer(options?.trackedFolders, options?.database)),
   );
 
 const layerTest = layerWithPolicy();
@@ -186,36 +221,65 @@ it.effect.each([
     }
     const ordinary = yield* policy.resolve({ thread, modelSelection });
     assert.isUndefined(ordinary.environment);
-  }).pipe(Effect.provide(layerWithPolicy(undefined, settings))),
+  }).pipe(Effect.provide(layerWithPolicy(undefined, { settings }))),
 );
 
 // The real folder resolution over a recorded task folder, for a project that tracks `/tracked/api`.
+const layerTaskFolderDb = seededProjectStoreLayer([{ name: "api", path: "/tracked/api" }]);
 const layerTaskFolderStore = TaskFolderStore.layer.pipe(
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provide(layerTaskFolderDb),
   Layer.provide(NodeServices.layer),
 );
-const layerTaskFolderPolicy = layerWithPolicy(
-  undefined,
-  {},
-  WorkspaceFolders.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        layerTaskFolderStore,
-        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
-        Layer.mock(ProjectStore.ProjectStoreV2)({
-          get: () =>
-            Effect.succeedSome({
-              projectId,
-              workspaceRoot: "/project-root",
-              trackedFolders: [{ name: "api", path: "/tracked/api" }],
-            } as never),
-        }),
-      ),
+const layerRealGitDriver = GitVcsDriver.layer.pipe(
+  Layer.provide(VcsProcess.layer),
+  Layer.provide(
+    ServerConfig.layerTest(process.cwd(), { prefix: "runtime-policy-" }).pipe(
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     ),
+  ),
+);
+
+const projectionSnapshotLayer = (
+  getShellSnapshot: ProjectionStore.ProjectionStoreV2Shape["getShellSnapshot"],
+  database: typeof SqlitePersistence.layerMemory = SqlitePersistence.layerMemory,
+) => {
+  const projectionStore = ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provide(database),
+  );
+  return Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.map(ProjectionStore.ProjectionStoreV2, (store) =>
+      ProjectionStore.ProjectionStoreV2.of({
+        ...store,
+        getShellSnapshot,
+      }),
+    ),
+  ).pipe(Layer.provide(projectionStore));
+};
+
+const workspaceRepositoryResolverTestLayer = (
+  overrides: Partial<WorkspaceRepositoryResolver.WorkspaceRepositoryResolver["Service"]>,
+) =>
+  Layer.succeed(
+    WorkspaceRepositoryResolver.WorkspaceRepositoryResolver,
+    WorkspaceRepositoryResolver.WorkspaceRepositoryResolver.of({
+      inspect: () => Effect.die("unused inspect"),
+      inspectIfRepository: () => Effect.succeed(null),
+      verify: () => Effect.void,
+      verifyRepository: () => Effect.void,
+      resolve: () => Effect.die("unused resolve"),
+      ...overrides,
+    }),
+  );
+const layerTaskFolderPolicy = layerWithPolicy(undefined, {
+  trackedFolders: [{ name: "api", path: "/tracked/api" }],
+  workspaceFolders: WorkspaceFolders.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerTaskFolderStore, layerRealGitDriver, layerTaskFolderDb)),
     Layer.provide(NodeServices.layer),
     Layer.orDie,
   ),
-).pipe(Layer.provideMerge(layerTaskFolderStore));
+}).pipe(Layer.provideMerge(layerTaskFolderStore));
 
 it.layer(layerTest)("RuntimePolicyV2", (it) => {
   it.effect("keeps a task's bound directories when project defaults change", () =>
@@ -395,11 +459,12 @@ it.effect(
           workspace,
         },
       });
-      const sharedLayer = layerTest.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.mock(ProjectionStore.ProjectionStoreV2)({
-              getShellSnapshot: () =>
+      const sharedDatabase = SqlitePersistence.layerMemory;
+      const sharedLayer = Layer.mergeAll(
+        layerWithPolicy(undefined, { database: sharedDatabase }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              projectionSnapshotLayer(() =>
                 Effect.succeed({
                   schemaVersion: 2,
                   snapshotSequence: 1,
@@ -408,84 +473,97 @@ it.effect(
                   ],
                   archivedThreads: [],
                 }),
-            }),
-            Layer.mock(WorkspaceRepositoryResolver.WorkspaceRepositoryResolver)({
-              inspect: () => Effect.succeed(workspace.resources[1]!.identity),
-              verify: () => Effect.void,
-            }),
+              ),
+              workspaceRepositoryResolverTestLayer({
+                inspect: () => Effect.succeed(workspace.resources[1]!.identity),
+                inspectIfRepository: () => Effect.succeed(workspace.resources[1]!.identity),
+              }),
+            ),
           ),
         ),
+        sharedDatabase,
       );
-      const result = yield* RuntimePolicy.RuntimePolicyV2.use((policy) =>
-        policy.resolve({ thread, modelSelection }),
-      ).pipe(Effect.provide(sharedLayer), Effect.result);
-      assert.isTrue(result._tag === "Failure");
-      const remountedWorkspace = {
-        ...workspace,
-        bindings: workspace.bindings.map((binding) => ({
-          ...binding,
-          resourceId: ExecutionResourceId.make(`${binding.resourceId}:after-remount`),
-        })),
-        resources: workspace.resources.map((resource) => ({
-          ...resource,
-          id: ExecutionResourceId.make(`${resource.id}:after-remount`),
-        })),
-      };
-      const remounted = yield* RuntimePolicy.RuntimePolicyV2.use((policy) =>
-        policy.resolve({ thread: { ...thread, workspace: remountedWorkspace }, modelSelection }),
-      ).pipe(Effect.provide(sharedLayer), Effect.result);
-      assert.isTrue(remounted._tag === "Failure");
-      yield* RuntimePolicy.RuntimePolicyV2.use((policy) =>
-        policy.resolve({
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads
+            (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+             created_at, updated_at, payload_json)
+          VALUES ('other', ${projectId}, 'Other', 'codex', 'full-access', 'default',
+            '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z', ${JSON.stringify({ workspace })})
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runs
+            (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+          VALUES ('run:other', 'other', 1, 'codex', 'running', '2026-12-09T00:00:00.000Z', '{}')
+        `;
+        const policy = yield* RuntimePolicy.RuntimePolicyV2;
+        const result = yield* policy.resolve({ thread, modelSelection }).pipe(Effect.result);
+        assert.isTrue(result._tag === "Failure");
+        const remountedWorkspace = {
+          ...workspace,
+          bindings: workspace.bindings.map((binding) => ({
+            ...binding,
+            resourceId: ExecutionResourceId.make(`${binding.resourceId}:after-remount`),
+          })),
+          resources: workspace.resources.map((resource) => ({
+            ...resource,
+            id: ExecutionResourceId.make(`${resource.id}:after-remount`),
+          })),
+        };
+        const remounted = yield* policy
+          .resolve({ thread: { ...thread, workspace: remountedWorkspace }, modelSelection })
+          .pipe(Effect.result);
+        assert.isTrue(remounted._tag === "Failure");
+        yield* policy.resolve({
           thread: { ...thread, lineage: { ...thread.lineage, isolatedWorkspace: true } },
           modelSelection,
           preparingWorkspace: true,
-        }),
-      ).pipe(Effect.provide(sharedLayer));
-      const sideChat = { ...thread, lineage: { ...thread.lineage, sideChat: true } };
-      const readOnly = yield* RuntimePolicy.RuntimePolicyV2.use((policy) =>
-        policy.resolve({ thread: sideChat, modelSelection }),
-      ).pipe(Effect.provide(sharedLayer));
-      assert.deepEqual(readOnly.sandboxPolicy, { type: "readOnly" });
-      const boundReadOnly = yield* RuntimePolicy.RuntimePolicyV2.use((policy) =>
-        policy.resolve({ thread: { ...sideChat, workspace }, modelSelection }),
-      ).pipe(Effect.provide(sharedLayer));
-      assert.equal(boundReadOnly.approvalPolicy, "never");
-      const readOnlyDelegated = {
-        ...thread,
-        lineage: { ...thread.lineage, readOnlyWorkspace: true },
-      };
-      const delegatedReadOnly = yield* RuntimePolicy.RuntimePolicyV2.use((policy) =>
-        policy.resolve({ thread: readOnlyDelegated, modelSelection }),
-      ).pipe(Effect.provide(sharedLayer));
-      assert.deepEqual(delegatedReadOnly.sandboxPolicy, { type: "readOnly" });
-      assert.equal(delegatedReadOnly.approvalPolicy, "never");
-      const boundDelegatedReadOnly = yield* RuntimePolicy.RuntimePolicyV2.use((policy) =>
-        policy.resolve({ thread: { ...readOnlyDelegated, workspace }, modelSelection }),
-      ).pipe(Effect.provide(sharedLayer));
-      assert.deepEqual(boundDelegatedReadOnly.sandboxPolicy, { type: "readOnly" });
-      assert.equal(boundDelegatedReadOnly.approvalPolicy, "never");
-      const unsupportedDelegatedReadOnly = yield* RuntimePolicy.RuntimePolicyV2.use((policy) =>
-        policy.resolve({
+        });
+        const sideChat = { ...thread, lineage: { ...thread.lineage, sideChat: true } };
+        const readOnly = yield* policy.resolve({ thread: sideChat, modelSelection });
+        assert.deepEqual(readOnly.sandboxPolicy, { type: "readOnly" });
+        const boundReadOnly = yield* policy.resolve({
+          thread: { ...sideChat, workspace },
+          modelSelection,
+        });
+        assert.equal(boundReadOnly.approvalPolicy, "never");
+        const readOnlyDelegated = {
+          ...thread,
+          lineage: { ...thread.lineage, readOnlyWorkspace: true },
+        };
+        const delegatedReadOnly = yield* policy.resolve({
           thread: readOnlyDelegated,
-          modelSelection: { instanceId: grokInstanceId, model: "grok-4" },
-        }),
-      ).pipe(Effect.provide(sharedLayer), Effect.result);
-      assert.isTrue(unsupportedDelegatedReadOnly._tag === "Failure");
-      const inPlaceFork = {
-        ...thread,
-        id: ThreadId.make("fork-child"),
-        workspace,
-        lineage: {
-          parentThreadId: ThreadId.make("other"),
-          relationshipToParent: "fork" as const,
-          rootThreadId: ThreadId.make("other"),
-        },
-      };
-      const resolvedFork = yield* RuntimePolicy.RuntimePolicyV2.use((policy) =>
-        policy.resolve({ thread: inPlaceFork, modelSelection }),
-      ).pipe(Effect.provide(sharedLayer));
-      assert.equal(resolvedFork.cwd, "/tasks/frontend");
+          modelSelection,
+        });
+        assert.deepEqual(delegatedReadOnly.sandboxPolicy, { type: "readOnly" });
+        assert.equal(delegatedReadOnly.approvalPolicy, "never");
+        const boundDelegatedReadOnly = yield* policy.resolve({
+          thread: { ...readOnlyDelegated, workspace },
+          modelSelection,
+        });
+        assert.deepEqual(boundDelegatedReadOnly.sandboxPolicy, { type: "readOnly" });
+        assert.equal(boundDelegatedReadOnly.approvalPolicy, "never");
+        const unsupportedDelegatedReadOnly = yield* policy
+          .resolve({
+            thread: readOnlyDelegated,
+            modelSelection: { instanceId: grokInstanceId, model: "grok-4" },
+          })
+          .pipe(Effect.result);
+        assert.isTrue(unsupportedDelegatedReadOnly._tag === "Failure");
+        const inPlaceFork = {
+          ...thread,
+          id: ThreadId.make("fork-child"),
+          workspace,
+          lineage: {
+            parentThreadId: ThreadId.make("other"),
+            relationshipToParent: "fork" as const,
+            rootThreadId: ThreadId.make("other"),
+          },
+        };
+        const resolvedFork = yield* policy.resolve({ thread: inPlaceFork, modelSelection });
+        assert.equal(resolvedFork.cwd, "/tasks/frontend");
+      }).pipe(Effect.provide(sharedLayer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 it.layer(
@@ -574,22 +652,20 @@ it.effect("skips repository probes for a real non-Git directory in both resoluti
     const sharedLayer = layerTest.pipe(
       Layer.provide(
         Layer.mergeAll(
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            getShellSnapshot: () =>
-              Effect.succeed({
-                schemaVersion: 2,
-                snapshotSequence: 1,
-                threads: [
-                  { ...shellOf(busyThread), status: "running" as const },
-                  shellOf(peerWorkspaceThread),
-                ],
-                archivedThreads: [],
-              }),
-          }),
-          Layer.mock(WorkspaceRepositoryResolver.WorkspaceRepositoryResolver)({
+          projectionSnapshotLayer(() =>
+            Effect.succeed({
+              schemaVersion: 2,
+              snapshotSequence: 1,
+              threads: [
+                { ...shellOf(busyThread), status: "running" as const },
+                shellOf(peerWorkspaceThread),
+              ],
+              archivedThreads: [],
+            }),
+          ),
+          workspaceRepositoryResolverTestLayer({
             inspect: () => Effect.die("a non-Git directory must not be inspected"),
             inspectIfRepository: () => Effect.die("a non-Git directory must not be inspected"),
-            verify: () => Effect.void,
           }),
         ),
       ),
@@ -610,14 +686,13 @@ const narrowedSnapshotCalls: Array<ProjectionStore.ShellSnapshotOptions | undefi
 const layerNarrowedSnapshot = layerTest.pipe(
   Layer.provide(
     Layer.mergeAll(
-      Layer.mock(ProjectionStore.ProjectionStoreV2)({
-        getShellSnapshot: (options) =>
-          Effect.sync(() => {
-            narrowedSnapshotCalls.push(options);
-            return { schemaVersion: 2, snapshotSequence: 1, threads: [], archivedThreads: [] };
-          }),
-      }),
-      Layer.mock(WorkspaceRepositoryResolver.WorkspaceRepositoryResolver)({
+      projectionSnapshotLayer((options) =>
+        Effect.sync(() => {
+          narrowedSnapshotCalls.push(options);
+          return { schemaVersion: 2, snapshotSequence: 1, threads: [], archivedThreads: [] };
+        }),
+      ),
+      workspaceRepositoryResolverTestLayer({
         inspect: () => Effect.die("a narrowed snapshot must not need an inspect"),
         inspectIfRepository: () => Effect.die("a narrowed snapshot must not need an inspect"),
         verify: () => Effect.void,
@@ -791,42 +866,66 @@ it.effect(
         occurredAt: now,
         payload: peerThread,
       });
+      const sharedDatabase = SqlitePersistence.layerMemory;
       const snapshotCalls: Array<ProjectionStore.ShellSnapshotOptions | undefined> = [];
-      const resolverLayer = Layer.mock(WorkspaceRepositoryResolver.WorkspaceRepositoryResolver)({
+      const resolverLayer = workspaceRepositoryResolverTestLayer({
         inspect: () => Effect.succeed(workspace.resources[0]!.identity),
+        inspectIfRepository: () => Effect.succeed(workspace.resources[0]!.identity),
         verify: () => Effect.void,
       });
+      const serverConfigLayer = ServerConfig.layerTest(process.cwd(), {
+        prefix: "runtime-policy-restore-",
+      }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+      const vcsLayer = VcsDriverRegistry.layer.pipe(
+        Layer.provide(VcsProcess.layer),
+        Layer.provide(serverConfigLayer),
+      );
+      const checkpointLayer = CheckpointStore.layer.pipe(Layer.provide(vcsLayer));
+      const terminalLayer = Layer.effect(
+        TerminalManager.TerminalManager,
+        Effect.flatMap(ServerConfig.ServerConfig, (config) =>
+          TerminalManager.makeWithOptions({
+            logsDir: config.terminalLogsDir,
+            ptyAdapter: { spawn: () => Effect.die("unused pty") },
+          }),
+        ),
+      ).pipe(Layer.provide(ProcessRunner.layer), Layer.provide(serverConfigLayer));
       const restoreLayer = WorkspaceRestore.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
             resolverLayer,
-            Layer.mock(TerminalManager.TerminalManager)({}),
-            Layer.mock(CheckpointStore.CheckpointStore)({}),
+            terminalLayer,
+            checkpointLayer,
+            sharedDatabase,
             NodeCrypto.layer,
           ),
         ),
       );
-      const policyLayer = layerTest.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.mock(ProjectionStore.ProjectionStoreV2)({
-              getShellSnapshot: (options) =>
-                Effect.sync(() => {
-                  snapshotCalls.push(options);
-                  return {
-                    schemaVersion: 2,
-                    snapshotSequence: 1,
-                    threads: options?.threadIds?.includes(peerThreadId)
-                      ? [ProjectionStore.threadShellFromProjection(peerProjection)]
-                      : [],
-                    archivedThreads: [],
-                  };
-                }),
-            }),
-            resolverLayer,
-            restoreLayer,
+      const policyLayer = Layer.mergeAll(
+        layerWithPolicy(undefined, { database: sharedDatabase }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              projectionSnapshotLayer(
+                (options) =>
+                  Effect.sync(() => {
+                    snapshotCalls.push(options);
+                    return {
+                      schemaVersion: 2,
+                      snapshotSequence: 1,
+                      threads: options?.threadIds?.includes(peerThreadId)
+                        ? [ProjectionStore.threadShellFromProjection(peerProjection)]
+                        : [],
+                      archivedThreads: [],
+                    };
+                  }),
+                sharedDatabase,
+              ),
+              resolverLayer,
+              restoreLayer,
+            ),
           ),
         ),
+        sharedDatabase,
       );
       const policy = yield* RuntimePolicy.RuntimePolicyV2.pipe(Effect.provide(policyLayer));
 

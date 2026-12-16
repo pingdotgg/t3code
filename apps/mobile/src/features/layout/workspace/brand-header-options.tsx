@@ -1,11 +1,11 @@
 import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
-import { msg } from "gt-react-native";
+import { msg, mSource } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Platform, View } from "react-native";
 
 import { brandTitleOffset, CompactBrandTitle } from "../../../components/CompactBrandTitle";
 import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
-import { m, type MessageResolver } from "../../../i18n/messages";
+import type { MessageResolver } from "../../../i18n/messages";
 
 function renderCompactBrandTitle() {
   return <CompactBrandTitle allowFontScaling={Platform.OS === "ios"} />;
@@ -13,7 +13,7 @@ function renderCompactBrandTitle() {
 
 export function getCompactBrandHeaderOptions(
   fallbackTitleStyle?: NativeStackNavigationOptions["headerTitleStyle"],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): NativeStackNavigationOptions {
   return {
     headerTitle: renderCompactBrandTitle,

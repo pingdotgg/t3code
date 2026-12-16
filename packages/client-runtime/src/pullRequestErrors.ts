@@ -1,10 +1,10 @@
-import { msg, mFallback } from "gt-i18n";
+import { msg, mSource } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export function describePullRequestReadFailure(
   error: string,
   providerName: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   if (/\brate limit\b|\brate[-_]limited\b|\btoo many requests\b/i.test(error)) {
     return {

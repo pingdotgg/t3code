@@ -4,7 +4,8 @@ import {
   type EnvironmentConnectionPresentation,
 } from "@t3tools/client-runtime/connection";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
+import { mSource } from "gt-react";
 
 export interface SavedCloudEnvironmentConnectionPresentation {
   readonly buttonLabel: string;
@@ -15,7 +16,7 @@ export interface SavedCloudEnvironmentConnectionPresentation {
 export function presentSavedCloudEnvironmentConnection(
   connection: EnvironmentConnectionPresentation,
   t: UiTranslator = translateUi.bind(null, "en"),
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): SavedCloudEnvironmentConnectionPresentation {
   switch (connection.phase) {
     case "connected":

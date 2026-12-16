@@ -1,5 +1,5 @@
 import { useUiTranslation } from "../hooks/useUiTranslation";
-import { m } from "../i18n/messages";
+
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import {
@@ -103,6 +103,7 @@ export default function ProjectScriptsControl({
   onUpdateScript,
   onDeleteScript,
 }: ProjectScriptsControlProps) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const messages = useMessages();

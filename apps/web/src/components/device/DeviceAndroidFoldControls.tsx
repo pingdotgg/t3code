@@ -1,9 +1,9 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import * as Schema from "effect/Schema";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import { useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { useUiTranslation } from "~/hooks/useUiTranslation";
@@ -24,6 +24,7 @@ export function DeviceAndroidFoldControls(props: {
   readonly screenHeight: number | undefined;
   readonly renewAccess: () => Promise<DeviceHubAccess | null>;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const [pending, setPending] = useState(false);

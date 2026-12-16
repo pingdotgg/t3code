@@ -1,7 +1,7 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import { assert, expect, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -11,6 +11,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -30,11 +31,10 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";
-import type * as VcsDriver from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 
-const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
 const kind = SourceControlProviderKind.make;
 
 class NotAnswered extends Schema.TaggedError<NotAnswered, { readonly brand: unique symbol }>()(
@@ -112,35 +112,38 @@ function makeRegistry(input: {
   readonly readConfigValue?: SourceControlHost.SourceControlHost["Service"]["git"]["readConfigValue"];
   readonly settings?: Partial<ServerSettings.ServerSettingsService["Service"]>;
 }) {
-  const driver = {
-    listRemotes: () =>
-      Effect.succeed({
-        remotes: input.remotes.map((remote) => ({
-          ...remote,
-          pushUrl: Option.none(),
-          isPrimary: remote.name === "origin",
-        })),
-        freshness: {
-          source: "live-local" as const,
-          observedAt: TEST_EPOCH,
-          expiresAt: Option.none(),
-        },
-      }),
-  } satisfies Partial<VcsDriver.VcsDriver["Service"]>;
-  const vcsHandle = {
-    kind: "git" as const,
-    repository: {
-      kind: "git" as const,
-      rootPath: "/repo",
-      metadataPath: null,
-      freshness: {
-        source: "live-local" as const,
-        observedAt: TEST_EPOCH,
-        expiresAt: Option.none(),
+  const vcsProcessLayer = Layer.succeed(
+    VcsProcess.VcsProcess,
+    VcsProcess.VcsProcess.of({
+      run: (processInput) => {
+        const args = processInput.args[0] === "-C" ? processInput.args.slice(2) : processInput.args;
+        if (args[0] === "rev-parse") {
+          if (input.isRepository?.() === false) {
+            return Effect.succeed({
+              exitCode: ChildProcessSpawner.ExitCode(128),
+              stdout: "",
+              stderr: "fatal: not a git repository",
+              stdoutTruncated: false,
+              stderrTruncated: false,
+            });
+          }
+          return Effect.succeed(
+            TestSourceControlHost.processOutput(`true\n${processInput.cwd}\n\n`),
+          );
+        }
+        if (args[0] === "remote" && args[1] === "-v") {
+          const stdout = input.remotes
+            .map(
+              (remote) =>
+                `${remote.name}\t${remote.url} (fetch)\n${remote.name}\t${remote.url} (push)\n`,
+            )
+            .join("");
+          return Effect.succeed(TestSourceControlHost.processOutput(stdout));
+        }
+        return Effect.succeed(TestSourceControlHost.processOutput(""));
       },
-    },
-    driver: driver as unknown as VcsDriver.VcsDriver["Service"],
-  };
+    }),
+  );
 
   const discovery = input.discovery ?? [claimingCli("gitlab")];
   return SourceControlProviderRegistry.makeWithProviders(
@@ -163,10 +166,10 @@ function makeRegistry(input: {
   ).pipe(
     Effect.provide(
       Layer.mergeAll(
-        Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-          detect: () => Effect.succeed(input.isRepository?.() === false ? null : vcsHandle),
-          resolve: () => Effect.succeed(vcsHandle),
-        }),
+        VcsDriverRegistry.layer.pipe(
+          Layer.provide(vcsProcessLayer),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
         TestSourceControlHost.layer({
           ...(input.readConfigValue === undefined
             ? {}
@@ -176,7 +179,15 @@ function makeRegistry(input: {
           },
         }),
         input.settings
-          ? Layer.mock(ServerSettings.ServerSettingsService)(input.settings)
+          ? Layer.effect(
+              ServerSettings.ServerSettingsService,
+              Effect.map(ServerSettings.ServerSettingsService, (base) =>
+                ServerSettings.ServerSettingsService.of({
+                  ...base,
+                  ...input.settings,
+                }),
+              ),
+            ).pipe(Layer.provide(ServerSettings.ServerSettingsService.layerTest()))
           : ServerSettings.ServerSettingsService.layerTest(),
         ServerConfig.layerTest(process.cwd(), {
           prefix: "t3-source-control-registry-test-",

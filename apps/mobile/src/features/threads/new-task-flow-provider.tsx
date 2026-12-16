@@ -2,13 +2,13 @@ import { ActiveNewTaskContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { isMainOrMasterBranch } from "@t3tools/shared/git";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, useMessages } from "gt-react-native";
+import { msg, useMessages, mSource } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { resolveVirtualModel, virtualModelName } from "@t3tools/shared/virtualModels";
 import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import * as Dialog from "../../components/ui/Dialog";
 import React, { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -136,7 +136,7 @@ export function branchBadgeLabel(
     readonly branch: VcsRef;
     readonly project: EnvironmentProject | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (input.branch.current) {
     return resolve(msg({ context: "branch badge, the checked-out branch" })`current`);
@@ -262,6 +262,7 @@ export function NewTaskFlowProvider(
     routeDraftId?: string;
   }>,
 ) {
+  const m = useMessages();
   const rawProjects = useProjects();
   const messages = useMessages();
   const t = useUiTranslation();

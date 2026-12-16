@@ -26,10 +26,13 @@ export function ComposerModelControl(props: {
   const t = useUiTranslation();
 
   const m = useMessages();
-  const descriptors = resolveProviderOptionDescriptors({
-    capabilities: props.modelOption?.capabilities,
-    selections: props.selection?.options,
-  });
+  const descriptors = resolveProviderOptionDescriptors(
+    {
+      capabilities: props.modelOption?.capabilities,
+      selections: props.selection?.options,
+    },
+    m,
+  );
   const promptTraits = getPromptControlledTraits(descriptors, props.prompt);
   const summary = props.provider
     ? buildTraitsTriggerDisplay(

@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Updates from "expo-updates";
 // Metro namespace imports evaluate unrelated React Native getters, including unavailable native modules.
 import { AppState } from "react-native";
-import { msg } from "gt-react-native";
+import { type M, getMessages, msg } from "gt-react-native";
 
 import {
   type AtomCommandResult,
@@ -11,8 +11,6 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-
-import { m } from "../../i18n/messages";
 
 export type AppUpdateCheckState =
   | "idle"
@@ -233,7 +231,8 @@ async function performAppUpdateCheck(
   setState("checking");
   const check = await settlePromise(() => client.checkForUpdateAsync());
   if (check._tag === "Failure") {
-    reportUpdateFailure(check, m(msg("Could not check for updates.")), options.onFailure);
+    const m = await getMessages();
+    reportUpdateFailure(check, m(msg("Could not check for updates.")), options.onFailure, m);
     setState("idle");
     return;
   }
@@ -246,7 +245,8 @@ async function performAppUpdateCheck(
   setState("downloading");
   const fetched = await settlePromise(() => client.fetchUpdateAsync());
   if (fetched._tag === "Failure") {
-    reportUpdateFailure(fetched, m(msg("Could not download the update.")), options.onFailure);
+    const m = await getMessages();
+    reportUpdateFailure(fetched, m(msg("Could not download the update.")), options.onFailure, m);
     setState("idle");
     return;
   }
@@ -285,13 +285,14 @@ async function installAppUpdate(
   options: AppUpdateCheckOptions,
   userRequested: boolean,
 ): Promise<AppUpdateInstallOutcome> {
+  const m = await getMessages();
   if (deferral.installInProgress) return "installed";
   deferral.installInProgress = true;
   const setState = options.onStateChange ?? (() => {});
   setState("restarting");
   const flushed = await settlePromise(() => environment.flushPendingWrites());
   if (flushed._tag === "Failure") {
-    reportUpdateFailure(flushed, m(msg("Could not save pending state.")), undefined);
+    reportUpdateFailure(flushed, m(msg("Could not save pending state.")), undefined, m);
     if (!userRequested) {
       deferral.installInProgress = false;
       return "flush-failed";
@@ -303,6 +304,7 @@ async function installAppUpdate(
       reloaded,
       m(msg("Downloaded, but could not restart the app.")),
       options.onFailure,
+      m,
     );
     setState("idle");
     deferral.installInProgress = false;
@@ -369,6 +371,7 @@ async function applyDeferredAppUpdateInstall(
   deferral: AppUpdateDeferral,
   shouldDefer?: () => boolean,
 ): Promise<void> {
+  const m = await getMessages();
   if (!deferral.pendingInstall || deferral.installInProgress) return;
   if (shouldDefer?.()) {
     scheduleDeferredAppUpdateInstall(client, environment, deferral, false, shouldDefer);
@@ -379,7 +382,7 @@ async function applyDeferredAppUpdateInstall(
   const safe = await settlePromise(() => environment.isSafeToRestartInBackground());
   if (flushed._tag === "Failure" || safe._tag !== "Success" || !safe.value) {
     if (flushed._tag === "Failure") {
-      reportUpdateFailure(flushed, m(msg("Could not save pending state.")), undefined);
+      reportUpdateFailure(flushed, m(msg("Could not save pending state.")), undefined, m);
     }
     deferral.installInProgress = false;
     // Wait for a fresh background transition after failure to avoid same-session retry loops.
@@ -388,13 +391,19 @@ async function applyDeferredAppUpdateInstall(
   }
   const reloaded = await settlePromise(() => client.reloadAsync());
   if (reloaded._tag === "Failure") {
-    reportUpdateFailure(reloaded, m(msg("Downloaded, but could not restart the app.")), undefined);
+    reportUpdateFailure(
+      reloaded,
+      m(msg("Downloaded, but could not restart the app.")),
+      undefined,
+      m,
+    );
     deferral.installInProgress = false;
     deferral.pendingInstall = false;
   }
 }
 
 async function defaultConfirmInstallNow(): Promise<boolean> {
+  const m = await getMessages();
   const Dialog = await import("../../components/ui/Dialog");
   return new Promise<boolean>((resolve) => {
     Dialog.alert(
@@ -477,6 +486,7 @@ function reportUpdateFailure(
   result: AtomCommandResult<unknown, unknown>,
   fallback: string,
   onFailure: AppUpdateCheckOptions["onFailure"],
+  m: M,
 ): void {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);

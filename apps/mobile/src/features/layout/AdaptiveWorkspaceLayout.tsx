@@ -1,3 +1,4 @@
+import { useMessages } from "gt-react-native";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import {
   WorkspaceColumnsRendererContext,
@@ -282,6 +283,7 @@ function AdaptiveWorkspaceLayoutContent(
   },
 ) {
   const t = useUiTranslation();
+  const m = useMessages();
 
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const projectGroupingMode = props.projectGroupingMode;
@@ -647,7 +649,10 @@ function AdaptiveWorkspaceLayoutContent(
     const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
     const listEnvironmentId = newTaskListEnvironmentId(listFilters?.environmentId, environments);
     const filteredScope = resolveHomeProjectFilterScope(
-      buildHomeProjectScopes({ projects, environmentId: listEnvironmentId, projectGroupingMode }),
+      buildHomeProjectScopes(
+        { projects, environmentId: listEnvironmentId, projectGroupingMode },
+        m,
+      ),
       projects,
       { selectedProjectKey: listFilters?.projectKey ?? null, projectGroupingMode },
     );

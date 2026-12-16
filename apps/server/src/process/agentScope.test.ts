@@ -10,22 +10,15 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
-import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
-import { make, ownedAgentSlice } from "./agentScope.ts";
+import { make, ownedAgentSlice, TotalMemoryBytes } from "./agentScope.ts";
 
 const GiB = 1024 ** 3;
-const memory = vi.hoisted(() => ({ total: 16 * 1024 ** 3, swapKb: 2 * 1024 ** 2 }));
-vi.mock("node:os", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("node:os")>()),
-  totalmem: () => memory.total,
-}));
 
 interface FakeUnit {
   activeState: string;
@@ -42,36 +35,29 @@ const withFakeSystemd = <A, E>(
     readonly failingVerbs: Set<string>;
     readonly stateDir: string;
     readonly cgroupRoot: string;
+    readonly memory: { total: number; swapKb: number };
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
   {
     oomPolicy = true,
-    stopFails = false,
     leftovers = false,
     liveOwner = false,
-    noBinSh = false,
-    noScopes = false,
-    relativePath = false,
   }: {
     readonly oomPolicy?: boolean;
-    readonly stopFails?: boolean;
     readonly leftovers?: boolean;
     readonly liveOwner?: boolean;
-    readonly noBinSh?: boolean;
-    readonly noScopes?: boolean;
-    readonly relativePath?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
     const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-scope-"));
-    for (const name of ["systemd-run", "systemctl", "agent", "sh"]) {
+    for (const name of ["systemd-run", "systemctl", "agent"]) {
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
-    const searchPath = relativePath ? NodePath.relative(process.cwd(), bin) : bin;
     const units = new Map<string, FakeUnit>();
     const calls: Array<ReadonlyArray<string>> = [];
     const failingVerbs = new Set<string>();
+    const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
       stderr: "",
@@ -91,13 +77,6 @@ const withFakeSystemd = <A, E>(
           }
           const [, verb, unit = ""] = args;
           if (failingVerbs.has(verb!)) return output("", 1);
-          if (stopFails && verb === "stop") {
-            return {
-              ...output(""),
-              stderr: `Failed to stop ${args.at(-1)}: Unit not loaded.`,
-              code: ChildProcessSpawner.ExitCode(5),
-            };
-          }
           if (verb === "reset-failed") units.delete(unit);
           if (verb !== "show") return output("");
           const state = units.get(unit);
@@ -118,14 +97,13 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: liveOwner }),
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
       Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(
-        HostProcess.Environment,
-        noScopes ? { PATH: searchPath } : { PATH: searchPath, XDG_RUNTIME_DIR: "/run/user/1" },
-      ),
+      Effect.provideService(TotalMemoryBytes, () => memory.total),
+      Effect.provideService(HostProcess.Environment, {
+        PATH: bin,
+        XDG_RUNTIME_DIR: "/run/user/1",
+      }),
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
-        exists: (path) =>
-          noBinSh && path === "/bin/sh" ? Effect.succeed(false) : fileSystem.exists(path),
         readFileString: (path, encoding) =>
           path === "/proc/meminfo"
             ? Effect.sync(() => `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`)
@@ -136,7 +114,7 @@ const withFakeSystemd = <A, E>(
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
     );
-    return yield* body({ scope, units, calls, failingVerbs, stateDir, cgroupRoot }).pipe(
+    return yield* body({ scope, units, calls, failingVerbs, stateDir, cgroupRoot, memory }).pipe(
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
     );
   }).pipe(
@@ -288,10 +266,8 @@ describe("AgentScope service", () => {
       ),
   );
 
-  it.effect("follows a live memory or swap change at the next launch", () => {
-    memory.total = 16 * GiB;
-    memory.swapKb = 2 * 1024 ** 2;
-    return withFakeSystemd(({ scope, calls, failingVerbs }) =>
+  it.effect("follows a live memory or swap change at the next launch", () =>
+    withFakeSystemd(({ scope, calls, failingVerbs, memory }) =>
       Effect.gen(function* () {
         const launch = scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
         const memoryLimits = () =>
@@ -324,25 +300,9 @@ describe("AgentScope service", () => {
         memory.swapKb = 0;
         yield* launch;
         expect(memoryLimits().at(-1)).toEqual(["MemoryHigh=infinity", `MemoryMax=${18 * GiB}`]);
-        memory.swapKb = 2 * 1024 ** 2;
       }),
-    );
-  });
-
-  it.effect("says why agent scopes are off when XDG_RUNTIME_DIR is unset", () => {
-    const messages: string[] = [];
-    const logger = Logger.make(({ message }) => {
-      messages.push(String(message));
-    });
-    return withFakeSystemd(() => Effect.void, { noScopes: true }).pipe(
-      Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
-      Effect.map(() =>
-        expect(messages.filter((message) => message.startsWith("Agent scopes are"))).toEqual([
-          "Agent scopes are off: XDG_RUNTIME_DIR is not set",
-        ]),
-      ),
-    );
-  });
+    ),
+  );
 
   it.effect("stops agents a killed server left before startup completes", () =>
     withFakeSystemd(

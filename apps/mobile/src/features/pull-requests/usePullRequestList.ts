@@ -25,11 +25,11 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
-import { msg, useMessages } from "gt-react-native";
+import { msg, useMessages, getMessages } from "gt-react-native";
 import { use, useMemo, useState } from "react";
 import { environmentCatalog } from "../../connection/catalog";
 import { useStableCallback } from "../../lib/useStableCallback";
-import { m } from "../../i18n/messages";
+
 import {
   composerPullRequests,
   pullRequestListPagesFamily,
@@ -168,7 +168,7 @@ async function loadNextPages(
       }
       if (unrelatedError) throw unrelatedError;
       if (input.cursors && Object.keys(next.nextCursors).length && sameAsSent)
-        throw new Error(m(msg("Couldn't advance the list. Try again.")));
+        throw new Error((await getMessages())(msg("Couldn't advance the list. Try again.")));
     }),
   );
   return requestErrors(responses);
@@ -511,7 +511,8 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
   };
 }
 
-function requestErrors(results: readonly PromiseSettledResult<unknown>[]) {
+async function requestErrors(results: readonly PromiseSettledResult<unknown>[]) {
+  const m = await getMessages();
   return (
     results
       .flatMap((result) =>

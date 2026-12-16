@@ -1,7 +1,7 @@
-import { msg } from "gt-react";
+import { msg, useMessages, getMessages } from "gt-react";
 import { trimMessageText } from "@t3tools/shared/model";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { useAtomValue } from "@effect/atom-react";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import {
@@ -131,22 +131,26 @@ async function submitQueuedRunEdit(input: {
   readonly draftChanged: () => boolean;
   readonly t: (message: string) => string;
 }): Promise<string | null> {
+  const m = await getMessages();
   const { environmentId, draftTarget, editing, content, t } = input;
   const editText = trimMessageText(content.prompt);
   const newAttachments = [...content.images, ...content.files];
   const uploadFiles = async (files: ReadonlyArray<ComposerFileAttachment>) => {
     const validateFiles = () => {
       const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId) ?? null;
-      const reason = fileAttachmentCapabilityBlockReason({
-        files,
-        environmentId,
-        attachmentUploadsCapabilityKnown: config !== null,
-        supportsAttachmentUploads: config !== null,
-        maxFileAttachmentBytes: environmentFileAttachmentBytes(
-          config,
-          readPreparedConnection(environmentId),
-        ),
-      });
+      const reason = fileAttachmentCapabilityBlockReason(
+        {
+          files,
+          environmentId,
+          attachmentUploadsCapabilityKnown: config !== null,
+          supportsAttachmentUploads: config !== null,
+          maxFileAttachmentBytes: environmentFileAttachmentBytes(
+            config,
+            readPreparedConnection(environmentId),
+          ),
+        },
+        m,
+      );
       if (reason !== null) throw new Error(reason);
     };
     validateFiles();
@@ -235,6 +239,7 @@ export function useQueuedRunEdit(input: {
   readonly composerRef: RefObject<ChatComposerHandle | null>;
   readonly isLeadingSlashSkill?: (name: string) => boolean;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const {
     environmentId,

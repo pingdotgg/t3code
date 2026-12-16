@@ -1,6 +1,6 @@
 import { requireOptionalNativeModule } from "expo";
 import type { RecorderState, RecordingStatus } from "expo-audio";
-import { mFallback, msg, type Msg } from "gt-react-native";
+import { mSource, msg, type Msg } from "gt-react-native";
 import { Platform } from "react-native";
 import type { NativeVoiceRecorder } from "../features/voice-input/lazyVoiceRecorder";
 
@@ -103,7 +103,7 @@ async function runOperation<T>(
         : msg("Voice transcription failed."));
     throw new VoiceTranscriptionError({
       code: code === "unavailable" || code === "unsupported-locale" ? code : fallbackCode,
-      message: mFallback(message),
+      message: mSource(message),
       i18nMessage: [message],
       cause: error,
     });

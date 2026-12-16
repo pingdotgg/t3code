@@ -4,7 +4,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { withPullRequestViewer } from "@t3tools/client-runtime/state/pull-requests";
 import type { PullRequestDetail } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { msg, useMessages } from "gt-react-native";
 import { use, useEffect, useRef, useState } from "react";
 import {
   composerPullRequests,
@@ -15,9 +15,9 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { viewedOverlay, type ViewedState } from "./pullRequestFilesViewed";
-import { m } from "../../i18n/messages";
 
 export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullRequestDetail | null) {
+  const m = useMessages();
   const registry = use(RegistryContext);
   const reference = pullRequestTarget(params);
   const supported = Boolean(pr?.capabilities.viewedFiles);

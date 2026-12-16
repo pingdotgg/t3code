@@ -79,7 +79,7 @@ export function ComposerControlsBar(props: {
   selectedModelSelection: ModelSelection;
   onProviderModelSelect: ChatComposerProps["onProviderModelSelect"];
   activeThreadModelSelection: ChatComposerProps["activeThreadModelSelection"];
-  selectedModelForPickerWithCustomFallback: string;
+  selectedModelForPickerWithCustomSource: string;
   lockedProvider: ChatComposerProps["lockedProvider"];
   lockedContinuationGroupKey: string | null;
   providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
@@ -125,7 +125,7 @@ export function ComposerControlsBar(props: {
     selectedModelSelection,
     onProviderModelSelect,
     activeThreadModelSelection,
-    selectedModelForPickerWithCustomFallback,
+    selectedModelForPickerWithCustomSource,
     lockedProvider,
     lockedContinuationGroupKey,
     providerInstanceEntries,
@@ -210,8 +210,8 @@ export function ComposerControlsBar(props: {
       }
       model={
         providerCatalogPending
-          ? (activeThreadModelSelection?.model ?? selectedModelForPickerWithCustomFallback)
-          : selectedModelForPickerWithCustomFallback
+          ? (activeThreadModelSelection?.model ?? selectedModelForPickerWithCustomSource)
+          : selectedModelForPickerWithCustomSource
       }
       lockedProvider={lockedProvider}
       lockedContinuationGroupKey={lockedContinuationGroupKey}

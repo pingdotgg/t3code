@@ -2,8 +2,8 @@ import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { parseBotMentionReceiptMessageId } from "@t3tools/shared/botMention";
-import { msg, plural, part } from "gt-react";
-import { m, type MessageResolver } from "../i18n/messages";
+import { msg, plural, part, mSource, getMessages } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 import {
   findProviderHandoffAtRewindBoundary,
   type OrchestrationV2ProviderTurn,
@@ -135,7 +135,7 @@ export const ENVIRONMENT_RECONNECT_WARNING_GRACE_MS = 2_000;
 export function agentControlledBrowserCloseConfirmation(
   surfaces: readonly RightPanelSurface[],
   desktopByTabId: Readonly<Record<string, Pick<DesktopPreviewOverlay, "controller"> | undefined>>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const activeBrowserCount = surfaces.filter(
     (surface) =>
@@ -641,7 +641,7 @@ export function buildLocalDraftThread(
   threadId: ThreadId,
   draftThread: DraftThreadState,
   fallbackModelSelection: ModelSelection,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): Thread {
   const timestamp = DateTime.makeUnsafe(draftThread.createdAt);
   return presentThreadShell(draftThread.environmentId, {
@@ -757,7 +757,7 @@ export function getAntigravitySendBlockReason(
     | null
     | undefined,
   model: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (provider?.driver !== "antigravity") return null;
   if (!provider.installed) {
@@ -833,6 +833,7 @@ export async function resolveFileAttachmentUrl(input: {
     input: AssetCreateUrlInput;
   }) => Promise<AtomCommandResult<AssetCreateUrlResult, unknown>>;
 }): Promise<string> {
+  const m = await getMessages();
   const { attachment } = input;
   const result = await input.createAssetUrl({
     environmentId: input.environmentId,
@@ -859,6 +860,7 @@ export async function prepareRevertedMessageAttachments(input: {
 }): Promise<File[]> {
   return Promise.all(
     (input.message.attachments ?? []).map(async (attachment) => {
+      const m = await getMessages();
       if (attachment.type !== "image" && attachment.type !== "file") {
         throw new Error(m(msg("This message has an attachment that cannot be restored.")));
       }
@@ -984,7 +986,7 @@ export function deriveComposerSendState(options: {
 export function buildExpiredTerminalContextToastCopy(
   expiredTerminalContextCount: number,
   variant: "omitted" | "empty",
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { title: string; description: string } {
   const count = Math.max(1, Math.floor(expiredTerminalContextCount));
   if (variant === "empty") {
@@ -1124,7 +1126,7 @@ export function getStartedThreadModelChangeBlockReason(
     currentProviderInstanceId?: ModelSelection["instanceId"] | null | undefined;
     nextModelSelection: ModelSelection;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { title: string; description: string } | null {
   if (!input.hasStartedSession) {
     return null;
@@ -1154,6 +1156,7 @@ export async function waitForRevertedMessage(
   revert: () => Promise<void>,
   timeoutMs = 120_000,
 ): Promise<ReadonlyArray<string>> {
+  const m = await getMessages();
   const threadAtom = environmentThreadDetails.stateAtom(threadRef);
   const readProjection = () => Option.getOrNull(appAtomRegistry.get(threadAtom).data);
   const initial = readProjection();
@@ -1492,7 +1495,7 @@ export type LocalThreadErrorEntry = {
   readonly at: number;
 };
 
-export function chatActionErrorMessage(error: unknown, resolve: MessageResolver = m): string {
+export function chatActionErrorMessage(error: unknown, resolve: MessageResolver = mSource): string {
   return thrownErrorMessage(error, resolve) ?? resolve(msg("An error occurred."));
 }
 
@@ -1604,7 +1607,7 @@ export function makeModelDisabledReason(
     Parameters<typeof getStartedThreadModelChangeBlockReason>[0],
     "nextModelSelection"
   > | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   multipleRoots?: {
     readonly required: boolean;
     readonly providers: ReadonlyArray<ServerProvider>;
@@ -1813,7 +1816,7 @@ export function optimisticMessageAttachments(
 
 export function deriveComposerSendTitle(
   snapshot: ComposerSendSnapshot,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const terminalLabels = terminalContextDisplayLabels(snapshot.terminalContexts, resolve);
   const text = replaceComposerContextReferences(snapshot.messageText, (reference) => {

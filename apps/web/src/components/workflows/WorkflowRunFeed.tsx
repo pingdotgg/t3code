@@ -43,7 +43,7 @@ import { cn } from "../../lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
@@ -135,7 +135,8 @@ function useRunNowMs(live: boolean): number {
 }
 
 export function RelativeLabel({ value }: { readonly value: string }) {
-  return formatRelativeTimeLabel(value, useNowMs());
+  const m = useMessages();
+  return formatRelativeTimeLabel(value, useNowMs(), m);
 }
 
 const CHIP_TONES = [

@@ -1,7 +1,7 @@
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
-import { useGT } from "gt-react";
+
+import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
@@ -22,6 +22,7 @@ import { useSearchableSetting } from "./settingsSearch";
 
 // Toggling relaunches desktop; the switch reflects startup state.
 export function LocalEnvironmentSetting() {
+  const m = useMessages();
   const t = useUiTranslation();
   const searchableSetting = useSearchableSetting();
   const gt = useGT();

@@ -23,8 +23,8 @@ import {
 } from "@t3tools/contracts";
 import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { getMessages, msg, useMessages, type M, mSource } from "gt-react-native";
+
 import { AsyncResult } from "effect/reactivity";
 
 import { useBranches } from "../state/queries";
@@ -47,9 +47,16 @@ import {
 import { useThreadSelection } from "./use-thread-selection";
 import { useSelectedThreadWorktree } from "./use-selected-thread-worktree";
 
-function refreshFailureMessage(cause: Cause.Cause<unknown>): string {
+function refreshFailureMessage(cause: Cause.Cause<unknown>, m: M): string {
   const error = Cause.squash(cause);
   return errorDisplayMessage(error, m) ?? m(msg("Failed to refresh git status."));
+}
+
+let statusRefreshErrorToken = 0;
+
+function setStatusRefreshError(message: string | null): void {
+  statusRefreshErrorToken += 1;
+  setPendingConnectionError(message);
 }
 
 // Selecting a thread or reconnecting its environment refreshes the checkout's
@@ -58,15 +65,25 @@ const selectedThreadStatusRevalidation = createVcsStatusRevalidationAtomFamily({
   refreshStatus: vcsEnvironment.refreshStatus,
   makeInput: (cwd) => ({ cwd, omitResult: true }),
   connected: environmentConnectedAtom,
-  onRefreshed: (result) =>
-    setPendingConnectionError(
-      AsyncResult.isFailure(result) ? refreshFailureMessage(result.cause) : null,
-    ),
+  onRefreshed: (result) => {
+    if (AsyncResult.isSuccess(result)) {
+      setStatusRefreshError(null);
+      return;
+    }
+    const token = ++statusRefreshErrorToken;
+    void getMessages()
+      .catch(() => mSource)
+      .then((m) => {
+        if (token !== statusRefreshErrorToken) return;
+        setPendingConnectionError(refreshFailureMessage(result.cause, m));
+      });
+  },
 });
 
 export function useSelectedThreadGitActions(
   target?: ThreadRepositorySelection | GitRepositoryTarget,
 ) {
+  const m = useMessages();
   const repository = typeof target === "object" && "cwd" in target ? target : undefined;
   const resourceId = typeof target === "object" && "cwd" in target ? undefined : target;
   const bindWorkspaceCheckout = useAtomCommand(serverEnvironment.workspaceCheckout, {
@@ -183,10 +200,10 @@ export function useSelectedThreadGitActions(
           execute,
         );
     if (AsyncResult.isFailure(result)) {
-      setPendingConnectionError(refreshFailureMessage(result.cause));
+      setStatusRefreshError(refreshFailureMessage(result.cause, m));
       return null;
     }
-    setPendingConnectionError(null);
+    setStatusRefreshError(null);
     return result.value;
   };
 
@@ -226,7 +243,7 @@ export function useSelectedThreadGitActions(
       environmentId: selectedThread.environmentId,
       cwd: selectedThreadCwd,
     };
-    setPendingConnectionError(null);
+    setStatusRefreshError(null);
     if (repository !== undefined) {
       noteRepositoryGitAction({
         threadRef: { environmentId: selectedThread.environmentId, threadId: selectedThread.id },
@@ -246,7 +263,7 @@ export function useSelectedThreadGitActions(
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
       const message = errorDisplayMessage(error, m) ?? m(msg("Git action failed."));
-      setPendingConnectionError(message);
+      setStatusRefreshError(message);
       reportGitActionResult({
         type: "error",
         title: m(msg("Git action failed")),
@@ -271,7 +288,7 @@ export function useSelectedThreadGitActions(
       if (AsyncResult.isFailure(page)) {
         const error = Cause.squash(page.cause);
         const message = errorDisplayMessage(error, m) ?? m(msg("Failed to refresh branches."));
-        setPendingConnectionError(message);
+        setStatusRefreshError(message);
         reportGitActionResult({
           type: "error",
           title: m(msg("Git action failed")),
@@ -282,7 +299,7 @@ export function useSelectedThreadGitActions(
       refs.push(...page.value.refs);
       cursor = page.value.nextCursor;
     }
-    setPendingConnectionError(null);
+    setStatusRefreshError(null);
     return refs;
   };
 

@@ -31,9 +31,8 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
-import { msg, useGT, useMessages, plural, part } from "gt-react";
+import { msg, useGT, useMessages, plural, part, getMessages } from "gt-react";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { m } from "../../i18n/messages";
 
 const SUGGESTED_SEARCHES = ["Dracula", "Catppuccin", "Nord", "Tokyo Night"];
 const SORT_OPTIONS: ReadonlyArray<{ value: OpenVsxThemeSort; label: string }> = [
@@ -131,8 +130,9 @@ export function createThemeSearch(
           view.setResults(results);
           shownKey = key;
         },
-        (cause: unknown) => {
+        async (cause: unknown) => {
           if (controller.signal.aborted) return;
+          const m = await getMessages();
           view.setResults(null);
           shownKey = null;
           view.setError(
@@ -239,6 +239,7 @@ export function ThemeSearchSection({
   signal: AbortSignal;
   onInstalled: (themes: ReadonlyArray<ThemeDefinition>, context: { updated: boolean }) => void;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const messages = useMessages();
   const gt = useGT();

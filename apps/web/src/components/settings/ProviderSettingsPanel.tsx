@@ -71,7 +71,7 @@ import {
 import { PlusIcon } from "lucide-react";
 import { useContext, useRef, useState, type ReactNode } from "react";
 import { msg, plural, useGT, useMessages } from "gt-react";
-import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
 import {
@@ -736,6 +736,7 @@ export function EnvironmentProviderSettings({
   readonly readOnly?: boolean;
   readonly headerAction?: ReactNode;
 }) {
+  const resolveNow = useMessages();
   const t = useUiTranslation();
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -1657,6 +1658,7 @@ function ProviderInstanceRow({
   readonly favorites: UnifiedSettings["favorites"];
   readonly actions: ProviderInstanceRowActions;
 }) {
+  const resolveNow = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const canRefreshModels = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);

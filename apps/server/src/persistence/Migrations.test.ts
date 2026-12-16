@@ -22,10 +22,7 @@ import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import {
-  workspaceFixture,
-  workspaceThreadFixture,
-} from "../orchestration-v2/testkit/workspaceFixtures.ts";
+import { workspaceFixture, workspaceThreadFixture } from "../../testkit/workspaceFixtures.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = BUILD_MIGRATION_HEAD + 1;

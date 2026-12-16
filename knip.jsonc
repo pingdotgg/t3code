@@ -7,7 +7,7 @@
     "packages/source-control-gitlab/src/server/driver.ts": ["exports"],
     // Re-exported from the public `./state/threadList` entry, so knip cannot see the barrel's
     // consumers; the fork keeps the upstream thread-list V2 API surface intact.
-    "packages/client-runtime/src/state/threadListV2.ts": ["exports"],
+    "packages/client-runtime/src/state/threadListLayout.ts": ["exports"],
   },
   // These executables are supplied by the OS or installed separately from npm.
   "ignoreBinaries": ["eas", "file", "mkfifo", "pkill", "pkg-config", "plutil", "sips"],

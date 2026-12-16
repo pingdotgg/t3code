@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ProjectId, type Project } from "@t3tools/contracts";
@@ -9,6 +10,8 @@ import { createPendingAttachmentId } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as WorkspaceRepositoryResolver from "../../workspace/WorkspaceRepositoryResolver.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
 
@@ -49,11 +52,15 @@ it.effect("checks bundle ownership before looking up the upload", () =>
   }).pipe(
     Effect.provide(
       Layer.merge(HandoffImport.layer, PendingUploadOwners.layer).pipe(
-        Layer.provide(Layer.mock(HandoffGit.HandoffGit)({})),
-        Layer.provide(Layer.mock(WorkspaceRepositoryResolver.WorkspaceRepositoryResolver)({})),
+        Layer.provide(
+          Layer.merge(HandoffGit.layer, WorkspaceRepositoryResolver.layer).pipe(
+            Layer.provide(GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer))),
+          ),
+        ),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-import-" })),
-        Layer.provide(NodeServices.layer),
+        Layer.provide(VcsProcess.layer),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
   ),

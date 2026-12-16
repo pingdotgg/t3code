@@ -27,13 +27,13 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { msg, type Msg } from "gt-react";
+import { msg, type Msg, mSource, getLocale } from "gt-react";
 
 import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
 } from "@t3tools/shared/projectSettings";
-import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
   formatDateTimeTimestamp,
@@ -44,7 +44,7 @@ import {
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 /** Abbreviated weekday name, 0 = Sunday. */
-export function weekdayShortLabel(day: number, locale: string = getActiveLocale()): string {
+export function weekdayShortLabel(day: number, locale: string = getLocale()): string {
   // 2024-01-07 was a Sunday.
   return new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(
     new Date(Date.UTC(2024, 0, 7 + day)),
@@ -56,8 +56,8 @@ export function scheduleLabel(
   timestampFormat: TimestampFormat,
   timeZone?: string,
   runAt?: string | null,
-  resolve: MessageResolver = m,
-  locale: string = getActiveLocale(),
+  resolve: MessageResolver = mSource,
+  locale: string = getLocale(),
 ): string {
   if (schedule.type === "webhook") return resolve(msg("On webhook"));
   if (schedule.type === "once") {
@@ -247,7 +247,7 @@ export function webhookDeliveryLabel(
     readonly outcome: string;
     readonly pendingWindow?: boolean | undefined;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   if (delivery.outcome === "accepted") {
     return delivery.pendingWindow
@@ -486,7 +486,7 @@ export function defaultScheduledTaskProjectId<
 export function scheduledRelativeLabel(
   value: string | null,
   nowMs: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (!value) return resolve(msg("Not scheduled"));
   const diffMs = new Date(value).getTime() - nowMs;

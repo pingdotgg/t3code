@@ -681,6 +681,7 @@ export function NewTaskDraftScreen(props: {
         modelSelection,
         selectedProject.id,
         requireMultipleRoots,
+        m,
       );
       Dialog.alert(t(title), t(detail));
       return null;
@@ -696,7 +697,7 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
-    const contextBlockReason = composerContextSendBlockReason(draft.context);
+    const contextBlockReason = composerContextSendBlockReason(draft.context, m);
     if (contextBlockReason) {
       Dialog.alert(t("Too much context"), t(contextBlockReason));
       return null;

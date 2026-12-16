@@ -8,10 +8,10 @@ import { memo, useEffect, useRef } from "react";
 
 import { useLiveRegion } from "../../hooks/useLiveRegion";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
-import { m } from "../../i18n/messages";
 
 import { nextThreadAnnouncement } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { nextTurnDetailAnnouncement, NO_TURN_DETAIL, turnDetail } from "./turnDetailAnnouncement";
+import { useMessages } from "gt-react";
 
 // Long enough for a screen reader to finish a short label before the next one.
 const ACTIVITY_GAP_MS = 2_000;
@@ -60,6 +60,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
   readonly workspaceRoot: string | undefined;
   readonly windowsHost?: boolean;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const { regionRef, announce, clear } = useLiveRegion();
   const {

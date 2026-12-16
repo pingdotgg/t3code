@@ -44,6 +44,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { formatEnvironmentQueryError } from "../../state/query";
+import { useMessages } from "gt-react-native";
 
 type Params = { environmentId: EnvironmentId; id: string; create: boolean };
 type Physical = Exclude<VirtualModel["binding"], string | null>;
@@ -89,6 +90,7 @@ function BindingEditor({
   settings,
 }: Params & { config: ServerConfig; settings: ServerSettings }) {
   const t = useUiTranslation();
+  const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
@@ -161,14 +163,20 @@ function BindingEditor({
       m.selection.instanceId === fallbackSelected?.instanceId &&
       m.selection.model === fallbackSelected.model,
   );
-  const descriptors = resolveProviderOptionDescriptors({
-    capabilities: catalogModel?.capabilities,
-    selections: selected?.options,
-  });
-  const fallbackDescriptors = resolveProviderOptionDescriptors({
-    capabilities: fallbackCatalogModel?.capabilities,
-    selections: fallbackSelected?.options,
-  });
+  const descriptors = resolveProviderOptionDescriptors(
+    {
+      capabilities: catalogModel?.capabilities,
+      selections: selected?.options,
+    },
+    m,
+  );
+  const fallbackDescriptors = resolveProviderOptionDescriptors(
+    {
+      capabilities: fallbackCatalogModel?.capabilities,
+      selections: fallbackSelected?.options,
+    },
+    m,
+  );
   const invalid = bindingEditError(settings, id, name, binding, t, fallbackConfig);
   const dirty =
     name !== initialName ||
@@ -207,7 +215,8 @@ function BindingEditor({
     if (result._tag === "Success") {
       saved.current = true;
       navigation.goBack();
-    } else if (result._tag === "Failure") setSaveError(formatEnvironmentQueryError(result.cause));
+    } else if (result._tag === "Failure")
+      setSaveError(formatEnvironmentQueryError(result.cause, m));
     busy.current = false;
     setSaving(false);
   }
@@ -246,7 +255,7 @@ function BindingEditor({
             label: m.name,
             providerLabel: g.label ?? key,
           })),
-          error: result?._tag === "Failure" ? formatEnvironmentQueryError(result.cause) : null,
+          error: result?._tag === "Failure" ? formatEnvironmentQueryError(result.cause, m) : null,
         };
       }),
     );

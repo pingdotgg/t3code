@@ -397,6 +397,7 @@ function SourceEditor(props: {
   readonly canWrite: boolean;
 }) {
   const t = useUiTranslation();
+  const m = useMessages();
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
@@ -521,7 +522,7 @@ function SourceEditor(props: {
       navigation.goBack();
       return;
     }
-    setError(formatEnvironmentQueryError(result.cause));
+    setError(formatEnvironmentQueryError(result.cause, m));
   };
 
   const field = (

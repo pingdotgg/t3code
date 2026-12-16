@@ -6,7 +6,7 @@ import {
   isClaudeUltrathinkPrompt,
 } from "@t3tools/shared/model";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 const REASONING_DESCRIPTOR_IDS: ReadonlySet<string> = new Set([
@@ -16,7 +16,7 @@ const REASONING_DESCRIPTOR_IDS: ReadonlySet<string> = new Set([
 
 export function getProviderOptionDisplayLabel(
   descriptor: Pick<ProviderOptionDescriptor, "id" | "label">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return descriptor.id === "thinking" &&
     ["Thinking", "思考中", "Thinking intensity", "思考强度"].includes(descriptor.label)
@@ -130,7 +130,7 @@ export function buildTraitsTriggerDisplay(
     modelSelection?: ModelSelection | null;
     reportedModelSelection?: ModelSelection | null | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): {
   label: string;
   /** "Fast" or "Ultrafast" when a speed option is on. */

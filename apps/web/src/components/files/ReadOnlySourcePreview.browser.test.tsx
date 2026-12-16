@@ -282,6 +282,9 @@ describe("ReadOnlySourcePreview", () => {
     scroller.dispatchEvent(
       new PointerEvent("pointerdown", { bubbles: true, button: 0, isPrimary: true }),
     );
+    await vi.waitFor(() =>
+      expect(popoutDoc.querySelector("[data-file-selection-toolbar]")).toBeNull(),
+    );
     popoutDoc.getSelection()!.setBaseAndExtent(startNode, 0, endNode, 4);
     popoutDoc.dispatchEvent(new Event("selectionchange"));
     popoutWin.dispatchEvent(

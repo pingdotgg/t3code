@@ -1,6 +1,6 @@
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import {
   type EnvironmentId,
   type ModelSelection,
@@ -73,6 +73,7 @@ interface MultipleModelSendInput {
  * user has moved on, through a "Restore prompt" toast.
  */
 export function useMultipleModelSend(input: MultipleModelSendInput) {
+  const m = useMessages();
   const t = useUiTranslation();
   const {
     environmentId,
@@ -146,7 +147,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       const context = buildOutgoingMessageContext(
         boundAttachmentIds(attachments, attachmentsSnapshot),
       );
-      const title = deriveComposerSendTitle(sendSnapshot);
+      const title = deriveComposerSendTitle(sendSnapshot, m);
       const draftBotSupervision = draftId
         ? useComposerDraftStore.getState().getDraftSession(draftId)?.botSupervision
         : undefined;

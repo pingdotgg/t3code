@@ -12,7 +12,7 @@ import {
   resolveHomeProjectFilterSelection,
 } from "./homeThreadList";
 import { makeThreadShellFixture } from "../../test-fixtures";
-import { buildThreadListV2Items } from "../threads/threadListV2";
+import { buildThreadListItems } from "../threads/threadList";
 
 function makeProject(
   input: Partial<EnvironmentProject> & Pick<EnvironmentProject, "environmentId" | "id" | "title">,
@@ -96,7 +96,7 @@ describe("home project scopes", () => {
     expect(homeProjectSearchScope(projectRefs)).toEqual({
       projectIdsByEnvironment: { [local]: [sharedId], [remote]: ["beta"] },
     });
-    const filtered = buildThreadListV2Items({
+    const filtered = buildThreadListItems({
       threads,
       environmentId: null,
       projectRefs,
@@ -164,7 +164,7 @@ describe("home project scopes", () => {
         selectedProjectKeys: [derivePhysicalProjectKey(projects[0]!), scratchScope.key],
       }),
     ).toEqual({ selectedProjectScopes: [scratchScope], hiddenProjectKeys: [] });
-    const filtered = buildThreadListV2Items({
+    const filtered = buildThreadListItems({
       threads,
       environmentId: null,
       projectRefs: scratchScope.projectRefs,
@@ -188,7 +188,7 @@ describe("home project scopes", () => {
       { environmentId: remoteEnvironmentId, projectId: projects[1]!.id },
     ]);
     expect(
-      buildThreadListV2Items({
+      buildThreadListItems({
         threads,
         environmentId: remoteEnvironmentId,
         projectRefs: remoteScratch.projectRefs,

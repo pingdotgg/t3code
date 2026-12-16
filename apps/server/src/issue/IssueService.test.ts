@@ -1,14 +1,20 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as LinearDriver from "@t3tools/issue-tracker-linear/server/driver";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import {
+  EventId,
   IssueTrackerAccountId,
   IssueTrackerKind,
   type IssueTrackerProjectBinding,
+  type RepositoryIdentity,
   SourceControlProviderKind,
   type OrchestrationProjectShell,
   ProjectId,
@@ -24,17 +30,30 @@ import {
   IssueTrackerHost,
 } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
+import { pullRequestServiceTestLayer } from "../../testkit/PullRequestFixtures.ts";
+import * as ServerConfig from "../config.ts";
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import { PersistenceSqlError } from "../persistence/Errors.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as Settings from "../serverSettings.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { TestClock } from "effect/testing";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 
-import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as WorkflowForge from "../workflows/WorkflowForge.ts";
 import * as IssueService from "./IssueService.ts";
 import { rankScopeProjects } from "./IssueService.ts";
@@ -192,6 +211,101 @@ interface MakeServiceInput {
   readonly cached?: boolean;
 }
 
+function projectServiceTestLayer(
+  projects: ReadonlyArray<OrchestrationProjectShell>,
+  refreshedProject?: () => OrchestrationProjectShell,
+) {
+  const seededIdentities = new Map<string, RepositoryIdentity | null>();
+  for (const project of projects) {
+    if (project.repositoryIdentity != null) {
+      seededIdentities.set(project.workspaceRoot, project.repositoryIdentity);
+    }
+  }
+  const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const database = SqlitePersistence.layerMemory;
+  const workspacePaths = WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer));
+  const identityResolver = Layer.succeed(
+    RepositoryIdentityResolver.RepositoryIdentityResolver,
+    RepositoryIdentityResolver.RepositoryIdentityResolver.of({
+      resolve: (cwd) => Effect.succeed(seededIdentities.get(cwd) ?? null),
+    }),
+  );
+  const enrichmentLayer = ProjectEnrichmentService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        identityResolver,
+        ProjectFaviconResolver.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              workspacePaths,
+              T3ProjectFileLoader.layer.pipe(Layer.provide(NodeServices.layer)),
+              NodeServices.layer,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  const projectDeps = Layer.mergeAll(
+    ProjectStore.layer,
+    enrichmentLayer,
+    ServerConfig.layerTest("/w", { prefix: "t3-issue-service-" }),
+    Settings.ServerSettingsService.layerTest(),
+    workspacePaths,
+  ).pipe(Layer.provideMerge(database), Layer.provideMerge(node));
+  const seeded = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const store = yield* ProjectStore.ProjectStoreV2;
+      const enrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+      for (const [index, project] of projects.entries()) {
+        yield* store
+          .apply({
+            sequence: index + 1,
+            eventId: EventId.make(`issue-fixture-project:${index + 1}`),
+            aggregateKind: "project",
+            aggregateId: project.id,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.created",
+            occurredAt: project.createdAt,
+            payload: {
+              projectId: project.id,
+              title: project.title,
+              workspaceRoot: project.workspaceRoot,
+              defaultModelSelection: project.defaultModelSelection,
+              scripts: project.scripts,
+              createdAt: project.createdAt,
+              updatedAt: project.updatedAt,
+            },
+          })
+          .pipe(Effect.orDie);
+        if (project.repositoryIdentity != null) {
+          yield* enrichment.readRepositoryIdentity(project.workspaceRoot);
+        }
+      }
+    }),
+  );
+  const baseLayer = RuntimeLayer.layerProjectService.pipe(
+    Layer.provide(seeded),
+    Layer.provide(projectDeps),
+  );
+  if (refreshedProject === undefined) return baseLayer;
+  return Layer.effect(
+    ProjectService.ProjectService,
+    Effect.map(ProjectService.ProjectService, (real) =>
+      ProjectService.ProjectService.of({
+        ...real,
+        getShell: (projectId, root, refresh) =>
+          refresh
+            ? Effect.succeedSome(refreshedProject())
+            : real.getShell(projectId, root, refresh),
+      }),
+    ),
+  ).pipe(Layer.provideMerge(baseLayer));
+}
+
 function makeServiceLayer(input: MakeServiceInput) {
   const cacheLayer = (input.cached
     ? MeituanExternalStatusCache.layer.pipe(
@@ -204,62 +318,136 @@ function makeServiceLayer(input: MakeServiceInput) {
         ),
       )
     : Layer.empty) as unknown as Layer.Layer<MeituanExternalStatusCache.MeituanExternalStatusCache>;
+  const nodeLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const configLayer = ServerConfig.layerTest("/w", { prefix: "t3-issue-req-" }).pipe(
+    Layer.provide(nodeLayer),
+  );
+  const settingsLayer = Settings.ServerSettingsService.layerTest();
+  const vcsProcessLayer = VcsProcess.layer.pipe(Layer.provide(nodeLayer));
+  const gitDriverLayer = GitVcsDriver.layer.pipe(
+    Layer.provide(vcsProcessLayer),
+    Layer.provide(configLayer),
+    Layer.provide(nodeLayer),
+  );
+  const vcsRegistryLayer = VcsDriverRegistry.layer.pipe(
+    Layer.provide(vcsProcessLayer),
+    Layer.provide(configLayer),
+    Layer.provide(nodeLayer),
+  );
+  const gitWorkflowLayer = GitWorkflow.layerGitOnly.pipe(
+    Layer.provide(Layer.mergeAll(gitDriverLayer, vcsRegistryLayer, nodeLayer)),
+  );
+  const projectLayer = projectServiceTestLayer(input.projects, input.refreshedProject);
+  const sourceControlRegistryLayer = Layer.effect(
+    SourceControlProviderRegistry.SourceControlProviderRegistry,
+    SourceControlProviderRegistry.makeWithProviders([]),
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        vcsRegistryLayer,
+        TestSourceControlHost.layer(),
+        settingsLayer,
+        configLayer,
+        nodeLayer,
+      ),
+    ),
+  );
+  const managedFoldersLayer = ManagedProjectFolders.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(configLayer, gitWorkflowLayer, gitDriverLayer, projectLayer, nodeLayer),
+    ),
+  );
+  const requirementIssuesLayer = Layer.effect(
+    RequirementIssues.IssueService,
+    Effect.map(RequirementIssues.IssueService, (real) =>
+      RequirementIssues.IssueService.of({
+        ...real,
+        trackerSources: Effect.succeed({
+          scratchRoot: Option.none<string>(),
+          forProject: () =>
+            Effect.succeed({
+              ...(input.discoveryFailure ? { failure: input.discoveryFailure } : {}),
+              sources: (input.spaces ?? []).map((scope) => ({
+                provider: "meituan",
+                host: "mep.sankuai.com",
+                scope,
+              })),
+            }),
+        }),
+      }),
+    ),
+  ).pipe(
+    Layer.provide(
+      RequirementIssues.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            projectLayer,
+            managedFoldersLayer,
+            settingsLayer,
+            sourceControlRegistryLayer,
+            configLayer,
+            nodeLayer,
+          ),
+        ),
+      ),
+    ),
+  );
+  const bindingsLayer =
+    input.readBindings !== undefined || input.bindingsFailure !== undefined
+      ? Layer.effect(
+          IssueTrackerBindings.IssueTrackerBindingsRepository,
+          Effect.map(IssueTrackerBindings.IssueTrackerBindingsRepository, (repo) =>
+            IssueTrackerBindings.IssueTrackerBindingsRepository.of({
+              ...repo,
+              list: () => input.readBindings ?? Effect.fail(input.bindingsFailure!),
+            }),
+          ),
+        ).pipe(
+          Layer.provide(IssueTrackerBindings.layer),
+          Layer.provide(SqlitePersistence.layerMemory),
+        )
+      : Layer.effectDiscard(
+          Effect.gen(function* () {
+            const repo = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+            for (const [id, binding] of Object.entries(input.bindings ?? {})) {
+              yield* repo.set({
+                projectId: id as ProjectId,
+                binding,
+                updatedAt: "2026-07-01T00:00:00Z",
+              });
+            }
+          }),
+        ).pipe(
+          Layer.provideMerge(IssueTrackerBindings.layer),
+          Layer.provide(SqlitePersistence.layerMemory),
+        );
   return IssueService.layer.pipe(
     Layer.provideMerge(cacheLayer),
     Layer.provide(
       Layer.mergeAll(
-        Layer.mock(RequirementIssues.IssueService)({
-          trackerSources: Effect.succeed({
-            scratchRoot: Option.none<string>(),
-            forProject: () =>
-              Effect.succeed({
-                ...(input.discoveryFailure ? { failure: input.discoveryFailure } : {}),
-                sources: (input.spaces ?? []).map((scope) => ({
-                  provider: "meituan",
-                  host: "mep.sankuai.com",
-                  scope,
-                })),
-              }),
-          }),
-        }),
-        Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
-          list: () =>
-            input.readBindings ??
-            (input.bindingsFailure !== undefined
-              ? Effect.fail(input.bindingsFailure)
-              : Effect.succeed(
-                  new Map(
-                    Object.entries(input.bindings ?? {}).map(([id, binding]) => [
-                      id as ProjectId,
-                      binding,
-                    ]),
-                  ),
-                )),
-        }),
+        configLayer,
+        requirementIssuesLayer,
+        bindingsLayer,
         Layer.succeed(
           IssueTrackerRegistry.IssueTrackerRegistry,
           IssueTrackerRegistry.fromTrackers(input.trackers),
         ),
-        Layer.mock(ProjectService.ProjectService)({
-          listShells: () => Effect.succeed(input.projects),
-          getShell: (projectId, _root, refresh) =>
-            Effect.succeed(
-              Option.fromNullishOr(
-                (refresh && input.refreshedProject?.()) ||
-                  input.projects.find((p) => p.id === projectId),
-              ),
-            ),
-        }),
-        Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-          resolve: () => Effect.succeed(null),
-        }),
+        projectServiceTestLayer(input.projects, input.refreshedProject),
+        Layer.succeed(
+          RepositoryIdentityResolver.RepositoryIdentityResolver,
+          RepositoryIdentityResolver.RepositoryIdentityResolver.of({
+            resolve: () => Effect.succeed(null),
+          }),
+        ),
       ),
     ),
   );
 }
 
 function makeService(input: MakeServiceInput) {
-  return IssueService.IssueService.pipe(Effect.provide(makeServiceLayer(input)));
+  return Layer.build(makeServiceLayer(input)).pipe(
+    Effect.map((services) => Context.get(services, IssueService.IssueService)),
+  );
 }
 
 describe("IssueService", () => {
@@ -292,7 +480,7 @@ describe("IssueService", () => {
       yield* Effect.flip(service.setState({ ...close, scope: "me/old-fork" }));
       yield* service.setState({ ...close, scope: "acme/upstream" });
       expect(writes).toEqual(["acme/upstream"]);
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("places a project where its host keeps its issues", () =>
@@ -376,7 +564,7 @@ describe("IssueService", () => {
       const partial = yield* isolated.list({ state: "all" });
       expect(partial.scopes?.[0]?.tracker).toBe(LINEAR);
       expect(partial.errors.map((error) => error.message)).toEqual([failure.message]);
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("reads another repository on the same host but refuses to write to it", () =>
@@ -570,7 +758,7 @@ describe("IssueService", () => {
         _tag: "IssueUnavailableError",
         reason: "tracker-unsupported",
       });
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect(
@@ -591,7 +779,7 @@ describe("IssueService", () => {
             reason: "tracker-unsupported",
           });
         }
-      }),
+      }).pipe(Effect.scoped),
   );
 
   it.effect("sends writes as interactive requests and reads as background ones", () =>
@@ -623,7 +811,7 @@ describe("IssueService", () => {
         ["comments", false],
         ["comment", true],
       ]);
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("reads an unowned repository's issue URL through a same-host project, read-only", () =>
@@ -640,7 +828,7 @@ describe("IssueService", () => {
       // `web` only lends its tracker; the MCP link tool refuses to store the link under it.
       expect(resolved).toMatchObject({ projectId: "web", scope: "acme/api", writable: false });
       expect(yield* service.detail(resolved)).toMatchObject({ key: "5", writable: false });
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>
@@ -684,7 +872,7 @@ describe("IssueService", () => {
       yield* service.detail({ ...ref, refresh: true });
       yield* service.detail(ref);
       expect(reads).toBe(4);
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("does not serve cached GitHub details when the host credential changes", () =>
@@ -720,7 +908,7 @@ describe("IssueService", () => {
       credential = "writer";
       expect((yield* service.detail(ref)).title).toBe("writer");
       expect(reads).toBe(3);
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("refuses what the tracker did not declare before calling it", () =>
@@ -756,7 +944,7 @@ describe("IssueService", () => {
       expect(calls).toBe(1);
       yield* service.setState({ ...ref, scope: remote, state: "Closed" });
       expect(calls).toBe(2);
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("deduplicates and pages repositories despite partial failures", () =>
@@ -876,7 +1064,7 @@ describe("IssueService", () => {
       });
       expect(listed).toEqual(["acme/web"]);
       expect(through.entries.map((entry) => entry.key)).toEqual(["4"]);
-    }),
+    }).pipe(Effect.scoped),
   );
 });
 
@@ -939,7 +1127,7 @@ describe("IssueService scope project ranking", () => {
           excludeProjectIds: [multi.id],
         });
         expect(excluded.map((candidate) => candidate.id)).toEqual(["single"]);
-      }),
+      }).pipe(Effect.scoped),
   );
 
   it.effect("keeps import order for equivalent single-repository projects", () =>
@@ -978,7 +1166,7 @@ describe("IssueService scope project ranking", () => {
         scope: "acme/web",
       });
       expect(candidates.map((candidate) => candidate.id)).toEqual(["first", "second"]);
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it("ranks covering multi-root projects, pinned projects, and folder counts deterministically", () => {
@@ -1075,7 +1263,7 @@ describe("IssueService with a standalone tracker", () => {
         yield* Effect.flip(service.comment({ ...ref, body: "Not for another provider" })),
       ).toMatchObject({ reason: "tracker-unsupported" });
       expect(reads).toEqual([]);
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("reads the current standalone workspace after a credential changes", () =>
@@ -1104,7 +1292,7 @@ describe("IssueService with a standalone tracker", () => {
       expect((yield* service.detail(ref)).url).toContain("/acme/");
       workspace = "other-workspace";
       expect((yield* service.detail(ref)).url).toContain("/other-workspace/");
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("keeps a workflow's unqualified issue reference read-only across projects", () =>
@@ -1129,8 +1317,8 @@ describe("IssueService with a standalone tracker", () => {
             Layer.provide(
               Layer.mergeAll(
                 Layer.succeed(IssueService.IssueService, service),
-                Layer.mock(PullRequestService.PullRequestService)({}),
-                Layer.mock(ProjectService.ProjectService)({}),
+                pullRequestServiceTestLayer({}),
+                projectServiceTestLayer([]),
               ),
             ),
           ),
@@ -1164,7 +1352,7 @@ describe("IssueService with a standalone tracker", () => {
 
       yield* issues.comment({ ...ref, url: readable.url }, "Update");
       expect(writers).toEqual([otherAccount]);
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("keeps the issue URL's workspace across writes and reads when credentials change", () =>
@@ -1290,13 +1478,16 @@ describe("IssueService with a standalone tracker", () => {
           reason: "not-found",
         });
       }
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("reads bindings once per listing and sees changes on the next listing", () =>
     Effect.gen(function* () {
       const web = project({ id: "web", repository: "acme/web" });
-      const docs = project({ id: "docs", repository: "acme/docs" });
+      const docs = {
+        ...project({ id: "docs", repository: "acme/docs" }),
+        createdAt: "2026-07-01T00:00:01Z",
+      };
       let reads = 0;
       let scope = "ENG";
       const service = yield* makeService({
@@ -1320,7 +1511,7 @@ describe("IssueService with a standalone tracker", () => {
       const missing = yield* service.list({ state: "open", projectId: "missing" as ProjectId });
       expect(missing.scopes).toEqual([]);
       expect(reads).toBe(2);
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("reads each project's team as the account it is bound with", () =>
@@ -1460,7 +1651,7 @@ describe("IssueService with a standalone tracker", () => {
       expect(yield* sameWorkspace.projectScope("eng" as ProjectId, { key: "REL-7" })).toMatchObject(
         { scope: "REL" },
       );
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("lists a bound project's standalone scopes beside its git host and serves them", () =>
@@ -1656,7 +1847,7 @@ describe("IssueService with a standalone tracker", () => {
         _tag: "IssueOperationError",
         operation: "listProjects",
       });
-    }),
+    }).pipe(Effect.scoped),
   );
 });
 

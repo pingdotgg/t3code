@@ -20,8 +20,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { m } from "~/i18n/messages";
+import { msg, T, useGT, useMessages, Var, getMessages } from "gt-react";
+
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { checkReachability, readLinkState } from "~/cloud/linkEnvironmentAtoms";
@@ -110,9 +110,9 @@ function Wizard({
   readonly environment: EnvironmentPresentation;
   readonly title: string;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
-  const m = useMessages();
   const gate = useGate(environment);
   const levels = useGrantableLevels(environment);
   const [step, setStep] = useState<Step>(0);
@@ -239,6 +239,7 @@ function useGrantableLevels(environment: EnvironmentPresentation) {
 }
 
 function useGate(environment: EnvironmentPresentation) {
+  const m = useMessages();
   const environmentId = environment.environmentId;
   const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const controller = useCloudLinkController(environmentId);
@@ -252,7 +253,6 @@ function useGate(environment: EnvironmentPresentation) {
   });
   const runCheck = useAtomCommand(checkReachability, { reportFailure: false });
   const readState = useAtomCommand(readLinkState, { reportFailure: false });
-  const m = useMessages();
   // The gate opens on a check it ran, or on a newer one the link state reports. A failed run
   // counts only server checks newer than `since` (see afterFailedCheck); null waits for a retry.
   const [check, setCheck] = useState<
@@ -583,10 +583,10 @@ function ConnectStep({
   /** Null when the sign-in page asks for the level, so no code is needed. */
   readonly access: AuthMcpClientAccess | null;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const [anotherWay, setAnotherWay] = useState(choice === "other");
   const gt = useGT();
-  const m = useMessages();
   const app = choice === "other" ? null : choice;
   const code =
     access === null ? (
@@ -667,13 +667,14 @@ function TextButton({
 function openLink(url: string) {
   void readLocalApi()
     ?.shell.openExternal(url)
-    .catch((error: unknown) =>
+    .catch(async (error: unknown) => {
+      const m = await getMessages();
       toastManager.add({
         type: "error",
         title: m(msg("Could not open the link")),
         description: thrownErrorMessage(error, m) ?? url,
-      }),
-    );
+      });
+    });
 }
 
 function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl: string }) {
@@ -764,13 +765,13 @@ function ApprovalCode({
   readonly name: string;
   readonly access: AuthMcpClientAccess;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const [code, setCode] = useState<{
     readonly credential: string;
     readonly expiresAt: number;
   } | null>(null);
   const gt = useGT();
-  const m = useMessages();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const now = useNowSecond();
@@ -859,6 +860,7 @@ function LinkedLine({
   /** Null when the level is picked later; each link then shows its own. */
   readonly access: AuthMcpClientAccess | null;
 }) {
+  const m = useMessages();
   const offered = offersLinkedEnvironments(environment.serverConfig);
   const links = useEnvironmentQuery(
     offered
@@ -867,7 +869,6 @@ function LinkedLine({
   ).data?.links;
   const identities = useEnvironmentIdentities();
   const gt = useGT();
-  const m = useMessages();
   if (!offered || links === undefined || links.length === 0) return null;
   const named = links.map((link) => {
     const name =

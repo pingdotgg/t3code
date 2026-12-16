@@ -28,7 +28,6 @@ import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/152_Wo
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
-import { type WorkflowDefinition } from "./workflow.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 
@@ -43,16 +42,48 @@ workflow("greet", { version: 1, payload: Schema.Struct({}), returns: Schema.Stri
 );
 `;
 
+const makeInMemoryAgents = () => {
+  const turns = new Map<string, Deferred.Deferred<AgentResult>>();
+  const turn = (key: string) => {
+    const existing = turns.get(key);
+    if (existing !== undefined) return existing;
+    const created = Deferred.makeUnsafe<AgentResult>();
+    turns.set(key, created);
+    return created;
+  };
+  return WorkflowAgents.of({
+    start: (input) =>
+      Effect.sync(() => {
+        turn(input.key);
+        return {
+          threadId: input.thread ?? `thread-${input.key}`,
+          turnId: input.key,
+          ...(input.environment === undefined ? {} : { environment: input.environment }),
+        };
+      }),
+    result: (started) => Deferred.await(turn(started.turnId)),
+    interrupt: (thread) =>
+      Effect.suspend(() => {
+        const key = thread.turnId;
+        const pending = key === undefined ? undefined : turns.get(key);
+        if (pending === undefined) return Effect.succeed("ended" as const);
+        return Deferred.succeed(pending, {
+          ending: "stopped",
+          detail: "interrupted",
+          reply: "",
+        }).pipe(Effect.map((stopped) => (stopped ? ("stopped" as const) : ("ended" as const))));
+      }),
+  });
+};
+
 /**
- * A folder holding `hold.ts`, and the workflow runtime over it on a fresh database. `engine`
- * stands in for the real one, which needs the clock to run for as long as it is up.
+ * A folder holding `hold.ts`, and the workflow runtime over it on a fresh database.
  */
 const setup = Effect.fn("setup")(function* (
   wrap: (
     fileSystem: FileSystem.FileSystem,
     folder: { readonly path: string; readonly info: FileSystem.File.Info },
   ) => FileSystem.FileSystem = (fileSystem) => fileSystem,
-  engine?: (definitions: ReadonlyArray<WorkflowDefinition>) => Layer.Layer<Workflows.Workflows>,
   agents?: WorkflowAgents["Service"],
   store?: typeof WorkflowStore.layer,
 ) {
@@ -80,18 +111,12 @@ const setup = Effect.fn("setup")(function* (
   );
   const folder = { path: directory, info: yield* fileSystem.stat(directory) };
   const made = WorkflowRuntime.make(
-    Effect.succeed(
-      (definitions: ReadonlyArray<WorkflowDefinition>) =>
-        engine?.(definitions) ??
-        WorkflowEngine.layer(definitions, store).pipe(
-          Layer.provide(
-            agents === undefined
-              ? Layer.mock(WorkflowAgents)({})
-              : Layer.succeed(WorkflowAgents, agents),
-          ),
-          Layer.provide(database),
-          Layer.provide(NodeCrypto.layer),
-        ),
+    Effect.succeed((definitions) =>
+      WorkflowEngine.layer(definitions, store).pipe(
+        Layer.provide(Layer.succeed(WorkflowAgents, agents ?? makeInMemoryAgents())),
+        Layer.provide(database),
+        Layer.provide(NodeCrypto.layer),
+      ),
     ),
     directory,
     Effect.succeed(true),
@@ -533,7 +558,6 @@ it.effect("with no engine up, a change still keeps a version a waiting run needs
     const { fileSystem, at, runtime } = yield* setup(
       (fileSystem) => ({ ...fileSystem, watch: () => Stream.fromQueue(changed) }),
       undefined,
-      undefined,
       store,
     );
     yield* Effect.gen(function* () {
@@ -573,7 +597,7 @@ it.effect(
     Effect.gen(function* () {
       const ended = yield* Deferred.make<AgentResult>();
       const started = yield* Deferred.make<void>();
-      const { fileSystem, at, runtime } = yield* setup(undefined, undefined, {
+      const { fileSystem, at, runtime } = yield* setup(undefined, {
         start: (input) =>
           Effect.as(Deferred.succeed(started, undefined), {
             threadId: "thread",
@@ -655,7 +679,6 @@ it.effect("cancellation stops linked launches and corrections acknowledged late"
         ),
       );
       const { fileSystem, at, runtime } = yield* setup(
-        undefined,
         undefined,
         {
           start: (input) =>

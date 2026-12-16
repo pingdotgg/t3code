@@ -3,9 +3,8 @@ import {
   fitImageAttachmentSize,
   IMAGE_ATTACHMENT_MAX_EDGE,
 } from "@t3tools/client-runtime/image-attachment-size";
-import { msg } from "gt-react";
+import { msg, getMessages } from "gt-react";
 
-import { m } from "../i18n/messages";
 import { loadHeicDecoder } from "./heicDecoder";
 import {
   createCanvas,
@@ -172,7 +171,8 @@ async function readHeicMetadata(file: File): Promise<HeicMetadataResult> {
   return { ok: true, displayP3 };
 }
 
-export function readFileAsDataUrl(file: Blob): Promise<string> {
+export async function readFileAsDataUrl(file: Blob): Promise<string> {
+  const m = await getMessages();
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.addEventListener("load", () => {

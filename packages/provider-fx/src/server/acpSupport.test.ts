@@ -6,7 +6,7 @@ import * as Exit from "effect/Exit";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 
 import {
   applyFxEffortDefault,
@@ -31,7 +31,7 @@ describe("fx permission prompts", () => {
   it("sends every Auto prompt to the user", () => {
     assert.equal(
       fxPermissionDisposition(
-        ProviderAdapterV2RuntimePolicy.make({
+        ProviderAdapterRuntimePolicy.make({
           runtimeMode: "auto",
           interactionMode: "default",
           cwd: "/work",
@@ -49,13 +49,13 @@ describe("fx permission prompts", () => {
       cwd: "/work",
     } as const;
     assert.equal(
-      fxPermissionDisposition(ProviderAdapterV2RuntimePolicy.make(fullAccess), editRequest),
+      fxPermissionDisposition(ProviderAdapterRuntimePolicy.make(fullAccess), editRequest),
       "allow",
     );
     // Runs fx's `ask`, so the policy decides what fx asks about.
     assert.equal(
       fxPermissionDisposition(
-        ProviderAdapterV2RuntimePolicy.make({ ...fullAccess, approvalPolicy: "on-request" }),
+        ProviderAdapterRuntimePolicy.make({ ...fullAccess, approvalPolicy: "on-request" }),
         editRequest,
       ),
       "ask",
@@ -65,7 +65,7 @@ describe("fx permission prompts", () => {
       { sandboxPolicy: { type: "readOnly" } },
     ] as const) {
       assert.equal(
-        fxSessionModeForPolicy(ProviderAdapterV2RuntimePolicy.make({ ...fullAccess, ...confined })),
+        fxSessionModeForPolicy(ProviderAdapterRuntimePolicy.make({ ...fullAccess, ...confined })),
         "ask",
       );
     }

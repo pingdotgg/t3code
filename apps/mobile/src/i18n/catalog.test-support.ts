@@ -1,10 +1,10 @@
-import { getCurrentMessages, initializeGT } from "gt-react-native/testing";
+import { getMessages, initializeGT } from "gt-react-native/testing";
 
 import chineseCatalog from "./translations/zh.json";
 
-export function chineseTestMessages() {
+export async function chineseTestMessages() {
   initializeGT({ defaultLocale: "en", locale: "zh", translations: { zh: chineseCatalog } });
-  const resolve = getCurrentMessages();
-  initializeGT();
+  const resolve = await getMessages();
+  initializeGT({ defaultLocale: "en" });
   return resolve;
 }

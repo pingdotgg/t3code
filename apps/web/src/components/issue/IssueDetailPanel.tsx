@@ -50,7 +50,7 @@ import { flushSync } from "react-dom";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
-import { m } from "~/i18n/messages";
+
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
@@ -144,6 +144,7 @@ function IssueLabelPicker({
   allowed: boolean;
   disabledReason: string;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const [open, setOpen] = useState(false);
@@ -253,6 +254,7 @@ function IssueAssigneePicker({
   allowed: boolean;
   disabledReason: string;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const [open, setOpen] = useState(false);
@@ -480,6 +482,7 @@ function IssueDetailContent({
   renderSupplement,
   onIssueChanged,
 }: IssueDetailPanelProps) {
+  const m = useMessages();
   const referenceHost = issueReferenceHost(
     rawReference.tracker,
     rawReference.host,

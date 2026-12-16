@@ -1052,10 +1052,7 @@ it.effect(
               set: (key, value) => Effect.sync(() => void bytes.set(key, value)),
               remove: (key) => Effect.sync(() => void bytes.delete(key)),
             }),
-            Layer.mock(ServerSettings.ServerSettingsService)({
-              getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
-              streamChanges: Stream.empty,
-            }),
+            ServerSettings.layerTest(),
             Layer.succeed(Client.WechatClient, {
               begin: Effect.die("unused"),
               login: () => Effect.die("unused"),

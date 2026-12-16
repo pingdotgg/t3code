@@ -26,9 +26,9 @@ import { translateUi, type UiTranslator } from "@t3tools/shared/uiLocale";
 import { virtualModelReference } from "@t3tools/shared/virtualModels";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
-import { msg } from "gt-react";
+import { msg, mSource } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import {
   isDefaultBotDetailsOrder,
   isDefaultBotDetailsVisibility,
@@ -114,7 +114,7 @@ type TypographySettings = Pick<
 
 function getChangedTypographySettingLabels(
   settings: TypographySettings,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string[] {
   return [
     ...(settings.fontFamilySans !== DEFAULT_UNIFIED_SETTINGS.fontFamilySans ||
@@ -168,7 +168,7 @@ function isSamePreviewViewport(
 
 export function getChangedBrowserSettingLabels(
   settings: BrowserDefaultSettings,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string[] {
   return [
     ...(isSamePreviewViewport(
@@ -234,7 +234,7 @@ export function getChangedUnifiedSettingLabels(
     readonly followSystem: boolean;
     readonly hasThemeHalves: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   t: UiTranslator = translateUi.bind(null, "en"),
 ): string[] {
   const { settings, theme, followSystem, hasThemeHalves } = input;

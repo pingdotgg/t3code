@@ -46,7 +46,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestAvatar } from "./PullRequestPresentation";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import type { MessageResolver } from "../../i18n/messages";
-import { m as resolveMessage } from "../../i18n/messages";
 
 const isPullRequestOperationError = Schema.is(PullRequestOperationError);
 
@@ -71,6 +70,7 @@ const TRUNCATED_LABELS: Record<
 };
 
 export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequestParams>) {
+  const resolveMessage = useMessages();
   const t = useUiTranslation();
   const navigation = useNavigation();
   const gt = useGT();
@@ -228,7 +228,17 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
           .then(() => send(add, true))
           .then(() => refreshSearch?.());
       }),
-    [navigation, draft, latest, request, target, hostQuery, searchResult.refresh, gt],
+    [
+      navigation,
+      draft,
+      latest,
+      request,
+      target,
+      hostQuery,
+      searchResult.refresh,
+      gt,
+      resolveMessage,
+    ],
   );
   const reviewerIds = parseReviewerIds(query);
   const tooMany = reviewerIds.length > 25;

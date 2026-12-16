@@ -1,8 +1,8 @@
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { translateUi, type UiLocale } from "@t3tools/shared/uiLocale";
-import { mFallback, msg } from "gt-react";
+import { mSource, msg, getLocale } from "gt-react";
 import { DEFAULT_LOCALE } from "./i18n/locales";
-import { getActiveLocale, m, type MessageResolver } from "./i18n/messages";
+import type { MessageResolver } from "./i18n/messages";
 
 function getTimestampFormatOptions(
   timestampFormat: TimestampFormat,
@@ -156,12 +156,12 @@ function ordinalSuffix(day: number): string {
 export function formatChatTimestampTooltip(
   isoDate: string,
   timestampFormat: TimestampFormat,
-  language: UiLocale | MessageResolver = m,
+  language: UiLocale | MessageResolver = mSource,
 ): string {
   const date = parseTimestampDate(isoDate);
   if (!date) return "";
   const time = formatTime(date, timestampFormat);
-  const locale = typeof language === "string" ? language : getActiveLocale();
+  const locale = typeof language === "string" ? language : getLocale();
   if (locale !== DEFAULT_LOCALE) {
     return `${getLongDateFormatter(locale).format(wallClockAsUtc(date))} ${time}`;
   }
@@ -270,7 +270,7 @@ export function formatDayAwareTimestamp(
   timestampFormat: TimestampFormat,
   nowMs: number = Date.now(),
   timeZone?: string,
-  language: UiLocale | MessageResolver = m,
+  language: UiLocale | MessageResolver = mSource,
 ): string {
   const date = parseTimestampDate(isoDate);
   if (!date) return "";
@@ -294,7 +294,7 @@ export function formatUpcomingTimestamp(
   timestampFormat: TimestampFormat,
   nowMs: number = Date.now(),
   timeZone?: string,
-  language: UiLocale | MessageResolver = m,
+  language: UiLocale | MessageResolver = mSource,
 ): string {
   const date = parseTimestampDate(isoDate);
   if (!date) return "";
@@ -374,7 +374,7 @@ function relativeElapsedLabel(elapsedMs: number, resolve: MessageResolver): stri
 
 export function formatRelativeElapsed(
   elapsedMs: number,
-  t = translateUi.bind(null, getActiveLocale() === "zh" ? "zh-CN" : "en"),
+  t = translateUi.bind(null, getLocale() === "zh" ? "zh-CN" : "en"),
 ): RelativeTimeParts {
   const minutes = Math.floor(elapsedMs / MINUTE_MS);
   if (minutes < 1) {
@@ -395,7 +395,7 @@ export function formatRelativeElapsed(
 export function formatRelativeTime(
   isoDate: string,
   nowMs: number = Date.now(),
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): RelativeTimeParts | null {
   const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
   if (elapsedMs === null) return null;
@@ -406,7 +406,7 @@ export function formatRelativeTime(
 export function formatRelativeTimeLabel(
   isoDate: string,
   nowMs: number = Date.now(),
-  language: UiLocale | MessageResolver = m,
+  language: UiLocale | MessageResolver = mSource,
 ) {
   const elapsed = relativeTimeElapsedMs(isoDate, nowMs);
   if (elapsed === null) return "";
@@ -418,7 +418,7 @@ export function formatRelativeTimeLabel(
 export function formatElapsedDurationLabel(
   isoDate: string,
   nowMs: number = Date.now(),
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const date = parseTimestampDate(isoDate);
   if (!date) return "";
@@ -443,12 +443,12 @@ export function formatElapsedDurationLabel(
 export function formatExpiresInLabel(
   isoDate: string,
   nowMs: number = Date.now(),
-  language: UiLocale | MessageResolver = m,
+  language: UiLocale | MessageResolver = mSource,
 ): string {
   const date = parseTimestampDate(isoDate);
   if (!date) return "";
   const diffMs = date.getTime() - nowMs;
-  if ((typeof language === "string" ? language : getActiveLocale()).startsWith("zh")) {
+  if ((typeof language === "string" ? language : getLocale()).startsWith("zh")) {
     if (diffMs <= 0) return "已过期";
     if (diffMs < 5000) return "即将过期";
     const seconds = Math.floor(diffMs / 1000);
@@ -463,7 +463,7 @@ export function formatExpiresInLabel(
       .map(([count, unit]) => `${count}${unit}`)
       .join(" ")}后过期`;
   }
-  const resolve = typeof language === "function" ? language : mFallback;
+  const resolve = typeof language === "function" ? language : mSource;
   if (diffMs <= 0) return resolve(msg("Expired"));
 
   const totalSeconds = Math.floor(diffMs / 1000);

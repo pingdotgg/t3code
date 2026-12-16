@@ -1,21 +1,21 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Exercises Node pipe backpressure and closure.
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
-import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import { expect, it } from "@effect/vitest";
+import { describe, vi } from "vite-plus/test";
+import { EnvironmentId, DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as NodeReadline from "node:readline";
 import * as NodeStream from "node:stream";
-import { vi } from "vite-plus/test";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as BrowserCookieReader from "./BrowserCookieReader.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
-
-const openSocket = vi.hoisted(() => vi.fn());
-vi.mock("node:net", () => ({ Socket: openSocket }));
 
 const configLayer = ServerConfig.layerTest(process.cwd(), {
   prefix: "desktop-browser-channel-",
@@ -24,10 +24,16 @@ const configLayer = ServerConfig.layerTest(process.cwd(), {
 function desktopPipes(config: ServerConfig.ServerConfig["Service"], brokenFd?: number) {
   const input = new NodeStream.PassThrough();
   const [control, peer] = NodeStream.duplexPair({ highWaterMark: 1024 });
-  openSocket.mockImplementation(function ({ fd, writable }: { fd: number; writable: boolean }) {
+  const openSocket = ({ fd, writable }: { readonly fd: number; readonly writable: boolean }) => {
     if (fd === brokenFd) throw new Error("invalid descriptor");
-    return writable ? control : input;
-  });
+    return (writable ? control : input) as unknown as ReturnType<
+      typeof DesktopBrowserChannel.PipeSocket.defaultValue extends () => infer F
+        ? F extends (...args: never[]) => infer R
+          ? () => R
+          : never
+        : never
+    >;
+  };
   return {
     control,
     peer,
@@ -41,6 +47,7 @@ function desktopPipes(config: ServerConfig.ServerConfig["Service"], brokenFd?: n
           desktopBrowserControlFd: 42,
         }),
       ),
+      Layer.provide(Layer.succeed(DesktopBrowserChannel.PipeSocket, openSocket)),
     ),
   };
 }
@@ -230,10 +237,22 @@ it.live.each([
   }).pipe(Effect.provide(configLayer)),
 );
 
-const cookieEnvironment = Layer.succeed(ServerEnvironment.ServerEnvironment, {
-  getEnvironmentId: Effect.succeed("env-local"),
-  getDescriptor: Effect.die("unused"),
-} as never);
+const cookieEnvironment = Layer.effect(
+  ServerEnvironment.ServerEnvironment,
+  Effect.map(ServerEnvironment.ServerEnvironment, (real) =>
+    ServerEnvironment.ServerEnvironment.of({
+      ...real,
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("env-local")),
+    }),
+  ),
+).pipe(
+  Layer.provide(ServerEnvironment.layer),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(configLayer),
+  Layer.provide(NodeCrypto.layer),
+  Layer.provide(NodeServices.layer),
+);
 
 const desktopWithCookies = (available: boolean, cookies: Readonly<Record<string, string>>) =>
   Layer.succeed(DesktopBrowserChannel.DesktopBrowserChannel, {

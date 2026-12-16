@@ -71,7 +71,7 @@ const LIFECYCLE_SPAN_NAMES: ReadonlySet<string> = new Set([
   "LoopbackTunnel.serve",
   "session/prompt",
   "elicitation/create",
-  "AcpAdapterV2.requestUserInputWithAdmission",
+  "AcpAdapter.requestUserInputWithAdmission",
   "ThreadManagementService.waitForThread",
   "OrchestratorMcpService.waitForThread",
   "WechatBridge.receive",
@@ -79,7 +79,7 @@ const LIFECYCLE_SPAN_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 function isLifecycleSpan(name: string): boolean {
-  return LIFECYCLE_SPAN_NAMES.has(name) || name.endsWith("AdapterV2.prompt");
+  return LIFECYCLE_SPAN_NAMES.has(name) || name.endsWith("Adapter.prompt");
 }
 
 // A 101 response keeps a WebSocket open for as long as the client subscribes.

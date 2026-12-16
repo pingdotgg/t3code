@@ -10,7 +10,6 @@ import * as Ref from "effect/Ref";
 import * as NodeSqlite from "node:sqlite";
 
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
-import * as BrowserSession from "../BrowserSession.ts";
 import * as ZenCookieAutoSync from "./ZenCookieAutoSync.ts";
 
 const mapping: ZenCookieAutoSyncMapping = {
@@ -102,19 +101,6 @@ const cookieSession = (options?: { readonly rejectCookieName?: string }) => {
   };
 };
 
-const browserSessionLayer = (session: Session) =>
-  Layer.succeed(
-    BrowserSession.BrowserSession,
-    BrowserSession.BrowserSession.of({
-      getPartition: () => Effect.die("getPartition must not be reached"),
-      isPartition: () => false,
-      getSession: () => Effect.succeed(session),
-      clearCookies: () => Effect.die("clearCookies must not be reached"),
-      cookiesCleared: () => Effect.die("cookiesCleared must not be reached"),
-      clearCache: () => Effect.die("clearCache must not be reached"),
-    }),
-  );
-
 const withService = <A, E>(
   input: {
     readonly home: string;
@@ -131,11 +117,10 @@ const withService = <A, E>(
     return yield* use(service);
   }).pipe(
     Effect.provide(
-      (input.debounceMs === undefined
-        ? ZenCookieAutoSync.layer
-        : ZenCookieAutoSync.layerWithOptions({ debounceMs: input.debounceMs })
-      ).pipe(
-        Layer.provide(browserSessionLayer(input.session)),
+      ZenCookieAutoSync.layerWithOptions({
+        ...(input.debounceMs === undefined ? {} : { debounceMs: input.debounceMs }),
+        getSession: () => Effect.succeed(input.session),
+      }).pipe(
         Layer.provide(input.policyLayer ?? DesktopManagedPolicy.layerTest(input.policy)),
         Layer.provide(Layer.succeed(HostProcess.Environment, { HOME: input.home })),
         Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),

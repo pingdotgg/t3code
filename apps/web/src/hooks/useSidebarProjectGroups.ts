@@ -4,7 +4,7 @@ import { useMessages } from "gt-react";
 import {
   orderItemsByPreferredIds,
   scopeSidebarDelegatedUnderParent,
-  sortSidebarV2ProjectGroups,
+  sortSidebarProjectGroups,
 } from "../components/Sidebar.logic";
 import {
   getProjectOrderKey,
@@ -73,7 +73,7 @@ export function useSidebarProjectGroupViews(environmentId: EnvironmentId | null 
             pinned: allGroupsByKey.get(group.projectKey)?.pinned ?? group.pinned,
           }),
         );
-  const projectGroups = sortSidebarV2ProjectGroups(
+  const projectGroups = sortSidebarProjectGroups(
     visibleGroups,
     threads,
     sortOrder,

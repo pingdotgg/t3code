@@ -5,7 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import { translateUi, type UiTranslator } from "@t3tools/shared/uiLocale";
 import { type ChangeRequestTerminology, sourceControlClients } from "../sourceControlClients.ts";
-import { mFallback, msg, select, part } from "gt-i18n";
+import { mSource, msg, select, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type GitActionIconName = "commit" | "push" | "pr";
@@ -57,7 +57,7 @@ export function buildMenuItems(
   isBusy: boolean,
   hasOriginRemote = true,
   pullRequestsEnabled = true,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): GitActionMenuItem[] {
   if (!gitStatus) return [];
   const terminology = changeRequestTerminologyFor(gitStatus);
@@ -127,7 +127,7 @@ export function resolveQuickAction(
   isDefaultBranch = false,
   hasOriginRemote = true,
   pullRequestsEnabled = true,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): GitQuickAction {
   if (isBusy) {
     return {
@@ -323,7 +323,7 @@ export function getGitActionDisabledReason(
     isBusy: boolean;
     hasOriginRemote: boolean;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   const { item, gitStatus, isBusy, hasOriginRemote } = input;
   if (!item.disabled) return null;

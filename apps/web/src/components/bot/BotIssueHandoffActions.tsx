@@ -1,6 +1,6 @@
 import { effectiveBotName, type EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { BotIcon } from "lucide-react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -27,13 +27,14 @@ export function BotIssueHandoffActions({
   readonly title?: string | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const navigate = useNavigate();
   const settings = useEnvironmentSettings(environmentId, (current) => current);
   if (settings.botEnabled !== true) return null;
   const botName = effectiveBotName(settings.botName);
 
   const handOff = (intent: "research" | "implement") => {
-    const prompt = buildBotIssuePrompt({ title, provider, issueId, url, intent });
+    const prompt = buildBotIssuePrompt({ title, provider, issueId, url, intent }, m);
     // The Bot page drains this into the thread it actually ends up using, so a stale configured
     // thread cannot swallow the prompt.
     queueBotHandoff(environmentId, prompt);

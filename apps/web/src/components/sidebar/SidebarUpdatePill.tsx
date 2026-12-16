@@ -3,12 +3,12 @@ import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
 import { acceptsSameTrackRelease } from "@t3tools/shared/cliRelease";
 import { TriangleAlertIcon } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, getMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isElectron } from "../../env";
-import { m } from "../../i18n/messages";
+
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
@@ -161,6 +161,7 @@ export async function downloadLocalUpdate(
     readonly acceptsVersion?: (version: string) => boolean;
   },
 ): Promise<LocalDownloadResult> {
+  const m = await getMessages();
   try {
     const result = await bridge.downloadUpdate();
     const version = result.completed
@@ -178,7 +179,7 @@ export async function downloadLocalUpdate(
       return { status: "version-changed" };
     }
     if (result.completed && notifyDownloaded) {
-      showDesktopUpdateDownloadedToast(bridge, result.state);
+      showDesktopUpdateDownloadedToast(bridge, result.state, m);
     }
     const actionError = shouldToastDesktopUpdateActionResult(result)
       ? getDesktopUpdateActionError(result)
@@ -205,6 +206,7 @@ export async function installLocalUpdate(
     minimumVersion,
   }: { readonly expectedVersion?: string; readonly minimumVersion?: string } = {},
 ): Promise<boolean> {
+  const m = await getMessages();
   try {
     let result = await installDesktopUpdate(bridge, expectedVersion, minimumVersion);
     if (
@@ -242,7 +244,7 @@ export async function installLocalUpdate(
           m(msg("The desktop update changed. Review the update again.")),
         );
       } else if (downloaded !== null) {
-        showDesktopUpdateDownloadedToast(bridge, result.state);
+        showDesktopUpdateDownloadedToast(bridge, result.state, m);
       }
       return false;
     }
@@ -271,6 +273,7 @@ export function SidebarUpdatePill({
 }
 
 function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "both" }) {
+  const m = useMessages();
   const state = useDesktopUpdateState();
   const gt = useGT();
   const messages = useMessages();
@@ -409,7 +412,7 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "b
       let confirmed = false;
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
-          getDesktopUpdateInstallConfirmationMessage(state),
+          getDesktopUpdateInstallConfirmationMessage(state, m),
           { initialFocus: "confirm" },
         );
       } catch (error) {

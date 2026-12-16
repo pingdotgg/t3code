@@ -1,5 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -14,17 +16,24 @@ import * as Tracer from "effect/Tracer";
 import { probeRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
 import {
+  ClientPresentation,
+  CloudSession,
   NoiseConnections,
+  RelayDeviceIdentity,
   type ApprovedNoiseConnection,
   type NoiseEndpointOverride,
 } from "../platform/capabilities.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
+import * as TokenStore from "../authorization/tokenStore.ts";
+import * as DpopProof from "../relay/dpopProof.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
 import * as RpcSession from "../rpc/session.ts";
 import {
   BearerConnectionProfile,
   type ConnectionCatalogEntry,
   type ConnectionRoute,
 } from "./catalog.ts";
+import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionDriver from "./driver.ts";
 import {
   BearerConnectionTarget,
@@ -36,6 +45,57 @@ import {
   type PreparedConnection,
 } from "./model.ts";
 import * as ConnectionResolver from "./resolver.ts";
+
+const makeTestAuthorizationLayer = () => {
+  const tokens = new Map<EnvironmentId, TokenStore.RemoteDpopAccessToken>();
+  const dpopSignerLayer = DpopProof.layerSigner({
+    keyStore: "indexed-db",
+    loadOrCreateKey: Effect.succeed({
+      publicJwk: {
+        kty: "EC",
+        crv: "P-256",
+        x: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        y: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      },
+      sign: () => Effect.succeed(new Uint8Array(64)),
+    }),
+  }).pipe(Layer.provide(Digest.layerWebCrypto), Layer.provide(SecureRandom.layerWebCrypto));
+  const managedRelayLayer = ManagedRelay.layer({
+    relayUrl: "",
+    clientId: "t3-web",
+  }).pipe(Layer.provide(dpopSignerLayer));
+
+  return RemoteEnvironmentAuthorization.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        managedRelayLayer,
+        dpopSignerLayer,
+        Layer.succeed(CloudSession, {
+          identity: Effect.succeedSome({ accountId: "acct-test" }),
+          clerkToken: Effect.succeed("clerk-test"),
+        }),
+        Layer.succeed(RelayDeviceIdentity, {
+          deviceId: Effect.succeedSome("device-test"),
+        }),
+        Layer.succeed(
+          ClientPresentation,
+          ClientPresentation.of({
+            metadata: { label: "T3 Code Test", deviceType: "desktop", os: "test" },
+          }),
+        ),
+        Layer.succeed(
+          TokenStore.RemoteDpopAccessTokenStore,
+          TokenStore.make({
+            get: (id) => Effect.succeed(Option.fromUndefinedOr(tokens.get(id))),
+            put: (token) => Effect.sync(() => void tokens.set(token.environmentId, token)),
+            remove: (id) => Effect.sync(() => void tokens.delete(id)),
+          }),
+        ),
+        ConnectionCredentialStore.layerMemory(),
+      ),
+    ),
+  );
+};
 
 const sshTarget = (connectionId: string) =>
   new SshConnectionTarget({
@@ -507,9 +567,10 @@ describe("ConnectionDriver", () => {
                   new ConnectionTransientError({ reason: "transport", detail: "Socket closed." }),
                 ),
             }),
-            Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({}),
+            makeTestAuthorizationLayer(),
+          ).pipe(
             // SSH routes have no HTTP check, so the driver never sends a request.
-            FetchHttpClient.layer,
+            Layer.provideMerge(FetchHttpClient.layer),
           ),
         ),
       );
@@ -828,21 +889,16 @@ describe("ConnectionDriver", () => {
                   ready: Effect.fail(transportFailure),
                 } as unknown as RpcSession.RpcSession),
             }),
-            Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
-              authorizeBearer: () => Effect.die("unused"),
-              rememberCheckedDescriptor: () => Effect.void,
-              authorizeDpop: () => Effect.die("unused"),
-              authorizeDirectDpop: () => Effect.die("unused"),
-              authorizeDirectDpopHttp: () => Effect.die("unused"),
-              authorizeDpopHttp: () => Effect.die("unused"),
-              renewDpopBeforeExpiry: () => Effect.void,
-            }),
-            FetchHttpClient.layer.pipe(
-              Layer.provide(
-                Layer.succeed(FetchHttpClient.Fetch, (url) => {
-                  fetchCalls.push(String(url));
-                  return input.fetchResponse();
-                }),
+            makeTestAuthorizationLayer(),
+          ).pipe(
+            Layer.provideMerge(
+              FetchHttpClient.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(FetchHttpClient.Fetch, (url) => {
+                    fetchCalls.push(String(url));
+                    return input.fetchResponse();
+                  }),
+                ),
               ),
             ),
           ),

@@ -1681,12 +1681,15 @@ function MissionTodoDock({
       projects.find(
         (project) => project.environmentId === environmentId && project.id === item.projectId,
       )?.title ?? undefined;
-    const prompt = buildBotWorkItemPrompt({
-      title: item.title,
-      workItemId: item.id,
-      projectTitle,
-      intent: "implement",
-    });
+    const prompt = buildBotWorkItemPrompt(
+      {
+        title: item.title,
+        workItemId: item.id,
+        projectTitle,
+        intent: "implement",
+      },
+      m,
+    );
     queueBotHandoff(environmentId, prompt);
     onHandoffStarted?.();
   };

@@ -1,9 +1,9 @@
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { m } from "~/i18n/messages";
+
 import {
   FileSurfaceFailure,
   FileSurfaceLoading,
@@ -27,6 +27,7 @@ export default function OfficeViewer(
     readonly kind: Extract<OfficePreviewKind, "docx" | "xlsx" | "pptx">;
   },
 ) {
+  const m = useMessages();
   const t = useUiTranslation();
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -35,7 +36,7 @@ export default function OfficeViewer(
   const submitPassword = useRef<((password: string) => void) | null>(null);
   const [details, setDetails] = useState("");
   const fail = useStableCallback((cause: unknown) =>
-    setError(previewErrorText(cause, m(msg("Could not render this Office document.")))),
+    setError(previewErrorText(cause, m(msg("Could not render this Office document.")), m)),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the Open XML fetch, preparation worker, and timeout for this source and release them on cleanup.
   useEffect(() => {
@@ -71,7 +72,7 @@ export default function OfficeViewer(
       if (controller.signal.aborted) return;
       clearTimeout(timer);
       if (event.data.type === "password") setIncorrectPassword(event.data.incorrect);
-      else if (event.data.type === "error") failure(new Error(previewFailureText(event.data)));
+      else if (event.data.type === "error") failure(new Error(previewFailureText(event.data, m)));
       else if ("bytes" in event.data) {
         setPrepared(event.data);
         worker.terminate();
@@ -100,7 +101,7 @@ export default function OfficeViewer(
       worker.terminate();
       clearTimeout(timer);
     };
-  }, [props.src, props.kind, props.sizeBytes, props.allowLargeFile, fail]);
+  }, [props.src, props.kind, props.sizeBytes, props.allowLargeFile, fail, m]);
   if (error && downloadTooLarge)
     return (
       <FileSurfaceFailure

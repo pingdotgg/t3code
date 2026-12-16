@@ -11,7 +11,7 @@ import { useState } from "react";
 
 import type { ServerPairingLinkRecord } from "~/environments/primary";
 import { authEnvironment } from "~/state/auth";
-import { m } from "~/i18n/messages";
+
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { Button } from "../ui/button";
@@ -23,11 +23,13 @@ import {
 } from "./ConnectionsSettings.logic";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { SettingsSection } from "./settingsLayout";
+import { useMessages, type M } from "gt-react";
 
 function reportFailure(
   t: UiTranslator,
   title: string,
   result: Parameters<typeof isAtomCommandInterrupted>[0],
+  m: M,
 ) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);
@@ -58,6 +60,7 @@ export function ConnectDeviceApprovalSettings({
   readonly requestRevoke: (title: string, revoke: () => Promise<void>) => void;
 }) {
   const t = useUiTranslation();
+  const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const approve = useAtomCommand(authEnvironment.approveConnectDevice, { reportFailure: false });
   const deny = useAtomCommand(authEnvironment.revokePairingLink, { reportFailure: false });
@@ -101,6 +104,7 @@ export function ConnectDeviceApprovalSettings({
                         t,
                         t("Could not deny the device"),
                         await deny({ environmentId, input: { id: request.id } }),
+                        m,
                       ),
                     )
                   }
@@ -116,6 +120,7 @@ export function ConnectDeviceApprovalSettings({
                         t,
                         t("Could not approve the device"),
                         await approve({ environmentId, input: { pairingLinkId: request.id } }),
+                        m,
                       ),
                     )
                   }
@@ -164,6 +169,7 @@ export function ConnectDeviceApprovalSettings({
                               environmentId,
                               input: { proofKeyThumbprint: device.proofKeyThumbprint },
                             }),
+                            m,
                           ),
                         ),
                     )

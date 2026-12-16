@@ -1,5 +1,5 @@
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
-import { msg, useGT, plural, part } from "gt-react";
+import { msg, useGT, plural, part, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import {
@@ -13,7 +13,6 @@ import { createWorkerClient } from "./worker-rpc";
 import type { SlideMethods, SlideSummary } from "./slide-protocol";
 import { rasterize } from "./vector-pictures";
 import { useUiTranslation } from "../../../hooks/useUiTranslation";
-import { m } from "~/i18n/messages";
 
 type Opened = { slides: readonly SlideSummary[]; paint: PaintPage };
 export default function Presentation(props: {
@@ -21,6 +20,7 @@ export default function Presentation(props: {
   onDetails: (text: string) => void;
   onError: (cause: unknown) => void;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const { onError, bytes: source, onDetails } = props;
   const gt = useGT();
@@ -102,7 +102,7 @@ export default function Presentation(props: {
       controller.abort();
       engine.close();
     };
-  }, [source, onDetails, onError]);
+  }, [source, onDetails, onError, m]);
   if (!opened) return <FileSurfaceLoading />;
   const select = (index: number) => {
     setPage(index);

@@ -1,4 +1,4 @@
-import { beforeEach, expect, vi } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -13,122 +13,78 @@ import * as Scope from "effect/Scope";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_SAMPLE_RATE } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerSettings from "../serverSettings.ts";
-import { listNativeSpeechGpuDevices } from "./native.ts";
+import type { loadNativeSpeechModel } from "./native.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import { SILERO_VAD } from "./silero.ts";
 
-const native = vi.hoisted(() => ({
-  backend: "Vulkan0",
-  supportsStreaming: true,
-  supportsLongForm: false,
-  supportsTranslation: true,
-  supportsVocabulary: false,
-  languages: ["en", "fr"] as readonly string[],
-  begin: vi.fn(async (_options?: unknown, _filterSilence?: boolean, _vadPath?: string) => {}),
-  feed: vi.fn(async (_pcm: Float32Array) => ({
-    revision: 1,
-    text: { committed: "", tentative: "hello" },
-  })),
-  finish: vi.fn(async () => "hello"),
-  reset: vi.fn(async () => {}),
-  dispose: vi.fn(),
-  transcribe: vi.fn(async (_pcm: Float32Array, _options?: unknown) => ({ text: "hello" })),
-}));
-const loadNative = vi.hoisted(() =>
-  vi.fn(
-    async (
-      _path: string,
-      _signal: AbortSignal,
-      _moduleUrl?: string,
-      backend: "auto" | "cpu" = "auto",
-    ) => {
-      native.backend = backend === "cpu" ? "CPU" : "Vulkan0";
+const PRIMARY_MODEL_ID = "handy-computer/parakeet-unified-en-0.6b-gguf";
+const MULTILINGUAL_STREAMING_MODEL_ID = "handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf";
+const FALLBACK_MODEL_ID = "handy-computer/canary-180m-flash-gguf";
+
+type LoadedNativeModel = Awaited<ReturnType<typeof loadNativeSpeechModel>>;
+
+const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
+  const readyModels = new Set([
+    PRIMARY_MODEL_ID,
+    MULTILINGUAL_STREAMING_MODEL_ID,
+    FALLBACK_MODEL_ID,
+  ]);
+  const native = {
+    backend: "Vulkan0",
+    supportsStreaming: true,
+    supportsLongForm: false,
+    supportsTranslation: true,
+    supportsVocabulary: false,
+    languages: ["en", "fr"],
+    begin: vi.fn<LoadedNativeModel["begin"]>(async () => {}),
+    feed: vi.fn<LoadedNativeModel["feed"]>(async () => ({
+      revision: 1,
+      text: { committed: "", tentative: "hello" },
+    })),
+    finish: vi.fn<LoadedNativeModel["finish"]>(async () => "hello"),
+    reset: vi.fn<LoadedNativeModel["reset"]>(async () => {}),
+    dispose: vi.fn<LoadedNativeModel["dispose"]>(async () => {}),
+    transcribe: vi.fn<LoadedNativeModel["transcribe"]>(async () => ({ text: "hello" })),
+  };
+  const loadNative = vi.fn<typeof loadNativeSpeechModel>(
+    async (_path, _signal, _moduleUrl, acceleration = "auto") => {
+      native.backend = acceleration === "cpu" ? "CPU" : "Vulkan0";
       return native;
     },
-  ),
-);
-const readyModels = vi.hoisted(() => new Set(["test-model", "fallback-model"]));
-const modelDefinitions = vi.hoisted(() => [
-  {
-    id: "test-model",
-    name: "test",
-    description: "test",
-    size: 4,
-    languages: ["en", "fr"],
-    accuracy: 1,
-    benchmark: {
-      accuracy: { en: { grade: "A-", errorPercent: 4 } },
-      secondsPer30s: { cpu: 3, accelerated: 1.2 },
-    },
-    speed: 1,
-    recommended: true,
-    supportsStreaming: true,
-    supportsLanguageDetection: false,
-    supportsTranslation: true,
-  },
-  {
-    id: "fallback-model",
-    name: "fallback",
-    description: "fallback",
-    size: 8,
-    languages: ["en", "fr"],
-    accuracy: 2,
-    speed: 2,
-    recommended: false,
-    supportsStreaming: false,
-    supportsLanguageDetection: false,
-    supportsTranslation: true,
-  },
-]);
-vi.mock("./native.ts", () => ({
-  loadNativeSpeechModel: loadNative,
-  listNativeSpeechGpuDevices: vi.fn(async () => [{ id: '["vulkan","gpu-1"]', name: "Test GPU" }]),
-}));
-vi.mock("./model.ts", () => ({
-  DEFAULT_SPEECH_MODEL_ID: "test-model",
-  SPEECH_MODELS: modelDefinitions,
-  getSpeechModel: (modelId: string) => modelDefinitions.find((model) => model.id === modelId),
-  effectiveSpeechLanguage: (model: { languages: string[] }, intent: string) =>
-    intent !== "auto" && model.languages.includes(intent) ? intent : "en",
-}));
-const download = vi.fn<SpeechModelStore.SpeechModelStore["Service"]["download"]>(() =>
-  Effect.succeed("test.gguf"),
-);
-const store = Layer.succeed(
-  SpeechModelStore.SpeechModelStore,
-  SpeechModelStore.SpeechModelStore.of({
-    isReady: (model) => Effect.sync(() => readyModels.has(model.id)),
-    installedPath: (model) =>
-      Effect.sync(() => (readyModels.has(model.id) ? "test.gguf" : undefined)),
-    download,
-    link: () => Effect.succeed([]),
-    linkedFrom: () => Effect.undefined,
-    remove: (model) =>
-      Effect.sync(() => {
-        readyModels.delete(model.id);
-      }),
-  }),
-);
-const layer = SpeechService.layer.pipe(
-  Layer.provide(store),
-  Layer.provideMerge(ServerSettings.layerTest({ speechModelId: "test-model" })),
-  Layer.provide(NodeServices.layer),
-);
+  );
+  const discover = vi.fn(async () => [{ id: '["vulkan","gpu-1"]', name: "Test GPU" }]);
+  const download = vi.fn<SpeechModelStore.SpeechModelStore["Service"]["download"]>(() =>
+    Effect.succeed("test.gguf"),
+  );
+  const store = Layer.succeed(
+    SpeechModelStore.SpeechModelStore,
+    SpeechModelStore.SpeechModelStore.of({
+      isReady: (model) => Effect.sync(() => readyModels.has(model.id)),
+      installedPath: (model) =>
+        Effect.sync(() => (readyModels.has(model.id) ? "test.gguf" : undefined)),
+      download,
+      link: () => Effect.succeed([]),
+      linkedFrom: () => Effect.undefined,
+      remove: (model) =>
+        Effect.sync(() => {
+          readyModels.delete(model.id);
+        }),
+    }),
+  );
+  const nativeRuntime = Layer.succeed(SpeechService.NativeSpeechRuntime, {
+    loadNativeSpeechModel: loadNative,
+    listNativeSpeechGpuDevices: discover,
+  });
+  const layer = SpeechService.layer.pipe(
+    Layer.provide(nativeRuntime),
+    Layer.provide(store),
+    Layer.provideMerge(ServerSettings.layerTest({ speechModelId: initialModelId })),
+    Layer.provide(NodeServices.layer),
+  );
+  return { native, loadNative, discover, download, readyModels, layer };
+};
 const pcm = () => new Uint8Array(new Float32Array([0.25]).buffer);
-
-beforeEach(() => {
-  vi.clearAllMocks();
-  loadNative.mockReset();
-  native.finish.mockReset();
-  native.backend = "Vulkan0";
-  native.supportsVocabulary = false;
-  native.supportsStreaming = true;
-  native.languages = ["en", "fr"];
-  readyModels.clear();
-  readyModels.add("test-model");
-  readyModels.add("fallback-model");
-});
 
 it("decodes a pooled Node Buffer without reading adjacent bytes", () => {
   const pool = Buffer.allocUnsafe(64);
@@ -146,10 +102,11 @@ it("accepts a recording longer than five minutes", () => {
 
 it.effect.each(["CPU"])(
   "prepares a batch model on %s before audio arrives and reuses it for transcription",
-  (backend) =>
-    Effect.gen(function* () {
+  (backend) => {
+    const { native, loadNative, layer } = makeHarness();
+    return Effect.gen(function* () {
       const speech = yield* SpeechService.SpeechService;
-      yield* speech.selectModel("fallback-model");
+      yield* speech.selectModel(FALLBACK_MODEL_ID);
       loadNative.mockImplementationOnce(async () => {
         native.backend = backend;
         return native;
@@ -177,11 +134,13 @@ it.effect.each(["CPU"])(
       }).pipe(Effect.scoped);
       expect(yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe("hello");
       expect(loadNative).toHaveBeenCalledTimes(1);
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.provide(layer));
+  },
 );
 
-it.effect("sends the chosen language in the spelling the loaded model advertises", () =>
-  Effect.gen(function* () {
+it.effect("sends the chosen language in the spelling the loaded model advertises", () => {
+  const { native, loadNative, layer } = makeHarness(MULTILINGUAL_STREAMING_MODEL_ID);
+  return Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
     // Nemotron Streaming 3.5 advertises regional tags while the catalog lists bare codes.
     native.languages = ["en-US", "en-GB", "fr-FR"];
@@ -231,18 +190,24 @@ it.effect("sends the chosen language in the spelling the loaded model advertises
       ["test.gguf", "auto"],
       ["test.gguf", "cpu"],
     ]);
-  }).pipe(Effect.provide(layer)),
-);
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect.each(["timeout", "abandoned request timeout", "manual unload"])(
   "discards a late model preparation after %s",
-  (reason) =>
-    Effect.gen(function* () {
+  (reason) => {
+    const { native, loadNative, layer } = makeHarness();
+    return Effect.gen(function* () {
       const speech = yield* SpeechService.SpeechService;
       const started = Promise.withResolvers<AbortSignal>();
-      const stalled = Promise.withResolvers<typeof native>();
+      const stalled = Promise.withResolvers<LoadedNativeModel>();
       const disposed = Promise.withResolvers<void>();
-      const abandoned = { ...native, dispose: vi.fn(() => disposed.resolve()) };
+      const abandoned = {
+        ...native,
+        dispose: vi.fn(async () => {
+          disposed.resolve();
+        }),
+      };
       loadNative.mockImplementationOnce((_path, signal) => {
         started.resolve(signal);
         return stalled.promise;
@@ -260,7 +225,7 @@ it.effect.each(["timeout", "abandoned request timeout", "manual unload"])(
             value: { _tag: "SpeechOperationError", operation: "model preparation" },
           });
         }
-        yield* speech.selectModel("fallback-model");
+        yield* speech.selectModel(FALLBACK_MODEL_ID);
         const transcribe = speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
         expect(yield* transcribe).toBe("hello");
         stalled.resolve(abandoned);
@@ -271,14 +236,16 @@ it.effect.each(["timeout", "abandoned request timeout", "manual unload"])(
       } finally {
         stalled.resolve(abandoned);
       }
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.provide(layer));
+  },
 );
 
-it.effect("a recording joins a prewarm in flight, even after its request is abandoned", () =>
-  Effect.gen(function* () {
+it.effect("a recording joins a prewarm in flight, even after its request is abandoned", () => {
+  const { native, loadNative, layer } = makeHarness();
+  return Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
     const started = Promise.withResolvers<AbortSignal>();
-    const loaded = Promise.withResolvers<typeof native>();
+    const loaded = Promise.withResolvers<LoadedNativeModel>();
     loadNative.mockImplementationOnce((_path, signal) => {
       started.resolve(signal);
       return loaded.promise;
@@ -301,11 +268,12 @@ it.effect("a recording joins a prewarm in flight, even after its request is aban
     }).pipe(Effect.scoped);
     yield* speech.prepareModel;
     expect(loadNative).toHaveBeenCalledTimes(1);
-  }).pipe(Effect.provide(layer)),
-);
+  }).pipe(Effect.provide(layer));
+});
 
-it.effect("keeps a detached download exclusive until the transfer finishes", () =>
-  Effect.gen(function* () {
+it.effect("keeps a detached download exclusive until the transfer finishes", () => {
+  const { download, readyModels, layer } = makeHarness();
+  return Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
     const started = yield* Deferred.make<void>();
     const finish = yield* Deferred.make<void>();
@@ -335,14 +303,14 @@ it.effect("keeps a detached download exclusive until the transfer finishes", () 
           ),
         ),
       );
-    const request = yield* speech.downloadModel("test-model").pipe(Effect.forkChild);
+    const request = yield* speech.downloadModel(PRIMARY_MODEL_ID).pipe(Effect.forkChild);
     yield* Deferred.await(started);
     yield* Deferred.await(helperStarted);
     yield* Fiber.interrupt(request);
     yield* Deferred.succeed(finish, undefined);
     yield* TestClock.adjust("16 seconds");
     expect(helperInterrupted).toBe(false);
-    const removed = yield* Effect.result(speech.removeModel("test-model"));
+    const removed = yield* Effect.result(speech.removeModel(PRIMARY_MODEL_ID));
     expect(Result.isFailure(removed) && removed.failure).toMatchObject({ _tag: "SpeechBusyError" });
     const streamWhileDownloadingSelected = yield* Effect.result(
       speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS).pipe(Effect.scoped),
@@ -352,22 +320,26 @@ it.effect("keeps a detached download exclusive until the transfer finishes", () 
     ).toMatchObject({ _tag: "SpeechBusyError" });
     expect(yield* speech.status).toMatchObject({ state: "ready", modelLoadState: "unloaded" });
     const join = yield* speech
-      .downloadModel("test-model")
+      .downloadModel(PRIMARY_MODEL_ID)
       .pipe(Effect.forkChild({ startImmediately: true }));
     yield* TestClock.adjust("2 minutes");
     expect(helperInterrupted).toBe(true);
     yield* Fiber.join(join);
-    expect(download.mock.calls.map(([model]) => model.id)).toEqual(["test-model", SILERO_VAD.id]);
+    expect(download.mock.calls.map(([model]) => model.id)).toEqual([
+      PRIMARY_MODEL_ID,
+      SILERO_VAD.id,
+    ]);
     expect(helperStartedDuringInstall).toBe(true);
-    yield* speech.removeModel("test-model");
-    expect(readyModels.has("test-model")).toBe(false);
-  }).pipe(Effect.provide(layer)),
-);
+    yield* speech.removeModel(PRIMARY_MODEL_ID);
+    expect(readyModels.has(PRIMARY_MODEL_ID)).toBe(false);
+  }).pipe(Effect.provide(layer));
+});
 
-it.effect("transcribes with an installed model while another model downloads", () =>
-  Effect.gen(function* () {
+it.effect("transcribes with an installed model while another model downloads", () => {
+  const { native, download, readyModels, layer } = makeHarness();
+  return Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
-    readyModels.delete("fallback-model");
+    readyModels.delete(FALLBACK_MODEL_ID);
     readyModels.add(SILERO_VAD.id);
     const started = yield* Deferred.make<void>();
     const finish = yield* Deferred.make<void>();
@@ -376,7 +348,7 @@ it.effect("transcribes with an installed model while another model downloads", (
       .mockImplementationOnce(() =>
         Deferred.succeed(started, undefined).pipe(
           Effect.andThen(Deferred.await(finish)),
-          Effect.tap(() => Effect.sync(() => readyModels.add("fallback-model"))),
+          Effect.tap(() => Effect.sync(() => readyModels.add(FALLBACK_MODEL_ID))),
           Effect.as("fallback.gguf"),
         ),
       )
@@ -387,7 +359,7 @@ it.effect("transcribes with an installed model while another model downloads", (
         ),
       );
 
-    const pendingDownload = yield* speech.downloadModel("fallback-model").pipe(Effect.forkChild);
+    const pendingDownload = yield* speech.downloadModel(FALLBACK_MODEL_ID).pipe(Effect.forkChild);
     yield* Deferred.await(started);
     yield* Deferred.await(helperStarted);
 
@@ -399,25 +371,25 @@ it.effect("transcribes with an installed model while another model downloads", (
 
     expect(yield* speech.status).toMatchObject({
       state: "ready",
-      modelId: "test-model",
+      modelId: PRIMARY_MODEL_ID,
       modelLoadState: "loaded",
     });
     yield* speech.unloadModel();
     yield* speech.prepareModel;
     expect(yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe("hello");
 
-    const selectingDownloading = yield* Effect.result(speech.selectModel("fallback-model"));
+    const selectingDownloading = yield* Effect.result(speech.selectModel(FALLBACK_MODEL_ID));
     expect(Result.isFailure(selectingDownloading) && selectingDownloading.failure).toMatchObject({
       _tag: "SpeechBusyError",
     });
-    const removingDuringDownload = yield* Effect.result(speech.removeModel("test-model"));
+    const removingDuringDownload = yield* Effect.result(speech.removeModel(PRIMARY_MODEL_ID));
     expect(
       Result.isFailure(removingDuringDownload) && removingDuringDownload.failure,
     ).toMatchObject({ _tag: "SpeechBusyError" });
 
     // Recording during a download must not start a competing Silero download.
     expect(download.mock.calls.map(([model]) => model.id)).toEqual([
-      "fallback-model",
+      FALLBACK_MODEL_ID,
       SILERO_VAD.id,
     ]);
     expect(native.begin).toHaveBeenLastCalledWith(expect.anything(), true, "test.gguf");
@@ -426,15 +398,16 @@ it.effect("transcribes with an installed model while another model downloads", (
     expect(yield* Fiber.join(pendingDownload)).toMatchObject({
       cancelled: false,
       models: expect.arrayContaining([
-        expect.objectContaining({ id: "fallback-model", state: "installed", active: false }),
-        expect.objectContaining({ id: "test-model", state: "installed", active: true }),
+        expect.objectContaining({ id: FALLBACK_MODEL_ID, state: "installed", active: false }),
+        expect.objectContaining({ id: PRIMARY_MODEL_ID, state: "installed", active: true }),
       ]),
     });
-  }).pipe(Effect.provide(layer)),
-);
+  }).pipe(Effect.provide(layer));
+});
 
-it.effect("keeps the installed speech model usable when optional Silero acquisition fails", () =>
-  Effect.gen(function* () {
+it.effect("keeps the installed speech model usable when optional Silero acquisition fails", () => {
+  const { download, layer } = makeHarness();
+  return Effect.gen(function* () {
     download
       .mockImplementationOnce(() => Effect.succeed("test.gguf"))
       .mockImplementationOnce(() =>
@@ -449,9 +422,11 @@ it.effect("keeps the installed speech model usable when optional Silero acquisit
         ),
       );
     const speech = yield* SpeechService.SpeechService;
-    const installed = yield* speech.downloadModel("test-model");
+    const installed = yield* speech.downloadModel(PRIMARY_MODEL_ID);
     expect(installed).toHaveProperty("cancelled", false);
-    expect(installed.models.find((model) => model.id === "test-model")?.state).toBe("installed");
+    expect(installed.models.find((model) => model.id === PRIMARY_MODEL_ID)?.state).toBe(
+      "installed",
+    );
     expect(yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe("hello");
     yield* Effect.scoped(
       Effect.gen(function* () {
@@ -463,11 +438,12 @@ it.effect("keeps the installed speech model usable when optional Silero acquisit
     yield* TestClock.adjust("10 minutes");
     expect(yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe("hello");
     expect(download).toHaveBeenCalledTimes(3);
-  }).pipe(Effect.provide(layer)),
-);
+  }).pipe(Effect.provide(layer));
+});
 
-it.effect("honors exact aliases and phrase boundaries in batch and streamed text", () =>
-  Effect.gen(function* () {
+it.effect("honors exact aliases and phrase boundaries in batch and streamed text", () => {
+  const { native, layer } = makeHarness();
+  return Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
     const options = {
       ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
@@ -502,11 +478,12 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
     expect(yield* speech.transcribe(pcm(), options)).toBe(expected);
     const stream = yield* speech.startStream(options);
     expect(yield* stream.finish).toBe(expected);
-  }).pipe(Effect.scoped, Effect.provide(layer)),
-);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
 
-it.effect("decodes negotiated PCM16 and leaves out partial text the client declined", () =>
-  Effect.gen(function* () {
+it.effect("decodes negotiated PCM16 and leaves out partial text the client declined", () => {
+  const { native, layer } = makeHarness();
+  return Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
     expect(yield* speech.status).toMatchObject({ supportsStreamPcm16: true });
     const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
@@ -517,11 +494,12 @@ it.effect("decodes negotiated PCM16 and leaves out partial text the client decli
     expect(update).toEqual({ revision: 1, text: null });
     expect([...native.feed.mock.lastCall![0]]).toEqual([0.5, -1]);
     expect(yield* stream.finish).toBe("hello");
-  }).pipe(Effect.scoped, Effect.provide(layer)),
-);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
 
-it.effect("matches straight and curly apostrophes in exact dictionary entries", () =>
-  Effect.gen(function* () {
+it.effect("matches straight and curly apostrophes in exact dictionary entries", () => {
+  const { native, layer } = makeHarness();
+  return Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
     native.supportsVocabulary = true;
     native.transcribe.mockResolvedValueOnce({
@@ -537,11 +515,12 @@ it.effect("matches straight and curly apostrophes in exact dictionary entries", 
         ],
       }),
     ).toBe("Read O'Reilly at McDonald’s near King’s Cross.");
-  }).pipe(Effect.scoped, Effect.provide(layer)),
-);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
 
-it.effect("unloads after the chosen idle period and reloads on the next recording", () =>
-  Effect.gen(function* () {
+it.effect("unloads after the chosen idle period and reloads on the next recording", () => {
+  const { native, loadNative, layer } = makeHarness();
+  return Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
     yield* speech.updateModelUnloadTimeout("min_2");
     yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
@@ -552,8 +531,8 @@ it.effect("unloads after the chosen idle period and reloads on the next recordin
     expect(yield* speech.status).toMatchObject({ modelLoadState: "unloaded" });
     yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
     expect(loadNative).toHaveBeenCalledTimes(2);
-  }).pipe(Effect.provide(layer)),
-);
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect.each([
   { cue: "um", remove: true, text: "Make it red, um, blue.", expected: "Make it red, um, blue." },
@@ -571,8 +550,9 @@ it.effect.each([
   },
 ])(
   "preserves only an explicit correction cue during batch and stream filler removal: $cue / $remove",
-  ({ cue, remove, text, expected }) =>
-    Effect.gen(function* () {
+  ({ cue, remove, text, expected }) => {
+    const { native, layer } = makeHarness();
+    return Effect.gen(function* () {
       const speech = yield* SpeechService.SpeechService;
       const options = {
         ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
@@ -586,15 +566,17 @@ it.effect.each([
       expect(yield* speech.transcribe(pcm(), options)).toBe(expected);
       const stream = yield* speech.startStream(options);
       expect(yield* stream.finish).toBe(expected);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
 );
 
-it.effect("holds model ownership until the stream scope closes and preserves silence", () =>
-  Effect.gen(function* () {
+it.effect("holds model ownership until the stream scope closes and preserves silence", () => {
+  const { native, layer } = makeHarness();
+  return Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
     yield* Effect.gen(function* () {
       const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
-      const busy = yield* Effect.result(speech.selectModel("fallback-model"));
+      const busy = yield* Effect.result(speech.selectModel(FALLBACK_MODEL_ID));
       expect(Result.isFailure(busy) && busy.failure).toMatchObject({ _tag: "SpeechBusyError" });
       expect(yield* speech.status).toMatchObject({ modelLoadState: "busy" });
       const unload = yield* Effect.result(speech.unloadModel());
@@ -609,13 +591,14 @@ it.effect("holds model ownership until the stream scope closes and preserves sil
       expect(yield* stream.finish).toBe("hello");
     }).pipe(Effect.scoped);
     expect(native.dispose).not.toHaveBeenCalled();
-    yield* speech.selectModel("fallback-model");
+    yield* speech.selectModel(FALLBACK_MODEL_ID);
     expect(native.dispose).toHaveBeenCalledOnce();
-  }).pipe(Effect.provide(layer)),
-);
+  }).pipe(Effect.provide(layer));
+});
 
-it.effect("resets cancelled streams and reuses the loaded model", () =>
-  Effect.gen(function* () {
+it.effect("resets cancelled streams and reuses the loaded model", () => {
+  const { native, loadNative, layer } = makeHarness();
+  return Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
     yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS).pipe(Effect.scoped);
     expect(native.reset).toHaveBeenCalledOnce();
@@ -626,11 +609,12 @@ it.effect("resets cancelled streams and reuses the loaded model", () =>
       yield* stream.finish;
     }).pipe(Effect.scoped);
     expect(loadNative).toHaveBeenCalledOnce();
-  }).pipe(Effect.provide(layer)),
-);
+  }).pipe(Effect.provide(layer));
+});
 
-it.effect("releases a failed stream start without waiting for its socket scope to close", () =>
-  Effect.gen(function* () {
+it.effect("releases a failed stream start without waiting for its socket scope to close", () => {
+  const { native, layer } = makeHarness();
+  return Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
     const socket = yield* Scope.fork(yield* Effect.scope);
     yield* speech.updateAcceleration("cpu");
@@ -645,11 +629,12 @@ it.effect("releases a failed stream start without waiting for its socket scope t
     yield* Scope.close(socket, Exit.void);
     expect(yield* speech.status).toMatchObject({ state: "transcribing" });
     expect(yield* next.finish).toBe("hello");
-  }).pipe(Effect.scoped, Effect.provide(layer)),
-);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
 
-it.effect("closes its scope without waiting for hung native inference", () =>
-  Effect.gen(function* () {
+it.effect("closes its scope without waiting for hung native inference", () => {
+  const { native, layer } = makeHarness();
+  return Effect.gen(function* () {
     const started = Promise.withResolvers<void>();
     native.transcribe.mockImplementationOnce(() => {
       started.resolve();
@@ -664,11 +649,12 @@ it.effect("closes its scope without waiting for hung native inference", () =>
       yield* Fiber.interrupt(request);
     }).pipe(Effect.provide(layer));
     expect(native.dispose).toHaveBeenCalledOnce();
-  }),
-);
+  });
+});
 
-it.effect("reports unsupported hosts without wrapping a synthetic cause", () =>
-  Effect.gen(function* () {
+it.effect("reports unsupported hosts without wrapping a synthetic cause", () => {
+  const { layer } = makeHarness();
+  return Effect.gen(function* () {
     const result = yield* Effect.gen(function* () {
       const speech = yield* SpeechService.SpeechService;
       return yield* Effect.result(speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS));
@@ -682,15 +668,16 @@ it.effect("reports unsupported hosts without wrapping a synthetic cause", () =>
       platform: "win32",
       architecture: "x64",
     });
-  }),
-);
+  });
+});
 
 it.effect.each([{ devices: [] }, { devices: [{ id: "gpu", name: "Test GPU" }] }])(
   "retries failed GPU discovery without repeatedly probing on status polls: $devices",
-  ({ devices }) =>
-    Effect.gen(function* () {
+  ({ devices }) => {
+    const { discover, layer } = makeHarness();
+    return Effect.gen(function* () {
       const speech = yield* SpeechService.SpeechService;
-      const discover = vi.mocked(listNativeSpeechGpuDevices).mockReset();
+      discover.mockReset();
       discover.mockRejectedValueOnce(new Error("driver not ready")).mockResolvedValueOnce(devices);
       expect(yield* speech.status).toMatchObject({ gpuDevices: [], benchmarkTier: "cpu" });
       yield* speech.status;
@@ -708,7 +695,8 @@ it.effect.each([{ devices: [] }, { devices: [{ id: "gpu", name: "Test GPU" }] }]
       yield* TestClock.adjust("1 minute");
       expect(yield* speech.status).toMatchObject({ gpuDevices: devices });
       expect(discover).toHaveBeenCalledTimes(2);
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.provide(layer));
+  },
 );
 
 it.effect(
@@ -716,6 +704,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       for (const cpuSupportsVocabulary of [true, false]) {
+        const { native, loadNative, layer } = makeHarness();
         yield* Effect.gen(function* () {
           native.supportsVocabulary = true;
           loadNative.mockImplementationOnce(async () => native);
@@ -760,9 +749,9 @@ it.effect(
 it.effect("replays streamed audio on CPU after an Auto-placed feed crashes, once", () =>
   Effect.gen(function* () {
     for (const cpuSupportsVocabulary of [true, false]) {
+      const { native, loadNative, layer } = makeHarness();
       yield* Effect.gen(function* () {
         native.supportsVocabulary = true;
-        const feedCalls = native.feed.mock.calls.length;
         const text = { committed: "", tentative: "git hub Robert" };
         const corrected = { committed: "", tentative: "git hub Bob" };
         const options = {
@@ -801,7 +790,7 @@ it.effect("replays streamed audio on CPU after an Auto-placed feed crashes, once
             ...(cpuSupportsVocabulary ? { vocabulary: ["GitHub", "Bob"] } : {}),
           },
         ]);
-        expect(native.feed).toHaveBeenCalledTimes(feedCalls + 4);
+        expect(native.feed).toHaveBeenCalledTimes(4);
         expect(yield* stream.feed(pcm())).toEqual({ revision: 6, text: recovered });
         const loads = loadNative.mock.calls.length;
         native.finish.mockRejectedValueOnce(new Error("CPU finish failed"));
@@ -815,22 +804,23 @@ it.effect("replays streamed audio on CPU after an Auto-placed feed crashes, once
 
 it.effect.each([true])(
   "recovers Auto stream finalization on a fresh CPU worker with retained audio: %s",
-  (withAudio) =>
-    Effect.gen(function* () {
+  (withAudio) => {
+    const { native, loadNative, layer } = makeHarness(MULTILINGUAL_STREAMING_MODEL_ID);
+    return Effect.gen(function* () {
       const cpu = {
         ...native,
         backend: "CPU",
-        begin: vi.fn(async (_options?: unknown) => {}),
-        feed: vi.fn(async (_pcm: Float32Array) => ({
+        begin: vi.fn<LoadedNativeModel["begin"]>(async () => {}),
+        feed: vi.fn<LoadedNativeModel["feed"]>(async () => ({
           revision: 1,
           text: { committed: "", tentative: "" },
         })),
-        finish: vi.fn(async () => "Robert"),
-        dispose: vi.fn(),
+        finish: vi.fn<LoadedNativeModel["finish"]>(async () => "Robert"),
+        dispose: vi.fn<LoadedNativeModel["dispose"]>(async () => {}),
       };
       const gpu = {
         ...native,
-        finish: vi.fn(async () => {
+        finish: vi.fn<LoadedNativeModel["finish"]>(async () => {
           throw new Error("GPU finish failed");
         }),
       };
@@ -855,7 +845,7 @@ it.effect.each([true])(
         );
         expect(gpu.dispose).toHaveBeenCalledOnce();
         expect(cpu.dispose).not.toHaveBeenCalled();
-        const busy = yield* Effect.result(speech.selectModel("fallback-model"));
+        const busy = yield* Effect.result(speech.selectModel(FALLBACK_MODEL_ID));
         expect(Result.isFailure(busy) && busy.failure).toMatchObject({ _tag: "SpeechBusyError" });
       }).pipe(Effect.scoped);
       expect(loadNative.mock.calls.map(([path, , , acceleration]) => [path, acceleration])).toEqual(
@@ -864,9 +854,10 @@ it.effect.each([true])(
           ["test.gguf", "cpu"],
         ],
       );
-      yield* speech.selectModel("fallback-model");
+      yield* speech.selectModel(FALLBACK_MODEL_ID);
       expect(cpu.dispose).toHaveBeenCalledOnce();
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.provide(layer));
+  },
 );
 
 it.effect(
@@ -876,101 +867,106 @@ it.effect(
       const twoSecondsPcm16 = new Uint8Array(SPEECH_SAMPLE_RATE * 2 * Int16Array.BYTES_PER_ELEMENT);
       const chunksAtBudget = (5 * 60) / 2;
 
-      yield* Effect.gen(function* () {
-        const cpu = {
-          ...native,
-          backend: "CPU",
-          begin: vi.fn(async (_options?: unknown) => {}),
-          feed: vi.fn(async (_pcm: Float32Array) => ({
-            revision: 1,
-            text: { committed: "", tentative: "recovered" },
-          })),
-          finish: vi.fn(async () => "recovered"),
-          dispose: vi.fn(),
-        };
-        const gpu = {
-          ...native,
-          begin: vi.fn(async (_options?: unknown) => {}),
-          feed: vi.fn(async (_pcm: Float32Array) => ({
-            revision: 1,
-            text: { committed: "", tentative: "partial" },
-          })),
-          finish: vi.fn(async () => {
-            throw new Error("GPU finish failed");
-          }),
-          dispose: vi.fn(),
-        };
-        loadNative.mockResolvedValueOnce(gpu).mockResolvedValueOnce(cpu);
-        const speech = yield* SpeechService.SpeechService;
-        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
-          audioEncoding: "pcm16",
-          partialText: true,
-        });
-        for (let i = 0; i < chunksAtBudget; i++) {
-          yield* stream.feed(twoSecondsPcm16);
-        }
-        expect(yield* stream.finish).toBe("recovered");
-        expect(cpu.feed).toHaveBeenCalledTimes(chunksAtBudget);
-        expect(loadNative).toHaveBeenCalledTimes(2);
-      }).pipe(Effect.scoped, Effect.provide(layer));
+      {
+        const { native, loadNative, layer } = makeHarness();
+        yield* Effect.gen(function* () {
+          const cpu = {
+            ...native,
+            backend: "CPU",
+            begin: vi.fn<LoadedNativeModel["begin"]>(async () => {}),
+            feed: vi.fn<LoadedNativeModel["feed"]>(async () => ({
+              revision: 1,
+              text: { committed: "", tentative: "recovered" },
+            })),
+            finish: vi.fn<LoadedNativeModel["finish"]>(async () => "recovered"),
+            dispose: vi.fn<LoadedNativeModel["dispose"]>(async () => {}),
+          };
+          const gpu = {
+            ...native,
+            begin: vi.fn<LoadedNativeModel["begin"]>(async () => {}),
+            feed: vi.fn<LoadedNativeModel["feed"]>(async () => ({
+              revision: 1,
+              text: { committed: "", tentative: "partial" },
+            })),
+            finish: vi.fn<LoadedNativeModel["finish"]>(async () => {
+              throw new Error("GPU finish failed");
+            }),
+            dispose: vi.fn<LoadedNativeModel["dispose"]>(async () => {}),
+          };
+          loadNative.mockResolvedValueOnce(gpu).mockResolvedValueOnce(cpu);
+          const speech = yield* SpeechService.SpeechService;
+          const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+            audioEncoding: "pcm16",
+            partialText: true,
+          });
+          for (let i = 0; i < chunksAtBudget; i++) {
+            yield* stream.feed(twoSecondsPcm16);
+          }
+          expect(yield* stream.finish).toBe("recovered");
+          expect(cpu.feed).toHaveBeenCalledTimes(chunksAtBudget);
+          expect(loadNative).toHaveBeenCalledTimes(2);
+        }).pipe(Effect.scoped, Effect.provide(layer));
+      }
 
-      loadNative.mockReset();
+      {
+        const { native, loadNative, layer } = makeHarness();
+        yield* Effect.gen(function* () {
+          const gpu = {
+            ...native,
+            begin: vi.fn<LoadedNativeModel["begin"]>(async () => {}),
+            feed: vi.fn<LoadedNativeModel["feed"]>(async () => ({
+              revision: 1,
+              text: { committed: "", tentative: "partial" },
+            })),
+            finish: vi.fn<LoadedNativeModel["finish"]>(async () => {
+              throw new Error("GPU finish failed");
+            }),
+            dispose: vi.fn<LoadedNativeModel["dispose"]>(async () => {}),
+          };
+          loadNative.mockResolvedValueOnce(gpu);
+          const speech = yield* SpeechService.SpeechService;
+          const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+            audioEncoding: "pcm16",
+            partialText: true,
+          });
+          for (let i = 0; i < chunksAtBudget; i++) {
+            yield* stream.feed(twoSecondsPcm16);
+          }
+          // One extra sample crosses the 5-minute CPU recovery budget.
+          yield* stream.feed(new Uint8Array(2));
+          const finishError = yield* Effect.flip(stream.finish);
+          expect(finishError._tag).toBe("SpeechOperationError");
+          expect(loadNative).toHaveBeenCalledOnce();
+        }).pipe(Effect.scoped, Effect.provide(layer));
+      }
 
-      yield* Effect.gen(function* () {
-        const gpu = {
-          ...native,
-          begin: vi.fn(async (_options?: unknown) => {}),
-          feed: vi.fn(async (_pcm: Float32Array) => ({
-            revision: 1,
-            text: { committed: "", tentative: "partial" },
-          })),
-          finish: vi.fn(async () => {
-            throw new Error("GPU finish failed");
-          }),
-          dispose: vi.fn(),
-        };
-        loadNative.mockResolvedValueOnce(gpu);
-        const speech = yield* SpeechService.SpeechService;
-        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
-          audioEncoding: "pcm16",
-          partialText: true,
-        });
-        for (let i = 0; i < chunksAtBudget; i++) {
-          yield* stream.feed(twoSecondsPcm16);
-        }
-        // One extra sample crosses the 5-minute CPU recovery budget.
-        yield* stream.feed(new Uint8Array(2));
-        const finishError = yield* Effect.flip(stream.finish);
-        expect(finishError._tag).toBe("SpeechOperationError");
-        expect(loadNative).toHaveBeenCalledOnce();
-      }).pipe(Effect.scoped, Effect.provide(layer));
-
-      loadNative.mockReset();
-
-      yield* Effect.gen(function* () {
-        const gpu = {
-          ...native,
-          begin: vi.fn(async (_options?: unknown) => {}),
-          feed: vi.fn(async (_pcm: Float32Array) => ({
-            revision: 1,
-            text: { committed: "", tentative: "partial" },
-          })),
-          finish: vi.fn(async () => "ok"),
-          dispose: vi.fn(),
-        };
-        loadNative.mockResolvedValueOnce(gpu);
-        const speech = yield* SpeechService.SpeechService;
-        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
-          audioEncoding: "pcm16",
-          partialText: true,
-        });
-        for (let i = 0; i < chunksAtBudget; i++) {
-          yield* stream.feed(twoSecondsPcm16);
-        }
-        gpu.feed.mockRejectedValueOnce(new Error("GPU feed failed"));
-        const feedError = yield* Effect.flip(stream.feed(new Uint8Array(2)));
-        expect(feedError._tag).toBe("SpeechOperationError");
-        expect(loadNative).toHaveBeenCalledOnce();
-      }).pipe(Effect.scoped, Effect.provide(layer));
+      {
+        const { native, loadNative, layer } = makeHarness();
+        yield* Effect.gen(function* () {
+          const gpu = {
+            ...native,
+            begin: vi.fn<LoadedNativeModel["begin"]>(async () => {}),
+            feed: vi.fn<LoadedNativeModel["feed"]>(async () => ({
+              revision: 1,
+              text: { committed: "", tentative: "partial" },
+            })),
+            finish: vi.fn<LoadedNativeModel["finish"]>(async () => "ok"),
+            dispose: vi.fn<LoadedNativeModel["dispose"]>(async () => {}),
+          };
+          loadNative.mockResolvedValueOnce(gpu);
+          const speech = yield* SpeechService.SpeechService;
+          const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+            audioEncoding: "pcm16",
+            partialText: true,
+          });
+          for (let i = 0; i < chunksAtBudget; i++) {
+            yield* stream.feed(twoSecondsPcm16);
+          }
+          gpu.feed.mockRejectedValueOnce(new Error("GPU feed failed"));
+          const feedError = yield* Effect.flip(stream.feed(new Uint8Array(2)));
+          expect(feedError._tag).toBe("SpeechOperationError");
+          expect(loadNative).toHaveBeenCalledOnce();
+        }).pipe(Effect.scoped, Effect.provide(layer));
+      }
     }),
 );

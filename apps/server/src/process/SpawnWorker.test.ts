@@ -1,9 +1,8 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/process-env-in-effect -- fixtures need real paths, the process resource list and the live environment.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/process-env-in-effect -- fixtures need real temp paths and the live environment.
 import * as NodeOS from "node:os";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -15,12 +14,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as SpawnWorker from "./SpawnWorker.ts";
-
-const envChdir = vi.hoisted(() => ({ supported: true }));
-vi.mock("@t3tools/shared/envTrampoline", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t3tools/shared/envTrampoline")>()),
-  supportsEnvChdir: () => Promise.resolve(envChdir.supported),
-}));
 
 const layer = SpawnWorker.layer.pipe(Layer.provide(NodeServices.layer));
 const text = <E>(stream: Stream.Stream<Uint8Array, E>) =>
@@ -35,7 +28,6 @@ describe("SpawnWorker", () => {
         ["linux", true, true],
         ["linux", false, false],
       ] as const) {
-        envChdir.supported = hasEnvChdir;
         const launched = Effect.gen(function* () {
           const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
           const child = yield* spawner.spawn(
@@ -49,6 +41,7 @@ describe("SpawnWorker", () => {
         yield* launched.pipe(
           Effect.scoped,
           Effect.provide(SpawnWorker.layerServer.pipe(Layer.provide(NodeServices.layer))),
+          Effect.provideService(SpawnWorker.SupportsEnvChdir, () => Promise.resolve(hasEnvChdir)),
           Effect.provideService(HostProcess.Platform, platform),
         );
       }

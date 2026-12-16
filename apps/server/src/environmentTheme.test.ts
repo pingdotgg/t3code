@@ -1,8 +1,4 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentThemeFile,
-  ServerSettingsError,
-} from "@t3tools/contracts";
+import { EnvironmentThemeFile, ServerSettingsError } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -95,31 +91,41 @@ const withEnvironmentThemes = <A, E>(
         })
       : wrappedFs;
 
-    return yield* body.pipe(
-      Effect.provide(
-        EnvironmentTheme.layer.pipe(
-          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
-          Layer.provideMerge(
-            Layer.mock(ServerSettingsService)({
-              updateSettings: (patch) =>
-                patch.defaultTheme === REFUSED_THEME_ID
-                  ? Effect.fail(
-                      new ServerSettingsError({
-                        settingsPath: "settings.json",
-                        operation: "write-managed-setting",
-                      }),
-                    )
-                  : Effect.sync(() => {
+    const layerSettings = Layer.effect(
+      ServerSettingsService,
+      Effect.gen(function* () {
+        const settings = yield* ServerSettingsService;
+        return ServerSettingsService.of({
+          ...settings,
+          updateSettings: (patch) =>
+            patch.defaultTheme === REFUSED_THEME_ID
+              ? Effect.fail(
+                  new ServerSettingsError({
+                    settingsPath: "settings.json",
+                    operation: "write-managed-setting",
+                  }),
+                )
+              : settings.updateSettings(patch).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
                       options.selected?.push({
                         ...(patch.defaultTheme === undefined ? {} : { theme: patch.defaultTheme }),
                         ...(patch.defaultAppearance === undefined
                           ? {}
                           : { appearance: patch.defaultAppearance }),
                       });
-                      return DEFAULT_SERVER_SETTINGS;
                     }),
-            }),
-          ),
+                  ),
+                ),
+        });
+      }),
+    ).pipe(Layer.provide(ServerSettingsService.layerTest()));
+
+    return yield* body.pipe(
+      Effect.provide(
+        EnvironmentTheme.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
+          Layer.provideMerge(layerSettings),
           Layer.provide(Layer.succeed(FileSystem.FileSystem, watcherFs)),
         ),
       ),

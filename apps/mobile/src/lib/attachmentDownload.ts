@@ -7,9 +7,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { Directory } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
-import { msg } from "gt-react-native";
+import { msg, getMessages, type M } from "gt-react-native";
+import { MarkedText, translatableMessage } from "@t3tools/client-runtime/errors";
 
-import { m } from "../i18n/messages";
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
 
@@ -89,6 +89,7 @@ export interface AttachmentPreviewFile {
 }
 
 async function availableSharing(signal: AbortSignal) {
+  const m = await getMessages();
   if (signal.aborted) return null;
   const Sharing = await import("expo-sharing");
   const canShare = await Sharing.isAvailableAsync();
@@ -146,6 +147,7 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
       release();
     },
     share: async (signal, sourceIdentifier) => {
+      const m = await getMessages();
       if (disposed || sharing || signal.aborted) return;
       sharing = true;
       try {
@@ -192,11 +194,14 @@ class AttachmentReadError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("AttachmentReadError", {
   message: Schema.String,
+  i18nMessage: Schema.optionalKey(MarkedText),
   cause: Schema.optional(Schema.Defect()),
 }) {}
 const cacheWriteError = (cause: unknown) =>
   new AttachmentReadError({
-    message: m(msg("Could not download the attachment. Check the connection and try again.")),
+    ...translatableMessage(
+      msg("Could not download the attachment. Check the connection and try again."),
+    ),
     cause,
   });
 
@@ -255,7 +260,7 @@ export const downloadNoiseFile = Effect.fn("MobileAsset.downloadNoiseFile")(func
   return { uri: cached.preview.uri, exists: () => cached.file.exists };
 });
 
-export function nativeViewerErrorMessage(cause: unknown): string {
+export function nativeViewerErrorMessage(cause: unknown, m: M): string {
   const text = cause instanceof Error ? cause.message : String(cause);
   return /ActivityNotFound|cannot be previewed/i.test(text)
     ? m(msg("No app on this device can show this format. Save or share it to open it elsewhere."))
@@ -302,6 +307,7 @@ export async function downloadAttachmentForPreview(input: {
   readonly signal: AbortSignal;
   readonly allowInlineImage?: boolean;
 }): Promise<AttachmentPreviewFile | null> {
+  const m = await getMessages();
   if (input.signal.aborted) return null;
   const { File } = await import("expo-file-system");
   const cached = await createCachedAttachmentFile(input.attachment);
@@ -372,6 +378,7 @@ export async function shareLocalAttachment(input: {
   readonly signal: AbortSignal;
   readonly sourceIdentifier?: string;
 }): Promise<void> {
+  const m = await getMessages();
   if ((await availableSharing(input.signal)) === null) return;
   const { File } = await import("expo-file-system");
   const cached = await createCachedAttachmentFile(input.attachment);

@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -26,7 +27,12 @@ import { HttpRouter, HttpServer } from "effect/http";
 
 import { ServerAuthInvalidCredentialError } from "../auth/EnvironmentAuth.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { routeLayer } from "./BrowserBridgeStream.ts";
 import * as WebExtensionBackend from "./WebExtensionBackend.ts";
 
@@ -91,6 +97,34 @@ const makeBridge = (): FakeBridge => {
   return { layer, received, receivedSignal: firstReceived.promise, registrations };
 };
 
+const makeRealSessionStoreLayer = (invalidation: Deferred.Deferred<void>) => {
+  const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const layerConfig = ServerConfig.layerTest(process.cwd(), {
+    prefix: "t3-browser-bridge-session-",
+  }).pipe(Layer.provide(layerNode));
+  const layerSecretStore = ServerSecretStore.layer.pipe(
+    Layer.provide(layerConfig),
+    Layer.provide(layerNode),
+  );
+  const layerRealSessionStore = SessionStore.layer.pipe(
+    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provide(layerSecretStore),
+    Layer.provide(ServerEnvironment.layerIdentity),
+    Layer.provide(layerConfig),
+    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provide(layerNode),
+  );
+  return Layer.effect(
+    SessionStore.SessionStore,
+    Effect.map(SessionStore.SessionStore, (real) =>
+      SessionStore.SessionStore.of({
+        ...real,
+        awaitInvalidation: () => Deferred.await(invalidation),
+      }),
+    ),
+  ).pipe(Layer.provide(layerRealSessionStore), Layer.orDie);
+};
+
 const makeAuth = (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   invalidation: Deferred.Deferred<void>,
@@ -108,11 +142,7 @@ const makeAuth = (
               scopes,
             }),
     }),
-    Layer.mock(SessionStore.SessionStore, {
-      cookieName: "test",
-      legacyCookieName: undefined,
-      awaitInvalidation: () => Deferred.await(invalidation),
-    }),
+    makeRealSessionStoreLayer(invalidation),
   );
 
 const serve = (

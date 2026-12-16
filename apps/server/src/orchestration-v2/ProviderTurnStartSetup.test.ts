@@ -44,7 +44,7 @@ import * as WorktreeRestore from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -52,16 +52,16 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
-import { makeLayerRealGit } from "./ProviderTurnStartService.testkit.ts";
+import { makeLayerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const makeCapabilities = (
   providerCanRollbackConversation = true,
 ): OrchestrationV2ProviderCapabilities => ({
-  ...CodexProviderCapabilitiesV2,
+  ...CodexProviderCapabilities,
   checkpointing: {
-    ...CodexProviderCapabilitiesV2.checkpointing,
+    ...CodexProviderCapabilities.checkpointing,
     providerCanRollbackConversation,
   },
 });
@@ -181,9 +181,9 @@ const setupRestoreContext = Effect.fn("ProviderTurnStartSetup.setupRestoreContex
     readonly threadId: ThreadId;
     readonly action: string | undefined;
   }> = [];
-  const openCalls: Array<ProviderAdapter.ProviderAdapterV2OpenSessionInput> = [];
-  const ensureCalls: Array<ProviderAdapter.ProviderAdapterV2EnsureThreadInput> = [];
-  const startTurnCalls: Array<ProviderAdapter.ProviderAdapterV2TurnInput> = [];
+  const openCalls: Array<ProviderAdapter.ProviderAdapterOpenSessionInput> = [];
+  const ensureCalls: Array<ProviderAdapter.ProviderAdapterEnsureThreadInput> = [];
+  const startTurnCalls: Array<ProviderAdapter.ProviderAdapterTurnInput> = [];
 
   const driver = ProviderDriverKind.make("codex");
   const instanceId = ProviderInstanceId.make("codex");
@@ -192,8 +192,8 @@ const setupRestoreContext = Effect.fn("ProviderTurnStartSetup.setupRestoreContex
   let turnSeq = 0;
   let currentSessionQueue:
     | Queue.Queue<
-        ProviderAdapter.ProviderAdapterV2Event,
-        ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+        ProviderAdapter.ProviderAdapterEvent,
+        ProviderAdapter.ProviderAdapterError | Cause.Done
       >
     | undefined;
   let lastTurnMeta:
@@ -205,7 +205,7 @@ const setupRestoreContext = Effect.fn("ProviderTurnStartSetup.setupRestoreContex
       }
     | undefined;
 
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
     getCapabilities: () => Effect.succeed(capabilities),
@@ -214,8 +214,8 @@ const setupRestoreContext = Effect.fn("ProviderTurnStartSetup.setupRestoreContex
       openCalls.push(input);
       const now = yield* DateTime.now;
       const events = yield* Queue.unbounded<
-        ProviderAdapter.ProviderAdapterV2Event,
-        ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+        ProviderAdapter.ProviderAdapterEvent,
+        ProviderAdapter.ProviderAdapterError | Cause.Done
       >();
       currentSessionQueue = events;
       return {

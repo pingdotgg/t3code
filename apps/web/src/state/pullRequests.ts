@@ -74,6 +74,7 @@ import { formatEnvironmentQueryError } from "./query";
 import { environmentProjects } from "./projects";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells } from "./threads";
+import { useMessages } from "gt-react";
 
 export interface ObservedPullRequestSummary {
   readonly summary: PullRequestSummary;
@@ -933,7 +934,11 @@ interface EnvironmentQueryError {
 interface MergedEnvironmentQueryView<Input, A> {
   readonly observations: ReadonlyArray<readonly [EnvironmentId, A, number]>;
   readonly values: ReadonlyArray<readonly [EnvironmentId, A]>;
-  readonly error: EnvironmentQueryError | null;
+  readonly error: {
+    readonly environmentId: EnvironmentId;
+    readonly cause: Cause.Cause<unknown>;
+    readonly meituanSignIn?: MeituanCodeSignInIssue | undefined;
+  } | null;
   /** Targets whose latest read failed, even when an earlier answer is still shown. */
   readonly failed: ReadonlyArray<EnvironmentQueryTarget<Input>>;
   readonly isPending: boolean;
@@ -975,7 +980,7 @@ function createMergedEnvironmentQuery<Input, A>(
       const pendingEnvironments = new Set<EnvironmentId>();
       const failures = new Map<EnvironmentId, MeituanCodeSignInIssue>();
       const failed: Array<EnvironmentQueryTarget<Input>> = [];
-      let error: EnvironmentQueryError | null = null;
+      let error: MergedEnvironmentQueryView<Input, A>["error"] = null;
       let isPending = false;
       for (const target of targets) {
         const result = get(atomFor(target));
@@ -988,7 +993,7 @@ function createMergedEnvironmentQuery<Input, A>(
           if (error === null || (error.meituanSignIn && !meituanSignIn)) {
             error = {
               environmentId: target.environmentId,
-              message: formatEnvironmentQueryError(result.cause),
+              cause: result.cause,
               meituanSignIn,
             };
           }
@@ -1045,7 +1050,18 @@ function createMergedEnvironmentQuery<Input, A>(
         if (result._tag === "Failure" && !result.waiting) appAtomRegistry.refresh(atom);
       }
     };
-    return { ...view, refresh, retry };
+    const m = useMessages();
+    const error =
+      view.error === null
+        ? null
+        : {
+            environmentId: view.error.environmentId,
+            message: formatEnvironmentQueryError(view.error.cause, m),
+            ...(view.error.meituanSignIn !== undefined
+              ? { meituanSignIn: view.error.meituanSignIn }
+              : {}),
+          };
+    return { ...view, error, refresh, retry };
   };
 }
 
@@ -1162,7 +1178,10 @@ export function usePullRequestHostList(
 }
 
 function listSignInIssues(
-  query: MergedEnvironmentQueryView<PullRequestListInput, PullRequestListResult>,
+  query: Pick<
+    MergedEnvironmentQueryView<PullRequestListInput, PullRequestListResult>,
+    "failures" | "observations"
+  >,
 ) {
   const issues = new Map(query.failures);
   for (const [environmentId, value] of query.observations) {

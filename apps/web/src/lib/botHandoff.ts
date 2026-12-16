@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, mSource } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 /**
  * A hand-off clicked before the environment's Bot thread exists. The text is held here (not in the
@@ -62,7 +62,7 @@ export function buildBotWorkItemPrompt(
     readonly projectTitle?: string | undefined;
     readonly intent: BotHandoffIntent;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const intro =
     input.intent === "research"
@@ -85,7 +85,7 @@ export function buildBotIssuePrompt(
     readonly url: string;
     readonly intent: BotHandoffIntent;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const intro =
     input.intent === "research"

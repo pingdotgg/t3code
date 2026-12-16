@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
-import { m } from "../../i18n/messages";
+
 import { SettingsScreen } from "./components/SettingsScreen";
 import {
   mobileProjectGroupingModePatch,
@@ -61,6 +61,7 @@ function SpotlightExclusionTargetRow({
   readonly target: SettingsTarget;
   readonly showEnvironmentLabel: boolean;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const environmentId = target.environmentId;
   const query = useEnvironmentQuery(
@@ -170,9 +171,9 @@ function SpotlightExclusionSection() {
 }
 
 export function SettingsProjectGroupingRouteScreen() {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
-  const m = useMessages();
   const insets = useSafeAreaInsets();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);

@@ -1,5 +1,5 @@
-import { m, type MessageResolver } from "~/i18n/messages";
-import { msg, useGT, useMessages, plural, part } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
+import { msg, useGT, useMessages, plural, part, mSource } from "gt-react";
 import { BookmarkIcon, FileIcon, FileTextIcon } from "lucide-react";
 import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
@@ -44,7 +44,7 @@ function missingImageCount(entry: PromptStashEntry): number {
   return entry.droppedImageNames.length + (entry.unreadableImageNames?.length ?? 0);
 }
 
-function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResolver = m): string {
+function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResolver = mSource): string {
   const trimmed = assistantCitationsToPlainText(
     composerFileLinksToPlainText(
       replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
@@ -106,9 +106,9 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   onDelete: (entry: PromptStashEntry) => void;
   onClose: () => void;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
-  const m = useMessages();
   const { entries, stashShortcutLabel, composerFormRef, onRestore, onDelete, onClose } = props;
   const view = useOwnerWindow();
   const [highlightedId, setHighlightedId] = useState<string | null>(entries[0]?.id ?? null);

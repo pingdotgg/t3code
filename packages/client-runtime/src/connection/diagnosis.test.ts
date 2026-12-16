@@ -5,7 +5,7 @@ import {
   type RelayProtectedError,
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 
 import { presentConnectionDiagnosis } from "./diagnosis.ts";
 import {
@@ -202,7 +202,7 @@ describe("presentConnectionDiagnosis", () => {
       { hostLabel: "Mac mini", state, via: "relay" },
       translateUi.bind(null, "zh-CN"),
       (encoded) =>
-        mFallback(
+        mSource(
           encoded === "Approve this device on Mac mini. It shows code K7QM-2XFD."
             ? (msg("请在 Mac mini 上批准验证码为 K7QM-2XFD 的设备。") as typeof encoded)
             : encoded,

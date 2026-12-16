@@ -1,5 +1,5 @@
 import { ScheduledTaskWebhookOrigin, type WebhookOrigin } from "./webhookOrigin.ts";
-export { relayHookBaseUrl, ScheduledTaskWebhookOrigin } from "./webhookOrigin.ts";
+export { relayHookBaseUrl } from "./webhookOrigin.ts";
 import { encryptedWebhookAddress } from "./encryptedWebhook.ts";
 import {
   CommandId,

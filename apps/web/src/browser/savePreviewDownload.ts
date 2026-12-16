@@ -1,6 +1,6 @@
 import type { DeviceMediaTransport } from "@t3tools/client-runtime/device/hub-access";
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { msg, getMessages } from "gt-react";
+
 import { toastManager } from "~/components/ui/toast";
 
 export async function savePreviewDownload(
@@ -8,6 +8,7 @@ export async function savePreviewDownload(
   fileName: string,
   transport?: DeviceMediaTransport,
 ) {
+  const m = await getMessages();
   let objectUrl: string | undefined;
   try {
     if (transport) {

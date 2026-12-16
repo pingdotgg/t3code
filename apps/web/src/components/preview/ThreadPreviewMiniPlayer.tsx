@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { previewPdfUrlAtom } from "~/state/assets";
 import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
@@ -12,7 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 
 import { useChatCanvas } from "../chat/ChatCanvasContext";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
@@ -114,6 +114,7 @@ export function ThreadPreviewMiniPlayer({ threadRef, miniPlayer }: Props) {
 }
 
 function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly tabId: string }) {
+  const m = useMessages();
   const t = useUiTranslation();
   const gt = useGT();
   const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize } =

@@ -16,11 +16,11 @@ import {
   type TerminalSummary,
 } from "@t3tools/contracts";
 
+import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { formatEnvironmentQueryError } from "./query";
 import { terminalEnvironment } from "./terminal";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
 import {
@@ -30,7 +30,6 @@ import {
   useEnvironmentsWithScope,
 } from "./session";
 import { msg } from "gt-react";
-import { m } from "../i18n/messages";
 
 const EMPTY_KNOWN_TERMINAL_SESSIONS = Object.freeze<ReadonlyArray<KnownTerminalSession>>([]);
 
@@ -142,18 +141,22 @@ const decodeAttachKey = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Tuple([EnvironmentId, TerminalAttachInput])),
 );
 
+export interface WebTerminalSessionState extends TerminalSessionState {
+  readonly errorCause?: Cause.Cause<unknown>;
+}
+
 // The family key carries the whole launch so an idle atom leaves nothing behind.
 const attachedTerminalSessionFamily = Atom.family((key: string) => {
   const decoded = decodeAttachKey(key);
   if (Option.isNone(decoded)) {
-    return Atom.make<TerminalSessionState>({
+    return Atom.make<WebTerminalSessionState>({
       ...EMPTY_TERMINAL_SESSION_STATE,
-      error: m(msg("Invalid terminal launch input")),
+      error: msg("Invalid terminal launch input"),
       status: "error",
     }).pipe(Atom.withLabel(`web-terminal-session:${key}`));
   }
   const [environmentId, terminal] = decoded.value;
-  return Atom.make((get): TerminalSessionState => {
+  return Atom.make((get): WebTerminalSessionState => {
     const session = get(environmentSession.sessionStateAtom(environmentId));
     const canRead = sessionHasScope(session, AuthTerminalReadScope);
     const canOperate = sessionHasScope(session, AuthTerminalOperateScope);
@@ -184,9 +187,17 @@ const attachedTerminalSessionFamily = Atom.family((key: string) => {
         ? EMPTY_TERMINAL_BUFFER_STATE
         : AsyncResult.getOrElse(attach, () => EMPTY_TERMINAL_BUFFER_STATE);
     const state = combineTerminalSessionState(summary, buffer);
-    return attach?._tag === "Failure"
-      ? { ...state, error: formatEnvironmentQueryError(attach.cause), status: "error" }
-      : state;
+    if (attach?._tag !== "Failure") return state;
+    const squashed = Cause.squash(attach.cause);
+    return {
+      ...state,
+      error:
+        squashed instanceof Error && squashed.message.trim().length > 0
+          ? squashed.message
+          : msg("The environment request failed."),
+      errorCause: attach.cause,
+      status: "error",
+    };
   }).pipe(Atom.withLabel(`web-terminal-session:${key}`));
 });
 
@@ -198,7 +209,7 @@ const attachedTerminalSessionFamily = Atom.family((key: string) => {
 export function attachedTerminalSessionAtom(
   environmentId: EnvironmentId | null,
   terminal: TerminalAttachInput | null,
-): Atom.Atom<TerminalSessionState> {
+): Atom.Atom<WebTerminalSessionState> {
   if (environmentId === null || terminal === null) return EMPTY_TERMINAL_SESSION_ATOM;
   return attachedTerminalSessionFamily(JSON.stringify([environmentId, terminal]));
 }

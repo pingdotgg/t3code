@@ -6,7 +6,6 @@ import {
 import { useEffect, useRef } from "react";
 import { AccessibilityInfo } from "react-native";
 
-import { m } from "../../i18n/messages";
 import { useAppActive } from "../../lib/appState";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import {
@@ -14,6 +13,7 @@ import {
   type ThreadActivityInput,
   type ThreadActivityMemory,
 } from "./threadStatusAnnouncement";
+import { useMessages } from "gt-react-native";
 
 /** Tells VoiceOver and TalkBack when the open thread starts working, needs the user, or finishes. */
 export function useThreadStatusAnnouncements({
@@ -34,6 +34,7 @@ export function useThreadStatusAnnouncements({
   /** See isDetailBehindShell. */
   readonly detailBehind: boolean;
 }) {
+  const m = useMessages();
   const t = useUiTranslation();
   // A retained route stays mounted under the screen above it; it speaks only while shown,
   // and starts from a silent baseline when it is shown again.
@@ -85,5 +86,6 @@ export function useThreadStatusAnnouncements({
     working,
     runId,
     runStatus,
+    m,
   ]);
 }

@@ -2,10 +2,8 @@ import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestRef, PullRequestReviewVerdict } from "@t3tools/contracts";
 import { CheckIcon, MessageSquareIcon, XCircleIcon } from "lucide-react";
-import { msg, useGT, useMessages, type Msg } from "gt-react";
+import { getMessages, msg, useGT, useMessages, type Msg } from "gt-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
-
-import { m } from "~/i18n/messages";
 
 import {
   TextFieldDictationCover,
@@ -34,25 +32,25 @@ import { ApprovalNote } from "./pullRequestPresentation";
 const VERDICTS: ReadonlyArray<{
   readonly value: PullRequestReviewVerdict;
   readonly label: string | Msg;
-  readonly sent: () => string;
+  readonly sent: () => string | Msg;
   readonly icon: ReactNode;
 }> = [
   {
     value: "comment",
     label: msg({ context: "review verdict" })`Comment`,
-    sent: () => m(msg("Review submitted")),
+    sent: () => msg("Review submitted"),
     icon: <MessageSquareIcon className="size-3" />,
   },
   {
     value: "approve",
     label: msg({ context: "review verdict" })`Approve`,
-    sent: () => m(msg("Review submitted")),
+    sent: () => msg("Review submitted"),
     icon: <CheckIcon className="size-3" />,
   },
   {
     value: "request-changes",
     label: msg("Request changes"),
-    sent: () => m(msg("Changes requested")),
+    sent: () => msg("Changes requested"),
     icon: <XCircleIcon className="size-3" />,
   },
 ];
@@ -136,13 +134,14 @@ export function PullRequestReviewForm({
       },
     });
     onPendingChange(false);
+    const messages = await getMessages();
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
         title: t("The review could not be submitted"),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          m(msg("The host refused the review. Your draft is still here to try again.")),
+          messages(msg("The host refused the review. Your draft is still here to try again.")),
         ),
       });
       onRefused();
@@ -156,7 +155,7 @@ export function PullRequestReviewForm({
     clearSummary(reviewKey, submittedBody);
     toastManager.add({
       type: "success",
-      title: verdict.sent(),
+      title: messages(verdict.sent()),
     });
     onSubmitted();
   };
