@@ -961,7 +961,10 @@ const VoiceDestinationRow = Html.component({
               msg`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: entry.label }}`,
             ),
             menuLabel: CLOUD_SPEECH_LABELS[provider],
-            trigger: { text: CLOUD_SPEECH_LABELS[provider], muted: ` via ${entry.label}` },
+            trigger: {
+              text: CLOUD_SPEECH_LABELS[provider],
+              muted: ` ${m(msg`via ${{ environment: entry.label }}`)}`,
+            },
             group: m(msg`Cloud via ${{ environment: entry.label }}`),
           })),
         );
@@ -992,7 +995,7 @@ const VoiceDestinationRow = Html.component({
                   : {
                       trigger: {
                         text: CLOUD_SPEECH_LABELS[cloudProvider],
-                        muted: ` via ${chosen?.label ?? m(msg("unavailable environment"))}`,
+                        muted: ` ${m(msg`via ${{ environment: chosen?.label ?? m(msg("unavailable environment")) }}`)}`,
                       },
                     }),
               },
@@ -1438,7 +1441,7 @@ function DictionaryEditor(
     ),
     words.length > 0
       ? h.ul
-          .attr("aria-label", `${label} entries`)
+          .attr("aria-label", m(msg`${{ label }} entries`))
           .class(
             "mt-2.5 flex flex-col gap-1.5 @min-[32rem]/settings-row:flex-row @min-[32rem]/settings-row:flex-wrap",
           )
