@@ -14,7 +14,7 @@ import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { render } from "../../../test/render";
 
-import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
+import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
 import { PreviewPositionKey } from "./previewPosition";
 
@@ -22,6 +22,10 @@ const links = vi.hoisted(() => ({
   openLink: vi.fn(async () => undefined),
   openChangeRequestLink: vi.fn(() => false),
   openIssueLink: vi.fn(() => true),
+}));
+const asset = vi.hoisted(() => ({ url: "" }));
+vi.mock("~/assets/longLivedAssetUrls", () => ({
+  useLongLivedAssetUrl: () => ({ _tag: "Success", url: asset.url, expiresAt: Infinity }),
 }));
 vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => links.openLink }));
 vi.mock("~/lib/openPullRequestLink", () => ({
@@ -47,7 +51,7 @@ const sizeChanged = (height: number) => ({
 });
 
 describe("HtmlRenderDocument", () => {
-  it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
+  it("expands the inline document in place and closes on an unhandled Escape", async () => {
     const reported = vi.fn();
     const listener = new AbortController();
     using _listener = { [Symbol.dispose]: () => listener.abort() };
@@ -64,26 +68,33 @@ describe("HtmlRenderDocument", () => {
         parent.postMessage("Preview handled Escape", "*");
       });
     </script></body></html>`) + HTML_RENDER_ESCAPE_SCRIPT;
-    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
-    const onClose = vi.fn();
-    await using _screen = await render(
-      <HtmlRenderDialog
-        src={src}
+    // A data URL still loads with the frame's query parameter appended; a blob URL does not.
+    asset.url = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+    await using screen = await render(
+      <HtmlRenderFrame
+        environmentId={EnvironmentId.make("local")}
         htmlRender={{ attachmentId: "report", title: "Report", height: 300 }}
-        onClose={onClose}
+        threadRef={undefined}
       />,
     );
+    const loads = () => reported.mock.calls.filter(([data]) => data === "Preview loaded").length;
+    await vi.waitFor(() => expect(loads()).toBe(1));
+    const inlineFrame = screen.getByTitle("Report").element();
 
+    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
     const frame = page.getByRole("dialog").getByTitle("Report");
-    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview loaded"));
     await expect.element(frame).toHaveFocus();
+    expect(frame.element()).toBe(inlineFrame);
+    expect(document.querySelectorAll("iframe")).toHaveLength(1);
+
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview handled Escape"));
-    expect(onClose).not.toHaveBeenCalled();
+    await expect.element(page.getByRole("dialog")).toBeInTheDocument();
 
     await userEvent.keyboard("{Escape}");
-    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByTitle("Report").element()).toBe(inlineFrame);
+    expect(loads()).toBe(1);
   });
 
   it("reports the page's first height and ignores messages from other windows", async () => {
