@@ -185,6 +185,8 @@ export function decideGuestShareCommand(input: {
             guestShare,
             settledOverride: null,
             settledAt: null,
+            activeOrderKey: null,
+            activeOrderAt: null,
             unsettledAt: now,
             updatedAt: now,
           })

@@ -5821,12 +5821,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.tool-overrides.set":
           return { ...thread, toolOverrides: command.toolOverrides };
-        case "thread.group.set":
+        case "thread.group.set": {
+          // A settled thread's kept drag placed its old group; it must not move the new one.
+          const regrouped =
+            thread.settledOverride === "settled" && command.group?.id !== thread.group?.id
+              ? { ...thread, group: command.group, activeOrderKey: null, activeOrderAt: null }
+              : { ...thread, group: command.group };
           return groupSnoozedUntil === null
-            ? { ...thread, group: command.group }
+            ? regrouped
             : {
-                ...thread,
-                group: command.group,
+                ...regrouped,
                 snoozedUntil: groupSnoozedUntil,
                 limitRecovery: thread.limitRecovery
                   ? { ...thread.limitRecovery, snooze: false }
@@ -5834,6 +5838,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 snoozedAt: now,
                 updatedAt: now,
               };
+        }
         case "thread.tag.set": {
           const current = thread.tags ?? [];
           return {

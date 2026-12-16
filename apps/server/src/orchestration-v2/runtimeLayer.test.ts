@@ -3456,7 +3456,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       const autoSettledProjection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(autoSettledProjection.thread.settledOverride, "settled");
-      assert.isNull(autoSettledProjection.thread.activeOrderKey);
+      // A grouped thread keeps its drag while settled so its group holds its Active place.
+      assert.equal(autoSettledProjection.thread.activeOrderKey, "a0");
       yield* orchestrator.dispatch({
         type: "thread.unsettle",
         commandId: CommandId.make("runtime-layer-lifecycle-auto-unsettle"),
@@ -3464,6 +3465,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         reason: "user",
       });
       const postUnsettleProjection = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(postUnsettleProjection.thread.activeOrderKey);
       const overriddenAutoSettle = yield* orchestrator
         .dispatch({
           type: "thread.auto-settle",
