@@ -13,6 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   applyProviderOptionSelection,
   resolveProviderOptionDescriptors,
+  resolveReasoningEffortOption,
   withImplicitFastModeSelection,
 } from "../../lib/providerOptions";
 import {
@@ -121,5 +122,135 @@ describe("prompt-controlled reasoning", () => {
         "ultracode",
       ),
     ).toEqual({ prompt: "solve it", modelOptions: [{ id: "effort", value: "ultracode" }] });
+  });
+});
+
+describe("composer reasoning effort control", () => {
+  const selection = {
+    instanceId: ProviderInstanceId.make("codex-work"),
+    model: "gpt-6.3-astra",
+    options: [
+      { id: "effort", value: "high" },
+      { id: "fastMode", value: true },
+    ],
+  };
+
+  it("hides when the model has no selectable reasoning effort", () => {
+    expect(
+      resolveReasoningEffortOption({
+        capabilities: null,
+        selection,
+        prompt: "",
+      }),
+    ).toBeNull();
+    expect(
+      resolveReasoningEffortOption({
+        capabilities: {
+          optionDescriptors: [
+            { id: "fastMode", label: "Fast", type: "boolean", currentValue: true },
+            { id: "thinking", label: "Thinking", type: "boolean", currentValue: true },
+          ],
+        },
+        selection,
+        prompt: "",
+      }),
+    ).toBeNull();
+    expect(
+      resolveReasoningEffortOption({
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "effort",
+              label: "Reasoning",
+              type: "select",
+              options: [{ id: "ultrathink", label: "Ultrathink" }],
+              promptInjectedValues: ["ultrathink"],
+            },
+          ],
+        },
+        selection,
+        prompt: "",
+      }),
+    ).toBeNull();
+  });
+
+  it("changes reasoning effort while preserving other options and draft text", () => {
+    const resolved = resolveReasoningEffortOption({
+      capabilities: {
+        optionDescriptors: [
+          effortDescriptor,
+          { id: "fastMode", label: "Fast", type: "boolean", currentValue: false },
+        ],
+      },
+      selection,
+      prompt: "Keep my draft",
+    });
+
+    expect(resolved?.label).toBe("High");
+    expect(resolved?.choices.map((choice) => choice.id)).toEqual([
+      "low",
+      "medium",
+      "high",
+      "ultracode",
+    ]);
+    expect(resolved?.select("high")).toBeNull();
+    expect(resolved?.select("unknown")).toBeNull();
+    expect(resolved?.select("medium")).toEqual({
+      prompt: "Keep my draft",
+      modelOptions: [
+        { id: "effort", value: "medium" },
+        { id: "fastMode", value: true },
+      ],
+    });
+  });
+
+  it("uses reported effort, custom reasoning roles, and prompt-controlled ultrathink", () => {
+    const capabilities = {
+      optionDescriptors: [
+        {
+          id: "thought_level",
+          label: "Thinking",
+          role: "reasoning" as const,
+          type: "select" as const,
+          options: [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High", isDefault: true },
+          ],
+        },
+      ],
+    };
+    const reported = resolveReasoningEffortOption({
+      capabilities,
+      selection: { instanceId: ProviderInstanceId.make("ag"), model: "neon" },
+      reportedSelection: {
+        instanceId: ProviderInstanceId.make("ag"),
+        model: "neon",
+        options: [{ id: "thought_level", value: "low" }],
+      },
+      prompt: "",
+    });
+    expect(reported?.label).toBe("Low");
+    expect(reported?.currentValue).toBe("low");
+
+    const prefixControlled = resolveReasoningEffortOption({
+      capabilities: { optionDescriptors: [effortDescriptor] },
+      selection,
+      prompt: "Ultrathink:\nfix this",
+    });
+    expect(prefixControlled?.label).toBe("Ultrathink");
+    expect(prefixControlled?.ultrathinkInBodyText).toBe(false);
+    expect(prefixControlled?.select("medium")).toEqual({
+      prompt: "fix this",
+      modelOptions: [{ id: "effort", value: "medium" }],
+    });
+
+    const bodyLocked = resolveReasoningEffortOption({
+      capabilities: { optionDescriptors: [effortDescriptor] },
+      selection,
+      prompt: "please ultrathink about this",
+    });
+    expect(bodyLocked?.label).toBe("Ultrathink");
+    expect(bodyLocked?.ultrathinkInBodyText).toBe(true);
+    expect(bodyLocked?.select("medium")).toBeNull();
   });
 });

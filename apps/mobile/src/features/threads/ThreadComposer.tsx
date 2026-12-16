@@ -12,6 +12,7 @@ import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
+import * as Haptics from "expo-haptics";
 import {
   AuthOrchestrationOperateScope,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -19,6 +20,7 @@ import {
   type EnvironmentId,
   type MessageId,
   type ModelSelection,
+  type ProviderOptionSelection,
   type ServerConfig as T3ServerConfig,
   type UsageLimitsReport,
 } from "@t3tools/contracts";
@@ -98,7 +100,10 @@ import {
 import { fileRoutePathSegments } from "../files/filePath";
 import { ComposerActionButton, ComposerInlineControl } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/usageFormat";
-import { ComposerModelControl } from "../../components/ComposerModelControl";
+import { ComposerEffortControl, ComposerModelControl } from "../../components/ComposerModelControl";
+import { resolveReasoningEffortOption } from "../../lib/providerOptions";
+import { selectThreadModel } from "../../state/thread-model-selection";
+import { rememberModelOptions } from "../../state/use-model-option-memory";
 import {
   composerStripAttachments,
   type DraftComposerFileAttachment,
@@ -212,6 +217,7 @@ export interface ThreadComposerProps {
   ) => Promise<MessageId | null>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly canSwitchProvider: boolean;
+  readonly onUpdateModelOptions?: (options: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly onHeightChange?: (height: number) => void;
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
@@ -596,11 +602,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ) : null;
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
+  const showsSeparateEffortControl = Platform.OS === "android";
   // Animate only while typing; a thread switch or restored draft lands in place.
   const compactEditor = useCompactComposerEditor(
     bodyText,
     draftMessage.length > 0 || offeredPromptSuggestion !== null,
     Platform.OS === "ios" && isFocused,
+    showsSeparateEffortControl,
   );
   const nativePasteSubmit = useSubmitAfterNativeImages({
     draftKey: composerDraftKey,
@@ -840,6 +848,52 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
+  const reasoningEffort = showsSeparateEffortControl
+    ? resolveReasoningEffortOption({
+        capabilities:
+          currentModelOption?.capabilities ??
+          findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
+            ?.capabilities,
+        selection: currentModelSelection,
+        reportedSelection: props.reportedModelSelection,
+        prompt: draftMessage,
+      })
+    : null;
+  const effortDisabled =
+    isEditorLocked || modelUnavailable || currentModelOption?.isUnavailable === true;
+  const handleSelectEffort = (choiceId: string) => {
+    if (effortDisabled || !reasoningEffort) return;
+    if (reasoningEffort.ultrathinkInBodyText) {
+      Dialog.alert(
+        gt`Reasoning controlled by prompt`,
+        gt`Your prompt contains "ultrathink" in the text. Remove it to change this option.`,
+      );
+      return;
+    }
+    const change = reasoningEffort.select(choiceId);
+    if (!change) return;
+    void Haptics.selectionAsync();
+    if (change.prompt !== draftMessage) {
+      props.onChangeDraftMessage(change.prompt);
+    }
+    const options = change.modelOptions ?? [];
+    if (props.onUpdateModelOptions) {
+      props.onUpdateModelOptions(options);
+      return;
+    }
+    if (props.isDraft) return;
+    rememberModelOptions(currentModelSelection.instanceId, currentModelSelection.model, options);
+    selectThreadModel(
+      {
+        environmentId: props.environmentId,
+        threadId: props.selectedThread.id,
+        draftKey: composerDraftKey,
+      },
+      { ...currentModelSelection, options },
+      messages,
+    );
+  };
+
   const modelControl = (
     // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
     <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
@@ -851,11 +905,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         reportedSelection={props.reportedModelSelection}
         prompt={draftMessage}
         surfaceColor={composerPanel}
-        iconOnly={!compactEditor.isExpanded}
+        disabled={isEditorLocked}
+        iconOnly={showsSeparateEffortControl ? undefined : !compactEditor.isExpanded}
+        hideSummary={reasoningEffort !== null}
         onPress={openSettings}
       />
     </View>
   );
+  const effortControl = reasoningEffort ? (
+    <View className="shrink-0">
+      <ComposerEffortControl
+        effort={reasoningEffort}
+        size={usesLargeControls ? "large" : "regular"}
+        disabled={effortDisabled}
+        onSelect={handleSelectEffort}
+      />
+    </View>
+  ) : null;
 
   const compactBeforeSend =
     props.compactBeforeSend && !showResumeAction && queuedEdit === null
@@ -1225,6 +1291,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 >
                   {compactControl}
                   {modelControl}
+                  {effortControl}
                 </Animated.View>
                 <ComposerDictationButton
                   size={usesLargeControls ? "large" : "regular"}

@@ -1,3 +1,9 @@
+import {
+  getPromptControlledTraits,
+  getTraitSelectChange,
+  isReasoningSelect,
+  selectableProviderOptionChoices,
+} from "@t3tools/client-runtime/model-traits";
 import type {
   ModelCapabilities,
   ModelSelection,
@@ -8,6 +14,8 @@ import type {
 } from "@t3tools/contracts";
 import {
   buildProviderOptionSelectionsFromDescriptors,
+  getProviderOptionCurrentLabel,
+  getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
   withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
@@ -69,4 +77,50 @@ export function applyProviderOptionSelection(
   ) as ReadonlyArray<ProviderOptionDescriptor>;
 
   return buildProviderOptionSelectionsFromDescriptors(nextDescriptors) ?? [];
+}
+
+export type ResolvedReasoningEffort = NonNullable<ReturnType<typeof resolveReasoningEffortOption>>;
+
+export function resolveReasoningEffortOption(input: {
+  readonly capabilities: ModelCapabilities | null | undefined;
+  readonly selection: ModelSelection | null | undefined;
+  readonly reportedSelection?: ModelSelection | null | undefined;
+  readonly prompt: string;
+}) {
+  const descriptors = resolveProviderOptionDescriptors({
+    capabilities: input.capabilities,
+    selections: input.selection?.options,
+  });
+  const descriptor = descriptors.find(isReasoningSelect);
+  if (!descriptor) return null;
+  const choices = selectableProviderOptionChoices(descriptor);
+  if (choices.length === 0) return null;
+  const promptTraits = getPromptControlledTraits(descriptors, input.prompt);
+  const isPrimary = descriptor.id === promptTraits.primarySelectDescriptor?.id;
+  const ultrathinkControlled = isPrimary && promptTraits.ultrathinkPromptControlled;
+  const rawCurrentValue = ultrathinkControlled
+    ? "ultrathink"
+    : getProviderOptionCurrentValue(descriptor, input.selection, input.reportedSelection);
+  const currentValue = typeof rawCurrentValue === "string" ? rawCurrentValue : undefined;
+  return {
+    descriptor,
+    choices,
+    currentValue,
+    label: ultrathinkControlled
+      ? (descriptor.options.find((option) => option.id === "ultrathink")?.label ?? descriptor.label)
+      : (getProviderOptionCurrentLabel(descriptor, input.selection, input.reportedSelection) ??
+        descriptor.label),
+    ultrathinkInBodyText: isPrimary && promptTraits.ultrathinkInBodyText,
+    select: (choiceId: string) => {
+      if (choiceId === currentValue || !choices.some((choice) => choice.id === choiceId)) {
+        return null;
+      }
+      return getTraitSelectChange(
+        { ...promptTraits, descriptors },
+        descriptor,
+        input.prompt,
+        choiceId,
+      );
+    },
+  };
 }
