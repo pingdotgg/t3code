@@ -4,6 +4,7 @@ import {
   insertSidebarRowSpacer,
   MOBILE_DEFAULT_STORED_LAYOUT,
   moveSidebarRowToken,
+  newestAgentSidebarRowLayout,
   resolveSidebarRowLayout,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
@@ -91,4 +92,17 @@ describe.each([
       }
     }
   });
+});
+
+it("takes the newest agent set across servers, and none older than a local edit", () => {
+  const config = (setAt: string) => ({
+    settings: { defaultSidebarRowLayout: { top: [setAt] }, defaultSidebarRowLayoutSetAt: setAt },
+  });
+  const configs = ["2026-11-27", "2026-11-29", "2026-11-28"].map(config);
+  expect(newestAgentSidebarRowLayout(configs, "")).toEqual({
+    layout: { top: ["2026-11-29"] },
+    setAt: "2026-11-29",
+  });
+  expect(newestAgentSidebarRowLayout(configs, "2026-11-29")).toBeNull();
+  expect(newestAgentSidebarRowLayout([config("")], "")).toBeNull();
 });

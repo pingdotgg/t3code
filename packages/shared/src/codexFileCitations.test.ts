@@ -53,6 +53,7 @@ describe("resolveCodexFileCitationLink", () => {
     "https://example.com/report.pdf",
     "https://example.com/my%20docs/report.pdf?download=1&page=2#summary",
     "C:\\Users\\test\\report.md",
+    "sandbox:C:/Users/test/report.md",
   ])("preserves supported URIs, absolute paths, and Windows drive paths: %s", (path) => {
     expect(resolveCodexFileCitationLink({ path })?.href).toBe(path);
   });
