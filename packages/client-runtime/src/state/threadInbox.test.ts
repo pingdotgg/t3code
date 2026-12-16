@@ -280,6 +280,18 @@ it("groups completed monitors only while no turn or user response is pending", (
   expect(isThreadWatching(watching)).toBe(true);
   expect(isThreadWatching({ ...watching, runtime: thread("watch", true).runtime })).toBe(false);
   expect(isThreadWatching({ ...watching, pendingBackgroundTasks: [] })).toBe(false);
+  const eventWait = {
+    ...watching,
+    pendingBackgroundTasks: [],
+    pendingEventWaits: [
+      { id: "wait", event: "checkout.ready", key: "request", reason: "Checkout occupied" },
+    ],
+  };
+  expect(isThreadWatching(eventWait)).toBe(true);
+  expect(isThreadWatching({ ...eventWait, pendingEventWaits: [] })).toBe(false);
+  expect(isThreadWatching({ ...eventWait, runtime: thread("watch", true).runtime })).toBe(false);
+  expect(isThreadWatching({ ...eventWait, hasPendingUserInput: true })).toBe(false);
+
   expect(isThreadWatching({ ...watching, hasPendingApprovals: true })).toBe(false);
   expect(isThreadWatching({ ...watching, hasPendingUserInput: true })).toBe(false);
   expect(

@@ -22,7 +22,8 @@ type WorkingThreadInput = Pick<
 >;
 
 export function isThreadWatching(
-  thread: WorkingThreadInput & Pick<EnvironmentThreadShell, "pendingBackgroundTasks">,
+  thread: WorkingThreadInput &
+    Pick<EnvironmentThreadShell, "pendingBackgroundTasks" | "pendingEventWaits">,
 ): boolean {
   return (
     thread.latestRun?.status === "completed" &&
@@ -32,7 +33,8 @@ export function isThreadWatching(
     !thread.hasPendingUserInput &&
     thread.pendingSubagentRequest == null &&
     !(thread.interactionMode === "plan" && thread.hasActionableProposedPlan) &&
-    thread.pendingBackgroundTasks.some((task) => task.kind === "monitor")
+    ((thread.pendingEventWaits?.length ?? 0) > 0 ||
+      thread.pendingBackgroundTasks.some((task) => task.kind === "monitor"))
   );
 }
 

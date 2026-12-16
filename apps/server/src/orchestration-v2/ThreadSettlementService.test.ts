@@ -104,6 +104,17 @@ describe("isAutoSettlementCandidate", () => {
     expect(
       ThreadSettlementService.isAutoSettlementCandidate(
         shell({
+          pendingEventWaits: [
+            { id: "wait", event: "checkout.ready", key: "request", reason: "Checkout occupied" },
+          ],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+
+    expect(
+      ThreadSettlementService.isAutoSettlementCandidate(
+        shell({
           pendingBackgroundTasks: [
             { taskId: "dev", kind: "command", description: "vp run dev --share" },
           ],

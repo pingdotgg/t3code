@@ -158,6 +158,20 @@ it.effect(
         ["unsettled", { settledOverride: "active" }],
         ["pinned", { pinnedAt: old }],
         ["auto-settle-disabled", { autoSettleDisabledAt: old }],
+        [
+          "event-wait",
+          {
+            eventWaits: [
+              {
+                id: "wait",
+                event: "checkout.ready",
+                key: "request",
+                reason: "Checkout occupied",
+                continuation: "Continue.",
+              },
+            ],
+          },
+        ],
       ] satisfies ReadonlyArray<readonly [string, Partial<OrchestrationV2AppThread>]>) {
         yield* createRun(yield* createThread(name, overrides));
       }

@@ -27,6 +27,7 @@ export type ThreadListStatusInput = Pick<
   | "connectionPhase"
   | "remoteWorking"
 > & {
+  readonly pendingEventWaits?: EnvironmentThreadShell["pendingEventWaits"] | undefined;
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
 };
@@ -106,7 +107,7 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   if (thread.runtime?.status === "failed") {
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }
-  return "ready";
+  return (thread.pendingEventWaits?.length ?? 0) > 0 ? "waiting" : "ready";
 }
 
 /** Row status: a failure the user has already opened settles to ready, like Done. */

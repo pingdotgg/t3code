@@ -178,6 +178,7 @@ export function workEntryIconName(workEntry: TimelineWorkEntry, m: M): WorkEntry
       case "background_task":
         return "zap";
       case "system":
+      case "event":
         return "t3-code";
       default:
         source satisfies never;

@@ -91,6 +91,10 @@ moves into **Watching**. It leaves that section when the agent resumes, needs yo
 watching. Pinned, snoozed, and settled threads keep their placement. Watching is available even
 when the Working section is turned off.
 
+Agents can register a continuation for an external event. The thread stays in Watching after
+the turn ends until its emitter signals the callback or the wait is cancelled. T3 then queues
+the continuation automatically. A new message does not cancel the subscription.
+
 Mobile cannot start a thread in a group, drag threads, add several selected threads to a group, or pin, settle, or snooze a whole group; use web or desktop for those. Threads on a machine with an older server cannot join a group until you update it. Rename and ungroup do not reach archived threads, or older settled threads this device has not loaded.
 
 ### Group threads by project (beta)
