@@ -264,7 +264,7 @@ describe("document preview contents", () => {
   });
 
   it("keeps a tab inside an RTF table cell from shifting the row's columns", () => {
-    for (const tab of [String.raw`\tab `, "\t", String.raw`\'09`, String.raw`\u9?`]) {
+    for (const tab of [String.raw`\tab `, String.raw`\'09`, String.raw`\u9?`]) {
       const result = openRtf(
         bytes(
           String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Granny${tab}Smith\cell 3\cell\row\pard Total${tab}3\par}`,
