@@ -29,12 +29,55 @@ final class HybridMenuButton: HybridMenuButtonSpec {
   func setOnPress(listener: (any Callback<(), Void>)?) throws {
     view.onPress = listener
   }
+
+  func setOnDrag(listener: (any Callback<(GestureRecognizerState, Double, Double), Void>)?) throws {
+    view.onDrag = listener
+  }
 }
 
-final class MenuButtonView: UIButton {
+final class MenuButtonView: UIButton, UIGestureRecognizerDelegate {
   var items: [NavigationFilter] = []
   var onSelect: (any Callback<(String), Void>)?
   var onPress: (any Callback<(), Void>)?
+  private var dragOrigin = CGPoint.zero
+  private var drag: UILongPressGestureRecognizer?
+  var onDrag: (any Callback<(GestureRecognizerState, Double, Double), Void>)? {
+    didSet {
+      if onDrag != nil && drag == nil {
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(dragged(_:)))
+        hold.minimumPressDuration = 0.3
+        hold.delaysTouchesBegan = true
+        hold.delegate = self
+        addGestureRecognizer(hold)
+        drag = hold
+      } else if onDrag == nil, let drag {
+        removeGestureRecognizer(drag)
+        self.drag = nil
+      }
+    }
+  }
+
+  // The button's primary menu can otherwise recognize the hold before the drag starts.
+  func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer,
+    shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+  ) -> Bool {
+    gestureRecognizer === drag && otherGestureRecognizer.view === self
+  }
+
+  @objc private func dragged(_ hold: UILongPressGestureRecognizer) {
+    let point = hold.location(in: nil)
+    let state: GestureRecognizerState
+    switch hold.state {
+    case .began:
+      dragOrigin = point
+      state = .began
+    case .changed: state = .changed
+    case .ended: state = .ended
+    default: state = .cancelled
+    }
+    onDrag?.callAndForget(state, Double(point.x - dragOrigin.x), Double(point.y - dragOrigin.y))
+  }
 
   override init(frame: CGRect) {
     super.init(frame: frame)

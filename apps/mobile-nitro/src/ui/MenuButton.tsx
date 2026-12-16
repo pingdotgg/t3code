@@ -39,21 +39,28 @@ export function MenuOverlay(props: {
   readonly items: ReadonlyArray<MenuItem>;
   readonly onSelect: (id: string) => void;
   readonly onPress?: () => void;
+  readonly onDrag?: NonNullable<Parameters<MenuButton["setOnDrag"]>[0]>;
   readonly accessibilityTitle?: string;
 }) {
-  const handlers = useRef({ onSelect: props.onSelect, onPress: props.onPress });
+  const handlers = useRef(props);
   useLayoutEffect(() => {
-    handlers.current = { onSelect: props.onSelect, onPress: props.onPress };
+    handlers.current = props;
   });
-  const ref = useCallback((view: MenuButton | null) => {
-    if (view === null) return;
-    view.setOnSelect((id) => handlers.current.onSelect(id));
-    view.setOnPress(() => handlers.current.onPress?.());
-    return () => {
-      view.setOnSelect(undefined);
-      view.setOnPress(undefined);
-    };
-  }, []);
+  const draggable = props.onDrag !== undefined;
+  const ref = useCallback(
+    (view: MenuButton | null) => {
+      if (view === null) return;
+      view.setOnSelect((id) => handlers.current.onSelect(id));
+      view.setOnPress(() => handlers.current.onPress?.());
+      if (draggable) view.setOnDrag((state, dx, dy) => handlers.current.onDrag?.(state, dx, dy));
+      return () => {
+        view.setOnSelect(undefined);
+        view.setOnPress(undefined);
+        if (draggable) view.setOnDrag(undefined);
+      };
+    },
+    [draggable],
+  );
   return (
     <NativeMenuButton
       items={props.items}

@@ -10,23 +10,14 @@ import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-li
 import { resolveThreadProviderInstance } from "@t3tools/client-runtime/state/thread-provider-instance";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
-  findSidebarRowToken,
-  insertSidebarRowSpacer,
   isDefaultSidebarRowLayout,
   MOBILE_DEFAULT_STORED_LAYOUT,
-  moveSidebarRowToken,
   resolveSidebarRowLayout,
   setSidebarRowLineKept,
-  setSidebarRowTokenForm,
-  SIDEBAR_ROW_ITEMS,
-  sidebarRowItemForms,
   sidebarRowLayoutEditedAt,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
-  type SidebarRowItemForm,
   type SidebarRowLayout,
-  type SidebarRowLine,
-  type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
   previewThreads,
@@ -34,19 +25,20 @@ import {
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { Fragment, useEffect, useMemo, useState } from "react";
-import { Text, View } from "nitro-ui-renderer";
+import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
+import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { threadListEnvironmentsAtom, workspaceConnections } from "../../state/threadList.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { threadCardLines } from "../home/ThreadListRow.tsx";
+import { ThreadRowLayoutLanes } from "./ThreadRowLayoutLanes.tsx";
 import { SettingsPage } from "./controls.tsx";
 
 const SAMPLE_ENVIRONMENT_ID = EnvironmentId.make("thread-rows-sample");
@@ -61,8 +53,6 @@ const FALLBACK_PROVIDERS: ReadonlyArray<ThreadListProvider> = [
     iconUrl: undefined,
   },
 ];
-const LINES: ReadonlyArray<SidebarRowLine> = ["top", "middle", "bottom", "hidden"];
-
 const SKETCH_ROWS = [
   { key: "full", lines: [true, true, true] },
   { key: "title-only", lines: [false, true, false] },
@@ -73,19 +63,6 @@ const SKETCH_LINE_SLOTS = [
   { name: "title", width: 80 },
   { name: "details", width: 60 },
 ] as const;
-
-function formLabel(form: SidebarRowItemForm, m: MessageResolver): string {
-  switch (form) {
-    case "truncate":
-      return m(msg("One line"));
-    case "wrap":
-      return m(msg("Wrap to two lines"));
-    case "wide":
-      return m(msg("Icon and name"));
-    case "compact":
-      return m(msg("Icon only"));
-  }
-}
 
 function HeightSketch(props: { readonly sameHeight: boolean }) {
   const theme = useTheme();
@@ -176,12 +153,18 @@ function HeightChoiceCard(props: {
   );
 }
 
-function tokenShortLabel(token: SidebarRowToken, m: MessageResolver): string {
-  const entry = SIDEBAR_ROW_ITEMS.find((item) => item.id === token.id);
-  const base = m(entry?.label ?? SIDEBAR_ROW_ITEMS[0].label);
-  if (token.form === "compact") return `${base} (${m(msg("Icon"))})`;
-  if (token.form === "truncate") return `${base} (1L)`;
-  return base;
+function ThreadRowsPreview(props: { readonly children: ReactNode }) {
+  return (
+    <GroupedSection>
+      <ScrollView
+        layout={{ flex: 0, height: 320 }}
+        isNestedScrollingEnabled
+        contentInsetAdjustmentBehavior="never"
+      >
+        <ScrollViewContent>{props.children}</ScrollViewContent>
+      </ScrollView>
+    </GroupedSection>
+  );
 }
 
 export function ThreadRowsScreen() {
@@ -227,13 +210,6 @@ export function ThreadRowsScreen() {
       setSidebarRowLineKept(setSidebarRowLineKept(current, "middle", value), "bottom", value),
     );
 
-  const lineLabels: Record<SidebarRowLine, string> = {
-    top: m(msg({ context: "thread row line" })`Top`),
-    middle: m(msg({ context: "thread row line" })`Middle`),
-    bottom: m(msg({ context: "thread row line" })`Bottom`),
-    hidden: m(msg({ context: "thread row item that is not shown" })`Hidden`),
-  };
-
   // The shared sample threads cover every status; Randomize draws a mix the layout was not tuned for.
   const environments = useAtomValue(workspaceConnections.environmentsAtom);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
@@ -277,81 +253,6 @@ export function ThreadRowsScreen() {
     [previewProviderInstanceId, m, previewNow, seed],
   );
   const randomizeLabel = m(msg({ context: "make a new random set of sample threads" })`Randomize`);
-
-  const chipMenuItems = (
-    line: SidebarRowLine,
-    token: SidebarRowToken,
-    lineTokens: ReadonlyArray<SidebarRowToken>,
-  ): MenuItem[] => {
-    const items: MenuItem[] = [];
-    const forms = sidebarRowItemForms(token.id);
-    if (forms.length > 1) {
-      for (const form of forms) {
-        items.push({
-          id: `form:${form}`,
-          title: formLabel(form, m),
-          group: "form",
-          on: (token.form ?? forms[0]) === form,
-        });
-      }
-    }
-    const position = lineTokens.findIndex((candidate) => candidate.key === token.key);
-    if (position > 0) {
-      items.push({ id: "move:left", title: m(msg("Move left")), group: "order", on: false });
-    }
-    if (position >= 0 && position < lineTokens.length - 1) {
-      items.push({ id: "move:right", title: m(msg("Move right")), group: "order", on: false });
-    }
-    for (const targetLine of ["top", "middle", "bottom"] as const) {
-      if (targetLine === line) continue;
-      items.push({
-        id: `line:${targetLine}`,
-        title: m(msg`Move to ${{ line: lineLabels[targetLine] }}`),
-        group: "lines",
-        on: false,
-      });
-    }
-    if (token.id === "spacer") {
-      items.push({
-        id: "line:hidden",
-        title: m(msg("Remove spacer")),
-        group: "remove",
-        destructive: true,
-        on: false,
-      });
-    } else if (line !== "hidden" && token.id !== "title") {
-      items.push({
-        id: "line:hidden",
-        title: m(msg({ context: "verb, hide item from thread row" })`Hide`),
-        group: "remove",
-        on: false,
-      });
-    }
-    return items;
-  };
-
-  const handleChipAction = (line: SidebarRowLine, token: SidebarRowToken, actionId: string) => {
-    if (actionId.startsWith("form:")) {
-      const form = actionId.slice(5) as SidebarRowItemForm;
-      edit((current) => setSidebarRowTokenForm(current, token.key, form));
-      return;
-    }
-    if (actionId === "move:left" || actionId === "move:right") {
-      edit((current) => {
-        const found = findSidebarRowToken(current, token.key);
-        if (!found) return current;
-        const delta = actionId === "move:left" ? -1 : 1;
-        return moveSidebarRowToken(current, token.key, found.line, found.index + delta);
-      });
-      return;
-    }
-    if (actionId.startsWith("line:")) {
-      const targetLine = actionId.slice(5) as SidebarRowLine;
-      edit((current) =>
-        moveSidebarRowToken(current, token.key, targetLine, current[targetLine].length),
-      );
-    }
-  };
 
   return (
     <SettingsPage>
@@ -414,14 +315,19 @@ export function ThreadRowsScreen() {
             );
           })}
         </View>
-        <GroupedSection>
+        <ThreadRowsPreview>
           {samples.map((sample) => {
             const selected = sample.thread.id === selectedId;
             return (
               <Pressable
                 key={sample.thread.id}
                 onPress={() => setSelectedId(selected ? null : sample.thread.id)}
-                layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 10, paddingBottom: 10 }}
+                layout={{
+                  paddingLeft: 18,
+                  paddingRight: 18,
+                  paddingTop: 10,
+                  paddingBottom: 10,
+                }}
                 style={{ background: selected ? theme.splitSelection : theme.groupedCard }}
               >
                 {threadCardLines(
@@ -462,118 +368,11 @@ export function ThreadRowsScreen() {
               </Pressable>
             );
           })}
-        </GroupedSection>
+        </ThreadRowsPreview>
       </View>
       {belowFoldReady ? (
         <>
-          <GroupedSection
-            title={m(msg("Layout"))}
-            footer={m(
-              msg("Tap any item to move it between lines, reorder it, or change its style."),
-            )}
-          >
-            {LINES.map((line) => {
-              const tokens = rowLayout[line];
-              return (
-                <View
-                  key={line}
-                  layout={{
-                    flexDirection: "row",
-                    alignItems: "flex-start",
-                    gap: 10,
-                    paddingLeft: 16,
-                    paddingRight: 14,
-                    paddingTop: 12,
-                    paddingBottom: 12,
-                  }}
-                >
-                  <Text
-                    fontSize={13}
-                    fontWeight="medium"
-                    color={theme.secondary}
-                    layout={{ width: 56, paddingTop: 6 }}
-                  >
-                    {lineLabels[line]}
-                  </Text>
-                  <View
-                    layout={{
-                      flex: 1,
-                      flexDirection: "row",
-                      flexWrap: "wrap",
-                      gap: 6,
-                    }}
-                  >
-                    {tokens.length === 0 ? (
-                      <Text fontSize={13} color={theme.tertiary} layout={{ paddingTop: 6 }}>
-                        {line === "hidden"
-                          ? m(msg("No hidden items"))
-                          : m(msg({ context: "empty thread row line" })`Empty`)}
-                      </Text>
-                    ) : (
-                      tokens.map((token) => (
-                        <View
-                          key={token.key}
-                          layout={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: 4,
-                            paddingLeft: 10,
-                            paddingRight: 8,
-                            paddingTop: 5,
-                            paddingBottom: 5,
-                            borderWidth: 1,
-                          }}
-                          style={{
-                            background: line === "hidden" ? theme.screen : theme.subtle,
-                            cornerRadius: 10,
-                            borderColor: theme.borderSubtle,
-                          }}
-                        >
-                          <Text
-                            fontSize={13}
-                            fontWeight="medium"
-                            color={line === "hidden" ? theme.secondary : theme.foreground}
-                            numberOfLines={1}
-                            iosRenderer="core-text"
-                          >
-                            {tokenShortLabel(token, m)}
-                          </Text>
-                          <Icon name="chevron.up.chevron.down" size={10} color={theme.tertiary} />
-                          <MenuOverlay
-                            items={chipMenuItems(line, token, tokens)}
-                            onSelect={(id) => handleChipAction(line, token, id)}
-                          />
-                        </View>
-                      ))
-                    )}
-                  </View>
-                </View>
-              );
-            })}
-            <Pressable
-              key="add-spacer"
-              onPress={() =>
-                edit(
-                  (current) =>
-                    insertSidebarRowSpacer(current, "bottom", current.bottom.length).layout,
-                )
-              }
-              layout={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 6,
-                minHeight: 46,
-                paddingLeft: 18,
-                paddingRight: 18,
-              }}
-            >
-              <Icon name="plus" size={14} color={theme.primaryText} />
-              <Text fontSize={15} fontWeight="medium" color={theme.primaryText}>
-                {m(msg("Add spacer"))}
-              </Text>
-            </Pressable>
-          </GroupedSection>
+          <ThreadRowLayoutLanes layout={layout} edit={edit} />
           <View layout={{ gap: 8 }}>
             <Text
               fontSize={13}

@@ -1,4 +1,5 @@
 import { Android, iOS } from "nitro-core";
+import type { GestureRecognizerState } from "nitro-ui-renderer";
 import type { View } from "nitro-ui-renderer/hybrids";
 
 import type { NavigationFilter } from "./NavigationBarItems.nitro";
@@ -19,4 +20,8 @@ export declare class MenuButton extends View {
   opensOnLongPress: boolean;
   setOnSelect(listener: ((id: string) => void) | undefined): void;
   setOnPress(listener: (() => void) | undefined): void;
+  /** A hold starts dragging instead of opening the menu. A tap still opens it. */
+  setOnDrag(
+    listener: ((state: GestureRecognizerState, dx: number, dy: number) => void) | undefined,
+  ): void;
 }
