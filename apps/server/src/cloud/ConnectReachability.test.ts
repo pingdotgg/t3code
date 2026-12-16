@@ -288,8 +288,9 @@ describe("ConnectReachability DNS failures", () => {
     }),
   );
 
-  // 1.1.1.1 can cache that "not found" itself, so it must not hold a working tunnel back.
-  it.effect("looks the name up once public DNS has said it is missing for a while", () =>
+  // 1.1.1.1 can cache that "not found" itself, so it must not hold a working tunnel back,
+  // even when nothing asks for another check.
+  it.effect("checks the name itself once the relay has had time to publish it", () =>
     Effect.gen(function* () {
       const layer = reachabilityLayer(
         (request) =>
@@ -300,15 +301,19 @@ describe("ConnectReachability DNS failures", () => {
           ),
         () => Effect.succeed(false),
       );
-      const [first, later] = yield* ConnectReachability.ConnectReachability.use((reachability) =>
+      const first = yield* ConnectReachability.ConnectReachability.use((reachability) =>
         Effect.gen(function* () {
           const first = yield* reachability.check;
-          yield* TestClock.adjust(Duration.seconds(30));
-          return [first, yield* reachability.check] as const;
+          yield* TestClock.adjust(Duration.seconds(10));
+          // Hangs, failing the test, unless the server checks again by itself.
+          yield* reachability.tunnelChanges.pipe(
+            Stream.filter((tunnel) => tunnel !== null && !tunnel.unreachable),
+            Stream.runHead,
+          );
+          return first;
         }),
       ).pipe(Effect.provide(layer));
       expect(first).toMatchObject({ cause: "dns_failed" });
-      expect(later.status).toBe("reachable");
     }),
   );
 });

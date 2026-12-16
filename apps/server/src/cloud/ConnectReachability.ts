@@ -41,8 +41,8 @@ const ERROR_BODY_READ_TIMEOUT = Duration.seconds(2);
 // some networks intercept port 53.
 const PUBLIC_DNS_OVER_HTTPS = "https://1.1.1.1/dns-query";
 const PUBLIC_DNS_TIMEOUT = Duration.seconds(5);
-// Longer than the relay takes to publish a new tunnel's record, shorter than the CLI's wait.
-const PUBLICATION_WAIT = Duration.seconds(30);
+// Longer than the relay takes to publish a new tunnel's record once it connects.
+const PUBLICATION_WAIT = Duration.seconds(10);
 // cloudflared registers several connections within a few seconds; they are one change.
 const READINESS_CHANGE_DEBOUNCE = Duration.seconds(3);
 // Readiness changes miss failures and recoveries past cloudflared (DNS, origin, edge errors).
@@ -418,26 +418,29 @@ const make = Effect.gen(function* () {
 
   // Caching resolvers keep a "not found" for the zone's negative TTL (30 minutes), so the OS
   // must not look up a new tunnel's name before the relay's record is public. Public DNS can
-  // cache that answer too, so it only holds the lookup back for a while.
-  const publication = yield* Ref.make<{
-    readonly hostname: string;
-    readonly missingSince: number | null;
-  } | null>(null);
+  // cache that answer too, so this holds only while the relay may still be publishing.
+  const firstSeen = yield* Ref.make<{ readonly hostname: string; readonly at: number } | null>(
+    null,
+  );
+  const publicationPending = Effect.fnUntraced(function* (hostname: string) {
+    const seen = yield* Ref.get(firstSeen);
+    if (seen?.hostname !== hostname) return Duration.zero;
+    return Duration.millis(
+      seen.at + Duration.toMillis(PUBLICATION_WAIT) - (yield* Clock.currentTimeMillis),
+    );
+  });
   const probeEndpoint = Effect.fn("ConnectReachability.probeEndpoint")(function* (
     hostname: string,
   ) {
-    const known = yield* Ref.get(publication);
-    if (known?.hostname !== hostname || known.missingSince !== null) {
-      const existsPublicly = yield* existsInPublicDns(hostname);
-      if (existsPublicly === false) {
-        const now = yield* Clock.currentTimeMillis;
-        const since = known?.hostname === hostname ? (known.missingSince ?? now) : now;
-        if (now - since < Duration.toMillis(PUBLICATION_WAIT)) {
-          yield* Ref.set(publication, { hostname, missingSince: since });
-          return { kind: "dns_failed", existsPublicly } satisfies EndpointProbe;
-        }
-      }
-      if (existsPublicly !== null) yield* Ref.set(publication, { hostname, missingSince: null });
+    const now = yield* Clock.currentTimeMillis;
+    yield* Ref.update(firstSeen, (seen) =>
+      seen?.hostname === hostname ? seen : { hostname, at: now },
+    );
+    if (
+      Duration.isGreaterThan(yield* publicationPending(hostname), Duration.zero) &&
+      (yield* existsInPublicDns(hostname)) === false
+    ) {
+      return { kind: "dns_failed", existsPublicly: false } satisfies EndpointProbe;
     }
     return yield* fetchEndpoint(hostname);
   });
@@ -594,6 +597,21 @@ const make = Effect.gen(function* () {
         Effect.flatMap((latest) => (latest === order ? runCheck(false) : Effect.void)),
         Effect.forkIn(scope),
       );
+    }
+    // A name still being published is checked again once it may be looked up.
+    if (
+      hostname !== null &&
+      facts.endpoint?.kind === "dns_failed" &&
+      facts.endpoint.existsPublicly === false
+    ) {
+      const pending = yield* publicationPending(hostname);
+      if (Duration.isGreaterThan(pending, Duration.zero)) {
+        yield* Effect.sleep(pending).pipe(
+          Effect.andThen(Ref.get(checkCounter)),
+          Effect.flatMap((latest) => (latest === order ? runCheck(retryNetwork) : Effect.void)),
+          Effect.forkIn(scope),
+        );
+      }
     }
     const changed = Option.match(previous, {
       onNone: () => true,
