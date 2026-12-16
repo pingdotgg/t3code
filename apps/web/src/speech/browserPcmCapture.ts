@@ -192,7 +192,8 @@ export function createBrowserPcmCapture(
       if (recordingUri === uri) recordingUri = null;
     },
     recordingTranscriber: {
-      prepare: (options: VoiceTranscriptionOptions) => prepare(options, () => false),
+      prepare: (options: VoiceTranscriptionOptions) =>
+        prepare(options, () => false, Promise.resolve()),
     },
     transcriber: {
       prepare: async (options: VoiceTranscriptionOptions): Promise<PreparedVoiceTranscription> => {
