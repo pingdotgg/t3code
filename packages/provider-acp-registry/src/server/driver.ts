@@ -699,18 +699,16 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       instanceId,
       driver: DRIVER_KIND,
       planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
-      load: Effect.promise(() => import("./adapter.ts")).pipe(
-        Effect.flatMap(({ AcpRegistryAdapterDriver }) =>
-          AcpRegistryAdapterDriver.create({
-            instanceId,
-            displayName,
-            accentColor,
-            environment,
-            enabled,
-            config,
-          }),
-        ),
-      ),
+      loadModule: () => import("./adapter.ts"),
+      create: ({ AcpRegistryAdapterDriver }) =>
+        AcpRegistryAdapterDriver.create({
+          instanceId,
+          displayName,
+          accentColor,
+          environment,
+          enabled,
+          config,
+        }),
     });
     const readinessInput = {
       ...identity,

@@ -203,27 +203,25 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       hasNeedsOwnTurn: true,
       getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-      load: Effect.promise(() => import("../../orchestration-v2/Adapters/ClaudeAdapter.ts")).pipe(
-        Effect.flatMap(({ createClaudeAdapter }) =>
-          createClaudeAdapter(
-            {
-              instanceId,
-              displayName,
-              accentColor,
-              environment,
-              enabled,
-              config,
-            },
-            {
-              scopedLimitNames,
-              onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-              onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
-              modelCatalog,
-              routeModelCatalog: modelRoutes.route,
-            },
-          ),
+      loadModule: () => import("../../orchestration-v2/Adapters/ClaudeAdapter.ts"),
+      create: ({ createClaudeAdapter }) =>
+        createClaudeAdapter(
+          {
+            instanceId,
+            displayName,
+            accentColor,
+            environment,
+            enabled,
+            config,
+          },
+          {
+            scopedLimitNames,
+            onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+            onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
+            modelCatalog,
+            routeModelCatalog: modelRoutes.route,
+          },
         ),
-      ),
     });
     const textGeneration = yield* makeClaudeTextGeneration(
       effectiveConfig,

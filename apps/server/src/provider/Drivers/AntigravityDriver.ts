@@ -1197,14 +1197,15 @@ export const AntigravityDriver: ProviderDriver<
           })),
         ),
       planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
-      load: Effect.gen(function* () {
-        const [{ makeAntigravityAdapter }, { makeAcpNativeLoggerFactory }] = yield* Effect.all(
-          [
-            Effect.promise(() => import("../../orchestration-v2/Adapters/AntigravityAdapter.ts")),
-            Effect.promise(() => import("@t3tools/provider-acp/server/nativeLogging")),
-          ],
-          { concurrency: "unbounded" },
-        );
+      loadModule: () =>
+        Promise.all([
+          import("../../orchestration-v2/Adapters/AntigravityAdapter.ts"),
+          import("@t3tools/provider-acp/server/nativeLogging"),
+        ]),
+      create: Effect.fn("AntigravityDriver.createAdapter")(function* ([
+        { makeAntigravityAdapter },
+        { makeAcpNativeLoggerFactory },
+      ]) {
         const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
         return yield* makeAntigravityAdapter({
           instanceId,

@@ -127,18 +127,16 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       driver: DRIVER_KIND,
       getCapabilities: () => Effect.succeed(PiProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-      load: Effect.promise(() => import("./adapter.ts")).pipe(
-        Effect.flatMap(({ PiAdapterDriver }) =>
-          PiAdapterDriver.create({
-            instanceId,
-            displayName,
-            accentColor,
-            environment,
-            enabled,
-            config,
-          }),
-        ),
-      ),
+      loadModule: () => import("./adapter.ts"),
+      create: ({ PiAdapterDriver }) =>
+        PiAdapterDriver.create({
+          instanceId,
+          displayName,
+          accentColor,
+          environment,
+          enabled,
+          config,
+        }),
     });
     const textGeneration = yield* makeLazyProviderTextGeneration({
       driver: DRIVER_KIND,

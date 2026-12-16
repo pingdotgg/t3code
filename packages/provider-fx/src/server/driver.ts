@@ -176,22 +176,20 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       driver: FX_DRIVER_KIND,
       getCapabilities: () => Effect.succeed(FxProviderCapabilities),
       planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
-      load: Effect.promise(() => import("./adapter.ts")).pipe(
-        Effect.flatMap(({ makeFxAdapterDriver }) =>
-          makeFxAdapterDriver((cwd) =>
-            readFxDefaultChoice(effectiveConfig, processEnv, cwd).pipe(
-              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-            ),
-          ).create({
-            instanceId,
-            displayName,
-            accentColor,
-            environment,
-            enabled,
-            config: effectiveConfig,
-          }),
-        ),
-      ),
+      loadModule: () => import("./adapter.ts"),
+      create: ({ makeFxAdapterDriver }) =>
+        makeFxAdapterDriver((cwd) =>
+          readFxDefaultChoice(effectiveConfig, processEnv, cwd).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          ),
+        ).create({
+          instanceId,
+          displayName,
+          accentColor,
+          environment,
+          enabled,
+          config: effectiveConfig,
+        }),
     });
 
     return {

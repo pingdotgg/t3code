@@ -213,28 +213,26 @@ export const MuseDriver: ProviderDriver<
       driver: DRIVER_KIND,
       getCapabilities: () => Effect.succeed(MuseProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-      load: Effect.promise(() => import("./adapter.ts")).pipe(
-        Effect.flatMap(({ makeMuseAdapter }) =>
-          makeMuseAdapter({
-            instanceId,
-            settings: effectiveConfig,
-            environment: processEnvironment,
-            modelCatalog,
-            ...(eventLoggers.native ? { nativeEventLogger: eventLoggers.native } : {}),
-            continuationRequests,
-            onUsageLimits: (report) =>
-              usagePermit.withPermits(1)(
-                Effect.gen(function* () {
-                  const previous = yield* Ref.get(latestUsage);
-                  if (previous && Date.parse(report.checkedAt) < Date.parse(previous.checkedAt))
-                    return;
-                  yield* Ref.set(latestUsage, report);
-                  yield* snapshot.applyUsageLimits({ ...report, complete: true });
-                }),
-              ),
-          }),
-        ),
-      ),
+      loadModule: () => import("./adapter.ts"),
+      create: ({ makeMuseAdapter }) =>
+        makeMuseAdapter({
+          instanceId,
+          settings: effectiveConfig,
+          environment: processEnvironment,
+          modelCatalog,
+          ...(eventLoggers.native ? { nativeEventLogger: eventLoggers.native } : {}),
+          continuationRequests,
+          onUsageLimits: (report) =>
+            usagePermit.withPermits(1)(
+              Effect.gen(function* () {
+                const previous = yield* Ref.get(latestUsage);
+                if (previous && Date.parse(report.checkedAt) < Date.parse(previous.checkedAt))
+                  return;
+                yield* Ref.set(latestUsage, report);
+                yield* snapshot.applyUsageLimits({ ...report, complete: true });
+              }),
+            ),
+        }),
     });
     const textGeneration = yield* makeLazyProviderTextGeneration({
       driver: DRIVER_KIND,

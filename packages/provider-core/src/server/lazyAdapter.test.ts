@@ -11,6 +11,7 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 
@@ -141,23 +142,25 @@ const OPEN_INPUT: ProviderAdapterOpenSessionInput = {
   },
 };
 
-it.effect(
-  "loads the adapter once on first openSession, retries failed loads, and cleans up scopes",
-  () =>
-    Effect.gen(function* () {
-      const ownerScope = yield* Scope.make();
-      let loadAttempts = 0;
-      let shouldFail = true;
-      const finalized: Array<string> = [];
-      const openedLabels: Array<string> = [];
+it.effect("shares a pending preload with a send, retries failed loads, and cleans up scopes", () =>
+  Effect.gen(function* () {
+    const ownerScope = yield* Scope.make();
+    let loadAttempts = 0;
+    let imports = 0;
+    const coldImport = Promise.withResolvers<void>();
+    let shouldFail = true;
+    const finalized: Array<string> = [];
+    const openedLabels: Array<string> = [];
 
-      const adapter = yield* makeLazyProviderAdapter({
-        instanceId: INSTANCE_ID,
-        driver: DRIVER,
-        hasNeedsOwnTurn: true,
-        getCapabilities: () => Effect.succeed(CAPABILITIES),
-        planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-        load: Effect.gen(function* () {
+    const adapter = yield* makeLazyProviderAdapter({
+      instanceId: INSTANCE_ID,
+      driver: DRIVER,
+      hasNeedsOwnTurn: true,
+      getCapabilities: () => Effect.succeed(CAPABILITIES),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => (++imports === 1 ? coldImport.promise : Promise.resolve()),
+      create: () =>
+        Effect.gen(function* () {
           loadAttempts += 1;
           const attempt = loadAttempts;
           const dep = yield* TestDependency;
@@ -168,7 +171,7 @@ it.effect(
           );
           if (shouldFail) {
             shouldFail = false;
-            return yield* Effect.die(new Error("Cannot find module"));
+            return yield* Effect.fail("construction failed" as const);
           }
           return ProviderAdapter.of({
             instanceId: INSTANCE_ID,
@@ -183,63 +186,84 @@ it.effect(
               }),
           });
         }),
-      }).pipe(
-        Effect.provideService(TestDependency, { label: "captured-service" }),
-        Scope.provide(ownerScope),
-      );
+    }).pipe(
+      Effect.provideService(TestDependency, { label: "captured-service" }),
+      Scope.provide(ownerScope),
+    );
 
-      assert.deepStrictEqual(yield* adapter.getCapabilities(), CAPABILITIES);
-      assert.deepStrictEqual(
-        yield* adapter.planSelectionTransition({
-          current: OPEN_INPUT.modelSelection,
-          target: OPEN_INPUT.modelSelection,
-          sessionCapabilities: CAPABILITIES,
-        }),
-        turnScopedSelectionTransition(),
-      );
-      assert.isFalse(
-        yield* adapter.needsOwnTurn!({
-          text: "/skill run",
-          providerThreadId: ProviderThreadId.make("pt-1"),
-        }),
-      );
-      assert.strictEqual(loadAttempts, 0);
+    assert.deepStrictEqual(yield* adapter.getCapabilities(), CAPABILITIES);
+    assert.deepStrictEqual(
+      yield* adapter.planSelectionTransition({
+        current: OPEN_INPUT.modelSelection,
+        target: OPEN_INPUT.modelSelection,
+        sessionCapabilities: CAPABILITIES,
+      }),
+      turnScopedSelectionTransition(),
+    );
+    assert.isFalse(
+      yield* adapter.needsOwnTurn!({
+        text: "/skill run",
+        providerThreadId: ProviderThreadId.make("pt-1"),
+      }),
+    );
+    assert.strictEqual(loadAttempts, 0);
 
-      const sessionScope1 = yield* Scope.make();
-      const firstExit = yield* Effect.exit(
-        adapter.openSession(OPEN_INPUT).pipe(Scope.provide(sessionScope1)),
-      );
-      yield* Scope.close(sessionScope1, Exit.void);
-      assert.strictEqual(
-        Exit.findErrorOption(firstExit).pipe(
-          Option.map((error) => error._tag),
-          Option.getOrNull,
-        ),
-        "ProviderAdapterOpenSessionError",
-      );
-      assert.strictEqual(loadAttempts, 1);
-      assert.deepStrictEqual(finalized, ["attempt-1"]);
+    assert.strictEqual(imports, 0);
+    yield* adapter.preload!;
+    yield* adapter.preload!;
+    assert.strictEqual(imports, 1);
+    assert.strictEqual(loadAttempts, 0);
+    const earlySend = yield* adapter
+      .openSession(OPEN_INPUT)
+      .pipe(Effect.scoped, Effect.exit, Effect.forkChild({ startImmediately: true }));
+    coldImport.reject(new Error("Cannot load module"));
+    const failedImport = yield* Fiber.join(earlySend);
+    assert.strictEqual(
+      Exit.findErrorOption(failedImport).pipe(
+        Option.map((error) => error._tag),
+        Option.getOrNull,
+      ),
+      "ProviderAdapterOpenSessionError",
+    );
+    assert.strictEqual(imports, 1);
+    assert.strictEqual(loadAttempts, 0);
 
-      const sessionScope2 = yield* Scope.make();
-      yield* Effect.all([adapter.openSession(OPEN_INPUT), adapter.openSession(OPEN_INPUT)], {
-        concurrency: "unbounded",
-      }).pipe(Scope.provide(sessionScope2));
-      yield* Scope.close(sessionScope2, Exit.void);
+    const sessionScope1 = yield* Scope.make();
+    const firstExit = yield* Effect.exit(
+      adapter.openSession(OPEN_INPUT).pipe(Scope.provide(sessionScope1)),
+    );
+    yield* Scope.close(sessionScope1, Exit.void);
+    assert.strictEqual(
+      Exit.findErrorOption(firstExit).pipe(
+        Option.map((error) => error._tag),
+        Option.getOrNull,
+      ),
+      "ProviderAdapterOpenSessionError",
+    );
+    assert.strictEqual(loadAttempts, 1);
+    assert.deepStrictEqual(finalized, ["attempt-1"]);
 
-      assert.strictEqual(loadAttempts, 2);
-      assert.deepStrictEqual(openedLabels, ["captured-service", "captured-service"]);
-      assert.deepStrictEqual(finalized, ["attempt-1"]);
+    const sessionScope2 = yield* Scope.make();
+    yield* Effect.all([adapter.openSession(OPEN_INPUT), adapter.openSession(OPEN_INPUT)], {
+      concurrency: "unbounded",
+    }).pipe(Scope.provide(sessionScope2));
+    yield* Scope.close(sessionScope2, Exit.void);
 
-      assert.isTrue(
-        yield* adapter.needsOwnTurn!({
-          text: "/skill run",
-          providerThreadId: ProviderThreadId.make("pt-1"),
-        }),
-      );
+    assert.strictEqual(imports, 2);
+    assert.strictEqual(loadAttempts, 2);
+    assert.deepStrictEqual(openedLabels, ["captured-service", "captured-service"]);
+    assert.deepStrictEqual(finalized, ["attempt-1"]);
 
-      yield* Scope.close(ownerScope, Exit.void);
-      assert.deepStrictEqual(finalized, ["attempt-1", "attempt-2"]);
-    }),
+    assert.isTrue(
+      yield* adapter.needsOwnTurn!({
+        text: "/skill run",
+        providerThreadId: ProviderThreadId.make("pt-1"),
+      }),
+    );
+
+    yield* Scope.close(ownerScope, Exit.void);
+    assert.deepStrictEqual(finalized, ["attempt-1", "attempt-2"]);
+  }),
 );
 
 it.effect(
@@ -327,16 +351,18 @@ it.effect("reads capabilities from the loaded adapter once it has loaded", () =>
       instanceId: INSTANCE_ID,
       driver: DRIVER,
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-      load: Effect.sync(() => {
-        loadAttempts += 1;
-        return ProviderAdapter.of({
-          instanceId: INSTANCE_ID,
-          driver: DRIVER,
-          getCapabilities: () => Effect.succeed(loadedCapabilities),
-          planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-          openSession: () => Effect.succeed({} as ProviderAdapterSessionRuntime),
-        });
-      }),
+      loadModule: () => Promise.resolve(),
+      create: () =>
+        Effect.sync(() => {
+          loadAttempts += 1;
+          return ProviderAdapter.of({
+            instanceId: INSTANCE_ID,
+            driver: DRIVER,
+            getCapabilities: () => Effect.succeed(loadedCapabilities),
+            planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+            openSession: () => Effect.succeed({} as ProviderAdapterSessionRuntime),
+          });
+        }),
     });
 
     assert.strictEqual(loadAttempts, 0);
@@ -346,21 +372,27 @@ it.effect("reads capabilities from the loaded adapter once it has loaded", () =>
 
     // Supplied capabilities only stand in until a session loads the adapter, which may learn
     // more from the live runtime (OpenCode's native goals come from the connected version).
+    let constructed = false;
     const withStatic = yield* makeLazyProviderAdapter({
       instanceId: INSTANCE_ID,
       driver: DRIVER,
       getCapabilities: () => Effect.succeed(CAPABILITIES),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-      load: Effect.succeed(
-        ProviderAdapter.of({
-          instanceId: INSTANCE_ID,
-          driver: DRIVER,
-          getCapabilities: () => Effect.succeed(loadedCapabilities),
-          planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-          openSession: () => Effect.succeed({} as ProviderAdapterSessionRuntime),
+      loadModule: () => Promise.resolve(),
+      create: () =>
+        Effect.sync(() => {
+          constructed = true;
+          return ProviderAdapter.of({
+            instanceId: INSTANCE_ID,
+            driver: DRIVER,
+            getCapabilities: () => Effect.succeed(loadedCapabilities),
+            planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+            openSession: () => Effect.succeed({} as ProviderAdapterSessionRuntime),
+          });
         }),
-      ),
     });
+    yield* withStatic.preload!;
+    assert.isFalse(constructed);
     assert.deepStrictEqual(yield* withStatic.getCapabilities(), CAPABILITIES);
     yield* withStatic.openSession(OPEN_INPUT);
     assert.deepStrictEqual(yield* withStatic.getCapabilities(), loadedCapabilities);

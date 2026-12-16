@@ -180,42 +180,41 @@ export const CursorDriver: ProviderDriver<
       driver: DRIVER_KIND,
       getCapabilities: () => Effect.succeed(CursorProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-      load: Effect.promise(() => import("./adapter.ts")).pipe(
-        Effect.flatMap(({ makeCursorAdapter }) =>
-          makeCursorAdapter({
-            instanceId,
-            environment: processEnv,
-            getModels: () => catalogModels,
-            getSdkModels: () => catalogSdkModels,
-          }),
-        ),
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          ...sdkRunner,
-          open: (input) =>
-            auth.requireApiKey.pipe(
-              Effect.flatMap((apiKey) =>
-                Effect.acquireRelease(
-                  sdkRunner
-                    .open({ ...input, options: { ...input.options, apiKey } })
-                    .pipe(
-                      Effect.flatMap((session) =>
-                        Effect.cached(session.close).pipe(
-                          Effect.map((close) => ({ ...session, close })),
+      loadModule: () => import("./adapter.ts"),
+      create: ({ makeCursorAdapter }) =>
+        makeCursorAdapter({
+          instanceId,
+          environment: processEnv,
+          getModels: () => catalogModels,
+          getSdkModels: () => catalogSdkModels,
+        }).pipe(
+          Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+            ...sdkRunner,
+            open: (input) =>
+              auth.requireApiKey.pipe(
+                Effect.flatMap((apiKey) =>
+                  Effect.acquireRelease(
+                    sdkRunner
+                      .open({ ...input, options: { ...input.options, apiKey } })
+                      .pipe(
+                        Effect.flatMap((session) =>
+                          Effect.cached(session.close).pipe(
+                            Effect.map((close) => ({ ...session, close })),
+                          ),
                         ),
                       ),
-                    ),
-                  (session) => session.close.pipe(Effect.ignore),
+                    (session) => session.close.pipe(Effect.ignore),
+                  ),
+                ),
+                auth.withAccess,
+                Effect.mapError((cause) =>
+                  isSdkRunnerError(cause)
+                    ? cause
+                    : new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "open", cause }),
                 ),
               ),
-              auth.withAccess,
-              Effect.mapError((cause) =>
-                isSdkRunnerError(cause)
-                  ? cause
-                  : new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "open", cause }),
-              ),
-            ),
-        }),
-      ),
+          }),
+        ),
     });
     const textGeneration = yield* makeLazyProviderTextGeneration({
       driver: DRIVER_KIND,

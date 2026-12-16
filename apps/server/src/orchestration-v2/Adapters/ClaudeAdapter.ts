@@ -2526,6 +2526,7 @@ export const makeClaudeQueryRunner = (
 
 export const makeLayerQueryRunner = (sdk: ClaudeAgentSdkBindings = {}) =>
   Layer.effect(ClaudeAgentSdkQueryRunner, makeClaudeQueryRunner(sdk));
+
 /** Thinking requires a new process. Clearing effort also requires one to reload user settings instead of model defaults. */
 function canApplyClaudeSelectionLive(
   live: CompiledClaudeModelSelection,

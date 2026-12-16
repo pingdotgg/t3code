@@ -300,27 +300,25 @@ export const CodexDriver: ProviderDriver<
       viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(loginChanged)),
       getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-      load: Effect.promise(() => import("../../orchestration-v2/Adapters/CodexAdapter.ts")).pipe(
-        Effect.flatMap(({ createCodexAdapter }) =>
-          createCodexAdapter(
-            {
-              instanceId,
-              displayName,
-              accentColor,
-              environment,
-              enabled,
-              config: homeConfig,
-            },
-            {
-              onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-              models: Effect.suspend(() => snapshot.getSnapshot).pipe(
-                Effect.map((value) => value.models),
-              ),
-              compatibility: installation.compatibility,
-            },
-          ),
+      loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
+      create: ({ createCodexAdapter }) =>
+        createCodexAdapter(
+          {
+            instanceId,
+            displayName,
+            accentColor,
+            environment,
+            enabled,
+            config: homeConfig,
+          },
+          {
+            onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+            models: Effect.suspend(() => snapshot.getSnapshot).pipe(
+              Effect.map((value) => value.models),
+            ),
+            compatibility: installation.compatibility,
+          },
         ),
-      ),
     });
 
     // Kick the TTL-gated manifest refresh in the background and classify with the in-memory

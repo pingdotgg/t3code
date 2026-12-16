@@ -186,6 +186,11 @@ function selectOpenCodeRuntimeAdapter(input: {
   return {
     instanceId: input.v1.instanceId,
     driver: DRIVER_KIND,
+    preload: Effect.flatMap(input.probe.lastSuccess, (probed) =>
+      Option.isSome(probed)
+        ? ((probed.value.generation === "v2" ? input.v2 : input.v1).preload ?? Effect.void)
+        : Effect.void,
+    ),
     getCapabilities: Effect.fn("OpenCodeDriver.getCapabilities")(function* () {
       const probed = Option.getOrUndefined(yield* input.probe.lastSuccess);
       const adapter = yield* pick(Effect.succeed(probed));
@@ -377,18 +382,16 @@ export const OpenCodeDriver: ProviderDriver<
       driver: DRIVER_KIND,
       getCapabilities: () => Effect.succeed(OpenCodeProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-      load: Effect.promise(() => import("./adapter.ts")).pipe(
-        Effect.flatMap(({ OpenCodeAdapterDriver }) =>
-          OpenCodeAdapterDriver.create({
-            instanceId,
-            displayName,
-            accentColor,
-            environment,
-            enabled,
-            config: effectiveConfig,
-          }),
-        ),
-      ),
+      loadModule: () => import("./adapter.ts"),
+      create: ({ OpenCodeAdapterDriver }) =>
+        OpenCodeAdapterDriver.create({
+          instanceId,
+          displayName,
+          accentColor,
+          environment,
+          enabled,
+          config: effectiveConfig,
+        }),
     });
     const openCode2Server = yield* OpenCode2Server.make({
       binaryPath: effectiveConfig.binaryPath,
@@ -419,13 +422,11 @@ export const OpenCodeDriver: ProviderDriver<
       driver: DRIVER_KIND,
       getCapabilities: () => Effect.succeed(OpenCode2ProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-      load: Effect.promise(() => import("./v2/adapter.ts")).pipe(
-        Effect.flatMap(({ make }) =>
-          make(instanceId).pipe(
-            Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
-          ),
+      loadModule: () => import("./v2/adapter.ts"),
+      create: ({ make }) =>
+        make(instanceId).pipe(
+          Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
         ),
-      ),
     });
     const orchestrationAdapter = selectOpenCodeRuntimeAdapter({
       probe: runtimeProbe,

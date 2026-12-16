@@ -137,20 +137,18 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       driver: DRIVER_KIND,
       getCapabilities: () => Effect.succeed(KiroProviderCapabilities),
       planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
-      load: Effect.promise(() => import("./adapter.ts")).pipe(
-        Effect.flatMap(({ makeKiroAdapterDriver }) =>
-          makeKiroAdapterDriver(
-            snapshot.getSnapshot.pipe(Effect.map((current) => kiroDefaultModelId(current.models))),
-          ).create({
-            instanceId,
-            displayName,
-            accentColor,
-            environment,
-            enabled,
-            config: effectiveConfig,
-          }),
-        ),
-      ),
+      loadModule: () => import("./adapter.ts"),
+      create: ({ makeKiroAdapterDriver }) =>
+        makeKiroAdapterDriver(
+          snapshot.getSnapshot.pipe(Effect.map((current) => kiroDefaultModelId(current.models))),
+        ).create({
+          instanceId,
+          displayName,
+          accentColor,
+          environment,
+          enabled,
+          config: effectiveConfig,
+        }),
     });
 
     return {

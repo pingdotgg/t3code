@@ -35,7 +35,7 @@ const failOnDefect = Effect.catchDefect((cause) =>
   Effect.fail(new ProviderModuleLoadError({ cause })),
 );
 
-export interface LazyProviderAdapterOptions<E, R> {
+export interface LazyProviderAdapterOptions<Module, E, R> {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly checksVersionAtHandshake?: boolean;
@@ -53,26 +53,52 @@ export interface LazyProviderAdapterOptions<E, R> {
     input: ProviderSelectionTransitionInput,
   ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterError>;
   readonly hasNeedsOwnTurn?: boolean;
-  readonly load: Effect.Effect<ProviderAdapter["Service"], E, R | Scope.Scope>;
+  readonly loadModule: () => Promise<Module>;
+  readonly create: (
+    module: Module,
+  ) => Effect.Effect<ProviderAdapter["Service"], E, R | Scope.Scope>;
 }
 
 /**
- * Defers importing and constructing a provider's orchestration adapter until its
- * first `openSession` call, keeping capabilities and transition planning cheap at boot.
+ * A viewer can start the import. Only a session or a capability read without
+ * a static answer can construct the adapter.
  */
-export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(function* <E, R>(
-  options: LazyProviderAdapterOptions<E, R>,
-) {
+export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(function* <
+  Module,
+  E,
+  R,
+>(options: LazyProviderAdapterOptions<Module, E, R>) {
   const ownerScope = yield* Effect.scope;
   const services = yield* Effect.context<R>();
   let loaded: ProviderAdapter["Service"] | undefined;
+
+  // A send can arrive while the import is pending. Only the module is safe to
+  // prepare on a read, since construction can touch the provider's home directory.
+  let modulePromise: Promise<Module> | undefined;
+  const loadModule = Effect.tryPromise({
+    try: () =>
+      (modulePromise ??= options.loadModule().catch((cause) => {
+        modulePromise = undefined;
+        throw cause;
+      })),
+    catch: (cause) => new ProviderModuleLoadError({ cause }),
+  });
+  const preload = Effect.suspend(() =>
+    modulePromise
+      ? Effect.void
+      : loadModule.pipe(
+          Effect.ignore,
+          Effect.forkIn(ownerScope, { startImmediately: true }),
+          Effect.asVoid,
+        ),
+  );
 
   const cache = yield* Cache.makeWith(
     (_key: "adapter") =>
       Effect.gen(function* () {
         const scope = yield* Scope.fork(ownerScope);
-        const adapter = yield* options.load.pipe(
-          failOnDefect,
+        const adapter = yield* loadModule.pipe(
+          Effect.flatMap(options.create),
           Scope.provide(scope),
           Effect.provide(services),
           Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
@@ -89,6 +115,7 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
 
   return ProviderAdapter.of({
     instanceId: options.instanceId,
+    preload,
     driver: options.driver,
     ...(options.checksVersionAtHandshake === undefined
       ? {}

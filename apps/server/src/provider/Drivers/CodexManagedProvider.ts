@@ -353,15 +353,13 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     viewedIdlePolicy: codexViewedIdlePolicy,
     getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-    load: Effect.promise(() => import("../../orchestration-v2/Adapters/CodexAdapter.ts")).pipe(
-      Effect.flatMap(({ createCodexAdapter }) =>
-        createCodexAdapter(input, {
-          onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-          models,
-          resolveRuntime: runtime.resolve,
-        }),
-      ),
-    ),
+    loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
+    create: ({ createCodexAdapter }) =>
+      createCodexAdapter(input, {
+        onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+        models,
+        resolveRuntime: runtime.resolve,
+      }),
   });
   const nativeGeneration = yield* makeCodexTextGeneration(
     config,
