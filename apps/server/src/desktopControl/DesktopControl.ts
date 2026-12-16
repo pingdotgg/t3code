@@ -230,7 +230,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 const decodeInfo = Schema.decodeUnknownEffect(Schema.fromJsonString(HelperInfo));
 const decodeAct = Schema.decodeUnknownEffect(Schema.fromJsonString(HelperActOutput));
 
-export const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
+const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const runner = yield* ProcessRunner.ProcessRunner;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

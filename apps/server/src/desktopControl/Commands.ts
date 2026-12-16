@@ -37,9 +37,9 @@ export type ParseResult =
   | { readonly ok: true; readonly lines: ReadonlyArray<ParsedLine> }
   | { readonly ok: false; readonly line: number; readonly reason: string };
 
-export const MAX_LINES = 50;
-export const MAX_TEXT = 2000;
-export const MAX_WAIT_SECONDS = 10;
+const MAX_LINES = 50;
+const MAX_TEXT = 2000;
+const MAX_WAIT_SECONDS = 10;
 const MAX_SCROLL = 50;
 const DEFAULT_SCROLL = 5;
 
@@ -143,8 +143,6 @@ const MODIFIER_FLAGS: Readonly<Record<string, number>> = {
   option: 0x80000,
   fn: 0x800000,
 };
-
-export const RETURN_KEY_CODE = KEY_CODES.return!;
 
 type Field =
   | { readonly ok: true; readonly value: number }
