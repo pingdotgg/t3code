@@ -190,6 +190,22 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["make: *** [Makefile:2: all] Error 1", "Makefile:2"],
+    ["make: [Makefile:2: all] Error 1 (ignored)", "Makefile:2"],
+    ["make: *** [Makefile:3: all] Segmentation fault (core dumped)", "Makefile:3"],
+    ["make: *** [rules.mk:7: out/app] Error 2", "rules.mk:7"],
+  ])("opens the makefile of the GNU Make recipe failure %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line).filter((match) => match.start === start)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("leaves the makefile of a sub-make's recipe failure unlinked", () => {
+    expect(extractTerminalLinks("make[1]: *** [Makefile:2: all] Error 1")).toEqual([]);
+  });
+
+  it.each([
     ["In deploy.sh line 3:", "deploy.sh", "deploy.sh:3"],
     ["In install.bash line 12:", "install.bash", "install.bash:12"],
   ])("opens the file of the ShellCheck finding %j at its line", (line, path, text) => {
