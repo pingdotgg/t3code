@@ -125,6 +125,14 @@ describe("composer list indentation", () => {
     expect(applyEdit(value, edit)).toBe(expected);
   });
 
+  // regression: #57698 a selection is tokenized once, unless an edit makes or unmakes a chip
+  it("rereads the chips when moving a line turns the next one into chip text", () => {
+    // Without its tab the first item is no longer code, so `$$y ... $$a` closes around the second.
+    const value = '$$y\n\t1) @"file\n    09. x $$a\n-\tname" ';
+    const edit = listOutdentForTab(value, 0, value.length)!;
+    expect(applyEdit(value, edit)).toBe('$$y\n1) @"file\n    09. x $$a\n-\tname" ');
+  });
+
   // regression: children follow their parent's content column when renumbering widens it
   it("keeps the selected children nested when Shift+Tab renumbers their parent to 10", () => {
     const value = "9. a\n   1. b\n      - c";

@@ -119,7 +119,7 @@ function renumberFollowingItems(
   value: string,
   afterLineEnd: number,
   marker: Extract<ListMarker, { kind: "ordered" }>,
-  tokens: ReturnType<typeof inlineTokenRanges>,
+  tokens: InlineTokenRanges,
   startExpected = Number.parseInt(marker.numberText, 10) + 2,
 ): { end: number; text: string } | null {
   const baseWidth = indentWidth(marker.indent);
@@ -191,7 +191,19 @@ function renumberFollowingItems(
   return parts.length === 0 ? null : { end: copiedUntil, text: parts.join("") };
 }
 
-function inlineTokenRanges(value: string): Array<{ start: number; end: number }> {
+type InlineTokenRanges = Array<{ start: number; end: number }>;
+
+/** State one selection edit carries from line to line, in the offsets of the text so far. */
+interface SelectionPass {
+  tokens: InlineTokenRanges;
+  /**
+   * Where the last indented line's search for a sibling above began and ended. A later line of
+   * the same width that climbs to that line would repeat the search and end at the same place.
+   */
+  indented?: { lineStart: number; width: number; sibling: ParsedListMarker | null };
+}
+
+function inlineTokenRanges(value: string): InlineTokenRanges {
   const ranges: Array<{ start: number; end: number }> = [];
   let offset = 0;
   for (const segment of splitPromptIntoComposerSegments(value)) {
@@ -202,10 +214,7 @@ function inlineTokenRanges(value: string): Array<{ start: number; end: number }>
   return ranges;
 }
 
-function isInsideInlineToken(
-  tokens: ReturnType<typeof inlineTokenRanges>,
-  cursor: number,
-): boolean {
+function isInsideInlineToken(tokens: InlineTokenRanges, cursor: number): boolean {
   return tokens.some((range) => cursor > range.start && cursor < range.end);
 }
 
@@ -219,8 +228,8 @@ function currentLine(value: string, cursor: number): { start: number; end: numbe
 function* listMarkersAbove(
   value: string,
   lineStart: number,
-  tokens: ReturnType<typeof inlineTokenRanges>,
-): Generator<ParsedListMarker> {
+  tokens: InlineTokenRanges,
+): Generator<ParsedListMarker & { lineStart: number }> {
   let tokenIndex = tokens.length - 1;
   while (lineStart > 0) {
     const lineEnd = lineStart - 1;
@@ -233,7 +242,7 @@ function* listMarkersAbove(
     }
     const parsed = parseListMarker(value.slice(lineStart, lineEnd));
     if (!parsed) return;
-    yield parsed;
+    yield { ...parsed, lineStart };
   }
 }
 
@@ -241,7 +250,7 @@ function parentMarker(
   value: string,
   lineStart: number,
   marker: ListMarker,
-  tokens: ReturnType<typeof inlineTokenRanges>,
+  tokens: InlineTokenRanges,
 ): ListMarker | null {
   const width = indentWidth(marker.indent);
   for (const above of listMarkersAbove(value, lineStart, tokens)) {
@@ -318,10 +327,13 @@ function isValidRange(value: string, start: number, end: number): boolean {
   );
 }
 
-function lineStartAt(value: string, index: number): number {
-  let start = 0;
-  for (let line = 0; line < index; line += 1) start = value.indexOf("\n", start) + 1;
-  return start;
+function lineStarts(value: string): number[] {
+  const starts = [0];
+  for (let lineBreak = value.indexOf("\n"); lineBreak !== -1;) {
+    starts.push(lineBreak + 1);
+    lineBreak = value.indexOf("\n", lineBreak + 1);
+  }
+  return starts;
 }
 
 // Applies a one-line edit to every list line the selection touches, as a single edit. A line
@@ -332,9 +344,11 @@ function editSelectedLines(
   value: string,
   start: number,
   end: number,
-  editLine: (value: string, cursor: number) => ComposerListEdit | null,
+  editLine: (value: string, cursor: number, pass: SelectionPass) => ComposerListEdit | null,
+  rereadChips = false,
 ): ComposerListEdit | null {
   const tokens = inlineTokenRanges(value);
+  const pass: SelectionPass = { tokens };
   const roots: Array<{ index: number; width: number }> = [];
   const children: Array<{ index: number; width: number; parent: number; root: number }> = [];
   const open: Array<{ index: number; width: number; root: number }> = [];
@@ -367,6 +381,46 @@ function editSelectedLines(
     lineStart = nextBreak + 1;
   }
   let next = value;
+  // The draft is tokenized and split into lines once; each edit then moves the line starts and
+  // chips after it, so the cost of one line's edit does not grow with the selection.
+  const originalStarts = lineStarts(value);
+  const starts = originalStarts.slice();
+  const lineEndAt = (index: number) => (starts[index + 1] ?? next.length + 1) - 1;
+  // Edits rewrite only the indent and number that open a line, so a chip keeps its distance
+  // from the end of the line it starts on and of the line it ends on.
+  let tokenLine = 0;
+  const lineOf = (offset: number) => {
+    while ((starts[tokenLine + 1] ?? Infinity) <= offset) tokenLine += 1;
+    return tokenLine;
+  };
+  const anchors = (rereadChips ? [] : tokens).map((token) => {
+    const startLine = lineOf(token.start);
+    const endLine = lineOf(token.end - 1);
+    return {
+      token,
+      startLine,
+      startFromEnd: lineEndAt(startLine) - token.start,
+      endLine,
+      endFromEnd: lineEndAt(endLine) - token.end,
+    };
+  });
+  // `start` lies on line `index`, and no edit adds or removes a line.
+  const replace = (index: number, start: number, end: number, replacement: string) => {
+    next = next.slice(0, start) + replacement + next.slice(end);
+    if (rereadChips) pass.tokens = inlineTokenRanges(next);
+    if (rereadChips || (pass.indented && start < pass.indented.lineStart)) delete pass.indented;
+    let line = index + 1;
+    for (let lineBreak = replacement.indexOf("\n"); lineBreak !== -1; line += 1) {
+      starts[line] = start + lineBreak + 1;
+      lineBreak = replacement.indexOf("\n", lineBreak + 1);
+    }
+    const delta = replacement.length - (end - start);
+    for (; line < starts.length; line += 1) starts[line]! += delta;
+    for (const anchor of anchors) {
+      anchor.token.start = lineEndAt(anchor.startLine) - anchor.startFromEnd;
+      anchor.token.end = lineEndAt(anchor.endLine) - anchor.endFromEnd;
+    }
+  };
   const shifts = new Map<number, number>();
   // Children follow their parent's content column, which moves further than its indent when
   // renumbering widens or narrows the marker (9. -> 10.).
@@ -375,13 +429,11 @@ function editSelectedLines(
   // Shifts are measured from the original text, where children's widths were recorded, because
   // an earlier edit can already have moved a line by renumbering its siblings.
   const shiftAt = (index: number) =>
-    contentColumnAt(next, lineStartAt(next, index)) -
-    contentColumnAt(value, lineStartAt(value, index));
+    contentColumnAt(next, starts[index]!) - contentColumnAt(value, originalStarts[index]!);
   const editAt = (index: number) => {
-    const lineStart = lineStartAt(next, index);
-    const edit = editLine(next, lineStart);
+    const edit = editLine(next, starts[index]!, pass);
     if (!edit) return;
-    next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
+    replace(index, edit.start, edit.end, edit.replacement);
     shifts.set(index, shiftAt(index));
   };
   const moveChild = (child: (typeof children)[number]) => {
@@ -394,12 +446,10 @@ function editSelectedLines(
       shifts.set(child.index, 0);
       return;
     }
-    const lineStart = lineStartAt(next, child.index);
-    const indentEnd = lineStart + (next.slice(lineStart).match(/^[ \t]*/)?.[0].length ?? 0);
-    next =
-      next.slice(0, lineStart) +
-      " ".repeat(Math.max(0, child.width + shift)) +
-      next.slice(indentEnd);
+    const lineStart = starts[child.index]!;
+    let indentEnd = lineStart;
+    while (next[indentEnd] === " " || next[indentEnd] === "\t") indentEnd += 1;
+    replace(child.index, lineStart, indentEnd, " ".repeat(Math.max(0, child.width + shift)));
     // Tab padding after the marker can widen or narrow as the line moves, so descendants
     // follow this line's own content column rather than its parent's shift.
     shifts.set(child.index, shiftAt(child.index));
@@ -415,6 +465,17 @@ function editSelectedLines(
   }
   for (const child of children) if (!movedDeeper(child.root)) moveChild(child);
   if (next === value) return null;
+  // Moving a line can also make or unmake a chip, as when an outdent turns indented code into
+  // text and closes a `$$` block. Then each edit has to read the chips of the text before it.
+  if (!rereadChips) {
+    const reread = inlineTokenRanges(next);
+    const moved = reread.every(
+      (token, index) => token.start === tokens[index]?.start && token.end === tokens[index]?.end,
+    );
+    if (reread.length !== tokens.length || !moved) {
+      return editSelectedLines(value, start, end, editLine, true);
+    }
+  }
   let prefix = 0;
   while (prefix < value.length && value[prefix] === next[prefix]) prefix += 1;
   let suffix = 0;
@@ -425,9 +486,8 @@ function editSelectedLines(
   ) {
     suffix += 1;
   }
-  const endLineStart = lineStartAt(next, endLine);
-  const endLineBreak = next.indexOf("\n", endLineStart);
-  const endLineEnd = endLineBreak === -1 ? next.length : endLineBreak;
+  const endLineStart = starts[endLine]!;
+  const endLineEnd = lineEndAt(endLine);
   return {
     start: prefix,
     end: value.length - suffix,
@@ -458,61 +518,82 @@ export function listOutdentForTab(
   return outdentListLine(value, start);
 }
 
-function indentListLine(value: string, start: number): ComposerListEdit | null {
+function indentListLine(
+  value: string,
+  start: number,
+  pass?: SelectionPass,
+): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
   if (!parsed) return null;
-  const tokens = inlineTokenRanges(value);
+  const tokens = pass?.tokens ?? inlineTokenRanges(value);
   if (isInsideInlineToken(tokens, start)) return null;
   const { marker } = parsed;
   const width = indentWidth(marker.indent);
+  const searched = pass?.indented?.width === width ? pass.indented : undefined;
   let previousChild: ListMarker | undefined;
+  let sibling: ParsedListMarker | null = null;
   for (const above of listMarkersAbove(value, line.start, tokens)) {
     const aboveWidth = indentWidth(above.marker.indent);
     if (aboveWidth < width) break;
-    if (aboveWidth > width) {
-      if (!previousChild || aboveWidth < indentWidth(previousChild.indent)) {
-        previousChild = above.marker;
-      }
-      continue;
+    if (aboveWidth === width) {
+      sibling = above;
+      break;
     }
-    const indent =
-      previousChild?.indent ?? above.marker.indent + " ".repeat(above.contentColumn - aboveWidth);
-    const number = nestedNumber(marker, previousChild);
-    const replacedEnd = line.start + marker.indent.length + number.replacedLength;
-    const replacement = indent + number.text;
-    const cursorAfter =
-      start < replacedEnd
-        ? line.start + indent.length
-        : start - replacedEnd + line.start + replacement.length;
-    const renumbered =
-      marker.kind === "ordered"
-        ? renumberFollowingItems(
-            value,
-            line.end,
-            marker,
-            tokens,
-            Number.parseInt(marker.numberText, 10),
-          )
-        : null;
-    if (renumbered) {
-      return {
-        start: line.start,
-        end: renumbered.end,
-        replacement: replacement + value.slice(replacedEnd, line.end) + renumbered.text,
-        cursorAfter,
-      };
+    if (!previousChild || aboveWidth < indentWidth(previousChild.indent)) {
+      previousChild = above.marker;
     }
-    return { start: line.start, end: replacedEnd, replacement, cursorAfter };
+    // The line that search started from was moved no deeper than any line above it, so the
+    // previous child is already found and only the search's own result is left to take.
+    if (above.lineStart === searched?.lineStart) {
+      sibling = searched.sibling;
+      break;
+    }
   }
-  return { start: line.start, end: line.start, replacement: "  ", cursorAfter: start + 2 };
+  if (pass) pass.indented = { lineStart: line.start, width, sibling };
+  if (!sibling) {
+    return { start: line.start, end: line.start, replacement: "  ", cursorAfter: start + 2 };
+  }
+  const indent =
+    previousChild?.indent ??
+    sibling.marker.indent + " ".repeat(sibling.contentColumn - indentWidth(sibling.marker.indent));
+  const number = nestedNumber(marker, previousChild);
+  const replacedEnd = line.start + marker.indent.length + number.replacedLength;
+  const replacement = indent + number.text;
+  const cursorAfter =
+    start < replacedEnd
+      ? line.start + indent.length
+      : start - replacedEnd + line.start + replacement.length;
+  const renumbered =
+    marker.kind === "ordered"
+      ? renumberFollowingItems(
+          value,
+          line.end,
+          marker,
+          tokens,
+          Number.parseInt(marker.numberText, 10),
+        )
+      : null;
+  if (renumbered) {
+    return {
+      start: line.start,
+      end: renumbered.end,
+      replacement: replacement + value.slice(replacedEnd, line.end) + renumbered.text,
+      cursorAfter,
+    };
+  }
+  return { start: line.start, end: replacedEnd, replacement, cursorAfter };
 }
 
-function outdentListLine(value: string, start: number): ComposerListEdit | null {
+function outdentListLine(
+  value: string,
+  start: number,
+  pass?: SelectionPass,
+): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
   if (!parsed?.marker.indent) return null;
-  const tokens = inlineTokenRanges(value);
+  const tokens = pass?.tokens ?? inlineTokenRanges(value);
   if (isInsideInlineToken(tokens, start)) return null;
   const { marker } = parsed;
   const parent = parentMarker(value, line.start, marker, tokens);
