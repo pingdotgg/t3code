@@ -57,8 +57,9 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 - CLI authorization, desired exposure, and a running connector have separate lifetimes: linking can
   record intent while stopped, and logout revokes cloud credentials without uninstalling the
   background service.
-- Normal CLI shutdown releases its paid tunnel while keeping the hostname reservation and allocation
-  record (so the environment shows offline rather than unauthorized). Client-installed links and
+- Normal CLI shutdown releases its paid tunnel and its DNS record while keeping the hostname
+  reservation and allocation record (so the environment shows offline rather than unauthorized).
+  Release frees the record because the zone caps DNS records; provisioning recreates it. Client-installed links and
   update handoffs retain the tunnel across shutdown so updates do not pay DNS/routing propagation
   delay.
 - Every allocation mutation bumps its `generation`. Unlink commits authorization revocation before
@@ -67,6 +68,9 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   ([`ManagedEndpointProvider.ts`](../../infra/relay/src/environments/ManagedEndpointProvider.ts)).
 - Idle tunnel reclamation deletes only tunnels whose host has registered recovery (and never
   unallocated orphans) so hosts that cannot self-heal are left alone.
+- When Cloudflare refuses a provision because the zone's DNS records or the account's tunnels are
+  full, the relay releases the recoverable endpoint whose tunnel has been down longest and retries.
+  Evictions mark the release on the claimed generation, so concurrent links never share a victim.
 
 ## Host requests
 
