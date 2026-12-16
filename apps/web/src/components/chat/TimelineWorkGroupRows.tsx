@@ -628,7 +628,9 @@ function LiveActivityContent({
         iconName ? (
           <span
             className={cn(
-              "flex size-4 items-center justify-center",
+              // A provider logo can carry an initials tab beside it, which a 16px square would crop.
+              "flex h-4 items-center justify-center",
+              iconNode ? "min-w-4" : "w-4",
               failed
                 ? failedToolIconClassName
                 : highlighted
