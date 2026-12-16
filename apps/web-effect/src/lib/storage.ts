@@ -45,6 +45,17 @@ const browserStorage = (area: Area): Storage | null => {
   }
 };
 
+/** Whether this page can read its local storage now; a browser can refuse it for a while. */
+export const localStorageReadable = (): boolean => {
+  if (typeof window === "undefined") return true;
+  try {
+    window.localStorage.getItem("");
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const readRaw = (key: string, area: Area = "local"): string | null => {
   try {
     return browserStorage(area)?.getItem(key) ?? null;

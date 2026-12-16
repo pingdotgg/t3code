@@ -9,6 +9,7 @@ import {
   followAgentSidebarRowLayout,
   followDefaultTheme,
   makeDeviceStores,
+  retryThemeRead,
 } from "./SettingsCoreApi.ts";
 
 const THEME_KEY = "t3code:default-theme-applied:v2:local";
@@ -102,5 +103,35 @@ it.live(
       const edited = Option.getOrThrow(yield* Stream.runHead(stores.clientSettings));
       assert.deepStrictEqual(edited.sidebarRowLayout, {});
       assert.isTrue(edited.sidebarRowLayoutSetAt > LAYOUT_SET_AT);
+    }).pipe(Effect.scoped),
+);
+
+it.live(
+  "a theme read that failed at startup is tried again on the next frame, as apps/web (#56652)",
+  () =>
+    Effect.gen(function* () {
+      yield* fresh({ "t3code:theme": "dark", "t3code:theme-appearance-mode": "dark" });
+      const getItem = Storage.prototype.getItem;
+      let failing = true;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          Storage.prototype.getItem = function (this: Storage, key: string) {
+            if (failing) throw new DOMException("Storage is busy", "SecurityError");
+            return getItem.call(this, key);
+          };
+        }),
+        () => Effect.sync(() => (Storage.prototype.getItem = getItem)),
+      );
+      const { themeRef, themeReadFailed } = yield* makeDeviceStores;
+      assert.isTrue(themeReadFailed);
+      assert.notStrictEqual((yield* SubscriptionRef.get(themeRef)).preference, "dark");
+      failing = false;
+      yield* retryThemeRead(themeRef);
+      const recovered = yield* SubscriptionRef.changes(themeRef).pipe(
+        Stream.filter((state) => state.preference === "dark"),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      assert.strictEqual(recovered.appearanceMode, "dark");
     }).pipe(Effect.scoped),
 );

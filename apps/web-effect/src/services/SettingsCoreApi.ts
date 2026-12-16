@@ -51,7 +51,12 @@ import {
   pendingAudioGrant,
   voiceAudioGrantSavedKey,
 } from "@t3tools/client-runtime/voice-input";
-import { storedJson, storedString, type StoredValue } from "../lib/storage.ts";
+import {
+  localStorageReadable,
+  storedJson,
+  storedString,
+  type StoredValue,
+} from "../lib/storage.ts";
 import { forgetSpeechPrewarm } from "./speechPrewarm.ts";
 import {
   errorMessage,
@@ -946,6 +951,7 @@ const saveClientSettings = (settings: ClientSettings): Effect.Effect<void> => {
 export const makeDeviceStores = Effect.gen(function* () {
   const client = yield* SubscriptionRef.make(yield* loadClientSettings);
   const device = yield* SubscriptionRef.make(readDevicePreferences());
+  const themeReadFailed = !localStorageReadable();
   const theme = yield* SubscriptionRef.make(readThemeState());
   return {
     clientSettings: SubscriptionRef.changes(client),
@@ -1016,6 +1022,8 @@ export const makeDeviceStores = Effect.gen(function* () {
       yield* SubscriptionRef.set(theme, next);
     }),
     themeRef: theme,
+    /** The startup read of the theme failed, so it fell back to the default. */
+    themeReadFailed,
   };
 });
 
@@ -1051,6 +1059,29 @@ const followEnvironmentThemes = Effect.fn("SettingsCoreApi.followEnvironmentThem
     ),
     Effect.forkScoped,
   );
+});
+
+/**
+ * apps/web: a theme read that failed at startup is tried once more on the next frame, unless the
+ * theme changed meanwhile. Missing preferences are valid and are not retried.
+ */
+export const retryThemeRead = Effect.fn("SettingsCoreApi.retryThemeRead")(function* (
+  theme: SubscriptionRef.SubscriptionRef<CoreThemeState>,
+) {
+  const initial = yield* SubscriptionRef.get(theme);
+  yield* nextFrame.pipe(
+    Effect.andThen(
+      SubscriptionRef.update(theme, (current) =>
+        current === initial ? readThemeState() : current,
+      ),
+    ),
+    Effect.forkScoped,
+  );
+});
+
+const nextFrame = Effect.callback<void>((resume) => {
+  const frame = requestAnimationFrame(() => resume(Effect.void));
+  return Effect.sync(() => cancelAnimationFrame(frame));
 });
 
 const readAppliedGeneration = (key: string): string | null => {
@@ -1175,7 +1206,8 @@ const environmentServerSettings = Effect.gen(function* () {
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
   const server = yield* ServerSettingsApi.ServerSettingsApi;
-  const { themeRef, ...stores } = yield* makeDeviceStores;
+  const { themeRef, themeReadFailed, ...stores } = yield* makeDeviceStores;
+  if (themeReadFailed) yield* retryThemeRead(themeRef);
   yield* followEnvironmentThemes(themeRef);
   yield* followDefaultTheme(themeRef, stores.updateThemeState);
   yield* followAgentSidebarRowLayout(yield* environmentServerSettings, stores);
