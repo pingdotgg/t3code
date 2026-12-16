@@ -23490,12 +23490,11 @@
   "37754749d1cd7e94": "Bot: mostrar ou ocultar",
   "e1a3bba97825de41": "O bot não pode usar esta pasta. Digite um caminho completo fora da pasta Nenhum projeto.",
   "b183aca91a8e39de": "Pasta onde o bot trabalha, em qualquer unidade. Deixe vazio para usar a pasta T3 home.",
-  "a0e318e6950e100a": "Redefinir o local do bot para o padrão",
-  "35fc80f8faaa2f24": "Local do bot",
   "3afbf5a8414c2943": "bot assistente local pasta diretório caminho unidade",
   "5a20ce87f1d5a3b3": ["Abrir o bot (", ["shortcut"], ")"],
-  "2bac26b8d2d195af": "Bot",
-  "a449b9aed355f5e7": "Mande uma mensagem ao bot",
   "da9f94b14e21abcb": [["count"], " na fila"],
-  "39e168c4c0b8e593": ["Fechar o bot (", ["shortcut"], ")"]
+  "39e168c4c0b8e593": ["Fechar o bot (", ["shortcut"], ")"],
+  "03bc8a7318d5c286": "Gerenciar ambientes",
+  "8e0d3ef2d381d5f3": "Pasta do bot",
+  "5b5f682b62b57c11": "Restaurar a pasta padrão do bot"
 }

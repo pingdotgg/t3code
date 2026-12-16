@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -13,6 +14,7 @@ import {
   botThreadId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   EnvironmentId,
+  isManagedSettingPath,
   ThreadId,
   type ServerConfig,
 } from "@t3tools/contracts";
@@ -35,6 +37,7 @@ import { LoadingScreen } from "../../components/LoadingScreen";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
 import { IconButton } from "../../components/ui/IconButton";
 import { Menu } from "../../components/ui/Menu";
 import {
@@ -45,10 +48,12 @@ import { useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { saveMobilePreferences } from "../../state/preferences";
 import { projectEnvironment } from "../../state/projects";
+import { serverEnvironment } from "../../state/server";
 import { useEnvironmentShellReadiness } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
+import { openSettings } from "../settings/settings-navigation";
 import { ComposerAutoFocusContext } from "../threads/ThreadComposer";
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
 import { InspectorContentScope } from "../threads/thread-inspector-preview";
@@ -59,17 +64,11 @@ const CLOSE_TIMING = { duration: 220, easing: Easing.in(Easing.cubic) };
 const DRAG_CLOSE_DISTANCE = 72;
 const DRAG_CLOSE_VELOCITY = 700;
 const BACKDROP_OPACITY = 0.35;
-/** How much of the screen below stays in view between the status bar and the sheet. */
-const SHEET_TOP_GAP = 8;
+const SHEET_TOP_GAP = 48;
 const HOST_BAR = { hostBar: true } as const;
 
 type BotSheetParams = { readonly environmentId: string; readonly threadId: string };
 
-/**
- * The bot conversation, slid up from the bottom over whatever screen was open. Every way out
- * (Back, the close button, a swipe down on the grabber or header) slides it down, then leaves
- * the route.
- */
 export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -103,6 +102,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
     [navigation, offset, height],
   );
 
+  const [tapBackdrop] = useState(() => Gesture.Tap().onStart(() => runOnJS(requestClose)()));
   const [dragDown] = useState(() =>
     Gesture.Pan()
       .activeOffsetY(8)
@@ -130,11 +130,9 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
 
   return (
     <View className="flex-1">
-      <Animated.View
-        pointerEvents="none"
-        className="absolute inset-0 bg-black"
-        style={backdropStyle}
-      />
+      <GestureDetector gesture={tapBackdrop}>
+        <Animated.View className="absolute inset-0 bg-black" style={backdropStyle} />
+      </GestureDetector>
       <Animated.View
         className="flex-1 overflow-hidden rounded-t-[28px] bg-screen"
         style={[{ marginTop: insets.top + SHEET_TOP_GAP }, sheetStyle]}
@@ -171,47 +169,99 @@ function BotSheetHeader(props: {
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const navigation = useNavigation();
   const { environments } = useEnvironments();
   const machines = environments.filter(
     (environment) => environment.entry.enabled && environment.serverConfig?.bot !== undefined,
   );
-  const machine =
-    environments.find((environment) => environment.environmentId === props.environmentId)?.label ??
-    props.environmentId;
-  const title = (
-    <Text numberOfLines={1} className="shrink text-sm font-t3-bold text-foreground">
-      {gt`Bot · ${{ machine }}`}
-    </Text>
+  const current = environments.find((entry) => entry.environmentId === props.environmentId);
+  const machine = current?.label ?? props.environmentId;
+  const config = current?.serverConfig;
+  const canUpdate = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(props.environmentId),
   );
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const messages = useMessages();
+  const editFolder = () => {
+    if (!config) return;
+    Dialog.prompt({
+      title: gt`Bot folder`,
+      message: gt`The folder the bot works in. Leave empty to use the default folder.`,
+      initialValue: config.settings.botDirectory,
+      placeholder: config.settings.botDirectory ? gt`Default folder` : config.bot?.workspaceRoot,
+      confirmText: gt`Save`,
+      onConfirm: async (value) => {
+        const botDirectory = value.trim();
+        if (botDirectory === config.settings.botDirectory) return;
+        const result = await updateSettings({
+          environmentId: props.environmentId,
+          input: { patch: { botDirectory } },
+        });
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          Dialog.alert(
+            gt`Could not save settings`,
+            errorDisplayMessage(squashAtomCommandFailure(result), messages),
+          );
+        }
+      },
+    });
+  };
   return (
-    <View className="h-12 flex-row items-center gap-2 border-b border-border-subtle pl-4 pr-1">
-      <SymbolView name="robot" size={16} tintColorClassName="accent-icon-muted" />
-      {machines.length > 1 ? (
-        <Menu
-          accessibilityLabel={gt`Choose the bot's machine`}
-          className="min-w-0 shrink"
-          actions={machines.map((environment) => ({
-            id: environment.environmentId,
+    <View className="min-h-12 flex-row items-center gap-2 border-b border-border-subtle pl-3 pr-1">
+      <Menu
+        accessibilityLabel={gt`Choose the bot's machine`}
+        className="min-w-0 shrink"
+        actions={[
+          ...machines.map((environment) => ({
+            id: JSON.stringify(environment.environmentId),
             title: environment.label,
-            state: environment.environmentId === props.environmentId ? "on" : "off",
-          }))}
-          onPressAction={({ nativeEvent }) =>
-            props.onSelectMachine(EnvironmentId.make(nativeEvent.event))
+            state:
+              environment.environmentId === props.environmentId
+                ? ("on" as const)
+                : ("off" as const),
+          })),
+          { id: "manage-environments", title: gt`Manage environments` },
+        ]}
+        onPressAction={({ nativeEvent }) => {
+          if (nativeEvent.event === "manage-environments") {
+            openSettings(navigation, "SettingsEnvironments");
+            return;
           }
+          const selected = machines.find(
+            (entry) => JSON.stringify(entry.environmentId) === nativeEvent.event,
+          );
+          if (selected) props.onSelectMachine(selected.environmentId);
+        }}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Choose the bot's machine`}
+          accessibilityValue={{ text: machine }}
+          className="min-h-[48px] min-w-0 flex-row items-center gap-1.5 active:opacity-70"
         >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Choose the bot's machine`}
-            className="min-w-0 flex-row items-center gap-1 active:opacity-70"
-          >
-            {title}
-            <SymbolView name="chevron.down" size={11} tintColorClassName="accent-icon-muted" />
-          </Pressable>
-        </Menu>
-      ) : (
-        title
-      )}
+          <SymbolView name="robot" size={16} tintColorClassName="accent-icon-muted" />
+          <Text className="text-sm text-foreground-muted">{gt`Machine`}</Text>
+          <Text numberOfLines={1} className="shrink text-sm font-t3-bold text-foreground">
+            {machine}
+          </Text>
+          <SymbolView name="chevron.down" size={12} tintColorClassName="accent-icon-muted" />
+        </Pressable>
+      </Menu>
       <View className="flex-1" />
+      <Pressable
+        accessibilityRole="button"
+        disabled={
+          !canUpdate ||
+          current?.connection.phase !== "connected" ||
+          !config ||
+          isManagedSettingPath(config.managedPolicy, "botDirectory")
+        }
+        onPress={editFolder}
+        className="min-h-[48px] flex-row items-center gap-1.5 px-1 active:opacity-70 disabled:opacity-50"
+      >
+        <SymbolView name="folder" size={16} tintColorClassName="accent-icon-muted" />
+        <Text className="text-sm font-t3-medium text-foreground">{gt`Bot folder`}</Text>
+      </Pressable>
       <IconButton icon="xmark" accessibilityLabel={gt`Close bot`} onPress={props.onClose} />
     </View>
   );

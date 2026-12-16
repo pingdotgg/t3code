@@ -23177,12 +23177,11 @@
   "37754749d1cd7e94": "Bot: Toggle",
   "e1a3bba97825de41": "The bot cannot use this folder. Enter a full path outside the No project folder.",
   "b183aca91a8e39de": "Folder the bot works in, on any drive. Leave empty to use the T3 home folder.",
-  "a0e318e6950e100a": "Reset bot location to default",
-  "35fc80f8faaa2f24": "Bot location",
   "3afbf5a8414c2943": "bot assistant location folder directory path drive",
   "5a20ce87f1d5a3b3": ["Open bot (", ["shortcut"], ")"],
-  "2bac26b8d2d195af": "Bot",
-  "a449b9aed355f5e7": "Message the bot",
   "da9f94b14e21abcb": [["count"], " queued"],
-  "39e168c4c0b8e593": ["Close bot (", ["shortcut"], ")"]
+  "39e168c4c0b8e593": ["Close bot (", ["shortcut"], ")"],
+  "03bc8a7318d5c286": "Manage environments",
+  "8e0d3ef2d381d5f3": "Bot folder",
+  "5b5f682b62b57c11": "Reset bot folder to default"
 }

@@ -14117,7 +14117,6 @@
   "e5e2176f7186dfa4": "Stäng boten",
   "8d7f717587d4fea0": "Öppna boten",
   "0cbf3fb2f9d45aad": "Bot",
-  "95255d850826cdb5": ["Bot · ", ["machine"]],
   "5ce81af614a59854": "Välj botens dator",
   "5dbdbf91e2cddabd": "Kunde inte starta boten",
   "c179aea432feccf4": "Ingen modell är tillgänglig på den här datorn.",
@@ -14125,5 +14124,5 @@
   "deb0bc25c872b03a": "Startar boten…",
   "8e0d3ef2d381d5f3": "Botens mapp",
   "4fc83d1c1f8d08dc": "Standardmapp",
-  "da9934970180e147": "Mappen som boten arbetar i. Lämna tomt för att använda standardmappen."
+  "a146667c98003bd7": "Mappen som boten arbetar i. Lämna tomt för att använda standardmappen."
 }

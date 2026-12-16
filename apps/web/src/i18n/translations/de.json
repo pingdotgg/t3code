@@ -23552,12 +23552,11 @@
   "37754749d1cd7e94": "Bot: Umschalten",
   "e1a3bba97825de41": "Der Bot kann diesen Ordner nicht verwenden. Gib einen vollständigen Pfad außerhalb des Ordners „Kein Projekt“ ein.",
   "b183aca91a8e39de": "Ordner, in dem der Bot arbeitet, auf einem beliebigen Laufwerk. Leer lassen, um den T3-Home-Ordner zu verwenden.",
-  "a0e318e6950e100a": "Bot-Speicherort auf Standard zurücksetzen",
-  "35fc80f8faaa2f24": "Bot-Speicherort",
   "3afbf5a8414c2943": "bot assistent speicherort ordner verzeichnis pfad laufwerk",
   "5a20ce87f1d5a3b3": ["Bot öffnen (", ["shortcut"], ")"],
-  "2bac26b8d2d195af": "Bot",
-  "a449b9aed355f5e7": "Dem Bot schreiben",
   "da9f94b14e21abcb": [["count"], " in der Warteschlange"],
-  "39e168c4c0b8e593": ["Bot schließen (", ["shortcut"], ")"]
+  "39e168c4c0b8e593": ["Bot schließen (", ["shortcut"], ")"],
+  "03bc8a7318d5c286": "Umgebungen verwalten",
+  "8e0d3ef2d381d5f3": "Bot-Ordner",
+  "5b5f682b62b57c11": "Bot-Ordner auf Standard zurücksetzen"
 }

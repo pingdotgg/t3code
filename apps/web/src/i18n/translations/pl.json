@@ -25164,12 +25164,11 @@
   "37754749d1cd7e94": "Bot: Przełącz",
   "e1a3bba97825de41": "Bot nie może używać tego folderu. Wpisz pełną ścieżkę poza folderem Brak projektu.",
   "b183aca91a8e39de": "Folder, w którym pracuje bot, na dowolnym dysku. Zostaw puste, aby użyć katalogu domowego T3.",
-  "a0e318e6950e100a": "Zresetuj lokalizację bota do domyślnej",
-  "35fc80f8faaa2f24": "Lokalizacja bota",
   "3afbf5a8414c2943": "bot asystent lokalizacja folder katalog ścieżka napęd",
   "5a20ce87f1d5a3b3": ["Otwórz bota (", ["shortcut"], ")"],
-  "2bac26b8d2d195af": "Bot",
-  "a449b9aed355f5e7": "Napisz do bota",
   "da9f94b14e21abcb": [["count"], " w kolejce"],
-  "39e168c4c0b8e593": ["Zamknij bota (", ["shortcut"], ")"]
+  "39e168c4c0b8e593": ["Zamknij bota (", ["shortcut"], ")"],
+  "03bc8a7318d5c286": "Zarządzaj środowiskami",
+  "8e0d3ef2d381d5f3": "Folder bota",
+  "5b5f682b62b57c11": "Przywróć domyślny folder bota"
 }

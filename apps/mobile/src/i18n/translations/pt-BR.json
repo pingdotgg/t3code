@@ -14244,7 +14244,6 @@
   "e5e2176f7186dfa4": "Fechar o bot",
   "8d7f717587d4fea0": "Abrir o bot",
   "0cbf3fb2f9d45aad": "Bot",
-  "95255d850826cdb5": ["Bot · ", ["machine"]],
   "5ce81af614a59854": "Escolher a máquina do bot",
   "5dbdbf91e2cddabd": "Não foi possível iniciar o bot",
   "c179aea432feccf4": "Nenhum modelo disponível nesta máquina.",
@@ -14252,5 +14251,5 @@
   "deb0bc25c872b03a": "Iniciando o bot…",
   "8e0d3ef2d381d5f3": "Pasta do bot",
   "4fc83d1c1f8d08dc": "Pasta padrão",
-  "da9934970180e147": "A pasta em que o bot trabalha. Deixe em branco para usar a pasta padrão."
+  "a146667c98003bd7": "A pasta em que o bot trabalha. Deixe em branco para usar a pasta padrão."
 }

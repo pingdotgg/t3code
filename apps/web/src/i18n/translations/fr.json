@@ -23589,12 +23589,11 @@
   "37754749d1cd7e94": "Bot : afficher/masquer",
   "e1a3bba97825de41": "Le bot ne peut pas utiliser ce dossier. Saisissez un chemin complet en dehors du dossier Aucun projet.",
   "b183aca91a8e39de": "Dossier dans lequel le bot travaille, sur n’importe quel disque. Laissez vide pour utiliser le dossier T3 home.",
-  "a0e318e6950e100a": "Réinitialiser l’emplacement du bot à la valeur par défaut",
-  "35fc80f8faaa2f24": "Emplacement du bot",
   "3afbf5a8414c2943": "bot assistant emplacement dossier répertoire chemin lecteur",
   "5a20ce87f1d5a3b3": ["Ouvrir le bot (", ["shortcut"], ")"],
-  "2bac26b8d2d195af": "Bot",
-  "a449b9aed355f5e7": "Écrire au bot",
   "da9f94b14e21abcb": [["count"], " en file d’attente"],
-  "39e168c4c0b8e593": ["Fermer le bot (", ["shortcut"], ")"]
+  "39e168c4c0b8e593": ["Fermer le bot (", ["shortcut"], ")"],
+  "03bc8a7318d5c286": "Gérer les environnements",
+  "8e0d3ef2d381d5f3": "Dossier du bot",
+  "5b5f682b62b57c11": "Rétablir le dossier par défaut du bot"
 }

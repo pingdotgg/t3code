@@ -23481,12 +23481,11 @@
   "37754749d1cd7e94": "Bot: mostrar u ocultar",
   "e1a3bba97825de41": "El bot no puede usar esta carpeta. Escribe una ruta completa fuera de la carpeta de Sin proyecto.",
   "b183aca91a8e39de": "Carpeta donde trabaja el bot, en cualquier unidad. Déjalo vacío para usar la carpeta de inicio de T3.",
-  "a0e318e6950e100a": "Restablecer la ubicación del bot al valor predeterminado",
-  "35fc80f8faaa2f24": "Ubicación del bot",
   "3afbf5a8414c2943": "bot asistente ubicación carpeta directorio ruta unidad",
   "5a20ce87f1d5a3b3": ["Abrir el bot (", ["shortcut"], ")"],
-  "2bac26b8d2d195af": "Bot",
-  "a449b9aed355f5e7": "Escribe al bot",
   "da9f94b14e21abcb": [["count"], " en cola"],
-  "39e168c4c0b8e593": ["Cerrar el bot (", ["shortcut"], ")"]
+  "39e168c4c0b8e593": ["Cerrar el bot (", ["shortcut"], ")"],
+  "03bc8a7318d5c286": "Gestionar entornos",
+  "8e0d3ef2d381d5f3": "Carpeta del bot",
+  "5b5f682b62b57c11": "Restablecer la carpeta predeterminada del bot"
 }

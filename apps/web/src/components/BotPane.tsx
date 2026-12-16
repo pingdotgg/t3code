@@ -6,7 +6,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { BotIcon, ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, FolderCogIcon, SettingsIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -22,7 +22,7 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import type { SideChatParentPanel } from "../lib/sideChatPane";
 import { cn } from "../lib/utils";
 import { requestWorkspaceFocus } from "../lib/workspaceFocus";
-import { botEnvironmentIdsAtom, botTargetAtom } from "../state/bot";
+import { botEnvironmentIdsAtom, botTargetAtom, botWorkspaceRootAtom } from "../state/bot";
 import { useQuietThreadShell } from "../state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "../state/environments";
 import { useThreadPopout } from "../threadPopoutStore";
@@ -35,7 +35,17 @@ import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { useBotPaneJoined } from "./sidebar/SidebarBotBand";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
-import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+  MenuSeparator,
+  MenuTrigger,
+} from "./ui/menu";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Spinner } from "./ui/spinner";
 
 /**
@@ -58,7 +68,7 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
     <>
       <div
         ref={setContainer}
-        className="absolute inset-0 z-(--z-sheet) overflow-clip bg-black/5 empty:hidden dark:bg-black/40"
+        className="absolute inset-0 z-(--z-sheet) overflow-clip empty:hidden"
       />
       {container === null ? null : (
         <DialogPrimitive.Root
@@ -88,6 +98,11 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
           }}
         >
           <DialogPrimitive.Portal container={container}>
+            <DialogPrimitive.Backdrop
+              forceRender
+              className="absolute inset-0 bg-black/5 [-webkit-app-region:no-drag] dark:bg-black/40"
+              onClick={closeBotPane}
+            />
             <DialogPrimitive.Popup
               ref={popupRef}
               initialFocus={popupRef}
@@ -98,14 +113,14 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
                 joined && "md:rounded-tl-none",
               )}
             >
-              <BotPaneHeader environmentId={target.environmentId} joined={joined} />
+              <BotPaneHeader environmentId={target.environmentId} />
               <BotPaneBody target={target} />
             </DialogPrimitive.Popup>
             {/* The sidebar's bot tab, carried across the gap to the sheet. */}
             {joined ? (
               <div
                 aria-hidden
-                className="pointer-events-none absolute top-(--workspace-topbar-height) left-0 h-(--bot-tab-height) w-4 bg-background surface-grain shadow-bot-pane-bridge after:absolute after:top-full after:right-0 after:size-(--radius-xl) after:bg-bot-pane-corner"
+                className="absolute top-(--workspace-topbar-height) left-0 h-(--bot-tab-height) w-4 bg-background surface-grain shadow-bot-pane-bridge after:absolute after:top-full after:right-0 after:size-(--radius-xl) after:bg-bot-pane-corner"
               />
             ) : null}
           </DialogPrimitive.Portal>
@@ -131,70 +146,92 @@ function BotPaneBody({ target }: { readonly target: BotTarget }) {
   );
 }
 
-function BotPaneHeader({
-  environmentId,
-  joined,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly joined: boolean;
-}) {
+function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const navigate = useNavigate();
   const identities = useEnvironmentIdentities();
   const machines = useEnvironmentMachines();
   const botEnvironmentIds = useAtomValue(botEnvironmentIdsAtom);
+  const workspaceRoot = useAtomValue(botWorkspaceRootAtom(environmentId));
   const labelOf = (id: EnvironmentId) =>
     identities.find((identity) => identity.environmentId === id)?.label ?? id;
   const machine = labelOf(environmentId);
   const title = gt`Bot · ${{ machine }}`;
-  const identity = (
-    <>
-      {joined ? (
-        <EnvironmentMachineIcon
-          aria-hidden
-          kind={machines.get(environmentId) ?? "server"}
-          className="size-4 shrink-0 text-muted-foreground"
-        />
-      ) : (
-        <BotIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      )}
-      <span className="min-w-0 truncate text-sm font-medium">{joined ? machine : title}</span>
-    </>
-  );
   return (
     <WorkspacePageHeader
       electron={isElectron}
       // Wider than a phone the sheet starts below the title bar and its window buttons, and its
       // header has the height of the sidebar's bot tab.
-      className="gap-2 md:pl-(--workspace-gutter-start)! md:[--workspace-topbar-height:var(--bot-tab-height)]"
+      className="@container gap-1 sm:gap-2 md:pl-(--workspace-gutter-start)! md:[--workspace-topbar-height:var(--bot-tab-height)]"
     >
       <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
-      {botEnvironmentIds.length > 1 ? (
-        <Menu>
-          <MenuTrigger
-            render={<Button size="sm" variant="ghost" className="-ml-2 min-w-0 shrink" />}
-            aria-label={title}
+      <Menu>
+        <MenuTrigger render={<Button size="sm" variant="outline" className="min-w-0 shrink" />}>
+          <EnvironmentMachineIcon
+            aria-hidden
+            kind={machines.get(environmentId) ?? "server"}
+            className="@max-xs:hidden"
+          />
+          <span className="text-sm text-muted-foreground @max-md:sr-only">{gt`Choose a machine`}</span>
+          <span className="truncate text-sm">{machine}</span>
+          <ChevronDownIcon aria-hidden />
+        </MenuTrigger>
+        <MenuPopup align="start">
+          <MenuRadioGroup
+            value={environmentId}
+            onValueChange={(next: EnvironmentId) =>
+              void updateClientSettings({ botEnvironmentId: next })
+            }
           >
-            {identity}
-            <ChevronDownIcon />
-          </MenuTrigger>
-          <MenuPopup align="start">
-            <MenuRadioGroup
-              value={environmentId}
-              onValueChange={(next: EnvironmentId) =>
-                void updateClientSettings({ botEnvironmentId: next })
-              }
-            >
-              {botEnvironmentIds.map((id) => (
-                <MenuRadioItem key={id} value={id} closeOnClick>
-                  <span>{labelOf(id)}</span>
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </MenuPopup>
-        </Menu>
-      ) : (
-        identity
-      )}
+            {botEnvironmentIds.map((id) => (
+              <MenuRadioItem key={id} value={id} closeOnClick>
+                <span className="flex items-center gap-2">
+                  <EnvironmentMachineIcon aria-hidden kind={machines.get(id) ?? "server"} />
+                  <span className="flex-1 truncate">{labelOf(id)}</span>
+                  <MenuRadioItemIndicator />
+                </span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+          <MenuSeparator />
+          <MenuItem
+            onClick={() =>
+              void navigate({ to: "/settings/connections", hash: "remote-environments" })
+            }
+          >
+            <SettingsIcon aria-hidden />
+            {gt`Manage environments`}
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
+      <SharedTooltipTrigger
+        label={workspaceRoot}
+        disabled={workspaceRoot === null}
+        side="bottom"
+        variant="path"
+        render={
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              void navigate({
+                to: "/settings/worktrees",
+                search: { machine: environmentId },
+                hash: "storage-bot-location",
+              })
+            }
+          />
+        }
+      >
+        <FolderCogIcon aria-hidden className="@max-xs:hidden" />
+        <span className="text-sm">{gt`Bot folder`}</span>
+      </SharedTooltipTrigger>
+      <DialogPrimitive.Close
+        aria-label={gt`Close bot`}
+        render={<Button size="icon-sm" variant="ghost" className="ml-auto md:hidden" />}
+      >
+        <XIcon />
+      </DialogPrimitive.Close>
     </WorkspacePageHeader>
   );
 }

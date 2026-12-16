@@ -14260,7 +14260,6 @@
   "e5e2176f7186dfa4": "Cerrar el bot",
   "8d7f717587d4fea0": "Abrir el bot",
   "0cbf3fb2f9d45aad": "Bot",
-  "95255d850826cdb5": ["Bot · ", ["machine"]],
   "5ce81af614a59854": "Elegir la máquina del bot",
   "5dbdbf91e2cddabd": "No se pudo iniciar el bot",
   "c179aea432feccf4": "No hay ningún modelo disponible en esta máquina.",
@@ -14268,5 +14267,5 @@
   "deb0bc25c872b03a": "Iniciando el bot…",
   "8e0d3ef2d381d5f3": "Carpeta del bot",
   "4fc83d1c1f8d08dc": "Carpeta predeterminada",
-  "da9934970180e147": "La carpeta en la que trabaja el bot. Déjala vacía para usar la carpeta predeterminada."
+  "a146667c98003bd7": "La carpeta en la que trabaja el bot. Déjala vacía para usar la carpeta predeterminada."
 }

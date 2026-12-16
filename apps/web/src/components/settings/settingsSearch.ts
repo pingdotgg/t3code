@@ -320,7 +320,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "storage-bot-location",
-    title: msg("Bot location"),
+    title: msg("Bot folder"),
     to: "/settings/worktrees",
     scope: "environment-defaults",
     searchTerms: [

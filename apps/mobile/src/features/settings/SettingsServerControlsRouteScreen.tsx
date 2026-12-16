@@ -627,7 +627,7 @@ function BotFolderSetting(props: {
     <SettingsSection title={gt({ context: "name of the one ongoing assistant conversation" })`Bot`}>
       <View className="gap-2 px-4 py-3">
         <Text className="text-sm text-foreground-muted">
-          <T>The folder the bot works in. Leave empty to use the default folder.</T>
+          {gt`The folder the bot works in. Leave empty to use the default folder.`}
         </Text>
         <AppTextInput
           key={props.value}

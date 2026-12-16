@@ -23318,12 +23318,11 @@
   "37754749d1cd7e94": "Bot: visa eller dölj",
   "e1a3bba97825de41": "Boten kan inte använda den här mappen. Ange en fullständig sökväg utanför mappen Inget projekt.",
   "b183aca91a8e39de": "Mapp där boten arbetar, på valfri enhet. Lämna tomt för att använda T3-hemmappen.",
-  "a0e318e6950e100a": "Återställ plats för boten till standard",
-  "35fc80f8faaa2f24": "Plats för boten",
   "3afbf5a8414c2943": "bot assistent plats mapp katalog sökväg enhet",
   "5a20ce87f1d5a3b3": ["Öppna boten (", ["shortcut"], ")"],
-  "2bac26b8d2d195af": "Bot",
-  "a449b9aed355f5e7": "Skriv till boten",
   "da9f94b14e21abcb": [["count"], " i kö"],
-  "39e168c4c0b8e593": ["Stäng boten (", ["shortcut"], ")"]
+  "39e168c4c0b8e593": ["Stäng boten (", ["shortcut"], ")"],
+  "03bc8a7318d5c286": "Hantera miljöer",
+  "8e0d3ef2d381d5f3": "Botens mapp",
+  "5b5f682b62b57c11": "Återställ botens standardmapp"
 }
