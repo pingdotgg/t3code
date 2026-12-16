@@ -3,7 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
-import { useMessages } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { toHtml } from "hast-util-to-html";
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 
@@ -18,6 +18,7 @@ import {
 import { GITHUB_ALERT_PRESENTATIONS } from "~/components/ChatMarkdown";
 import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
+import { toastManager } from "~/components/ui/toast";
 import { markdownImageCopy } from "~/components/chat/ChatMarkdownMedia";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
@@ -367,7 +368,7 @@ export function findFragmentDestination(
 function copyEnclosedMarkdown(
   event: ClipboardEvent,
   container: HTMLElement,
-  chunks: readonly MarkdownChunk[],
+  getSource: () => string | null,
 ) {
   const list = container.firstElementChild;
   const { ownerDocument } = container;
@@ -400,6 +401,11 @@ function copyEnclosedMarkdown(
   ) {
     return;
   }
+  event.preventDefault();
+  // A rendered piece's own handler may already have written just its part.
+  event.clipboardData.clearData();
+  const source = getSource();
+  if (source === null) return;
   const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
   // Selection text keeps the page's line breaks between blocks; Range.toString drops them.
   const textOf = (part: Range) => {
@@ -409,7 +415,7 @@ function copyEnclosedMarkdown(
   };
   const text = [
     textOf(span(selectionStart, listStart)),
-    joinMarkdownChunks(chunks),
+    source,
     textOf(span(listEnd, selectionEnd)),
   ]
     .filter((part) => part.trim())
@@ -417,9 +423,6 @@ function copyEnclosedMarkdown(
   if (anchorNode && focusNode) {
     selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
   }
-  event.preventDefault();
-  // A rendered piece's own handler may already have written just its part.
-  event.clipboardData.clearData();
   event.clipboardData.setData("text/plain", text);
 }
 
@@ -592,7 +595,7 @@ export function copyMarkdownGap(input: MarkdownCopy & { readonly start: number }
   }
   return joinMarkdownChunks(out)
     .replace(/^[\r\n]+/, "")
-    .trimEnd();
+    .replace(/([^\r\n])[\r\n]+$/, "$1");
 }
 
 /** Renders Markdown pieces in a virtualized list; task offsets are file offsets. */
@@ -635,8 +638,17 @@ export function ChunkedMarkdown(props: {
     chunkHast({ text, footnotesMode: props.footnotes ? "omit" : undefined }, math, true);
   const messages = useMessages();
   const theme = useRenderedAppearance();
+  const getSource = () => {
+    if (!props.loading) return joinMarkdownChunks(chunks);
+    toastManager.add({
+      type: "info",
+      title: messages(msg("The file is still loading. Try again in a moment.")),
+    });
+    return null;
+  };
   const copyAll = (clipboard: DataTransfer) => {
-    const text = joinMarkdownChunks(chunks);
+    const text = getSource();
+    if (text === null) return;
     clipboard.setData("text/plain", text);
     if (text.length > MAX_RICH_COPY_CHARS) return;
     // A later HTML anchor takes precedence over a generated heading ID. Only
@@ -725,10 +737,10 @@ export function ChunkedMarkdown(props: {
     const container = containerRef.current;
     if (awaitingSaved || !container) return;
     const { ownerDocument } = container;
-    const copy = (event: ClipboardEvent) => copyEnclosedMarkdown(event, container, chunks);
+    const copy = (event: ClipboardEvent) => copyEnclosedMarkdown(event, container, getSource);
     ownerDocument.addEventListener("copy", copy);
     return () => ownerDocument.removeEventListener("copy", copy);
-  }, [awaitingSaved, chunks, containerRef]);
+  }, [awaitingSaved, getSource, containerRef]);
   const spinner = (
     <div className="flex justify-center py-4">
       <Spinner size="md" tone="muted" />

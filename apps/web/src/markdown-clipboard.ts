@@ -1055,7 +1055,7 @@ export function markdownHtmlSerializer(
     }
     if (node.tagName === "input" && props.type === "checkbox") {
       node.tagName = "span";
-      node.properties = {};
+      node.properties = props.id ? { id: props.id } : {};
       node.children = [{ type: "text", value: props.checked ? "☑" : "☐" }];
     } else if (props.dataMarkdownMath && typeof props.dataMarkdownCopy === "string") {
       node.tagName = props.dataMarkdownMath === "display" ? "pre" : "code";
