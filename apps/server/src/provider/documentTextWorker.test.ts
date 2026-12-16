@@ -191,3 +191,26 @@ it("keeps XLSX number formats from splitting rows and columns", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("preserves blank lines inside EPUB code blocks", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-epub-pre-"));
+  try {
+    const path = NodePath.join(folder, "book.epub");
+    await NodeFSP.writeFile(
+      path,
+      storedZip({
+        "META-INF/container.xml":
+          '<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>',
+        "OEBPS/content.opf":
+          '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>',
+        "OEBPS/a.xhtml":
+          '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p></body></html>',
+      }),
+    );
+    expect(await extractDocumentText(path, ".epub")).toContain(
+      'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
+    );
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
