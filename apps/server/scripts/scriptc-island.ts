@@ -534,7 +534,10 @@ try {
   const requires = compilePackageNames.map((name) => `require(${toJson(name)});`).join("\n");
   yield* fs.writeFileString(
     path.join(stageDir, "entry.cjs"),
-    `require("t3-server/seed-compile-cache.cjs");
+    `// Node keys compile-cache entries by absolute path unless told otherwise, and the island is
+// extracted under each user's home: without this the shipped seed never matches.
+process.env.NODE_COMPILE_CACHE_PORTABLE = "1";
+require("t3-server/seed-compile-cache.cjs");
 if (process.env.T3_SCRIPT_C_EVALUATE_NATIVE_PACKAGE_MARKS === "1") {
 ${requires}
 }
@@ -640,7 +643,13 @@ const seedCompileCache = Effect.fn("scriptcIsland.seedCompileCache")(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const seedOut = path.join(input.distDir, "island-deps", "compile-cache");
   const environment = { ...(yield* HostProcess.Environment) };
-  for (const key of ["T3CODE_HOME", "NODE_COMPILE_CACHE", "NODE_DISABLE_COMPILE_CACHE"]) {
+  // XDG_CACHE_HOME would move the island cache out of the private home the entries are read from.
+  for (const key of [
+    "T3CODE_HOME",
+    "NODE_COMPILE_CACHE",
+    "NODE_DISABLE_COMPILE_CACHE",
+    "XDG_CACHE_HOME",
+  ]) {
     delete environment[key];
   }
   const attempt = (port: number) =>
