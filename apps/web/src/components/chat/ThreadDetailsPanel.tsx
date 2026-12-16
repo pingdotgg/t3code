@@ -7,7 +7,6 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 
-import { projectRepositoryPage } from "@t3tools/client-runtime/change-request-links";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 
@@ -229,7 +228,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               openInCwd={props.gitCwd}
               enableShortcut={props.openInShortcutEnabled}
               displayMode="panel"
-              repositoryPage={projectRepositoryPage(project?.repositoryIdentity)}
             />
           ) : null,
           scripts:
