@@ -10,14 +10,34 @@ import { mergeEnvironmentSettings } from "../../hooks/useSettings";
 import {
   getCustomModelOptionsByInstance,
   getTextGenerationModelOptionsByInstance,
+  sameScopedModelSelection,
 } from "../../modelSelection";
 import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
+  matchingProviderInstance,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
 import { useSettingsScope } from "./SettingsScopeContext";
+import type { ScopedModelKey } from "./scopedSettings";
+
+export function useScopedModelMixed(key: ScopedModelKey): boolean {
+  const { target, targets } = useSettingsScope();
+  const byEnvironment = useEnvironmentProviders();
+  return (
+    target !== null &&
+    targets.some(
+      (other) =>
+        !sameScopedModelSelection(
+          target.settings[key],
+          byEnvironment.get(target.environmentId) ?? [],
+          other.settings[key],
+          byEnvironment.get(other.environmentId) ?? [],
+        ),
+    )
+  );
+}
 
 export function useScopedModelDisabledReason(
   settings: UnifiedSettings,
@@ -53,6 +73,9 @@ export function useScopedModelDisabledReason(
       }
       const providers = providersByEnvironment.get(candidate.environmentId);
       if (!environment?.serverConfig || !providers) continue;
+      if (!sourceEntry) return unavailable;
+      const local = matchingProviderInstance(sourceEntry.snapshot, providers);
+      if (!local) return unavailable;
       const eligibleProviders = requireCheckoutInvestigation
         ? providers.filter(isProviderCheckoutInvestigationCapable)
         : providers;
@@ -60,18 +83,17 @@ export function useScopedModelDisabledReason(
         deriveProviderInstanceEntries(eligibleProviders),
         candidate.settings,
         candidate.projectId,
-      ).find((option) => option.instanceId === instanceId);
+      ).find((option) => option.instanceId === local.instanceId);
       const optionsForInstance = textGeneration
         ? getTextGenerationModelOptionsByInstance
         : getCustomModelOptionsByInstance;
       const options = optionsForInstance(
         mergeEnvironmentSettings(candidate.settings, settings),
         eligibleProviders,
-      ).get(instanceId);
+      ).get(local.instanceId);
       if (
         !entry?.enabled ||
         !entry.isAvailable ||
-        entry.driverKind !== sourceEntry?.driverKind ||
         !options?.some((option) => option.slug === model && !option.isUnavailable)
       ) {
         return unavailable;

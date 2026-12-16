@@ -15,6 +15,7 @@ import { NO_PROVIDER_MODEL_SELECTION, providerInstanceEntriesFor } from "./provi
 import { resolveModelPickerSelectedModel } from "./components/chat/ModelPickerContent";
 import { deriveProviderInstanceEntries } from "./providerInstances";
 import {
+  defaultModelSelectionsAreMixed,
   getAppModelOptionsForInstance,
   resolveAppModelSelectionForInstance,
   resolveAppModelSelectionState,
@@ -72,6 +73,32 @@ function settingsWithProviderInstances(): UnifiedSettings {
 }
 
 describe("instance-scoped model selection", () => {
+  it("ignores machine-local IDs for the same account but still compares model options", () => {
+    const target = (instanceId: string, effort: string) => {
+      const local = provider({ instanceId, models: ["gpt-5.5"] });
+      return {
+        projectId: null,
+        providers: [{ ...local, auth: { ...local.auth, email: "work@example.com" } }],
+        settings: {
+          ...DEFAULT_UNIFIED_SETTINGS,
+          defaultModelSelection: {
+            instanceId: local.instanceId,
+            model: "gpt-5.5",
+            options: [{ id: "reasoningEffort", value: effort }],
+          },
+        },
+      };
+    };
+    const laptop = target("codex_laptop", "medium");
+    const mixed = (effort: string) =>
+      defaultModelSelectionsAreMixed(DEFAULT_UNIFIED_SETTINGS, [
+        laptop,
+        target("codex_server", effort),
+      ]);
+    expect(mixed("medium")).toBe(false);
+    expect(mixed("high")).toBe(true);
+  });
+
   it("falls back when the selected model is hidden", () => {
     const providers = [
       provider({

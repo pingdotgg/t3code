@@ -44,6 +44,28 @@ export interface ProviderInstanceEntry {
   readonly models: ReadonlyArray<ServerProviderModel>;
 }
 
+/** Keep explicit IDs authoritative. Independently added accounts have machine-local IDs. */
+export function matchingProviderInstance(
+  source: ServerProvider,
+  providers: readonly ServerProvider[],
+): ServerProvider | undefined {
+  const exact = providers.find((provider) => provider.instanceId === source.instanceId);
+  if (exact) return exact.driver === source.driver ? exact : undefined;
+  const { auth } = source;
+  const email = auth.email?.trim().toLowerCase();
+  if (auth.status !== "authenticated" || !email) return undefined;
+  const matches = providers.filter(
+    (provider) =>
+      provider.driver === source.driver &&
+      provider.auth.status === "authenticated" &&
+      provider.auth.type === auth.type &&
+      provider.auth.endpoint === auth.endpoint &&
+      provider.auth.workspaceId === auth.workspaceId &&
+      provider.auth.email?.trim().toLowerCase() === email,
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 /** Status dots share one corner per user, so a badge on one row can't move only that row's dot. */
 export function hasInstanceBadge(entries: ReadonlyArray<ProviderInstanceEntry>): boolean {
   return entries.some((entry) => shouldShowInstanceBadge(entry, entries));

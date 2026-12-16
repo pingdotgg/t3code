@@ -36,7 +36,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { useScopedModelDisabledReason, useScopedModelMixed } from "./useScopedModelAvailability";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -96,7 +96,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const automaticModel =
     targets.length > 0 &&
     targets.every((candidate) => candidate.settings.defaultModelSelection === null);
-  const mixedFallback = useScopedSettingsMixed(["fallbackModelSelection"]);
+  const mixedFallback = useScopedModelMixed("fallbackModelSelection");
   const fallbackSelection = settings.fallbackModelSelection ?? selection;
   const fallbackEntry = entries.find((entry) => entry.instanceId === fallbackSelection?.instanceId);
   const fallbackModelOptions = getCustomModelOptionsByInstance(

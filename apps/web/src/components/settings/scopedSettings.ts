@@ -11,6 +11,7 @@ import {
   type ProjectId,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
+  type ServerProvider,
   ServerSettings,
   type T3ProjectFile,
   type ServerSettingsPatch,
@@ -29,6 +30,7 @@ import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
 import { type M, mSource, getMessages, msg } from "gt-react";
 
+import { matchingProviderInstance } from "../../providerInstances";
 import { resolveVersionMismatch } from "../../versionSkew";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
@@ -47,6 +49,15 @@ interface ScopedSettingsEnvironment {
 const SERVER_KEYS = new Set<string>(Object.keys(ServerSettings.fields));
 const CLIENT_KEYS = new Set<string>(Object.keys(ClientSettingsSchema.fields));
 const PROJECT_SCOPED_KEYS = new Set<string>(PROJECT_SCOPED_SERVER_SETTING_KEYS);
+const MODEL_KEYS = [
+  "defaultModelSelection",
+  "fallbackModelSelection",
+  "textGenerationModelSelection",
+  "sourceControlWriterModelSelection",
+  "reviewGuideModelSelection",
+  "speechPostProcessingModelSelection",
+] as const satisfies readonly (keyof ServerSettings)[];
+export type ScopedModelKey = (typeof MODEL_KEYS)[number];
 
 export function isProjectScopedSettingKey(key: string): key is ProjectScopedServerSettingKey {
   return PROJECT_SCOPED_KEYS.has(key);
@@ -273,7 +284,7 @@ function projectOverrideWrites(
   update: (
     current: ProjectSettingsOverrides,
     settings: ServerSettings,
-    projectId: ProjectId,
+    member: ResolvedSettingsScope["members"][number],
   ) => ProjectSettingsOverrides | null,
 ): ScopedServerWrite[] {
   const byId = new Map(environments.map((environment) => [environment.environmentId, environment]));
@@ -284,7 +295,7 @@ function projectOverrideWrites(
       continue;
     }
     const settings = environment.serverConfig.settings;
-    const entry = update(settings.projectSettingsOverrides[member.id] ?? {}, settings, member.id);
+    const entry = update(settings.projectSettingsOverrides[member.id] ?? {}, settings, member);
     const existing = writes.get(member.environmentId);
     writes.set(member.environmentId, {
       environmentId: member.environmentId,
@@ -313,7 +324,13 @@ export function planScopedSettingsPatch(
   scope: ResolvedSettingsScope,
   environments: readonly ScopedSettingsEnvironment[],
   patch: ScopedSettingsPatch,
-  options?: { readonly deviceOnly?: boolean },
+  options?: {
+    readonly deviceOnly?: boolean;
+    readonly modelSource?: {
+      readonly providers: readonly ServerProvider[];
+      readonly providersFor: (id: EnvironmentId) => readonly ServerProvider[] | undefined;
+    };
+  },
   m: M = mSource,
 ) {
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
@@ -321,10 +338,10 @@ export function planScopedSettingsPatch(
   const clientKeys = Object.keys(patch).filter(
     (key) => CLIENT_KEYS.has(key) && !SERVER_KEYS.has(key),
   );
-  const serverPatch = Object.fromEntries(
+  const sharedPatch = Object.fromEntries(
     Object.entries(patch).filter(([key]) => SERVER_KEYS.has(key)),
   ) as ServerSettingsPatch;
-  const serverKeys = Object.keys(serverPatch);
+  const serverKeys = Object.keys(sharedPatch);
   const { connectedEnvironments } = selectScopedSettingsEnvironments(scope, environments, null);
   // Client settings are stored per device, so a project has nowhere to keep an override.
   const unscopableKeys = isProjectScope
@@ -336,13 +353,45 @@ export function planScopedSettingsPatch(
   const clientPatch = Object.fromEntries(
     refusesClientKeys ? [] : Object.entries(patch).filter(([key]) => clientKeys.includes(key)),
   ) as ClientSettingsPatch;
+  // Resolve before planning any writes. A missing or ambiguous account must not leave a partial save.
+  const patches = new Map<EnvironmentId, ServerSettingsPatch>();
+  const source = options?.modelSource;
+  if (source && unscopableKeys.length === 0) {
+    for (const key of MODEL_KEYS) {
+      const selection = sharedPatch[key];
+      if (!selection?.instanceId) continue;
+      const provider = source.providers.find((entry) => entry.instanceId === selection.instanceId);
+      if (!provider) continue; // Text generators do not have a provider snapshot.
+      for (const { environmentId, label } of connectedEnvironments) {
+        const local = matchingProviderInstance(provider, source.providersFor(environmentId) ?? []);
+        if (!local) {
+          return {
+            clientPatch: {},
+            hasClientWrite: false,
+            serverWrites: [],
+            unavailableReason: m(
+              msg`This model is unavailable on ${{ environment: label }}. Select that environment to choose its model separately.`,
+            ),
+          };
+        }
+        if (local.instanceId !== selection.instanceId) {
+          patches.set(environmentId, {
+            ...(patches.get(environmentId) ?? sharedPatch),
+            [key]: { ...selection, instanceId: local.instanceId },
+          });
+        }
+      }
+    }
+  }
   const serverWrites: ScopedServerWrite[] =
     serverKeys.length === 0
       ? []
       : isProjectScope
         ? unscopableKeys.length > 0
           ? []
-          : projectOverrideWrites(scope, environments, (current, settings, projectId) => {
+          : projectOverrideWrites(scope, environments, (current, settings, member) => {
+              const projectId = member.id;
+              const serverPatch = patches.get(member.environmentId) ?? sharedPatch;
               // Override entries store whole objects; complete partial patches from each target's effective
               // value.
               const effective = resolveProjectSettings(settings, projectId).settings;
@@ -392,6 +441,7 @@ export function planScopedSettingsPatch(
           ? connectedEnvironments.flatMap((environment) => {
               const previous = environment.serverConfig?.settings;
               if (!previous) return [];
+              const serverPatch = patches.get(environment.environmentId) ?? sharedPatch;
               return [
                 {
                   environmentId: environment.environmentId,
@@ -501,8 +551,8 @@ export function planScopedSettingsClear(
 ) {
   const serverWrites =
     scope.kind === "project" || scope.kind === "checkout"
-      ? projectOverrideWrites(scope, environments, (_current, settings, projectId) =>
-          clearProjectOverrideField(settings, projectId, keys, field),
+      ? projectOverrideWrites(scope, environments, (_current, settings, member) =>
+          clearProjectOverrideField(settings, member.id, keys, field),
         )
       : [];
   return {

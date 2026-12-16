@@ -69,7 +69,7 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { useScopedModelDisabledReason, useScopedModelMixed } from "./useScopedModelAvailability";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { scopedIdleCompaction } from "./scopedSettings";
@@ -2089,7 +2089,7 @@ export function ThreadsSettingsPanel() {
     true,
   );
   const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
-  const mixedTextGenerationModel = useScopedSettingsMixed(["textGenerationModelSelection"]);
+  const mixedTextGenerationModel = useScopedModelMixed("textGenerationModelSelection");
 
   return (
     <SettingsPageContainer>
@@ -2299,6 +2299,7 @@ export function ThreadsSettingsPanel() {
         <SettingsRow
           serverScoped
           settingKeys={["textGenerationModelSelection"]}
+          mixed={mixedTextGenerationModel}
           {...setting("text-generation-model")}
           description={gt`For thread titles and other generated text. Source control has its own setting. Text generators from Providers also appear here.`}
           resetAction={

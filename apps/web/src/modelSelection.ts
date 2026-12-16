@@ -34,6 +34,7 @@ import {
   type ProviderInstanceEntry,
   deriveProviderInstanceEntries,
   NO_PROVIDER_MODEL_SELECTION,
+  matchingProviderInstance,
   resolveDefaultProviderModelSelection,
   resolveProjectDefaultProviderModelSelection,
 } from "./providerInstances";
@@ -323,6 +324,24 @@ export function resolveEffectiveDefaultModelSelection(
   return model === null || model === selection.model ? selection : { ...selection, model };
 }
 
+/** Compare the model and all options in the destination's instance namespace. */
+export function sameScopedModelSelection(
+  selection: ModelSelection | null,
+  providers: readonly ServerProvider[],
+  other: ModelSelection | null,
+  otherProviders: readonly ServerProvider[],
+): boolean {
+  if (!selection || !other || selection.instanceId === other.instanceId) {
+    return Equal.equals(selection, other);
+  }
+  const source = providers.find((provider) => provider.instanceId === selection.instanceId);
+  const local = source && matchingProviderInstance(source, otherProviders);
+  return (
+    local?.instanceId === other.instanceId &&
+    Equal.equals({ ...selection, instanceId: local.instanceId }, other)
+  );
+}
+
 export function defaultModelSelectionsAreMixed(
   clientSettings: ClientSettings,
   targets: ReadonlyArray<{
@@ -338,6 +357,7 @@ export function defaultModelSelectionsAreMixed(
         ? resolveProjectDefaultProviderModelSelection(providers, settings, projectId)
         : resolveDefaultProviderModelSelection(providers, stored);
     return {
+      providers,
       stored,
       effective: selection
         ? resolveEffectiveDefaultModelSelection(
@@ -352,7 +372,15 @@ export function defaultModelSelectionsAreMixed(
         : null,
     };
   });
-  return selections.some((selection) => !Equal.equals(selection, selections[0]));
+  const first = selections[0];
+  return (
+    first !== undefined &&
+    selections.some(
+      ({ stored, effective, providers }) =>
+        !sameScopedModelSelection(first.stored, first.providers, stored, providers) ||
+        !sameScopedModelSelection(first.effective, first.providers, effective, providers),
+    )
+  );
 }
 
 export function getCustomModelOptionsByInstance(
