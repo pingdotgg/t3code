@@ -90,6 +90,7 @@ class SelectionNode {
   }
   matches(selector: string) {
     return selector.split(", ").some((part) => {
+      if (part.startsWith(".")) return this.attributes.class?.split(" ").includes(part.slice(1));
       if (!part.startsWith("[")) return part === this.tagName.toLowerCase();
       const [attribute, value] = part.slice(1, -1).split("=");
       return (
@@ -257,11 +258,18 @@ describe("captureAssistantTextSelection", () => {
       new SelectionNode("P").append(first, new SelectionNode("EM").append(textNode("cafe\u0301"))),
       new SelectionNode("BUTTON").append(textNode("Copy")),
       new SelectionNode("SPAN", "", { hidden: "" }).append(textNode("Hidden")),
+      new SelectionNode("H2", "", { class: "sr-only" }).append(textNode("Footnotes")),
+      new SelectionNode("DIV", "", { class: "chat-markdown-codeblock-header select-none" }).append(
+        textNode("text"),
+      ),
       new SelectionNode("PRE").append(new SelectionNode("CODE").append(code)),
     );
     expect(
       capture(source, nativeSelection([first, 0], [code, code.length], true))?.selector,
     ).toEqual(selector("Before 😀 cafe\u0301\nfirst line\r\n  second line\t🚀"));
+    expect(capture(source, nativeSelection([source, 3], [code, code.length]))?.selector.text).toBe(
+      code.data,
+    );
   });
 });
 

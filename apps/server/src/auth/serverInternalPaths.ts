@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect's realPath keeps the requested letter case.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect's realPath keeps the requested letter case.
 import * as NodeFSP from "node:fs/promises";
 
 import * as Effect from "effect/Effect";

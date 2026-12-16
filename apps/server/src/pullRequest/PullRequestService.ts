@@ -95,6 +95,8 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import {
   type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
+  type ProviderChangeRequestActivity,
+  type ProviderRemarkCursor,
   type ProviderCheckLog,
   type ProviderCheckRerun,
   type ProviderDiffFilePaths,
@@ -141,6 +143,7 @@ const detailTimeToLive = (state: PullRequestState | undefined) =>
 const CHECKS_CACHE_TTL = Duration.seconds(15);
 const REPORTED_STATE_DEDUPE_MS = 5 * 60 * 1_000;
 const DIFF_CACHE_TTL = Duration.seconds(60);
+const EVERY_READ_SCOPE = "all";
 const COMMIT_DIFF_CACHE_TTL = Duration.minutes(10);
 const LIST_STATS_CACHE_TTL = Duration.seconds(60);
 const FILES_VIEWED_CACHE_TTL = Duration.seconds(15);
@@ -262,7 +265,8 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, PullRequestError>;
     readonly activity: (
       input: PullRequestRef,
-    ) => Effect.Effect<PullRequestActivity, PullRequestError>;
+      mode?: "conversation" | ProviderRemarkCursor,
+    ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestError>;
     /** Emits when the host reports a change; empty where the host has no event feed. */
     readonly changes: (input: PullRequestRef) => Stream.Stream<void>;
     /** Whether the project's checkout is on a forge T3 reads change requests from. */
@@ -273,6 +277,7 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
+      mode?: "conversation",
     ) => Effect.Effect<PullRequestThreadCommentsResult, PullRequestError>;
     readonly diff: (
       input: PullRequestDiffInput,
@@ -458,7 +463,12 @@ function nextListCursor(
   cursorAdvance = delivered.length,
   resumeAfter?: string,
 ): string | null {
-  if (fetched.length === 0) return null;
+  if (fetched.length === 0) {
+    // A host that filters rows itself can empty a whole slice and still have a place to resume.
+    if (resumeAfter === undefined) return null;
+    const boundary = previous?.updatedBefore ?? "1970-01-01T00:00:00.000Z";
+    return listCursorAt(previous, boundary, fetched, cursorAdvance, resumeAfter);
+  }
   // Use all fetched rows: a slice containing only duplicates must still advance to older rows.
   const oldest = fetched.reduce((left, right) => (right.updatedAt < left.updatedAt ? right : left));
   return listCursorAt(previous, oldest.updatedAt, fetched, cursorAdvance, resumeAfter);
@@ -493,7 +503,20 @@ function unavailableRequirement(
 ): string | undefined {
   const requirement = requirementOf(error.provider);
   if (requirement === undefined) return undefined;
-  return error.reason === "missing-tool" ? requirement.missing : requirement.unauthenticated;
+  if (error.reason === "missing-tool") return requirement.missing;
+  return requirement.unauthenticated ?? error.detail;
+}
+
+function repositoryReadError(
+  repository: string,
+  error: PullRequestProviderError | null | undefined,
+): string {
+  if (error?.reason === "rate-limited" && error.retryAt !== undefined) {
+    return `Reads of ${repository} are paused due to a rate limit. ${SourceControlRateLimit.retryHint(error.retryAt)}`;
+  }
+  return error?.accessHint === undefined
+    ? `${repository} could not be read.`
+    : `${repository} could not be read. ${error.accessHint}`;
 }
 
 function providerDetail(
@@ -569,7 +592,7 @@ function withRateLimitBackoff(
               Effect.provideService(SourceControlRateLimit.Interactive, allowPaused),
               Effect.tap(() => limits.recordSuccess({ ...key, lease })),
               Effect.tapError((error) =>
-                error.reason === "rate-limited"
+                error.reason === "rate-limited" && error.rateLimitResource === undefined
                   ? limits.recordRateLimit({
                       ...key,
                       lease,
@@ -737,6 +760,7 @@ function withRateLimitBackoff(
 }
 
 const FILTER_OPTIONS_LIMIT = 100;
+const compareFilterOptionKeys = new Intl.Collator(undefined, { sensitivity: "base" }).compare;
 
 /**
  * Exact matches first, then names that begin with the query, then the rest, so a short query
@@ -761,10 +785,10 @@ function rankFilterOptions<A>(
     }
   }
   const rank = (item: A) => {
+    if (query.length === 0) return 0;
     const texts = input
       .textsOf(item)
       .flatMap((text) => (text ? [foldPullRequestCompletionSearch(text)] : []));
-    if (query.length === 0) return 0;
     if (texts.includes(query)) return 0;
     if (texts.some((text) => text.startsWith(query))) return 1;
     if (texts.some((text) => text.includes(query))) return 2;
@@ -778,9 +802,7 @@ function rankFilterOptions<A>(
     .toSorted(
       (left, right) =>
         left.score - right.score ||
-        (input.hostOrder === true
-          ? 0
-          : left.key.localeCompare(right.key, undefined, { sensitivity: "base" })),
+        (input.hostOrder === true ? 0 : compareFilterOptionKeys(left.key, right.key)),
     );
   return {
     items: ranked.slice(0, FILTER_OPTIONS_LIMIT).map(({ item }) => item),
@@ -815,7 +837,7 @@ const observeRead = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effect<A,
   return { value: yield* read, observedAt };
 });
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const mergedPullRequests = yield* PubSub.sliding<PullRequestMergeEvent>(64);
   const stateChanges = yield* PubSub.sliding<ThreadPullRequestKey>(64);
   const pullRequestRefreshEvents = yield* PubSub.sliding<PullRequestRefreshEvent>(64);
@@ -859,7 +881,7 @@ export const make = Effect.gen(function* () {
   const linkedThreadRefreshes = yield* SubscriptionRef.make(0);
   const registry = yield* PullRequestProviderRegistry.PullRequestProviderRegistry;
   const requirementOf: UnavailableRequirementOf = (kind) =>
-    registry.get(kind)?.unavailableRequirement;
+    registry.loaded().find((provider) => provider.kind === kind)?.unavailableRequirement;
   const toPullRequestError = toPullRequestErrorWith(requirementOf);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const projects = yield* ProjectService.ProjectService;
@@ -1175,7 +1197,7 @@ export const make = Effect.gen(function* () {
         if (projectIds === undefined) refinedProjectIdsByHost.set(host, [project.id]);
         else projectIds.push(project.id);
       }
-      const registered = registry.get(kind);
+      const registered = yield* registry.get(kind);
       const api = registered?.servesHost?.(host) === false ? null : registered;
       if (api !== null) {
         const roots = viewerRoots.get(host);
@@ -1335,7 +1357,7 @@ export const make = Effect.gen(function* () {
             if (route === undefined) {
               return Effect.gen(function* () {
                 const publicHost = sourceControlDefinitions.findByPublicHost(host);
-                const api = publicHost === undefined ? null : registry.get(publicHost.kind);
+                const api = publicHost === undefined ? null : yield* registry.get(publicHost.kind);
                 if (publicHost !== undefined && api?.readsPublicHostWithoutCheckout) {
                   const selected = yield* projects.getShell(ref.projectId).pipe(
                     Effect.mapError(
@@ -1364,7 +1386,7 @@ export const make = Effect.gen(function* () {
                 }
                 const owner =
                   publicHost ?? sourceControlDefinitions.findByRepositoryKey(referenceKey);
-                const readable = owner === undefined ? null : registry.get(owner.kind);
+                const readable = owner === undefined ? null : yield* registry.get(owner.kind);
                 if (
                   readable !== null &&
                   !readable.readsPublicHostWithoutCheckout &&
@@ -1499,34 +1521,40 @@ export const make = Effect.gen(function* () {
   const viewersByHost = new Map<string, { readonly at: number; readonly result: ResolvedViewer }>();
   const viewerFlights = yield* Cache.makeWith(
     (key: string): Effect.Effect<ResolvedViewer> => {
-      const [host, kind, roots] = JSON.parse(key) as [
+      const [host, kind, roots, allowPaused] = JSON.parse(key) as [
         string,
         SourceControlProviderKind,
         ReadonlyArray<string>,
+        boolean,
       ];
-      const registered = registry.get(kind);
-      if (registered === null) {
-        return Effect.die(new Error(`Missing pull request provider: ${kind}`));
-      }
-      const api = withRateLimitBackoff(registered, host, rateLimits, { viewerAllowsPause: true });
-      return Effect.firstSuccessOf(roots.map((cwd) => api.getViewer({ cwd, host }))).pipe(
-        Effect.map((viewer) => ({
-          host,
-          kind,
-          viewer: viewer as string | null,
-          error: null as PullRequestProviderError | null,
-        })),
-        Effect.tap((result) =>
-          Effect.map(Clock.currentTimeMillis, (at) => viewersByHost.set(host, { at, result })),
-        ),
-        Effect.catch((error) =>
-          Effect.succeed({
-            host,
-            kind,
-            viewer: null,
-            error,
-          }),
-        ),
+      return registry.get(kind).pipe(
+        Effect.flatMap((registered) => {
+          if (registered === null) {
+            return Effect.die(new Error(`Missing pull request provider: ${kind}`));
+          }
+          const api = withRateLimitBackoff(registered, host, rateLimits, {
+            viewerAllowsPause: allowPaused,
+          });
+          return Effect.firstSuccessOf(roots.map((cwd) => api.getViewer({ cwd, host }))).pipe(
+            Effect.map((viewer) => ({
+              host,
+              kind,
+              viewer: viewer as string | null,
+              error: null as PullRequestProviderError | null,
+            })),
+            Effect.tap((result) =>
+              Effect.map(Clock.currentTimeMillis, (at) => viewersByHost.set(host, { at, result })),
+            ),
+            Effect.catch((error) =>
+              Effect.succeed({
+                host,
+                kind,
+                viewer: null,
+                error,
+              }),
+            ),
+          );
+        }),
       );
     },
     {
@@ -1555,8 +1583,9 @@ export const make = Effect.gen(function* () {
           // Include deduplicated checkouts too; one unreadable worktree must not mark the whole host signed out.
           const roots =
             viewerRoots.get(host) ?? forHost.map(({ project }) => project.workspaceRoot);
-          const key = JSON.stringify([host, api.kind, [...new Set(roots)].sort()]);
-          if (options?.allowPaused === true) return Cache.get(viewerFlights, key);
+          const allowPaused = options?.allowPaused === true;
+          const key = JSON.stringify([host, api.kind, [...new Set(roots)].sort(), allowPaused]);
+          if (allowPaused) return Cache.get(viewerFlights, key);
           // Check pauses outside the shared lookup so background reads cannot spawn repeated failing CLIs and extend the pause.
           return rateLimits.check({ provider: api.kind, host }).pipe(
             Effect.flatMap(() => Cache.get(viewerFlights, key)),
@@ -1708,10 +1737,13 @@ export const make = Effect.gen(function* () {
     const readable = selected.filter(({ host }) => viewers[host] !== undefined);
     const unreadable = selected
       .filter(({ host }) => viewers[host] === undefined)
-      .map(({ project, repository }) => ({
+      .map(({ project, repository, host }) => ({
         projectId: project.id,
         projectTitle: project.title,
-        message: `${repository} could not be read.`,
+        message: repositoryReadError(
+          repository,
+          viewerResults.find((result) => result.host === host)?.error,
+        ),
       }));
     if (readable.length === 0) {
       const listResult: PullRequestListResult = {
@@ -1812,10 +1844,7 @@ export const make = Effect.gen(function* () {
                   {
                     projectId: project.project.id,
                     projectTitle: project.project.title,
-                    message:
-                      error.accessHint === undefined
-                        ? `${project.repository} could not be read.`
-                        : `${project.repository} could not be read. ${error.accessHint}`,
+                    message: repositoryReadError(project.repository, error),
                     ...(error.reason === "failed" ? {} : { reason: error.reason }),
                   },
                 ],
@@ -2014,10 +2043,8 @@ export const make = Effect.gen(function* () {
   )(function* (input) {
     const host = input.host.toLowerCase();
     const { supported } = yield* listWorkspaceProjects({ host });
-    const project = supported.find(
-      (candidate) => registry.get(candidate.api.kind)?.getRoutingIdentity !== undefined,
-    );
-    const api = project === undefined ? null : registry.get(project.api.kind);
+    const project = supported.find((candidate) => candidate.api.getRoutingIdentity !== undefined);
+    const api = project === undefined ? null : yield* registry.get(project.api.kind);
     if (project === undefined || api?.getRoutingIdentity === undefined) {
       return yield* new PullRequestUnavailableError({ reason: "provider-unsupported" });
     }
@@ -2040,7 +2067,7 @@ export const make = Effect.gen(function* () {
         detail: "The signed-in account could not be verified before starting the operation.",
       });
     const project = yield* requireProject(input).pipe(Effect.mapError(rejected));
-    const api = registry.get(project.api.kind);
+    const api = yield* registry.get(project.api.kind);
     if (
       api?.withVerifiedCredential === undefined ||
       input.host?.toLowerCase() !== project.host.toLowerCase()
@@ -2061,7 +2088,7 @@ export const make = Effect.gen(function* () {
 
   const routing = Effect.fn("PullRequestService.routing")(function* (input: PullRequestRef) {
     const project = yield* requireProject(input);
-    const api = registry.get(project.api.kind);
+    const api = yield* registry.get(project.api.kind);
     if (api?.getRoutingIdentity === undefined) {
       return yield* new PullRequestUnavailableError({ reason: "provider-unsupported" });
     }
@@ -2135,6 +2162,7 @@ export const make = Effect.gen(function* () {
     ...(changeRequest.autoMergeMethod === undefined
       ? {}
       : { autoMergeMethod: changeRequest.autoMergeMethod }),
+    ...(changeRequest.mergeQueue === undefined ? {} : { mergeQueue: changeRequest.mergeQueue }),
   });
 
   const summaryUncached: PullRequestService["Service"]["summary"] = (input) =>
@@ -2196,6 +2224,15 @@ export const make = Effect.gen(function* () {
 
   const detailUncached: PullRequestService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
+      // This read's answer is held for the detail TTL, so it has to be the host's: a provider's
+      // own copy can be nearly as old again, kept warm by the checks reads that share it.
+      Effect.tap(
+        (project) =>
+          project.api.forgetChangeRequestReads?.({
+            repository: project.repository,
+            number: input.number,
+          }) ?? Effect.void,
+      ),
       Effect.flatMap((project) =>
         Effect.all(
           [
@@ -2263,6 +2300,9 @@ export const make = Effect.gen(function* () {
             ...(changeRequest.autoMergeMethod === undefined
               ? {}
               : { autoMergeMethod: changeRequest.autoMergeMethod }),
+            ...(changeRequest.mergeQueue === undefined
+              ? {}
+              : { mergeQueue: changeRequest.mergeQueue }),
             ...(changeRequest.maintainerCanModify === undefined
               ? {}
               : { maintainerCanModify: changeRequest.maintainerCanModify }),
@@ -2272,6 +2312,9 @@ export const make = Effect.gen(function* () {
             ...(changeRequest.mergeQueueRemoval === undefined
               ? {}
               : { mergeQueueRemoval: changeRequest.mergeQueueRemoval }),
+            ...(changeRequest.reviewDecision === undefined
+              ? {}
+              : { reviewDecision: changeRequest.reviewDecision }),
             ...(changeRequest.visibility === undefined
               ? {}
               : { visibility: changeRequest.visibility }),
@@ -2312,39 +2355,24 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const activityUncached: PullRequestService["Service"]["activity"] = (input) =>
+  const activityUncached: PullRequestService["Service"]["activity"] = (input, mode) =>
     requireProject(input).pipe(
       Effect.flatMap((project) =>
         project.api
-          .getChangeRequestActivity({
-            cwd: project.project.workspaceRoot,
-            repository: project.repository,
-            host: project.host,
-            number: input.number,
-          })
-          .pipe(
-            Effect.mapError(toPullRequestError("activity")),
-            Effect.map((activity): PullRequestActivity => ({
-              ...(activity.author === undefined ? {} : { author: activity.author }),
-              ...(activity.reviewers === undefined ? {} : { reviewers: activity.reviewers }),
-              comments: activity.comments,
-              commentCount: activity.commentCount,
-              commentsTruncated: activity.commentsTruncated,
-              ...(activity.reviewThreadsTruncated === undefined
-                ? {}
-                : { reviewThreadsTruncated: activity.reviewThreadsTruncated }),
-              reviewThreads: activity.reviewThreads,
-              ...(activity.overviewThreads === undefined
-                ? {}
-                : { overviewThreads: activity.overviewThreads }),
-              commits: activity.commits,
-              ...(activity.reactions === undefined ? {} : { reactions: activity.reactions }),
-            })),
-          ),
+          .getChangeRequestActivity(
+            {
+              cwd: project.project.workspaceRoot,
+              repository: project.repository,
+              host: project.host,
+              number: input.number,
+            },
+            mode,
+          )
+          .pipe(Effect.mapError(toPullRequestError("activity"))),
       ),
     );
 
-  const threadComments: PullRequestService["Service"]["threadComments"] = (input) =>
+  const threadComments: PullRequestService["Service"]["threadComments"] = (input, mode) =>
     requireProject(input).pipe(
       Effect.flatMap(
         (project): Effect.Effect<PullRequestThreadCommentsResult, PullRequestError> => {
@@ -2357,14 +2385,17 @@ export const make = Effect.gen(function* () {
               }),
             );
           }
-          return read({
-            cwd: project.project.workspaceRoot,
-            repository: project.repository,
-            host: project.host,
-            number: input.number,
-            threadId: input.threadId,
-            cursor: input.cursor,
-          }).pipe(Effect.mapError(toPullRequestError("threadComments")));
+          return read(
+            {
+              cwd: project.project.workspaceRoot,
+              repository: project.repository,
+              host: project.host,
+              number: input.number,
+              threadId: input.threadId,
+              cursor: input.cursor,
+            },
+            mode,
+          ).pipe(Effect.mapError(toPullRequestError("threadComments")));
         },
       ),
     );
@@ -2569,21 +2600,20 @@ export const make = Effect.gen(function* () {
                           .removeAgentCreditsOnMerge,
                     ),
                     Effect.mapError(
-                      () =>
+                      (cause) =>
                         new PullRequestOperationError({
                           operation: "runAction",
                           detail: "Could not read merge settings.",
+                          cause,
                         }),
                     ),
                   )
                 : Effect.succeed(false);
             return pinnedHead(project, input, "runAction").pipe(
-              Effect.flatMap((expectedHeadSha) =>
-                Effect.map(mergeSettings, (removeAgentCreditsOnMerge) => ({
-                  expectedHeadSha,
-                  removeAgentCreditsOnMerge,
-                })),
-              ),
+              Effect.zipWith(mergeSettings, (expectedHeadSha, removeAgentCreditsOnMerge) => ({
+                expectedHeadSha,
+                removeAgentCreditsOnMerge,
+              })),
               Effect.flatMap(({ expectedHeadSha, removeAgentCreditsOnMerge }) =>
                 project.api
                   .runAction({
@@ -3366,6 +3396,7 @@ export const make = Effect.gen(function* () {
   // A shared monotonic counter prevents evicted scopes reusing epochs held by old entries.
   let epochCounter = 0;
   let listingsEpoch = 0;
+  let everyRefEpoch = 0;
   const refEpochs = new Map<string, number>();
   let refEpochFloor = 0;
   const repoRefEpochs = new Map<string, number>();
@@ -3412,6 +3443,7 @@ export const make = Effect.gen(function* () {
     const scope = refScope(ref);
     const repoRef = repoRefScope(ref);
     return Math.max(
+      everyRefEpoch,
       mergedEpochs.get(scope) ?? currentProjectOrRepoEpoch(ref),
       refEpochs.get(scope) ?? refEpochFloor,
       repoRef === null ? 0 : (repoRefEpochs.get(repoRef) ?? repoRefEpochFloor),
@@ -3610,6 +3642,7 @@ export const make = Effect.gen(function* () {
       repository: project.repository,
     });
     const payload = yield* readCache.get(key, encodedRead, [
+      EVERY_READ_SCOPE,
       `project:${input.projectId}`,
       refScope(input),
       ...(repoRef === null ? [] : [repoRef]),
@@ -3980,16 +4013,15 @@ export const make = Effect.gen(function* () {
       : lastGoodDetail.serveHeld(key, read);
   };
 
-  const activityCache = yield* Cache.makeWith(
-    (key: string) => {
-      return activityUncached(refOfCacheKey(key));
-    },
-    {
+  const makeActivityCache = (mode?: "conversation") =>
+    Cache.makeWith((key: string) => activityUncached(refOfCacheKey(key), mode), {
       capacity: DETAIL_CACHE_CAPACITY,
       timeToLive: (exit, key) =>
         Exit.isSuccess(exit) ? detailTimeToLive(lastGoodSummary.peek(key)?.state) : Duration.zero,
-    },
-  );
+    });
+
+  const activityCache = yield* makeActivityCache();
+  const conversationCache = yield* makeActivityCache("conversation");
 
   const changeBreakdownCache = yield* Cache.makeWith(
     (key: string) => {
@@ -4038,9 +4070,10 @@ export const make = Effect.gen(function* () {
       ),
     );
   };
-  const activity: PullRequestService["Service"]["activity"] = (input) => {
+  const activity: PullRequestService["Service"]["activity"] = (input, mode) => {
+    if (typeof mode === "object") return activityUncached(input, mode);
     const key = refCacheKey(input);
-    return Cache.get(activityCache, key);
+    return Cache.get(mode === "conversation" ? conversationCache : activityCache, key);
   };
 
   const diffCache = yield* Cache.makeWith(
@@ -4096,9 +4129,7 @@ export const make = Effect.gen(function* () {
         return staleDiff.dropExpired;
       }),
     ),
-    Effect.flatMap((stale) =>
-      Effect.map(Cache.keys(diffCache), (keys) => stale + Array.from(keys).length),
-    ),
+    Effect.zipWith(Cache.keys(diffCache), (stale, keys) => stale + Array.from(keys).length),
     Effect.map((held) => {
       if (held > 0) armDiffSweep();
     }),
@@ -4195,9 +4226,7 @@ export const make = Effect.gen(function* () {
           number,
         })),
       } as unknown as PullRequestListStatsInput).pipe(
-        Effect.flatMap((result) =>
-          Clock.currentTimeMillis.pipe(Effect.map((at) => ({ result, at }))),
-        ),
+        Effect.zipWith(Clock.currentTimeMillis, (result, at) => ({ result, at })),
       );
     },
     {
@@ -4264,8 +4293,8 @@ export const make = Effect.gen(function* () {
 
   const forgetProviderReads = (scope?: { readonly repository: string; readonly number?: number }) =>
     Effect.forEach(
-      registry.kinds,
-      (kind) => registry.get(kind)?.forgetChangeRequestReads?.(scope) ?? Effect.void,
+      registry.loaded(),
+      (provider) => provider.forgetChangeRequestReads?.(scope) ?? Effect.void,
       { discard: true },
     );
 
@@ -4497,7 +4526,9 @@ export const make = Effect.gen(function* () {
       return;
     }
     yield* forgetProviderReads();
+    yield* readCache.invalidate(EVERY_READ_SCOPE);
     listingsEpoch = ++epochCounter;
+    everyRefEpoch = listingsEpoch;
     everyFileRevisionEpoch = ++epochCounter;
     clearFullWorkspaceRepoIndex();
     viewersByHost.clear();
@@ -4521,6 +4552,9 @@ export const make = Effect.gen(function* () {
     // change request reached through another repository, and no epoch may move until those
     // reads are gone, or a reader in between keeps the old one under the new epoch.
     yield* forgetProviderReads();
+    // The epochs below move only this project's repositories, and the pull request a turn
+    // edited with the host's CLI can be in any other, also one this project has no remote for.
+    yield* Cache.invalidateAll(detailCache);
     const indexFresh = yield* isWorkspaceRepoIndexFresh();
     const affectedProjectIds = new Set<ProjectId>([projectId]);
     const repositories: Array<PullRequestRefreshRepository> = [];

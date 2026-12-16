@@ -1,3 +1,4 @@
+import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-react";
 
@@ -75,7 +76,6 @@ function normalize(value: string | null | undefined): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-// Folding alone composes a stored "cafe\u0301" into "café", which "cafe" no longer reaches.
 function filterQueryMatcher(query: string): (value: string) => boolean {
   const plain = query.trim().toLowerCase();
   const folded = foldPullRequestCompletionSearch(query.trim());
@@ -807,10 +807,10 @@ export function rankPullRequestMatches<Entry extends PullRequestListEntry>(
   query: string,
 ): ReadonlyArray<Entry> {
   if (query.trim().length === 0) return entries;
-  return entries.toSorted((left, right) => {
-    const byScore = scorePullRequestMatch(right, query) - scorePullRequestMatch(left, query);
-    return byScore !== 0 ? byScore : comparePullRequestsByRecency(left, right);
-  });
+  return entries
+    .map((entry) => ({ entry, score: scorePullRequestMatch(entry, query) }))
+    .sort((a, b) => b.score - a.score || comparePullRequestsByRecency(a.entry, b.entry))
+    .map(({ entry }) => entry);
 }
 
 export function rankPullRequestsByMergeReadiness<Entry extends PullRequestListEntry>(
@@ -859,15 +859,7 @@ function rankByTierThenRecency<Entry extends PullRequestListEntry>(
 function rankPullRequestsBlockedOnAuthor<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
 ): ReadonlyArray<Entry> {
-  return rankByTierThenRecency(entries, (entry) => {
-    if (entry.state !== "open") return 6;
-    if (entry.mergeability === "conflicting") return 0;
-    if (entry.reviewDecision === "changes-requested") return 1;
-    if (entry.checksState === "failing") return 2;
-    if (entry.isDraft) return 3;
-    if (entry.checksState === "passing" && entry.reviewDecision === "approved") return 5;
-    return 4;
-  });
+  return rankByTierThenRecency(entries, pullRequestAuthorPriority);
 }
 
 function rankPullRequestsBlockedOnReviewer<Entry extends PullRequestListEntry>(

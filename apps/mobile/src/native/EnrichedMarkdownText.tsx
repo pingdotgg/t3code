@@ -27,6 +27,7 @@ import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { Menu } from "../components/ui/Menu";
+import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
 import { useRetryingImageSource } from "./useRetryingImageSource";
 import * as Dialog from "../components/ui/Dialog";
@@ -36,7 +37,6 @@ import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerCont
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import type { HighlightScheme } from "../lib/highlights";
 import {
-  ENRICHED_INLINE_FILE_LINK_REGEX,
   enrichedTextLinkRegex,
   enrichedModelDetails,
   enrichedModelReference,
@@ -236,6 +236,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
+  const mathEnabled = mathRenderingEnabled && !props.userMessage;
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
   const accessibilityLabels = useMemo<AccessibilityLabels>(
     () => ({
@@ -269,25 +270,25 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     }),
     [gt],
   );
+  const { windowsDrivePaths } = props;
   const { markdown, fileHrefs } = useMemo(() => {
+    const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
     if (!fileEmbedLabel) {
       return {
         markdown: markdownWithTextDirection(
-          markdownForNativeRendering(props.markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
+          markdownForNativeRendering(props.markdown, fileLink),
+          mathEnabled,
         ),
         fileHrefs: new Set<string>(),
       };
     }
-    const content = markdownWithInlineFileLinks(
-      markdownForNativeParsing(props.markdown),
-      ENRICHED_INLINE_FILE_LINK_REGEX,
-    );
+    const content = markdownWithInlineFileLinks(markdownForNativeParsing(props.markdown), fileLink);
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
     return {
       ...files,
-      markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown)),
+      markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), mathEnabled),
     };
-  }, [props.markdown, fileEmbedLabel]);
+  }, [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];
@@ -416,7 +417,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         block,
         props.textStyle,
         baseMarkdownStyle,
-        mathRenderingEnabled,
+        mathEnabled,
         themeAppearance,
         accessibilityLabels,
         selectionMenuConfig,
@@ -466,8 +467,11 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           flavor="github"
           selectable
           contextMenuItems={
-            props.onCiteText || props.onReadFromSelection
+            props.onCopyThought || props.onCiteText || props.onReadFromSelection
               ? [
+                  ...(props.onCopyThought
+                    ? [{ text: gt`Copy thought`, icon: "doc.on.doc", onPress: props.onCopyThought }]
+                    : []),
                   ...(props.onCiteText
                     ? [
                         {
@@ -502,7 +506,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           selectionColor={props.textStyle.selectionColor}
           selectionHandleColor={props.textStyle.selectionHandleColor}
           md4cFlags={{
-            latexMath: mathRenderingEnabled,
+            latexMath: mathEnabled,
             hardSoftBreaks: props.preserveSoftBreaks ?? false,
             admonitions: true,
             preserveWindowsPaths: true,

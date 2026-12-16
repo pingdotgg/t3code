@@ -193,6 +193,7 @@ export function collectExternalUsageLinks(
     {
       readonly label: string;
       readonly url: string;
+      readonly driver: ServerProvider["driver"];
       readonly message: string | undefined;
       readonly accounts: readonly string[];
     }
@@ -205,10 +206,13 @@ export function collectExternalUsageLinks(
           provider.displayName ?? provider.instanceId,
           presentation.entry.target.label,
         );
-        links.set(external.url, {
+        const key = `${provider.driver}\0${external.url}`;
+        const existing = links.get(key);
+        links.set(key, {
           ...external,
-          message: provider.usageLimits?.unavailable?.message,
-          accounts: [...new Set([...(links.get(external.url)?.accounts ?? []), account])],
+          driver: provider.driver,
+          message: existing?.message ?? provider.usageLimits?.unavailable?.message,
+          accounts: [...new Set([...(existing?.accounts ?? []), account])],
         });
       }
     }
@@ -585,6 +589,71 @@ const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   other: 3,
 };
 
+function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "label">): {
+  readonly rank: number;
+  readonly key: string;
+} {
+  // Older servers separate the family with a dot. The primary family now omits its name.
+  const label = window.label.trim().toLowerCase();
+  const labelGroup = label.match(/^(.+?)(?: · .+| session| weekly)$/)?.[1]?.trim();
+  const idPrefix = window.id.match(/^(.+)-[^-]+$/)?.[1]?.toLowerCase();
+  const key =
+    idPrefix ?? (labelGroup !== "antigravity" ? labelGroup : null) ?? window.id.toLowerCase();
+  if (
+    idPrefix === "gemini" ||
+    idPrefix?.startsWith("gemini-") ||
+    label === "session" ||
+    label === "weekly" ||
+    label.startsWith("gemini ") ||
+    labelGroup?.startsWith("gemini")
+  ) {
+    return { rank: 0, key: idPrefix ?? "gemini" };
+  }
+  if (
+    idPrefix === "3p" ||
+    idPrefix?.startsWith("3p-") ||
+    label.startsWith("claude and gpt ") ||
+    labelGroup?.includes("claude") ||
+    labelGroup?.includes("gpt")
+  ) {
+    return { rank: 1, key: idPrefix ?? "3p" };
+  }
+  return { rank: 2, key };
+}
+
+function compareUsageWindows(
+  driver: ServerProvider["driver"] | undefined,
+  left: Pick<ServerProviderUsageWindow, "id" | "kind" | "label">,
+  right: Pick<ServerProviderUsageWindow, "id" | "kind" | "label">,
+): number {
+  if (driver === "antigravity") {
+    const leftGroup = antigravityWindowGroup(left);
+    const rightGroup = antigravityWindowGroup(right);
+    return (
+      leftGroup.rank - rightGroup.rank ||
+      leftGroup.key.localeCompare(rightGroup.key) ||
+      WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind] ||
+      left.id.localeCompare(right.id)
+    );
+  }
+  return WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind];
+}
+
+export function sortUsageWindows<
+  T extends Pick<ServerProviderUsageWindow, "id" | "kind" | "label">,
+>(driver: ServerProvider["driver"] | undefined, windows: readonly T[]): readonly T[] {
+  if (driver !== "antigravity" || windows.length < 2) return windows;
+  return [...windows].sort((left, right) => compareUsageWindows(driver, left, right));
+}
+
+function withOrderedWindows(
+  driver: ServerProvider["driver"],
+  limits: ServerProviderUsageLimits,
+): ServerProviderUsageLimits {
+  const windows = sortUsageWindows(driver, limits.windows);
+  return windows === limits.windows ? limits : { ...limits, windows };
+}
+
 export function collectLimitPools(
   accounts: readonly LimitAccount[],
   now: number,
@@ -598,7 +667,7 @@ export function collectLimitPools(
   return [...byDriver].map(([driver, members]) => {
     const orderWindow = members
       .flatMap((account) => account.limits.windows)
-      .sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind])[0];
+      .sort((left, right) => compareUsageWindows(driver, left, right))[0];
     const orderReset = (account: LimitAccount) => {
       const window = account.limits.windows.find(
         (window) => orderWindow && poolKey(driver, window) === poolKey(driver, orderWindow),
@@ -762,6 +831,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
             ];
       })
       .sort((left, right) => left.at - right.at);
+    const clampedUsed = Math.max(0, Math.min(100, usedPercent));
     return {
       id,
       kind: first.kind,
@@ -770,14 +840,15 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       columns: accounts.map(
         (account) => memberByAccount.get(account.key) ?? { account, window: null },
       ),
-      usedPercent: Math.round(usedPercent),
-      remainingPercent: Math.round(100 - usedPercent),
+      usedPercent: Math.round(clampedUsed),
+      remainingPercent: Math.round(100 - clampedUsed),
       pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
       paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),
       resets,
     };
   });
-  return pools.sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind]);
+  const driver = accounts[0]?.driver;
+  return pools.sort((left, right) => compareUsageWindows(driver, left, right));
 }
 
 function limitsNotice(limits: ServerProviderUsageLimits): string | null {
@@ -794,6 +865,10 @@ export function remainingPercent(window: ServerProviderUsageWindow): number {
   return Math.round(100 - Math.max(0, Math.min(100, window.usedPercent)));
 }
 
+export function usageLimitDisplayPercent(remaining: number, showUsed: boolean): number {
+  return showUsed ? 100 - remaining : remaining;
+}
+
 function resetMillis(window: ServerProviderUsageWindow): number | null {
   if (window.resetsAt === undefined) return null;
   const at = Date.parse(window.resetsAt);
@@ -808,7 +883,7 @@ export function elapsedShare(window: ServerProviderUsageWindow, now: number): nu
   return Math.max(0, Math.min(1, (length - (resetsAt - now)) / length));
 }
 
-// Bars show quota remaining, so even pace tracks time remaining.
+// The remaining view places even pace at time remaining.
 export function paceRemainingPercent(
   window: ServerProviderUsageWindow,
   now: number,
@@ -1066,6 +1141,7 @@ export function collectProviderUsageLimits(
     const shownCredits = showHubCredits
       ? hubCredits.account.usageLimits.resetCredits
       : credits?.limits.resetCredits;
+    const orderedLimits = withOrderedWindows(provider.driver, limits);
     accounts.push({
       id: provider.instanceId,
       driver: provider.driver,
@@ -1083,7 +1159,7 @@ export function collectProviderUsageLimits(
       ...(provider.displayName ? { displayName: provider.displayName } : {}),
       ...(provider.accentColor ? { accentColor: provider.accentColor } : {}),
       ...(provider.auth.email ? { email: provider.auth.email } : {}),
-      limits: shownCredits ? { ...limits, resetCredits: shownCredits } : limits,
+      limits: shownCredits ? { ...orderedLimits, resetCredits: shownCredits } : orderedLimits,
     });
   }
   for (const source of shownHubs) {
@@ -1107,7 +1183,7 @@ export function collectProviderUsageLimits(
           : {}),
         ...(account.plan ? { plan: account.plan } : {}),
         ...(account.email ? { email: account.email } : {}),
-        limits: account.usageLimits,
+        limits: withOrderedWindows(account.driver, account.usageLimits),
       });
     }
     if (source.error && (matching.length > 0 || source.accounts.length === 0)) {

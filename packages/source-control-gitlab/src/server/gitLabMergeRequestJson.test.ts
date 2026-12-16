@@ -211,6 +211,12 @@ describe("decodePipelineStageChecksJson", () => {
                   webPath: "/acme/web/-/jobs/4",
                 },
                 { name: "slow", status: "CANCELED", webPath: "/acme/web/-/jobs/5" },
+                {
+                  name: "flaky",
+                  status: "CANCELED",
+                  allowFailure: true,
+                  webPath: "/acme/web/-/jobs/8",
+                },
                 { name: "e2e", status: "RUNNING", webPath: "/acme/web/-/jobs/6" },
               ],
             },
@@ -219,6 +225,24 @@ describe("decodePipelineStageChecksJson", () => {
             name: "deploy",
             status: "manual",
             jobs: { nodes: [{ name: "release", status: "MANUAL", webPath: "/acme/web/-/jobs/7" }] },
+          },
+          {
+            name: "external",
+            status: "success",
+            jobs: {
+              nodes: [
+                {
+                  id: "gid://gitlab/GenericCommitStatus/9",
+                  name: "Workers Builds: web",
+                  status: "SUCCESS",
+                  webPath: "/acme/web/-/jobs/9",
+                  detailedStatus: {
+                    label: "passed",
+                    detailsPath: "https://dash.cloudflare.com/account/workers/builds/abc",
+                  },
+                },
+              ],
+            },
           },
         ]),
         "https://gitlab.example.com",
@@ -230,8 +254,14 @@ describe("decodePipelineStageChecksJson", () => {
       ["test / unit", "failure", "https://gitlab.example.com/acme/web/-/jobs/3"],
       ["test / lint", "neutral", "https://gitlab.example.com/acme/web/-/jobs/4"],
       ["test / slow", "cancelled", "https://gitlab.example.com/acme/web/-/jobs/5"],
+      ["test / flaky", "neutral", "https://gitlab.example.com/acme/web/-/jobs/8"],
       ["test / e2e", "pending", "https://gitlab.example.com/acme/web/-/jobs/6"],
       ["deploy / release", "neutral", "https://gitlab.example.com/acme/web/-/jobs/7"],
+      [
+        "external / Workers Builds: web",
+        "success",
+        "https://dash.cloudflare.com/account/workers/builds/abc",
+      ],
     ]);
     expect(checks?.[0]?.description).toBe("passed");
   });

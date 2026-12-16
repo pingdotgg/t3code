@@ -1,6 +1,7 @@
-import { msg, plural, part as gtPart } from "gt-react-native";
+import { foldSearchText } from "@t3tools/shared/path";
+import { mSource, msg, plural, part as gtPart } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export interface ZipEntry {
   readonly path: string;
@@ -93,7 +94,7 @@ function flatten(
   query: string,
 ): boolean {
   if (node.entry) {
-    if (query && !node.entry.path.toLowerCase().includes(query)) return false;
+    if (query && !foldSearchText(node.entry.path).includes(query)) return false;
     output.push({ node, depth });
     return true;
   }
@@ -115,7 +116,7 @@ export function flattenZipTree(
   query: string,
 ): ReadonlyArray<ZipTreeRow> {
   const output: ZipTreeRow[] = [];
-  const normalized = query.trim().toLowerCase();
+  const normalized = foldSearchText(query.trim());
   for (const node of nodes) flatten(output, node, 0, collapsed, normalized);
   return output;
 }
@@ -133,7 +134,7 @@ export function zipDownloadTimeLeft(
     readonly totalBytes: number;
     readonly elapsedMs: number;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   if (input.receivedBytes <= 0 || input.totalBytes <= input.receivedBytes || input.elapsedMs < 1000)
     return null;

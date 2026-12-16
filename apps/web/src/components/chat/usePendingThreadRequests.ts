@@ -1,6 +1,6 @@
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
@@ -50,6 +50,7 @@ import {
 } from "../../pendingUserInput";
 import {
   changeQuestionAttachmentPreparation,
+  hasActiveVoiceInputForQuestionRequest,
   moveDraftAttachments,
   questionAttachmentDraftId,
   setQuestionAttachmentsAside,
@@ -287,6 +288,7 @@ export function usePendingThreadRequests(input: {
   readonly composerRef: RefObject<ChatComposerHandle | null>;
   readonly setThreadError: (threadId: ThreadId, error: string | null) => void;
 }) {
+  const m = useMessages();
   const {
     environmentId,
     activeThreadId,
@@ -691,6 +693,17 @@ export function usePendingThreadRequests(input: {
       readPendingUserInputDraft(draftScope);
     if (!activePendingProgress) return;
     if (activePendingProgress.isLastQuestion) {
+      if (
+        activeThreadId &&
+        hasActiveVoiceInputForQuestionRequest(
+          environmentId,
+          activeThreadId,
+          activePendingUserInput.requestId,
+          activePendingUserInput.questions,
+        )
+      ) {
+        return;
+      }
       if (activePendingResolvedAnswers) {
         void onRespondToUserInput(activePendingUserInput.requestId, activePendingResolvedAnswers);
       }

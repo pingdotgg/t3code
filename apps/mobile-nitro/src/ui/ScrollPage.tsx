@@ -8,10 +8,12 @@ import {
   useState,
 } from "react";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListRenderers,
   type RefreshControl,
+  ScrollView,
+  ScrollViewContent,
   View,
 } from "nitro-ui-renderer";
 
@@ -61,20 +63,31 @@ export function ScrollPage(props: {
   /** Pads the sides for the safe area (UIKit insets top and bottom); off when the caller already insets. */
   readonly safeArea?: boolean;
   readonly refreshControl?: RefreshControl;
+  /**
+   * Render blocks only as they scroll into view: for a long list of blocks, and for pages with
+   * text fields, since a List is the only scroller KeyboardInset lifts above the keyboard.
+   */
+  readonly lazy?: boolean;
 }) {
   const safeInsets = useSafeArea("left", "right");
   const insets = props.safeArea === false ? { left: 0, right: 0 } : safeInsets;
-  const [rows] = useState(() =>
-    createListDataSource<Blocks>({
-      isContentEqualByType: { block: (left, right) => left.data.node === right.data.node },
-    }),
+  const [rows] = useState(
+    () =>
+      new ListDataSource<Blocks>({
+        isContentEqualByType: { block: (left, right) => left.data.node === right.data.node },
+      }),
   );
   const blocks = flattenFragments(props.children);
   const gap = props.gap ?? 0;
   const inset = props.paddingHorizontal ?? 0;
 
+  // A ScrollView renders the whole page in the screen's own commit. A List renders each block
+  // later, one synchronous bind at a time, which holds the push until the blocks are drawn.
+  const eager = props.refreshControl === undefined && props.lazy !== true;
+
   // The native List owns its rows outside React, so each render hands it the current children.
   useEffect(() => {
+    if (eager) return;
     rows.replaceData(
       blocks.map((node, index) => ({
         type: "block",
@@ -83,6 +96,30 @@ export function ScrollPage(props: {
       })),
     );
   });
+
+  if (eager) {
+    return (
+      <KeyboardInset layout={{ flex: 1 }}>
+        <ScrollView
+          layout={{ flex: 1 }}
+          {...(props.background === undefined ? {} : { style: { background: props.background } })}
+        >
+          <ScrollViewContent
+            layout={{
+              gap,
+              paddingTop: props.paddingTop ?? 0,
+              paddingBottom: props.paddingBottom ?? 0,
+              paddingLeft: insets.left + inset,
+              paddingRight: insets.right + inset,
+            }}
+          >
+            {blocks}
+          </ScrollViewContent>
+        </ScrollView>
+        <View layout={{ height: 0 }} />
+      </KeyboardInset>
+    );
+  }
 
   return (
     <KeyboardInset layout={{ flex: 1 }}>

@@ -165,6 +165,7 @@ export function PullRequestReviewScreen() {
         }}
       />
       <ScrollPage
+        lazy
         gap={12}
         paddingTop={16}
         paddingBottom={24}
@@ -237,7 +238,7 @@ export function PullRequestReviewScreen() {
                   layout={{ padding: 16, gap: 4 }}
                   style={{ background: theme.groupedCard, cornerRadius: 20 }}
                 >
-                  <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+                  <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
                     {`${draft.path} · ${reviewPositionLabel(draft.position, m)}`}
                   </Text>
                   <Text fontSize={15} color={theme.foreground} numberOfLines={3}>

@@ -92,6 +92,7 @@ vi.mock("../../state/use-composer-drafts", () => ({
   getComposerDraftSnapshot: mocks.snapshot,
   createNewTaskDraft: mocks.createDraft,
   retargetNewTaskDraft: mocks.retargetDraft,
+  newWorktreeBase: () => null,
   updateComposerDraftSettings: mocks.writeSettings,
   setComposerDraftText: mocks.writeText,
   useStickyComposerModelSelection: () => null,

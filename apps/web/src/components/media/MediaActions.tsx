@@ -21,7 +21,7 @@ import {
   type ContextMenuSource,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { useRef, useState, type ReactElement } from "react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -30,11 +30,12 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { assetEnvironment } from "../../state/assets";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession, readPreparedConnection } from "../../state/session";
-import { m } from "../../i18n/messages";
+
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
+import { focusedClipboard } from "../../threadPopoutStore";
 
 export interface MediaActionSource {
   readonly kind: "image" | "video";
@@ -63,6 +64,7 @@ function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
 }
 
 export function useMediaActions(source: MediaActionSource) {
+  const m = useMessages();
   const hostEnvironmentId =
     source.asset &&
     (source.asset.resource._tag === "workspace-file" || source.asset.resource._tag === "media-file")
@@ -106,7 +108,13 @@ export function useMediaActions(source: MediaActionSource) {
   };
   const copyImage = async () => {
     assertCanReadMedia();
-    if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+    const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
+    if (desktop) {
+      const png = await readMediaPng(source.copyImageSrc ?? (await actionUrl()));
+      await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()));
+      return;
+    }
+    if (!focusedClipboard()?.write || typeof ClipboardItem === "undefined") {
       throw new Error(
         m(msg("Image copying is unavailable. Use a secure browser connection or save the image.")),
       );
@@ -115,7 +123,7 @@ export function useMediaActions(source: MediaActionSource) {
     const png = source.copyImageSrc
       ? readMediaPng(source.copyImageSrc)
       : actionUrl().then(readMediaPng);
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    await focusedClipboard().write([new ClipboardItem({ "image/png": png })]);
   };
   const readAttachmentFile = async () => {
     const blob = await readMediaBlob(await actionUrl());
@@ -138,6 +146,7 @@ export function MediaActions({
   children: ReactElement;
   showTooltip?: boolean;
 }) {
+  const m = useMessages();
   const { save, copyImage, canReadMedia, assertCanReadMedia } = useMediaActions(source);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const menuOpen = useRef(false);
@@ -156,7 +165,7 @@ export function MediaActions({
       const unavailable = !canReadMedia || (source.src === null && source.asset === undefined);
       const canCopyImage =
         typeof navigator !== "undefined" &&
-        Boolean(navigator.clipboard?.write) &&
+        Boolean(focusedClipboard()?.write) &&
         typeof ClipboardItem !== "undefined";
       const items: ContextMenuItem<MediaActionId>[] = [];
       if (reference?.kind === "file") {

@@ -14,6 +14,27 @@ extension HybridT3UIKit {
     }
   }
 
+  func takePhoto(options: AttachmentPickerOptions) throws -> any Promise<AttachmentPickResult> {
+    return .async {
+      guard let capture = try await AttachmentPicker.presentCamera(options) else {
+        return AttachmentPickResult(attachments: [], failedNames: [])
+      }
+      let pick: PendingPick
+      switch capture {
+      case .photo(let data):
+        pick = PendingPick(name: "photo.jpg") { destination in try data.write(to: destination) }
+      case .movie(let url):
+        pick = PendingPick(name: "video.mov") { destination in
+          try FileManager.default.moveItem(at: url, to: destination)
+        }
+      }
+      defer {
+        if case .movie(let url) = capture { try? FileManager.default.removeItem(at: url) }
+      }
+      return await AttachmentPicker.copy([pick], options: options, fromDocuments: false)
+    }
+  }
+
   func pickDocuments(options: AttachmentPickerOptions) throws -> any Promise<AttachmentPickResult> {
     return .async {
       let picked = await AttachmentPicker.presentDocuments()
@@ -69,6 +90,22 @@ private enum AttachmentPicker {
   }
 
   @MainActor
+  static func presentCamera(_ options: AttachmentPickerOptions) async throws -> ComposerCamera.Capture? {
+    guard let presenter = presenterViewController(), !(presenter is ComposerCamera) else { return nil }
+    guard await AVCaptureDevice.requestAccess(for: .video) else {
+      throw RuntimeError("Camera access was denied.")
+    }
+    guard presenter === presenterViewController(), let window = presenter.viewIfLoaded?.window,
+      !presenter.isBeingDismissed
+    else { return nil }
+    window.endEditing(true)
+    return try await withCheckedThrowingContinuation { continuation in
+      let camera = ComposerCamera(options: options, completion: continuation)
+      presenter.present(camera, animated: false)
+    }
+  }
+
+  @MainActor
   static func presentDocuments() async -> [PendingPick] {
     guard let presenter = presenterViewController() else { return [] }
     return await withCheckedContinuation { continuation in
@@ -79,7 +116,9 @@ private enum AttachmentPicker {
         continuation.resume(
           returning: urls.map { url in
             PendingPick(name: url.lastPathComponent) { destination in
-              try FileManager.default.copyItem(at: url, to: destination)
+              // `asCopy` stages each pick in tmp/<bundle id>-Inbox, which nothing else empties.
+              defer { try? FileManager.default.removeItem(at: url) }
+              try FileManager.default.moveItem(at: url, to: destination)
             }
           })
       }
@@ -199,6 +238,10 @@ private enum AttachmentPicker {
       throw RuntimeError("Failed to read \(name).")
     }
     let size = orientedSize(source)
+    // An image source opens lazily, so a file that only claims to be an image gets this far.
+    guard size.width > 0, size.height > 0 else {
+      throw RuntimeError("Failed to read \(name).")
+    }
     let longest = max(size.width, size.height)
     let maxEdge = options.maxImageEdge
     let fitsBytes = keepsFormat && Double(fileSize(file)) <= options.maxImageBytes
