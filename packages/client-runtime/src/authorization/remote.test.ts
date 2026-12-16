@@ -108,7 +108,7 @@ describe("remote environment authorization", () => {
       yield* issueRemoteDpopWebSocketTicket({
         httpBaseUrl: "https://remote.example.com/",
         accessToken: token.access_token,
-        dpopProof: "resource-proof",
+        dpopProof: Effect.succeed("resource-proof"),
       }).pipe(provideRemoteHttp(fetch.fetchFn));
 
       expectFetchCall(fetch.calls, 1, {
