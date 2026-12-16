@@ -1990,9 +1990,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("restores running scripts and retries a failed inventory after reconnect", () =>
+  it.effect("retains a thread across failed script discovery on resume and reconnect", () =>
     Effect.gen(function* () {
       const query = { sessionID: SESSION, kind: "codemode", status: "running" };
+      const unavailable = req("job.list", query, { status: 503, body: {} });
       const job = { kind: "codemode", sessionID: SESSION, status: "running" };
       const gate = makeProviderReplayGate(["disconnect"]);
       const inventory = [
@@ -2005,6 +2006,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...openRequests(),
           ...inventory,
+          ...unavailable,
+          ...unavailable,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...reqData("job.list", query, [
             { ...job, id: "cm_done" },
             { ...job, id: "cm_running" },
@@ -2015,7 +2019,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           out("event.subscribe"),
           ...inventory,
           ...activeSeq(),
-          ...req("job.list", query, { status: 503, body: {} }),
+          ...unavailable,
           ...reqData("job.list", query, [{ ...job, id: "cm_running" }]),
           ...req("job.cancel", { id: "cm_running" }),
         ],
@@ -2025,7 +2029,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const thread = yield* harness.ensureThread({
         existingProviderThread: baseProviderThread(yield* DateTime.now),
       });
-      const providerThread = thread.currentProviderThread();
+      const unresolved = thread.currentProviderThread();
+      yield* session.unloadThread!({ providerThread: unresolved });
+      assert.isTrue(yield* session.hasPendingBackgroundWorkForThread!(unresolved));
+      const providerThread = yield* session.resumeThread({ providerThread: unresolved });
       assert.deepEqual(
         providerThread.pendingBackgroundTasks?.map((t) => t.taskId),
         ["cm_done", "cm_running"],
