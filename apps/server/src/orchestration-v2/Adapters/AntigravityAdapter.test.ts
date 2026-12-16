@@ -836,6 +836,13 @@ describe("AntigravityAdapter profile MCP wait", () => {
 });
 
 describe("AntigravityAdapter session open", () => {
+  it.effect("keeps an opened session open for 30 minutes of idle", () =>
+    Effect.gen(function* () {
+      const agy = yield* openAgyHarness();
+      assert.equal(agy.harness.session.idleTimeoutMs, 30 * 60_000);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect.each([
     {
       name: "browser sign-in",
