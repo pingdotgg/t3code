@@ -90,11 +90,11 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
       return resolved;
     }
 
-    // Global npm keeps every package in one directory, so only a claude launcher may fall back to stock entries.
     const launcherTarget = readLauncherTarget(resolved);
     if (launcherTarget !== undefined && isFile(launcherTarget)) {
       return launcherTarget;
     }
+    // Global npm keeps every package in one directory, so only a claude launcher may fall back to stock entries.
     if (NodePath.win32.basename(resolved).toLowerCase() === `claude${extension}`) {
       const shimDirectory = NodePath.win32.dirname(resolved);
       for (const entrySegments of PACKAGE_ENTRY_CANDIDATES) {
