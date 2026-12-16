@@ -1370,6 +1370,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [pastedSecret, setPastedSecret] = useState<{
     readonly secret: PastedSecret;
     readonly text: string;
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    /** The draft or question answer the paste was meant for. */
+    readonly owner: string;
     readonly prompt: string;
     readonly selection: { readonly start: number; readonly end: number };
   } | null>(null);
@@ -3862,6 +3866,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const pickComposerFolderStable = useStableCallback(pickComposerFolder);
 
+  const pastedSecretOwner = () =>
+    `${attachmentTargetKeyRef.current}\u0000${activePendingProgress?.activeQuestion?.id ?? ""}`;
   // The key is held here until the user chooses, so it never reaches the draft unless they paste it.
   const offerToStorePastedSecret = (
     text: string,
@@ -3870,13 +3876,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!canStorePastedSecrets || pastedSecret !== null) return false;
     const secret = detectPastedSecret(text);
     if (secret === null) return false;
-    setPastedSecret({ secret, text, prompt: promptRef.current, selection });
+    setPastedSecret({
+      secret,
+      text,
+      environmentId,
+      threadId: activeThreadId ?? routeThreadRef.threadId,
+      owner: pastedSecretOwner(),
+      prompt: promptRef.current,
+      selection,
+    });
     return true;
   };
   const finishPastedSecret = (text: string | null) => {
     const pending = pastedSecret;
     setPastedSecret(null);
-    if (pending === null || text === null) return;
+    // Another thread or a new question took the composer meanwhile; the key is still on the clipboard.
+    if (pending === null || text === null || pending.owner !== pastedSecretOwner()) return;
     // Edits made while the dialog was open move the caret; insert there instead.
     if (promptRef.current !== pending.prompt) {
       insertComposerText(text, "cursor");
@@ -4291,6 +4306,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!canInsertComposerText) return false;
         const shortcutArmed = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
         const bypassAutoAttachment = options.bypassAutoAttachment || shortcutArmed;
+        const promptLength = promptRef.current.length;
+        if (
+          !bypassAutoAttachment &&
+          offerToStorePastedSecret(clipboardData.getData("text/plain"), {
+            start: promptLength,
+            end: promptLength,
+          })
+        ) {
+          return true;
+        }
         const routed = routeClipboardFilesStable(
           clipboardData,
           bypassAutoAttachment,
@@ -4303,13 +4328,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (composerEditorRef.current?.pasteAtCodeBlockEnd(clipboardData)) return true;
         if (paste.context?.records.length) {
           return insertComposerTextAtEndStable(paste.text, { clipboardPaste: paste });
-        }
-        const promptLength = promptRef.current.length;
-        if (
-          !bypassAutoAttachment &&
-          offerToStorePastedSecret(paste.text, { start: promptLength, end: promptLength })
-        ) {
-          return true;
         }
         if (
           foldPastedText(paste.text, bypassAutoAttachment, {
@@ -5240,8 +5258,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ) : null}
       {pastedSecret !== null ? (
         <PastedSecretDialog
-          environmentId={environmentId}
-          threadId={activeThreadId ?? routeThreadRef.threadId}
+          environmentId={pastedSecret.environmentId}
+          threadId={pastedSecret.threadId}
           secret={pastedSecret.secret}
           pastedText={pastedSecret.text}
           onClose={finishPastedSecret}

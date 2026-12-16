@@ -34,3 +34,4 @@ When you paste something that is clearly an API key (for example an OpenRouter, 
 - **Paste as is** inserts the key like any other paste.
 - Closing the dialog inserts nothing; the key is still on your clipboard.
 - To skip the question, paste with **Ctrl+Shift+V** (**Cmd+Shift+V** on macOS).
+- The question appears only when the paste is the key alone and the server is new enough to store it. Otherwise the key goes into your message like any other paste.
