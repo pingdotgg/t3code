@@ -73,30 +73,6 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
   }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );
 
-it.effect("an update gives up once in-flight work outlasts its drain timeout", () =>
-  Effect.gen(function* () {
-    const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
-    const inFlightStarted = yield* Deferred.make<void>();
-    yield* gate
-      .execute(
-        INSTANCE_ID,
-        Deferred.succeed(inFlightStarted, undefined).pipe(Effect.andThen(Effect.never)),
-      )
-      .pipe(Effect.forkScoped);
-    yield* Deferred.await(inFlightStarted);
-    const update = yield* gate
-      .update([INSTANCE_ID], Effect.succeed("updated"), null, {
-        timeout: "10 minutes",
-        onTimeout: Effect.succeed("timed out"),
-      })
-      .pipe(Effect.forkScoped({ startImmediately: true }));
-    yield* TestClock.adjust("10 minutes");
-    assert.strictEqual(yield* Fiber.join(update), "timed out");
-    // The abandoned update no longer holds back new work.
-    assert.strictEqual(yield* gate.execute(INSTANCE_ID, Effect.succeed("ran")), "ran");
-  }).pipe(Effect.provide(ProviderInstallationGate.layer)),
-);
-
 it.effect("waits while another server on the machine replaces the installation it launches", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

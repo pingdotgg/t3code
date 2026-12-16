@@ -47,9 +47,6 @@ const isServerProviderUpdateError = Schema.is(ServerProviderUpdateError);
 const UPDATE_OUTPUT_MAX_BYTES = 10_000;
 // Sample installer output because every progress update resends the provider list to all clients.
 const UPDATE_PROGRESS_INTERVAL = Duration.seconds(1);
-// Turns that keep starting on a shared session can hold an update for as long as it is in use.
-const DRAIN_TIMEOUT = Duration.minutes(10);
-const DRAIN_TIMEOUT_MESSAGE = "Provider work is still running. Try again when it finishes.";
 const UPDATE_PROGRESS_MAX_LENGTH = 200;
 // An installer may write for minutes without a line ending; only its tail matters.
 const UPDATE_PARTIAL_LINE_MAX_LENGTH = 4_096;
@@ -778,14 +775,6 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                         return yield* runMaintenanceCommand(command, setRunningMessage);
                       }),
                       ProviderInstallationGate.installingIdentity(fresh),
-                      {
-                        timeout: DRAIN_TIMEOUT,
-                        onTimeout: Effect.sync(() => {
-                          if (canStart) drainedOut = true;
-                          else postDrainFailure = DRAIN_TIMEOUT_MESSAGE;
-                          return MANAGED_UPDATE_SUCCEEDED;
-                        }),
-                      },
                     ),
                   ),
                 )

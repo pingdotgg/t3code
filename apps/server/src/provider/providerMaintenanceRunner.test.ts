@@ -342,60 +342,6 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
-  it.effect("fails an update whose running provider work outlasts the drain timeout", () => {
-    const calls: Array<string> = [];
-    return Effect.gen(function* () {
-      const { registry } = yield* makeRegistry(baseNativeCliProvider);
-      const waitingForDrain = yield* Deferred.make<void>();
-      const updater = yield* makeTestRunner({
-        ...registry,
-        setProviderMaintenanceActionState: (input) =>
-          registry
-            .setProviderMaintenanceActionState(input)
-            .pipe(
-              Effect.tap(() =>
-                input.state?.message === "Waiting for running provider work to finish."
-                  ? Deferred.succeed(waitingForDrain, undefined)
-                  : Effect.void,
-              ),
-            ),
-      });
-      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
-      const workStarted = yield* Deferred.make<void>();
-      yield* gate
-        .execute(
-          NATIVE_CLI_INSTANCE_ID,
-          Deferred.succeed(workStarted, undefined).pipe(Effect.andThen(Effect.never)),
-        )
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(workStarted);
-
-      const update = yield* updater.updateProvider(NATIVE_CLI_DRIVER).pipe(Effect.forkScoped);
-      yield* Deferred.await(waitingForDrain);
-      yield* TestClock.adjust("10 minutes");
-      const result = yield* Fiber.join(update);
-
-      assert.strictEqual(result.providers[0]?.updateState?.status, "failed");
-      assert.strictEqual(
-        result.providers[0]?.updateState?.message,
-        "Provider work is still running. Try again when it finishes.",
-      );
-      assert.deepStrictEqual(calls, []);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          layerNonWindowsPlatform,
-          layerLatestVersionHttpClient("1.0.0"),
-          layerMockSpawner((command) => {
-            calls.push(command);
-            return { stdout: "updated" };
-          }),
-          ProviderInstallationGate.layer,
-        ),
-      ),
-    );
-  });
-
   it.effect("auto-updates a day-old release when idle and retries a failure once", () => {
     const installed: string[] = [];
     return Effect.gen(function* () {

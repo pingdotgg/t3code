@@ -2,7 +2,6 @@ import type { ProviderInstanceId } from "@t3tools/contracts";
 import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
-import type * as Duration from "effect/Duration";
 import * as Scope from "effect/Scope";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -53,17 +52,12 @@ export class ProviderInstallationGate extends Context.Service<
     ) => Effect.Effect<A, E, R>;
     /**
      * Runs an installation update after the instances' in-flight work, excluding new work. Naming
-     * the `installation` also holds back new work on other T3 servers on this machine. In-flight
-     * work that outlasts `drain.timeout` gets `drain.onTimeout` instead, and nothing is updated.
+     * the `installation` also holds back new work on other T3 servers on this machine.
      */
     readonly update: <A, E, R>(
       instanceIds: ReadonlyArray<ProviderInstanceId>,
       effect: Effect.Effect<A, E, R>,
       installation?: LocatedInstallation | null,
-      drain?: {
-        readonly timeout: Duration.Input;
-        readonly onTimeout: Effect.Effect<A, E, R>;
-      },
     ) => Effect.Effect<A, E, R>;
     /**
      * Whether an update is waiting for this session to close and for no other. Closing a session
@@ -166,7 +160,6 @@ export const make = (marker: InstallingMarker) => {
     instanceIds: ReadonlyArray<ProviderInstanceId>,
     effect: Effect.Effect<A, E, R>,
     installation?: LocatedInstallation | null,
-    drain?: { readonly timeout: Duration.Input; readonly onTimeout: Effect.Effect<A, E, R> },
   ) {
     // A stable order keeps two updates that share instances from deadlocking.
     const instanceGates = yield* Effect.forEach(Array.from(new Set(instanceIds)).sort(), gateFor);
@@ -186,23 +179,9 @@ export const make = (marker: InstallingMarker) => {
         for (const session of sessions) yield* Deferred.await(session.closed);
       }).pipe(Effect.ensuring(Effect.sync(() => drains.delete(sessions))));
     });
-    // Scoped permits, so the timeout covers the wait for in-flight work and never the update.
-    const drained = Effect.scoped(
-      Effect.gen(function* () {
-        const drainAll = Effect.gen(function* () {
-          for (const gate of instanceGates) yield* gate.room.takeScoped(ROOM_PERMITS);
-          yield* drainSessions;
-          return marked;
-        });
-        return yield* yield* drain === undefined
-          ? drainAll
-          : drainAll.pipe(
-              Effect.timeoutOrElse({
-                duration: drain.timeout,
-                orElse: () => Effect.succeed(drain.onTimeout),
-              }),
-            );
-      }),
+    const drained = instanceGates.reduceRight(
+      (inner, gate) => gate.room.withPermits(ROOM_PERMITS)(inner),
+      Effect.andThen(drainSessions, marked),
     );
     return yield* instanceGates.reduceRight(
       (inner, gate) => gate.turnstile.withPermits(1)(inner),
