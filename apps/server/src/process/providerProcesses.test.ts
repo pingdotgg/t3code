@@ -253,13 +253,19 @@ describe("ProviderProcesses on darwin", () => {
   it.live("records a provider with the start time ps reports", () =>
     darwinTest(
       Effect.gen(function* () {
-        const ps = fakeDarwin([[4001, { ppid: process.pid }]]);
+        const ps = fakeDarwin([
+          [4001, { ppid: process.pid }],
+          [4002, { ppid: process.pid }],
+        ]);
         const { stateDir } = yield* ServerConfig.ServerConfig;
         const context = yield* Layer.build(ProviderProcesses.layer).pipe(
           Effect.provideService(ProviderProcesses.DarwinSystem, ps.system),
         );
         const register = Context.get(context, ProviderProcesses.ProviderProcesses).register;
         assert(register !== undefined);
+        // A live provider ps cannot answer for still launches, untracked.
+        ps.failing.add(4002);
+        register(4002)();
         register(4001);
         const directory = NodePath.join(stateDir, "provider-processes");
         const processes = NodeFS.readdirSync(directory).flatMap(

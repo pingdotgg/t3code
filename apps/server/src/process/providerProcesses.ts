@@ -217,7 +217,15 @@ const make = Effect.gen(function* () {
   return {
     hasOtherLiveOwner,
     register: (pid: number) => {
-      const provider = identity(pid);
+      let provider: ReturnType<typeof identity>;
+      try {
+        provider = identity(pid);
+      } catch (cause) {
+        // When darwin's ps cannot answer, this launch goes untracked rather than failing.
+        if (platform !== "darwin") throw cause;
+        runSync(Effect.logWarning("Could not identify a provider; it is not tracked", { cause }));
+        return () => {};
+      }
       if (provider === undefined || !isOwnedParent(provider.ppid)) {
         throw new Error("Cannot identify spawned provider");
       }
