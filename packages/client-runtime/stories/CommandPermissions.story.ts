@@ -23,6 +23,8 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as EnvironmentSupervisor from "../src/connection/supervisor.ts";
 
 import {
   BearerConnectionCredential,
@@ -392,9 +394,11 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
               expect(sessionFetches).toBe(1);
 
               // Replacing the bearer credential on the same connected session must bust the 30s cache.
-              const sessionBefore = yield* sessions
-                .transportSession(target.environmentId)
-                .pipe(Stream.filter(Option.isSome), Stream.runHead);
+              const sessionBefore = Option.flatten(
+                yield* sessions
+                  .transportSession(target.environmentId)
+                  .pipe(Stream.filter(Option.isSome), Stream.runHead),
+              );
               yield* state.platform.setPlatformRegistrations([registration(host, "token-v2")]);
               yield* sessions.preparedConnection(target.environmentId).pipe(
                 Stream.filter((prepared) =>
@@ -407,12 +411,29 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
                 ),
                 Stream.runHead,
               );
-              const sessionAfter = yield* sessions
-                .transportSession(target.environmentId)
-                .pipe(Stream.filter(Option.isSome), Stream.runHead);
-              expect(Option.getOrNull(sessionAfter)).toBe(Option.getOrNull(sessionBefore));
               yield* sessions.authorize(target.environmentId, WS_METHODS.scheduledTasksDelete);
               expect(sessionFetches).toBe(2);
+              const supervisorSessionAfter = yield* state
+                .registry()
+                .run(
+                  target.environmentId,
+                  EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+                    Effect.flatMap((supervisor) => SubscriptionRef.get(supervisor.session)),
+                  ),
+                );
+              const sessionAfter = Option.flatten(
+                yield* sessions
+                  .transportSession(target.environmentId)
+                  .pipe(Stream.filter(Option.isSome), Stream.runHead),
+              );
+              const generationAfter = yield* Stream.runHead(
+                sessions.sessionGeneration(target.environmentId),
+              );
+              expect(Option.getOrNull(supervisorSessionAfter)).toBe(
+                Option.getOrNull(sessionBefore),
+              );
+              expect(Option.getOrNull(sessionAfter)).toBe(Option.getOrNull(sessionBefore));
+              expect(Option.getOrNull(generationAfter)).toBe(1);
             }),
         ),
       );

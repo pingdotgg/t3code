@@ -404,12 +404,12 @@ const make = Effect.gen(function* () {
                 );
                 return Option.some(state);
               }
-              return attempt === 2 ? Option.some(state) : Option.none<AuthSessionState>();
+              return Option.none<AuthSessionState>();
             }),
           );
-          if (Option.isSome(result)) return result.value;
+          if (Option.isSome(result)) return result;
         }
-        return yield* Effect.die("unreachable");
+        return Option.none<AuthSessionState>();
       }),
     );
 
@@ -422,6 +422,7 @@ const make = Effect.gen(function* () {
     if (scopes.length === 0) return;
     const state = yield* sessionState(environmentId).pipe(
       Effect.timeoutOption(AUTHORIZE_TIMEOUT),
+      Effect.map(Option.flatten),
       Effect.orElseSucceed(() => Option.none<AuthSessionState>()),
     );
     const missing = scopes.find(
