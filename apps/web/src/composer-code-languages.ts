@@ -87,7 +87,6 @@ const LANGUAGE_ALIASES: Record<string, string> = {
   ts: "typescript",
   txt: "",
   yml: "yaml",
-  zsh: "bash",
 };
 
 export function languageOfInfoString(info: string): string {
