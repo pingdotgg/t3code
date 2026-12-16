@@ -153,13 +153,16 @@ export interface ThreadSearchResultsState {
   }>;
 }
 
-let lastTitleSearch: { query: string; words: string[] } | undefined;
+// Pickers test one query against every title, so the last query's words are kept (long pastes are not).
+let lastTitleSearch: { readonly query: string; readonly words: ReadonlyArray<string> } | undefined;
 
-function titleQueryWords(query: string): string[] {
+function titleQueryWords(query: string): ReadonlyArray<string> {
   if (lastTitleSearch?.query === query) return lastTitleSearch.words;
+  // Locale-free like the server: Turkish casing would turn the folded "I" of "İ" into "ı".
   const needle = foldSearchQuery(foldLatinDiacritics(query));
-  if (needle.length === 0) return [];
-  const words = needle.startsWith('"') ? [needle.slice(1, -1)] : needle.split(" ");
+  // An exact query ("fix sidebar") matches its words together; otherwise each word matches anywhere.
+  const words =
+    needle.length === 0 ? [] : needle.startsWith('"') ? [needle.slice(1, -1)] : needle.split(" ");
   if (query.length <= 1024) lastTitleSearch = { query, words };
   return words;
 }
@@ -169,7 +172,6 @@ function titleQueryWords(query: string): string[] {
  * Folds like the server search, so it keeps the older threads that search returned.
  */
 export function threadTitleMatchesQuery(title: string, query: string): boolean {
-  // Locale-free like the server: Turkish casing would turn the folded "I" of "İ" into "ı".
   const words = titleQueryWords(query);
   if (words.length === 0) return true;
   const folded = foldWords(foldLatinDiacritics(title));
