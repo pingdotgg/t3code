@@ -82,7 +82,7 @@ export function pdfPageText(
   return items.map((item) => ("str" in item ? item.str + (item.hasEOL ? "\n" : "") : "")).join("");
 }
 
-// A typed straight quote finds a typeset curly one, as pdf.js's own find does. Final sigma folds
+// Fold typeset quotes and fractions to their typed forms, as pdf.js does. Final sigma folds
 // to σ because lowercasing a whole page turns a word-final Σ into ς, but a lone run's into σ.
 // Lowercasing İ adds a combining dot; dropping it lets a typed "i" find Turkish İ, as Find in
 // thread does.
@@ -92,7 +92,10 @@ function foldPdfFindCharacters(text: string) {
     .replace(/i\u0307/g, "i")
     .replace(/ς/g, "σ")
     .replace(/[\u2018-\u201b]/g, "'")
-    .replace(/[\u201c-\u201f]/g, '"');
+    .replace(/[\u201c-\u201f]/g, '"')
+    .replace(/¼/g, "1/4")
+    .replace(/½/g, "1/2")
+    .replace(/¾/g, "3/4");
 }
 
 // Chinese and Japanese text has no word spaces, so a line end between ideographs or kana joins
