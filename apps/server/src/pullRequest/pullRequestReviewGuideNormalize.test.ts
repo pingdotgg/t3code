@@ -122,6 +122,11 @@ describe("parseReviewGuideChange", () => {
     );
     expect(result.stops[0]?.excerpts).toEqual(names.slice(0, 3).map((path) => excerpt(path, 2, 2)));
   });
+
+  it("reads a CRLF patch the same as an LF one", () => {
+    const crlf = parseReviewGuideChange("", patch.replaceAll("\n", "\r\n"));
+    expect(crlf.hunks).toEqual(change.hunks);
+  });
 });
 
 describe("normalizeReviewGuide", () => {
