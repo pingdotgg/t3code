@@ -93,3 +93,21 @@ it.effect("passes private GitHub authentication by name only to checkout process
     expect(withAuth.every((c) => c.includes("checkout") && c[1] === "-e")).toBe(true);
   }),
 );
+
+it.effect("keeps old volumes when switching storage and supports container-only workspaces", () =>
+  Effect.gen(function* () {
+    const custom = decodeCloudEnv({
+      ...spec,
+      persistence: { workspace: "named-volume", volumeName: "demo_data" },
+    });
+    const first = host();
+    yield* first.docker.reconcile(custom);
+    expect(first.calls.flat()).toContain("type=volume,src=demo_data,dst=/workspace");
+    const existing = host("id|running|demo|" + cloudEnvDigest(spec.runtime.baseImage));
+    const transient = decodeCloudEnv({ ...spec, persistence: { workspace: "container" } });
+    expect((yield* existing.docker.status(transient)).state).toBe("rebuild-required");
+    yield* existing.docker.reconcile(transient, true);
+    expect(existing.calls.flat()).not.toContain("--mount");
+    expect(existing.calls.some((args) => args[0] === "volume")).toBe(false);
+  }),
+);

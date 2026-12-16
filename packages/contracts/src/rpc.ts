@@ -552,6 +552,7 @@ export const WS_METHODS = {
   projectsCreateFromThread: "projects.createFromThread",
   cloudEnvStatus: "cloudEnv.status",
   cloudEnvApply: "cloudEnv.apply",
+  projectNotifyCoordinator: "project.notifyCoordinator",
   projectContextGet: "projectContext.get",
   projectContextSubscribeChanges: "projectContext.subscribeChanges",
   projectContextSetInstructions: "projectContext.setInstructions",
@@ -1864,6 +1865,11 @@ const WsCloudEnvStatusRpc = Rpc.make(WS_METHODS.cloudEnvStatus, {
   success: CloudEnvSnapshot,
   error: Schema.Union([CloudEnvError, EnvironmentAuthorizationError]),
 });
+const WsProjectNotifyCoordinatorRpc = Rpc.make(WS_METHODS.projectNotifyCoordinator, {
+  payload: ProjectContextGetInput,
+  success: Schema.Boolean,
+  error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
+});
 const WsCloudEnvApplyRpc = Rpc.make(WS_METHODS.cloudEnvApply, {
   payload: CloudEnvApply,
   success: CloudEnvSnapshot,
@@ -2985,6 +2991,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateFromThreadRpc,
   WsCloudEnvStatusRpc,
   WsCloudEnvApplyRpc,
+  WsProjectNotifyCoordinatorRpc,
   WsProjectContextGetRpc,
   WsProjectContextSubscribeChangesRpc,
   WsProjectContextSetInstructionsRpc,

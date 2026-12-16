@@ -1,9 +1,10 @@
 import "~/index.css";
-import { decodeCloudEnv, serializeCloudEnv } from "@t3tools/contracts";
+import { decodeCloudEnv } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
-import { CloudEnvEditor } from "./ProjectCloudEnvSettings";
+import { ProjectActionNotice } from "../chat/TimelineWorkEntryRow";
+import { CloudEnvEditor, CloudEnvDialog } from "./ProjectCloudEnvSettings";
 
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 
@@ -31,15 +32,21 @@ it("validates edits and requires confirmation before rebuilding", async () => {
   await using _screen = await render(
     <>
       <ConfirmDialogHost />
-      <CloudEnvEditor snapshot={snapshot} initial="" canEdit onApply={onApply} refresh={() => {}} />
+      <CloudEnvEditor
+        snapshot={snapshot}
+        initial={spec}
+        canEdit
+        onApply={onApply}
+        refresh={() => {}}
+      />
     </>,
   );
-  const edit = page.getByRole("textbox", { name: "cloud-env.json" });
+  const edit = page.getByRole("textbox", { name: "GitHub URL" });
   const rebuild = page.getByRole("button", { name: "Rebuild" });
   await expect.element(page.getByText("dirty")).toBeVisible();
-  await userEvent.fill(edit, '{"env":{"TOKEN":"value"}}');
+  await userEvent.fill(edit, "invalid");
   await expect.element(rebuild).toBeDisabled();
-  await userEvent.fill(edit, serializeCloudEnv(spec));
+  await userEvent.fill(edit, spec.repositories[0]!.url);
   await userEvent.click(rebuild);
   await userEvent.click(page.getByRole("button", { name: "Cancel" }));
   expect(onApply).not.toHaveBeenCalled();
@@ -51,15 +58,105 @@ it("allows exporting while hiding mutations from a reader", async () => {
   await using _screen = await render(
     <CloudEnvEditor
       snapshot={snapshot}
-      initial=""
+      initial={spec}
       canEdit={false}
       onApply={vi.fn()}
       refresh={() => {}}
     />,
   );
-  await expect.element(page.getByRole("textbox")).toHaveAttribute("readonly");
+  await expect.element(page.getByRole("textbox", { name: "GitHub URL" })).toBeDisabled();
   await expect
     .element(page.getByRole("link", { name: "Export" }))
     .toHaveAttribute("download", "cloud-env.json");
   await expect.element(page.getByRole("button", { name: "Reconcile" })).not.toBeInTheDocument();
+});
+
+it("edits repositories, runtime packages and storage without JSON", async () => {
+  const onApply = vi.fn(async () => null);
+  const onNotify = vi.fn(async () => true);
+  await using _screen = await render(
+    <CloudEnvEditor
+      snapshot={snapshot}
+      initial={spec}
+      canEdit
+      onApply={onApply}
+      onNotify={onNotify}
+      refresh={() => {}}
+    />,
+  );
+  await userEvent.click(page.getByRole("button", { name: "Add repository" }));
+  await userEvent.fill(
+    page.getByRole("textbox", { name: "GitHub URL" }).last(),
+    "https://github.com/o/web",
+  );
+  await userEvent.fill(page.getByRole("textbox", { name: "Branch" }).last(), "main");
+  await userEvent.fill(page.getByRole("textbox", { name: "Folder" }).last(), "frontend");
+  await userEvent.click(page.getByRole("switch", { name: "Shallow clone" }).last());
+  for (const [label, value] of [
+    ["apt", "jq"],
+    ["npm", "pnpm"],
+    ["Python", "pytest"],
+  ] as const) {
+    await userEvent.fill(page.getByRole("textbox", { name: label, exact: true }), value);
+    await userEvent.click(page.getByRole("button", { name: "Add " + label, exact: true }));
+  }
+  await userEvent.fill(
+    page.getByRole("textbox", { name: "Environment variable names" }),
+    "API_KEY",
+  );
+  await userEvent.click(page.getByRole("button", { name: "Add Environment variable names" }));
+  await userEvent.click(page.getByRole("button", { name: "Add command" }));
+  await userEvent.fill(page.getByRole("textbox", { name: "Setup command" }), "node --version");
+  await userEvent.click(page.getByRole("switch", { name: "Persistent workspace" }));
+  await expect.element(page.getByRole("textbox", { name: "Volume name" })).not.toBeInTheDocument();
+  await userEvent.click(page.getByRole("switch", { name: "Persistent workspace" }));
+  await userEvent.fill(page.getByRole("textbox", { name: "Volume name" }), "demo_data");
+  await expect.element(page.getByRole("button", { name: "Notify Coordinator" })).toBeDisabled();
+  await userEvent.click(page.getByRole("button", { name: "Save" }));
+  expect(onApply).toHaveBeenCalledWith(
+    "save",
+    {
+      ...spec,
+      repositories: [
+        ...spec.repositories,
+        { url: "https://github.com/o/web", branch: "main", path: "frontend", shallow: true },
+      ],
+      runtime: {
+        ...spec.runtime,
+        aptPackages: ["jq"],
+        npmPackages: ["pnpm"],
+        pythonPackages: ["pytest"],
+        setupCommands: ["node --version"],
+        envVarNames: ["API_KEY"],
+      },
+      persistence: { workspace: "named-volume", volumeName: "demo_data" },
+    },
+    spec,
+  );
+  expect(onNotify).not.toHaveBeenCalled();
+});
+it("opens the Hub dialog, explicitly notifies and renders a passive notice", async () => {
+  const onNotify = vi.fn(async () => true);
+  await using _screen = await render(
+    <>
+      <ProjectActionNotice message="Added repo o/web" />
+      <CloudEnvDialog>
+        <CloudEnvEditor
+          snapshot={snapshot}
+          initial={spec}
+          canEdit
+          onApply={vi.fn()}
+          onNotify={onNotify}
+          refresh={() => {}}
+        />
+      </CloudEnvDialog>
+    </>,
+  );
+  await expect.element(page.getByText("Added repo o/web")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Cloud environment" }));
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  expect(onNotify).not.toHaveBeenCalled();
+  await userEvent.click(page.getByRole("button", { name: "Notify Coordinator" }));
+  await expect.element(page.getByText("Coordinator notified")).toBeVisible();
+  expect(onNotify).toHaveBeenCalledTimes(1);
 });

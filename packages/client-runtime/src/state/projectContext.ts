@@ -61,6 +61,10 @@ export function createProjectContextAtoms<R, E>(
     staleTimeMs: 0,
     idleTtlMs: 0,
   });
+  const notifyCoordinator = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:project:notify-coordinator",
+    tag: WS_METHODS.projectNotifyCoordinator,
+  });
   const cloudEnvApply = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:cloud-env:apply",
     tag: WS_METHODS.cloudEnvApply,
@@ -137,6 +141,7 @@ export function createProjectContextAtoms<R, E>(
     get,
     cloudEnvStatus,
     cloudEnvApply,
+    notifyCoordinator,
     setInstructions,
     upsertMemory,
     setMemoryStatus,

@@ -399,6 +399,16 @@ export function ViewedImagesTimelineRow({
   );
 }
 
+export function ProjectActionNotice({ message }: { message: string }) {
+  const gt = useGT();
+  return (
+    <p className="flex items-baseline gap-2 py-1 text-xs text-muted-foreground">
+      <span className="shrink-0 font-medium">{gt`Manual change`}</span>
+      <span className="min-w-0 break-words">{message}</span>
+    </p>
+  );
+}
+
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
   const ctx = use(TimelineRowCtx);
@@ -466,6 +476,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
   const notice = workEntry.structuredPayload;
+  if (notice?.type === "system_notice" && notice.manualAction) {
+    return <ProjectActionNotice message={notice.message} />;
+  }
   // The sign-in that finishes a server an agent added for the user; other notices stay rows.
   if (
     notice?.type === "system_notice" &&

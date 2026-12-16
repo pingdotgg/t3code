@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthFilesystemReadScope,
-  parseCloudEnv,
+  decodeCloudEnv,
   serializeCloudEnv,
   type CloudEnvApply,
   type CloudEnvSnapshot,
@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { readLocalApi } from "~/localApi";
 import type { SidebarProjectGroupMember } from "~/sidebarProjectGrouping";
 import { projectContextEnvironment } from "~/state/projectContext";
@@ -18,7 +18,16 @@ import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Textarea } from "../ui/textarea";
+import { CloudIcon } from "lucide-react";
+import {
+  Dialog,
+  DialogTrigger,
+  DialogPopup,
+  DialogHeader,
+  DialogTitle,
+  DialogPanel,
+} from "../ui/dialog";
+import { CloudEnvForm } from "./CloudEnvForm";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 function starter(member: SidebarProjectGroupMember) {
@@ -26,39 +35,33 @@ function starter(member: SidebarProjectGroupMember) {
   const url =
     identity?.origin?.remoteUrl?.replace(/^git@github\.com:/, "https://github.com/") ??
     identity?.webUrl;
-  return JSON.stringify(
-    {
-      projectSlug: member.title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "")
-        .slice(0, 63),
-      displayName: member.title,
-      repositories: [
-        {
-          url:
-            url && /^https:\/\/github\.com\/[\w-]+\/[\w.-]+$/.test(url)
-              ? url
-              : "https://github.com/",
-        },
-      ],
-      runtime: {
-        baseImage: "node:24-bookworm",
-        aptPackages: [],
-        npmPackages: [],
-        pythonPackages: [],
-        setupCommands: [],
-        envVarNames: [],
+  return {
+    projectSlug: member.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 63),
+    displayName: member.title,
+    repositories: [
+      {
+        url:
+          url && /^https:\/\/github\.com\/[\w-]+\/[\w.-]+$/.test(url) ? url : "https://github.com/",
       },
-      persistence: { workspace: "named-volume" },
-    } satisfies CloudProjectEnvSpec,
-    null,
-    2,
-  );
+    ],
+    runtime: {
+      baseImage: "node:24-bookworm",
+      aptPackages: [],
+      npmPackages: [],
+      pythonPackages: [],
+      setupCommands: [],
+      envVarNames: [],
+    },
+    persistence: { workspace: "named-volume" },
+  } satisfies CloudProjectEnvSpec;
 }
-function validated(text: string) {
+function validated(draft: CloudProjectEnvSpec) {
   try {
-    return parseCloudEnv(text);
+    return decodeCloudEnv(draft);
   } catch {
     return null;
   }
@@ -69,10 +72,12 @@ export function CloudEnvEditor({
   initial,
   canEdit,
   onApply,
+  onNotify,
   refresh,
 }: {
   snapshot: CloudEnvSnapshot;
-  initial: string;
+  initial: CloudProjectEnvSpec;
+  onNotify?: (() => Promise<boolean>) | undefined;
   canEdit: boolean;
   onApply: (
     action: CloudEnvApply["action"],
@@ -82,13 +87,15 @@ export function CloudEnvEditor({
   refresh: () => void;
 }) {
   const gt = useGT();
-  const [edit, setEdit] = useState<{ text: string; expected: CloudProjectEnvSpec | null } | null>(
-    null,
-  );
+  const [edit, setEdit] = useState<{
+    draft: CloudProjectEnvSpec;
+    expected: CloudProjectEnvSpec | null;
+  } | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const text = edit?.text ?? (snapshot.spec ? serializeCloudEnv(snapshot.spec) : initial);
-  const spec = validated(text);
+  const [notice, setNotice] = useState<string | null>(null);
+  const draft = edit?.draft ?? snapshot.spec ?? initial;
+  const spec = validated(draft);
   const saved = snapshot.spec;
   const expected =
     edit && !(saved && spec && serializeCloudEnv(saved) === serializeCloudEnv(spec))
@@ -112,18 +119,24 @@ export function CloudEnvEditor({
         !api ||
         !(await api.dialogs.confirm(
           action === "rebuild"
-            ? gt`Replace the container and run setup? Only /workspace is preserved.`
+            ? gt`Replace the container and run setup? Container-only files will be lost. Named volumes are kept.`
             : gt`Save this manifest and run its image, packages and setup commands?`,
         ))
       )
         return;
     }
+    setNotice(null);
     setPending(true);
-    const message = await onApply(action, spec, expected);
-    setPending(false);
-    setError(message);
-    if (!message) setEdit(null);
-    refresh();
+    try {
+      const message = await onApply(action, spec, expected);
+      setError(message);
+      if (!message) setEdit(null);
+    } catch {
+      setError(gt`An error occurred.`);
+    } finally {
+      setPending(false);
+      refresh();
+    }
   };
   const disabled = !valid || pending || !canEdit;
   return (
@@ -132,7 +145,9 @@ export function CloudEnvEditor({
         <Badge variant={snapshot.state === "running" ? "success" : "secondary"}>
           {states[snapshot.state]}
         </Badge>
-        <code className="text-xs">{spec?.runtime.baseImage}</code>
+        <code className="min-w-0 break-all text-xs">
+          {snapshot.spec?.runtime.baseImage ?? spec?.runtime.baseImage}
+        </code>
         <div className="ml-auto">
           <Button
             size="sm"
@@ -148,23 +163,27 @@ export function CloudEnvEditor({
           <span className="break-all text-muted-foreground">{repo.status}</span>
         </div>
       ))}
-      <p className="text-sm text-muted-foreground">{gt`Commit cloud-env.json to Git. Use environment variable names only.`}</p>
-      <Textarea
-        rows={10}
-        aria-label="cloud-env.json"
-        spellCheck={false}
-        readOnly={!canEdit || pending}
-        value={text}
-        onChange={(event) => {
-          setEdit({ text: event.target.value, expected });
+      <CloudEnvForm
+        draft={draft}
+        locked={!!expected}
+        disabled={!canEdit || pending}
+        onChange={(next) => {
+          setEdit({ draft: next, expected });
           setError(null);
+          setNotice(null);
         }}
       />
+      <p className="text-xs text-muted-foreground">{gt`Commit cloud-env.json to Git. Use environment variable names only.`}</p>
+      {notice && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {notice}
+        </p>
+      )}
       {!valid && (
         <p
           role="alert"
           className="text-sm text-destructive-foreground"
-        >{gt`Check the manifest, GitHub URLs and project slug.`}</p>
+        >{gt`Check the GitHub URLs, unique folders, project slug and runtime settings.`}</p>
       )}
       {error && (
         <p role="alert" className="text-sm text-destructive-foreground">
@@ -214,6 +233,29 @@ export function CloudEnvEditor({
             )}
           </>
         )}
+        {onNotify && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={pending || !!edit}
+            onClick={async () => {
+              setPending(true);
+              setError(null);
+              setNotice(null);
+              try {
+                setNotice(
+                  (await onNotify())
+                    ? gt`Coordinator notified`
+                    : gt`Open a Coordinator thread for this project first.`,
+                );
+              } catch {
+                setError(gt`Could not notify Coordinator.`);
+              } finally {
+                setPending(false);
+              }
+            }}
+          >{gt`Notify Coordinator`}</Button>
+        )}
         {spec && (
           <Button
             size="sm"
@@ -234,10 +276,16 @@ export function CloudEnvEditor({
   );
 }
 
-function CloudCheckout({ member }: { member: SidebarProjectGroupMember }) {
+function CloudCheckout({
+  member,
+  expanded = false,
+}: {
+  member: SidebarProjectGroupMember;
+  expanded?: boolean;
+}) {
   const { environmentId, id: projectId } = member;
   const gt = useGT();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(expanded);
   const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canEdit = useAtomValue(
     projectContextEnvironment.cloudEnvApply.permissionAtom(environmentId),
@@ -249,17 +297,15 @@ function CloudCheckout({ member }: { member: SidebarProjectGroupMember }) {
     useMessages(),
   );
   const command = useAtomCommand(projectContextEnvironment.cloudEnvApply, { reportFailure: false });
+  const canNotify = useAtomValue(
+    projectContextEnvironment.notifyCoordinator.permissionAtom(environmentId),
+  );
+  const notify = useAtomCommand(projectContextEnvironment.notifyCoordinator, {
+    reportFailure: false,
+  });
   if (!canRead) return null;
-  return (
-    <SettingsRow
-      title={member.environmentLabel ?? member.environmentId}
-      description={member.workspaceRoot}
-      control={
-        <Button size="sm" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? gt`Close` : gt`Manage`}
-        </Button>
-      }
-    >
+  const editor = (
+    <>
       {open && query.error && <p role="alert">{query.error}</p>}
       {open && query.data && (
         <CloudEnvEditor
@@ -267,6 +313,15 @@ function CloudCheckout({ member }: { member: SidebarProjectGroupMember }) {
           initial={starter(member)}
           canEdit={canEdit}
           refresh={query.refresh}
+          onNotify={
+            canNotify
+              ? async () => {
+                  const result = await notify({ environmentId, input: { projectId } });
+                  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+                  return result.value;
+                }
+              : undefined
+          }
           onApply={async (action, spec, expected) => {
             const result = await command({
               environmentId,
@@ -278,6 +333,20 @@ function CloudCheckout({ member }: { member: SidebarProjectGroupMember }) {
           }}
         />
       )}
+    </>
+  );
+  if (expanded) return editor;
+  return (
+    <SettingsRow
+      title={member.environmentLabel ?? member.environmentId}
+      description={member.workspaceRoot}
+      control={
+        <Button size="sm" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? gt`Close` : gt`Manage`}
+        </Button>
+      }
+    >
+      {editor}
     </SettingsRow>
   );
 }
@@ -297,4 +366,39 @@ export function ProjectCloudEnvSettings({
       ))}
     </SettingsSection>
   );
+}
+
+export function CloudEnvDialog({ children }: { children: ReactNode }) {
+  const gt = useGT();
+  return (
+    <Dialog>
+      <DialogTrigger
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={gt`Cloud environment`}
+            title={gt`Cloud environment`}
+          />
+        }
+      >
+        <CloudIcon />
+      </DialogTrigger>
+      <DialogPopup className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{gt`Cloud environment`}</DialogTitle>
+        </DialogHeader>
+        <DialogPanel>{children}</DialogPanel>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+export function HubCloudEnvironment({ member }: { member: SidebarProjectGroupMember }) {
+  const canRead = useEnvironmentScope(member.environmentId, AuthFilesystemReadScope);
+  return canRead && !member.isScratch ? (
+    <CloudEnvDialog>
+      <CloudCheckout member={member} expanded />
+    </CloudEnvDialog>
+  ) : null;
 }

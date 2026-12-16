@@ -55,7 +55,15 @@ export const CloudProjectEnvSpec = Schema.Struct({
     ).check(Schema.isMaxLength(20)),
     envVarNames: packages(/^[A-Za-z_][A-Za-z0-9_]*$/),
   }),
-  persistence: Schema.Struct({ workspace: Schema.Literal("named-volume") }),
+  persistence: Schema.Union([
+    Schema.Struct({
+      workspace: Schema.Literal("named-volume"),
+      volumeName: Schema.optionalKey(
+        Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{1,99}$/)),
+      ),
+    }),
+    Schema.Struct({ workspace: Schema.Literal("container") }),
+  ]),
 }).check(
   Schema.makeFilter(({ repositories }) => {
     const paths = repositories.map(cloudRepositoryPath);
@@ -67,6 +75,11 @@ export const CloudProjectEnvSpec = Schema.Struct({
   }),
 );
 export type CloudProjectEnvSpec = typeof CloudProjectEnvSpec.Type;
+export function cloudWorkspaceVolume(spec: CloudProjectEnvSpec) {
+  return spec.persistence.workspace === "named-volume"
+    ? (spec.persistence.volumeName ?? `t3-cloud-${spec.projectSlug}-workspace`)
+    : null;
+}
 export const decodeCloudEnv = Schema.decodeUnknownSync(CloudProjectEnvSpec, {
   onExcessProperty: "error",
 });

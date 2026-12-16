@@ -1,7 +1,10 @@
 # Project cloud environments
 
 Open **Settings → Project → Cloud environment** on a checkout connected to the
-Docker host. Select **Manage**, review the GitHub URLs and save the manifest.
+Docker host, or use the cloud button in the Coordinator Hub header. In Settings,
+select **Manage**. Edit repository folders, branches and clone depth, choose a
+base image and add packages with **+** or Enter. Save the manifest or export it
+as `cloud-env.json`.
 Use **Reconcile** to create or start the container and sync repositories. The
 Docker CLI must be available to the T3 server user. This does not redirect
 existing agent sessions, terminals or delegation targets into the container.
@@ -12,6 +15,15 @@ The server writes the file before reconciling so failed installs are retryable.
 It does not commit or push. On a new machine, check out the manifest, restore
 credentials separately and reconcile. Push source changes before moving hosts.
 Git cannot restore uncommitted work, caches or local volume data.
+
+## Coordinator updates
+
+Manual changes to the cloud environment, instructions, memory, library and
+default delegation target leave a small notice in the most recently updated
+active Coordinator thread on the same project and host. No model runs on save.
+The next Coordinator turn receives up to 12 recent changes, limited to 240
+characters each. **Notify Coordinator** sends a request immediately or queues
+it behind an active turn. Without a Coordinator, saving still works.
 
 ## Portable CLI
 
@@ -43,9 +55,13 @@ node cloud-env.mjs rebuild
 ```
 
 - Choose a unique, permanent `projectSlug` per project on each Docker daemon.
-  It selects `t3-cloud-<slug>` and its `-workspace` volume. **Rebuild** pulls
-  the image and replaces the container. Only `/workspace` survives replacement.
-  Ordinary stops and reboots retain the container filesystem too.
+  It selects `t3-cloud-<slug>` and by default its `-workspace` volume. Set
+  `persistence.volumeName` to choose a different named volume. Changing the
+  mount requires **Rebuild**. Previous volumes are kept, without copying files.
+  **Rebuild** pulls the image and replaces the container. Only data on the
+  named volume survives replacement. Disabling **Persistent workspace** sets
+  `persistence.workspace` to `container` and a rebuild then loses all container
+  files. Ordinary stops and reboots retain the container filesystem too.
 - Use a trusted Debian or Ubuntu image with sh, sleep and apt-get. Installers
   and setup commands run as root inside the container. Commands start in
   `/workspace`. Make them safe to repeat on runtime changes or partial failure.

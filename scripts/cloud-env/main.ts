@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   changeCloudEnv,
   cloudEnvDiff,
+  cloudWorkspaceVolume,
   CloudEnvError,
   CloudRepository,
   CloudPackages,
@@ -74,7 +75,7 @@ const command = Command.make(
           action,
           changed,
           container: "t3-cloud-" + spec.projectSlug,
-          volume: "t3-cloud-" + spec.projectSlug + "-workspace",
+          volume: cloudWorkspaceVolume(spec),
         });
         return yield* Console.log(serializeCloudEnv(spec));
       }

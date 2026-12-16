@@ -290,6 +290,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.cloudEnvApply]: "project-context",
   [WS_METHODS.projectContextGet]: "project-context",
   [WS_METHODS.projectContextSubscribeChanges]: "project-context",
+  [WS_METHODS.projectNotifyCoordinator]: "project-context",
   [WS_METHODS.projectContextSetInstructions]: "project-context",
   [WS_METHODS.projectContextUpsertMemory]: "project-context",
   [WS_METHODS.projectContextSetMemoryStatus]: "project-context",

@@ -54,6 +54,7 @@ import * as ProjectContextService from "../project/ProjectContextService.ts";
 import * as CoordinatorRolloverService from "./CoordinatorRolloverService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import { manualActionContext } from "./ProjectManualActions.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   makeRestoreMissingWorktree,
@@ -3089,6 +3090,7 @@ export const layer: Layer.Layer<
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
           let projectContextBlock = "";
+          let manualActions = "";
           let preparedProjectContextWatermark: ProjectContextService.ProjectContextDeliveryWatermark | null =
             null;
           if (
@@ -3125,6 +3127,42 @@ export const layer: Layer.Layer<
                 .filter((runAttempt) => rolledBackRunIds.has(runAttempt.runId))
                 .map((runAttempt) => runAttempt.id),
             );
+            if (
+              !isDelegatedAppThread(projection.thread) &&
+              projection.thread.lineage.parentThreadId === null
+            ) {
+              // Use the prior accepted attempt's start, so a change made while it was
+              // working remains visible. A failed or rolled-back delivery cannot consume it.
+              const accepted = new Set(
+                projection.providerTurns
+                  .filter(isDeliveredProviderTurn)
+                  .map((turn) => turn.runAttemptId),
+              );
+              const slashRuns = new Set(
+                projection.runs
+                  .filter((previous) => compactionMessageIds().has(previous.userMessageId))
+                  .map((previous) => previous.id),
+              );
+              const since = projection.attempts.reduce(
+                (last, previous) =>
+                  previous.startedAt &&
+                  previous.id !== attempt.id &&
+                  accepted.has(previous.id) &&
+                  !slashRuns.has(previous.runId) &&
+                  !rolledBackAttemptIds.has(previous.id)
+                    ? Math.max(last, DateTime.toEpochMillis(previous.startedAt))
+                    : last,
+                0,
+              );
+              manualActions = yield* projectionStore
+                .getThreadRecords(projection.thread.id, ["turnItems"], {
+                  recentProjectActions: true,
+                })
+                .pipe(
+                  Effect.map(({ turnItems }) => manualActionContext(turnItems, since)),
+                  Effect.orElseSucceed(() => ""),
+                );
+            }
             const survivingDeliveredTurns = projection.providerTurns
               .filter((turn) => {
                 if (
@@ -3196,6 +3234,7 @@ export const layer: Layer.Layer<
           // dynamic <coordinator_handoff> and never enters Codex injectHistory ahead of it.
           const context = [
             projectContextBlock,
+            manualActions,
             coordinatorRolloverBlock,
             delivery.context,
             sideChatContext,

@@ -2,6 +2,7 @@ import { sha256 } from "@noble/hashes/sha2";
 import {
   CloudEnvError,
   cloudRepositoryPath,
+  cloudWorkspaceVolume,
   parseCloudEnv,
   serializeCloudEnv,
   type CloudEnvSnapshot,
@@ -141,7 +142,12 @@ else git --no-optional-locks status --porcelain -b | head -1; fi`;
 export function cloudDocker(run: Run) {
   const inspect = Effect.fn("CloudEnv.inspect")(function* (spec: CloudProjectEnvSpec) {
     const name = "t3-cloud-" + spec.projectSlug;
-    const volume = name + "-workspace";
+    const defaultVolume = name + "-workspace";
+    const volume = cloudWorkspaceVolume(spec);
+    // Keep the original fingerprint for existing default-volume installations.
+    const fingerprint = cloudEnvDigest(
+      volume === defaultVolume ? spec.runtime.baseImage : [spec.runtime.baseImage, volume],
+    );
     const record = yield* run([
       "ps",
       "-a",
@@ -152,20 +158,24 @@ export function cloudDocker(run: Run) {
       `{{.ID}}|{{.State}}|{{.Label "${owner}"}}|{{.Label "${base}"}}`,
     ]);
     const [id, state, slug, image] = record.split("|");
-    const existing = yield* run([
-      "volume",
-      "ls",
-      "--filter",
-      "name=^" + volume + "$",
-      "--format",
-      "{{.Name}}",
-    ]);
+    const existing =
+      volume === null
+        ? ""
+        : yield* run([
+            "volume",
+            "ls",
+            "--filter",
+            "name=^" + volume + "$",
+            "--format",
+            "{{.Name}}",
+          ]);
     const volumeOwner =
       existing === volume
         ? yield* run(["volume", "inspect", "--format", `{{index .Labels "${owner}"}}`, volume])
         : null;
     const conflict = Boolean(
-      (record && (!id || slug !== spec.projectSlug || !existing)) ||
+      (record &&
+        (!id || slug !== spec.projectSlug || (image === fingerprint && volume && !existing))) ||
       (existing && volumeOwner !== spec.projectSlug),
     );
     return {
@@ -174,7 +184,8 @@ export function cloudDocker(run: Run) {
       id: id || null,
       running: state === "running",
       conflict,
-      changed: image !== cloudEnvDigest(spec.runtime.baseImage),
+      fingerprint,
+      changed: image !== fingerprint,
       hasVolume: !!existing,
     };
   });
@@ -228,7 +239,8 @@ export function cloudDocker(run: Run) {
     if (id && info.changed) return yield* new CloudEnvError({ stage: "rebuild-required" });
     const label = owner + "=" + spec.projectSlug;
     if (!id) {
-      if (!info.hasVolume) yield* run(["volume", "create", "--label", label, info.volume]);
+      if (info.volume && !info.hasVolume)
+        yield* run(["volume", "create", "--label", label, info.volume]);
       id = yield* run([
         "run",
         "-d",
@@ -237,9 +249,8 @@ export function cloudDocker(run: Run) {
         "--label",
         label,
         "--label",
-        base + "=" + cloudEnvDigest(spec.runtime.baseImage),
-        "--mount",
-        "type=volume,src=" + info.volume + ",dst=/workspace",
+        base + "=" + info.fingerprint,
+        ...(info.volume ? ["--mount", "type=volume,src=" + info.volume + ",dst=/workspace"] : []),
         "--env",
         "PATH=" + toolPath,
         "--workdir",

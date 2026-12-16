@@ -42,6 +42,12 @@ it("rejects credential values, host paths, option injection and colliding folder
   ]) {
     expect(() => decodeCloudEnv({ ...spec, runtime: { ...spec.runtime, ...runtime } })).toThrow();
   }
+  for (const persistence of [
+    { workspace: "named-volume", volumeName: "/host" },
+    { workspace: "named-volume", volumeName: "foo,dst=/tmp" },
+    { workspace: "container", volumeName: "stale" },
+  ])
+    expect(() => decodeCloudEnv({ ...spec, persistence })).toThrow();
   for (const repo of [
     { url: "https://token@github.com/o/r" },
     { url: "https://github.com/b/Demo" },

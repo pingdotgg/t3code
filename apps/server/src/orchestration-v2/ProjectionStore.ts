@@ -534,6 +534,8 @@ export interface ProjectionRecordFilter {
   readonly runForMessageId?: MessageId;
   /** Keeps only the earliest `user_message` turn item for this message, in ordinal then ID order. */
   readonly firstUserMessageItemForMessageId?: MessageId;
+  /** Read only the last few runless, server-authored project notices. */
+  readonly recentProjectActions?: true;
   /** Keeps only the earliest run started by this scheduled task message. */
   readonly scheduledRunMessageId?: MessageId;
   /** Without `includeLatestRun`, reads through a status index and sorts the matches, so keep it to statuses few runs hold. */
@@ -4797,8 +4799,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ))
             ? []
             : window === undefined
-              ? filter?.firstUserMessageItemForMessageId !== undefined
+              ? filter?.recentProjectActions
                 ? yield* sql<PayloadRow>`
+                  SELECT payload_json FROM (
+                    SELECT ordinal, turn_item_id, payload_json
+                    FROM orchestration_v2_projection_turn_items
+                    INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
+                    WHERE thread_id = ${threadId} AND run_id IS NULL AND type = 'system_notice'
+                      AND turn_item_id GLOB 'project-action:*'
+                    ORDER BY ordinal DESC, turn_item_id DESC LIMIT 12
+                  ) ORDER BY ordinal, turn_item_id
+                `
+                : filter?.firstUserMessageItemForMessageId !== undefined
+                  ? yield* sql<PayloadRow>`
                 SELECT payload_json
                 FROM orchestration_v2_projection_turn_items
                   INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
@@ -4811,7 +4824,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY ordinal ASC, turn_item_id ASC
                 LIMIT 1
               `
-                : yield* sql<PayloadRow>`
+                  : yield* sql<PayloadRow>`
                 SELECT payload_json
                 FROM orchestration_v2_projection_turn_items
                 ${
