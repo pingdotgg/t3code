@@ -219,6 +219,7 @@ import {
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
   readClaudeSettingsEnv,
+  resolveClaudeSharedSkillsDirectory,
 } from "../../provider/Drivers/ClaudeSkills.ts";
 import {
   compileClaudeModelSelection,
@@ -2950,6 +2951,8 @@ export function makeClaudeQueryOptions(input: {
   /** The thread's other folders: listed in the system prompt and granted as directories. */
   readonly workspace?: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"];
   readonly attachmentsDir?: string;
+  /** Added last, so a skill name already taken there loads under a prefix. */
+  readonly sharedSkillsDirectory?: string;
   readonly settings?: ClaudeSettings;
   readonly promptSuggestions?: boolean;
   readonly sdkSettings?: string | ClaudeSdkSettings;
@@ -3183,6 +3186,7 @@ export function makeClaudeQueryOptions(input: {
     ...(input.workspace?.extraRoots ?? []),
     ...(input.attachmentsDir === undefined ? [] : [input.attachmentsDir]),
     ...claudeLaunchArgDirectories(input.settings?.launchArgs),
+    ...(input.sharedSkillsDirectory === undefined ? [] : [input.sharedSkillsDirectory]),
   ];
   const withDirectories =
     additionalDirectories.length === 0 ? options : { ...options, additionalDirectories };
@@ -6866,6 +6870,8 @@ export interface ClaudeAdapterOptions {
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly environment: NodeJS.ProcessEnv;
   readonly attachmentsDir: string;
+  /** Read when a process starts; see `resolveClaudeSharedSkillsDirectory`. */
+  readonly sharedSkillsDirectory?: Effect.Effect<string | undefined>;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly random: SecureRandom.SecureRandom["Service"];
@@ -7151,11 +7157,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     return "";
   });
 
+  const sharedSkillsDirectory = adapterOptions.sharedSkillsDirectory ?? Effect.undefined;
   const userInvocableSkills = (cwd: string | null) =>
-    discoverClaudeSkills(
-      adapterOptions.settings,
-      cwd ?? undefined,
-      adapterOptions.environment,
+    Effect.flatMap(sharedSkillsDirectory, (sharedDirectory) =>
+      discoverClaudeSkills(
+        adapterOptions.settings,
+        cwd ?? undefined,
+        adapterOptions.environment,
+        sharedDirectory,
+      ),
     ).pipe(
       Effect.map(
         (skills) =>
@@ -15768,23 +15778,28 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           // Read before closing the live process so a bad path leaves it running.
-          const [appendSystemPromptFileText, toolSearchOverride, claudeInChrome] =
-            yield* Effect.all(
-              [
-                readClaudeAppendSystemPromptFile({
-                  settings: adapterOptions.settings,
-                  cwd: turnInput.runtimePolicy.cwd,
-                  fileSystem,
-                  path,
-                }),
-                resolveToolSearchOverride(turnInput.runtimePolicy.cwd, launchArgSettings),
-                resolveClaudeInChrome(
-                  mcpSession?.capabilities?.has("preview") === true,
-                  turnInput.runtimePolicy.cwd,
-                ),
-              ],
-              { concurrency: "unbounded" },
-            );
+          const [
+            appendSystemPromptFileText,
+            toolSearchOverride,
+            claudeInChrome,
+            launchSharedSkillsDirectory,
+          ] = yield* Effect.all(
+            [
+              readClaudeAppendSystemPromptFile({
+                settings: adapterOptions.settings,
+                cwd: turnInput.runtimePolicy.cwd,
+                fileSystem,
+                path,
+              }),
+              resolveToolSearchOverride(turnInput.runtimePolicy.cwd, launchArgSettings),
+              resolveClaudeInChrome(
+                mcpSession?.capabilities?.has("preview") === true,
+                turnInput.runtimePolicy.cwd,
+              ),
+              sharedSkillsDirectory,
+            ],
+            { concurrency: "unbounded" },
+          );
           const closingExisting =
             existing !== null && (yield* Ref.get(queryContext)) === existing ? existing : null;
           const closedExistingNativeThreadId =
@@ -15839,6 +15854,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {}
               : { workspace: turnInput.runtimePolicy.workspace }),
             attachmentsDir,
+            ...(launchSharedSkillsDirectory === undefined
+              ? {}
+              : { sharedSkillsDirectory: launchSharedSkillsDirectory }),
             settings: adapterOptions.settings,
             // Delegated threads have no one typing, so they never ask for suggestions.
             promptSuggestions:
@@ -18343,11 +18361,23 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
       expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
       claudeEnvironment,
     );
+    const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
     return yield* makeClaudeAdapter({
       instanceId,
       settings: { ...config, enabled, binaryPath },
       environment: claudeEnvironment,
       attachmentsDir: serverConfig.attachmentsDir,
+      ...(Option.isNone(serverSettings)
+        ? {}
+        : {
+            sharedSkillsDirectory: resolveClaudeSharedSkillsDirectory(
+              serverSettings.value.getSettings,
+              serverConfig.stateDir,
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            ),
+          }),
       fileSystem,
       path,
       random,

@@ -1957,6 +1957,44 @@ export function CompactIdleThreadsRow() {
   return useOptionalSettingsScope() === null ? null : <ScopedCompactIdleThreadsRow />;
 }
 
+export function ShareAgentsSkillsRow() {
+  return useOptionalSettingsScope() === null ? null : <ScopedShareAgentsSkillsRow />;
+}
+
+function ScopedShareAgentsSkillsRow() {
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["shareAgentsSkills"]);
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...setting("share-agents-skills")}
+      settingKeys={["shareAgentsSkills"]}
+      description={gt`Give Claude and Antigravity the skills in ~/.agents/skills, without linking them into each agent's folder. Codex, OpenCode, Pi, Grok Build, Kiro, Muse Code and fx already read it. When a name is taken, the agent's own skill wins. New sessions pick up a change.`}
+      resetAction={
+        mixed || settings.shareAgentsSkills !== DEFAULT_UNIFIED_SETTINGS.shareAgentsSkills ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset share ~/.agents/skills to default`}
+            onClick={() =>
+              updateSettings({ shareAgentsSkills: DEFAULT_UNIFIED_SETTINGS.shareAgentsSkills })
+            }
+          />
+        ) : null
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["shareAgentsSkills"]}
+          checked={settings.shareAgentsSkills}
+          onCheckedChange={(checked) => updateSettings({ shareAgentsSkills: Boolean(checked) })}
+          aria-label={gt`Share ~/.agents/skills`}
+        />
+      }
+    />
+  );
+}
+
 const IDLE_COMPACTION_MODE_LABELS: Record<IdleCompactionMode, string | Msg> = {
   onReturn: msg("When you return"),
   beforeCacheExpires: msg("Before the cache expires (beta)"),

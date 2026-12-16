@@ -5,13 +5,16 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { discoverClaudeSkills as discoverSkills } from "./ClaudeSkills.ts";
+import {
+  discoverClaudeSkills as discoverSkills,
+  linkClaudeSharedSkillsDirectory,
+} from "./ClaudeSkills.ts";
 
 // Windows makes the managed directory fixture-controlled without reading host policy or skills.
 const discoverClaudeSkills = (
-  ...[config, cwd, environment = {}]: Parameters<typeof discoverSkills>
+  ...[config, cwd, environment = {}, sharedSkillsDirectory]: Parameters<typeof discoverSkills>
 ) =>
-  discoverSkills(config, cwd, environment).pipe(
+  discoverSkills(config, cwd, environment, sharedSkillsDirectory).pipe(
     Effect.provideService(HostProcess.Platform, "win32"),
   );
 
@@ -471,6 +474,45 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           (skill) => skill.name,
         ),
         ["acme:qa", "tools:fmt"],
+      );
+    }),
+  );
+
+  it.effect("lists shared skills the way Claude loads an added directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const configDir = path.join(tempDir, "claude-home");
+      const shared = path.join(tempDir, "agents-skills");
+      yield* writeSkill(shared, "probe", "# Probe");
+      yield* writeSkill(shared, "council", "# Council");
+      yield* writeSkill(shared, "grilling", "# Shared grilling");
+      yield* writeSkill(path.join(configDir, "skills"), "grilling", "# Own grilling");
+      yield* fs.makeDirectory(path.join(configDir, "skills"), { recursive: true });
+      yield* fs.symlink(path.join(shared, "council"), path.join(configDir, "skills", "council"));
+
+      assert.isUndefined(
+        yield* linkClaudeSharedSkillsDirectory(tempDir, path.join(tempDir, "missing")),
+      );
+      const added = yield* linkClaudeSharedSkillsDirectory(path.join(tempDir, "state"), shared);
+      assert.strictEqual(added, path.join(tempDir, "state", "shared-skills", "agents"));
+      // Relinking an existing link is a no-op.
+      assert.strictEqual(
+        yield* linkClaudeSharedSkillsDirectory(path.join(tempDir, "state"), shared),
+        added,
+      );
+
+      const skills = yield* discoverClaudeSkills({ homePath: configDir }, undefined, {}, added);
+      assert.deepEqual(
+        skills.map(({ name, scope }) => [name, scope]),
+        [
+          ["agents:grilling", "user"],
+          // The user's own link points at the same folder, so Claude loads it once.
+          ["council", "user"],
+          ["grilling", "user"],
+          ["probe", "user"],
+        ],
       );
     }),
   );

@@ -517,6 +517,55 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }),
   );
 
+  it.effect.skipIf(!symlinksSupported)(
+    "owns skills.json while ~/.agents/skills is shared, then links the user's back",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const sharedSkillsDirectory = path.join(userHome, ".agents", "skills");
+        const userSkillsJson = path.join(userHome, ".gemini", "config", "skills.json");
+        const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
+        const userConfig = JSON.stringify({ entries: [{ path: "/tmp/own-skills" }] });
+        yield* fs.makeDirectory(path.dirname(userSkillsJson), { recursive: true });
+        yield* fs.writeFileString(userSkillsJson, userConfig);
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readLink(profileSkillsJson)).toBe(userSkillsJson);
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome, sharedSkillsDirectory });
+        expect(JSON.parse(yield* fs.readFileString(profileSkillsJson))).toEqual({
+          inherits: [{ path: userSkillsJson }],
+          entries: [{ path: sharedSkillsDirectory }],
+        });
+        expect(yield* fs.readFileString(userSkillsJson)).toBe(userConfig);
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readLink(profileSkillsJson)).toBe(userSkillsJson);
+        expect(yield* fs.readFileString(userSkillsJson)).toBe(userConfig);
+
+        // A skills.json the profile owns is kept, inherited while shared, and put back after.
+        const profileConfig = JSON.stringify({ entries: [{ path: "/tmp/profile-skills" }] });
+        yield* fs.remove(profileSkillsJson);
+        yield* fs.writeFileString(profileSkillsJson, profileConfig);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome, sharedSkillsDirectory });
+        const original = path.join(profileDirectory, ".t3-shared-skills.original.json");
+        expect(JSON.parse(yield* fs.readFileString(profileSkillsJson))).toEqual({
+          inherits: [{ path: userSkillsJson }, { path: original }],
+          entries: [{ path: sharedSkillsDirectory }],
+        });
+        expect(yield* fs.readFileString(original)).toBe(profileConfig);
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readFileString(profileSkillsJson)).toBe(profileConfig);
+        expect(yield* fs.exists(original)).toBe(false);
+        expect(yield* fs.readFileString(userSkillsJson)).toBe(userConfig);
+      }),
+  );
+
   it.effect("copies the user's global rule files on Windows and keeps the profile's own", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
