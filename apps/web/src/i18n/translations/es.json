@@ -23466,7 +23466,6 @@
   "4d22a52164278adc": "Agentes anteriores",
   "bb587c71ad619254": "No se pudieron cargar los subagentes",
   "56a3cb02e961194c": "Aún no hay subagentes",
-  "58a56cb3f0905132": "Mostrar más",
   "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",
   "5343a6d5a58c9fee": "Abre primero los subagentes activos y las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
   "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",

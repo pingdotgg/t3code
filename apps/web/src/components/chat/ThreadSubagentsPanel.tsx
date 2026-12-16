@@ -93,7 +93,28 @@ import {
   type PanelSubagentStopTarget,
 } from "./threadSubagentsPanel.logic";
 
-const EARLIER_SUBAGENTS_PAGE_SIZE = 30;
+const EARLIER_SUBAGENTS_PAGE_SIZE = 20;
+
+function EarlierAgentsLoadMoreSentinel(props: { readonly onLoadMore: () => void }) {
+  const { onLoadMore } = props;
+  const attachObserver = (node: HTMLDivElement | null) => {
+    if (node === null || typeof IntersectionObserver === "undefined") return;
+    const root = node.closest<HTMLElement>("[data-slot='scroll-area-viewport']");
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          onLoadMore();
+        }
+      },
+      { root, rootMargin: "200px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  };
+
+  return <div ref={attachObserver} aria-hidden className="h-1 shrink-0" />;
+}
 
 const ROW_CLASS =
   "group/subagent-row relative flex w-full items-center gap-2.5 rounded-md py-1.5 pr-1.5 text-left transition-colors hover:bg-accent/60";
@@ -1041,17 +1062,12 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                         ))}
                       </ul>
                       {overview.remainingEarlierCount > 0 ? (
-                        <div className="mt-1 grid">
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            onClick={() =>
-                              setEarlierLimit((current) => current + EARLIER_SUBAGENTS_PAGE_SIZE)
-                            }
-                          >
-                            <T>Show more</T>
-                          </Button>
-                        </div>
+                        <EarlierAgentsLoadMoreSentinel
+                          key={earlierLimit}
+                          onLoadMore={() =>
+                            setEarlierLimit((current) => current + EARLIER_SUBAGENTS_PAGE_SIZE)
+                          }
+                        />
                       ) : null}
                     </>
                   ) : null}
