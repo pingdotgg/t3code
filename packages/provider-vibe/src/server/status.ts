@@ -234,6 +234,19 @@ export const readVibeAccountStatus = Effect.fn("VibeStatus.readAccountStatus")(f
   } satisfies VibeAccountStatus;
 });
 
+/** An answer without a budget does not withdraw the last allowance read for the same account. */
+export const keepVibeAllowance = (
+  previous: VibeAccountStatus | undefined,
+  next: VibeAccountStatus,
+): VibeAccountStatus =>
+  next.auth.status === "authenticated" &&
+  next.usageLimits?.unavailable?.reason === "unsupported" &&
+  next.usageLimits.credentialFingerprint !== undefined &&
+  previous?.usageLimits?.credentialFingerprint === next.usageLimits.credentialFingerprint &&
+  previous.usageLimits.windows.length > 0
+    ? { ...next, usageLimits: previous.usageLimits }
+    : next;
+
 const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* (
   settings: VibeSettings,
   environment: NodeJS.ProcessEnv,
@@ -333,7 +346,10 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
   const probe = yield* probeVibeAppServer(settings, environment, probeCwd);
   const cachedAfter = yield* cachedAccount;
   // A live update published while the probe ran is newer; otherwise the probe's own read wins.
-  const account = cachedAfter !== cachedBefore ? cachedAfter : (probe.account ?? cachedAfter);
+  const account =
+    cachedAfter !== cachedBefore || !probe.account
+      ? cachedAfter
+      : keepVibeAllowance(cachedAfter, probe.account);
   const models = providerModelsFromSettings(
     probe.models,
     settings.customModels,

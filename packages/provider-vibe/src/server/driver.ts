@@ -23,6 +23,7 @@ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialVibeProviderSnapshot,
   checkVibeProviderStatus,
+  keepVibeAllowance,
   readVibeAccountStatus,
   type VibeAccountStatus,
 } from "./status.ts";
@@ -137,17 +138,7 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
         if (attachedSessions.get(client) !== getSessionId || getSessionId() !== sessionId) {
           return undefined;
         }
-        const previous = yield* Ref.get(account);
-        const fingerprint = status.value.usageLimits?.credentialFingerprint;
-        const keepAllowance =
-          status.value.auth.status === "authenticated" &&
-          status.value.usageLimits?.unavailable?.reason === "unsupported" &&
-          fingerprint !== undefined &&
-          previous?.usageLimits?.credentialFingerprint === fingerprint &&
-          (previous.usageLimits?.windows.length ?? 0) > 0;
-        const sample = keepAllowance
-          ? { ...status.value, usageLimits: previous?.usageLimits }
-          : status.value;
+        const sample = keepVibeAllowance(yield* Ref.get(account), status.value);
         yield* Ref.set(account, sample);
         return sample;
       }

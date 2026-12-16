@@ -713,6 +713,8 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
             expect(yield* readUsage).toBe(55);
             expect((yield* snapshot.getSnapshot).auth.status).toBe("authenticated");
           }
+          yield* snapshot.refresh;
+          expect(yield* readUsage).toBe(55);
           accountId = "another-vibe-user";
           yield* snapshot.refreshUsage!();
           expect((yield* snapshot.getSnapshot).usageLimits).toMatchObject({
@@ -1767,9 +1769,14 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
     Effect.gen(function* () {
       const newSessionId = "replacement-session";
       let sessionStarts = 0;
+      let savedByNewerVibe = true;
       const vibe = yield* openFakeVibe((method) => {
         if (method === "session/start" && ++sessionStarts === 2) {
           return { result: { state: { session: { id: newSessionId } } } };
+        }
+        if (method === "session/resume" && savedByNewerVibe) {
+          const data = { harnessCode: "store_requires_newer_writer" };
+          return { error: { code: "conflict", message: "Newer store", data } };
         }
         if (method === "session/resume") {
           return sessionReply({ turns: [nativeTurn("orphaned-turn", "in_progress")] });
@@ -1783,6 +1790,12 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       });
       const { runtime, providerThread, threadId, modelSelection, runtimePolicy } = vibe;
       const turnInput = vibe.turnInput(2);
+      expect(yield* Effect.flip(runtime.resumeThread({ providerThread }))).toMatchObject({
+        _tag: "ProviderAdapterThreadInUseError",
+        detail:
+          "This conversation was saved by a newer Mistral Vibe. Update Mistral Vibe and retry.",
+      });
+      savedByNewerVibe = false;
       const resumed = yield* runtime.resumeThread({ providerThread });
       expect(resumed.status).toBe("active");
       expect(yield* Effect.flip(runtime.startTurn(turnInput))).toMatchObject({

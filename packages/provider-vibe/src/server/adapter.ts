@@ -1403,22 +1403,28 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
           const providerThread = ensureInput.existingProviderThread;
           const signInRequired =
             cause._tag === "VibeAppServerRequestError" && cause.code === "unauthorized";
-          const sessionBusy =
-            cause._tag === "VibeAppServerRequestError" &&
-            cause.code === "conflict" &&
-            asRecord(asRecord(cause.cause)?.["data"])?.["harnessCode"] === "session_busy";
-          // Signing in or closing the other process keeps the session, so callers must not replace it.
+          const harnessCode =
+            cause._tag === "VibeAppServerRequestError"
+              ? asRecord(asRecord(cause.cause)?.["data"])?.["harnessCode"]
+              : undefined;
+          const sessionBusy = harnessCode === "session_busy";
+          const newerVibeRequired =
+            harnessCode === "store_requires_newer_writer" ||
+            harnessCode === "store_requires_newer_reader";
+          // The user can recover the session in each case, so callers must not replace it.
           if (
             nativeId !== undefined &&
             providerThread !== undefined &&
-            (signInRequired || sessionBusy)
+            (signInRequired || sessionBusy || newerVibeRequired)
           ) {
             return new ProviderAdapter.ProviderAdapterThreadInUseError({
               driver: VIBE_PROVIDER,
               providerThreadId: providerThread.id,
               detail: signInRequired
                 ? new VibeSignInRequiredError().message
-                : "This conversation is open in another Vibe process. Close it there and retry.",
+                : newerVibeRequired
+                  ? "This conversation was saved by a newer Mistral Vibe. Update Mistral Vibe and retry."
+                  : "This conversation is open in another Vibe process. Close it there and retry.",
               cause,
             });
           }
