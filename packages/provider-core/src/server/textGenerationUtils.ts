@@ -1,3 +1,5 @@
+import { graphemeSegmenter } from "./graphemes.ts";
+
 import { TextGenerationError } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -25,11 +27,9 @@ export function limitSection(value: string, maxChars: number): string {
   return `${truncated}\n\n[truncated]`;
 }
 
-const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 function sliceWholeGraphemes(value: string, maxUnits: number): string {
   let result = "";
-  for (const { segment } of graphemeSegmenter.segment(value)) {
+  for (const { segment } of graphemeSegmenter().segment(value)) {
     if (result.length + segment.length > maxUnits) break;
     result += segment;
   }

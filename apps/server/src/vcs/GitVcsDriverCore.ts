@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the index swap holds Git's lock, so it runs synchronously
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import * as NodeFS from "node:fs";
 
 import * as Cache from "effect/Cache";
@@ -116,6 +117,9 @@ const backgroundGitProcesses = Semaphore.makeUnsafe(2);
 // The fetch before `git worktree add` downloads everything the remote gained since
 // the last fetch; on busy repositories that alone outlasts the 30s default.
 const FETCH_REMOTE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
+// Without these, curl waits on a dead HTTP(S) socket until the fetch timeout.
+const FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND = "1000";
+const FETCH_REMOTE_LOW_SPEED_SECONDS = "30";
 const WORKTREE_INDEX_REFRESH_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
 const REF_SNAPSHOT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
@@ -145,12 +149,11 @@ const ZERO_GIT_OID_PATTERN = /^0+$/;
 const GIT_IDENT_KEYWORD = /\$Id:[^$\n]*\$/g;
 const REVIEW_BRANCH_COMMIT_LIMIT = 100;
 const REVIEW_BRANCH_SUBJECT_LIMIT = 300;
-const reviewSubjectGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 // Cut between grapheme clusters so a flag, joined emoji, or accented letter stays whole.
 const truncateReviewSubject = (subject: string) => {
   if (subject.length <= REVIEW_BRANCH_SUBJECT_LIMIT) return subject;
   let end = 0;
-  for (const { segment } of reviewSubjectGraphemes.segment(subject)) {
+  for (const { segment } of graphemeSegmenter().segment(subject)) {
     if (end + segment.length > REVIEW_BRANCH_SUBJECT_LIMIT) break;
     end += segment.length;
   }
@@ -888,6 +891,17 @@ function isRefLockFailure(stderr: string): boolean {
     .split(/\r?\n/)
     .some((line) =>
       /^(?:(?:error|fatal): cannot lock ref\b|fatal: Unable to create ['"].+\.lock['"]:|error: fetching ref \S+ failed: (?:incorrect old value provided|reference already exists)$)/i.test(
+        line.trim(),
+      ),
+    );
+}
+
+// Covers a stalled or dropped HTTP(S) transfer, not a refused connection or an HTTP status.
+function isHttpTransferFailure(stderr: string): boolean {
+  return stderr
+    .split(/\r?\n/)
+    .some((line) =>
+      /^(?:error: RPC failed; curl \d+ |fatal: unable to access .+: Operation too slow\b)/i.test(
         line.trim(),
       ),
     );
@@ -2252,6 +2266,47 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
+  // Git looks for an object pack by pack, so the thousands of packs lazy fetches leave in a partial
+  // clone slow every command. A multi-pack index restores one lookup without touching a pack.
+  // A write would drop an existing index's bitmap and lands unused beside an incremental chain.
+  const indexFetchedPacks = Effect.fn("GitVcsDriver.indexFetchedPacks")(function* (
+    gitCommonDir: string,
+    cwd: string,
+    config: string,
+  ) {
+    if ([...config.matchAll(/^core\.multipackindex (.*)$/gm)].at(-1)?.[1] === "false") return;
+    const packDir = path.join(gitCommonDir, "objects", "pack");
+    const names = yield* fileSystem.readDirectory(packDir);
+    // count-objects -v checks every loose object against every pack before the first index exists.
+    const packs = names.filter((name) => name.startsWith("pack-") && name.endsWith(".pack")).length;
+    if (
+      packs <= FETCHED_OBJECTS_PACK_LIMIT ||
+      names.some((name) => name.startsWith("multi-pack-index-") && name.endsWith(".bitmap"))
+    ) {
+      return;
+    }
+    // The header is "MIDX", four one-byte fields, then the big-endian count of packs it lists.
+    const indexed = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* fileSystem.open(path.join(packDir, "multi-pack-index"), { flag: "r" });
+        const header = new Uint8Array(12);
+        if (Number(yield* file.read(header)) < header.length) return 0;
+        const view = new DataView(header.buffer);
+        return view.getUint32(0) === 0x4d_49_44_58 ? view.getUint32(8) : 0;
+      }),
+    ).pipe(Effect.orElseSucceed(() => 0));
+    if (packs - indexed <= FETCHED_OBJECTS_PACK_LIMIT) return;
+    // Git leaves the directory behind when it converts a chain to a single index.
+    const chain = path.join(packDir, "multi-pack-index.d", "multi-pack-index-chain");
+    if (yield* fileSystem.exists(chain)) return;
+    yield* runGit(
+      "GitVcsDriver.indexFetchedPacks",
+      cwd,
+      ["--git-dir", gitCommonDir, "multi-pack-index", "write"],
+      { timeoutMs: Duration.toMillis(FETCHED_OBJECTS_REPACK_TIMEOUT), raisesOomScore: true },
+    );
+  });
+
   // T3's Git never starts auto maintenance (`SERVER_GIT_CONFIG`), so nothing else packs what
   // background fetches add. A geometric repack merges loose objects and small packs and leaves
   // a large pack alone, unlike that maintenance's full rewrite. It corrupted repositories before
@@ -2260,6 +2315,36 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     gitCommonDir: string,
   ) {
     const cwd = path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
+    if (!(yield* gitAtLeast(cwd, 41))) return;
+    if (!(yield* gitAtLeast(cwd, 53))) {
+      // Only `git config` honors GIT_CONFIG. Read the same settings as repack and multi-pack-index.
+      const env: NodeJS.ProcessEnv = { GIT_CONFIG: undefined };
+      if (hostPlatform === "win32") {
+        for (const key of Object.keys(yield* HostProcess.Environment)) {
+          if (key.toUpperCase() === "GIT_CONFIG") env[key] = undefined;
+        }
+      }
+      const { stdout: config } = yield* executeGit(
+        "GitVcsDriver.repackFetchedObjects.config",
+        cwd,
+        [
+          "--git-dir",
+          gitCommonDir,
+          "config",
+          "--type=bool-or-str",
+          "--get-regexp",
+          "^(extensions\\.partialclone|remote\\..+\\.(promisor|partialclonefilter)|core\\.multipackindex)$",
+        ],
+        { allowNonZeroExit: true, env },
+      );
+      if (
+        /^(extensions\.partialclone .|remote\..+\.(promisor true$|partialclonefilter ))/m.test(
+          config,
+        )
+      ) {
+        return yield* indexFetchedPacks(gitCommonDir, cwd, config);
+      }
+    }
     const counts = yield* runGitStdout("GitVcsDriver.repackFetchedObjects.count", cwd, [
       "--git-dir",
       gitCommonDir,
@@ -2269,7 +2354,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const packs = Number(/^packs: (\d+)$/m.exec(counts)?.[1] ?? 0);
     const loose = Number(/^count: (\d+)$/m.exec(counts)?.[1] ?? 0);
     if (packs <= FETCHED_OBJECTS_PACK_LIMIT && loose <= FETCHED_OBJECTS_LOOSE_LIMIT) return;
-    if (!(yield* gitAtLeast(cwd, 41))) return;
     yield* runGit(
       "GitVcsDriver.repackFetchedObjects",
       cwd,
@@ -4549,14 +4633,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? Effect.void
             : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
       );
+    // Each reader re-hashes every stat-stale file itself, so the refresh saves the hashes first.
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
-    const [statusResult, numstatResult, [hasPrimaryRemote, defaultBranch]] = yield* withPrivateLfs(
-      (env) =>
+    const [[statusResult, numstatResult], [hasPrimaryRemote, defaultBranch]] =
+      yield* withPrivateLfs((env) =>
         Effect.all(
           [
-            readStatus(env),
-            (includeNumstat ? readWorkingTree(pinnedHead ?? "HEAD", env) : Effect.succeed([])).pipe(
-              Effect.result,
+            (indexPath
+              ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env)
+              : Effect.void
+            ).pipe(
+              Effect.andThen(
+                Effect.all(
+                  [
+                    readStatus(env),
+                    (includeNumstat
+                      ? readWorkingTree(pinnedHead ?? "HEAD", env)
+                      : Effect.succeed([])
+                    ).pipe(Effect.result),
+                  ],
+                  { concurrency: "unbounded" },
+                ),
+              ),
             ),
             (statusCacheKey
               ? Cache.get(primaryRemoteExistsCache, statusCacheKey)
@@ -4575,11 +4673,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ),
               ),
             ),
-            indexPath ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env) : Effect.void,
           ],
           { concurrency: "unbounded" },
         ),
-    );
+      );
     if (statusResult === null) {
       return NON_REPOSITORY_STATUS_DETAILS;
     }
@@ -9881,24 +9978,41 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       fallbackErrorDetail: `git fetch ${input.remoteName} failed`,
       timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
     };
-    // Another fetch in the same repository, such as the background status
-    // poll, can win the race for a remote-tracking ref. The loser fails, but
-    // the ref is free again by the time a rerun needs it, so retry once.
+    const hostEnv = yield* HostProcess.Environment;
+    const lowSpeedLimitEnv = gitConfigEnv(
+      { ...hostEnv, ...options.env },
+      "http.lowSpeedLimit",
+      FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND,
+      hostPlatform,
+    );
+    const stallBoundedEnv = {
+      ...options.env,
+      ...lowSpeedLimitEnv,
+      ...gitConfigEnv(
+        { ...hostEnv, ...options.env, ...lowSpeedLimitEnv },
+        "http.lowSpeedTime",
+        FETCH_REMOTE_LOW_SPEED_SECONDS,
+        hostPlatform,
+      ),
+    };
     const runFetch = (fetchArgs: readonly string[]) => {
-      const run = executeGitWithStableDiagnostics(
-        "GitVcsDriver.fetchRemote",
-        input.cwd,
-        fetchArgs,
-        {
+      const run = (env: NodeJS.ProcessEnv) =>
+        executeGitWithStableDiagnostics("GitVcsDriver.fetchRemote", input.cwd, fetchArgs, {
           ...options,
+          env,
           allowNonZeroExit: true,
-        },
-      );
-      return run.pipe(
-        Effect.filterOrElse(
-          (result) => !(result.exitCode !== 0 && isRefLockFailure(result.stderr)),
-          (_result) => run,
-        ),
+        });
+      return run(stallBoundedEnv).pipe(
+        Effect.flatMap((result) => {
+          if (result.exitCode === 0) return Effect.succeed(result);
+          // A fetch that lost a ref to another fetch (say, the status poll) or a
+          // stalled socket succeeds on a rerun. The low-speed limit also aborts a
+          // remote that is slow but alive, so the one rerun drops it.
+          if (isRefLockFailure(result.stderr) || isHttpTransferFailure(result.stderr)) {
+            return run(options.env);
+          }
+          return Effect.succeed(result);
+        }),
       );
     };
     const fetchAll = runFetch(args).pipe(

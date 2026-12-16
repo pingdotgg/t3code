@@ -152,6 +152,7 @@ import {
 import { type Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
+import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -2248,6 +2249,7 @@ interface WsSocketConnectionState {
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
   readonly settingsClient: ServerSettings.SettingsClient;
   readonly directFileAttachments: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
+  readonly connectionScope: Scope.Scope;
   readonly reportProfiles: ServerBrowser.ProfileReporter;
   readonly terminalViewerPrefix: string;
   readonly addRpcClientId: (clientId: RpcClientId) => void;
@@ -2276,14 +2278,19 @@ interface ServerConfigWsRpcOptions {
 const makeServerConfigWsRpcLayer = (fallbackOptions?: ServerConfigWsRpcOptions) =>
   ServerConfigWsRpcGroup.toLayer(
     Effect.gen(function* () {
-      const readConnectionOptions: Effect.Effect<ServerConfigWsRpcOptions> =
+      const layerScope = yield* Effect.scope;
+      const readConnectionOptions: Effect.Effect<
+        ServerConfigWsRpcOptions & { readonly connectionScope: Scope.Scope }
+      > =
         fallbackOptions !== undefined
-          ? Effect.succeed(fallbackOptions)
+          ? Effect.succeed({ ...fallbackOptions, connectionScope: layerScope })
           : Effect.map(requireWsConnection, (conn) => ({
               currentSession: conn.session,
               settingsClient: conn.settingsClient,
               directFileAttachments: conn.directFileAttachments,
+              connectionScope: conn.connectionScope,
             }));
+      const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const keybindings = yield* Keybindings.Keybindings;
       const featureFlags = yield* FeatureFlags.FeatureFlags;
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
@@ -2552,6 +2559,17 @@ const makeServerConfigWsRpcLayer = (fallbackOptions?: ServerConfigWsRpcOptions) 
             }
             if (input.reloadSecrets === true && input.instanceId === undefined) {
               yield* invalidateSettingsSecrets(secretResolver, serverSettings.getSettings);
+            }
+            // Composers refresh the workspace on open and while typing. Never block skill
+            // discovery or accept a read-only session as intent to start a turn.
+            if (input.workspaceSnapshotsOnDemand && input.cwd && input.instanceId && !input.fresh) {
+              const { currentSession, connectionScope } = yield* readConnectionOptions;
+              if (currentSession.scopes.includes(AuthOrchestrationOperateScope)) {
+                yield* Effect.forkIn(
+                  checkpointStore.prepareProjectCheckpoint(input.cwd),
+                  connectionScope,
+                );
+              }
             }
             // Await refresh; RPC scope closure would interrupt a fork before the hub answered.
             if (input.instanceId === undefined) {
@@ -4671,7 +4689,7 @@ const makeServerWsRpcHandlersLayer = () =>
               Effect.ensuring(
                 repositoryIdentityResolver
                   .resolve(input.cwd, { refresh: true })
-                  .pipe(Effect.andThen(refreshStatusForCwd(input.cwd))),
+                  .pipe(Effect.ignore, Effect.andThen(refreshStatusForCwd(input.cwd))),
               ),
             ),
           [WS_METHODS.projectsSearchEntries]: (input) =>
@@ -5278,6 +5296,7 @@ export const makeSingletonWsLayer = <Rpcs extends ServerWsRpc, E, R>(
       );
       return makeWsRoute((connection) =>
         Effect.gen(function* () {
+          const connectionScope = yield* Effect.scope;
           const reportProfiles = yield* serverBrowser.profileReporter;
           const terminalViewerPrefix = yield* random.uuidV4();
           let rpcClientIds: Set<RpcClientId> | undefined;
@@ -5297,6 +5316,7 @@ export const makeSingletonWsLayer = <Rpcs extends ServerWsRpc, E, R>(
             clientAnalyticsProps: connection.clientAnalyticsProps,
             settingsClient: connection.settingsClient,
             directFileAttachments: connection.directFileAttachments,
+            connectionScope,
             reportProfiles,
             terminalViewerPrefix,
             addRpcClientId: (clientId) => {
