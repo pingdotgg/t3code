@@ -9,7 +9,7 @@
  * @stability unstable
  * @since 4.0.0
  */
-import type * as Cause from "../Cause.ts"
+import * as Cause from "../Cause.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
@@ -17,6 +17,7 @@ import * as Fiber from "../Fiber.ts"
 import { constVoid, dual } from "../Function.ts"
 import { contA, contE } from "../internal/core.ts"
 import { effectIsExit, fiberEnterUninterruptibleUnsafe, reportCauseUnsafe } from "../internal/effect.ts"
+import { isSchemaError } from "../internal/schemaError.ts"
 import * as Layer from "../Layer.ts"
 import * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
@@ -26,6 +27,7 @@ import { type HttpMiddleware, isTracerDisabledUnsafe, tracer } from "./HttpMiddl
 import { causeResponse, ClientAbort, HttpServerError, InternalError } from "./HttpServerError.ts"
 import { HttpServerRequest } from "./HttpServerRequest.ts"
 import * as Request from "./HttpServerRequest.ts"
+import { isRespondable } from "./HttpServerRespondable.ts"
 import type { HttpServerResponse } from "./HttpServerResponse.ts"
 import * as Response from "./HttpServerResponse.ts"
 import * as requestState from "./internal/requestState.ts"
@@ -37,7 +39,8 @@ import * as requestState from "./internal/requestState.ts"
  * with the body's exit once both the request and the body have finished.
  * If the send handler returns an `HttpServerResponse`, such as the `101`
  * response of an upgraded request, middleware observes it in place of the
- * handler's response.
+ * handler's response. Pre-response handlers also run on a response that
+ * middleware returns without running `self`.
  *
  * **Gotchas**
  *
@@ -63,7 +66,7 @@ export const toHandled = <E, R, EH, RH>(
     const request = frame.request
     return Effect.flatMapEager(causeResponse(cause), ([response, cause]) => {
       const fiber = Fiber.getCurrent()!
-      reportCauseUnsafe(fiber, cause)
+      reportServerCauseUnsafe(fiber, cause)
       const handler = frame.preResponseHandler
       const cont = cause.reasons.length === 0 ? Effect.succeed(response) : Effect.failCause(cause)
       if (handler === undefined) {
@@ -73,6 +76,7 @@ export const toHandled = <E, R, EH, RH>(
           () => cont
         )
       }
+      frame.preResponseHandler = undefined
 
       return Effect.flatMapEager(
         Effect.flatMapEager(handler(request, response), (response) => {
@@ -84,8 +88,6 @@ export const toHandled = <E, R, EH, RH>(
     })
   }
 
-  // Writes the response, applying any registered pre-response handler first.
-  // Returns an `Exit` when the write completes synchronously.
   const sendResponse = (
     frame: RequestFrame,
     response: HttpServerResponse
@@ -99,6 +101,8 @@ export const toHandled = <E, R, EH, RH>(
         (sent) => Response.isHttpServerResponse(sent) ? sent : response
       )
     }
+    // Clear before calling the hook so recovery cannot run it again, even if it throws.
+    frame.preResponseHandler = undefined
     return Effect.flatMapEager(handler(request, response), (sentResponse) => {
       ;(request as any)[handledSymbol] = true
       return Effect.mapEager(
@@ -121,23 +125,35 @@ export const toHandled = <E, R, EH, RH>(
     return middleware === undefined ?
       responded :
       Effect.matchCauseEffect(tracer(middleware(responded)), {
-        onFailure(cause): Effect.Effect<void, EH, RH> {
-          reportCauseUnsafe(Fiber.getCurrent()!, cause)
-          if (handledSymbol in request) return Effect.void
-          return Effect.matchCauseEffectEager(causeResponse(cause), {
-            onFailure(_) {
-              return handleResponse(request, Response.empty({ status: 500 }))
-            },
-            onSuccess([response]) {
-              return handleResponse(request, response)
-            }
-          })
+        onFailure(cause) {
+          reportServerCauseUnsafe(Fiber.getCurrent()!, cause)
+          return handledSymbol in request ? Effect.void : sendCause(frame, cause)
         },
-        onSuccess(response): Effect.Effect<void, EH, RH> {
-          return handledSymbol in request ? Effect.void : handleResponse(request, response)
+        onSuccess(response) {
+          return handledSymbol in request ? Effect.void : sendUnhandled(frame, response)
         }
       })
   }
+
+  // Recover hook failures with an error response, but never retry a response write.
+  const sendUnhandled = (
+    frame: RequestFrame,
+    response: HttpServerResponse
+  ): Effect.Effect<unknown, EH | HttpServerError, RH> =>
+    Effect.catchCause(Effect.suspend(() => sendResponse(frame, response)), (cause) => {
+      if (handledSymbol in frame.request) return Effect.failCause(cause)
+      reportServerCauseUnsafe(Fiber.getCurrent()!, cause)
+      return sendCause(frame, cause)
+    })
+
+  const sendCause = (
+    frame: RequestFrame,
+    cause: Cause.Cause<unknown>
+  ): Effect.Effect<unknown, EH | HttpServerError, RH> =>
+    Effect.matchCauseEffectEager(causeResponse(cause), {
+      onFailure: () => handleResponse(frame.request, Response.empty({ status: 500 })),
+      onSuccess: ([response]) => sendUnhandled(frame, response)
+    })
 
   // Apply tracing lazily so disabled requests can use the single-frame path.
   const traced = (frame: RequestFrame) =>
@@ -226,6 +242,24 @@ export const toHandled = <E, R, EH, RH>(
 }
 
 const handledSymbol = Symbol.for("effect/http/HttpEffect/handled")
+
+// Client errors that `HttpServerRespondable.toResponseOrElse` answers with 400
+// or 404. They are not reported.
+const isClientError = (u: unknown) => !isRespondable(u) && (isSchemaError(u) || Cause.isNoSuchElementError(u))
+
+// Both reporting paths can see the same cause. Reusing its filtered cause lets
+// reporters skip the second report.
+const reportableCauses = new WeakMap<Cause.Cause<unknown>, Cause.Cause<unknown>>()
+
+const reportServerCauseUnsafe = (fiber: Fiber.Fiber<unknown, unknown>, cause: Cause.Cause<unknown>) => {
+  let reportable = reportableCauses.get(cause)
+  if (reportable === undefined) {
+    const reasons = cause.reasons.filter((reason) => reason._tag !== "Fail" || !isClientError(reason.error))
+    reportable = reasons.length === cause.reasons.length ? cause : Cause.fromReasons(reasons)
+    reportableCauses.set(cause, reportable)
+  }
+  reportCauseUnsafe(fiber, reportable)
+}
 
 /**
  * Disables automatic closing for an HTTP request scope.
@@ -447,18 +481,18 @@ export const toWebHandler: <E>(
   toWebHandlerWith(Context.empty())
 
 /**
- * Builds a Web `Request` handler from a layer and handler factory, returning the handler with a `dispose` function for the layer scope.
+ * Builds a Web `Request` handler from a layer and handler factory, returning `handler`, `ready`, and `dispose` functions.
  *
  * **Details**
  *
  * Every call to `dispose` returns the same promise, which resolves once the
  * layer resources have been released.
  *
- * The layer is built immediately, so the cost is paid when the handler is
- * created rather than on the first request. A layer that performs asynchronous
- * work while building may still be in progress when the first request arrives,
- * in which case that request waits for the build to finish. If the build fails,
- * every request rejects with the build error.
+ * `ready()` returns a promise that resolves once the handler is installed or
+ * rejects with the build error.
+ *
+ * Layer construction starts immediately. Requests wait for the build to finish
+ * and reject with the build error if it fails.
  *
  * **Gotchas**
  *
@@ -487,6 +521,7 @@ export const toWebHandlerLayerWith = <
   }
 ): {
   readonly dispose: () => Promise<void>
+  readonly ready: () => Promise<void>
   readonly handler: [ReqR] extends [never] ? (
       request: Request,
       context?: Context.Context<never> | undefined
@@ -503,18 +538,18 @@ export const toWebHandlerLayerWith = <
   let handlerCache:
     | ((request: Request, context?: Context.Context<ReqR> | undefined) => Promise<globalThis.Response>)
     | undefined
-  const handlerPromise = Effect.runPromise(Effect.gen(function*() {
+  const readyPromise = Effect.runPromise(Effect.gen(function*() {
     const context = yield* (options.memoMap
       ? Layer.buildWithMemoMap(layer, options.memoMap, scope)
       : Layer.buildWithScope(layer, scope))
-    return handlerCache = toWebHandlerWith<Provided, R>(context)(
+    handlerCache = toWebHandlerWith<Provided, R>(context)(
       yield* options.toHandler(context),
       options.middleware
     ) as any
   }))
-  // A failed build must not become an unhandled rejection at startup. Every
-  // request still rejects with the build error below.
-  handlerPromise.catch(constVoid)
+  // Prevent unhandled rejections at startup; ready() and requests still reject.
+  readyPromise.catch(constVoid)
+  const ready = () => readyPromise
   function handler(
     request: Request,
     context?: Context.Context<ReqR> | undefined
@@ -522,21 +557,24 @@ export const toWebHandlerLayerWith = <
     if (handlerCache) {
       return handlerCache(request, context)
     }
-    return handlerPromise.then((f) => f(request, context))
+    return readyPromise.then(() => handlerCache!(request, context))
   }
-  return { dispose, handler: handler as any } as const
+  return { dispose, ready, handler: handler as any } as const
 }
 
 /**
- * Builds a Web `Request` handler for an HTTP server effect using a layer to provide its services, returning the handler with a `dispose` function.
+ * Builds a Web `Request` handler for an HTTP server effect using a layer to provide its services, returning `handler`, `ready`, and `dispose` functions.
  *
  * **Details**
  *
- * The layer is built immediately, so the cost is paid when the handler is
- * created rather than on the first request. A layer that performs asynchronous
- * work while building may still be in progress when the first request arrives,
- * in which case that request waits for the build to finish. If the build fails,
- * every request rejects with the build error.
+ * Every call to `dispose` returns the same promise, which resolves once the
+ * layer resources have been released.
+ *
+ * `ready()` returns a promise that resolves once the handler is installed or
+ * rejects with the build error.
+ *
+ * Layer construction starts immediately. Requests wait for the build to finish
+ * and reject with the build error if it fails.
  *
  * **Gotchas**
  *
@@ -557,6 +595,7 @@ export const toWebHandlerLayer = <E, R, Provided, LE, ReqR = Exclude<R, Provided
   } | undefined
 ): {
   readonly dispose: () => Promise<void>
+  readonly ready: () => Promise<void>
   readonly handler: [ReqR] extends [never]
     ? (request: Request, context?: Context.Context<never> | undefined) => Promise<globalThis.Response>
     : (
