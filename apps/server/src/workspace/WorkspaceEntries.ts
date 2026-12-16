@@ -124,8 +124,8 @@ const IGNORED_FILES_LIMIT = 200;
 /** Paths sent to one `git check-ignore` call when labelling a folder's children. */
 const IGNORE_CHECK_CHUNK_SIZE = 1000;
 
-/** Below this many files, another Git process can cost more than the index lookups it saves. */
-const MIN_FILES_FOR_TRACKED_LOOKUP = 100;
+/** Below this many children, another Git process can cost more than the index lookups it saves. */
+const MIN_ENTRIES_FOR_TRACKED_LOOKUP = 100;
 
 /** Children classified at once when listing a folder; each symlink costs a realpath and a stat. */
 const SYMLINK_RESOLVE_BATCH_SIZE = 64;
@@ -606,8 +606,14 @@ export const make = Effect.gen(function* () {
         }
         // check-ignore scans the index per path. A single glob lists only direct tracked files,
         // even at the root. Keep the index for the rest: it can hold skip-worktree .gitignore files.
-        if (!throughSymlink && plainFileCount >= MIN_FILES_FOR_TRACKED_LOOKUP) {
-          const pathspec = directoryGitPath ? `:(glob)${directoryGitPath}/*` : ":(glob)*";
+        // In a wide directory of packages, one tracked descendant also proves its direct
+        // parent isn't ignored. Bound the recursive listing and fall back on overflow.
+        const wide = plainPaths.length - plainFileCount >= MIN_ENTRIES_FOR_TRACKED_LOOKUP;
+        if (!throughSymlink && (wide || plainFileCount >= MIN_ENTRIES_FOR_TRACKED_LOOKUP)) {
+          const directoryPrefix = directoryGitPath ? `${directoryGitPath}/` : "";
+          const pathspec = wide
+            ? `:(literal)${directoryPrefix || "."}`
+            : `:(glob)${directoryPrefix}*`;
           const tracked = yield* vcsProcess
             .run({
               operation: "WorkspaceEntries.list",
@@ -621,7 +627,12 @@ export const make = Effect.gen(function* () {
             })
             .pipe(Effect.orElseSucceed(() => undefined));
           if (tracked?.exitCode === 0 && !tracked.stdoutInvalidUtf8) {
-            const trackedPaths = new Set(tracked.stdout.split("\0"));
+            const trackedPaths = new Set<string>();
+            for (const trackedPath of tracked.stdout.split("\0")) {
+              if (!trackedPath || !trackedPath.startsWith(directoryPrefix)) continue;
+              const end = trackedPath.indexOf("/", directoryPrefix.length);
+              trackedPaths.add(end === -1 ? trackedPath : trackedPath.slice(0, end));
+            }
             plainPaths = plainPaths.filter((p) => !trackedPaths.has(p.slice(gitPrefix.length)));
           }
         }

@@ -139,6 +139,27 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("distinguishes tracked descendants from ignored siblings in wide folders", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ git: true });
+        yield* Effect.forEach(
+          Array.from({ length: 100 }, (_, i) => i),
+          (i) => writeTextFile(cwd, `packages/p${i}/src/main.ts`),
+          { concurrency: 8 },
+        );
+        yield* git(cwd, ["add", "packages"]);
+        yield* writeTextFile(cwd, "packages/p100/main.ts");
+        yield* writeTextFile(cwd, "packages/other/main.ts");
+        yield* writeTextFile(cwd, ".gitignore", "packages/p*/\n");
+        const workspace = yield* WorkspaceEntries.WorkspaceEntries;
+        const { entries } = yield* workspace.list({ cwd, directoryPath: "packages" });
+        expect(entries).toHaveLength(102);
+        expect(entries.filter((entry) => entry.ignored)).toEqual([
+          { path: "packages/p100", kind: "directory", ignored: true },
+        ]);
+      }),
+    );
+
     it.effect("lists symlinks as what they point to, hiding ones that cannot be opened", () =>
       Effect.gen(function* () {
         const platform = yield* HostProcess.Platform;
