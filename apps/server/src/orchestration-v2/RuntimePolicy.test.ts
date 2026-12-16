@@ -1,6 +1,8 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as WorkspaceRepositoryResolver from "../workspace/WorkspaceRepositoryResolver.ts";
+import * as WorkspaceRestore from "../workspace/WorkspaceRestore.ts";
 import { EventId, ExecutionResourceId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import {
@@ -24,12 +26,14 @@ import * as Stream from "effect/Stream";
 
 import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import { workspaceFixture } from "./testkit/workspaceFixtures.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -615,11 +619,13 @@ const layerNarrowedSnapshot = layerTest.pipe(
       }),
       Layer.mock(WorkspaceRepositoryResolver.WorkspaceRepositoryResolver)({
         inspect: () => Effect.die("a narrowed snapshot must not need an inspect"),
+        inspectIfRepository: () => Effect.die("a narrowed snapshot must not need an inspect"),
         verify: () => Effect.void,
       }),
     ),
   ),
   Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provideMerge(NodeServices.layer),
 );
 
 it.effect("narrows the shell snapshot to candidate threads when SQL is available", () =>
@@ -733,8 +739,142 @@ it.effect("narrows the shell snapshot to candidate threads when SQL is available
     yield* resolveLegacyThread();
     assert.deepEqual(narrowedSnapshotCalls, []);
 
+    // An idle workspace peer without pending restores is not a candidate.
     yield* insertThread(peerThreadId, { workspace: { id: "workspace:peer" } });
     yield* resolveLegacyThread();
+    assert.deepEqual(narrowedSnapshotCalls, []);
+
+    // An active run on the workspace peer makes it the snapshot's sole target.
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('run:peer', ${peerThreadId}, 1, 'codex', 'running',
+        '2026-12-09T00:00:00.000Z', '{}')
+    `;
+    yield* resolveLegacyThread();
     assert.deepEqual(narrowedSnapshotCalls, [{ threadIds: [peerThreadId] }]);
+    narrowedSnapshotCalls.length = 0;
+
+    // A real non-Git directory skips both SQL/snapshot hydration and inspect even with a busy peer.
+    const fs = yield* FileSystem.FileSystem;
+    const nonGitDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-runtime-policy-sql-" });
+    yield* policy.resolve({
+      thread: { ...makeThread({ now, worktreePath: null }), projectWorkspaceRoot: nonGitDir },
+      modelSelection,
+    });
+    assert.deepEqual(narrowedSnapshotCalls, []);
   }).pipe(Effect.provide(layerNarrowedSnapshot)),
+);
+
+it.effect(
+  "includes idle workspace peers with pending workspace restores and blocks legacy dispatch",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const workspace = workspaceFixture({ projectId });
+      const peerThreadId = ThreadId.make("thread:restore-peer");
+      const peerThread: OrchestrationV2AppThread = {
+        ...makeThread({ now, worktreePath: null }),
+        id: peerThreadId,
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: peerThreadId,
+        },
+        workspace,
+      };
+      const peerProjection = ProjectionStore.emptyProjection({
+        type: "thread.created",
+        id: EventId.make("created"),
+        threadId: peerThreadId,
+        occurredAt: now,
+        payload: peerThread,
+      });
+      const snapshotCalls: Array<ProjectionStore.ShellSnapshotOptions | undefined> = [];
+      const resolverLayer = Layer.mock(WorkspaceRepositoryResolver.WorkspaceRepositoryResolver)({
+        inspect: () => Effect.succeed(workspace.resources[0]!.identity),
+        verify: () => Effect.void,
+      });
+      const restoreLayer = WorkspaceRestore.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            resolverLayer,
+            Layer.mock(TerminalManager.TerminalManager)({}),
+            Layer.mock(CheckpointStore.CheckpointStore)({}),
+            NodeCrypto.layer,
+          ),
+        ),
+      );
+      const policyLayer = layerTest.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getShellSnapshot: (options) =>
+                Effect.sync(() => {
+                  snapshotCalls.push(options);
+                  return {
+                    schemaVersion: 2,
+                    snapshotSequence: 1,
+                    threads: options?.threadIds?.includes(peerThreadId)
+                      ? [ProjectionStore.threadShellFromProjection(peerProjection)]
+                      : [],
+                    archivedThreads: [],
+                  };
+                }),
+            }),
+            resolverLayer,
+            restoreLayer,
+          ),
+        ),
+      );
+      const policy = yield* RuntimePolicy.RuntimePolicyV2.pipe(Effect.provide(policyLayer));
+
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+           created_at, updated_at, payload_json)
+        VALUES (${peerThreadId}, ${projectId}, 'Restore peer', 'codex', 'full-access', 'default',
+          '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z', ${JSON.stringify(peerThread)})
+      `;
+
+      const resolveLegacyThread = () =>
+        policy.resolve({
+          thread: {
+            ...makeThread({ now, worktreePath: null }),
+            projectWorkspaceRoot: "/project-root",
+          },
+          modelSelection,
+        });
+
+      // Idle peer without any pending restore is skipped.
+      yield* resolveLegacyThread();
+      assert.deepEqual(snapshotCalls, []);
+
+      // Direct thread_id match in workspace_restores includes the idle peer and blocks dispatch.
+      yield* sql`
+        INSERT INTO workspace_restores (thread_id, stage, payload_json)
+        VALUES (${peerThreadId}, 'recovery-required', '{}')
+      `;
+      const directFailure = yield* resolveLegacyThread().pipe(Effect.flip);
+      assert.equal(directFailure._tag, "RuntimePolicyResolveError");
+      assert.deepEqual(snapshotCalls, [{ threadIds: [peerThreadId] }]);
+      snapshotCalls.length = 0;
+
+      // Completed restore is no longer blocking or hydrated.
+      yield* sql`
+        UPDATE workspace_restores SET stage = 'complete' WHERE thread_id = ${peerThreadId}
+      `;
+      yield* resolveLegacyThread();
+      assert.deepEqual(snapshotCalls, []);
+
+      // Shared resource.id match in workspace_restores includes the idle peer and blocks dispatch.
+      yield* sql`
+        INSERT INTO workspace_restores (thread_id, stage, payload_json)
+        VALUES ('thread:other-restoring', 'backing-up', ${JSON.stringify({ workspace })})
+      `;
+      const sharedFailure = yield* resolveLegacyThread().pipe(Effect.flip);
+      assert.equal(sharedFailure._tag, "RuntimePolicyResolveError");
+      assert.deepEqual(snapshotCalls, [{ threadIds: [peerThreadId] }]);
+    }).pipe(Effect.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeServices.layer))),
 );
