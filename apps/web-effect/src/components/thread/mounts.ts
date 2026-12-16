@@ -898,6 +898,30 @@ export const MarkTextCutOff = Mount.make("MarkTextCutOff", { args: {} }, (node: 
 );
 
 /**
+ * apps/web's cut-off name tooltip (SidebarThreadGroup, SidebarProjectFolderHeader): the full
+ * `text` on hover, only while the name does not fit.
+ */
+export const TitleWhenCutOff = Mount.make(
+  "TitleWhenCutOff",
+  { args: { text: Schema.String } },
+  (node: HTMLElement, { text }) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const measure = () => {
+          if (node.scrollWidth > node.clientWidth) node.setAttribute("title", text);
+          else node.removeAttribute("title");
+        };
+        measure();
+        if (typeof ResizeObserver === "undefined") return null;
+        const resize = new ResizeObserver(measure);
+        resize.observe(node);
+        return resize;
+      }),
+      (resize) => Effect.sync(() => resize?.disconnect()),
+    ).pipe(Effect.as(Component.noop)),
+);
+
+/**
  * apps/web BackgroundCommand's measure: marks the parent `data-lines-cut-off` while the clamped
  * node hides lines, so its Show more shows then.
  */

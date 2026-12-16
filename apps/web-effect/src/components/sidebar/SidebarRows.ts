@@ -57,6 +57,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { Icons } from "../Icons.ts";
+import { TitleWhenCutOff } from "../thread/mounts.ts";
 import { FilledIcon, type FilledIconName } from "../../ui/FilledIcons.ts";
 import { ProjectAvatar, ProviderGlyph, SearchMatchExcerpt, sidebarTip } from "./sidebarVisuals.ts";
 import { hostPressureOf, threadHostPressureNote } from "./hostPressure.ts";
@@ -1801,6 +1802,7 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
             h.span
               .class("min-w-0 flex-1 truncate")
               .attr("dir", textDirection(group.name))
+              .onMount(TitleWhenCutOff({ text: group.name }))
               .children(group.name),
             dot !== null &&
               h.span
@@ -1967,6 +1969,7 @@ export function FolderHeader(
           h.span
             .class("min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90")
             .attr("dir", textDirection(project.title))
+            .onMount(TitleWhenCutOff({ text: project.title }))
             .children(project.title),
           project.pinned === true &&
             LucideIcon(h, Pin, { size: 12 })

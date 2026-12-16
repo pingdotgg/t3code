@@ -10,6 +10,7 @@ import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { sidebarProjectOf } from "./sidebarLogic.ts";
 import { FolderHeader } from "./SidebarRows.ts";
 import { SidebarMessage } from "./sidebarSchema.ts";
+import { TitleWhenCutOff } from "../thread/mounts.ts";
 
 const host = (pinned: boolean) =>
   Html.component({
@@ -49,9 +50,11 @@ const host = (pinned: boolean) =>
 
 it.effect("a pinned project's folder shows a pin icon, as apps/web", () =>
   Effect.gen(function* () {
+    // The name measures whether it is cut off, for its hover title.
+    const title = TitleWhenCutOff({ text: "codething-mvp" });
     const pinned = yield* HtmlScene.make(host(true), {});
-    pinned.expect(HtmlLocator.label("Pinned")).toExist();
+    pinned.expectMount(title).expect(HtmlLocator.label("Pinned")).toExist();
     const unpinned = yield* HtmlScene.make(host(false), {});
-    unpinned.expect(HtmlLocator.label("Pinned")).toBeAbsent();
+    unpinned.expectMount(title).expect(HtmlLocator.label("Pinned")).toBeAbsent();
   }),
 );
