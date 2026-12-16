@@ -323,6 +323,16 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["deploy.sh:2: command not found: foo_missing_cmd", "deploy.sh:2"],
+    ["build.zsh:2: parse error near `\\n'", "build.zsh:2"],
+    ["setup.bash:2: command not found: foo_missing_cmd", "setup.bash:2"],
+  ])("opens the zsh script in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
     ["scanner.l:2: unrecognized rule", "scanner.l:2"],
     ["lexer.ll:3: undefined definition {nodef}", "lexer.ll:3"],
   ])("opens the flex scanner in %j at its line", (line, text) => {
