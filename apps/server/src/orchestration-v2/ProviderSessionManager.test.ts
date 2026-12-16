@@ -51,8 +51,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   codexViewedIdlePolicy,
   CodexProviderCapabilities,
-  normalizeCodexThreadLoadModelSelection,
-} from "./Adapters/CodexAdapter.ts";
+} from "./Adapters/CodexAdapterSupport.ts";
+import { normalizeCodexThreadLoadModelSelection } from "./Adapters/CodexAdapter.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";

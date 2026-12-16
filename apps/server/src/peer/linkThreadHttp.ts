@@ -23,6 +23,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { subscribeOrchestrationV2Thread } from "../ws.ts";
+import { linkedSnapshotHash } from "./linkedSnapshotHash.ts";
 
 /** How soon an open stream ends after its link is revoked here. */
 const ACCESS_RECHECK_INTERVAL = Duration.seconds(30);
@@ -97,6 +98,7 @@ const streamRoute = HttpRouter.add(
   Effect.gen(function* () {
     const admitted = yield* admitLink;
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+    const ifSnapshotMatches = admitted.params.get("ifSnapshotMatches");
     const items = yield* subscribeOrchestrationV2Thread({
       threadId: admitted.threadId,
       acceptBoundedSnapshot: true,
@@ -116,7 +118,16 @@ const streamRoute = HttpRouter.add(
           Stream.catchCause(() => Stream.empty),
           Stream.interruptWhen(admitted.revoked),
         ),
-        encodeStreamItem,
+        (item) => {
+          if (!ifSnapshotMatches || item.kind !== "snapshot") return encodeStreamItem(item);
+          // Compare after the owner's normal projection, compaction and delta seeding.
+          return encodeStreamItem(item).pipe(
+            Effect.filterOrElse(
+              (json) => linkedSnapshotHash(json) !== ifSnapshotMatches,
+              () => encodeStreamItem({ kind: "synchronized" }),
+            ),
+          );
+        },
       ),
       admitted.linkExpiresAt,
     );
