@@ -23380,5 +23380,251 @@
   "aed763efb0a6d555": "New thread",
   "14b02799ac52c2eb": [["name"], ": ready"],
   "9182216541e2b1e0": [["name"], ": still loading"],
-  "18c244507f0e3256": [["name"], ": not available"]
+  "18c244507f0e3256": [["name"], ": not available"],
+  "6c0d89629b4f6808": [
+    "Here since",
+    " ",
+    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", before the alpha opened."
+  ],
+  "9d82082a67439b2a": [
+    "Here since",
+    " ",
+    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", before the beta opened."
+  ],
+  "429d3d9f75a85862": [
+    "Joined",
+    " ",
+    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", during the beta."
+  ],
+  "3bbf79d2260dc97f": [
+    "of API work, for",
+    " ",
+    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    " ",
+    "tokens."
+  ],
+  "6f9e5d18bf858ea4": [
+    "tokens processed ·",
+    " ",
+    { "t": "b", "i": 1, "c": [{ "i": 2, "v": "v" }, "%"] },
+    " ",
+    "cache hit rate"
+  ],
+  "50e5f5ae4af7b85a": [
+    "tokens processed across",
+    " ",
+    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    " ",
+    "prompts."
+  ],
+  "5e3b5edcee8a5a7e": [
+    "prompts sent across",
+    " ",
+    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    " ",
+    "threads."
+  ],
+  "e4edfa2802407a1c": [{ "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "saved by cache"],
+  "d64527b78e5b618d": [
+    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    " ",
+    "never billed · ",
+    { "i": 3, "v": "v" },
+    "% cache"
+  ],
+  "7575f288e5ef5059": [
+    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    " ",
+    "never billed · ",
+    { "i": 3, "v": "v" },
+    "% cache hits"
+  ],
+  "7c6a9829a5edf628": [
+    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    " ",
+    "tokens processed · BYO sub"
+  ],
+  "438913543b464370": [
+    { "t": "b", "i": 1, "c": [{ "i": 2, "v": "v" }, "%"] },
+    " ",
+    "served from prompt cache"
+  ],
+  "9165be401b962343": [
+    "Longest solo run ·",
+    " ",
+    { "t": "b", "i": 1, "c": [{ "i": 2, "v": "v" }, "%"] },
+    " ",
+    "of a day"
+  ],
+  "ca02a251b61969d0": ["Your prompts peak ", { "t": "b", "i": 1, "c": "before 9 AM" }, "."],
+  "050760e73befee5e": [
+    "Your prompts peak ",
+    { "t": "b", "i": 1, "c": "between 9 AM and noon" },
+    "."
+  ],
+  "2b2338c737152daf": [
+    "Your prompts peak ",
+    { "t": "b", "i": 1, "c": "between noon and 5 PM" },
+    "."
+  ],
+  "5d6b24439157c50d": ["Your prompts peak ", { "t": "b", "i": 1, "c": "between 5 and 8 PM" }, "."],
+  "3c3f5b62b9f789b1": ["Your prompts peak ", { "t": "b", "i": 1, "c": "after 8 PM" }, "."],
+  "1ecc6600d166a73e": [{ "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "for every prompt."],
+  "4e214a7ea58b8773": ["agent runs across ", { "t": "b", "i": 1, "c": "1" }, " thread."],
+  "8cb144b6f7591d73": [
+    "agent runs across",
+    " ",
+    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    " ",
+    "threads."
+  ],
+  "7b8cd686db0b862c": [
+    ["count", "plural", { "one": [["formatted"], " day"], "other": [["formatted"], " days"] }]
+  ],
+  "fa1d044cfa2effef": [
+    ["count", "plural", { "one": [["formatted"], " thread"], "other": [["formatted"], " threads"] }]
+  ],
+  "a8e582926c060b3c": [
+    [
+      "count",
+      "plural",
+      { "one": [["formatted"], " subagent"], "other": [["formatted"], " subagents"] }
+    ]
+  ],
+  "af5df4482c837fb2": [
+    ["count", "plural", { "one": [["formatted"], " prompt"], "other": [["formatted"], " prompts"] }]
+  ],
+  "76849f77dcd74b79": "Before",
+  "e5c030bda7493a5c": "Class of",
+  "0fe76928984ddf63": "Beta.",
+  "8dcd5584e397cd16": "Alpha.",
+  "c10135774247a3fc": "Early Bird",
+  "ad1c20d8a752b41c": "Morning Person",
+  "f441b552836f6ec6": "Afternoon Ace",
+  "ceb4242ee7f60206": "Sunset Coder",
+  "3d64c0d0d873ab15": "Night Owl",
+  "d1865d9bb397fb7e": "Free Spirit",
+  "1279628537023cc1": ".",
+  "22eea5d4330d36d6": "No favorite hour. You prompt around the clock.",
+  "c7a89b2968c9a569": [
+    ["count", "plural", { "one": [["formatted"], " agent"], "other": [["formatted"], " agents"] }]
+  ],
+  "a13794e9d4276db3": [
+    [
+      "count",
+      "plural",
+      { "one": [["formatted"], " pull request"], "other": [["formatted"], " pull requests"] }
+    ]
+  ],
+  "b4cd0298809c0bfc": [
+    [
+      "count",
+      "plural",
+      { "one": [["formatted"], " command"], "other": [["formatted"], " commands"] }
+    ]
+  ],
+  "b92d66889a7b8bc6": [
+    ["count", "plural", { "one": [["formatted"], " edit"], "other": [["formatted"], " edits"] }]
+  ],
+  "da9df67e20d80789": [
+    [
+      "count",
+      "plural",
+      { "one": [["formatted"], " search"], "other": [["formatted"], " searches"] }
+    ]
+  ],
+  "188a6d239e86929b": [
+    ["count", "plural", { "one": [["formatted"], " tool"], "other": [["formatted"], " tools"] }]
+  ],
+  "02f9351bafd1b5c8": [
+    ["count", "plural", { "one": [["formatted"], " run"], "other": [["formatted"], " runs"] }]
+  ],
+  "8bc53ecb65e679b2": [
+    [
+      "count",
+      "plural",
+      { "one": [["formatted"], " thread at once"], "other": [["formatted"], " threads at once"] }
+    ]
+  ],
+  "beb3cab2623bc251": [
+    [
+      "count",
+      "plural",
+      { "one": [["formatted"], "× handoff"], "other": [["formatted"], "× handoffs"] }
+    ]
+  ],
+  "11e5b3f6b91ff8f1": [["count", "plural", { "one": "thread", "other": "threads" }]],
+  "00206b6e8a67534b": [["count", "plural", { "one": "prompt", "other": "prompts" }]],
+  "7eb2e275ef60f487": [
+    ["count", "plural", { "one": "provider handoff", "other": "provider handoffs" }]
+  ],
+  "790c36e77ba59822": [
+    ["count", "plural", { "one": "agent at a time.", "other": "agents at once." }]
+  ],
+  "174cbe6ea44d745b": [["count", "plural", { "one": "Peak agent", "other": "Peak agents" }]],
+  "f4db17bebe1a5c6c": "Connect usage",
+  "87a60ab4fc9c58ae": [["cost"], " API value"],
+  "ec23f43ac3f2e157": "Fresh tokens",
+  "276a7264380ad90b": [["amount"], " uncached footprint"],
+  "40a41cd7d613ae27": "Full token footprint",
+  "a94b2baaa9025704": "BYO subscription",
+  "1628bd36235631f4": "worked autonomously.",
+  "5b610dd2841be3ca": "24-hour days",
+  "72ef40cc4235e7e9": "40-hour workweeks",
+  "ef1be3b69e7ef258": "Longest solo run",
+  "64127954d66f7da9": "Uninterrupted",
+  "7e7bb820a7aae93f": "Stop pressed",
+  "28d16dab7afc30c8": "Peak",
+  "4a9d094778715a8e": ["Peak · ", ["label"]],
+  "23bd6743eba1e267": "No model data.",
+  "e97fa2d9b3f2fcab": "Provider handoffs",
+  "a4f7a35ce8b7c16d": "actions taken by your agents.",
+  "67df94c700e5ffca": "1 prompt",
+  "8a1f9bbe21d7c3c8": "Previous",
+  "5eb8c8980296dbfb": "Next",
+  "c8f628c10dd40f1c": "Play",
+  "434e56cd74e98446": "Pause",
+  "3a715cdd915d06c5": "Replay",
+  "41ed7e9c1180fbb8": "Hide $",
+  "f10839f789a22ef5": "Copy",
+  "7b82ecc522028dbb": "Copy Image",
+  "83e7877f7d52c59f": "Save",
+  "d5148430be3f85e7": "Save PNG",
+  "26dd8ea75515ee06": "Card frame",
+  "4bd649d50a5475c7": "Dark",
+  "a9d328cedab978fc": "Light",
+  "29d6df5bced2c82b": ["T3 Code Wrapped ", ["year"], " share card"],
+  "30d546152b8e1653": "API-EQUIVALENT VALUE",
+  "e084bda583ef7e10": "TOKENS PROCESSED",
+  "f1058f927cf9dea0": "PROMPTS SENT",
+  "ae76361885fb1ab2": [["pct"], "% FRESH"],
+  "ad6a086c9ecb501b": [["pct"], "% CACHED"],
+  "dda894b1e18da09c": [["count"], " THREADS"],
+  "50d38d0f650b4d51": [["count"], " RUNS"],
+  "46703a6896878207": [["count"], " threads started"],
+  "c950071a5893b663": [["tokens"], " tokens processed"],
+  "0eec6a9ab4ea405b": "tokens processed",
+  "b09e333b84d74571": [["amount"], " saved"],
+  "443d5c52dc005bbd": [["pct"], "% cache · ", ["amount"], " saved · BYO sub"],
+  "67e21fb1996aee93": [["tokens"], " tokens · BYO sub"],
+  "b7f0a1f7adf3e8a0": [["pct"], "% prompt cache hit rate · BYO sub"],
+  "444bf9a81cb8dce2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["BYO subscription · ", ["formatted"], " day"],
+        "other": ["BYO subscription · ", ["formatted"], " days"]
+      }
+    ]
+  ],
+  "854d4919bc102ea9": [["pct"], "% of tokens"],
+  "906e997a1aabac48": [["pct"], "% of prompts"],
+  "12ec22e19f277bed": "No model data",
+  "f4e3b1aa090bfdb7": [["duration"], " solo · ", ["stops"], "×"],
+  "20b9cec73faace70": [["duration"], " longest solo"],
+  "b6b669fc364e18e1": ["· ", ["peak"], " peak"]
 }

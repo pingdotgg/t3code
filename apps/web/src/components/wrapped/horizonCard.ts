@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- Horizon share card: one scene description, two renderers (inline SVG on screen, 2D canvas for the PNG). */
+/* Horizon share card: one scene description, two renderers (inline SVG on screen, 2D canvas for the PNG). */
 
 import type { UsageProviderKind } from "@t3tools/contracts";
 import {
@@ -8,6 +8,7 @@ import {
 } from "@t3tools/shared/wrappedStoryModel";
 
 import { T3_WORDMARK_PATH } from "../t3WordmarkPath";
+import type { WrappedCopy } from "./wrappedCopy";
 
 export const T3_PATH = T3_WORDMARK_PATH;
 
@@ -151,84 +152,15 @@ export function formatDateRangeShort(
   return start || end || String(year);
 }
 
-export function eraLinesFor(
-  era: WrappedStoryModel["era"],
-  year: number,
-): {
-  readonly line1: string;
-  readonly line2: string;
-  readonly badge: string;
-} {
-  switch (era) {
-    case "before-alpha":
-      return { line1: "Before", line2: "Alpha.", badge: "BEFORE ALPHA" };
-    case "alpha":
-      return { line1: "Class of", line2: "Alpha.", badge: "CLASS OF ALPHA" };
-    case "beta":
-      return { line1: "Class of", line2: "Beta.", badge: "CLASS OF BETA" };
-    default:
-      return { line1: "Class of", line2: `${year}.`, badge: `CLASS OF ${year}` };
-  }
-}
-
-export function timingCopyFor(timing: WrappedStoryModel["timing"]): {
-  readonly line1: string;
-  readonly line2: string;
-  readonly full: string;
-} {
-  switch (timing) {
-    case "early-bird":
-      return { line1: "Early", line2: "Bird.", full: "Early Bird" };
-    case "morning-person":
-      return { line1: "Morning", line2: "Person.", full: "Morning Person" };
-    case "afternoon-ace":
-      return { line1: "Afternoon", line2: "Ace.", full: "Afternoon Ace" };
-    case "sunset-coder":
-      return { line1: "Sunset", line2: "Coder.", full: "Sunset Coder" };
-    case "night-owl":
-      return { line1: "Night", line2: "Owl.", full: "Night Owl" };
-    case "free-spirit":
-      return { line1: "Free", line2: "Spirit.", full: "Free Spirit" };
-  }
-}
-
-/* The titles are names we made up, so each gets one line saying what earned it. */
-export function eraReasonFor(
-  era: WrappedStoryModel["era"],
-  firstDay: string | null,
-): { readonly lead: string; readonly since: string; readonly tail: string } | null {
-  const since = formatWrappedShortDate(firstDay);
-  if (!since) return null;
-  switch (era) {
-    case "before-alpha":
-      return { lead: "Here since", since, tail: ", before the alpha opened." };
-    case "alpha":
-      return { lead: "Here since", since, tail: ", before the beta opened." };
-    case "beta":
-      return { lead: "Joined", since, tail: ", during the beta." };
-    default:
-      return null;
-  }
-}
-
-export function timingReasonFor(timing: WrappedStoryModel["timing"]): {
-  readonly lead: string;
-  readonly window: string | null;
-} {
-  switch (timing) {
-    case "early-bird":
-      return { lead: "Your prompts peak", window: "before 9 AM" };
-    case "morning-person":
-      return { lead: "Your prompts peak", window: "between 9 AM and noon" };
-    case "afternoon-ace":
-      return { lead: "Your prompts peak", window: "between noon and 5 PM" };
-    case "sunset-coder":
-      return { lead: "Your prompts peak", window: "between 5 and 8 PM" };
-    case "night-owl":
-      return { lead: "Your prompts peak", window: "after 8 PM" };
-    case "free-spirit":
-      return { lead: "No favorite hour. You prompt around the clock.", window: null };
-  }
+/* A phone sets a title on two lines: everything up to the last word, then the last word. A
+   hyphenated compound ("Abend-Coder") breaks after its hyphen. */
+export function splitTitle(title: string): { readonly line1: string; readonly line2: string } {
+  const cut = Math.max(title.lastIndexOf(" "), title.lastIndexOf("-"));
+  if (cut < 0) return { line1: title, line2: "" };
+  return {
+    line1: title[cut] === "-" ? title.slice(0, cut + 1) : title.slice(0, cut),
+    line2: title.slice(cut + 1),
+  };
 }
 
 export function buildFleetGroups(
@@ -336,7 +268,12 @@ export interface DerivedPeakAxis {
   readonly ticks: readonly (readonly [number, string, boolean])[];
 }
 
-export function derivePeakAxis(model: WrappedStoryModel, px: number, w: number): DerivedPeakAxis {
+export function derivePeakAxis(
+  model: WrappedStoryModel,
+  px: number,
+  w: number,
+  copy: WrappedCopy,
+): DerivedPeakAxis {
   const tickAt = (minutes: number) => Math.round(px + (minutes / 10) * 0.07 * w);
   const iso = model.peakConcurrentAt;
   if (iso) {
@@ -366,7 +303,7 @@ export function derivePeakAxis(model: WrappedStoryModel, px: number, w: number):
       const nextTick = floor30 + halfHour - parsed >= 14 * 60 * 1000 ? floor30 + halfHour : tPlus1;
       const minDelta = (ms: number) => (ms - parsed) / 60_000;
       return {
-        pillLabel: `Peak · ${dateStr} · ${peakLabel}`,
+        pillLabel: copy.peakAt(`${dateStr} · ${peakLabel}`),
         ticks: [
           [tickAt(minDelta(tMinus2)), fmtTime(tMinus2), false],
           [tickAt(minDelta(tMinus1)), fmtTime(tMinus1), false],
@@ -378,11 +315,11 @@ export function derivePeakAxis(model: WrappedStoryModel, px: number, w: number):
   }
   const agents = Math.max(1, model.peakConcurrentAgents);
   return {
-    pillLabel: `Peak · ${agents} ${agents === 1 ? "agent" : "agents"}`,
+    pillLabel: copy.peakAt(copy.agents(agents)),
     ticks: [
       [tickAt(-60), "-60m", false],
       [tickAt(-30), "-30m", false],
-      [Math.round(px), "Peak", true],
+      [Math.round(px), copy.peakWord, true],
       [tickAt(30), "+30m", false],
     ],
   };

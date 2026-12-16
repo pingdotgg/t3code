@@ -446,10 +446,15 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
 
   const totalCount = live.environments.length;
   const connectedCount = live.environments.filter((env) => env.isConnected).length;
-  const hasOffline = totalCount > 0 && connectedCount < totalCount;
+  const failedCount = live.environments.filter((env) => env.isConnected && env.hasError).length;
+  const readyCount = connectedCount - failedCount;
+  // A failed machine is only called out when the recap goes ahead without it; when nothing
+  // loaded, the "Could not load" screen below says why.
+  const leftOutCount = totalCount - connectedCount + (readyCount > 0 ? failedCount : 0);
+  const anyFailedLeftOut = readyCount > 0 && failedCount > 0;
 
-  if (hasOffline && !ignoredOffline) {
-    const offlineCount = Math.max(1, totalCount - connectedCount);
+  if (leftOutCount > 0 && !ignoredOffline) {
+    const offlineCount = leftOutCount;
     return (
       <View
         className="flex-1 justify-between bg-background px-6"
@@ -474,11 +479,11 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
             )}
           </Text>
           <Text className="text-4xl font-extrabold text-primary">
-            <T>offline.</T>
+            {anyFailedLeftOut ? <T>unavailable.</T> : <T>offline.</T>}
           </Text>
           <Text className="text-base text-muted-foreground">
             <T>
-              <Var>{connectedCount}</Var> of <Var>{totalCount}</Var> machines ready.
+              <Var>{readyCount}</Var> of <Var>{totalCount}</Var> machines ready.
             </T>
           </Text>
           <View className="mt-4 flex-row gap-3">

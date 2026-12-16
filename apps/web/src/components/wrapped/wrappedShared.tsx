@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy, shadcn/no-unknown-classes -- Shared Wrapped editorial primitives, SVG scene renderer, layout math, and chrome */
+/* oxlint-disable shadcn/no-unknown-classes -- Shared Wrapped editorial primitives, SVG scene renderer, layout math, and chrome */
 
 import type { WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { isElectron } from "~/env";
 
 import type { ModelShare, Paint, Scene } from "./horizonCard";
+import type { WrappedCopy } from "./wrappedCopy";
 import {
   MONO,
   SANS,
@@ -15,6 +16,7 @@ import {
   exportFilename,
   formatHourLabel,
   hatchPath,
+  measure,
 } from "./horizonCard";
 
 const EASE = "cubic-bezier(.22,1,.36,1)";
@@ -279,6 +281,7 @@ export interface BeatProps {
   readonly hideMoney: boolean;
   readonly onHold: (hold: boolean) => void;
   readonly onOpenUsage: () => void;
+  readonly copy: WrappedCopy;
 }
 
 export function filterMonthLabels(
@@ -426,6 +429,7 @@ export function buildModelSegments(
 
 export function resolveConduit(
   segs: readonly ModelSegment[],
+  fallbackLabel: string,
 ): { readonly x1: number; readonly x2: number; readonly label: string } | null {
   if (segs.length < 2) return null;
   const claude = segs.filter((s) => s.model.provider === "claude");
@@ -447,18 +451,18 @@ export function resolveConduit(
   return {
     x1: Math.round(first.x + first.width / 2) + 0.5,
     x2: Math.round(second.x + second.width / 2) + 0.5,
-    label: "Provider handoffs",
+    label: fallbackLabel,
   };
 }
 
 function SceneSvg({
   scene,
   id,
-  year,
+  label,
 }: {
   readonly scene: Scene;
   readonly id: string;
-  readonly year: number;
+  readonly label: string;
 }) {
   const defs: ReactNode[] = [];
 
@@ -575,11 +579,7 @@ function SceneSvg({
     }
   }
   return (
-    <svg
-      viewBox={`0 0 ${scene.W} ${scene.H}`}
-      role="img"
-      aria-label={`T3 Code Wrapped ${year} share card`}
-    >
+    <svg viewBox={`0 0 ${scene.W} ${scene.H}`} role="img" aria-label={label}>
       <defs>{defs}</defs>
       {nodes}
     </svg>
@@ -588,7 +588,6 @@ function SceneSvg({
 
 export interface FinaleFinish<T extends string> {
   readonly id: T;
-  readonly label: string;
   readonly swatch: string;
 }
 
@@ -606,6 +605,7 @@ export function FinaleStage<T extends string>({
   finishLabel,
   setFinish,
   exportPng,
+  copy,
 }: {
   readonly model: WrappedStoryModel;
   readonly vp: Vp;
@@ -616,10 +616,11 @@ export function FinaleStage<T extends string>({
   readonly hideMoney: boolean;
   readonly setHideMoney: (next: boolean) => void;
   readonly finish: T;
-  readonly finishes: readonly FinaleFinish<T>[];
+  readonly finishes: readonly (FinaleFinish<T> & { readonly label: string })[];
   readonly finishLabel: string;
   readonly setFinish: (next: T) => void;
   readonly exportPng: () => Promise<Blob>;
+  readonly copy: WrappedCopy;
 }) {
   const { w, portrait } = vp;
   const cardRef = useRef<HTMLDivElement>(null);
@@ -662,7 +663,7 @@ export function FinaleStage<T extends string>({
     setBusy(false);
   };
 
-  const copy = async () => {
+  const copyCard = async () => {
     if (busy) return;
     setBusy(true);
     try {
@@ -701,11 +702,30 @@ export function FinaleStage<T extends string>({
   };
 
   const wide = bar ? undefined : "hz-lg";
+  /* On a phone the four controls share one row. A longer language first drops the word from
+     "Hide $", then shows Copy and Save as icons, so the row never runs off the screen. */
+  const labelWidth = (label: string) => measure(label, 12, 500, false, -0.005);
+  const control = (label: string | null) => (label === null ? 37 : 43 + labelWidth(label));
+  const rowWidth = (hide: string, pair: boolean) =>
+    (hasMoney ? control(hide) + 6 : 0) +
+    60 +
+    6 +
+    control(pair ? copy.copyShort : null) +
+    6 +
+    control(pair ? copy.saveShort : null);
+  const rowRoom = w - 24;
+  const compact = bar
+    ? 0
+    : rowWidth(copy.hideMoney, true) <= rowRoom
+      ? 0
+      : rowWidth("$", true) <= rowRoom
+        ? 1
+        : 2;
   const hideBtn = hasMoney ? (
     <button
       type="button"
       className="hz-ctl"
-      aria-label="Hide $"
+      aria-label={copy.hideMoney}
       aria-pressed={hideMoney}
       onClick={() => setHideMoney(!hideMoney)}
     >
@@ -721,7 +741,7 @@ export function FinaleStage<T extends string>({
           <path d="M4 4l16 16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
         ) : null}
       </svg>
-      Hide $
+      {compact > 0 ? "$" : copy.hideMoney}
     </button>
   ) : null;
   const finishBtn = (
@@ -741,7 +761,12 @@ export function FinaleStage<T extends string>({
     </div>
   );
   const copyBtn = (
-    <button type="button" className="hz-ctl" aria-label="Copy Image" onClick={() => void copy()}>
+    <button
+      type="button"
+      className="hz-ctl"
+      aria-label={copy.copyImage}
+      onClick={() => void copyCard()}
+    >
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <rect x="8" y="8" width="12" height="12" rx="2.5" stroke="currentColor" strokeWidth="2" />
         <path
@@ -752,19 +777,22 @@ export function FinaleStage<T extends string>({
       </svg>
       {note?.k === "copy" ? (
         note.ok ? (
-          "Copied"
+          copy.copied
         ) : (
-          "Failed"
+          copy.failed
         )
-      ) : (
+      ) : bar ? (
+        <span>{copy.copyImage}</span>
+      ) : compact === 2 ? null : (
         <span>
-          Copy<span className={wide}> Image</span>
+          <span className="hz-sm">{copy.copyShort}</span>
+          <span className="hz-lg">{copy.copyImage}</span>
         </span>
       )}
     </button>
   );
   const saveBtn = (
-    <button type="button" className="hz-ctl" aria-label="Save PNG" onClick={() => void save()}>
+    <button type="button" className="hz-ctl" aria-label={copy.savePng} onClick={() => void save()}>
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path
           d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"
@@ -776,13 +804,16 @@ export function FinaleStage<T extends string>({
       </svg>
       {note?.k === "save" ? (
         note.ok ? (
-          "Saved"
+          copy.saved
         ) : (
-          "Failed"
+          copy.failed
         )
-      ) : (
+      ) : bar ? (
+        <span>{copy.savePng}</span>
+      ) : compact === 2 ? null : (
         <span>
-          Save<span className={wide}> PNG</span>
+          <span className="hz-sm">{copy.saveShort}</span>
+          <span className="hz-lg">{copy.savePng}</span>
         </span>
       )}
     </button>
@@ -798,7 +829,7 @@ export function FinaleStage<T extends string>({
           data-finish={finish}
           style={{ width: cw, height: ch, borderRadius: radius }}
         >
-          <SceneSvg scene={scene} id={sceneId} year={model.year} />
+          <SceneSvg scene={scene} id={sceneId} label={copy.shareCard(model.year)} />
           {flat ? null : <div className="hz-card-sheen" />}
         </div>
       </div>
@@ -854,9 +885,11 @@ export function WrappedHead({
         <svg viewBox={T3_VIEWBOX} role="img" aria-label="T3">
           <path d={T3_PATH} fill="currentColor" />
         </svg>
+        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
         <span>Code</span>
       </span>
       <div className="hz-head-right">
+        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
         <span className="hz-head-year-full">Wrapped {year}</span>
         <span className="hz-head-year-short">{year}</span>
       </div>

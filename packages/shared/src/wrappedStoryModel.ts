@@ -107,6 +107,8 @@ export interface WrappedStoryModel {
   readonly topModelShort: string | null;
   readonly needsUsageAccess: boolean;
   readonly isEmpty: boolean;
+  /** Usage exists but no thread or run data, so only the usage slides can be shown. */
+  readonly isUsageOnly: boolean;
   readonly isShortHistory: boolean;
   readonly slideIds: readonly WrappedSlideId[];
 }
@@ -464,12 +466,17 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
 
   const prompts = o.userMessages > 0 ? o.userMessages : o.totalRuns;
   const activeDays = active.length;
-  const isEmpty = prompts === 0 && o.totalRuns === 0 && o.userThreads === 0;
+  const hasActivity = prompts > 0 || o.totalRuns > 0 || o.userThreads > 0;
+  // Every host is on a build older than Wrapped: tokens, cost and models, but no threads or runs.
+  const isUsageOnly = !hasActivity && summary.totalTokens > 0;
+  const isEmpty = !hasActivity && !isUsageOnly;
   // Under 30 prompts or 5 active days skips personality slides.
-  const isShortHistory = !isEmpty && (prompts < 30 || activeDays < 5);
+  const isShortHistory = hasActivity && (prompts < 30 || activeDays < 5);
 
   const slideIds: WrappedSlideId[] = ["cover"];
-  if (!isEmpty) {
+  if (isUsageOnly) {
+    if (modelHabit !== null) slideIds.push("models");
+  } else if (!isEmpty) {
     if (era) slideIds.push("era");
     slideIds.push("prompts");
     if (!isShortHistory) {
@@ -542,6 +549,7 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
     topModelShort,
     needsUsageAccess: u.status === "needs_access" && u.accessRequests.length > 0,
     isEmpty,
+    isUsageOnly,
     isShortHistory,
     slideIds,
   };

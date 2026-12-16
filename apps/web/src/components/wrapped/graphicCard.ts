@@ -4,6 +4,7 @@ import type { UsageProviderKind } from "@t3tools/contracts";
 import type { WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
 
 import type { CardLayout, InkBounds, Paint, Prim, Rect, Scene } from "./horizonCard";
+import type { WrappedCopy } from "./wrappedCopy";
 import {
   DAY_HUE,
   T3_BOX,
@@ -12,7 +13,6 @@ import {
   deriveModels,
   deriveSoloShare,
   deriveValueMetrics,
-  eraLinesFor,
   exportScenePng,
   fit,
   formatHourLabel,
@@ -22,7 +22,6 @@ import {
   measure,
   mixStops,
   text,
-  timingCopyFor,
 } from "./horizonCard";
 
 export type GraphicFrame = "dark" | "light";
@@ -66,6 +65,7 @@ export function graphicModelInk(
 }
 
 interface Kit {
+  readonly c: WrappedCopy;
   readonly o: Prim[];
   readonly port: boolean;
   readonly light: boolean;
@@ -145,7 +145,7 @@ const dot = (o: Prim[], cx: number, cy: number, radius: number, fill: string) =>
 
 /* 01 · API value: the cache vessel from the value chapter, in miniature. */
 function tileValue(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean) {
-  const { o, port } = k;
+  const { c, o, port } = k;
   const { x, y, w, h } = R;
   const pad = PAD;
   const iw = w - pad * 2;
@@ -155,10 +155,10 @@ function tileValue(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean
 
   const monoS = port ? 26 : 17;
   const kicker = !val.effectiveHideMoney
-    ? "API-EQUIVALENT VALUE"
+    ? c.cardApiValue
     : val.hasTokens
-      ? "TOKENS PROCESSED"
-      : "PROMPTS SENT";
+      ? c.cardTokensProcessed
+      : c.cardPromptsSent;
   const kickerBase = y + pad + inkBounds(kicker, monoS, 600, true).ascent;
   flush(o, x + pad, kickerBase, kicker, monoS, 600, MINT, { mono: true, track: 0.1 });
 
@@ -170,11 +170,13 @@ function tileValue(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean
   const capS = port ? 22 : 14.5;
   const capY = barY - (port ? 14 : 13);
   const leftCap =
-    val.hasMoney || val.hasTokens ? `${val.billedPctStr}% FRESH` : `${model.threads} THREADS`;
+    val.hasMoney || val.hasTokens
+      ? c.cardFresh(val.billedPctStr)
+      : c.cardThreads(String(model.threads));
   const rightCap =
     val.hasMoney || val.hasTokens
-      ? `${val.cachedPctStr}% CACHED`
-      : `${model.runs.toLocaleString("en-US")} RUNS`;
+      ? c.cardCached(val.cachedPctStr)
+      : c.cardRuns(model.runs.toLocaleString("en-US"));
   flush(o, x + pad, capY, leftCap, capS, 600, MINT, { mono: true, track: 0.08 });
   /* Tracking also trails the last letter; adding it back lands the ink on the bar's right edge. */
   o.push(
@@ -188,10 +190,10 @@ function tileValue(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean
   const hero = val.heroText;
   const heroS = fit(hero, port ? 178 : 164, 700, false, -0.06, iw);
   const subline = !val.effectiveHideMoney
-    ? `${val.tokensStr} tokens processed`
+    ? c.tokensProcessed(val.tokensStr)
     : val.hasTokens
-      ? "tokens processed"
-      : `${model.threads.toLocaleString("en-US")} threads started`;
+      ? c.tokensProcessedBare
+      : c.threadsStarted(model.threads.toLocaleString("en-US"));
   const subS = fit(subline, port ? 38 : 30, 600, false, -0.022, iw);
   /* The digits set the hero's top line; a currency sign overshoots it. The hero and its line sit
      midway between the kicker and the bar's captions. */
@@ -223,10 +225,10 @@ function tileValue(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean
   if (savedChamberW >= (port ? 180 : 140)) {
     const chamberLabel = !val.effectiveHideMoney
       ? val.savingsUsd > 0
-        ? `${val.savingsStr} saved`
+        ? c.amountSaved(val.savingsStr)
         : null
       : val.hasTokens && val.cacheHitPct > 0
-        ? `${val.cachedPctStr}% saved`
+        ? c.amountSaved(`${val.cachedPctStr}%`)
         : null;
     if (chamberLabel) {
       const chamberS = fit(chamberLabel, port ? 28 : 22, 700, false, -0.03, savedChamberW - 24);
@@ -247,11 +249,11 @@ function tileValue(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean
   o.push({ k: "rect", x: x + pad, y: pillY, w: iw, h: pillH, r: 12, fill: PAPER });
   const pillText = !val.effectiveHideMoney
     ? val.savingsUsd > 0
-      ? `${val.cacheHitPct}% cache · ${val.savingsStr} saved · BYO sub`
-      : `${val.tokensStr} tokens · BYO sub`
+      ? c.cacheSavedByo(val.cacheHitPct, val.savingsStr)
+      : c.tokensByo(val.tokensStr)
     : val.hasTokens && val.cacheHitPct > 0
-      ? `${val.cacheHitPct}% prompt cache hit rate · BYO sub`
-      : `BYO subscription · ${spanDays} ${spanDays === 1 ? "day" : "days"}`;
+      ? c.cacheHitRateByo(val.cacheHitPct)
+      : c.byoDays(spanDays);
   const pillS = fit(pillText, port ? 25 : 15.5, 600, true, 0.04, iw - 40);
   o.push(
     text(x + w / 2, pillY + pillH / 2 + pillS * 0.36, pillText, pillS, 600, EMERALD, {
@@ -277,7 +279,7 @@ const smallSizes = (port: boolean): SmallSizes =>
 
 /* 04 · Peak fleet: thread lanes, each carrying its subagents. */
 function tilePeak(k: Kit, R: Rect, model: WrappedStoryModel) {
-  const { o, port } = k;
+  const { c, o, port } = k;
   const { x, y, w, h } = R;
   const z = smallSizes(port);
   const peakAgents = Math.max(1, model.peakConcurrentAgents);
@@ -311,21 +313,14 @@ function tilePeak(k: Kit, R: Rect, model: WrappedStoryModel) {
   flush(o, x + PAD, heroBase, heroStr, heroS, 700, "#FFFFFF", { track: -0.06 });
   const detail =
     peakSubagents > 0
-      ? `${peakThreads} ${peakThreads === 1 ? "thread" : "threads"} · ${peakSubagents} ${peakSubagents === 1 ? "subagent" : "subagents"}`
-      : `${peakThreads} ${peakThreads === 1 ? "thread" : "threads"} at once`;
+      ? `${c.threads(peakThreads)} · ${c.subagents(peakSubagents)}`
+      : c.threadsAtOnce(peakThreads);
   const detailS = fit(detail, z.detail, 600, false, -0.01, w - PAD * 2);
   const detailBase = y + h - PAD;
   const titleBase = detailBase - inkBounds(detail, detailS, 600, false).ascent - z.gap;
-  flush(
-    o,
-    x + PAD,
-    titleBase,
-    peakAgents === 1 ? "Peak agent" : "Peak agents",
-    z.title,
-    600,
-    "#FFFFFF",
-    { track: -0.024 },
-  );
+  flush(o, x + PAD, titleBase, c.peakAgents(peakAgents), z.title, 600, "#FFFFFF", {
+    track: -0.024,
+  });
   flush(o, x + PAD, detailBase, detail, detailS, 600, white(0.8), { track: -0.01 });
 
   lanes.forEach((subs, i) => {
@@ -348,7 +343,7 @@ function tilePeak(k: Kit, R: Rect, model: WrappedStoryModel) {
 
 /* 07 · Model lineup. */
 function tileModel(k: Kit, R: Rect, model: WrappedStoryModel) {
-  const { o, port, light } = k;
+  const { c, o, port, light } = k;
   const { x, y, w, h } = R;
   const iw = w - PAD * 2;
   const models = deriveModels(model);
@@ -362,8 +357,10 @@ function tileModel(k: Kit, R: Rect, model: WrappedStoryModel) {
   const sh = port ? 20 : 18;
   const sy = y + h - PAD - sh;
   const shareLabel = top
-    ? `${top.pct}% of ${model.modelUsesTokens ? "tokens" : "prompts"}`
-    : "No model data";
+    ? model.modelUsesTokens
+      ? c.shareOfTokens(top.pct)
+      : c.shareOfPrompts(top.pct)
+    : c.cardNoModelData;
   const shareS = fit(shareLabel, port ? 34 : 30, 600, false, -0.024, iw);
   /* The name's top sits on the tile's top line, as the fleet count does beside it; its share
      follows directly under, and the spectrum stands on the bottom line. */
@@ -418,7 +415,7 @@ interface TimeLockup {
 }
 
 /* The agent-time lockup, centred in its tile. The brand tile beside it stands on the same lines. */
-function timeLockup(port: boolean, R: Rect, model: WrappedStoryModel): TimeLockup {
+function timeLockup(c: WrappedCopy, port: boolean, R: Rect, model: WrappedStoryModel): TimeLockup {
   const iw = R.w - PAD * 2;
   const hero = formatHoursHero(model.activeAgentSeconds).text;
   const solo = deriveSoloShare(model.longestTurnSeconds);
@@ -426,8 +423,8 @@ function timeLockup(port: boolean, R: Rect, model: WrappedStoryModel): TimeLocku
   const heroS = fit(hero, port ? 132 : 148, 700, false, -0.06, iw);
   const detail =
     stops > 0
-      ? `${solo.durationStr} solo · ${stops.toLocaleString("en-US")}×`
-      : `${solo.durationStr} longest solo`;
+      ? c.soloWithStops(solo.durationStr, stops.toLocaleString("en-US"))
+      : c.longestSolo(solo.durationStr);
   const detailS = fit(
     detail,
     port ? 32 : 28,
@@ -456,12 +453,17 @@ function timeLockup(port: boolean, R: Rect, model: WrappedStoryModel): TimeLocku
 function tileBrand(k: Kit, R: Rect, model: WrappedStoryModel) {
   const { o, port } = k;
   const { x, w } = R;
-  const era = eraLinesFor(model.era, model.year);
+  /* The badge is the era title on one line, capitalised, without its closing full stop. */
+  const era = {
+    badge: `${k.c.eraLine1(model.era)} ${k.c.eraLine2(model.era, model.year)}`
+      .replace(/[.。]$/u, "")
+      .toUpperCase(),
+  };
   block(k, R, INK, "rgba(129,140,248,0.42)");
 
   /* The mark is as tall as the agent-time figure beside it and stands on its baseline; the
      wordline shares that tile's second baseline. */
-  const lines = timeLockup(port, R, model);
+  const lines = timeLockup(k.c, port, R, model);
   const mh = lines.heroBase - lines.top;
   const mw = (mh * T3_BOX.w) / T3_BOX.h;
   o.push({ k: "mark", x: x + PAD, y: lines.top, scale: mh / T3_BOX.h, fill: "#FFFFFF" });
@@ -519,7 +521,7 @@ function tileBrand(k: Kit, R: Rect, model: WrappedStoryModel) {
 function tileTime(k: Kit, R: Rect, model: WrappedStoryModel) {
   const { o, port, light } = k;
   const { x } = R;
-  const lines = timeLockup(port, R, model);
+  const lines = timeLockup(k.c, port, R, model);
 
   block(k, R, OBSIDIAN, light ? undefined : white(0.08));
   flush(o, x + PAD, lines.heroBase, lines.hero, lines.heroS, 700, "#FFFFFF", { track: -0.06 });
@@ -552,13 +554,13 @@ function tileTime(k: Kit, R: Rect, model: WrappedStoryModel) {
 
 /* 06 · Rhythm: the day as flat bars on its own horizon rule. */
 function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
-  const { o, port, light } = k;
+  const { c, o, port, light } = k;
   const { x, y, w, h } = R;
   const pad = PAD;
   const bw = port ? 300 : 452;
   const bx = x + w - pad - bw;
   const { hourly, hourlyMax, peakHour } = deriveHourly(model);
-  const timing = timingCopyFor(model.timing);
+  const timing = { full: k.c.timingTitle(model.timing) };
   const medianStr = formatMinuteLabel(model.medianPromptMinute, peakHour);
   const peakStr = formatHourLabel(peakHour);
 
@@ -566,7 +568,8 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
 
   const leftColW = bx - x - pad - 34;
   const heroS = fit(timing.full, port ? 92 : 108, 700, false, -0.055, leftColW);
-  const fullSub = `${medianStr} · ${peakStr} peak`;
+  const peakTail = c.peakTail(peakStr);
+  const fullSub = `${medianStr} ${peakTail}`;
   const subS = fit(fullSub, port ? 34 : 33, 600, false, -0.024, leftColW);
   const bases = stack(
     [inkBounds(timing.full, heroS, 700, false), inkBounds(fullSub, subS, 600, false)],
@@ -578,7 +581,7 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
   const subX = flush(o, x + pad, subY, medianStr, subS, 600, SUNSET, { track: -0.024 });
   const lead = measure(medianStr, subS, 600, false, -0.024);
   o.push(
-    text(subX + lead + subS * 0.26, subY, `· ${peakStr} peak`, subS, 600, espresso(0.68), {
+    text(subX + lead + subS * 0.26, subY, peakTail, subS, 600, espresso(0.68), {
       track: -0.024,
     }),
   );
@@ -629,14 +632,16 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel) {
 
   const promptsStr = model.prompts.toLocaleString("en-US");
   const threadsStr = model.threads.toLocaleString("en-US");
+  const promptsUnit = k.c.promptsUnit(model.prompts);
+  const threadsUnit = k.c.threadsUnit(model.threads);
   const baseNs = port ? 88 : 104;
   const baseLs = port ? 32 : 32;
   const maxPairW = port ? w * 0.46 - pad - 12 : w - pad * 2;
   const pairWidth = (val: string, unit: string, ns: number, ls: number) =>
     measure(val, ns, 700, false, -0.055) + ns * 0.14 + measure(unit, ls, 600, false, -0.02);
   const widest = Math.max(
-    pairWidth(promptsStr, "prompts", baseNs, baseLs),
-    pairWidth(threadsStr, "threads", baseNs, baseLs),
+    pairWidth(promptsStr, promptsUnit, baseNs, baseLs),
+    pairWidth(threadsStr, threadsUnit, baseNs, baseLs),
   );
   const scale = widest > maxPairW ? maxPairW / widest : 1;
   const ns = Math.floor(baseNs * scale);
@@ -650,14 +655,14 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel) {
   const capH = inkBounds(promptsStr, ns, 700, false).ascent;
   if (port) {
     const base = y + (h + capH) / 2;
-    stat(x + pad, base, promptsStr, "prompts");
+    stat(x + pad, base, promptsStr, promptsUnit);
     /* The second figure starts on the left edge of the right-hand column of tiles above. */
-    stat(x + (w + TILE_GAP) / 2 + pad, base, threadsStr, "threads");
+    stat(x + (w + TILE_GAP) / 2 + pad, base, threadsStr, threadsUnit);
   } else {
     const rowGap = Math.round(ns * 1.06);
     const firstBase = y + (h - (capH + rowGap)) / 2 + capH;
-    stat(x + pad, firstBase, promptsStr, "prompts");
-    stat(x + pad, firstBase + rowGap, threadsStr, "threads");
+    stat(x + pad, firstBase, promptsStr, promptsUnit);
+    stat(x + pad, firstBase + rowGap, threadsStr, threadsUnit);
   }
 }
 
@@ -669,6 +674,7 @@ export function buildGraphicCardScene(
   layout: CardLayout,
   frame: GraphicFrame,
   hideMoney: boolean,
+  copy: WrappedCopy,
   _fontTick = 0,
 ): Scene {
   const port = layout === "port";
@@ -676,7 +682,7 @@ export function buildGraphicCardScene(
   const H = port ? 1548 : 900;
   const o: Prim[] = [];
   const light = frame === "light";
-  const k: Kit = { o, port, light, r: GRAPHIC_INSET[layout].r };
+  const k: Kit = { c: copy, o, port, light, r: GRAPHIC_INSET[layout].r };
 
   o.push({ k: "rect", x: 0, y: 0, w: W, h: H, r: 0, fill: light ? PAPER : INK });
 
@@ -705,6 +711,7 @@ export function exportGraphicCardPng(
   model: WrappedStoryModel,
   frame: GraphicFrame,
   hideMoney: boolean,
+  copy: WrappedCopy,
 ): Promise<Blob> {
-  return exportScenePng(() => buildGraphicCardScene(model, "land", frame, hideMoney), false);
+  return exportScenePng(() => buildGraphicCardScene(model, "land", frame, hideMoney, copy), false);
 }

@@ -1,6 +1,7 @@
-/* oxlint-disable t3code/no-untranslated-copy, shadcn/no-unknown-classes, shadcn/no-raw-colors -- Faithful 1:1 Horizon Graphic Wrapped with color-blocked chapters, 480ms clip-path curtain wipes, and auto-inverting chrome */
+/* oxlint-disable shadcn/no-unknown-classes, shadcn/no-raw-colors -- Faithful 1:1 Horizon Graphic Wrapped with color-blocked chapters, 480ms clip-path curtain wipes, and auto-inverting chrome */
 
-import type { WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
+import { formatWrappedShortDate, type WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
+import { T, Var, useLocale } from "gt-react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 
@@ -27,18 +28,17 @@ import {
   deriveSoloShare,
   deriveValueMetrics,
   ensureHorizonFonts,
-  eraLinesFor,
-  eraReasonFor,
   fit,
   formatDateRangeShort,
   formatDateWithYear,
   formatHoursHero,
   formatMinuteLabel,
   inkBounds,
+  measure,
   mixStops,
-  timingCopyFor,
-  timingReasonFor,
+  splitTitle,
 } from "./horizonCard";
+import { useWrappedCopy, type WrappedCopy } from "./wrappedCopy";
 import type { BeatProps, FinaleFinish, Vp } from "./wrappedShared";
 import {
   FinaleStage,
@@ -158,6 +158,10 @@ const SLIDES: readonly Slide[] = [
   },
 ];
 const LAST = SLIDES.length - 1;
+const FULL_ORDER: readonly number[] = SLIDES.map((_, index) => index);
+/* A recap built only from hosts older than Wrapped has usage but no threads or runs, so it keeps
+   the two slides usage alone can fill: API value and models. */
+const USAGE_ONLY_ORDER: readonly number[] = [2, 6];
 
 const slideVars = (s: Slide): CSSProperties =>
   cssVars({
@@ -291,6 +295,7 @@ function CoverBeat({ model, vp }: BeatProps) {
         }}
       >
         <Mask ms={140}>
+          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
           Code Wrapped <span style={{ color: NIGHT_ACCENT }}>{model.year}</span>
         </Mask>
       </div>
@@ -404,13 +409,36 @@ function CoverBeat({ model, vp }: BeatProps) {
 
 const COBALT = "#153CC6";
 
-function OriginBeat({ model, vp }: BeatProps) {
+/* The join date inside the era sentence, in the reader's language. */
+function shortDate(day: string | null, locale: string): string {
+  if (!day) return "";
+  const parsed = Date.parse(`${day}T12:00:00Z`);
+  if (!Number.isFinite(parsed)) return formatWrappedShortDate(day);
+  return new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(parsed);
+}
+
+function OriginBeat({ model, vp, copy }: BeatProps) {
   const { w, h, m, portrait, hy, top, headline, statement } = vp;
   /* A phone shows only the busy closing stretch, so its bars are wide enough to read. */
   const zoomFrom = portrait ? busyTailStart(model.dailyBars) : 0;
   const cadence = deriveCadence(model, zoomFrom);
-  const era = eraLinesFor(model.era, model.year);
-  const reason = eraReasonFor(model.era, model.firstDay);
+  const era = {
+    line1: copy.eraLine1(model.era),
+    line2: copy.eraLine2(model.era, model.year),
+  };
+  const locale = useLocale();
+  const since = model.era === null ? "" : shortDate(model.firstDay, locale);
+  const reason = since !== "";
+  /* A translated title can be wider than the English one; it shrinks to the gutters, never clips. */
+  const titleSize = Math.min(
+    ...(portrait ? [era.line1, era.line2] : [`${era.line1} ${era.line2}`]).map((line) =>
+      fit(line, headline, 700, false, -0.056, w - m * 2),
+    ),
+  );
   const rule = portrait ? 4 : 5;
   /* On a phone the reason wraps onto a second line. */
   const reasonLines = reason ? (portrait ? 2 : 1) : 0;
@@ -430,7 +458,7 @@ function OriginBeat({ model, vp }: BeatProps) {
     model.year,
   );
   const endLabel = formatDateWithYear(model.lastDay, model.year);
-  const spanLabel = `${cadence.dayCount} ${cadence.dayCount === 1 ? "day" : "days"}`;
+  const spanLabel = copy.days(cadence.dayCount);
   const footerMonoStyle: CSSProperties | undefined = portrait
     ? { fontSize: "10px", letterSpacing: "0.06em" }
     : undefined;
@@ -441,7 +469,10 @@ function OriginBeat({ model, vp }: BeatProps) {
   return (
     <>
       <div className="hz-copy">
-        <div className="hz-headline">
+        <div
+          className="hz-headline"
+          style={titleSize < headline ? { fontSize: titleSize } : undefined}
+        >
           {portrait ? (
             <>
               <Mask ms={140}>{era.line1}</Mask>
@@ -460,8 +491,31 @@ function OriginBeat({ model, vp }: BeatProps) {
             className="hz-statement hz-gap hz-fade"
             style={{ fontSize: originStatement, textWrap: "balance", ...d(280) }}
           >
-            {reason.lead} <b>{reason.since}</b>
-            {reason.tail}
+            {model.era === "before-alpha" ? (
+              <T>
+                Here since{" "}
+                <b>
+                  <Var>{since}</Var>
+                </b>
+                , before the alpha opened.
+              </T>
+            ) : model.era === "alpha" ? (
+              <T>
+                Here since{" "}
+                <b>
+                  <Var>{since}</Var>
+                </b>
+                , before the beta opened.
+              </T>
+            ) : (
+              <T>
+                Joined{" "}
+                <b>
+                  <Var>{since}</Var>
+                </b>
+                , during the beta.
+              </T>
+            )}
           </p>
         ) : null}
         <p
@@ -475,11 +529,11 @@ function OriginBeat({ model, vp }: BeatProps) {
           <b className="hg-num">
             <Count to={model.threads} ms={320} />
           </b>{" "}
-          {model.threads === 1 ? "thread" : "threads"} ·{" "}
+          {copy.threadsUnit(model.threads)} ·{" "}
           <b className="hg-num">
             <Count to={model.prompts} ms={320} />
           </b>{" "}
-          {model.prompts === 1 ? "prompt" : "prompts"}.
+          {copy.promptsUnit(model.prompts)}.
         </p>
       </div>
 
@@ -598,7 +652,7 @@ function inkInset(text: string): CSSProperties {
 
 /* ───────────────────────── 03 · API Value ───────────────────────── */
 
-function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
+function ValueBeat({ model, vp, hideMoney, onOpenUsage, copy }: BeatProps) {
   const { w, h, m, portrait, hy, hero } = vp;
   const val = deriveValueMetrics(model, hideMoney);
   const spanDays = Math.max(1, model.dailyBars.length || model.activeDays);
@@ -643,29 +697,45 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
         </div>
         <p className="hz-statement hz-gap hz-fade" style={d(300)}>
           {!val.effectiveHideMoney ? (
-            <>
-              of API work, for <b>{val.tokensStr}</b> tokens.
-            </>
+            <T>
+              of API work, for{" "}
+              <b>
+                <Var>{val.tokensStr}</Var>
+              </b>{" "}
+              tokens.
+            </T>
           ) : val.hasTokens ? (
             val.cacheHitPct > 0 ? (
-              <>
-                tokens processed · <b>{val.cacheHitPct}%</b> cache hit rate
-              </>
+              <T>
+                tokens processed ·{" "}
+                <b>
+                  <Var>{val.cacheHitPct}</Var>%
+                </b>{" "}
+                cache hit rate
+              </T>
             ) : (
-              <>
-                tokens processed across <b>{model.prompts.toLocaleString("en-US")}</b> prompts.
-              </>
+              <T>
+                tokens processed across{" "}
+                <b>
+                  <Var>{model.prompts.toLocaleString("en-US")}</Var>
+                </b>{" "}
+                prompts.
+              </T>
             )
           ) : (
-            <>
-              prompts sent across <b>{model.threads.toLocaleString("en-US")}</b> threads.
-            </>
+            <T>
+              prompts sent across{" "}
+              <b>
+                <Var>{model.threads.toLocaleString("en-US")}</Var>
+              </b>{" "}
+              threads.
+            </T>
           )}
         </p>
         {model.needsUsageAccess ? (
           <div className="hz-fade" style={{ marginTop: portrait ? 12 : 16, ...d(420) }}>
             <button type="button" className="hz-usage-cta" onClick={onOpenUsage}>
-              Connect usage
+              {copy.connectUsage}
             </button>
           </div>
         ) : null}
@@ -687,10 +757,10 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
           style={{ fontSize: labelSize, letterSpacing: labelTrack, color: MINT, ...d(920) }}
         >
           {!val.effectiveHideMoney
-            ? `${val.costStr} API value`
+            ? copy.apiValue(val.costStr)
             : val.hasTokens
-              ? "Fresh tokens"
-              : `${model.threads.toLocaleString("en-US")} threads`}
+              ? copy.freshTokens
+              : copy.threads(model.threads)}
         </span>
         <span
           className="hz-mono hz-fade"
@@ -703,10 +773,10 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
           }}
         >
           {!val.effectiveHideMoney
-            ? `${val.uncachedStr} uncached footprint`
+            ? copy.uncachedFootprint(val.uncachedStr)
             : val.hasTokens
-              ? "Full token footprint"
-              : `${model.runs.toLocaleString("en-US")} runs`}
+              ? copy.fullTokenFootprint
+              : copy.runs(model.runs)}
         </span>
       </div>
 
@@ -765,17 +835,15 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
                     fontWeight: 700,
                     letterSpacing: "-0.03em",
                     color: CREAM,
+                    textAlign: "center",
                   }}
                 >
-                  {!val.effectiveHideMoney ? (
-                    <>
-                      <span style={{ color: MINT }}>{val.savingsStr}</span> saved by cache
-                    </>
-                  ) : (
-                    <>
-                      <span style={{ color: MINT }}>{val.cachedPctStr}%</span> saved by cache
-                    </>
-                  )}
+                  <T>
+                    <span style={{ color: MINT }}>
+                      <Var>{!val.effectiveHideMoney ? val.savingsStr : `${val.cachedPctStr}%`}</Var>
+                    </span>{" "}
+                    saved by cache
+                  </T>
                 </span>
               </div>
             ) : null}
@@ -813,22 +881,39 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
         >
           {!val.effectiveHideMoney ? (
             val.savingsUsd > 0 ? (
-              <>
-                <b>{val.savingsStr}</b> never billed · {val.cacheHitPct}% cache
-                {portrait ? "" : " hits"}
-              </>
+              portrait ? (
+                <T>
+                  <b>
+                    <Var>{val.savingsStr}</Var>
+                  </b>{" "}
+                  never billed · <Var>{val.cacheHitPct}</Var>% cache
+                </T>
+              ) : (
+                <T>
+                  <b>
+                    <Var>{val.savingsStr}</Var>
+                  </b>{" "}
+                  never billed · <Var>{val.cacheHitPct}</Var>% cache hits
+                </T>
+              )
             ) : (
-              <>
-                <b>{val.tokensStr}</b> tokens processed · BYO sub
-              </>
+              <T>
+                <b>
+                  <Var>{val.tokensStr}</Var>
+                </b>{" "}
+                tokens processed · BYO sub
+              </T>
             )
           ) : val.hasTokens && val.cacheHitPct > 0 ? (
-            <>
-              <b>{val.cachedPctStr}%</b> served from prompt cache
-            </>
+            <T>
+              <b>
+                <Var>{val.cachedPctStr}</Var>%
+              </b>{" "}
+              served from prompt cache
+            </T>
           ) : (
             <>
-              BYO subscription · <b>{spanDays}</b> {spanDays === 1 ? "day" : "days"}
+              {copy.byoSubscription} · <b>{spanDays}</b> {copy.daysUnit(spanDays)}
             </>
           )}
         </span>
@@ -841,7 +926,7 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
 
 const SKY = "#7DE3FF";
 
-function FleetBeat({ model, vp, onHold }: BeatProps) {
+function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
   const { w, m, portrait, hy, top, hero, statement } = vp;
   const [active, setActive] = useState<number | null>(null);
   const peakAgents = Math.max(1, model.peakConcurrentAgents);
@@ -857,7 +942,7 @@ function FleetBeat({ model, vp, onHold }: BeatProps) {
   const totalSlots = Math.max(4, groups.reduce((acc, c) => acc + c + 1, 0) + groups.length);
   const pitch = (lanesBottom - lanesTop) / totalSlots;
   const scanTop = lanesTop - 14;
-  const peakAxis = derivePeakAxis(model, px, w);
+  const peakAxis = derivePeakAxis(model, px, w, copy);
   const visibleAxis = peakAxis.ticks.filter(([x, , peak], idx) => {
     if (peak) return true;
     if (portrait && idx === 0) return false;
@@ -865,6 +950,15 @@ function FleetBeat({ model, vp, onHold }: BeatProps) {
     return Math.abs(x - px) >= (portrait ? 66 : 58);
   });
   const pillW = portrait ? 204 : 228;
+  /* Beside the figure, the statement shares its line with the peak pill. A longer language
+     shrinks to stop short of the pill instead of running under it. */
+  const agentsLine = copy.agentsAtOnce(peakAgents);
+  const pillInk =
+    measure(peakAxis.pillLabel.toUpperCase(), clamp(14, w * 0.012, 18), 500, true, 0.1) + 30;
+  const pillLeft = clamp(m, px - Math.max(pillW, pillInk) / 2, w - m - pillW);
+  const lineRoom =
+    pillLeft - 16 - (m + measure(String(peakAgents), hero, 700, false, -0.06) + statement * 0.6);
+  const lineSize = portrait ? statement : fit(agentsLine, statement, 600, false, -0.026, lineRoom);
 
   return (
     <>
@@ -877,7 +971,7 @@ function FleetBeat({ model, vp, onHold }: BeatProps) {
               </Mask>
             </div>
             <p className="hz-statement hz-fade" style={{ marginTop: 4, ...d(300) }}>
-              <b>{peakAgents === 1 ? "agent at a time." : "agents at once."}</b>
+              <b>{agentsLine}</b>
             </p>
           </>
         ) : (
@@ -887,9 +981,14 @@ function FleetBeat({ model, vp, onHold }: BeatProps) {
             </span>
             <span
               className="hz-statement hz-fade"
-              style={{ display: "inline-block", marginLeft: "0.6em", ...d(420) }}
+              style={{
+                display: "inline-block",
+                marginLeft: "0.6em",
+                ...(lineSize < statement ? { fontSize: lineSize } : {}),
+                ...d(420),
+              }}
             >
-              <b>{peakAgents === 1 ? "agent at a time." : "agents at once."}</b>
+              <b>{agentsLine}</b>
             </span>
           </Mask>
         )}
@@ -1056,15 +1155,15 @@ function FleetBeat({ model, vp, onHold }: BeatProps) {
 
 const CORAL = "#FB7185";
 
-function TimeBeat({ model, vp }: BeatProps) {
+function TimeBeat({ model, vp, copy }: BeatProps) {
   const { w, h, m, portrait, hy, top, hero } = vp;
   const heroInfo = formatHoursHero(model.activeAgentSeconds);
   const soloInfo = deriveSoloShare(model.longestTurnSeconds);
   const stops = Math.max(0, model.interruptedRuns);
   const fullDays = model.activeAgentSeconds / 86_400;
   const workWeeks = model.activeAgentSeconds / (40 * 3600);
-  const daysStr = fullDays >= 10 ? fullDays.toFixed(1) : fullDays.toFixed(1);
-  const weeksStr = workWeeks >= 10 ? workWeeks.toFixed(1) : workWeeks.toFixed(1);
+  const daysStr = fullDays.toFixed(1);
+  const weeksStr = workWeeks.toFixed(1);
 
   const rule = portrait ? 4 : 5;
   const rw = Math.round(w - m * 2);
@@ -1081,6 +1180,18 @@ function TimeBeat({ model, vp }: BeatProps) {
   const solo = portrait ? clamp(46, w * 0.16, 76) : clamp(40, Math.min(w * 0.046, h * 0.078), 78);
   const statNum = clamp(56, Math.min(w * 0.068, h * 0.116), 118);
   const labelSize = portrait ? "clamp(11px, 2.9cqw, 14px)" : "clamp(14px, 1.15cqw, 17px)";
+  /* The sentence itself is markup, so its width is judged from its label plus the share figure and
+     about twelve more letters, which is what "of a day" takes. */
+  const soloLabelWraps =
+    portrait &&
+    measure(
+      `${copy.longestSoloRun} · ${soloInfo.pctStr}% ${"x".repeat(12)}`.toUpperCase(),
+      clamp(11, w * 0.029, 14),
+      500,
+      true,
+      0.1,
+    ) >
+      w - m * 2;
 
   return (
     <>
@@ -1092,7 +1203,7 @@ function TimeBeat({ model, vp }: BeatProps) {
           </Mask>
         </div>
         <p className="hz-statement hz-gap hz-fade" style={d(300)}>
-          worked autonomously.
+          {copy.workedAutonomously}
         </p>
       </div>
 
@@ -1122,7 +1233,7 @@ function TimeBeat({ model, vp }: BeatProps) {
               {daysStr}d
             </div>
             <div className="hz-mono" style={{ marginTop: 10, fontSize: labelSize }}>
-              24-hour days
+              {copy.fullDays}
             </div>
           </div>
           <div style={{ textAlign: "right" }}>
@@ -1138,7 +1249,7 @@ function TimeBeat({ model, vp }: BeatProps) {
               {weeksStr}w
             </div>
             <div className="hz-mono" style={{ marginTop: 10, fontSize: labelSize }}>
-              40-hour workweeks
+              {copy.workWeeks}
             </div>
           </div>
         </div>
@@ -1178,13 +1289,25 @@ function TimeBeat({ model, vp }: BeatProps) {
           >
             {soloInfo.durationStr}
           </span>
-          <span className="hz-mono hz-fade" style={{ fontSize: labelSize, ...d(840) }}>
+          <span
+            className="hz-mono hz-fade"
+            style={{
+              fontSize: labelSize,
+              /* A longer language takes a second line on a phone instead of running off it. */
+              ...(soloLabelWraps ? { whiteSpace: "normal", lineHeight: 1.5 } : {}),
+              ...d(840),
+            }}
+          >
             {model.longestTurnSeconds > 0 ? (
-              <>
-                Longest solo run · <b>{soloInfo.pctStr}%</b> of a day
-              </>
+              <T>
+                Longest solo run ·{" "}
+                <b>
+                  <Var>{soloInfo.pctStr}</Var>%
+                </b>{" "}
+                of a day
+              </T>
             ) : (
-              "Longest solo run"
+              copy.longestSoloRun
             )}
           </span>
         </div>
@@ -1205,7 +1328,7 @@ function TimeBeat({ model, vp }: BeatProps) {
             <Count to={stops} ms={880} />×
           </span>
           <span className="hz-mono hz-fade" style={{ fontSize: labelSize, ...d(920) }}>
-            <b>{stops === 0 ? "Uninterrupted" : "Stop pressed"}</b>
+            <b>{stops === 0 ? copy.uninterrupted : copy.stopPressed}</b>
           </span>
         </div>
       </div>
@@ -1290,15 +1413,73 @@ function TimeBeat({ model, vp }: BeatProps) {
 const ESPRESSO = "#191412";
 const SUNSET_INK = "linear-gradient(100deg,#F59E0B 0%,#F4511E 48%,#D81B60 100%)";
 
-function RhythmBeat({ model, vp, onHold }: BeatProps) {
+/* One line under the title saying what earned it. */
+function TimingReason({
+  timing,
+  fallback,
+}: {
+  readonly timing: WrappedStoryModel["timing"];
+  readonly fallback: string;
+}) {
+  switch (timing) {
+    case "early-bird":
+      return (
+        <T>
+          Your prompts peak <b>before 9 AM</b>.
+        </T>
+      );
+    case "morning-person":
+      return (
+        <T>
+          Your prompts peak <b>between 9 AM and noon</b>.
+        </T>
+      );
+    case "afternoon-ace":
+      return (
+        <T>
+          Your prompts peak <b>between noon and 5 PM</b>.
+        </T>
+      );
+    case "sunset-coder":
+      return (
+        <T>
+          Your prompts peak <b>between 5 and 8 PM</b>.
+        </T>
+      );
+    case "night-owl":
+      return (
+        <T>
+          Your prompts peak <b>after 8 PM</b>.
+        </T>
+      );
+    case "free-spirit":
+      return fallback;
+  }
+}
+
+function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
   const { w, h, m, portrait, hy, top, headline, statement } = vp;
   const [scrub, setScrub] = useState<number | null>(null);
   const { hourly, hourlyMax, peakHour } = deriveHourly(model);
-  const timing = timingCopyFor(model.timing);
-  const reason = timingReasonFor(model.timing);
+  const title = copy.timingTitle(model.timing);
+  const timing = splitTitle(title);
   const medianStr = formatMinuteLabel(model.medianPromptMinute, peakHour);
   const rule = portrait ? 4 : 5;
   const side = clamp(30, Math.min(portrait ? w * 0.115 : w * 0.06, h * 0.14), 120);
+  /* A translated title can be wider than the English one; it shrinks to its room, never clips.
+     On a wide screen that room is what the clock beside it leaves. */
+  const titleBase = portrait ? headline : clamp(44, Math.min(w * 0.072, h * 0.16), 190);
+  const titleLines = portrait
+    ? timing.line2
+      ? [timing.line1, `${timing.line2}${copy.titleStop}`]
+      : [`${timing.line1}${copy.titleStop}`]
+    : [`${title}${copy.titleStop}`];
+  const titleRoom = portrait
+    ? w - m * 2
+    : w - m * 2 - measure(medianStr, titleBase, 700, false, -0.055) - clamp(16, w * 0.024, 40);
+  const titleSize = Math.min(
+    ...titleLines.map((line) => fit(line, titleBase, 700, false, -0.056, titleRoom)),
+  );
   /* On a phone the reason wraps onto a second line. */
   const reasonH = statement * 1.3 * (portrait ? 2 : 1) + 14;
   const copyBottom =
@@ -1349,27 +1530,25 @@ function RhythmBeat({ model, vp, onHold }: BeatProps) {
         <div style={portrait ? undefined : { flex: "1 1 auto", minWidth: 0 }}>
           <div
             className="hz-headline"
-            style={portrait ? undefined : { fontSize: "clamp(44px,min(7.2cqw,16cqh),190px)" }}
+            style={
+              titleSize < titleBase
+                ? { fontSize: titleSize }
+                : portrait
+                  ? undefined
+                  : { fontSize: "clamp(44px,min(7.2cqw,16cqh),190px)" }
+            }
           >
             {portrait ? (
               <>
-                <Mask ms={140}>{timing.line1}</Mask>
-                <Mask ms={210}>{timing.line2}</Mask>
+                <Mask ms={140}>{titleLines[0]}</Mask>
+                {titleLines[1] ? <Mask ms={210}>{titleLines[1]}</Mask> : null}
               </>
             ) : (
-              <Mask ms={140}>
-                {timing.line1} {timing.line2}
-              </Mask>
+              <Mask ms={140}>{titleLines[0]}</Mask>
             )}
           </div>
           <p className="hz-statement hz-gap hz-fade" style={{ textWrap: "balance", ...d(300) }}>
-            {reason.lead}
-            {reason.window === null ? null : (
-              <>
-                {" "}
-                <b>{reason.window}</b>.
-              </>
-            )}
+            <TimingReason timing={model.timing} fallback={copy.freeSpiritReason} />
           </p>
         </div>
         <div
@@ -1477,7 +1656,7 @@ function RhythmBeat({ model, vp, onHold }: BeatProps) {
         }}
       >
         <span className="hg-pill">
-          <span className="hz-mono">Peak · {HOUR_LABEL(peakHour)}</span>
+          <span className="hz-mono">{copy.peakAt(HOUR_LABEL(peakHour))}</span>
         </span>
       </div>
 
@@ -1507,8 +1686,7 @@ function RhythmBeat({ model, vp, onHold }: BeatProps) {
           >
             <span className="hg-pill">
               <span className="hz-mono">
-                {HOUR_LABEL(scrub)} · {hourly[scrub] ?? 0}{" "}
-                {(hourly[scrub] ?? 0) === 1 ? "prompt" : "prompts"}
+                {HOUR_LABEL(scrub)} · {copy.prompts(hourly[scrub] ?? 0)}
               </span>
             </span>
           </div>
@@ -1563,7 +1741,7 @@ function RhythmBeat({ model, vp, onHold }: BeatProps) {
 
 const TERRACOTTA = "#C85A36";
 
-function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
+function ModelsBeat({ model, vp, onOpenUsage, copy }: BeatProps) {
   const { w, h, m, portrait, hy } = vp;
   const models = deriveModels(model);
   const topModel = models[0];
@@ -1575,7 +1753,7 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
   const yRun = hy + stripH / 2 + 32;
   const r = 9;
   const handoffs = Math.max(0, model.providerHandoffs);
-  const conduit = handoffs > 0 ? resolveConduit(segs) : null;
+  const conduit = handoffs > 0 ? resolveConduit(segs, copy.providerHandoffs) : null;
 
   const iw = w - m * 2;
   const baseLeadSize = portrait
@@ -1648,12 +1826,12 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
         ) : (
           <div>
             <div className="hz-headline">
-              <Mask ms={140}>No model data.</Mask>
+              <Mask ms={140}>{copy.noModelData}</Mask>
             </div>
             {model.needsUsageAccess ? (
               <div className="hz-fade" style={{ marginTop: 18, ...d(320) }}>
                 <button type="button" className="hz-usage-cta" onClick={onOpenUsage}>
-                  Connect usage
+                  {copy.connectUsage}
                 </button>
               </div>
             ) : null}
@@ -1706,7 +1884,7 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
                   textOverflow: "ellipsis",
                 }}
               >
-                {entry.name}
+                {entry.provider === null ? copy.others : entry.name}
               </div>
             </div>
           ))}
@@ -1777,9 +1955,7 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
               }}
             >
               <b>{conduit.label}</b>
-              <span>
-                {handoffs.toLocaleString("en-US")}× {handoffs === 1 ? "handoff" : "handoffs"}
-              </span>
+              <span>{copy.handoffs(handoffs)}</span>
             </div>
           ) : (
             <div
@@ -1792,8 +1968,7 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
                 ...d(1180),
               }}
             >
-              <b>{conduit.label}</b> · {handoffs.toLocaleString("en-US")}×{" "}
-              {handoffs === 1 ? "handoff" : "handoffs"}
+              <b>{conduit.label}</b> · {copy.handoffs(handoffs)}
             </div>
           )}
         </>
@@ -1808,8 +1983,7 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
             ...d(1000),
           }}
         >
-          <b>{handoffs.toLocaleString("en-US")}×</b> provider{" "}
-          {handoffs === 1 ? "handoff" : "handoffs"}
+          <b>{handoffs.toLocaleString("en-US")}×</b> {copy.providerHandoffsUnit(handoffs)}
         </div>
       ) : null}
     </>
@@ -1826,7 +2000,7 @@ function formatCompactActions(n: number): string {
   return n.toLocaleString("en-US");
 }
 
-function LeverageBeat({ model, vp }: BeatProps) {
+function LeverageBeat({ model, vp, copy }: BeatProps) {
   const { w, m, portrait, hy, top, hero, statement } = vp;
   const iw = w - m * 2;
   const rule = portrait ? 4 : 5;
@@ -1843,14 +2017,14 @@ function LeverageBeat({ model, vp }: BeatProps) {
 
   const rawLayers = hasToolCalls
     ? [
-        { key: "commands", label: "commands", count: model.commandExecutions },
-        { key: "edits", label: "edits", count: model.fileChanges },
-        { key: "searches", label: "searches", count: model.searches },
-        { key: "tools", label: "tools", count: model.dynamicTools },
+        { key: "commands", label: copy.commands, count: model.commandExecutions },
+        { key: "edits", label: copy.edits, count: model.fileChanges },
+        { key: "searches", label: copy.searches, count: model.searches },
+        { key: "tools", label: copy.tools, count: model.dynamicTools },
       ]
         .filter((item) => item.count > 0)
         .toSorted((a, b) => b.count - a.count)
-    : [{ key: "runs", label: "runs", count: Math.max(1, model.runs) }];
+    : [{ key: "runs", label: copy.runs, count: Math.max(1, model.runs) }];
 
   const totalLayerCount = rawLayers.reduce((acc, item) => acc + item.count, 0) || 1;
   const copyBottom = top + heroSize + statement * (portrait ? 2.5 : 1.5) + 20;
@@ -1875,7 +2049,7 @@ function LeverageBeat({ model, vp }: BeatProps) {
 
   const bands: Array<{
     readonly key: string;
-    readonly label: string;
+    readonly label: (count: number) => string;
     readonly count: number;
     readonly y: number;
     readonly h: number;
@@ -1899,15 +2073,23 @@ function LeverageBeat({ model, vp }: BeatProps) {
 
   const payoffPill =
     model.linkedPullRequests > 0
-      ? `${model.linkedPullRequests.toLocaleString("en-US")} ${model.linkedPullRequests === 1 ? "pull request" : "pull requests"}`
+      ? copy.pullRequests(model.linkedPullRequests)
       : model.subagentsSpawned > 0
-        ? `${model.subagentsSpawned.toLocaleString("en-US")} ${model.subagentsSpawned === 1 ? "subagent" : "subagents"}`
+        ? copy.subagents(model.subagentsSpawned)
         : null;
 
-  const legendLayers = portrait ? rawLayers.slice(0, 2) : rawLayers.slice(0, 3);
-  const legendStr = legendLayers
-    .map((l) => `${l.count.toLocaleString("en-US")} ${l.label}`)
-    .join(" · ");
+  /* The legend shares its row with the "1 prompt" label; a longer language drops layers to fit. */
+  const monoPx = portrait ? clamp(10.5, w * 0.027, 13) : clamp(14, w * 0.012, 18);
+  const monoWidth = (label: string) => measure(label.toUpperCase(), monoPx, 500, true, 0.1);
+  const legendRoom = iw - (showRatio ? monoWidth(copy.onePrompt) + 24 : 0);
+  const legendOf = (count: number) =>
+    rawLayers
+      .slice(0, count)
+      .map((l) => l.label(l.count))
+      .join(" · ");
+  let legendCount = Math.min(rawLayers.length, portrait ? 2 : 3);
+  while (legendCount > 1 && monoWidth(legendOf(legendCount)) > legendRoom) legendCount -= 1;
+  const legendStr = legendOf(legendCount);
 
   return (
     <>
@@ -1921,21 +2103,33 @@ function LeverageBeat({ model, vp }: BeatProps) {
         <p className="hz-statement hz-gap hz-fade" style={d(320)}>
           {hasToolCalls ? (
             <>
-              actions taken by your agents.
+              {copy.actionsTaken}
               {showRatio ? (
                 <>
                   {portrait ? <br /> : " "}
                   <span className="hz-fade" style={d(1700)}>
-                    <b>{ratioRounded.toLocaleString("en-US")}</b> for every prompt.
+                    <T>
+                      <b>
+                        <Var>{ratioRounded.toLocaleString("en-US")}</Var>
+                      </b>{" "}
+                      for every prompt.
+                    </T>
                   </span>
                 </>
               ) : null}
             </>
+          ) : model.threads === 1 ? (
+            <T>
+              agent runs across <b>1</b> thread.
+            </T>
           ) : (
-            <>
-              agent runs across <b>{model.threads.toLocaleString("en-US")}</b>{" "}
-              {model.threads === 1 ? "thread" : "threads"}.
-            </>
+            <T>
+              agent runs across{" "}
+              <b>
+                <Var>{model.threads.toLocaleString("en-US")}</Var>
+              </b>{" "}
+              threads.
+            </T>
           )}
         </p>
       </div>
@@ -1963,7 +2157,7 @@ function LeverageBeat({ model, vp }: BeatProps) {
               ...d(520),
             }}
           >
-            1 prompt
+            {copy.onePrompt}
           </div>
         </>
       ) : null}
@@ -2069,8 +2263,8 @@ function LeverageBeat({ model, vp }: BeatProps) {
 /* ───────────────────────── 09 · Finale ───────────────────────── */
 
 const FRAMES: readonly FinaleFinish<GraphicFrame>[] = [
-  { id: "dark", label: "Dark", swatch: "#0B0D12" },
-  { id: "light", label: "Light", swatch: "#F4F2EC" },
+  { id: "dark", swatch: "#0B0D12" },
+  { id: "light", swatch: "#F4F2EC" },
 ];
 
 function FinaleBeat({
@@ -2081,13 +2275,14 @@ function FinaleBeat({
   setHideMoney,
   frame,
   setFrame,
+  copy,
 }: BeatProps & {
   readonly setHideMoney: (next: boolean) => void;
   readonly frame: GraphicFrame;
   readonly setFrame: (next: GraphicFrame) => void;
 }) {
   const layout = vp.portrait ? "port" : "land";
-  const scene = buildGraphicCardScene(model, layout, frame, hideMoney, fontTick);
+  const scene = buildGraphicCardScene(model, layout, frame, hideMoney, copy, fontTick);
   const { cw } = finaleLayout(vp);
   const inset = GRAPHIC_INSET[layout];
   return (
@@ -2101,10 +2296,14 @@ function FinaleBeat({
       hideMoney={hideMoney}
       setHideMoney={setHideMoney}
       finish={frame}
-      finishes={FRAMES}
-      finishLabel="Card frame"
+      finishes={FRAMES.map((entry) => ({
+        ...entry,
+        label: entry.id === "dark" ? copy.frameDark : copy.frameLight,
+      }))}
+      finishLabel={copy.cardFrame}
       setFinish={setFrame}
-      exportPng={() => exportGraphicCardPng(model, frame, hideMoney)}
+      exportPng={() => exportGraphicCardPng(model, frame, hideMoney, copy)}
+      copy={copy}
     />
   );
 }
@@ -2125,7 +2324,10 @@ function Chrome({
   live,
   paused,
   hold,
-  onGo,
+  isFirst,
+  isLast,
+  copy,
+  onStep,
   onToggle,
   onRingEnd,
 }: {
@@ -2135,12 +2337,14 @@ function Chrome({
   readonly live: boolean;
   readonly paused: boolean;
   readonly hold: boolean;
-  readonly onGo?: ((next: number) => void) | undefined;
+  readonly isFirst: boolean;
+  readonly isLast: boolean;
+  readonly copy: WrappedCopy;
+  readonly onStep?: ((delta: number) => void) | undefined;
   readonly onToggle?: (() => void) | undefined;
   readonly onRingEnd?: (() => void) | undefined;
 }) {
   const slide = SLIDES[index]!;
-  const isLast = index === LAST;
   const tab = live ? undefined : -1;
 
   return (
@@ -2151,11 +2355,11 @@ function Chrome({
         <button
           type="button"
           className="hz-tbtn"
-          aria-label="Previous"
+          aria-label={copy.previous}
           tabIndex={tab}
-          disabled={index === 0}
+          disabled={isFirst}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => onGo?.(index - 1)}
+          onClick={() => onStep?.(-1)}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path
@@ -2171,7 +2375,7 @@ function Chrome({
         <button
           type="button"
           className="hz-tbtn"
-          aria-label={isLast ? "Replay" : paused ? "Play" : "Pause"}
+          aria-label={isLast ? copy.replay : paused ? copy.play : copy.pause}
           tabIndex={tab}
           onMouseDown={(e) => e.preventDefault()}
           onClick={onToggle}
@@ -2225,11 +2429,11 @@ function Chrome({
         <button
           type="button"
           className="hz-tbtn"
-          aria-label="Next"
+          aria-label={copy.next}
           tabIndex={tab}
           disabled={isLast}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => onGo?.(index + 1)}
+          onClick={() => onStep?.(1)}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path
@@ -2276,13 +2480,20 @@ export function HorizonGabrielWrapped({
   readonly onClose: () => void;
   readonly onOpenUsage: () => void;
 }) {
+  const copy = useWrappedCopy();
   const canvasRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState(() =>
     typeof window !== "undefined"
       ? { w: window.innerWidth, h: Math.max(320, window.innerHeight) }
       : { w: 1440, h: 900 },
   );
-  const [cur, setCur] = useState<Mounted>(() => ({ i: initialBeat(initialBeatIndex), run: 1 }));
+  const order = model.isUsageOnly ? USAGE_ONLY_ORDER : FULL_ORDER;
+  const firstBeat = order[0] ?? 0;
+  const lastBeat = order.at(-1) ?? LAST;
+  const [cur, setCur] = useState<Mounted>(() => {
+    const requested = initialBeat(initialBeatIndex);
+    return { i: order.includes(requested) ? requested : firstBeat, run: 1 };
+  });
   const [curtain, setCurtain] = useState<Curtain | null>(null);
   const [paused, setPaused] = useState(prefersReducedMotion);
   const [hold, setHold] = useState(false);
@@ -2303,10 +2514,15 @@ export function HorizonGabrielWrapped({
     onBeatChange?.(to);
   });
 
+  const step = useStableCallback((delta: number) => {
+    const at = order.indexOf(cur.i);
+    goTo(order[clamp(0, (at === -1 ? 0 : at) + delta, order.length - 1)] ?? firstBeat);
+  });
+
   const toggle = useStableCallback(() => {
-    if (cur.i === LAST) {
+    if (cur.i === lastBeat) {
       setPaused(false);
-      goTo(0);
+      goTo(firstBeat);
     } else {
       setPaused((p) => !p);
     }
@@ -2343,10 +2559,10 @@ export function HorizonGabrielWrapped({
         handleClose();
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        goTo(cur.i + 1);
+        step(1);
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        goTo(cur.i - 1);
+        step(-1);
       } else if (e.key === " " || e.code === "Space") {
         /* A control reached with Tab keeps its own Space. Pointer clicks never leave focus on one
            (see the root's onClick), so for everyone else Space is play/pause. */
@@ -2358,7 +2574,7 @@ export function HorizonGabrielWrapped({
     };
     window.addEventListener("keydown", onKey, { capture: true });
     return () => window.removeEventListener("keydown", onKey, { capture: true });
-  }, [cur.i, goTo, handleClose, toggle]);
+  }, [step, handleClose, toggle]);
 
   const base = metrics(size.w, size.h);
   const vp: Vp = { ...base, hy: horizonG(cur.i, base) };
@@ -2370,6 +2586,7 @@ export function HorizonGabrielWrapped({
     hideMoney,
     onHold: setHold,
     onOpenUsage,
+    copy,
   };
 
   const beat = () => {
@@ -2435,7 +2652,7 @@ export function HorizonGabrielWrapped({
             Math.abs(dx) > Math.abs(dy) * 1.3 &&
             performance.now() - s.t < 900
           ) {
-            goTo(cur.i + (dx < 0 ? 1 : -1));
+            step(dx < 0 ? 1 : -1);
           }
         }}
         onPointerCancel={() => {
@@ -2453,9 +2670,12 @@ export function HorizonGabrielWrapped({
           live
           paused={paused}
           hold={hold}
-          onGo={goTo}
+          isFirst={cur.i === firstBeat}
+          isLast={cur.i === lastBeat}
+          copy={copy}
+          onStep={step}
           onToggle={toggle}
-          onRingEnd={() => goTo(cur.i + 1)}
+          onRingEnd={() => step(1)}
         />
 
         {curtain ? (
@@ -2475,6 +2695,9 @@ export function HorizonGabrielWrapped({
               live={false}
               paused={paused}
               hold
+              isFirst={curtain.from === firstBeat}
+              isLast={curtain.from === lastBeat}
+              copy={copy}
             />
           </div>
         ) : null}

@@ -509,10 +509,15 @@ function WrappedLoadedRunner() {
 
   const totalCount = live.environments.length;
   const connectedCount = live.environments.filter((env) => env.isConnected).length;
-  const hasOffline = totalCount > 0 && connectedCount < totalCount;
+  const failedCount = live.environments.filter((env) => env.isConnected && env.hasError).length;
+  const readyCount = connectedCount - failedCount;
+  // A failed machine is only called out when the recap goes ahead without it; when nothing
+  // loaded, the "Could not load" screen below says why.
+  const leftOutCount = totalCount - connectedCount + (readyCount > 0 ? failedCount : 0);
+  const anyFailedLeftOut = readyCount > 0 && failedCount > 0;
 
-  if (hasOffline && !ignoredOffline) {
-    const offlineCount = Math.max(1, totalCount - connectedCount);
+  if (leftOutCount > 0 && !ignoredOffline) {
+    const offlineCount = leftOutCount;
     return (
       <ScrollPage>
         <View layout={{ padding: 20, gap: 12 }}>
@@ -522,10 +527,10 @@ function WrappedLoadedRunner() {
               : m(msg`${{ count: offlineCount }} machines`)}
           </Text>
           <Text fontSize={36} fontWeight="bold" color={theme.primary}>
-            {m(msg("offline."))}
+            {anyFailedLeftOut ? m(msg("unavailable.")) : m(msg("offline."))}
           </Text>
           <Text fontSize={16} color={theme.secondary}>
-            {m(msg`${{ ready: connectedCount }} of ${{ total: totalCount }} machines ready.`)}
+            {m(msg`${{ ready: readyCount }} of ${{ total: totalCount }} machines ready.`)}
           </Text>
           {connectedCount > 0 ? (
             <View layout={{ paddingTop: 12 }}>

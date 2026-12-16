@@ -26,6 +26,7 @@ function makeSummary(
     usageStatus: WrappedSummary["usage"]["status"];
     accessRequests: WrappedSummary["usage"]["accessRequests"];
     models: WrappedSummary["usage"]["models"];
+    outputTokens: number;
   }> = {},
 ): WrappedSummary {
   const hourlyRuns = overrides.hourlyRuns ?? Array.from({ length: 24 }, () => 0);
@@ -100,7 +101,7 @@ function makeSummary(
         uncachedInputTokens: 0,
         cachedInputTokens: 0,
         cacheCreationTokens: 0,
-        outputTokens: 0,
+        outputTokens: overrides.outputTokens ?? 0,
         reasoningTokens: 0,
       },
       costUsd: 0,
@@ -191,6 +192,20 @@ describe("buildWrappedStoryModel", () => {
     const empty = build({ userMessages: 0, totalRuns: 0, userThreads: 0, dailyActivity: [] });
     expect(empty.isEmpty).toBe(true);
     expect(empty.slideIds).toEqual(["cover"]);
+
+    const usageOnly = build({
+      userMessages: 0,
+      totalRuns: 0,
+      userThreads: 0,
+      dailyActivity: [],
+      outputTokens: 5_000,
+      models: [
+        { provider: "claude", model: "claude-opus-5-5", tokens: 5_000, costUsd: 1, records: 9 },
+      ],
+    });
+    expect(usageOnly.isEmpty).toBe(false);
+    expect(usageOnly.isUsageOnly).toBe(true);
+    expect(usageOnly.slideIds).toEqual(["cover", "models"]);
 
     const locked = build({
       usageStatus: "needs_access",
