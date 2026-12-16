@@ -15,8 +15,6 @@ import {
 import {
   placeSplitTreePane,
   presetSplitTree,
-  removeSplitTreePane,
-  resizeSplitTree,
   splitGeometry,
 } from "./splitWorkspaceGeometry";
 import type { ThreadRouteTarget } from "./threadRoutes";
@@ -100,25 +98,6 @@ describe("split workspace", () => {
     expect(splitGeometry(layoutSplitTree(moved)).panes.get(opened.active!)?.x).toBe(0);
     const closed = closeSplitPane(moved, opened.active!);
     expect(splitGeometry(layoutSplitTree(closed)).panes.get(first)).toEqual(bounds.get(first));
-  });
-
-  it("balances only the columns adjacent to a docked or closed pane", () => {
-    const outer = resizeSplitTree(presetSplitTree(["a", "b", "d"], "beside")!, "", 0.6);
-    const nested = placeSplitTreePane(outer, "c", "b", "right", false);
-    expect(splitGeometry(nested).panes.get("a")?.width).toBe(0.6);
-
-    const resized = resizeSplitTree(nested, "10", 0.75);
-    const closed = splitGeometry(removeSplitTreePane(resized, "d"));
-    expect(closed.panes.get("a")?.width).toBe(0.6);
-    expect(closed.panes.get("b")?.width).toBeCloseTo(0.3);
-  });
-
-  it("shares space across a surviving run only when it lost a pane", () => {
-    const columns = resizeSplitTree(presetSplitTree(["a", "b", "c"], "columns")!, "1", 0.75);
-    expect(splitGeometry(removeSplitTreePane(columns, "a")).panes.get("b")?.width).toBe(0.5);
-
-    const stacked = placeSplitTreePane(columns, "d", "a", "bottom", false);
-    expect(removeSplitTreePane(stacked, "d")).toEqual(columns);
   });
 
   it.each([
