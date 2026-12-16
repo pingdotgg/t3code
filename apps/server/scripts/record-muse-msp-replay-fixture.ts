@@ -23,7 +23,7 @@ import {
   MUSE_PROVIDER_KIND,
   museRecordLabel,
   MuseOrchestratorReplayHarness,
-} from "../src/orchestration-v2/Adapters/MuseAdapterV2.testkit.ts";
+} from "../src/orchestration-v2/Adapters/MuseAdapter.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   makeMuseEnvironment,
@@ -32,13 +32,13 @@ import {
   museWorkspaceRoot,
   parseMuseVersion,
 } from "@t3tools/provider-muse/testing";
-import { provideDeterministicTestRuntime } from "../src/orchestration-v2/testkit/DeterministicRuntime.ts";
-import { ORCHESTRATOR_REPLAY_FIXTURES } from "../src/orchestration-v2/testkit/fixtures/index.ts";
-import { materializeFixtureInput } from "../src/orchestration-v2/testkit/fixtures/shared.ts";
+import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
+import { ORCHESTRATOR_REPLAY_FIXTURES } from "../testkit/fixtures/index.ts";
+import { materializeFixtureInput } from "../testkit/fixtures/shared.ts";
 import {
   enabledInstanceSettings,
   runOrchestratorV2ProviderReplayScenario,
-} from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
+} from "../testkit/ProviderReplayHarness.ts";
 import {
   checkpointWorkspace,
   makeCheckpointWorkspace,

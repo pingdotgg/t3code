@@ -28,6 +28,7 @@ const namespacePrefixes: Record<string, string> = {
   "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0": "svg",
   "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0": "presentation",
   "http://openoffice.org/2010/draw": "drawooo",
+  "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0": "loext",
   "http://www.w3.org/1999/xlink": "xlink",
   "http://www.w3.org/1999/xhtml": "",
   "http://www.idpf.org/2007/opf": "",
@@ -134,13 +135,18 @@ export function parseXml(source: string): XmlNode {
   };
 }
 export function find(node: XmlNode, name: string, skip?: string): XmlNode[] {
-  return node.children.flatMap((child) =>
-    child.name === skip
-      ? []
-      : child.name === name || (!name.includes(":") && child.name.endsWith(`:${name}`))
-        ? [child]
-        : find(child, name, skip),
-  );
+  const matches: XmlNode[] = [];
+  const suffix = name.includes(":") ? null : `:${name}`;
+  function visit(parent: XmlNode) {
+    for (const child of parent.children) {
+      if (child.name === skip) continue;
+      if (child.name === name || (suffix !== null && child.name.endsWith(suffix)))
+        matches.push(child);
+      else if (child.children.length) visit(child);
+    }
+  }
+  visit(node);
+  return matches;
 }
 export function text(node: XmlNode): string {
   if (node.name === "office:annotation") return "";

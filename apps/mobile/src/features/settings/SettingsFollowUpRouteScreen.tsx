@@ -48,6 +48,9 @@ export function SettingsFollowUpRouteScreen() {
   const streamingHapticsEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.streamingHapticsEnabled === true
     : false;
+  const openThreadsAtLastUserMessage = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.openThreadsAtLastUserMessage === true
+    : false;
   const resizeImageAttachments = AsyncResult.isSuccess(preferencesResult)
     ? resizeImageAttachmentsFromPreferences(preferencesResult.value)
     : true;
@@ -84,6 +87,17 @@ export function SettingsFollowUpRouteScreen() {
           </T>
         </Text>
       </View>
+      <SettingsSection title={gt`Opening threads`}>
+        <SettingsSwitchRow
+          label={gt`Open threads at your last message`}
+          subtitle={gt`Show your last message at the top with the reply below it, instead of jumping to the end.`}
+          value={openThreadsAtLastUserMessage}
+          disabled={!preferencesReady}
+          onValueChange={(value) => {
+            void savePreferences({ openThreadsAtLastUserMessage: value });
+          }}
+        />
+      </SettingsSection>
       <SettingsSection title={gt`Attachments`}>
         <SettingsSwitchRow
           label={gt`Resize image attachments`}

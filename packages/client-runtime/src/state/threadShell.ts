@@ -1,4 +1,4 @@
-import { mFallback, msg, select, part } from "gt-i18n";
+import { mSource, msg, select, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type {
   EnvironmentId,
@@ -293,7 +293,7 @@ const sameRequests = (
 
 export function childThreadInputsTitle(
   children: ReadonlyArray<Pick<EnvironmentThreadShell, "hasPendingApprovals" | "lineage">>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const approvals = children.filter((child) => child.hasPendingApprovals).length;
   const need = approvals === 0 ? "input" : approvals === children.length ? "approval" : "you";
@@ -406,7 +406,33 @@ function quietRows<Row>(
 const shellKey = (thread: EnvironmentThreadShell) =>
   threadKey({ environmentId: thread.environmentId, threadId: thread.id });
 
+const sameQuietThreadShellAndOpens = (
+  previous: EnvironmentThreadShell,
+  next: EnvironmentThreadShell,
+) => sameData(previous.source.opens, next.source.opens) && sameQuietThreadShell(previous, next);
+
+/**
+ * A quiet list of its own over `source`. It starts from live rows each time a reader mounts it,
+ * so a picker that opens mid-run sorts by current timestamps rather than ones the shared list held.
+ * `followOpens` is for a list that ranks by recorded opens, so a pick on another client moves it.
+ */
+export function quietThreadShellList(
+  source: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>,
+  options?: { readonly followOpens?: boolean },
+) {
+  return quietRows(
+    source,
+    shellKey,
+    options?.followOpens === true ? sameQuietThreadShellAndOpens : sameQuietThreadShell,
+  );
+}
+
 /** The server's side of `sameQuietThreadShell`. `running`: the run of `after` is active. */
+export interface ThreadWorkspace {
+  readonly projectId: OrchestrationV2ThreadShell["projectId"];
+  readonly worktreePath: OrchestrationV2ThreadShell["worktreePath"];
+}
+
 export function sameQuietThread(
   before: OrchestrationV2ThreadShell,
   after: OrchestrationV2ThreadShell,
@@ -430,6 +456,44 @@ export function sameQuietThread(
       after,
     )
   );
+}
+
+const threadShellIndexes = new WeakMap<
+  ReadonlyArray<OrchestrationV2ThreadShell>,
+  ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>
+>();
+const presentedThreadShells = new WeakMap<
+  OrchestrationV2ThreadShell,
+  Map<EnvironmentId, EnvironmentThreadShell>
+>();
+
+/**
+ * One thread's presented shell row from its environment's snapshot, or null while the snapshot
+ * lacks it. The row keeps its identity while the source row is unchanged, whoever reads it.
+ */
+export function selectThreadShell(
+  snapshot: OrchestrationV2ShellSnapshot | null,
+  ref: ScopedThreadRef,
+): EnvironmentThreadShell | null {
+  if (snapshot === null) return null;
+  let index = threadShellIndexes.get(snapshot.threads);
+  if (index === undefined) {
+    index = new Map(snapshot.threads.map((thread) => [thread.id, thread] as const));
+    threadShellIndexes.set(snapshot.threads, index);
+  }
+  const source = index.get(ref.threadId);
+  if (source === undefined) return null;
+  let byEnvironment = presentedThreadShells.get(source);
+  if (byEnvironment === undefined) {
+    byEnvironment = new Map();
+    presentedThreadShells.set(source, byEnvironment);
+  }
+  let row = byEnvironment.get(ref.environmentId);
+  if (row === undefined) {
+    row = presentThreadShell(ref.environmentId, source);
+    byEnvironment.set(ref.environmentId, row);
+  }
+  return row;
 }
 
 export function createEnvironmentThreadShellAtoms(input: {
@@ -752,6 +816,21 @@ export function createEnvironmentThreadShellAtoms(input: {
       previous = next;
       return next;
     }).pipe(Atom.withLabel(`environment-quiet-thread-shell:${key}`));
+  });
+
+  // Workspace pickers read only where the thread's files live, so runs, visits and
+  // status changes leave them alone.
+  const threadWorkspaceAtomFamily = Atom.family((key: string) => {
+    let previous: ThreadWorkspace | null = null;
+    return Atom.make((get) => {
+      const shell = get(threadShellAtomFamily(key));
+      if (shell === null) return (previous = null);
+      if (previous?.projectId === shell.projectId && previous.worktreePath === shell.worktreePath) {
+        return previous;
+      }
+      previous = { projectId: shell.projectId, worktreePath: shell.worktreePath };
+      return previous;
+    }).pipe(Atom.withLabel(`environment-thread-workspace:${key}`));
   });
 
   const hasChildThreadInputsAtom = Atom.make((get) => {
@@ -1200,6 +1279,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       threadShellsForProjectRefsAtomFamily(projectRefCollectionKey(refs)),
     threadShellAtom: (ref: ScopedThreadRef) => threadShellAtomFamily(threadKey(ref)),
     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
+    threadWorkspaceAtom: (ref: ScopedThreadRef) => threadWorkspaceAtomFamily(threadKey(ref)),
     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
       descendantSubagentsAtomFamily(threadKey(ref)),
