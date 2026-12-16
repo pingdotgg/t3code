@@ -138,11 +138,13 @@ export class TaskFolders extends Context.Service<
     /**
      * Null when the project tracks no Git folder: its worktree is then a single checkout, made as
      * it always was. Omitted `repositories` selects every tracked Git folder up to
-     * `TASK_FOLDER_DEFAULT_REPOSITORIES_MAX`, and none beyond that.
+     * `TASK_FOLDER_DEFAULT_REPOSITORIES_MAX`, and none beyond that unless `uncapped`.
      */
     readonly plan: (input: {
       readonly projectId: ProjectId;
       readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
+      /** For a launch nobody chooses repositories for: the default takes them all, however many. */
+      readonly uncapped?: boolean | undefined;
     }) => Effect.Effect<TaskFolderPlan | null, TaskFolderError>;
     /**
      * Creates the folder and every worktree on one branch name, which is `branch` unless a
@@ -752,7 +754,10 @@ const make = Effect.gen(function* () {
     if (input.repositories === undefined) {
       // Counted after the unborn ones go, as the clients' checklist counts them.
       const eligible = yield* withCommits(reachable);
-      repositories = eligible.length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX ? eligible : [];
+      repositories =
+        input.uncapped === true || eligible.length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX
+          ? eligible
+          : [];
       // Nobody can add a folder inside the project (ProjectService refuses one), so every
       // repository the scan reports there is one nobody chose.
       optionalRepositories = reachable
@@ -929,8 +934,8 @@ const make = Effect.gen(function* () {
       if ((yield* fileSystem.stat(target)).type !== "Directory") return false;
       if (yield* isRepository(target)) return false;
       let empty = true;
-      for (const name of yield* fileSystem.readDirectory(target)) {
-        if (!(yield* removeLinks(path.join(target, name)))) empty = false;
+      for (const { name, type } of yield* fileSystem.readDirectoryEntries(target)) {
+        if (type === "File" || !(yield* removeLinks(path.join(target, name)))) empty = false;
       }
       return empty && (yield* removeEmptyDirectory(target));
     });
@@ -942,8 +947,8 @@ const make = Effect.gen(function* () {
       if (!(yield* exists(target))) return true;
       if ((yield* fileSystem.stat(target)).type !== "Directory") return false;
       if (yield* isRepository(target)) return false;
-      for (const name of yield* fileSystem.readDirectory(target)) {
-        if (!(yield* holdsOnlyLinks(path.join(target, name)))) return false;
+      for (const { name, type } of yield* fileSystem.readDirectoryEntries(target)) {
+        if (type === "File" || !(yield* holdsOnlyLinks(path.join(target, name)))) return false;
       }
       return true;
     });
