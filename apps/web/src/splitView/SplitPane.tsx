@@ -51,7 +51,9 @@ export function SplitPane({
     if (poppedOut !== undefined) onClose();
   }, [poppedOut, onClose]);
 
-  const activate = () => {
+  const activate = (event: { target: EventTarget }) => {
+    // Activating re-renders the header under the press, so the close button's click never lands.
+    if (event.target instanceof Element && event.target.closest("[data-split-pane-close]")) return;
     if (!active && target) void navigateToTarget(navigate, target);
   };
 
@@ -65,7 +67,9 @@ export function SplitPane({
       onPointerDownCapture={activate}
       onFocusCapture={activate}
     >
-      <SplitPaneContext value={{ paneId: pane.id, active, onClose, threadRef }}>
+      <SplitPaneContext
+        value={{ paneId: pane.id, active, onClose, threadRef, reserveTitleBarControlInset }}
+      >
         {target ? (
           <ComposerHandleContext value={active ? sharedComposerHandle : null}>
             <ThreadRouteView

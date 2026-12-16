@@ -130,17 +130,23 @@ it("typing in one pane's composer leaves the other empty", async () => {
   expect(editorIn("pane-1")?.textContent ?? "").not.toContain("hello");
 });
 
-it("only the active pane renders the close button", async () => {
-  const { app } = await openSplit({
+it("every pane renders a close button, and an inactive one closes its own pane", async () => {
+  const { app, router } = await openSplit({
     threads: twoThreads(),
     layout: twoPaneLayout(),
     route: pathOf("thread-a"),
   });
   await using _app = app;
 
-  await vi.waitFor(() => expect(closeButtonIn("pane-0")).not.toBeNull());
-  expect(paneElement("pane-1")?.querySelector("[data-chat-header]")).not.toBeNull();
-  expect(closeButtonIn("pane-1")).toBeNull();
+  await vi.waitFor(() => {
+    expect(closeButtonIn("pane-0")).not.toBeNull();
+    expect(closeButtonIn("pane-1")).not.toBeNull();
+  });
+
+  await userEvent.click(closeButtonIn("pane-1")!);
+
+  await vi.waitFor(() => expect(paneCount(useSplitViewStore.getState().layout)).toBe(0));
+  expect(router.history.location.pathname).toBe(pathOf("thread-a"));
 });
 
 it("a pane header shows a drag-to-window handle for server panes", async () => {
@@ -197,8 +203,6 @@ it("clicking an inactive pane activates it and navigates to its thread", async (
     expect(router.history.location.pathname).toBe(pathOf("thread-b"));
     expect(activePaneId()).toBe("pane-1");
   });
-  expect(closeButtonIn("pane-1")).not.toBeNull();
-  expect(closeButtonIn("pane-0")).toBeNull();
 });
 
 it("closes an inactive pane whose thread goes missing", async () => {
