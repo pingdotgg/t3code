@@ -19,8 +19,10 @@ const SPEED_COMPATIBLE_SINCE_VERSION = 4;
  * the newer one; older files are removed once it is saved.
  */
 export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v21.json";
+/** Older versions that saved a `.changes` file next to their snapshot. */
+export const LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES = ["usage-scan-cache-v20.json"] as const;
 export const LEGACY_SCAN_CACHE_FILE_NAMES = [
-  "usage-scan-cache-v20.json",
+  ...LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES,
   "usage-scan-cache-v19.json",
   "usage-scan-cache-v18.json",
   "usage-scan-cache-v17.json",
