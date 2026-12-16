@@ -23,6 +23,9 @@ vi.mock("./reviewComments.ts", () => ({
   takeReviewComments: (_key: unknown, text: string) => ({ text, restore: () => {} }),
 }));
 vi.mock("./threadOutbox.ts", () => ({ enqueueNewChat }));
+vi.mock("./threadList.ts", () => ({
+  workspaceConnections: { environmentsAtom: Atom.make([]) },
+}));
 vi.mock("./threads.ts", () => ({
   composerSettingsAtom: () =>
     Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),

@@ -40,7 +40,7 @@ import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
 import { useRemoteConnectionStatus } from "../../state/use-remote-environment-registry";
-import type { WorkspaceState } from "../../state/workspaceModel";
+import { projectWorkspaceState, type WorkspaceState } from "../../state/workspaceModel";
 import type { MessageResolver } from "../../i18n/messages";
 import { useWorkspaceState } from "../../state/workspace";
 
@@ -95,7 +95,9 @@ function deriveProjectEmptyState(
     (catalogState.connectionState === "available" ||
       catalogState.connectionState === "offline" ||
       catalogState.connectionState === "error" ||
-      catalogState.connectionState === "unsupported") &&
+      catalogState.connectionState === "unsupported" ||
+      // A machine retrying after a failure has nothing to report yet either.
+      (!catalogState.hasReadyEnvironment && catalogState.connectionError !== null)) &&
     !catalogState.hasLoadedShellSnapshot
   ) {
     return {
@@ -193,7 +195,22 @@ function NewTaskChooserScreen({ route }: StaticScreenProps<NewTaskRouteParams | 
   const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
   const environmentId = route.params?.environmentId ?? null;
   const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
-  const { state: catalogState } = useWorkspaceState();
+  const { environments, state: workspaceState } = useWorkspaceState();
+  const scopedEnvironment =
+    environmentId === null
+      ? undefined
+      : environments.find((environment) => environment.environmentId === environmentId);
+  // A picker scoped to one machine reports that machine, not whichever other one is connected.
+  const catalogState =
+    scopedEnvironment === undefined
+      ? workspaceState
+      : projectWorkspaceState({
+          isReady: !workspaceState.isLoadingConnections,
+          networkStatus: workspaceState.networkStatus,
+          environments: [scopedEnvironment],
+          shellSummary: { hasSnapshot: false, hasSynchronizingShell: false, firstError: null },
+          hasSyncingConnectedEnvironment: false,
+        });
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const isFocused = useIsFocused();
