@@ -39,7 +39,11 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
-import { deriveProviderInstanceEntries, shouldShowInstanceBadge } from "../../providerInstances";
+import {
+  deriveProviderInstanceEntries,
+  resolveProviderInstanceInitials,
+  shouldShowInstanceBadge,
+} from "../../providerInstances";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -104,6 +108,12 @@ export function ThreadDetailsUsage({
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const instanceEntries = deriveProviderInstanceEntries(providers);
   const instanceEntry = instanceEntries.find((entry) => entry.instanceId === providerInstanceId);
+  const showInstanceBadge =
+    instanceEntry !== undefined && shouldShowInstanceBadge(instanceEntry, instanceEntries);
+  const instanceBadgeText =
+    instanceEntry !== undefined && showInstanceBadge
+      ? resolveProviderInstanceInitials(instanceEntry, instanceEntries)
+      : undefined;
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
   const notice = limits && limitsNotice(limits, m);
   const windows =
@@ -208,7 +218,8 @@ export function ThreadDetailsUsage({
                     {...(instanceEntry && driver === provider?.driver && !pool
                       ? {
                           accentColor: instanceEntry.accentColor,
-                          showBadge: shouldShowInstanceBadge(instanceEntry, instanceEntries),
+                          showBadge: showInstanceBadge,
+                          badgeText: instanceBadgeText,
                         }
                       : {})}
                     iconClassName="size-4"

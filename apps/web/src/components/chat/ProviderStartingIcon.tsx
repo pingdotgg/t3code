@@ -11,6 +11,7 @@ import { Atom } from "effect/reactivity";
 import {
   brandProviderInstanceEntries,
   deriveProviderInstanceEntries,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "~/providerInstances";
 import { serverEnvironment } from "~/state/server";
@@ -22,6 +23,7 @@ interface ProviderStartingPresentation {
   readonly acpRegistryIconUrl: string | undefined;
   readonly accentColor: string | undefined;
   readonly showBadge: boolean;
+  readonly badgeText: string | undefined;
 }
 
 // Keyed per instance so provider status pushes don't rerender the live row.
@@ -36,12 +38,14 @@ const providerStartingPresentationAtom = Atom.family((key: string) =>
     );
     const entry = entries.find((candidate) => candidate.instanceId === instanceId);
     if (!entry) return null;
+    const showBadge = shouldShowInstanceBadge(entry, entries);
     const next = {
       displayName: entry.displayName,
       acpRegistryAgentId: entry.acpRegistryAgentId,
       acpRegistryIconUrl: entry.acpRegistryIconUrl,
       accentColor: entry.accentColor,
-      showBadge: shouldShowInstanceBadge(entry, entries),
+      showBadge,
+      badgeText: showBadge ? resolveProviderInstanceInitials(entry, entries) : undefined,
     };
     const previous = Option.getOrNull(get.self<ProviderStartingPresentation | null>());
     return previous &&
@@ -49,7 +53,8 @@ const providerStartingPresentationAtom = Atom.family((key: string) =>
       previous.acpRegistryAgentId === next.acpRegistryAgentId &&
       previous.acpRegistryIconUrl === next.acpRegistryIconUrl &&
       previous.accentColor === next.accentColor &&
-      previous.showBadge === next.showBadge
+      previous.showBadge === next.showBadge &&
+      previous.badgeText === next.badgeText
       ? previous
       : next;
   }).pipe(Atom.withLabel("provider-starting-presentation")),
@@ -72,6 +77,7 @@ export function ProviderStartingIcon(props: {
       acpRegistryIconUrl={presentation?.acpRegistryIconUrl}
       accentColor={presentation?.accentColor}
       showBadge={presentation?.showBadge ?? false}
+      badgeText={presentation?.badgeText}
       className="z-auto"
       iconClassName="size-4"
     />
