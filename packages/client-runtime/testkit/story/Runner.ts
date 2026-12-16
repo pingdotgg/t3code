@@ -137,9 +137,7 @@ type ClientStateServices =
   | ProjectFaviconUrls.ProjectFaviconUrls
   | AssetUrlMinter.AssetUrlMinter;
 
-export const layerClientState = (
-  subscription: EnvironmentServers.ServerConfigSubscriptionOptions,
-) =>
+const layerClientState = (subscription: EnvironmentServers.ServerConfigSubscriptionOptions) =>
   Layer.mergeAll(
     ThreadCommandQueue.layer.pipe(Layer.provideMerge(EnvironmentShells.layer)),
     EnvironmentThreads.layer,
