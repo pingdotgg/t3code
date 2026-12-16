@@ -460,15 +460,19 @@ function* spacedFolderCandidates(line: string, separatedLine: string, folder: st
   }
 }
 
-// Pytest result IDs can contain spaces and unmatched brackets. For a command
-// without a result separator, keep each argument's mask within that argument.
+// Pytest result IDs can contain spaces and unmatched brackets, so use the result separator.
 function maskPytestParameters(line: string): string {
   if (!line.includes(".py::")) return line;
   const result =
     /^(\s*(?:(?:FAILED|ERROR)\s+)?\S+?\.py::[\p{L}\p{M}\p{N}_:]+)(\[.*?\])(?=\s+(?:-|PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS|RERUN)(?:\s|$))/u;
   const standalone = /^(\S+?\.py::[\p{L}\p{M}\p{N}_:]+)(\[(?:[^[\]]|\[[^\]]*\])*\])$/u;
   const argument = /(\.py::[\p{L}\p{M}\p{N}_:]+)(\[\S*\])/gu;
-  const mask = (_: string, node: string, params: string) => node + " ".repeat(params.length);
+  const urls = line.includes("://") ? [...line.matchAll(SCHEME_URL_PATTERN)] : [];
+  const mask = (raw: string, node: string, params: string, offset: number) => {
+    const start = offset + node.length;
+    if (urls.some((url) => url.index <= start && start < url.index + url[0].length)) return raw;
+    return node + " ".repeat(params.length);
+  };
   return line.replace(result, mask).replace(standalone, mask).replace(argument, mask);
 }
 
