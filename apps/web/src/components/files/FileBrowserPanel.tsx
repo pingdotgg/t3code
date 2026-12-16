@@ -51,7 +51,7 @@ import { useFileDownload } from "./useFileDownload";
 import { useProjectPathSearch } from "~/state/queries";
 import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
@@ -751,9 +751,11 @@ export default function FileBrowserPanel({
               // Pierre adds the row to the multi-selection on this click; open that file as a kept tab.
               const row = event.nativeEvent
                 .composedPath()
-                .find((node) => node instanceof HTMLElement && node.hasAttribute("data-item-path"));
-              const clickedPath =
-                row instanceof HTMLElement ? row.getAttribute("data-item-path") : null;
+                .find(
+                  (node): node is Element =>
+                    isElementOfAnyWindow(node) && node.hasAttribute("data-item-path"),
+                );
+              const clickedPath = row?.getAttribute("data-item-path") ?? null;
               keepNextSelectionRef.current =
                 clickedPath !== null &&
                 entryKindsRef.current.get(clickedPath) === "file" &&
