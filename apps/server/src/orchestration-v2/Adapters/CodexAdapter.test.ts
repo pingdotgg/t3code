@@ -5387,21 +5387,18 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("waits only while a native Codex sleep is the sole active work", () =>
+  it.effect("clears an interrupted native sleep even when Codex omits its completion", () =>
     Effect.gen(function* () {
       const { harness, thread, hasPendingBackgroundWork } = yield* openCodexHarness({
-        scenario: "codex-sleep",
+        scenario: "codex-interrupted-sleep",
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
             Effect.gen(function* () {
-              const sleep = { type: "sleep", id: "timer", durationMs: 7_200_000 };
-              yield* controller.emitItem({ phase: "started", threadId, turnId, item: sleep });
-              yield* controller.emitItem({ phase: "completed", threadId, turnId, item: sleep });
               yield* controller.emitItem({
                 phase: "started",
                 threadId,
                 turnId,
-                item: { ...sleep, id: "interrupted-timer" },
+                item: { type: "sleep", id: "timer", durationMs: 7_200_000 },
               });
               yield* controller.completeTurn({ threadId, turnId, status: "interrupted" });
             }),
@@ -5415,19 +5412,16 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
         );
       assert.deepEqual(
         items.map((item) => item.status),
-        ["running", "completed", "running", "interrupted"],
+        ["running", "interrupted"],
       );
-      const [started, completed, restarted, interrupted] = items;
-      assert.ok(started?.runId && completed && restarted && interrupted);
-      assert.equal(started.id, completed.id);
-      assert.equal(restarted.id, interrupted.id);
-      assert.deepEqual(started.input, { duration_ms: 7_200_000 });
+      const [started, interrupted] = items;
+      assert.ok(started?.runId && interrupted);
+      assert.equal(started.id, interrupted.id);
       const activeRun = { id: started.runId, status: "running" } as const;
       const blocked = (...turnItems: typeof items) =>
         deriveBlockedOnThreadWait({ activeRun, turnItems });
       assert.isTrue(blocked(started));
-      assert.isFalse(blocked(completed));
-      assert.isFalse(blocked(restarted, { ...started, toolName: "other.work" }));
+      assert.isFalse(blocked(started, { ...started, toolName: "other.work" }));
       assert.isFalse(blocked(interrupted));
       assert.isFalse(
         blocked({
