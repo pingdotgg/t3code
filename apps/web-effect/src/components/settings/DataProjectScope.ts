@@ -94,26 +94,6 @@ export function scopedWrite<A, B>(
   return "refused" in scoped ? refuse() : write(scoped.patch);
 }
 
-/**
- * apps/web's inert control: an environment-wide setting under a project scope stays visible but
- * can't be used, and its focusable wrapper names why. apps/web shows the reason in a tooltip; the
- * src/ui Tooltip takes only a <button> trigger, which can't wrap a control, so this keeps `title`.
- */
-const InertControl = <M>(h: Html.H<M>, control: View.Input<M>, message: string) =>
-  h.span
-    .attr("tabindex", "0")
-    .attr("title", message)
-    .attr("aria-label", message)
-    .class(
-      "flex w-full items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]/settings-row:w-auto",
-    )
-    .children(
-      h.div
-        .attr("inert", "")
-        .class("flex w-full items-center gap-2 opacity-50 @min-[32rem]/settings-row:w-auto")
-        .children(control),
-    );
-
 /** A settings row that apps/web leaves inert under a project scope: environment-wide settings. */
 export const EnvironmentRow = <M, C extends View.Children<M> = []>(
   h: Html.H<M>,
@@ -127,7 +107,11 @@ export const EnvironmentRow = <M, C extends View.Children<M> = []>(
       ? {
           ...options,
           reset: null,
-          control: InertControl(h, options.control, m(ENVIRONMENT_WIDE_NOTE)),
+          control: Settings.InertControl(h, {
+            control: options.control,
+            reason: m(ENVIRONMENT_WIDE_NOTE),
+            label: options.title,
+          }),
         }
       : options,
   );

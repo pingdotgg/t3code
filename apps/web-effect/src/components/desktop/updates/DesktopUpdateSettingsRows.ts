@@ -189,25 +189,6 @@ function TrackSwitchDialog(
 const primaryPolicy = (machines: ReadonlyArray<FleetMachine>) =>
   machines[0]?.serverConfig?.managedPolicy;
 
-/**
- * apps/web's SettingsRow `managed`: the control stays visible but inert, and its focusable
- * wrapper names the policy. The src/ui Tooltip takes only a <button> trigger, so this uses `title`.
- */
-const ManagedControl = <M>(h: Html.H<M>, control: View.Input<M>, message: string) =>
-  h.span
-    .attr("tabindex", "0")
-    .attr("title", message)
-    .attr("aria-label", message)
-    .class(
-      "flex w-full items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]/settings-row:w-auto",
-    )
-    .children(
-      h.div
-        .attr("inert", "")
-        .class("flex w-full items-center gap-2 opacity-50 @min-[32rem]/settings-row:w-auto")
-        .children(control),
-    );
-
 export const DesktopUpdateSettingsRows = Html.component({
   name: "DesktopUpdateSettingsRows",
   props: DesktopUpdateSettingsRowsProps,
@@ -443,7 +424,9 @@ export const DesktopUpdateSettingsRows = Html.component({
       const nightlyDeniedBy =
         policy?.limits?.updates?.allowNightly === false ? policy.organization : undefined;
       const managed = (control: View.Input<typeof DesktopUpdateSettingsRowsMessage.Type>) =>
-        updatesDenial === undefined ? control : ManagedControl(h, control, updatesDenial);
+        updatesDenial === undefined
+          ? control
+          : Settings.InertControl(h, { control, reason: updatesDenial });
       // A switch that failed part way also leaves connected machines on the other track.
       const unswitchedMachines =
         (appOffTrack ? 1 : 0) +

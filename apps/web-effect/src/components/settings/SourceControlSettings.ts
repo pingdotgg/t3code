@@ -2041,22 +2041,6 @@ type Guarded = <C extends View.Children<Msg> = []>(
   options: Parameters<typeof Settings.Row<Msg, C>>[1],
 ) => ReturnType<typeof Settings.Row<Msg, C>>;
 
-/** apps/web's inert control: shown, unusable, and its focusable wrapper names why. */
-const InertControl = (h: H, control: View.Input<Msg>, message: string) =>
-  h.span
-    .attr("tabindex", "0")
-    .attr("title", message)
-    .attr("aria-label", message)
-    .class(
-      "flex w-full items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]/settings-row:w-auto",
-    )
-    .children(
-      h.div
-        .attr("inert", "")
-        .class("flex w-full items-center gap-2 opacity-50 @min-[32rem]/settings-row:w-auto")
-        .children(control),
-    );
-
 type ResetFor = (
   row: ProjectOverrideRow,
   environmentChanged: boolean,
@@ -3135,7 +3119,15 @@ export const SourceControlSettings = Html.component({
           h,
           reason === null
             ? options
-            : { ...options, reset: null, control: InertControl(h, options.control, reason) },
+            : {
+                ...options,
+                reset: null,
+                control: Settings.InertControl(h, {
+                  control: options.control,
+                  reason,
+                  label: options.title,
+                }),
+              },
         );
       };
       // apps/web's mixed state: the targets in scope disagree. They are the picked project's

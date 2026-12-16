@@ -208,6 +208,35 @@ export const Row = <M, C extends View.Children<M> = [], K extends View.Children<
     );
 };
 
+/**
+ * apps/web's SettingsInertControl: a locked control stays visible but unusable. Its focusable
+ * wrapper is named by the setting (`label`, else the reason) and describes why it is locked.
+ */
+export const InertControl = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly control: View.Input<M>;
+    readonly reason: string;
+    readonly label?: View.Input<M> | undefined;
+  },
+) =>
+  h.span
+    .attr("tabindex", "0")
+    .attr("role", "group")
+    .attr("aria-disabled", "true")
+    .attr("aria-label", typeof options.label === "string" ? options.label : options.reason)
+    .attr("aria-description", options.reason)
+    .attr("title", options.reason)
+    .class(
+      "flex w-full cursor-not-allowed items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]/settings-row:w-auto",
+    )
+    .children(
+      h.div
+        .attr("inert", "")
+        .class("flex w-full items-center gap-2 opacity-50 @min-[32rem]/settings-row:w-auto")
+        .children(options.control),
+    );
+
 const controlSlot = <M>(h: Html.H<M>) =>
   h.div.class(
     "flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40",

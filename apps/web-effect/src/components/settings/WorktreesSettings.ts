@@ -590,21 +590,11 @@ export const WorktreesSettings = Html.component({
             : {
                 ...options,
                 reset: null,
-                control: h.span
-                  .attr("tabindex", "0")
-                  .attr("title", reason)
-                  .attr("aria-label", reason)
-                  .class(
-                    "flex w-full items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]/settings-row:w-auto",
-                  )
-                  .children(
-                    h.div
-                      .attr("inert", "")
-                      .class(
-                        "flex w-full items-center gap-2 opacity-50 @min-[32rem]/settings-row:w-auto",
-                      )
-                      .children(options.control),
-                  ),
+                control: Settings.InertControl(h, {
+                  control: options.control,
+                  reason,
+                  label: options.title,
+                }),
               },
         );
       };
