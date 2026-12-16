@@ -54,11 +54,13 @@ function describe(image) {
 }
 
 export function listenForImages(post) {
+  let latestClick = 0;
   window.addEventListener(
     "click",
     (event) => {
+      if (!event.isTrusted) return;
+      const click = ++latestClick;
       if (
-        !event.isTrusted ||
         event.defaultPrevented ||
         event.button !== 0 ||
         event.metaKey ||
@@ -74,16 +76,22 @@ export function listenForImages(post) {
       const before = image.getBoundingClientRect();
       const active = new Set(zoomTransitions(image));
 
-      const open = (bubbled) => {
+      const open = async (bubbled) => {
         if (bubbled !== event) return;
         window.removeEventListener("click", open);
         if (event.defaultPrevented) return;
-        // Pages can zoom the image in place without cancelling the click.
+        // An expanding card can reveal a caption without resizing its thumbnail.
+        const pending = [];
+        for (const transition of zoomTransitions(image)) {
+          if (!active.has(transition)) pending.push(transition.finished);
+        }
+        if (pending.length) {
+          await Promise.allSettled(pending);
+          if (click !== latestClick || !image.isConnected || describe(image).src !== clicked.src)
+            return;
+        }
         const after = image.getBoundingClientRect();
         if (before.width !== after.width || before.height !== after.height) return;
-        for (const transition of zoomTransitions(image)) {
-          if (!active.has(transition)) return;
-        }
 
         const images = [];
         let index = -1;
