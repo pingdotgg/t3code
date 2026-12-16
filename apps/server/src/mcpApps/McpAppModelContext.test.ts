@@ -89,10 +89,11 @@ layer("McpAppModelContext", (it) => {
       yield* set(clearThreadId, "item-before-clear", "kept-before-clear");
       yield* sql`
         INSERT INTO orchestration_v2_projection_turn_items
-          (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+          (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json, message_id)
         VALUES (
           'msg-scheduled-item', ${clearThreadId}, 'run-clear-base', 1, 'user_message', 'completed',
-          '2026-01-01', ${JSON.stringify({ messageId: "msg-scheduled", scheduledTaskId: "task-1" })}
+          '2026-01-01', ${JSON.stringify({ messageId: "msg-scheduled", scheduledTaskId: "task-1" })},
+          'msg-scheduled'
         )
       `;
       yield* sql`
@@ -107,10 +108,11 @@ layer("McpAppModelContext", (it) => {
 
       yield* sql`
         INSERT INTO orchestration_v2_projection_turn_items
-          (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+          (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json, message_id)
         VALUES (
           'msg-clear-item', ${clearThreadId}, 'run-clear', 2, 'user_message', 'completed',
-          '2026-01-01', ${JSON.stringify({ messageId: "msg-clear" })}
+          '2026-01-01', ${JSON.stringify({ messageId: "msg-clear" })},
+          'msg-clear'
         )
       `;
       yield* sql`
