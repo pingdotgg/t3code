@@ -12,11 +12,7 @@ import {
   promoteSplitPane,
   restoreSplitLayout,
 } from "./splitWorkspace";
-import {
-  placeSplitTreePane,
-  presetSplitTree,
-  splitGeometry,
-} from "./splitWorkspaceGeometry";
+import { placeSplitTreePane, presetSplitTree, splitGeometry } from "./splitWorkspaceGeometry";
 import type { ThreadRouteTarget } from "./threadRoutes";
 
 const server = (id: string, environment = "local") => ({
