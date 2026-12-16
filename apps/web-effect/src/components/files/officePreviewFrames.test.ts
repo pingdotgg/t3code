@@ -35,6 +35,17 @@ it("hides markers on OpenDocument list levels with no number format", () => {
   );
 });
 
+it("keeps an OpenDocument list number's prefix and suffix, as 1) and (i), as apps/web (#56777)", () => {
+  expect(DOCUMENT_ATTRIBUTES).toEqual(
+    expect.arrayContaining(["data-odf-prefix", "data-odf-suffix", "data-odf-format"]),
+  );
+  const style = documentStyle(["bg", "fg", "card", "border"], "light", 1, false);
+  expect(style).toContain(
+    'li[data-odf-suffix]::marker{content:attr(data-odf-prefix) counter(list-item,var(--odf-counter,decimal)) attr(data-odf-suffix) " "}',
+  );
+  expect(style).toContain("li[data-odf-format=i]{--odf-counter:lower-roman}");
+});
+
 it("grows a wide notebook output by the horizontal scrollbar its frame paints", () => {
   expect(notebookOutputHeight(120.2, 400, 400)).toBe(121);
   expect(notebookOutputHeight(120.2, 400, 390)).toBe(131);
