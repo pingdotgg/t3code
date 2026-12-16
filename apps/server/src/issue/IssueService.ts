@@ -884,11 +884,29 @@ const make = Effect.gen(function* () {
     }
     const named = select?.scope?.trim().toLowerCase();
     const prefix = select?.key?.toLowerCase();
-    const own =
+    const bound =
       named === undefined
-        ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
-          supported[0])
+        ? supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`))
         : supported.find((candidate) => candidate.scope.toLowerCase() === named);
+    if (bound !== undefined) {
+      return { projectId, tracker: bound.tracker, host: bound.host, scope: bound.scope };
+    }
+    // A standalone tracker's key names its team or project, bound to this project or not.
+    const keyScope = /^([a-z][a-z0-9_]*)-[1-9][0-9]*$/i.exec(select?.key?.trim() ?? "")?.[1];
+    if (named === undefined && keyScope !== undefined) {
+      for (const candidate of supported) {
+        const api = yield* registry.get(candidate.tracker);
+        if (api !== null && isStandaloneIssueTracker(api)) {
+          return {
+            projectId,
+            tracker: candidate.tracker,
+            host: candidate.host,
+            scope: keyScope.toUpperCase(),
+          };
+        }
+      }
+    }
+    const own = named === undefined ? supported[0] : undefined;
     if (own === undefined) {
       return yield* new IssueOperationError({
         operation: "scope",
