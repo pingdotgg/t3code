@@ -44,9 +44,9 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
   }
 
   if (hasMoreContent) {
-    const closingFence = planCodeFenceOpenAfterLine(markdown, previewLines.length - 1);
-    if (closingFence !== null) {
-      previewLines.push(closingFence);
+    if (previewLines.some((line) => line.includes("```") || line.includes("~~~"))) {
+      const closingFence = planCodeFenceOpenAfterLine(markdown, previewLines.length - 1);
+      if (closingFence !== null) previewLines.push(closingFence);
     }
     previewLines.push("", "...");
   }
