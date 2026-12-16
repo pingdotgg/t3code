@@ -14253,5 +14253,7 @@
     "Håll fingret på en tom plats på hemskärmen, tryck på Widgetar och lägg till Custom Widget från T3 Code. Välj sedan ”",
     ["title"],
     "”."
-  ]
+  ],
+  "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
+  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet."
 }

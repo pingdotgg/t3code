@@ -9354,6 +9354,8 @@
   "455a49ba1fb24aef": "Nowy terminal",
   "cbbd08753f9cc234": ["Zamknij terminal (", ["shortcut"], ")"],
   "c058cbab7f260701": "Zamknij terminal",
+  "f438fadd0a448d3c": ["Ukryj terminal (", ["shortcut"], ")"],
+  "e78f574e0e98f656": "Ukryj terminal",
   "9b1326a11cfe3308": "Nie ma jeszcze sesji terminala dla tego wątku.",
   "f49a87f1d9610d58": "Uruchamia się podczas uruchamiania wątku worktree i przy przywracaniu jego folderu",
   "98afc858aabb8604": "Uruchamia się podczas usuwania worktree wątku",
@@ -18888,6 +18890,8 @@
   "7e162f5e585f704e": "Wątek: Zatrzymaj",
   "fc6b079f314157b8": "Wątek: Poprzedni",
   "1c49865d3474a6fc": "Wątek: Następny",
+  "b81f5fc9003057ee": "Wątek: Poprzednia tura",
+  "173fd40dfa216f55": "Wątek: Następna tura",
   "30d79ff11cedf981": "Wątek: Przełącz stan przeczytania",
   "f3d8f81de0f3f663": "Wątek: Dokończ",
   "81af34b9e2bb4ed7": "Wątek: Przypnij",
@@ -25358,5 +25362,8 @@
   "08af79b31299d04c": [
     { "i": 1, "v": "v" },
     { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
-  ]
+  ],
+  "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
+  "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
+  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej."
 }
