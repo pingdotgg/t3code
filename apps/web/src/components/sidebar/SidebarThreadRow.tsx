@@ -1809,9 +1809,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const metaLine = bottomFolds ? null : (
     <div
       className={cn(
-        // A kept line holds its height with nothing on it.
+        // A kept line holds its height with nothing on it. Clipped across only: the line can be
+        // shorter than the badge's reach below the icon.
         "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-x-clip text-secondary-label text-xs",
-        // Clipped across only: the line can be shorter than the badge's reach below the icon.
         titleLine === "bottom" &&
           !inFolderVariant &&
           (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
