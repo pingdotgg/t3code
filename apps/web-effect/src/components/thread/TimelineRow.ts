@@ -851,6 +851,8 @@ function annotationPopover(
   guestShareId: GuestShareId | null,
   attach: ReturnType<typeof attachToOf>,
 ) {
+  const pageLabel =
+    chip.annotation?.pageTitle?.trim() || chip.annotation?.pageUrl || m(msg("Preview annotation"));
   return Popover.Root<TimelineRowMessage, Component.Requirements<typeof AttachmentImage>>(h, {
     key: `annotation:${anchorId}`,
     props: { open: true, anchor: anchorId, side: "top", align: "center" },
@@ -896,14 +898,12 @@ function annotationPopover(
                       .children(
                         h.div
                           .class("text-xs font-medium text-foreground")
-                          .children(
-                            chip.annotation?.pageTitle?.trim() ||
-                              chip.annotation?.pageUrl ||
-                              m(msg("Preview annotation")),
-                          ),
+                          .attr("dir", textDirection(pageLabel))
+                          .children(pageLabel),
                         chip.detail &&
                           h.div
                             .class("mt-1 whitespace-pre-wrap break-words text-sm")
+                            .attr("dir", textDirection(chip.detail))
                             .children(chip.detail),
                         chip.annotation !== null && annotationTargets(h, m, chip.annotation),
                       ),
