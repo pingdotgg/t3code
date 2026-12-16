@@ -68,11 +68,11 @@ only commits. `main` stays as it was.
   or T3 Chat link, even when relay variables or relay secrets from a shared `~/.t3` are present. The
   upstream Connect code stays in its files and is switched off at these chokepoints; take upstream's
   version of a file and re-apply the chokepoint.
-  - Server: `allowsConnect` in `policy/managedLimits.ts` is always `false` (CloudLink, the managed
-    endpoint runtime and the relay client all already stand down on it; `allowsPublicAccess` keeps the
-    old formula, and the policy summary's `connect` field now means public access).
-    `hasCloudPublicConfig`, `relayUrlConfig` and `cloudCliOAuthConfig` in `cloud/publicConfig.ts` are
-    constants that never read the environment. `ServerSecretStore.get` and `remove` ignore every
+  - Server: `allowsConnect` in `policy/managedLimits.ts` is `false` unless `connectAvailability`
+    says otherwise, which only tests do (CloudLink, the managed endpoint runtime and the relay client
+    all already stand down on it; `allowsPublicAccess` keeps the old formula, and the policy summary's
+    `connect` field now means public access). `hasCloudPublicConfig` in `cloud/publicConfig.ts` is the
+    constant `false`, and `relayUrlConfig` and `cloudCliOAuthConfig` fail whatever the environment holds. `ServerSecretStore.get` and `remove` ignore every
     `cloud-*` secret (`cloud/dormantConnectSecrets.ts`), so stored relay secrets are neither found nor
     deleted. `binCli.ts` lists no `connect` (the `cloudEnabled` seam only serves upstream's tests),
     `cli/up.ts` has no `--connect` flag, `cli/auth.ts` does not list `connect-device`, and
@@ -93,7 +93,10 @@ only commits. `main` stays as it was.
     `ws.ts` resends when it changes. `ScheduledTaskWebhookOrigin.relayHookBaseUrl` keeps its name but
     now holds `<public URL>/api/hooks`.
   - `docs/user/t3-connect-troubleshooting.md` stays deleted: resolve a modify/delete conflict by
-    deleting it. `t3ConnectTroubleshootingUrl` in `packages/contracts/src/environmentHttp.ts` and two
+    deleting it, and likewise `apps/server/src/cli/up.connect.test.ts`, which only tests the removed
+    `t3 up --connect`. Upstream's tests of the dormant Connect code import
+    `cloud/enableConnectForTests.ts` first, which turns the Connect chokepoints back on for that file
+    (`cloud/connectAvailability.ts`); add that import to a new such test. `t3ConnectTroubleshootingUrl` in `packages/contracts/src/environmentHttp.ts` and two
     mentions in `scripts/check-changed.ts` and `.github/scripts/ci-changes.cjs` still name it; they
     serve dormant code, leave them. Strip Connect from any upstream user doc the same way.
   - If upstream adds a new Connect entry point, CLI command, setting or relay call, switch it off at a

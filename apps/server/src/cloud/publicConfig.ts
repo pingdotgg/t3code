@@ -3,14 +3,17 @@ import {
   CONNECT_OAUTH_SCOPES,
   DEFAULT_HOSTED_APP_URL,
 } from "@t3tools/shared/connectAuth";
+import { connectAvailability } from "./connectAvailability.ts";
 import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
+declare const __T3CODE_BUILD_RELAY_URL__: string | undefined;
 declare const __T3CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
 declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
 declare const __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: string | undefined;
@@ -20,6 +23,21 @@ declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: string | undefine
 
 const CLOUD_CLI_OAUTH_LOOPBACK_PORT = 34338;
 const CLOUD_CLI_OAUTH_SCOPES = CONNECT_OAUTH_SCOPES;
+
+function validateRelayUrl(value: string) {
+  const relayUrl = normalizeSecureRelayUrl(value);
+  return relayUrl === null
+    ? Effect.fail(
+        new Config.ConfigError(
+          new Schema.SchemaError(
+            new SchemaIssue.InvalidValue({
+              message: "Relay URL must be a secure absolute HTTPS origin.",
+            }),
+          ),
+        ),
+      )
+    : Effect.succeed(relayUrl);
+}
 
 function readBuildTimeValue(value: string | undefined): string {
   return typeof value === "undefined" ? "" : value.trim();
@@ -34,6 +52,10 @@ function normalizeSecureUrl(value: string): string | null {
   }
 }
 
+const buildTimeRelayUrl =
+  typeof __T3CODE_BUILD_RELAY_URL__ === "undefined"
+    ? ""
+    : (normalizeSecureRelayUrl(__T3CODE_BUILD_RELAY_URL__) ?? "");
 const buildTimeClerkPublishableKey = readBuildTimeValue(
   typeof __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
     ? undefined
@@ -80,12 +102,32 @@ export function resolveRelayClientTracingConfig(
     : null;
 }
 
-// J4 Code ships without T3 Connect: no environment variable or stored value can turn it on.
-const connectUnavailable = new Schema.SchemaError(
-  new SchemaIssue.InvalidValue({ message: "T3 Connect is not available in J4 Code." }),
-);
+function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
+  const runtimeConfig = Config.NonEmptyString("T3CODE_RELAY_URL");
+  return (fallback ? runtimeConfig.pipe(Config.withDefault(fallback)) : runtimeConfig).pipe(
+    Config.mapEffect(validateRelayUrl),
+  );
+}
 
-export const relayUrlConfig: Config.Config<string> = Config.fail(connectUnavailable);
+// J4 Code ships without T3 Connect: no environment variable or stored value can turn it on.
+const onlyWhenConnectAvailable = <A>(config: Config.Config<A>): Config.Config<A> =>
+  config.pipe(
+    Config.mapEffect((value) =>
+      connectAvailability.available
+        ? Effect.succeed(value)
+        : Effect.fail(
+            new Config.ConfigError(
+              new Schema.SchemaError(
+                new SchemaIssue.InvalidValue({
+                  message: "T3 Connect is not available in J4 Code.",
+                }),
+              ),
+            ),
+          ),
+    ),
+  );
+
+export const relayUrlConfig = onlyWhenConnectAvailable(makeRelayUrlConfig());
 
 export const hostedAppUrlConfig = makePublicValueConfig(
   "T3CODE_HOSTED_APP_URL",
@@ -193,8 +235,7 @@ export function makeCloudCliOAuthConfig({
   );
 }
 
-export const cloudCliOAuthConfig: Config.Config<CloudCliOAuthConfig> =
-  Config.fail(connectUnavailable);
+export const cloudCliOAuthConfig = onlyWhenConnectAvailable(makeCloudCliOAuthConfig());
 
 /** Never true in J4 Code, whatever the environment or the build holds. */
 export const hasCloudPublicConfig = false;

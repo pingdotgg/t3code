@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises the Node HTTP boundary.
 import * as NodeHttp from "node:http";
+import "../cloud/enableConnectForTests.ts";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

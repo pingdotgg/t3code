@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as NetService from "@t3tools/shared/Net";
 
 import { loopbackBindAddress } from "../auth/utils.ts";
+import { connectAvailability } from "../cloud/connectAvailability.ts";
 
 type PolicyDocument = { readonly document: ManagedPolicyDocument | undefined };
 
@@ -73,10 +74,13 @@ export const allowsRemoteClients = (policy: PolicyDocument) =>
   allowsAuthPolicy(policy, "remote-reachable");
 
 /**
- * J4 Code ships without T3 Connect, so this is always false. It is the chokepoint that keeps
- * CloudLink, the managed endpoint runtime and the relay client switched off at every layer.
+ * J4 Code ships without T3 Connect, so this is false in every build. It is the chokepoint that
+ * keeps CloudLink, the managed endpoint runtime and the relay client switched off at every layer.
  */
-export const allowsConnect = (_policy: PolicyDocument) => false;
+export const allowsConnect = (policy: PolicyDocument) =>
+  connectAvailability.available &&
+  policy.document?.limits?.connect !== false &&
+  allowsRemoteClients(policy);
 
 /**
  * A public URL or tunnel helper is a way for remote clients in, so a policy without `remote`
