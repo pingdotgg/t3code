@@ -51,6 +51,9 @@ final class MenuButtonView: UIButton, UIGestureRecognizerDelegate {
         addGestureRecognizer(hold)
         drag = hold
       } else if onDrag == nil, let drag {
+        if drag.state == .began || drag.state == .changed {
+          oldValue?.callAndForget(GestureRecognizerState.cancelled, 0.0, 0.0)
+        }
         removeGestureRecognizer(drag)
         self.drag = nil
       }
