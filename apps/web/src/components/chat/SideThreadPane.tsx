@@ -15,10 +15,17 @@ import {
 import {
   AuthOrchestrationOperateScope,
   isOrchestrationV2WorkActive,
+  type EnvironmentId,
+  type OrchestrationV2Subagent,
+  type ProviderInstanceId,
   type ScopedThreadRef,
+  type ServerProvider,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
+import * as DateTime from "effect/DateTime";
+import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -37,11 +44,15 @@ import {
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
-import { useEnvironmentProviders } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
-import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  threadEnvironment,
+  useEnvironmentThread,
+} from "../../state/threads";
 import {
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
@@ -65,6 +76,88 @@ import {
   toSubagentElapsedInput,
 } from "./threadSubagentsPanel.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+const EMPTY_MATCHED_SUBAGENT_ATOM = Atom.make<OrchestrationV2Subagent | undefined>(undefined).pipe(
+  Atom.withLabel("side-thread-pane:matched-subagent:empty"),
+);
+
+const EMPTY_SUBAGENT_PROVIDER_ATOM = Atom.make<ServerProvider | undefined>(undefined).pipe(
+  Atom.withLabel("side-thread-pane:subagent-provider:empty"),
+);
+
+function sameDateTime(left: DateTime.Utc | null, right: DateTime.Utc | null): boolean {
+  if (left === right) return true;
+  if (left === null || right === null) return false;
+  return DateTime.toEpochMillis(left) === DateTime.toEpochMillis(right);
+}
+
+function sameMatchedSubagent(
+  left: OrchestrationV2Subagent | undefined,
+  right: OrchestrationV2Subagent | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  return (
+    left.id === right.id &&
+    left.threadId === right.threadId &&
+    left.childThreadId === right.childThreadId &&
+    left.runId === right.runId &&
+    left.status === right.status &&
+    left.origin === right.origin &&
+    left.driver === right.driver &&
+    left.providerInstanceId === right.providerInstanceId &&
+    (left.workflow !== undefined) === (right.workflow !== undefined) &&
+    left.nativeTaskRef?.nativeId === right.nativeTaskRef?.nativeId &&
+    left.nativeTaskRef?.strength === right.nativeTaskRef?.strength &&
+    sameDateTime(left.startedAt, right.startedAt) &&
+    sameDateTime(left.completedAt, right.completedAt) &&
+    sameDateTime(left.updatedAt, right.updatedAt)
+  );
+}
+
+const matchedParentSubagentAtom = Atom.family((key: string) => {
+  const [environmentId, ownerParentId, childThreadId] = JSON.parse(key) as [
+    EnvironmentId,
+    ThreadId,
+    ThreadId,
+  ];
+  const ownerParentRef = scopeThreadRef(environmentId, ownerParentId);
+  return Atom.make((get) => {
+    const subagents = get(environmentThreadDetails.quietThreadAtom(ownerParentRef))?.projection
+      .subagents;
+    if (!subagents || subagents.length === 0) return undefined;
+    return selectLatestSubagentsByChildThread(subagents).get(childThreadId);
+  }).pipe(
+    Atom.withEquality(sameMatchedSubagent),
+    Atom.withLabel(`side-thread-pane:matched-subagent:${key}`),
+  );
+});
+
+function sameSubagentProvider(
+  left: ServerProvider | undefined,
+  right: ServerProvider | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  return (
+    left.instanceId === right.instanceId &&
+    left.driver === right.driver &&
+    left.displayName === right.displayName &&
+    left.iconUrl === right.iconUrl
+  );
+}
+
+const subagentProviderAtom = Atom.family((key: string) => {
+  const [environmentId, instanceId] = JSON.parse(key) as [EnvironmentId, ProviderInstanceId];
+  return Atom.make((get) =>
+    get(environmentPresentations.providersByEnvironmentAtom)
+      .get(environmentId)
+      ?.find((entry) => entry.instanceId === instanceId),
+  ).pipe(
+    Atom.withEquality(sameSubagentProvider),
+    Atom.withLabel(`side-thread-pane:subagent-provider:${key}`),
+  );
+});
 
 export function SubagentPaneHeader(props: {
   readonly title: string;
@@ -181,20 +274,32 @@ export default function SideThreadPane(props: {
     renderState,
     unlistedDetail.error,
   );
-  const projection = useQuietThreadProjection(threadRef)?.projection;
-  const providers = useEnvironmentProviders().get(parentRef.environmentId);
+  const projection = useQuietThreadProjection(shell === null ? threadRef : null)?.projection;
   const thread = shell ?? projection?.thread ?? null;
   // `EnvironmentThreadShell` omits `creationSource`; read the underlying wire shell or projection thread.
   const threadMeta = shell?.source ?? projection?.thread ?? null;
+  // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
+  const kind = sideThreadKindOf(threadMeta) ?? "subagent";
+  const isSideChat = kind === "side-chat";
   const ownerParentId = thread?.lineage.parentThreadId ?? null;
   const ownerParentRef =
     ownerParentId !== null && ownerParentId !== threadId
       ? scopeThreadRef(parentRef.environmentId, ownerParentId)
       : parentRef;
-  const ownerParentProjection = useQuietThreadProjection(ownerParentRef)?.projection;
-  // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
-  const kind = sideThreadKindOf(threadMeta) ?? "subagent";
-  const isSideChat = kind === "side-chat";
+  const matchedSubagent = useAtomValue(
+    isSideChat
+      ? EMPTY_MATCHED_SUBAGENT_ATOM
+      : matchedParentSubagentAtom(
+          JSON.stringify([ownerParentRef.environmentId, ownerParentRef.threadId, threadId]),
+        ),
+  );
+  const subagentProviderInstanceId =
+    thread?.modelSelection.instanceId ?? matchedSubagent?.providerInstanceId;
+  const subagentProvider = useAtomValue(
+    isSideChat || subagentProviderInstanceId === undefined
+      ? EMPTY_SUBAGENT_PROVIDER_ATOM
+      : subagentProviderAtom(JSON.stringify([parentRef.environmentId, subagentProviderInstanceId])),
+  );
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(parentRef.environmentId),
@@ -255,9 +360,6 @@ export default function SideThreadPane(props: {
     }
   };
 
-  const matchedSubagent = isSideChat
-    ? undefined
-    : selectLatestSubagentsByChildThread(ownerParentProjection?.subagents ?? []).get(threadId);
   const timingSource = shell?.source ?? projectionToTimingSource(projection);
   const reconciledSubagent =
     matchedSubagent === undefined
@@ -274,11 +376,6 @@ export default function SideThreadPane(props: {
           )
         : null;
   const subagentRunning = subagentStatus !== null && isOrchestrationV2WorkActive(subagentStatus);
-  const subagentProviderInstanceId =
-    thread?.modelSelection.instanceId ?? matchedSubagent?.providerInstanceId;
-  const subagentProvider = providers?.find(
-    (entry) => entry.instanceId === subagentProviderInstanceId,
-  );
   const subagentDriver = subagentProvider?.driver ?? matchedSubagent?.driver;
   const stopTarget = isSideChat
     ? null
