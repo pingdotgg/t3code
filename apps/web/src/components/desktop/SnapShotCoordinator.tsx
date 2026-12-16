@@ -25,6 +25,7 @@ import {
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
+import type { ThreadRouteTarget } from "../../threadRoutes";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { getClientSettings, useClientSettings } from "../../hooks/useSettings";
@@ -242,22 +243,7 @@ export async function deliverSnapShot(
   dispatchSnapShotComposerFocus();
 }
 
-function Active() {
-  const m = useMessages();
-  const {
-    activeDraftThread,
-    activeThread,
-    defaultProjectRef,
-    defaultProjectFallbackReady,
-    handleNewThread,
-    routeDraftId,
-    routeThreadRef,
-  } = useHandleNewThread();
-  const captureSound = useClientSettings((settings) =>
-    settings.snapShotPlaySound ? settings.snapShotSound : null,
-  );
-  const animateCaptures = useClientSettings((settings) => settings.snapShotAnimations);
-  const enabled = useClientSettings((settings) => settings.snapShotEnabled);
+function useSnapShotCaptureState() {
   const captureTargetsRef = useRef(new Map<string, Promise<CaptureTarget | null>>());
   const questionPinsRef = useRef(new Map<string, DraftId | null>());
   const targetResolutionRef = useRef<Promise<CaptureTarget | null> | null>(null);
@@ -266,21 +252,56 @@ function Active() {
   const soundedCaptureIdsRef = useRef(new Set<string>());
   const reportedCaptureFailuresRef = useRef(new Map<string, Set<CaptureFailure>>());
   const pendingAnimationStartsRef = useRef(new Set<string>());
-
-  // Captures go to the last thread or draft on screen, even from routes that show neither.
-  const currentTarget = routeThreadRef ?? routeDraftId;
-  const [lastRouteTarget, setLastRouteTarget] = useState(currentTarget);
-  if (
-    currentTarget &&
-    (lastRouteTarget === null || !isSameCaptureTarget(currentTarget, lastRouteTarget))
-  ) {
-    setLastRouteTarget(currentTarget);
-  }
   // Reuse the resolved target until navigation so captures in one drain share a draft.
   const settledTargetRef = useRef<{
     readonly routeTarget: CaptureTarget | null;
     readonly target: CaptureTarget | null;
   } | null>(null);
+  return {
+    captureTargetsRef,
+    questionPinsRef,
+    targetResolutionRef,
+    drainingRef,
+    rerunRequestedRef,
+    soundedCaptureIdsRef,
+    reportedCaptureFailuresRef,
+    pendingAnimationStartsRef,
+    settledTargetRef,
+  };
+}
+
+function Active({
+  lastRouteTarget,
+  state,
+}: {
+  readonly lastRouteTarget: CaptureTarget | null;
+  readonly state: ReturnType<typeof useSnapShotCaptureState>;
+}) {
+  const {
+    captureTargetsRef,
+    questionPinsRef,
+    targetResolutionRef,
+    drainingRef,
+    rerunRequestedRef,
+    soundedCaptureIdsRef,
+    reportedCaptureFailuresRef,
+    pendingAnimationStartsRef,
+    settledTargetRef,
+  } = state;
+  const m = useMessages();
+  const {
+    activeDraftThread,
+    activeThread,
+    defaultProjectRef,
+    defaultProjectFallbackReady,
+    handleNewThread,
+    routeThreadRef,
+  } = useHandleNewThread();
+  const captureSound = useClientSettings((settings) =>
+    settings.snapShotPlaySound ? settings.snapShotSound : null,
+  );
+  const animateCaptures = useClientSettings((settings) => settings.snapShotAnimations);
+  const enabled = useClientSettings((settings) => settings.snapShotEnabled);
   const readLastRouteTarget = useStableCallback(() => lastRouteTarget);
   // Scope pending resolutions to their starting route so navigation cannot inherit another route's draft.
   const readSettledTarget = (routeTarget: CaptureTarget | null) => {
@@ -508,7 +529,7 @@ function Active() {
       return;
     void Promise.resolve(drainingRef.current).then(() => drainPending());
     return bridge.onSnapShotEvent((event) => handleSnapShotEvent(bridge, event));
-  }, [enabled, defaultProjectFallbackReady, hasDefaultProject, lastRouteTarget]);
+  }, [enabled, defaultProjectFallbackReady, hasDefaultProject, lastRouteTarget, drainingRef]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches window blur, focus and visibilitychange listeners to dismiss or drain SnapShot animations
   useEffect(() => {
@@ -529,13 +550,12 @@ function Active() {
       window.removeEventListener("focus", drainOnFocus);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, []);
+  }, [pendingAnimationStartsRef]);
 
   return null;
 }
 
-function useRememberLastUsedProject() {
-  const route = useThreadRouteTarget();
+function useRememberLastUsedProject(route: ThreadRouteTarget | null) {
   const routeThreadRef = route?.kind === "server" ? route.threadRef : null;
   const workspace = useThreadWorkspace(routeThreadRef);
   const draftProjectKey = useComposerDraftStore((store) => {
@@ -564,12 +584,22 @@ function useRememberLastUsedProject() {
   }, [projectKey]);
 }
 
+// Owns capture state so pending captures survive SnapShot being turned off and on again.
 export function SnapShotCoordinator() {
-  useRememberLastUsedProject();
+  const route = useThreadRouteTarget();
+  useRememberLastUsedProject(route);
+  const state = useSnapShotCaptureState();
+  // Captures go to the last thread or draft on screen, even from routes that show neither.
+  const currentTarget = route ? (route.kind === "server" ? route.threadRef : route.draftId) : null;
+  const [lastRouteTarget, setLastRouteTarget] = useState(currentTarget);
+  if (
+    currentTarget &&
+    (lastRouteTarget === null || !isSameCaptureTarget(currentTarget, lastRouteTarget))
+  ) {
+    setLastRouteTarget(currentTarget);
+  }
   const enabled = useClientSettings((settings) => settings.snapShotEnabled);
-  const available = enabled && getDesktopSnapShotBridge() !== undefined;
-  // Stays mounted once used so pending captures keep their route target across a toggle.
-  const [activated, setActivated] = useState(available);
-  if (available && !activated) setActivated(true);
-  return activated ? <Active /> : null;
+  return enabled && getDesktopSnapShotBridge() !== undefined ? (
+    <Active lastRouteTarget={lastRouteTarget} state={state} />
+  ) : null;
 }
