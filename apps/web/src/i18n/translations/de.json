@@ -8491,6 +8491,8 @@
   "455a49ba1fb24aef": "Neues Terminal",
   "cbbd08753f9cc234": ["Terminal schließen (", ["shortcut"], ")"],
   "c058cbab7f260701": "Terminal schließen",
+  "f438fadd0a448d3c": ["Terminal ausblenden (", ["shortcut"], ")"],
+  "e78f574e0e98f656": "Terminal ausblenden",
   "9b1326a11cfe3308": "Noch keine Terminal-Sitzungen für diesen Thread.",
   "f49a87f1d9610d58": "Läuft, wenn ein Worktree-Thread startet und wenn sein Ordner wiederhergestellt wird",
   "98afc858aabb8604": "Läuft, wenn der Worktree eines Threads entfernt wird",
