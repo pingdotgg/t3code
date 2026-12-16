@@ -4,7 +4,7 @@ import {
   terminalOutputReplayLineEdits,
 } from "./terminalOutput.ts";
 
-const LINE_EDIT = /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGKXZ]|\0*[su])|\u001b\0*[78]|\u0008/u;
+const LINE_EDIT = /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGKXZ`a]|\0*[su])|\u001b\0*[78]|\u0008/u;
 
 export function notebookStreamText(
   text: string,
