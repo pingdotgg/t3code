@@ -553,7 +553,7 @@ export function ServerSettingsScreen() {
     return (
       <View layout={{ flex: 1 }}>
         {navBar}
-        <SettingsPage>
+        <SettingsPage lazy>
           <Note>
             {projectSelected
               ? m(msg("Select a project with a checkout on a connected environment."))
@@ -668,7 +668,7 @@ export function ServerSettingsScreen() {
   return (
     <View layout={{ flex: 1 }}>
       {navBar}
-      <SettingsPage>
+      <SettingsPage lazy>
         {canWrite ? null : (
           <Note>
             {m(
