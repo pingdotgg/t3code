@@ -226,6 +226,7 @@ const detail: PullRequestDetailView = {
 
 function setup({ paged }: { paged: boolean }) {
   window.localStorage.removeItem("t3code.diffHideTestFiles");
+  window.localStorage.removeItem("t3code.pullRequestFileTreeOpen");
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   mocks.paged = paged;
   mocks.shortPages = false;
@@ -290,6 +291,38 @@ it("keeps the diff after a refresh that brings back the same page", async () => 
     .element(screen.getByText("This pull request has no file changes."))
     .not.toBeInTheDocument();
   await expect.element(screen.getByText("1 file", { exact: true })).toBeVisible();
+});
+
+it("switches between full-width files and diffs and reveals selected files", async () => {
+  setup({ paged: false });
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  await expect.element(screen.getByText("a.ts", { exact: true }).first()).toBeVisible();
+  await screen.getByRole("button", { name: "Show file tree", exact: true }).click();
+  await expect.element(screen.getByRole("tree")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Show diffs", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(container.querySelector<HTMLDivElement>(".relative.min-h-0.min-w-0.flex-1"))
+    .not.toBeVisible();
+  expect(container.querySelector("aside")!.getBoundingClientRect().width).toBe(
+    container.querySelector("aside")!.parentElement!.getBoundingClientRect().width,
+  );
+
+  await screen.getByRole("treeitem", { name: /a.ts/ }).click();
+  await expect.element(screen.getByRole("tree")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
+
+  await screen.getByRole("button", { name: "Show file tree", exact: true }).click();
+  await screen.getByRole("button", { name: "Show diffs", exact: true }).click();
+  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
+
+  await screen.getByRole("button", { name: "Show file tree", exact: true }).click();
+  await screen.rerender(tab(0, { path: "a.ts", nonce: 1 }));
+  await expect.element(screen.getByRole("tree")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
 });
 
 it("restores saved Viewed folds, follows cleared marks, and allows explicit expansion", async () => {
