@@ -77,6 +77,10 @@ describe("unquoteGitPatchPath", () => {
     );
     expect(unquoteGitPatchPath('"\\360\\237\\232\\200.ts"')).toBe("🚀.ts");
   });
+
+  it("keeps unescaped non-ASCII text beside escapes", () => {
+    expect(unquoteGitPatchPath('"🚀 caf\\303\\251\\tré.ts"')).toBe("🚀 café\tré.ts");
+  });
 });
 
 describe("a name a parser handed back with its quotes already off", () => {
