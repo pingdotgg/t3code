@@ -35,6 +35,7 @@ import * as Tracer from "effect/Tracer";
 
 import * as AccountEmails from "../../src/accounts/AccountEmails.ts";
 import * as AgentActivityPublisher from "../../src/agentActivity/AgentActivityPublisher.ts";
+import * as AgentWidgetRefresh from "../../src/agentActivity/AgentWidgetRefresh.ts";
 import * as ApnsDeliveries from "../../src/agentActivity/ApnsDeliveries.ts";
 import * as ApnsDeliveryQueue from "../../src/agentActivity/ApnsDeliveryQueue.ts";
 import * as ApnsProviderTokens from "../../src/agentActivity/ApnsProviderTokens.ts";
@@ -918,6 +919,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     allowHostRequestCreate: (_key: string) => true,
     allowAgentActivityPublish: (_key: string) => true,
     allowMobileTelemetry: (_key: string) => true,
+    allowWidgetRevocation: (_key: string) => true,
   };
 
   const layerAccountEmails = AccountEmails.layer({
@@ -958,7 +960,16 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
 
   const layerRuntime = RelayRuntime.layerRelayRuntime.pipe(
     Layer.provideMerge(cloudflare.layer.pipe(Layer.provide(CloudflareApiPause.layer))),
-    Layer.provideMerge(Layer.mergeAll(hookInbox.layer, layerAccountEmails, layerQueues)),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        hookInbox.layer,
+        layerAccountEmails,
+        layerQueues,
+        Layer.succeed(AgentWidgetRefresh.WidgetRevocationRateLimiter, {
+          allow: Effect.sync(() => rateLimits.allowWidgetRevocation("widget-revocations")),
+        }),
+      ),
+    ),
     Layer.provideMerge(identity.layer),
     Layer.provideMerge(http.layer),
     Layer.provideMerge(pglite.layer),
