@@ -597,6 +597,7 @@ export type UpdateRunLocalState =
 export interface UpdateCapsuleView {
   readonly tone: "default" | "slow" | "failed";
   readonly label: string;
+  readonly machineProgress?: { readonly unit: string; readonly count: string };
   readonly slow?: { readonly status: string; readonly elapsed: string };
   readonly action: "later" | "retry" | "dismiss" | null;
 }
@@ -635,12 +636,17 @@ export function describeUpdateCapsule(
     };
   }
   const done = machines.filter(({ status }) => status === "done").length;
+  const progress = (): UpdateCapsuleView => ({
+    tone: "default",
+    label: resolve(msg`${{ done }} of ${{ total: machines.length }} machines updated`),
+    machineProgress: {
+      unit: resolve(msg("Machines")),
+      count: `${done}/${machines.length}`,
+    },
+    action: null,
+  });
   if (machines.some(({ status }) => isActive(status))) {
-    return {
-      tone: "default",
-      label: resolve(msg`${{ done }} of ${{ total: machines.length }} updated`),
-      action: null,
-    };
+    return progress();
   }
   if (local?.status === "downloading") {
     return {
@@ -677,11 +683,7 @@ export function describeUpdateCapsule(
           : "dismiss",
     };
   }
-  return {
-    tone: "default",
-    label: resolve(msg`${{ done }} of ${{ total: machines.length }} updated`),
-    action: null,
-  };
+  return progress();
 }
 
 /** `msg()` strings: resolve them with `m` or `useMessages()` where they show. */
