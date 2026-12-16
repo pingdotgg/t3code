@@ -4825,6 +4825,72 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         assert.isFalse(yield* hasPendingBackgroundWork);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  it.effect("keeps a closed image cancelled while a persistent tool retains its turn", () =>
+    Effect.gen(function* () {
+      let turns = 0;
+      const image = {
+        type: "imageGeneration" as const,
+        id: "image-a",
+        revisedPrompt: "A friendly green tree",
+        transparentBackground: true,
+        result: "",
+      };
+      const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+        scenario: "codex-retained-cancelled-image",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              turns += 1;
+              if (turns > 1) {
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                return;
+              }
+              yield* controller.emitItem({
+                phase: "started",
+                threadId,
+                turnId,
+                item: { ...image, status: "inProgress" },
+              });
+              yield* controller.emitItem({
+                phase: "started",
+                threadId,
+                turnId,
+                item: {
+                  type: "dynamicToolCall",
+                  id: "persistent-monitor",
+                  namespace: "grok",
+                  tool: "monitor",
+                  status: "inProgress",
+                  arguments: { persistent: true, command: "tail -f" },
+                },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const statuses = () =>
+        harness
+          .turnItems()
+          .flatMap((item) =>
+            item.type === "dynamic_tool" && item.toolName === "image_gen.imagegen"
+              ? [item.status]
+              : [],
+          );
+
+      yield* thread.turn("Generate one.");
+      yield* controller.emitNotification("thread/closed", { threadId: nativeThreadId() });
+      yield* harness.awaitEventOf("background_work.updated", (e) => !e.pending);
+      yield* controller.emitItem({
+        phase: "completed",
+        threadId: nativeThreadId(),
+        turnId: "fake-codex-turn-1",
+        item: { ...image, status: "completed", savedPath: "/tmp/image-a.png" },
+      });
+      yield* thread.turn("Again.");
+      assert.deepEqual(statuses(), ["cancelled"]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("CodexAdapter background commands, Stop containment & MCP apps", () => {
