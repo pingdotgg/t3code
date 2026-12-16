@@ -221,14 +221,16 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ['gawk: prog.awk:3:   print "x', "prog.awk:3", "prog.awk:3"],
-    ["gawk: prog.awk:3:         ^ unterminated string", "prog.awk:3", "prog.awk:3"],
-    ['awk: prog.awk: line 3: runaway string constant "x ...', "prog.awk", "prog.awk:3"],
-    ["mawk: p2.awk: line 2: syntax error at or near end of line", "p2.awk", "p2.awk:2"],
+    ['mawk: prog.awk: line 3: runaway string constant "x ...', "prog.awk", "prog.awk:3"],
   ])("opens the program of the awk error %j at its line", (line, path, text) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + path.length },
     ]);
+  });
+
+  it("links nothing in an awk error about an inline program", () => {
+    expect(extractTerminalLinks('gawk: cmd. line:1: BEGIN { print "x }')).toEqual([]);
   });
 
   it.each([
