@@ -27,6 +27,7 @@ import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -58,6 +59,8 @@ import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as SpawnWorker from "./process/SpawnWorker.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
+import * as PreviewHttp from "./preview/http.ts";
+import * as ThreadBrowser from "./preview/ThreadBrowser.ts";
 import * as SpeechCleanupTagger from "./speech/cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
@@ -141,6 +144,7 @@ import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
@@ -869,7 +873,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretCheck.layer),
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
-  Layer.provideMerge(EnvironmentTheme.layer),
+  Layer.provideMerge(Layer.merge(EnvironmentTheme.layer, HomeWidgets.layer)),
   Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
@@ -984,6 +988,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(CloudHttp.layer),
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(PullRequestHttp.layer),
+      Layer.provide(PreviewHttp.layer.pipe(Layer.provide(ThreadBrowser.layer))),
       Layer.provide(ProjectHttp.layer),
       Layer.provide(speechHttpApiLayer),
       Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
@@ -1151,13 +1156,28 @@ const layerMakeServer = Layer.unwrap(
           serviceManaged: launcher.managed,
           managedPolicy: yield* ManagedPolicy.loadedPolicy(yield* ManagedPolicy.ManagedPolicy),
         });
-        yield* ownership
-          .publish(state)
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to persist server runtime state", { cause }),
-            ),
-          );
+        // A failed write must stay eligible for the next identical reachability check.
+        let published: typeof state | undefined;
+        const publish = Effect.fn("Server.publishRuntimeState")(
+          function* (next: typeof state) {
+            if (Equal.equals(published, next)) return;
+            yield* ownership.publish(next);
+            published = next;
+          },
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to persist server runtime state", { cause }),
+          ),
+        );
+        yield* publish(state);
+
+        // The CLI can read this machine's public address without creating a client session.
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        yield* reachability.tunnelChanges.pipe(
+          Stream.runForEach((connectTunnel) =>
+            publish(connectTunnel ? { ...state, connectTunnel } : state),
+          ),
+          Effect.forkScoped,
+        );
       }),
     );
     const layerTailscaleServe = config.tailscaleServeEnabled

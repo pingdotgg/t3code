@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
+  createKeybindingShortcutMatcher,
   ctrlShiftPunctuationKey,
   duplicateSymbolLetterKey,
   parseKeybindingShortcut,
@@ -20,6 +21,7 @@ import { mSource, msg, type Msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 import {
+  formatShortcutKeyParts,
   formatShortcutLabel,
   shortcutConflictKey,
   shortcutForContext,
@@ -427,21 +429,61 @@ export function commandMatchesQuery(
   return matchesSearchQuery(`${command} ${commandLabel(command, resolve)}`, query);
 }
 
+const shortcutSearchAliases = new Map([
+  ["cmd", "meta"],
+  ["command", "meta"],
+  ["⌘", "meta"],
+  ["control", "ctrl"],
+  ["⌃", "ctrl"],
+  ["option", "alt"],
+  ["⌥", "alt"],
+  ["⇧", "shift"],
+  ["escape", "esc"],
+]);
+
+function shortcutSearchToken(part: string): string {
+  const token = foldSearchText(part);
+  return shortcutSearchAliases.get(token) ?? token;
+}
+
+function shortcutMatchesQuery(
+  shortcut: KeybindingShortcut,
+  tokens: ReadonlyArray<string>,
+  platform: string,
+): boolean {
+  if (tokens.length === 0) return false;
+  const parts = [
+    ...shortcutToKeybindingParts(shortcut),
+    ...formatShortcutKeyParts(shortcut, platform),
+  ].map(shortcutSearchToken);
+  return tokens.every((token) => parts.includes(token));
+}
+
 export function filterKeybindingRows(
   rows: ReadonlyArray<KeybindingRow>,
   query: string,
   resolve: MessageResolver = mSource,
   platform = navigator.platform,
 ): ReadonlyArray<KeybindingRow> {
-  if (query.trim().length === 0) return rows;
-  const matches = (text: string) => matchesSearchQuery(text, query);
+  const textQuery = foldSearchText(query.trim());
+  if (textQuery.length === 0) return rows;
+  if (textQuery === "+") return rows.filter((row) => row.binding?.shortcut.key === "+");
+  const matches = (text: string) => foldSearchText(text).includes(textQuery);
+  const shortcutTokens = textQuery
+    .replace(/[⌘⌃⌥⇧]/g, " $& ")
+    .split(/[+\s]+/)
+    .filter(Boolean)
+    .map(shortcutSearchToken);
+  // A leading +, a doubled separator (cmd++), or a trailing + in ⌘+ denotes the key itself.
+  if (/^\+|\+\s*\+|[⌘⌃⌥⇧]\s*\+$/.test(textQuery)) shortcutTokens.push("+");
   return rows.filter((row) => {
     return (
       matches(row.command) ||
       matches(commandLabel(row.command, resolve)) ||
       matches(row.key) ||
-      // The row shows the platform label ("Ctrl+K"), not the stored "mod+k".
-      (row.binding !== null && matches(formatShortcutLabel(row.binding.shortcut, platform))) ||
+      (row.binding !== null &&
+        (matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
+          shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, platform))) ||
       matches(row.when) ||
       matches(row.source) ||
       (row.source !== "Default" && matches(resolve(KEYBINDING_SOURCE_LABELS[row.source])))
@@ -572,6 +614,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "thread.stop": msg("Thread: Stop"),
   "thread.previous": msg("Thread: Previous"),
   "thread.next": msg("Thread: Next"),
+  "thread.toggleRead": msg("Thread: Toggle Read/Unread"),
   "thread.settle": msg("Thread: Settle"),
   "thread.pin": msg("Thread: Pin"),
   "thread.popout": msg("Thread: Pop Out into Window"),
@@ -692,14 +735,14 @@ export function keybindingFromKeyboardEvent(
     readonly layoutCharacter?: boolean;
   },
 ): string | null {
+  // AltGr text can look like a plain letter or Ctrl+Alt chord that will never match this press.
+  if (createKeybindingShortcutMatcher(event, platform).keys.size === 0) return null;
   const key = options?.layoutCharacter
     ? recordedLayoutShortcutKey(event, platform)
     : shortcutKeyFromEvent(event, platform);
-  // Matching resolves a dead letter key (US Mac Option+E) to its letter, except under AltGr off macOS.
+  // Matching resolves a dead letter key (US Mac Option+E) to its letter.
   const deadLetter =
-    key === "dead" &&
-    (event.altKey || event.metaKey || event.ctrlKey) &&
-    (isMacPlatform(platform) || !event.getModifierState?.("AltGraph"))
+    key === "dead" && (event.altKey || event.metaKey || event.ctrlKey)
       ? event.code.match(/^Key([A-Z])$/)?.[1]
       : undefined;
   const keyToken = normalizeShortcutKeyToken(deadLetter ?? key);
