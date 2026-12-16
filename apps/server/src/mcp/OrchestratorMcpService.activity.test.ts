@@ -630,6 +630,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           toolOutput: {
             webhookUrl: `https://relay.test/v1/hooks/0123456789abcdef/task-1/${webhookToken}`,
             path: `/api/hooks/task-1/${webhookToken}`,
+            escaped: "/api/hooks/task-2/example".replaceAll("/", "\\/"),
+            encoded: "/api/hooks/task-3/%41bc%44?test=1",
           },
         }),
       ];
@@ -747,6 +749,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         const webhookToolText = webhookTool.items[0]?.text ?? "";
         expect(webhookToolText).toContain("/v1/hooks/0123456789abcdef/task-1/[withheld]");
         expect(webhookToolText).toContain("/api/hooks/task-1/[withheld]");
+        expect(webhookToolText).toContain("task-2\\\\/[withheld]");
+        expect(webhookToolText).toContain("/api/hooks/task-3/[withheld]?test=1");
         expect(webhookToolText).not.toContain(webhookToken);
         expect(webhookToolText).not.toContain('"s3"');
         expect(webhookToolText).not.toContain('\n  "');
