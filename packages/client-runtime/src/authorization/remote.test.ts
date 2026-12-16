@@ -332,4 +332,37 @@ describe("remote environment authorization", () => {
       expect(yield* Fiber.join(fiber)).toMatchObject({ environmentId: "environment-remote" });
     }),
   );
+
+  it.effect("hedges a hung DPoP ticket request with a fresh proof", () =>
+    Effect.gen(function* () {
+      const attempts: Array<{
+        readonly headers: HeadersInit | undefined;
+        readonly resolve: (response: Response) => void;
+      }> = [];
+      const fetchFn = ((_input, init) =>
+        new Promise<Response>((resolve) => {
+          attempts.push({ headers: init?.headers, resolve });
+        })) satisfies typeof fetch;
+      let proofCount = 0;
+      const fiber = yield* resolveRemoteDpopWebSocketConnectionUrl({
+        wsBaseUrl: "wss://remote.example.com/",
+        httpBaseUrl: "https://remote.example.com/",
+        accessToken: "dpop-access-token",
+        createProof: () => Effect.succeed(`proof-${++proofCount}`),
+      }).pipe(provideRemoteHttp(fetchFn), Effect.forkChild({ startImmediately: true }));
+
+      yield* TestClock.adjust(Duration.millis(1_999));
+      expect(attempts).toHaveLength(1);
+      yield* TestClock.adjust(Duration.millis(1));
+      expect(attempts).toHaveLength(2);
+      expect(attempts[1]?.headers).toEqual(expect.objectContaining({ dpop: "proof-2" }));
+
+      attempts[1]?.resolve(
+        Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+      );
+      const url = new URL(yield* Fiber.join(fiber));
+      expect(url.searchParams.get("wsTicket")).toBe("ws-ticket");
+      expect(url.searchParams.get("dpop")).toBe("proof-3");
+    }),
+  );
 });
