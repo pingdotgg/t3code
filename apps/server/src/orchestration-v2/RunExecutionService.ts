@@ -2027,8 +2027,9 @@ export const layer: Layer.Layer<
               : {}),
           });
           if (
-            event.type === "turn.terminal" ||
-            (event.type === "turn_item.updated" && event.turnItem.type === "error")
+            (event.type === "turn.terminal" ||
+              (event.type === "turn_item.updated" && event.turnItem.type === "error")) &&
+            input.session.isUsageLoginCurrent?.() !== false
           ) {
             for (const { event: stored } of storedEvents) {
               if (stored.type === "turn-item.updated" && stored.payload.type === "error") {

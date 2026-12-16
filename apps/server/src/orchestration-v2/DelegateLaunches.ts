@@ -7,7 +7,11 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import { type UsageReport, usageReports } from "@t3tools/provider-core/server/usageLimits";
+import {
+  type UsageReport,
+  usageReports,
+  workspaceUsage,
+} from "@t3tools/provider-core/server/usageLimits";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -377,7 +381,8 @@ const make = Effect.gen(function* () {
       if (report.driver === "opencode" && usageLimits) {
         // A Console budget can cover several upstreams, or selected models on each.
         const pools = new Map<string, ServerProviderUsageWindow[]>();
-        pools.set(launchKey(key, "opencode-go/"), []);
+        const go = launchKey(key, "opencode-go/");
+        pools.set(go, []);
         const held = new Map<string, QuotaHold>();
         // A workspace switch can remove coverage for an entire upstream.
         for (const [pool, account] of accounts) {
@@ -407,7 +412,9 @@ const make = Effect.gen(function* () {
           }
         }
         for (const [pool, windows] of pools) {
-          latest.set(pool, [{ ...report, usageLimits: { ...usageLimits, windows } }]);
+          const source =
+            pool === go ? usageLimits : (workspaceUsage.get(usageLimits) ?? usageLimits);
+          latest.set(pool, [{ ...report, usageLimits: { ...source, windows } }]);
         }
       } else {
         const reports = latest.get(key);

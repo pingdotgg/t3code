@@ -58,6 +58,8 @@ const probes = new WeakMap<
   ServerProviderUsageLimits | null
 >();
 const updateTimes = new WeakMap<ServerProviderUsageWindow, string>();
+// A fallback credential can report its own limits after a workspace confirmed no budgets.
+export const workspaceUsage = new WeakMap<ServerProviderUsageLimits, ServerProviderUsageLimits>();
 
 export type UsageReport = ServerProvider & { readonly partial?: boolean };
 
