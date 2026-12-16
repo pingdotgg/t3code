@@ -1,4 +1,3 @@
-import { toTsv } from "@betteroffice/xlsx/headless";
 import { isCompoundOfficeFile } from "./officeEncryptedStreams";
 import { previewUnlock } from "./previewUnlock";
 import { boundedArchive, prepareOffice } from "./officeArchive";
@@ -61,6 +60,7 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
           isFormula: signedColumns?.includes(column) ?? false,
         }));
       });
+      const { toTsv } = await import("@betteroffice/xlsx/headless");
       reply({ type: "sheet-copy", sheet: input.sheet, text: toTsv(cells) });
       return;
     }
