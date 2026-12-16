@@ -24,7 +24,7 @@ const MAX_ZOOM = 8;
 
 // Subtract the caption strip, matching dialog CSS's --native-titlebar-height.
 function readViewerSize(view: Window) {
-  return { width: view.innerWidth, height: view.innerHeight - windowControlsOverlayHeight() };
+  return { width: view.innerWidth, height: view.innerHeight - windowControlsOverlayHeight(view) };
 }
 
 const viewerSizes = new WeakMap<Window, ReturnType<typeof readViewerSize>>();
@@ -41,7 +41,7 @@ function getViewerSize(view: Window) {
 function subscribeViewerSize(view: Window, onChange: () => void) {
   view.addEventListener("resize", onChange);
   // Fullscreen caption-strip changes may not emit resize.
-  const stopOverlayListener = onWindowControlsOverlayGeometryChange(onChange);
+  const stopOverlayListener = onWindowControlsOverlayGeometryChange(onChange, view);
   return () => {
     view.removeEventListener("resize", onChange);
     stopOverlayListener();
