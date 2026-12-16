@@ -217,6 +217,9 @@ const make = () => {
         detached = { ...detached, owner: { ...detached.owner, ...update } };
         publish();
       }),
+    /** The detached dictation of `key` is still recording, so its returning composer takes it. */
+    recordingDetached: (key: string) =>
+      Effect.sync(() => detached?.owner.key === key && detached.owner.voice === "recording"),
     /** Ends the detached dictation of `key`. */
     endDetached: (key: string) =>
       Effect.sync(() => {

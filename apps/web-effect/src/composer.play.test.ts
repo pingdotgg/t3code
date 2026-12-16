@@ -21,6 +21,7 @@ import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -747,6 +748,64 @@ it.effect(
             stop: Effect.succeed("transcribed instead"),
             stopRecording: Effect.succeed(new Uint8Array(4 * 16_000)),
           },
+        }),
+      ),
+    ),
+);
+
+let held: Deferred.Deferred<void> | null = null;
+
+it.effect(
+  "a raw recording stopped from the indicator just as its composer came back attaches once and leaves the mic idle, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1_765_000_000_000);
+      yield* chooseEnvironmentVoice;
+      yield* Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (core) =>
+        core.updateDevicePreferences({ voiceRawAudio: true }),
+      );
+      const indicator = Locator.attr("data-voice-owner-indicator", "");
+      const play = yield* HtmlPlay.make(DraftComposerPage, { shown: true });
+      yield* play.click(HtmlLocator.role("button", { name: "Record audio" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
+
+      play.root.setProps({ shown: false });
+      yield* play.expect(indicator).toExist();
+      // The returning composer's draft load is still in flight when the indicator stops it.
+      const loaded = Deferred.makeUnsafe<void>();
+      held = loaded;
+      play.root.setProps({ shown: true });
+      yield* play.click(
+        Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })),
+      );
+      held = null;
+      Deferred.doneUnsafe(loaded, Exit.void);
+      yield* play.expect(indicator).toBeAbsent();
+      yield* play.expect(HtmlLocator.role("button", { name: "Record audio" })).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toBeAbsent();
+      yield* TestClock.adjust("5 seconds");
+      const stored = Option.getOrNull(
+        yield* Effect.flatMap(ComposerApi.ComposerApi, (api) => api.loadDraft("draft:draft-1")),
+      );
+      assert.match(stored?.text ?? "", /^\[Voice\]\(t3-context:/);
+      assert.strictEqual(stored?.attachments.length, 1);
+    }).pipe(
+      Effect.provide(
+        composerLayers({
+          catalog: {
+            ...ComposerApiFixtures.MEMORY_COMPOSER_CATALOG,
+            providers: ComposerApiFixtures.MEMORY_COMPOSER_CATALOG.providers.map((provider) => ({
+              ...provider,
+              models: provider.models.map((model) => ({ ...model, supportsAudioInput: true })),
+            })),
+          },
+          voice: {
+            stop: Effect.succeed("transcribed instead"),
+            stopRecording: Effect.succeed(new Uint8Array(4 * 16_000)),
+          },
+          beforeLoadDraft: Effect.suspend(() =>
+            held === null ? Effect.void : Deferred.await(held),
+          ),
         }),
       ),
     ),

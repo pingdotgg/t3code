@@ -7790,14 +7790,18 @@ const voiceDraftMessages = (key: string) =>
                 ComposerMessage.ReceivedVoiceRecording({ file: delivery.file }),
               );
             case "Adopt":
-              return Effect.map(api.loadDraft(key), (draft) =>
-                ComposerMessage.AdoptedVoice({
+              return Effect.gen(function* () {
+                const draft = yield* api.loadDraft(key);
+                // The indicator may have stopped it while the draft loaded.
+                if (!(yield* owners.recordingDetached(key))) return null;
+                return ComposerMessage.AdoptedVoice({
                   draftHadText: Option.exists(draft, (saved) => saved.text.trim().length > 0),
                   raw: delivery.raw,
-                }),
-              );
+                });
+              });
           }
         }),
+        Stream.filter((message) => message !== null),
       );
     }),
   );
@@ -9848,10 +9852,14 @@ export const ComposerNoDeps = ComposerDef.make({
             voiceDraftHadText: draftHadText,
           })
         : $.model,
-    // The indicator stopped this draft's recording while its composer was away.
+    // The indicator stopped this draft's recording while its composer was away, or before the
+    // composer that came back claimed it.
     ReceivedVoiceRecording: ($, { file }) => {
       const { fields, uploads } = intake($, messagesFor($.reads.i18n.locale), [file]);
-      return $.evolve(fields).run(...uploads);
+      return $.evolve({
+        ...fields,
+        ...($.model.voice === "recording" && $.model.voiceRaw ? VOICE_IDLE : {}),
+      }).run(...uploads);
     },
     ReceivedVoiceTranscript: ($, { text, target }) => receiveVoiceTranscript($, text, target),
     ChangedVoiceBusyElsewhere: ($, { busy }) =>

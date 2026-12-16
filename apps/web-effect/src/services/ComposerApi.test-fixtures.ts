@@ -115,6 +115,8 @@ export interface ComposerApiMemoryOptions {
   readonly feedback?: Effect.Effect<string, ComposerRequestError>;
   /** Dictation in place of the microphone and transcriber, which tests never touch. */
   readonly voice?: Partial<ComposerApi["Service"]["voice"]>;
+  /** Runs before each draft load, so a test can hold one in flight. */
+  readonly beforeLoadDraft?: Effect.Effect<void>;
 }
 
 export const makeMemory = (options?: ComposerApiMemoryOptions) =>
@@ -152,7 +154,10 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
       return {
         catalog: Stream.succeed(options?.catalog ?? MEMORY_COMPOSER_CATALOG),
         loadDraft: (key) =>
-          Ref.get(drafts).pipe(Effect.map((map) => Option.fromNullishOr(map.get(key)))),
+          Effect.andThen(
+            options?.beforeLoadDraft ?? Effect.void,
+            Ref.get(drafts).pipe(Effect.map((map) => Option.fromNullishOr(map.get(key)))),
+          ),
         saveDraft: (key, draft) =>
           Ref.update(drafts, (map) => {
             const next = new Map(map);
