@@ -4679,12 +4679,12 @@ describe("PiAdapterV2", () => {
       yield* startTurn(runtime, providerThread);
       yield* fake.takeRequest("prompt");
       yield* fake.emit({ type: "agent_start" });
-      const patch = "--- a.ts\n+++ a.ts\n@@ -1 +1 @@\n-old\n+new\n";
+      const patch = "--- @a.ts\n+++ @a.ts\n@@ -1 +1 @@\n-old\n+new\n";
       yield* fake.emit({
         type: "tool_execution_start",
         toolCallId: "call_edit",
         toolName: "edit",
-        args: { path: "a.ts", edits: [{ oldText: "old", newText: "new" }] },
+        args: { path: "@a.ts", edits: [{ oldText: "old", newText: "new" }] },
       });
       yield* fake.emit({
         type: "tool_execution_end",
@@ -4692,7 +4692,7 @@ describe("PiAdapterV2", () => {
         toolName: "edit",
         isError: false,
         result: {
-          content: [{ type: "text", text: "Successfully replaced 1 block(s) in a.ts." }],
+          content: [{ type: "text", text: "Successfully replaced 1 block(s) in @a.ts." }],
           details: { diff: "-1 old\n+1 new", patch, firstChangedLine: 1 },
         },
       });
@@ -4706,21 +4706,21 @@ describe("PiAdapterV2", () => {
         edit.type === "turn_item.updated" &&
           edit.turnItem.type === "file_change" &&
           edit.turnItem.fileName === "a.ts" &&
-          edit.turnItem.diffStr === patch,
+          edit.turnItem.diffStr === "--- a.ts\n+++ a.ts\n@@ -1 +1 @@\n-old\n+new\n",
       );
 
       yield* fake.emit({
         type: "tool_execution_start",
         toolCallId: "call_write",
         toolName: "write",
-        args: { path: "b.ts", content: "export {};\n" },
+        args: { path: "@@b.ts", content: "export {};\n" },
       });
       yield* fake.emit({
         type: "tool_execution_end",
         toolCallId: "call_write",
         toolName: "write",
         isError: false,
-        result: { content: [{ type: "text", text: "Successfully wrote to b.ts" }] },
+        result: { content: [{ type: "text", text: "Successfully wrote to @@b.ts" }] },
       });
       const write = yield* takeEvent(
         (event) =>
@@ -4731,7 +4731,7 @@ describe("PiAdapterV2", () => {
       assert.isTrue(
         write.type === "turn_item.updated" &&
           write.turnItem.type === "file_change" &&
-          write.turnItem.fileName === "b.ts" &&
+          write.turnItem.fileName === "@b.ts" &&
           write.turnItem.newStr === "export {};\n",
       );
 
