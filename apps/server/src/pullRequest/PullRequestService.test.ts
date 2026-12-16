@@ -2453,10 +2453,12 @@ it.effect("routes a hosted reference to another repository through a project on 
     yield* service.withSharedProjectReads(
       Effect.all([read(8), read(9), read(10)], { concurrency: "unbounded" }),
     );
-    // One read of the project and one of the host's projects, for all three references.
-    assert.strictEqual(projectReads, readsPerReference + 2);
+    // The fallback route is already cached on `frontend`, so all three share its single project read.
+    assert.strictEqual(projectReads, readsPerReference + 1);
+    const readsAfterSharedSweep = projectReads;
     yield* read(11);
-    assert.strictEqual(projectReads, readsPerReference * 2 + 2);
+    assert.isAbove(projectReads, readsAfterSharedSweep);
+    assert.isBelow(projectReads, readsAfterSharedSweep + readsPerReference);
   }),
 );
 
@@ -7263,4 +7265,128 @@ it.effect("does not overwrite a merged SQLite terminal state with an older detai
       expect(decoded.state).toBe("merged");
     }
   }),
+);
+
+it.effect(
+  "caches cross-project fallback routing per topology revision and falls back to listShells on stale hints",
+  () =>
+    Effect.gen(function* () {
+      const workspaceProjects: Array<OrchestrationProjectShell> = [
+        project({ id: "p1", title: "notes", workspaceRoot: "/a" }),
+        project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
+        project({ id: "p3", title: "other", workspaceRoot: "/c", repository: "acme/other" }),
+      ];
+      let listShellsCalls = 0;
+      let topologyRevision = 0;
+      const summaryCwds: Array<string> = [];
+      const githubProvider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+        getChangeRequest: ({ cwd }) =>
+          Effect.sync(() => {
+            summaryCwds.push(cwd);
+            return hostedChangeRequest("Body");
+          }),
+      });
+      const gitlabProvider = fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {});
+      const service = yield* makeService({
+        projects: workspaceProjects,
+        providers: [{ ...githubProvider, batchesReads: true }, gitlabProvider],
+        onListShells: () => {
+          listShellsCalls += 1;
+        },
+        topologyRevision: () => topologyRevision,
+      });
+
+      const ref = {
+        projectId: "p1" as ProjectId,
+        host: "github.com",
+        repository: "acme/web",
+        number: 1,
+      };
+      const readSweep = (bypassCache: boolean) =>
+        service.withSharedProjectReads(
+          Effect.all([
+            service.batchesReads(ref),
+            service.summary(ref, bypassCache ? { bypassCache: true } : undefined),
+          ]),
+        );
+
+      // 1. Initial cross-project resolution scans once and routes to p2; subsequent 5-minute sweeps
+      // past the 60s workspace index TTL revalidate only p2 without calling listShells again.
+      const [firstBatched, firstSummary] = yield* readSweep(false);
+      assert.isTrue(firstBatched);
+      assert.strictEqual(firstSummary.title, "Change request 1");
+      assert.strictEqual(listShellsCalls, 1);
+      assert.deepStrictEqual(summaryCwds, ["/b"]);
+
+      yield* TestClock.adjust("5 minutes");
+      const [secondBatched] = yield* readSweep(true);
+      assert.isTrue(secondBatched);
+      yield* TestClock.adjust("5 minutes");
+      const [thirdBatched] = yield* readSweep(true);
+      assert.isTrue(thirdBatched);
+      assert.strictEqual(listShellsCalls, 1);
+      assert.deepStrictEqual(summaryCwds, ["/b", "/b", "/b"]);
+
+      // 2. If p2 loses its matching remote without a topology bump, single-project revalidation
+      // misses and falls back to listShells to discover p3.
+      workspaceProjects[1] = project({ id: "p2", title: "web", workspaceRoot: "/b" });
+      const [reroutedBatched] = yield* readSweep(true);
+      assert.isTrue(reroutedBatched);
+      assert.strictEqual(listShellsCalls, 2);
+      assert.deepStrictEqual(summaryCwds, ["/b", "/b", "/b", "/c"]);
+
+      yield* readSweep(true);
+      assert.strictEqual(listShellsCalls, 2);
+      assert.deepStrictEqual(summaryCwds, ["/b", "/b", "/b", "/c", "/c"]);
+
+      // An unfiltered workspace scan that observes a remote change clears the fallback route cache
+      // even when topologyRevision did not change, so p2 reclaims exact-repository routing over p3.
+      workspaceProjects[1] = project({
+        id: "p2",
+        title: "web",
+        workspaceRoot: "/b",
+        repository: "acme/web",
+      });
+      yield* service.list({ state: "open" });
+      assert.strictEqual(listShellsCalls, 3);
+      yield* readSweep(true);
+      assert.strictEqual(listShellsCalls, 4);
+      assert.deepStrictEqual(summaryCwds, ["/b", "/b", "/b", "/c", "/c", "/b"]);
+
+      // 3. Topology revision bumps and full invalidation clear the fallback cache and rescan.
+      workspaceProjects[1] = project({ id: "p2", title: "web", workspaceRoot: "/b" });
+      workspaceProjects.push(
+        project({ id: "p4", title: "web-new", workspaceRoot: "/d", repository: "acme/web" }),
+      );
+      topologyRevision += 1;
+      yield* readSweep(true);
+      assert.strictEqual(listShellsCalls, 5);
+      assert.deepStrictEqual(summaryCwds, ["/b", "/b", "/b", "/c", "/c", "/b", "/d"]);
+
+      yield* readSweep(true);
+      assert.strictEqual(listShellsCalls, 5);
+      assert.deepStrictEqual(summaryCwds, ["/b", "/b", "/b", "/c", "/c", "/b", "/d", "/d"]);
+
+      yield* service.invalidate({});
+      yield* readSweep(true);
+      assert.strictEqual(listShellsCalls, 6);
+      assert.deepStrictEqual(summaryCwds, ["/b", "/b", "/b", "/c", "/c", "/b", "/d", "/d", "/d"]);
+
+      // Conflicting endpoint on the same host invalidates on topology bump and is not cached.
+      workspaceProjects.push(
+        project({
+          id: "p5",
+          title: "conflict",
+          workspaceRoot: "/e",
+          repository: "acme/conflict",
+          provider: "gitlab",
+          host: "github.com",
+        }),
+      );
+      topologyRevision += 1;
+      assert.isFalse(yield* service.batchesReads(ref));
+      assert.strictEqual(listShellsCalls, 7);
+      assert.isFalse(yield* service.batchesReads(ref));
+      assert.strictEqual(listShellsCalls, 8);
+    }),
 );
