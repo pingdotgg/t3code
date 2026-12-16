@@ -11,6 +11,10 @@ import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import { LINEAR_AGENT_HOOK_PREFIX } from "@t3tools/contracts";
+
+import * as LinearAgentIngress from "../linearAgent/LinearAgentIngress.ts";
+import * as LinearAgentService from "../linearAgent/LinearAgentService.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Workflows from "../workflows/Workflows.ts";
@@ -42,6 +46,8 @@ export const layer = HttpApiBuilder.group(
     const relayDeliveryProof = yield* RelayDeliveryProof.RelayDeliveryProof;
     const workflows = yield* Workflows.Workflows;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+    const linearIngress = yield* LinearAgentIngress.LinearAgentIngress;
+    const linearAgent = yield* LinearAgentService.LinearAgentService;
     /**
      * The endpoint is raw so the signature is checked over the exact body
      * bytes; the service checks the token and signature.
@@ -103,6 +109,30 @@ export const layer = HttpApiBuilder.group(
       const relayParent = Option.isSome(relay)
         ? HttpTraceContext.fromHeaders(request.headers)
         : Option.none<Tracer.ExternalSpan>();
+      if (params.hookId === LINEAR_AGENT_HOOK_PREFIX) {
+        if (LinearAgentService.policyBlock(managedPolicy) !== null) {
+          return json(403, { error: "blocked_by_policy" }, "blocked_by_policy");
+        }
+        // The ack waits only for verification and the durable store, never for Linear's API.
+        const outcome = yield* linearIngress.deliver({
+          pathToken: params.token,
+          headers,
+          body: body.value,
+        });
+        switch (outcome) {
+          case "accepted":
+            yield* linearAgent.recordDelivery;
+            return json(200, { status: "accepted" }, "accepted");
+          case "duplicate":
+            return json(200, { status: "duplicate" }, "duplicate");
+          case "not_found":
+            return json(404, { error: "hook_not_found" }, "not_found");
+          case "unauthorized":
+          case "stale":
+          case "invalid":
+            return json(401, { error: "unauthorized" }, outcome);
+        }
+      }
       if (params.hookId.startsWith(Workflows.HOOK_PREFIX)) {
         if (ManagedPolicy.deniedBy(managedPolicy, "webhookTasks") !== undefined) {
           return json(403, { error: "blocked_by_policy" }, "blocked_by_policy");

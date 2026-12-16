@@ -19,6 +19,7 @@ import {
   EnvironmentId,
   ScheduledTaskWebhookDeliveryId,
   ScheduledTaskError,
+  type ManagedPolicyDocument,
 } from "@t3tools/contracts";
 import {
   ScheduledTaskService,
@@ -31,6 +32,8 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as RelayDeliveryProof from "./RelayDeliveryProof.ts";
 import { WEBHOOK_MAX_BODY_BYTES } from "./webhookRoute.ts";
 import * as WebhookRoute from "./webhookRoute.ts";
+import * as LinearAgentIngress from "../linearAgent/LinearAgentIngress.ts";
+import * as LinearAgentService from "../linearAgent/LinearAgentService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 
@@ -91,13 +94,25 @@ const handlerFor = (
     request: WebhookTriggerRequest,
   ) => Effect.Effect<WebhookTriggerResult, ScheduledTaskError>,
   secrets: ReadonlyMap<string, string> = linkedSecrets,
+  linear: {
+    readonly outcome?: LinearAgentIngress.IngressOutcome;
+    readonly policy?: ManagedPolicyDocument;
+  } = {},
 ) =>
   HttpRouter.toWebHandler(
     HttpApiBuilder.layer(WebhookTestApi).pipe(
       Layer.provide(WebhookRoute.layer),
       Layer.provide(RelayDeliveryProof.layer),
       Layer.provide(Layer.mock(ScheduledTaskService)({ triggerWebhook: trigger })),
-      Layer.provide([hooks, ManagedPolicy.layerTest()]),
+      Layer.provide([hooks, ManagedPolicy.layerTest(linear.policy)]),
+      Layer.provide(
+        Layer.mock(LinearAgentIngress.LinearAgentIngress)({
+          deliver: () => Effect.succeed(linear.outcome ?? "accepted"),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(LinearAgentService.LinearAgentService)({ recordDelivery: Effect.void }),
+      ),
       Layer.provide(
         Layer.mock(ServerSecretStore.ServerSecretStore)({
           get: (name) =>
@@ -131,6 +146,41 @@ const post = (
 ) => new Request(`http://env.local${path}`, { method: "POST", body, headers });
 
 describe("webhook route", () => {
+  it.live("a Linear agent delivery maps the ingress outcome and honors managed policy", () =>
+    Effect.gen(function* () {
+      const never = () => Effect.succeed({ _tag: "not_found" } as const);
+      const statusFor = (
+        outcome: LinearAgentIngress.IngressOutcome,
+        policy?: ManagedPolicyDocument,
+      ) =>
+        Effect.gen(function* () {
+          const { handler, dispose } = handlerFor(never, linkedSecrets, {
+            outcome,
+            ...(policy === undefined ? {} : { policy }),
+          });
+          const response = yield* Effect.promise(() =>
+            handler(post("/api/hooks/linear-agent/tok", "{}")),
+          );
+          yield* Effect.promise(dispose);
+          return response.status;
+        });
+      const outcomes: ReadonlyArray<[LinearAgentIngress.IngressOutcome, number]> = [
+        ["accepted", 200],
+        ["duplicate", 200],
+        ["unauthorized", 401],
+        ["stale", 401],
+        ["invalid", 401],
+        ["not_found", 404],
+      ];
+      for (const [outcome, status] of outcomes) expect(yield* statusFor(outcome)).toBe(status);
+      for (const limits of [{ linearAgent: false }, { connect: false }, { webhookTasks: false }]) {
+        expect(
+          yield* statusFor("accepted", { schemaVersion: 1, organization: "Acme", limits }),
+        ).toBe(403);
+      }
+    }),
+  );
+
   it.live("a workflow's hook starts a run and never reaches the scheduled tasks", () =>
     Effect.gen(function* () {
       let tasks = 0;

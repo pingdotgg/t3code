@@ -1714,6 +1714,18 @@ export const ServerSettings = Schema.Struct({
   reviewGuidesEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Off lists only standalone trackers (Linear) on the Issues page; git hosts are not read. */
   gitHostIssuesEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** How the outside world reaches this host. Shared with the public-access work; keep the shape. */
+  publicAccess: Schema.Struct({
+    /** The origin other machines reach this host at. No path, query or fragment. */
+    url: Schema.optionalKey(TrimmedString),
+    tunnel: Schema.optionalKey(
+      Schema.Struct({
+        provider: Schema.Literals(["tailscale-funnel", "zrok", "ngrok", "cloudflared"]),
+        name: Schema.optionalKey(TrimmedString),
+        port: Schema.optionalKey(Schema.Int),
+      }),
+    ),
+  }).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Branch name template per tracker kind for launches from an issue; empty uses the default. */
   issueBranchTemplates: Schema.Record(Schema.String, TrimmedString).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
@@ -2393,6 +2405,19 @@ export const ServerSettingsPatch = Schema.Struct({
   reviewGuidesEnabled: Schema.optionalKey(Schema.Boolean),
   gitHostIssuesEnabled: Schema.optionalKey(Schema.Boolean),
   issueBranchTemplates: Schema.optionalKey(Schema.Record(Schema.String, TrimmedString)),
+  publicAccess: Schema.optionalKey(
+    Schema.Struct({
+      /** The origin other machines reach this host at. No path, query or fragment. */
+      url: Schema.optionalKey(TrimmedString),
+      tunnel: Schema.optionalKey(
+        Schema.Struct({
+          provider: Schema.Literals(["tailscale-funnel", "zrok", "ngrok", "cloudflared"]),
+          name: Schema.optionalKey(TrimmedString),
+          port: Schema.optionalKey(Schema.Int),
+        }),
+      ),
+    }),
+  ),
   reviewGuideModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   reviewGuideInstructions: Schema.optionalKey(TrimmedString),
   pullRequestMergeMethod: Schema.optionalKey(Schema.NullOr(PullRequestMergeMethod)),

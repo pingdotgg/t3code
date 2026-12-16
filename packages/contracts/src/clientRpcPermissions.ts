@@ -89,6 +89,16 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
+  // The Linear agent's credentials and routing are settings; a test starts an agent run.
+  [WS_METHODS.linearAgentSaveApp]: AuthSettingsWriteScope,
+  [WS_METHODS.linearAgentCheckPublicUrl]: AuthSettingsWriteScope,
+  [WS_METHODS.linearAgentStartInstall]: AuthSettingsWriteScope,
+  [WS_METHODS.linearAgentDisconnectWorkspace]: AuthSettingsWriteScope,
+  [WS_METHODS.linearAgentRemove]: AuthSettingsWriteScope,
+  [WS_METHODS.linearAgentSetEnabled]: AuthSettingsWriteScope,
+  [WS_METHODS.linearAgentListTeams]: AuthSettingsWriteScope,
+  [WS_METHODS.linearAgentSaveRoute]: AuthSettingsWriteScope,
+  [WS_METHODS.linearAgentStartTest]: AuthOrchestrationOperateScope,
   [WS_METHODS.pipelinesUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.pipelinesDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.pipelineRunsStart]: AuthOrchestrationOperateScope,
@@ -126,6 +136,15 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
+// Routing (runtime mode, allowed users), the master switch, the app credentials and a test decide
+// what runs on this host when Linear calls: settings that run code, as a project script is.
+const LINEAR_AGENT_RUNS_CODE: ReadonlySet<string> = new Set([
+  WS_METHODS.linearAgentSaveApp,
+  WS_METHODS.linearAgentSetEnabled,
+  WS_METHODS.linearAgentSaveRoute,
+  WS_METHODS.linearAgentStartTest,
+]);
+
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
@@ -158,6 +177,9 @@ export function clientRpcRequiredScopes(
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  }
+  if (LINEAR_AGENT_RUNS_CODE.has(method)) {
+    return [AuthSettingsWriteScope, AuthOrchestrationOperateScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]

@@ -68,6 +68,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
+import { LinearAgentRunIndicator } from "../linearAgent/LinearAgentIndicator";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -279,6 +280,7 @@ function PipelineRunStatusBar(props: {
             {needsYou?.text ?? statusLabel}
           </span>
         </p>
+        <LinearAgentRunIndicator environmentId={environmentId} runId={run.id} />
         {needsYouThreadId !== null && needsYou !== null ? (
           <Button size="xs" variant="outline" onClick={() => openThread(needsYouThreadId)}>
             <T>

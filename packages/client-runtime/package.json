@@ -15,6 +15,14 @@
       "types": "./src/searchQueryHistory.ts",
       "default": "./src/searchQueryHistory.ts"
     },
+    "./linear-agent": {
+      "types": "./src/linearAgent/atoms.ts",
+      "default": "./src/linearAgent/atoms.ts"
+    },
+    "./linear-agent/presentation": {
+      "types": "./src/linearAgent/presentation.ts",
+      "default": "./src/linearAgent/presentation.ts"
+    },
     "./issue-browse": {
       "types": "./src/issueBrowse.ts",
       "default": "./src/issueBrowse.ts"

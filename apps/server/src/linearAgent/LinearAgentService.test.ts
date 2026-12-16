@@ -1,0 +1,105 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import type { LinearAgentError, ManagedPolicyDocument } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as ServerConfig from "../config.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as LinearAgentOutbox from "./LinearAgentOutbox.ts";
+import * as LinearAgentService from "./LinearAgentService.ts";
+import { fakeApi, fakeHttp, fakeOAuth, memoryStore } from "./testKit.ts";
+
+const harness = (policy?: ManagedPolicyDocument, ping?: (nonce: string) => Response) => {
+  const http = fakeHttp(({ form, path }) =>
+    path === "/api/linear-agent/ping" && ping !== undefined
+      ? ping(form.get("nonce") ?? "")
+      : new Response(null, { status: 404 }),
+  );
+  return LinearAgentService.layer.pipe(
+    Layer.provide(LinearAgentOutbox.layer),
+    Layer.provideMerge(memoryStore),
+    Layer.provide(http.layer),
+    Layer.provide(fakeApi()),
+    Layer.provide(
+      fakeOAuth({ revoke: () => Effect.succeed(true), removeSecret: () => Effect.void }),
+    ),
+    Layer.provide(ManagedPolicy.layerTest(policy)),
+    Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+    Layer.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-linear-agent-" }).pipe(
+        Layer.provide(NodeServices.layer),
+      ),
+    ),
+  );
+};
+
+describe("LinearAgentService policy", () => {
+  it.effect.each([
+    { limits: { linearAgent: false }, code: "linear-agent" },
+    { limits: { connect: false }, code: "connect" },
+    { limits: { webhookTasks: false }, code: "webhook-tasks" },
+  ] as const)("refuses every setup mutation when the policy denies $code", ({ limits, code }) =>
+    Effect.gen(function* () {
+      const service = yield* LinearAgentService.LinearAgentService;
+      const status = yield* service.status;
+      assert.strictEqual(status.state, "blocked");
+      assert.strictEqual(status.blockedBy, "Acme");
+      assert.strictEqual(status.blockedReasonCode, code);
+      const attempts: ReadonlyArray<Effect.Effect<unknown, LinearAgentError>> = [
+        service.saveApp({ clientId: "x" }),
+        service.checkPublicUrl({ url: "https://example.com" }),
+        service.startInstall({ callback: "loopback" }),
+        service.setEnabled(true),
+        service.listTeams("org-1"),
+        service.saveRoute({} as never),
+        service.startTest({ organizationId: "org-1" }),
+      ];
+      for (const attempt of attempts) {
+        const result = yield* Effect.result(attempt);
+        assert.isTrue(result._tag === "Failure");
+        if (result._tag === "Failure") {
+          assert.strictEqual(result.failure.code, "blocked-by-policy");
+          assert.strictEqual(result.failure.message, "Blocked by Acme policy");
+        }
+      }
+      // Revoking and deleting what was stored stays possible.
+      yield* service.disconnectWorkspace("org-1");
+      yield* service.remove;
+    }).pipe(Effect.provide(harness({ schemaVersion: 1, organization: "Acme", limits }))),
+  );
+
+  it.effect("the public URL check needs this server's proof of the nonce", () =>
+    Effect.gen(function* () {
+      const service = yield* LinearAgentService.LinearAgentService;
+      const ok = yield* service.checkPublicUrl({ url: "https://j4.example.com" });
+      assert.isTrue(ok.ok);
+      assert.strictEqual(ok.failure, null);
+    }).pipe(
+      Effect.provide(
+        harness(undefined, (nonce) =>
+          Response.json({ proof: LinearAgentService.pingProof(nonce) }),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("another J4 server answering the ping is reported as another host", () =>
+    Effect.gen(function* () {
+      const service = yield* LinearAgentService.LinearAgentService;
+      const result = yield* service.checkPublicUrl({ url: "https://j4.example.com" });
+      assert.strictEqual(result.failure, "other-host");
+      const invalid = yield* service.checkPublicUrl({ url: "ftp://x" });
+      assert.strictEqual(invalid.failure, "invalid");
+    }).pipe(Effect.provide(harness(undefined, () => Response.json({ proof: "0".repeat(64) })))),
+  );
+
+  it.effect("a non-JSON answer is another host, not an unreachable one", () =>
+    Effect.gen(function* () {
+      const service = yield* LinearAgentService.LinearAgentService;
+      const result = yield* service.checkPublicUrl({ url: "https://j4.example.com" });
+      assert.strictEqual(result.failure, "other-host");
+    }).pipe(Effect.provide(harness(undefined, () => new Response("some-other-host")))),
+  );
+});

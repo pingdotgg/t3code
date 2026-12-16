@@ -1491,6 +1491,17 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("linear jira issues tracker team api key connect bind project")],
   },
   {
+    id: "linear-agent",
+    title: msg("Linear agent"),
+    to: "/settings/source-control",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "linear agent mention assign webhook public url oauth app workspace install team route set up wizard",
+      ),
+    ],
+  },
+  {
     id: "issue-branch-templates",
     title: msg("Branch names from issues"),
     to: "/settings/source-control",

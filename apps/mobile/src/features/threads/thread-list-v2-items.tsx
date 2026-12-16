@@ -158,6 +158,8 @@ import {
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
+import { LinearAgentBadge } from "../../components/LinearAgentIndicator";
+import { useLinearAgentLink } from "../../state/linearAgent";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import {
@@ -2542,7 +2544,14 @@ const ThreadListV2ThreadRow = memo(function ThreadListV2ThreadRow(props: {
     inFolder || selected ? titleColor : rowAppearance.mutedForegroundClassName,
     (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
   );
-  const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
+  const linearLink = useLinearAgentLink(
+    thread.environmentId,
+    thread.id,
+    thread.pipeline?.stepId === null ? (thread.pipeline?.runId ?? null) : null,
+  );
+  const hasTopTrailing = Boolean(
+    props.hasQueuedMessages || pinnedRow || hostPressure || linearLink,
+  );
   const runStatus = statusEntry ? (
     <ThreadRowStatus
       environmentId={thread.environmentId}
@@ -2602,6 +2611,7 @@ const ThreadListV2ThreadRow = memo(function ThreadListV2ThreadRow(props: {
       topTrailing={
         hasTopTrailing ? (
           <>
+            {linearLink ? <LinearAgentBadge link={linearLink} /> : null}
             {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
             {pinnedRow ? (
               <SymbolView
