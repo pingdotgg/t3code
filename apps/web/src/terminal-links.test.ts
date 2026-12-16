@@ -312,6 +312,8 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["    math_test.go:12: Add(1, 2) = 4; want 3", "math_test.go:12"],
     ["10:00:00 main.go:12: listening on :8080", "main.go:12"],
+    ["go.mod:4: unknown directive: bogus", "go.mod:4"],
+    ["go.work:2: unknown directive: bogus", "go.work:2"],
   ])("opens the Go file in %j at its line", (line, text) => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toEqual([
@@ -321,6 +323,7 @@ describe("extractTerminalLinks", () => {
 
   it("leaves a Go file name without a line message unlinked", () => {
     expect(extractTerminalLinks("see main.go:12 for details")).toEqual([]);
+    expect(extractTerminalLinks("see go.mod:4 for details")).toEqual([]);
   });
 
   it.each([
