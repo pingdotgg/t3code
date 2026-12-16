@@ -55,6 +55,9 @@ const bridgeError = (cause: unknown): AcpMcpOverAcpError =>
         cause,
       });
 
+const transportError = (cause: unknown) =>
+  new AcpMcpOverAcpError({ message: "MCP transport failed.", cause });
+
 const asEnvelope = (value: unknown): JsonRpcEnvelope | null =>
   typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as JsonRpcEnvelope)
@@ -155,7 +158,11 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
       connection.protocolVersion === null ? connection.mutex.withPermits(1)(effect) : effect,
     );
 
-  const post = Effect.fnUntraced(function* (message: unknown, headers: Record<string, string>) {
+  const post = Effect.fnUntraced(function* (
+    message: unknown,
+    headers: Record<string, string>,
+    onError: typeof bridgeError = bridgeError,
+  ) {
     const body = JSON.stringify(message);
     if (Buffer.byteLength(body) > MAX_MESSAGE_BYTES) {
       return yield* new AcpMcpOverAcpError({ message: "MCP-over-ACP message exceeds 8 MiB." });
@@ -176,7 +183,7 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
           },
           body,
         }),
-      catch: bridgeError,
+      catch: onError,
     });
   });
 
@@ -244,8 +251,9 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
           "mcp-method": method,
           ...(name === undefined ? {} : { "mcp-name": name }),
         },
+        transportError,
       );
-      const reply = yield* responsePayloads(response, bridgeError).pipe(
+      const reply = yield* responsePayloads(response, transportError).pipe(
         Stream.tap((payload) => {
           if (notify === undefined || !isMcpNotification(payload) || "id" in payload)
             return Effect.void;
@@ -254,7 +262,7 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
             requestId,
             method: payload.method,
             ...(isMcpParams(payload.params) ? { params: payload.params } : {}),
-          }).pipe(Effect.mapError(bridgeError));
+          }).pipe(Effect.mapError(transportError));
         }),
         Stream.filter(
           (payload): payload is McpSchema.JsonRpcResponse =>
@@ -293,7 +301,13 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
         return Effect.void;
       }),
       () =>
-        Effect.raceAllFirst([operation, Deferred.await(callsStopped), Deferred.await(disposed)]),
+        Effect.raceAllFirst([
+          operation,
+          Deferred.await(callsStopped).pipe(
+            Effect.mapError(({ message }) => new AcpMcpOverAcpError({ code: -32800, message })),
+          ),
+          Deferred.await(disposed),
+        ]),
       () => Effect.sync(() => activeRequests.delete(requestId)),
     );
   });

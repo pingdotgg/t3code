@@ -109,19 +109,25 @@ describe("AcpMcpOverAcpBridge", () => {
     }),
   );
 
-  it.effect("preserves MCP errors from a non-2xx response", () =>
+  it.effect("preserves MCP errors but keeps invalid response bodies out of ACP errors", () =>
     Effect.gen(function* () {
       const error = { code: -32602, message: "Unknown tool", data: { name: "missing" } };
+      const request = { serverId: "t3-code", requestId: "call-1", method: "tools/call" };
+      let response = Response.json(
+        { jsonrpc: "2.0", id: request.requestId, error },
+        { status: 400 },
+      );
       const bridge = yield* makeAcpMcpOverAcpBridge({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
         allocateConnectionId: Effect.die("Unexpected connection allocation"),
-        fetchImplementation: () =>
-          Promise.resolve(Response.json({ jsonrpc: "2.0", id: "call-1", error }, { status: 400 })),
+        fetchImplementation: () => Promise.resolve(response),
       });
-      expect(
-        yield* bridge.message({ serverId: "t3-code", requestId: "call-1", method: "tools/call" }),
-      ).toEqual({ error });
+      expect(yield* bridge.message(request)).toEqual({ error });
+      response = new Response("<html>proxy details</html>", { status: 502 });
+      const failure = yield* bridge.message(request).pipe(Effect.flip);
+      expect(failure.cause).toBeInstanceOf(SyntaxError);
+      expect(failure.message).toBe("MCP transport failed.");
     }),
   );
 
@@ -151,7 +157,8 @@ describe("AcpMcpOverAcpBridge", () => {
         const signal = yield* Effect.promise(() => started.promise);
         expect(yield* bridge.message(request).pipe(Effect.flip)).toMatchObject({ code: -32602 });
         yield* bridge[action];
-        yield* Fiber.join(running);
+        const failure = yield* Fiber.join(running);
+        expect(failure.code).toBe(action === "stopCalls" ? -32800 : -32002);
         expect(signal.aborted).toBe(true);
         if (action === "stopCalls") {
           expect(yield* bridge.message(request)).toEqual({ result: { tools: [] } });
