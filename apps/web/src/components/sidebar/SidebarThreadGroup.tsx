@@ -4,8 +4,11 @@ import {
   threadGroupPullRequestCount,
   threadGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
-import { resolveThreadListSnoozeGateExpiryMs } from "@t3tools/client-runtime/state/thread-list";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  hasQueuedTurnStart,
+  QUEUED_TURN_START_GRACE_MS,
+} from "@t3tools/client-runtime/state/thread-settled";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
@@ -272,26 +275,34 @@ export function SidebarThreadGroup(props: {
   const [menuOpen, setMenuOpen] = useState(false);
   // Right click opens the menu at the pointer; the ⋯ button opens it under the button.
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
-  // Read when the menu opens and advanced only when a member's queued-turn grace
-  // ends, the one clock edge that can change whether the group may snooze.
+  // Read when the menu opens and advanced only at the edges of a member's
+  // queued-turn grace, the one clock input to whether the group may snooze. The
+  // grace spans both sides of the message time, so a message dated ahead by
+  // another device's clock enters it later.
   const [snoozeGateNowMs, setSnoozeGateNowMs] = useState(0);
   const snoozeGateNow = new Date(snoozeGateNowMs).toISOString();
-  let snoozeGateOpensAt: number | null = null;
+  let snoozeGateEdgeAt: number | null = null;
   if (menuOpen && !snoozed) {
     for (const member of members) {
-      const expiryMs = resolveThreadListSnoozeGateExpiryMs(member, { now: snoozeGateNow });
-      // The grace still holds at its last millisecond, so the gate opens one after.
-      const opensAt = expiryMs === null ? null : expiryMs + 1;
-      if (opensAt === null || opensAt <= snoozeGateNowMs) continue;
-      if (snoozeGateOpensAt === null || opensAt < snoozeGateOpensAt) snoozeGateOpensAt = opensAt;
+      const messageAt = Date.parse(member.latestUserMessageAt ?? "");
+      if (Number.isNaN(messageAt)) continue;
+      if (!hasQueuedTurnStart(member, { now: member.latestUserMessageAt ?? "" })) continue;
+      // The grace holds through its last millisecond, so it ends one after.
+      for (const edgeAt of [
+        messageAt - QUEUED_TURN_START_GRACE_MS,
+        messageAt + QUEUED_TURN_START_GRACE_MS + 1,
+      ]) {
+        if (edgeAt <= snoozeGateNowMs) continue;
+        if (snoozeGateEdgeAt === null || edgeAt < snoozeGateEdgeAt) snoozeGateEdgeAt = edgeAt;
+      }
     }
   }
-  const snoozeGateOpened = useDeadlinePassed(snoozeGateOpensAt);
-  if (snoozeGateOpened && snoozeGateOpensAt !== null) {
-    const opensAt = snoozeGateOpensAt;
-    // Reading the clock in the updater moves past every grace that ended meanwhile
+  const snoozeGateEdgePassed = useDeadlinePassed(snoozeGateEdgeAt);
+  if (snoozeGateEdgePassed && snoozeGateEdgeAt !== null) {
+    const edgeAt = snoozeGateEdgeAt;
+    // Reading the clock in the updater moves past every edge that passed meanwhile
     // (e.g. across a laptop sleep) in one step.
-    setSnoozeGateNowMs(() => Math.max(Date.now(), opensAt));
+    setSnoozeGateNowMs(() => Math.max(Date.now(), edgeAt));
   }
   const prepareMenu = () => {
     const now = new Date();
