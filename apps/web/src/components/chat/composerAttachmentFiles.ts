@@ -339,6 +339,7 @@ export function shouldHandleComposerAttachmentPaste(input: {
   ) {
     return true;
   }
+  if (input.files.length === 0) return false;
   const hasImage = input.files.some(isPastedImageFile);
   if (input.plainText.length === 0) {
     return hasImage || input.files.some((file) => classifyComposerAttachmentFile(file) === "file");
