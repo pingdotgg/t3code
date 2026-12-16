@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";
 import {
+  COMPOSER_DRAFT_STORAGE_KEY,
   DraftId,
   hydrateImagesFromPersisted,
   useComposerDraftStore,
@@ -188,6 +189,49 @@ describe("durable snapshot delivery", () => {
       }
     },
   );
+
+  it("retains a capture whose save was deferred by a failed storage read", async () => {
+    using _env = setup();
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(scopeThreadRef(environmentId, ThreadId.make("existing")), "existing draft");
+    window.dispatchEvent(new Event("beforeunload"));
+    const target = scopeThreadRef(environmentId, ThreadId.make("deferred-thread"));
+    const capture = {
+      id: "12345678-1234-1234-1234-123456789abd",
+      name: "window.png",
+      mimeType: "image/png" as const,
+      sizeBytes: 68,
+      dataUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
+      source: {
+        kind: "snap-shot" as const,
+        capturedAt: "2026-09-01T00:00:00.000Z",
+        appName: "Editor",
+        windowTitle: "main.ts",
+      },
+    };
+    const acknowledgeSnapShot = vi.fn(async () => undefined);
+    const bridge = {
+      readSnapShot: async () => capture,
+      acknowledgeSnapShot,
+    } as unknown as DesktopBridge;
+    const read = storage.getItem;
+    let failNextDraftRead = true;
+    vi.spyOn(storage, "getItem").mockImplementation((key) => {
+      if (key === COMPOSER_DRAFT_STORAGE_KEY && failNextDraftRead) {
+        failNextDraftRead = false;
+        throw new Error("Storage temporarily unavailable");
+      }
+      return read(key);
+    });
+
+    await expect(deliverSnapShot(bridge, capture, () => target)).rejects.toThrow(
+      "could not be saved",
+    );
+    expect(acknowledgeSnapShot).not.toHaveBeenCalled();
+    await deliverSnapShot(bridge, capture, () => target);
+    expect(acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(capture.id);
+  });
 });
 
 describe("snapshot destination ownership", () => {

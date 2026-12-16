@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
+import { mSource } from "gt-react-native";
 import { expect, it } from "vite-plus/test";
 
 import { summarizeComposerPullRequestDetails } from "./composer-pull-request-details";
@@ -70,7 +71,7 @@ it("surfaces exact-lookup auth/transport errors while preserving matches from ot
     AsyncResult.success(detail("gitlab.com", "acme/api", 25)),
   ]);
   expect(authFailure.failureCause).not.toBeNull();
-  expect(formatEnvironmentQueryError(authFailure.failureCause!)).toBe(
+  expect(formatEnvironmentQueryError(authFailure.failureCause!, mSource)).toBe(
     "This host has no working credentials.",
   );
   expect(authFailure.details.map((entry) => entry.url)).toEqual([
@@ -99,7 +100,7 @@ it("surfaces exact-lookup transport errors when root-repository listing succeeds
   const transportFailure = summarizeComposerPullRequestDetails([
     AsyncResult.failure(Cause.fail(new Error("transport disconnected"))),
   ]);
-  expect(formatEnvironmentQueryError(transportFailure.failureCause!)).toBe(
+  expect(formatEnvironmentQueryError(transportFailure.failureCause!, mSource)).toBe(
     "transport disconnected",
   );
   expect(transportFailure.details).toEqual([]);
