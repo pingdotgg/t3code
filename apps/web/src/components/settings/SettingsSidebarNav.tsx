@@ -196,7 +196,8 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         target instanceof HTMLElement &&
         ((isSlashShortcut &&
           ((target.tagName === "INPUT" &&
-            !target.matches("[data-settings-page-search]:placeholder-shown")) ||
+            (event.key !== "/" ||
+              !target.matches("[data-settings-page-search]:placeholder-shown"))) ||
             target.tagName === "TEXTAREA" ||
             target.isContentEditable)) ||
           target.closest(
