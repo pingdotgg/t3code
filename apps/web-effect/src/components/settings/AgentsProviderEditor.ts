@@ -876,8 +876,10 @@ export const ModelsList = (
               value: draft.slug,
               onUpdate: (value) => Msg.ChangedCustomModelSlug({ value }),
               size: "sm",
+              invalid: Boolean(draft.error),
             })
-              .attr("aria-label", m(msg("Custom model slug")))
+              .attr("aria-label", m(msg("Model ID")))
+              .attr("aria-describedby", draft.error ? customModelErrorId(instanceId) : undefined)
               .attr(
                 "placeholder",
                 isProviderDriverKind(row.driver)
@@ -910,7 +912,11 @@ export const ModelsList = (
           )
       : null,
     draft?.error && row.driver !== "antigravity"
-      ? h.p.class("mt-2 text-xs text-destructive").children(draft.error)
+      ? h.p
+          .attr("id", customModelErrorId(instanceId))
+          .attr("role", "alert")
+          .class("mt-2 text-xs text-destructive")
+          .children(draft.error)
       : null,
   );
 };
@@ -1151,6 +1157,8 @@ export const AccountRow = (
 };
 
 const INSTALL_RUNNING = new Set(["downloading", "extracting", "verifying"]);
+
+const customModelErrorId = (instanceId: string) => `custom-model-error-${instanceId}`;
 
 const megabytes = (m: M, bytes: number) =>
   new Intl.NumberFormat(localeOf(m), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(

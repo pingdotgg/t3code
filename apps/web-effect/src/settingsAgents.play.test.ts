@@ -699,7 +699,7 @@ it.effect("providers: variables, custom models, terminal sign-in and usage sourc
     }
 
     yield* play.click(HtmlLocator.role("button", { name: "Add custom model" }));
-    yield* play.type(HtmlLocator.label("Custom model slug"), "gpt-5");
+    yield* play.type(HtmlLocator.label("Model ID"), "gpt-5");
     yield* play.click(
       Locator.inside(
         HtmlLocator.role("group", { name: "Add custom model" }),
@@ -708,7 +708,17 @@ it.effect("providers: variables, custom models, terminal sign-in and usage sourc
     );
     // apps/web shows the refusal under the field and drops it once the slug changes.
     yield* play.expect(Locator.text("That model is already built in.")).toExist();
-    yield* play.type(HtmlLocator.label("Custom model slug"), "gpt-5-experimental");
+    // apps/web: screen readers hear the refusal and read it as the field's description.
+    yield* play.expect(HtmlLocator.label("Model ID")).toHaveAttribute("aria-invalid", "true");
+    yield* play
+      .expect(HtmlLocator.label("Model ID"))
+      .toHaveAttribute("aria-describedby", "custom-model-error-codex");
+    yield* play
+      .expect(
+        Locator.and(HtmlLocator.role("alert"), Locator.attr("id", "custom-model-error-codex")),
+      )
+      .toExist();
+    yield* play.type(HtmlLocator.label("Model ID"), "gpt-5-experimental");
     yield* play.expect(Locator.text("That model is already built in.")).toBeAbsent();
     yield* play.click(
       Locator.inside(
