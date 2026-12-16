@@ -146,7 +146,10 @@ export function getProjectFilePickerMatches(
 
     const name = fileName(entry.path);
     const nameMatchIndices = findMatchIndices(name, queryChars);
-    const pathMatchIndices = findMatchIndices(entry.path, queryChars);
+    // The path bolds the name's match, not the first letters it finds across folder names.
+    const pathMatchIndices =
+      nameMatchIndices?.map((index) => index + entry.path.length - name.length) ??
+      findMatchIndices(entry.path, queryChars);
     matches.push({
       name,
       nameMatchIndices: nameMatchIndices ?? [],
