@@ -7,7 +7,6 @@ import * as Option from "effect/Option";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { DesktopSignInStep } from "../components/onboarding/DesktopSignInStep";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
-import { useLeaveImporterForward } from "../components/sidebar/mainAppLocation";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 
@@ -57,7 +56,6 @@ function WelcomeRouteView() {
   const isWelcomeRoute = useLocation({ select: ({ pathname }) => /^\/welcome\/?$/.test(pathname) });
   const [dismissed, setDismissed] = useState(false);
   const openNewThread = useNewThreadHandler();
-  const leaveImporterForward = useLeaveImporterForward();
   if (waitingForCatalog) return null;
   if (environmentId === null || !isWelcomeRoute || dismissed) return <NoProjectsHero />;
   return (
@@ -75,12 +73,13 @@ function WelcomeRouteView() {
         }
         onDone={async (projectRef) => {
           setDismissed(true);
-          await leaveImporterForward(async ({ replace }) => {
-            if (projectRef === undefined) return navigate({ to: "/", replace });
-            await openNewThread(projectRef, { replace }).catch(() =>
-              navigate({ to: "/", replace }),
+          if (projectRef !== undefined) {
+            await openNewThread(projectRef, { replace: true }).catch(() =>
+              navigate({ to: "/", replace: true }),
             );
-          });
+            return;
+          }
+          await navigate({ to: "/", replace: true });
         }}
       />
     </DesktopSignInStep>

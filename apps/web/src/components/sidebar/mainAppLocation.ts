@@ -35,15 +35,17 @@ export function isShellLessPage(pathname: string) {
   return SHELL_LESS_PATHS.has(pathname);
 }
 
+const isImporterPage = (pathname: string) => /^\/welcome\/?$/.test(pathname);
+
 let mainAppHref: string | null = null;
 interface AppModalReturnLocation {
   readonly href: string;
   readonly historyIndex: number;
   /** Whether the history entry is exactly `href`, so it can be stepped back to. */
   readonly isHistoryEntry: boolean;
-  /** Keys of the modal entries directly before this page, as when the importer opens from Settings. */
-  readonly precedingModalEntryKeys: readonly string[];
   readonly threadTarget: ThreadRouteTarget | null;
+  /** The project importer opened from Settings, directly over its entries. */
+  readonly isImporterOverAppModal: boolean;
 }
 // Pages a modal can return to, in history order; the last one is under the current entry. A
 // stack, because a page opened from a modal (the project importer) can be left back to that modal.
@@ -82,23 +84,44 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     const historyIndex = router.state.location.state.__TSR_index;
     // A page at or after this entry was replaced or left by going back, so it is no longer
     // under the current entry.
+    let replacedImporterOverAppModal = false;
     while ((appModalReturnLocations.at(-1)?.historyIndex ?? Number.NaN) >= historyIndex) {
-      appModalReturnLocations.pop();
+      const left = appModalReturnLocations.pop();
+      if (left?.historyIndex === historyIndex && left.isImporterOverAppModal) {
+        replacedImporterOverAppModal = true;
+      }
     }
     if (isAppModalPage(pathname)) {
       const key = router.state.location.state.__TSR_key;
       if (key) appModalEntryKeys.push(key);
       return;
     }
-    const precedingModalEntryKeys = appModalEntryKeys;
+    const isOverAppModal = appModalEntryKeys.length > 0;
     appModalEntryKeys = [];
+    const returnLocation = appModalReturnLocations.at(-1);
+    // Leaving the importer forward closes Settings too: step back to the page Settings opened
+    // over and push again, so the modal's entries are dropped as when Settings closes.
+    if (
+      replacedImporterOverAppModal &&
+      !isImporterPage(pathname) &&
+      returnLocation?.isHistoryEntry &&
+      returnLocation.historyIndex >= initialHistoryIndex
+    ) {
+      const { href } = router.state.location;
+      const unsubscribe = router.history.subscribe(() => {
+        unsubscribe();
+        void router.navigate({ href });
+      });
+      router.history.go(returnLocation.historyIndex - historyIndex);
+      return;
+    }
     const href = withoutAssistantCitationHash(router.state.location.href);
     appModalReturnLocations.push({
       href,
       historyIndex,
       isHistoryEntry: href === router.state.location.href,
-      precedingModalEntryKeys,
       threadTarget: resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}),
+      isImporterOverAppModal: isOverAppModal && isImporterPage(pathname),
     });
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
   };
@@ -153,34 +176,5 @@ export function useCloseAppModal() {
       void navigate({ href });
     });
     router.history.go(-(steps + 1));
-  };
-}
-
-/** Leaves the importer forward; one opened from a modal first steps back past that modal. */
-export function useLeaveImporterForward() {
-  const router = useRouter();
-  return (navigateForward: (options: { replace: boolean }) => Promise<unknown>) => {
-    const importer = appModalReturnLocations.at(-1);
-    const below = appModalReturnLocations.at(-2);
-    const steps = importer && below ? importer.historyIndex - below.historyIndex : Number.NaN;
-    // Negated so a missing (NaN) index keeps the plain replace.
-    if (!(
-      importer?.precedingModalEntryKeys.length &&
-      below?.isHistoryEntry &&
-      below.historyIndex >= initialHistoryIndex &&
-      steps > 0
-    )) {
-      return navigateForward({ replace: true });
-    }
-    // Push after stepping back so the modal and importer entries leave forward history. A
-    // destination equal to the page under the modal pushes nothing, so dismiss the modal too.
-    dismissAppModalEntries(importer.precedingModalEntryKeys);
-    return new Promise<unknown>((resolve) => {
-      const unsubscribe = router.history.subscribe(() => {
-        unsubscribe();
-        resolve(navigateForward({ replace: false }));
-      });
-      router.history.go(-steps);
-    });
   };
 }
