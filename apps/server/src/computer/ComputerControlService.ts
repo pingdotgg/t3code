@@ -170,6 +170,8 @@ const isHardDeniedWindow = (win: ComputerWindow): boolean => hardDenyReasonForWi
 export const checkDesktopTargetSafe = (
   liveWindows: ReadonlyArray<ComputerWindow>,
   points: ReadonlyArray<{ readonly x: number; readonly y: number }> = [],
+  // Foreground delivery raises this window before it acts, so it is checked as the front one.
+  raisedWindowId?: string,
 ): string | null => {
   const visible = liveWindows.filter(isWindowVisibleOnScreen);
   const protectedVisible = visible.filter(isHardDeniedWindow);
@@ -178,11 +180,22 @@ export const checkDesktopTargetSafe = (
   const allHaveZIndex = visible.every((win) => getWindowStackMeta(win)?.zIndex != null);
   if (allHaveZIndex) {
     const normalVisible = visible.filter(isNormalWindowLayer);
+    let raisedZ: bigint | undefined;
+    if (raisedWindowId !== undefined) {
+      for (const win of normalVisible) {
+        const z = getWindowStackMeta(win)!.zIndex!;
+        if (raisedZ === undefined || z >= raisedZ) raisedZ = z + 1n;
+      }
+    }
+    const zOf = (win: ComputerWindow): bigint =>
+      raisedZ !== undefined && win.windowId === raisedWindowId && isNormalWindowLayer(win)
+        ? raisedZ
+        : getWindowStackMeta(win)!.zIndex!;
     const frontCandidates = normalVisible.length > 0 ? normalVisible : visible;
     let frontmost: ComputerWindow | undefined;
     let frontmostZ: bigint | undefined;
     for (const win of frontCandidates) {
-      const z = getWindowStackMeta(win)!.zIndex!;
+      const z = zOf(win);
       if (frontmostZ === undefined || z > frontmostZ) {
         frontmostZ = z;
         frontmost = win;
@@ -199,7 +212,7 @@ export const checkDesktopTargetSafe = (
     }
     const protectedOverlayAbove = protectedVisible.find((win) => {
       const meta = getWindowStackMeta(win);
-      return meta !== undefined && !isNormalWindowLayer(win) && meta.zIndex! > frontmostZ!;
+      return meta !== undefined && !isNormalWindowLayer(win) && zOf(win) > frontmostZ!;
     });
     if (protectedOverlayAbove !== undefined) {
       return (
@@ -215,7 +228,7 @@ export const checkDesktopTargetSafe = (
       let topAtPointZ: bigint | undefined;
       for (const win of visible) {
         if (!boundsContainPoint(win.bounds, point)) continue;
-        const z = getWindowStackMeta(win)!.zIndex!;
+        const z = zOf(win);
         if (topAtPointZ === undefined || z > topAtPointZ) {
           topAtPointZ = z;
           topAtPoint = win;
@@ -1193,6 +1206,23 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     readonly at: number;
     readonly windows: ReadonlyArray<ComputerWindow>;
   } | null = null;
+  // The driver lists windows without bundle IDs; its app list has them, keyed by pid.
+  const bundleIdByPid = new Map<number, string>();
+  const lookedUpPids = new Set<number>();
+  const rememberBundleIds = (apps: ReadonlyArray<CuaApplication>) => {
+    for (const app of apps) {
+      if (app.pid !== undefined && app.bundleId !== undefined)
+        bundleIdByPid.set(app.pid, app.bundleId);
+    }
+  };
+  const withBundleIds = (windows: ReadonlyArray<ComputerWindow>): ReadonlyArray<ComputerWindow> =>
+    windows.map((win) => {
+      const bundleId = win.pid !== undefined ? bundleIdByPid.get(win.pid) : undefined;
+      if (win.bundleId !== undefined || bundleId === undefined) return win;
+      const meta = getWindowStackMeta(win);
+      const enriched = { ...win, bundleId };
+      return meta !== undefined ? setWindowStackMeta(enriched, meta) : enriched;
+    });
   const idempotencyCache = new Map<string, ComputerActOutput>();
   const windowSnapshotDims = new Map<
     string,
@@ -1347,7 +1377,22 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       const prevSig = cachedWindows
         ? cachedWindows.windows.map((w) => `${w.windowId}:${w.title}:${w.focused}`).join("|")
         : null;
-      const windows = yield* withDriverClient((client) => client.listWindows());
+      const listed = yield* withDriverClient((client) => client.listWindows());
+      const unseenPids = listed.flatMap((win) =>
+        win.pid !== undefined && !lookedUpPids.has(win.pid) ? [win.pid] : [],
+      );
+      if (unseenPids.length > 0) {
+        yield* withDriverClient((client) => client.listApps()).pipe(
+          Effect.tap((apps) =>
+            Effect.sync(() => {
+              rememberBundleIds(apps);
+              for (const pid of unseenPids) lookedUpPids.add(pid);
+            }),
+          ),
+          Effect.ignore,
+        );
+      }
+      const windows = withBundleIds(listed);
       cachedWindows = { at: now, windows };
       const nextSig = windows.map((w) => `${w.windowId}:${w.title}:${w.focused}`).join("|");
       if (prevSig !== null && prevSig !== nextSig) {
@@ -1385,6 +1430,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     if (rawResult._tag === "Failure") {
       return cachedApps?.apps ?? filterUserFacingApps([], windows, platform);
     }
+    rememberBundleIds(rawResult.success);
     const filtered = filterUserFacingApps(rawResult.success, windows, platform);
     cachedApps = { at: now, apps: filtered };
     return filtered;
@@ -1542,7 +1588,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
           });
         }
         if (options?.checkForegroundStack === true) {
-          const stackDeny = checkDesktopTargetSafe(liveWindows, desktopPoints);
+          const stackDeny = checkDesktopTargetSafe(liveWindows, desktopPoints, liveWin.windowId);
           if (stackDeny !== null) {
             return yield* new ComputerControlError({
               code: "policy-denied",
@@ -2617,53 +2663,6 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         () => checkAgentMayOperateSync(caller, generation),
       );
 
-      const nextRefs = new Map<
-        string,
-        typeof elementRefs extends Map<string, infer V> ? V : never
-      >();
-      const elements: ComputerElement[] = [];
-      for (const el of state.elements ?? []) {
-        const idx = Number(el.elementIndex);
-        const ref = `c-${generation}-${idx}`;
-        const elementToken =
-          typeof el.elementToken === "string" && el.elementToken.length > 0
-            ? el.elementToken
-            : undefined;
-        const bounds =
-          el.frame !== undefined
-            ? {
-                x: el.frame.x,
-                y: el.frame.y,
-                width: el.frame.w,
-                height: el.frame.h,
-              }
-            : undefined;
-        nextRefs.set(ref, {
-          generation,
-          windowId: win.windowId,
-          pid: win.pid,
-          elementIndex: idx,
-          ...(elementToken !== undefined ? { elementToken } : {}),
-          ...(bounds !== undefined
-            ? {
-                centerX: Math.round(bounds.x + bounds.width / 2),
-                centerY: Math.round(bounds.y + bounds.height / 2),
-              }
-            : {}),
-        });
-        elements.push({
-          ref,
-          role: el.role,
-          ...(el.label ? { label: el.label } : {}),
-          ...(el.value && !el.isPassword ? { value: el.value } : {}),
-          ...(bounds !== undefined ? { bounds } : {}),
-          ...(el.enabled !== undefined ? { enabled: el.enabled } : {}),
-        });
-      }
-      if (controlState.generation === generation) {
-        elementRefs = nextRefs;
-      }
-
       const img = includeImage ? state.images[0] : undefined;
       let captureDiagnostic: ComputerCaptureDiagnostic = "ok";
       let diagnosticHint: string | undefined;
@@ -2693,6 +2692,60 @@ const make = Effect.fn("ComputerControlService.make")(function* (
               "Captured frame is solid black (occluded window on uncomposited X11). Focus the window first or use a composited desktop.";
           }
         }
+      }
+
+      const originX = win.bounds?.x ?? 0;
+      const originY = win.bounds?.y ?? 0;
+      const pixelsPerPointX =
+        win.bounds !== undefined && win.bounds.width > 0 ? width / win.bounds.width : 1;
+      const pixelsPerPointY =
+        win.bounds !== undefined && win.bounds.height > 0 ? height / win.bounds.height : 1;
+      const nextRefs = new Map<
+        string,
+        typeof elementRefs extends Map<string, infer V> ? V : never
+      >();
+      const elements: ComputerElement[] = [];
+      for (const el of state.elements ?? []) {
+        const idx = Number(el.elementIndex);
+        const ref = `c-${generation}-${idx}`;
+        const elementToken =
+          typeof el.elementToken === "string" && el.elementToken.length > 0
+            ? el.elementToken
+            : undefined;
+        // Frames arrive in screen points; report them in the screenshot's pixels, like click x/y.
+        const bounds =
+          el.frame !== undefined
+            ? {
+                x: Math.round((el.frame.x - originX) * pixelsPerPointX),
+                y: Math.round((el.frame.y - originY) * pixelsPerPointY),
+                width: Math.round(el.frame.w * pixelsPerPointX),
+                height: Math.round(el.frame.h * pixelsPerPointY),
+              }
+            : undefined;
+        nextRefs.set(ref, {
+          generation,
+          windowId: win.windowId,
+          pid: win.pid,
+          elementIndex: idx,
+          ...(elementToken !== undefined ? { elementToken } : {}),
+          ...(bounds !== undefined
+            ? {
+                centerX: Math.round(bounds.x + bounds.width / 2),
+                centerY: Math.round(bounds.y + bounds.height / 2),
+              }
+            : {}),
+        });
+        elements.push({
+          ref,
+          role: el.role,
+          ...(el.label ? { label: el.label } : {}),
+          ...(el.value && !el.isPassword ? { value: el.value } : {}),
+          ...(bounds !== undefined ? { bounds } : {}),
+          ...(el.enabled !== undefined ? { enabled: el.enabled } : {}),
+        });
+      }
+      if (controlState.generation === generation) {
+        elementRefs = nextRefs;
       }
 
       const scaleFactor =
@@ -2876,14 +2929,11 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         bounds: ComputerWindow["bounds"],
       ): { readonly x: number; readonly y: number } => {
         if (bounds === undefined) return point;
+        // x/y are pixels of the last screenshot, which the driver may have scaled up or down.
         const scaleX =
-          lastSnap !== undefined && lastSnap.width > 0 && lastSnap.width > bounds.width * 1.1
-            ? bounds.width / lastSnap.width
-            : 1;
+          lastSnap !== undefined && lastSnap.width > 0 ? bounds.width / lastSnap.width : 1;
         const scaleY =
-          lastSnap !== undefined && lastSnap.height > 0 && lastSnap.height > bounds.height * 1.1
-            ? bounds.height / lastSnap.height
-            : 1;
+          lastSnap !== undefined && lastSnap.height > 0 ? bounds.height / lastSnap.height : 1;
         return {
           x: bounds.x + point.x * scaleX,
           y: bounds.y + point.y * scaleY,
@@ -3053,7 +3103,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
               const liveDeny = hardDenyReasonForWindow(currentWin);
               if (liveDeny !== null) return liveDeny;
               if (deliveryMode === "foreground") {
-                return checkDesktopTargetSafe(windowsNow);
+                return checkDesktopTargetSafe(windowsNow, [], win.windowId);
               }
               return null;
             }

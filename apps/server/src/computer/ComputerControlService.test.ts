@@ -653,6 +653,14 @@ describe("checkDesktopTargetSafe", () => {
     expect(checkDesktopTargetSafe([appFront, t3, menuBar], [{ x: 1000, y: 200 }])).toBeNull();
     expect(checkDesktopTargetSafe([appFront, t3, menuBar], [{ x: 200, y: 200 }])).not.toBeNull();
 
+    // Foreground delivery raises its target first, so T3 Code covering it now does not block it.
+    const covered = setWindowStackMeta(
+      { ...app, bounds: { x: 0, y: 0, width: 800, height: 600 } },
+      { zIndex: 10n, isOnScreen: true, layer: 0 },
+    );
+    expect(checkDesktopTargetSafe([covered, t3, menuBar], [{ x: 200, y: 200 }])).not.toBeNull();
+    expect(checkDesktopTargetSafe([covered, t3, menuBar], [{ x: 200, y: 200 }], "3")).toBeNull();
+
     // A floating protected panel (e.g. 1Password Quick Access / SecurityAgent on layer > 0)
     // above the active normal-layer app must still block keyboard/desktop input with no points.
     const onePasswordOverlay = setWindowStackMeta(
