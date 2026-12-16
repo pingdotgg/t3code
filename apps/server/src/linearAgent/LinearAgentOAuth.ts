@@ -216,10 +216,12 @@ const make = Effect.gen(function* () {
   });
   const callbackUrls = Effect.gen(function* () {
     const base = yield* resolveBase;
-    return [
-      ...(Option.isSome(base) ? [`${base.value}${LINEAR_AGENT_OAUTH_CALLBACK_PATH}`] : []),
-      `http://localhost:${serverConfig.port}${LINEAR_AGENT_OAUTH_CALLBACK_PATH}`,
-    ];
+    return Array.from(
+      new Set([
+        ...(Option.isSome(base) ? [`${base.value}${LINEAR_AGENT_OAUTH_CALLBACK_PATH}`] : []),
+        `http://localhost:${serverConfig.port}${LINEAR_AGENT_OAUTH_CALLBACK_PATH}`,
+      ]),
+    );
   });
 
   const clientCredentials = Effect.fn("LinearAgentOAuth.clientCredentials")(function* () {

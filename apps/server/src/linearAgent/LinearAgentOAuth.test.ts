@@ -34,7 +34,7 @@ const tokenResponse = (suffix: string) =>
     expires_in: 3600,
   });
 
-const harness = (answer: Parameters<typeof fakeHttp>[0]) => {
+const harness = (answer: Parameters<typeof fakeHttp>[0], publicAccess = fakePublicAccess()) => {
   const http = fakeHttp(answer);
   const layer = LinearAgentOAuth.layer.pipe(
     Layer.provideMerge(memoryStore),
@@ -46,7 +46,7 @@ const harness = (answer: Parameters<typeof fakeHttp>[0]) => {
         Layer.provide(NodeServices.layer),
       ),
     ),
-    Layer.provide(fakePublicAccess().layer),
+    Layer.provide(publicAccess.layer),
   );
   return { layer, seen: http.seen };
 };
@@ -139,5 +139,21 @@ describe("LinearAgentOAuth refresh", () => {
       );
       assert.isFalse(yield* oauth.hasTokens(ORG));
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("lists the loopback callback once when the public address is the loopback one", () => {
+    const config = ServerConfig.layerTest(process.cwd(), { prefix: "t3-linear-agent-" }).pipe(
+      Layer.provide(NodeServices.layer),
+    );
+    return Effect.gen(function* () {
+      const { port } = yield* ServerConfig.ServerConfig;
+      const callback = `http://localhost:${port}/api/linear-agent/oauth/callback`;
+      const publicAccess = fakePublicAccess(`http://localhost:${port}`);
+      const urls = yield* Effect.gen(function* () {
+        const oauth = yield* LinearAgentOAuth.LinearAgentOAuth;
+        return yield* oauth.callbackUrls;
+      }).pipe(Effect.provide(harness(() => new Response(null), publicAccess).layer));
+      assert.deepStrictEqual(urls, [callback]);
+    }).pipe(Effect.provide(config));
   });
 });
