@@ -24,6 +24,7 @@ import {
   Stream
 } from "effect"
 import * as SchemaBinary from "effect/encoding/SchemaBinary"
+import { Buffer } from "node:buffer"
 
 const encode = <A, I>(schema: Schema.Codec<A, I>, value: A): Uint8Array<ArrayBuffer> =>
   Schema.encodeUnknownSync(SchemaBinary.toCodec(schema))(value)
@@ -1841,6 +1842,11 @@ describe("SchemaBinary", () => {
       assert.isFalse(Schema.is(codec)({ nope: 1 }))
     })
 
+    it("validates encoding through the codec's type projection", () => {
+      const projected = Schema.toType(SchemaBinary.toCodec(Schema.Struct({ age: Schema.Number })))
+      assert.match(schemaError(() => Schema.encodeUnknownSync(projected)({ age: "wrong" })).message, /\["age"\]/)
+    })
+
     it("keeps a sound runtime type guard on recursive derived codecs", () => {
       interface Node {
         readonly value: number
@@ -2853,6 +2859,19 @@ describe("SchemaBinary", () => {
 
       assert.deepStrictEqual(decoded, value)
       assert.notStrictEqual(decoded.bytes.buffer, frame.buffer)
+      parser.endSync()
+    })
+
+    it("owns decoded bytes when a whole frame arrives in a Node Buffer", () => {
+      const schema = Schema.Struct({ bytes: Schema.Uint8Array })
+      const value = { bytes: Uint8Array.of(1, 2, 3) }
+      const input = Buffer.from(encode(schema, value))
+      const parser = SchemaBinary.parser(schema)
+      const [decoded] = parser.feedSync(input)
+      input.fill(0)
+
+      assert.strictEqual(Object.getPrototypeOf(decoded.bytes), Uint8Array.prototype)
+      assert.deepStrictEqual(decoded.bytes, value.bytes)
       parser.endSync()
     })
   })
