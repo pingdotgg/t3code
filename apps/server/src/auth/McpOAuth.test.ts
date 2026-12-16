@@ -425,6 +425,40 @@ it.effect("signs in with a pairing code and issues a token only /mcp accepts", (
   ),
 );
 
+it.effect("full access does not grant scopes the client did not request", () =>
+  withRoutes((handler, auth) =>
+    Effect.gen(function* () {
+      const clientId = yield* registeredClientId(handler);
+      const params = {
+        ...authorizeParams(clientId),
+        scope: "orchestration:read orchestration:operate",
+      };
+      const approved = yield* decide(handler, params, {
+        _tag: "pairing-code",
+        access: "full-access",
+        code: (yield* auth.issuePairingCredential()).credential,
+      });
+      expect(approved.status).toBe(200);
+      const token = yield* handler(
+        at(
+          "/oauth/mcp/token",
+          form({
+            grant_type: "authorization_code",
+            code: new URL(approved.redirectTo!).searchParams.get("code")!,
+            redirect_uri: params.redirect_uri,
+            client_id: clientId,
+            code_verifier: verifier,
+            resource: `${ORIGIN}/mcp`,
+          }),
+        ),
+      ).pipe(Effect.flatMap(json<{ access_token: string; scope: string }>));
+      expect(token.scope).toBe("orchestration:read orchestration:operate");
+      const session = (yield* auth.listSessions()).find((s) => s.subject === "mcp-client");
+      expect(session?.scopes).toEqual(["orchestration:read", "orchestration:operate"]);
+    }),
+  ),
+);
+
 it.effect("signs in a hosted agent with an https callback that asked for a client secret", () =>
   withRoutes((handler, auth) =>
     Effect.gen(function* () {
