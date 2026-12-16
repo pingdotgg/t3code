@@ -16,6 +16,17 @@ const pullRequest = {
   name: "PullRequest",
   params: { environmentId: "env", projectId: "project", repository: "o/r", number: 7 },
 };
+const issue = {
+  key: "issue",
+  name: "Issue",
+  params: {
+    environmentId: "env",
+    projectId: "project",
+    tracker: "github",
+    scope: "o/r",
+    issueKey: "12",
+  },
+};
 const settings = { key: "settings", name: "Settings" };
 const available = { thread: () => true, pullRequest: () => true, issue: () => true };
 const names = (state: { routes: readonly { name: string }[] }) =>
@@ -25,13 +36,15 @@ describe("workspace tab selections", () => {
   it("remembers the chat, pull request and Settings page each tab showed", () => {
     const afterThread = workspaceSelectionsIn([home, thread], {});
     const afterPullRequest = workspaceSelectionsIn([home, pullRequest], afterThread);
-    expect(afterPullRequest).toMatchObject({
+    const afterIssue = workspaceSelectionsIn([home, issue], afterPullRequest);
+    expect(afterIssue).toMatchObject({
       threads: thread.params,
       pullRequests: pullRequest.params,
+      issues: issue.params,
     });
     const afterSettings = workspaceSelectionsIn(
       [home, settings, { key: "appearance", name: "SettingsAppearance" }],
-      afterPullRequest,
+      afterIssue,
     );
     expect(afterSettings.settings).toBe("SettingsAppearance");
     expect(workspaceSelectionsIn([home, thread], afterSettings)).toBe(afterSettings);
@@ -43,7 +56,11 @@ describe("opening a workspace tab", () => {
 
   it("opens the remembered page beside the list with columns, and the list without", () => {
     const state = { routes: [home, thread] };
-    const selections = { threads: thread.params, pullRequests: pullRequest.params };
+    const selections = {
+      threads: thread.params,
+      pullRequests: pullRequest.params,
+      issues: issue.params,
+    };
     expect(names(workspaceTabNavigationState(state, "pullRequests", selections, columns))).toEqual([
       "Home",
       "PullRequest",
@@ -51,6 +68,18 @@ describe("opening a workspace tab", () => {
     expect(
       names(
         workspaceTabNavigationState(state, "pullRequests", selections, {
+          columns: false,
+          check: available,
+        }),
+      ),
+    ).toEqual(["Home"]);
+    expect(names(workspaceTabNavigationState(state, "issues", selections, columns))).toEqual([
+      "Home",
+      "Issue",
+    ]);
+    expect(
+      names(
+        workspaceTabNavigationState(state, "issues", selections, {
           columns: false,
           check: available,
         }),
@@ -67,7 +96,7 @@ describe("opening a workspace tab", () => {
       ),
     ).toEqual(["Home", "Settings", "SettingsVoice"]);
     // A hidden tab renders its page under the key that opening the tab later uses.
-    for (const tab of ["pullRequests", "settings"] as const) {
+    for (const tab of ["pullRequests", "issues", "settings"] as const) {
       expect(workspaceTabNavigationState(state, tab, selections, columns).routes.at(-1)?.key).toBe(
         workspaceTabPage(state, tab, selections, columns)?.key,
       );
@@ -116,13 +145,26 @@ describe("opening a workspace tab", () => {
   });
 
   it("falls back to the list for a chat that no longer exists, or an unknown Settings page", () => {
-    const missing = { thread: () => false, pullRequest: () => true, issue: () => true };
+    const missing = { thread: () => false, pullRequest: () => true, issue: () => false };
     expect(
       names(
         workspaceTabNavigationState(
           { routes: [home] },
           "threads",
           { threads: thread.params },
+          {
+            columns: true,
+            check: missing,
+          },
+        ),
+      ),
+    ).toEqual(["Home"]);
+    expect(
+      names(
+        workspaceTabNavigationState(
+          { routes: [home] },
+          "issues",
+          { issues: issue.params },
           {
             columns: true,
             check: missing,
