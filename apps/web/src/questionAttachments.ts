@@ -23,6 +23,7 @@ import {
   type ComposerThreadTarget,
   composerTargetKey,
   DraftId,
+  questionAttachmentDraftEnvironmentPrefix,
   useComposerDraftStore,
 } from "./composerDraftStore";
 import {
@@ -171,7 +172,7 @@ export function createPendingUserInputVoicePersistentDraft(input: {
 }
 
 function questionAttachmentDraftPrefix(environmentId: EnvironmentId, threadId: ThreadId): string {
-  return `${encodeURIComponent(JSON.stringify(environmentId))}:question-${encodeURIComponent(JSON.stringify(threadId))}-`;
+  return `${questionAttachmentDraftEnvironmentPrefix(environmentId)}${encodeURIComponent(JSON.stringify(threadId))}-`;
 }
 
 export function questionAttachmentDraftId(
@@ -345,10 +346,13 @@ export function setQuestionAttachmentsAside(
   thread: ScopedThreadRef,
 ): string[] | null {
   const moving = countDraftAttachments(key);
+  const preparing = countPreparingComposerImages(key);
+  const { getComposerDraft } = useComposerDraftStore.getState();
+  const sameDraft = getComposerDraft(target) === getComposerDraft(thread);
+  const max = PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
   if (
-    [target, thread].some(
-      (draft) => countDraftAttachments(draft) + moving > PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-    )
+    countDraftAttachments(target) + (sameDraft ? moving : moving - preparing) > max ||
+    countDraftAttachments(thread) + (sameDraft ? moving : preparing) > max
   ) {
     return null;
   }

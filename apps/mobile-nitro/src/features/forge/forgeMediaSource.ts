@@ -1,3 +1,4 @@
+import { withHttpsScheme } from "@t3tools/client-runtime/pull-request-references";
 import { credentialedMedia } from "@t3tools/client-runtime/credentialed-media";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 
@@ -18,10 +19,11 @@ export function forgeMediaSource(
   url: string,
   location: ForgeMediaLocation | null,
 ): ForgeMediaSource {
-  const media = location && credentialedMedia(url, location);
+  const direct = withHttpsScheme(url);
+  const media = location && credentialedMedia(direct, location);
   return location && media
     ? { environmentId: location.environmentId, resource: media.resource }
-    : { url };
+    : { url: direct };
 }
 
 /**
@@ -34,7 +36,7 @@ export function forgeMediaUri(
   asset: AssetUrlState,
 ): { readonly uri: string | null; readonly proxied: boolean; readonly unavailable: boolean } {
   if (!proxied || (asset._tag === "Failure" && asset.reason !== "missing-file-access")) {
-    return { uri: url, proxied: false, unavailable: false };
+    return { uri: withHttpsScheme(url), proxied: false, unavailable: false };
   }
   return {
     uri: asset._tag === "Success" ? asset.url : null,

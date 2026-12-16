@@ -18,7 +18,10 @@ export async function readBoundedDocument(
     void response.body?.cancel().catch(() => undefined);
     throw new PreviewError({ code: "document-too-large", sizeBytes });
   }
-  if (!response.ok || !response.body) throw new PreviewError({ code: "document-unavailable" });
+  if (!response.ok || !response.body) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new PreviewError({ code: "document-unavailable" });
+  }
   if (limit === Infinity) return response.arrayBuffer();
   const reader = response.body.getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];

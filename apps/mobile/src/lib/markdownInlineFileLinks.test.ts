@@ -3,6 +3,7 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
+import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import {
   markdownForNativeRendering,
@@ -30,9 +31,39 @@ describe("absolute paths in prose", () => {
     for (const decoded of [String.raw`See /tmp/a\_b.md.`, "See /tmp/a&copy;.md."])
       expect(rewrite(decoded)).toBe(decoded);
   });
+
+  it("links drive paths as written, except on a host that cannot open them", () => {
+    const markdown = String.raw`See C:\me\.t3\a.png and /home/a/b.ts.`;
+    const rewriteFor = (windowsDrivePaths: boolean | undefined) =>
+      markdownWithInlineFileLinks(markdown, inlineCodeFileLinkRegexFor(windowsDrivePaths));
+    expect(rewriteFor(undefined)).toBe(
+      String.raw`See [C:\\me\\.t3\\a.png](<C:\\me\\.t3\\a.png>) and [/home/a/b.ts](</home/a/b.ts>).`,
+    );
+    expect(rewriteFor(false)).toBe(
+      String.raw`See C:\me\.t3\a.png and [/home/a/b.ts](</home/a/b.ts>).`,
+    );
+  });
 });
 
 describe("inline code that names a file", () => {
+  it("leaves drive paths as code on a host that cannot open them", () => {
+    const markdown = "See `C:\\repo\\a.ts`, `C:\\Program Files\\app\\a.exe` and `/home/a/b.ts`.";
+    const linked = (windowsDrivePaths: boolean | undefined) =>
+      [
+        ...markdownWithInlineFileLinks(
+          markdown,
+          inlineCodeFileLinkRegexFor(windowsDrivePaths),
+        ).matchAll(/\]\(<([^>]+)>\)/g),
+      ].map((match) => match[1]!.replaceAll("\\\\", "\\"));
+    expect(linked(false)).toEqual(["/home/a/b.ts"]);
+    // Older servers do not say, so their chips stay.
+    expect(linked(undefined)).toEqual([
+      String.raw`C:\repo\a.ts`,
+      String.raw`C:\Program Files\app\a.exe`,
+      "/home/a/b.ts",
+    ]);
+  });
+
   it.each([
     [
       "file links",

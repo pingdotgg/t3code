@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the Claude SDK's spawn hook takes a ChildProcess-shaped object.
+// oxlint-disable effecttsgo/node-builtin-import -- the Claude SDK's spawn hook takes a ChildProcess-shaped object.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";
