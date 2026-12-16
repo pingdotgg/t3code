@@ -14400,5 +14400,7 @@
     "Mantén pulsado un espacio vacío de la pantalla de inicio, toca Widgets y añade Custom Widget de T3 Code. Después elige «",
     ["title"],
     "»."
-  ]
+  ],
+  "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
+  "184a922d82984a2b": "Estas instrucciones de la habilidad harían que el mensaje fuera demasiado largo para enviarlo. Acorta el borrador o elige una habilidad más corta."
 }
