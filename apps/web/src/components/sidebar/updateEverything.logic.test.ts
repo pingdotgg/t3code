@@ -6,6 +6,7 @@ import {
   localSwitchBlockReason,
   collectServerUpdateTargets,
   describeUpdateCapsule,
+  finishMachineProviders,
   resolveFleetTargetVersion,
   resolveRestoredRetry,
   runUpdateEverything,
@@ -323,5 +324,40 @@ describe("resolveRestoredRetry", () => {
     expect(describeUpdateCapsule(run, [{ ...view, restoredRetry: null }], null, 0).action).toBe(
       "dismiss",
     );
+  });
+});
+
+it("settles provider-only rows independently and keeps pending server work visible", () => {
+  const row: UpdateRunMachine = {
+    environmentId: EnvironmentId.make("fast"),
+    label: "Fast",
+    updatesProviders: true,
+    server: null,
+    handedOffVersion: null,
+    startedAt: 0,
+    result: null,
+    failure: null,
+    providerFailure: null,
+  };
+  expect(finishMachineProviders(row, null)).toMatchObject({
+    result: "done",
+    updatesProviders: false,
+  });
+  expect(finishMachineProviders(row, "offline")).toMatchObject({
+    result: "failed",
+    failure: "offline",
+  });
+  const server = {
+    environmentId: row.environmentId,
+    serverLabel: row.label,
+    selfUpdate: "boot-service" as const,
+    desktopAppUpdate: false,
+    targetVersion: "0.1.12",
+  };
+  expect(finishMachineProviders({ ...row, server }, "offline")).toMatchObject({
+    result: null,
+    updatesProviders: false,
+    providerFailure: "offline",
+    server,
   });
 });

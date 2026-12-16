@@ -25,6 +25,7 @@ import {
   collectServerUpdateTargets,
   collectUpdateEverythingResult,
   describeUpdateEverything,
+  finishMachineProviders,
   resolveFleetTargetVersion,
   runUpdateEverything,
   type UpdateRunMachine,
@@ -184,27 +185,34 @@ export function useUpdateEverything(
           prepareLocal: () =>
             downloadLocal ? downloadLocal(reportLocalError) : Promise.resolve(localVersion),
           updateProviders: async () => {
-            const runs = await providers.updateAll({ quiet: true });
-            const outcomes = runs.map((run) => {
-              const runOutcome = getProviderUpdateRunOutcome(run, resolve);
-              if (runOutcome.status !== "updated") {
-                providerFailures.set(
-                  run.environmentId,
-                  runOutcome.status === "failed"
-                    ? runOutcome.line
-                    : resolve(msg("Provider update interrupted")),
+            const runs = await providers.updateAll({
+              quiet: true,
+              onMachineFinished(environmentId, completed) {
+                for (const run of completed) {
+                  const outcome = getProviderUpdateRunOutcome(run, resolve);
+                  if (outcome.status !== "updated") {
+                    providerFailures.set(
+                      environmentId,
+                      outcome.status === "failed"
+                        ? outcome.line
+                        : resolve(msg("Provider update interrupted")),
+                    );
+                  }
+                }
+                const failure = providerFailures.get(environmentId) ?? null;
+                setUpdateEverythingRun(
+                  (run) =>
+                    run && {
+                      ...run,
+                      machines: run.machines.map((machine) =>
+                        machine.environmentId === environmentId
+                          ? finishMachineProviders(machine, failure)
+                          : machine,
+                      ),
+                    },
                 );
-              }
-              return runOutcome;
+              },
             });
-            for (const machine of machinesById.values()) {
-              if (machine.server === null) {
-                settleUpdateRunMachine(
-                  machine.environmentId,
-                  providerFailures.get(machine.environmentId) ?? null,
-                );
-              }
-            }
             const serversStartedAt = Date.now();
             setUpdateEverythingRun(
               (run) =>
@@ -216,7 +224,7 @@ export function useUpdateEverything(
                   ),
                 },
             );
-            return outcomes;
+            return runs.map((run) => getProviderUpdateRunOutcome(run, resolve));
           },
           ...(providers.machines.length > 0
             ? {
