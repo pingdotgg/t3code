@@ -374,7 +374,7 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
     }
     const label = document.createTextNode(anchor.textContent ?? "");
     anchor.replaceWith(label);
-    destinations.set(label, encodeBareDestination(url.href));
+    destinations.set(label, url.href);
   }
   if (destinations.size === 0) return plain;
 
