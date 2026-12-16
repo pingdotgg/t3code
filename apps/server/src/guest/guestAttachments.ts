@@ -1,4 +1,7 @@
-import { GUEST_MESSAGE_MAX_ATTACHMENT_BYTES, GUEST_MESSAGE_MAX_ATTACHMENTS } from "@t3tools/contracts";
+import {
+  GUEST_MESSAGE_MAX_ATTACHMENT_BYTES,
+  GUEST_MESSAGE_MAX_ATTACHMENTS,
+} from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { imageMimeType } from "@t3tools/shared/image";
 import { markdownDestinationHostPath } from "@t3tools/shared/markdownLinks";
