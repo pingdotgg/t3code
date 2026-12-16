@@ -14,8 +14,11 @@ import {
 
 import {
   attachmentStoragePaths,
+  attachmentTextSidecarPaths,
   normalizeAttachmentRelativePath,
   resolveAttachmentRelativePath,
+  threadAttachmentViewDir,
+  threadAttachmentViewPath,
 } from "./attachmentPaths.ts";
 import { inferImageExtension, SAFE_IMAGE_FILE_EXTENSIONS } from "./imageMime.ts";
 
@@ -131,18 +134,38 @@ export function parseThreadSegmentFromAttachmentId(attachmentId: string): string
   return match[1]?.toLowerCase() ?? null;
 }
 
-/** A stored attachment or its text sidecar that the thread itself owns. */
+/** A file in the thread's own attachment folder, which agents are given paths into. */
 export function isThreadAttachmentPath(input: {
   readonly attachmentsDir: string;
   readonly threadId: string;
   readonly path: string;
 }): boolean {
-  const filePath = NodePath.resolve(input.path);
-  if (NodePath.dirname(filePath) !== NodePath.resolve(input.attachmentsDir)) return false;
-  const attachmentId = NodePath.basename(filePath).split(".", 1)[0] ?? "";
-  const segment = parseThreadSegmentFromAttachmentId(attachmentId);
-  return segment !== null && segment === toSafeThreadAttachmentSegment(input.threadId);
+  const segment = toSafeThreadAttachmentSegment(input.threadId);
+  return (
+    segment !== null &&
+    NodePath.dirname(NodePath.resolve(input.path)) ===
+      threadAttachmentViewDir(input.attachmentsDir, segment)
+  );
 }
+
+/** Links a stored attachment and its text sidecars into its thread's folder and returns that path. */
+export const linkThreadAttachmentView = Effect.fn("AttachmentStore.linkThreadAttachmentView")(
+  function* (fileSystem: FileSystem.FileSystem, storedPath: string) {
+    const viewPath = threadAttachmentViewPath(storedPath);
+    if (viewPath === null) return null;
+    yield* fileSystem.makeDirectory(NodePath.dirname(viewPath), { recursive: true });
+    for (const source of [storedPath, ...attachmentTextSidecarPaths(storedPath)]) {
+      const target = threadAttachmentViewPath(source);
+      if (target === null || !(yield* fileSystem.exists(source))) continue;
+      if (yield* fileSystem.exists(target)) continue;
+      // Hard links share the stored bytes; copy where the filesystem cannot link.
+      yield* fileSystem
+        .link(source, target)
+        .pipe(Effect.catch(() => fileSystem.copyFile(source, target)));
+    }
+    return viewPath;
+  },
+);
 
 /** Only this thread's ids qualify, preserving source pages when deleting a fork. */
 export function threadHtmlRenderAttachmentIds(

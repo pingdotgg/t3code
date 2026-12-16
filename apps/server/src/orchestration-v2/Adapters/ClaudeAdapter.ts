@@ -192,7 +192,11 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { isThreadAttachmentPath, resolveAttachmentPath } from "../../attachmentStore.ts";
+import {
+  isThreadAttachmentPath,
+  linkThreadAttachmentView,
+  resolveAttachmentPath,
+} from "../../attachmentStore.ts";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import {
   claudeProgramReader,
@@ -3794,6 +3798,20 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
     return message;
   }
 
+  // Claude is handed paths in its thread's own folder, never the folder every thread shares.
+  const viewPaths = new Map<string, string | null>();
+  for (const attachment of input.attachments) {
+    const storedPath = resolveAttachmentPath({ attachmentsDir: input.attachmentsDir, attachment });
+    const viewPath =
+      storedPath === null
+        ? null
+        : yield* linkThreadAttachmentView(input.fileSystem, storedPath).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not link a Claude attachment", cause).pipe(Effect.as(null)),
+            ),
+          );
+    viewPaths.set(attachment.id, viewPath);
+  }
   const textWithAttachmentPaths = yield* providerMessageTextWithAttachmentPaths({
     text: input.text,
     attachments: input.attachments,
@@ -3801,8 +3819,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
       DocumentText.resolveExtractedTextPath(path).pipe(
         Effect.provideService(FileSystem.FileSystem, input.fileSystem),
       ),
-    resolveAttachmentPath: (attachment) =>
-      resolveAttachmentPath({ attachmentsDir: input.attachmentsDir, attachment }),
+    resolveAttachmentPath: (attachment) => viewPaths.get(attachment.id) ?? null,
   });
 
   const dispatch =

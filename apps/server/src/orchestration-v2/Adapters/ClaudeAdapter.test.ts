@@ -80,6 +80,7 @@ import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
+import { threadAttachmentViewPath } from "../../attachmentPaths.ts";
 import { attachmentRelativePath, createAttachmentId } from "../../attachmentStore.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
@@ -1675,7 +1676,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       const own = `${createAttachmentId(h.threadId, ".pdf")}.pdf`;
       const ownResult = yield* h.claude.requestToolPermission({
         toolName: "Read",
-        toolInput: { file_path: NodePath.join(h.attachmentsDir, own) },
+        toolInput: { file_path: threadAttachmentViewPath(NodePath.join(h.attachmentsDir, own)) },
         toolUseID: "tool-read-own-attachment",
       });
       assert.equal(ownResult?.behavior, "allow");
@@ -1692,7 +1693,9 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         const decision = yield* h.claude
           .requestToolPermission({
             toolName: "Read",
-            toolInput: { file_path: NodePath.join(h.attachmentsDir, file) },
+            toolInput: {
+              file_path: threadAttachmentViewPath(NodePath.join(h.attachmentsDir, file)),
+            },
             toolUseID,
             ...(matchedAskRule === undefined ? {} : { matchedAskRule }),
           })
@@ -2607,7 +2610,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             data: MINIMAL_PDF.toString("base64"),
           },
         } as const;
-        const notes = `\n\n[Attached image "diagram.png" is saved at: ${imagePath}]\n\n[Attached file "requirements.pdf" is saved at: ${documentPath}]`;
+        const notes = `\n\n[Attached image "diagram.png" is saved at: ${threadAttachmentViewPath(imagePath)}]\n\n[Attached file "requirements.pdf" is saved at: ${threadAttachmentViewPath(documentPath)}]`;
         const textBlock = { type: "text" as const, text: expectedText + notes };
         const expectedContent = command
           ? [
@@ -2746,7 +2749,11 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           );
           if (scenario === "text-only")
             assert.equal(sent, ultrathink ? "Ultrathink:\nContinue." : "Continue.");
-          else assert.include(encodeJsonString(sent), encodeJsonString(documentPath).slice(1, -1));
+          else
+            assert.include(
+              encodeJsonString(sent),
+              encodeJsonString(threadAttachmentViewPath(documentPath)).slice(1, -1),
+            );
         }
       }).pipe(Effect.provide(layerAdapterTest)),
   );
@@ -3668,7 +3675,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       yield* h.startTurn("$interrogate then $review then $implement the fixes", {
         attachments: [attachment],
       });
-      const note = `\n\n[Attached file "requirements.pdf" is saved at: ${path.join(h.attachmentsDir, attachmentRelativePath(attachment)!)}]`;
+      const note = `\n\n[Attached file "requirements.pdf" is saved at: ${threadAttachmentViewPath(path.join(h.attachmentsDir, attachmentRelativePath(attachment)!))}]`;
       assert.deepEqual(h.claude.offers()[0]?.message.content, [
         {
           type: "text",
