@@ -84,3 +84,11 @@ it("names the custom model field and links its error for screen readers", async 
   await expect.element(input).toHaveAttribute("aria-invalid", "true");
   await expect.element(input).toHaveAccessibleDescription("Enter a model slug.");
 });
+
+it("wraps the add custom model label instead of overflowing a narrow column", async () => {
+  await using screen = await render(<div style={{ width: 96 }}>{section({})}</div>);
+  const button = screen.getByRole("button", { name: "Add custom model" }).element();
+
+  expect(button.getBoundingClientRect().width).toBeLessThanOrEqual(96);
+  expect(button.scrollWidth).toBeLessThanOrEqual(button.clientWidth);
+});
