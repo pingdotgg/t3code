@@ -936,7 +936,10 @@ export const make = Effect.gen(function* () {
 
   let base: ReturnType<typeof scanCacheBase> | undefined;
   let scanCacheLoaded = false;
-  const readScanCacheChanges = (snapshotPath: string, snapshotId: string) => {
+  const readScanCacheChanges = Effect.fn("UsageService.readScanCacheChanges")((
+    snapshotPath: string,
+    snapshotId: string,
+  ) => {
     const read = fileSystem.readFileString(snapshotPath + SCAN_CACHE_CHANGES_SUFFIX).pipe(
       Effect.flatMap(decodeScanCacheFile),
       Effect.map((document) => ({ document, ...decodeSnapshot(document) })),
@@ -964,7 +967,7 @@ export const make = Effect.gen(function* () {
             ),
           );
     return changes.pipe(Effect.map((patch) => (patch?.id === snapshotId ? patch : undefined)));
-  };
+  });
 
   // Share first loads so concurrent readers cannot scan against a still-empty cache.
   const ensureScanCacheLoaded = yield* Effect.cachedWithTTL(
