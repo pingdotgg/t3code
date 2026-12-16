@@ -20,6 +20,7 @@ import {
   replaceProjectionArrayItem,
 } from "./orchestrationV2Projection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
+import type { PendingUserInputDraftAnswer } from "./pendingUserInput.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
@@ -415,6 +416,26 @@ export function pruneResolvedUserInputDrafts<T>(
   return retained.length === Object.keys(draftsByRequestKey).length
     ? draftsByRequestKey
     : Object.fromEntries(retained);
+}
+
+/** Custom answers typed for `unansweredRequestIds`, which a Stop or expiry closed unsent. */
+export function unsentCustomAnswers(
+  draftsByRequestKey: Record<string, Record<string, PendingUserInputDraftAnswer>>,
+  environmentId: string,
+  threadId: string,
+  unansweredRequestIds: ReadonlyArray<string>,
+): string[] {
+  return unansweredRequestIds.flatMap((requestId) =>
+    Object.values(draftsByRequestKey[userInputDraftKey(environmentId, threadId, requestId)] ?? {})
+      .map((draft) => draft.customAnswer?.trim() ?? "")
+      .filter((answer) => answer.length > 0),
+  );
+}
+
+/** The composer text with unsent answers after it, each in its own paragraph. */
+export function appendUnsentAnswers(draftText: string, answers: ReadonlyArray<string>): string {
+  const text = draftText.trimEnd();
+  return [...(text ? [text] : []), ...answers].join("\n\n");
 }
 
 /**
