@@ -9,6 +9,11 @@ import {
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
+import {
+  LIMIT_RECOVERY_ARM_ID_PREFIX,
+  LIMIT_RECOVERY_RECONCILE_ID_PREFIX,
+  LIMIT_RECOVERY_RESUME_ID_PREFIX,
+} from "./LimitRecoveryRequest.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -6526,6 +6531,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
     );
 
+    const workflowLimitRecoveryCanResume = sql`
+      (
+        json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
+        OR COALESCE(
+          json_extract(t.payload_json, '$.limitRecovery.requestedBy') = 'explicit',
+          json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_ARM_ID_PREFIX + "%"}
+            AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RECONCILE_ID_PREFIX + "%"}
+            AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RESUME_ID_PREFIX + "%"},
+          1
+        )
+      )
+    `;
+
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -6596,6 +6614,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
                 AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                AND ${workflowLimitRecoveryCanResume}
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
                   OR (
@@ -6616,6 +6635,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${booleanInt(options.autoResume)}
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                 )
+                -- A failed workflow step is resumed by the workflow, whose wait tracks its original turn.
+                AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
@@ -6679,11 +6700,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               THEN (julianday(snoozed_until) - 2440587.5) * 86400000 END) AS snooze_ms
           FROM (
             SELECT
-              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.resetAt') END AS reset_at,
-              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.snoozedUntil') END AS snoozed_until
-            FROM orchestration_v2_projection_threads
-            WHERE deleted_at IS NULL
-              AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.autoResume') END = 1
+              CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.limitRecovery.resetAt') END AS reset_at,
+              CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.snoozedUntil') END AS snoozed_until
+            FROM orchestration_v2_projection_threads t
+            WHERE t.deleted_at IS NULL
+              AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.limitRecovery.autoResume') END = 1
+              AND CASE WHEN json_valid(t.payload_json) THEN ${workflowLimitRecoveryCanResume} END
           )
         `;
         const wakes = [rows[0]?.reset_ms, rows[0]?.snooze_ms].filter(
