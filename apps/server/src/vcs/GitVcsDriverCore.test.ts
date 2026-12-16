@@ -10408,6 +10408,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         NodeFS.writeFileSync(NodePath.join(husky, "pre-commit"), "echo commit\n");
 
         assert.isNull(yield* repo.driver.pushHooks(repo.cwd));
+
+        // A runner that does something before it looks for the script still runs on every push.
+        const runner = HUSKY_RUNNER.replace(
+          "n=$(basename",
+          `echo ran >> '${repo.ran}'\nn=$(basename`,
+        );
+        NodeFS.writeFileSync(NodePath.join(husky, "_", "h"), runner);
+        assert.deepEqual((yield* repo.driver.pushHooks(repo.cwd))?.files, [
+          NodePath.join(husky, "_", "pre-push"),
+          NodePath.join(husky, "_", "h"),
+        ]);
       }),
     );
 
