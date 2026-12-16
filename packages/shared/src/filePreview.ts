@@ -107,16 +107,16 @@ export function filePreviewKind(
     if (media?.startsWith("video/")) return "video";
     if (audioMimeTypeFromExtension(extension) !== null) return "audio";
     if (
-      /^\.(txt|log|json|jsonc|json5|jsonl|ndjson|yaml|yml|toml|tf|tfvars|hcl|proto|prisma|ini|conf|config|env|csv|tsv|xml|css|scss|sass|less|js|jsx|mjs|cjs|ts|tsx|mts|cts|py|pyi|rb|rake|gemspec|podspec|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|fish|sql|graphql|gql|vue|svelte|r|lua|ex|exs|erl|hs|clj|dart|diff|patch|srt|lock|properties|gradle|ps1|bat|cmd)$/.test(
+      /^\.(txt|log|json|jsonc|json5|jsonl|ndjson|yaml|yml|toml|tf|tfvars|hcl|proto|thrift|capnp|fbs|avsc|pbtxt|textproto|kdl|ron|hjson|dhall|prisma|ini|conf|config|cfg|env|csv|tsv|xml|css|scss|sass|less|js|jsx|mjs|cjs|ts|tsx|mts|cts|py|pyi|rb|rake|gemspec|podspec|erb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|cxx|hxx|hh|ipp|tpp|inl|cs|php|sh|bash|zsh|fish|ksh|csh|tcl|awk|sed|coffee|sql|graphql|gql|vue|svelte|astro|r|lua|ex|exs|erl|hs|lhs|purs|lean|agda|idr|tla|clj|cljs|cljc|edn|scala|sc|sbt|groovy|fs|fsi|fsx|ml|mli|elm|dart|nix|pl|pm|zig|jl|nim|cr|gleam|sol|gd|gdshader|glsl|vert|frag|wgsl|hlsl|metal|csproj|fsproj|vbproj|props|targets|sln|xaml|resx|vb|xcconfig|pbxproj|entitlements|m|mm|lisp|scm|rkt|el|vim|nu|cmake|mk|mak|ninja|gn|gni|bp|cue|jsonnet|libsonnet|rego|v|sv|vhd|vhdl|s|asm|f90|f|f95|f03|f08|for|d|pas|ada|adb|ads|cob|cbl|cabal|hrl|hbs|handlebars|mustache|njk|liquid|pug|haml|slim|twig|ejs|eex|heex|leex|jinja|j2|diff|patch|srt|vtt|ass|ics|vcf|tex|bib|rst|adoc|org|rmd|qmd|typ|cls|sty|textile|pod|rdoc|lock|properties|gradle|bzl|bazel|ps1|bat|cmd)$/.test(
         extension,
       ) ||
-      /^(?:\.gitmodules|\.gitconfig|\.git-blame-ignore-revs|\.mailmap|\.node-version|\.python-version|\.ruby-version|\.tool-versions|codeowners|notice|authors|contributors|changelog)$/.test(
+      /^(?:\.gitmodules|\.gitconfig|\.git-blame-ignore-revs|\.mailmap|\.node-version|\.python-version|\.ruby-version|\.tool-versions|\.java-version|\.go-version|\.terraform-version|\.bazelversion|\.php-version|\.swift-version|\.clang-format|\.clang-tidy|\.flake8|\.htaccess|codeowners|notice|authors|contributors|changelog|build|workspace|meson\.build|snakefile|earthfile|dangerfile|guardfile|capfile|cartfile|berksfile|project\.godot)$/.test(
         basename,
       ) ||
       /^\.(?:profile|bash_(?:profile|login|logout)|zprofile|zshenv|zlog(?:in|out))$/.test(
         basename,
       ) ||
-      /^(dockerfile|containerfile|jenkinsfile|procfile|vagrantfile|brewfile|justfile|tiltfile|caddyfile|go\.(?:mod|sum|work)|(?:gnu)?makefile|gemfile|pipfile|podfile|rakefile|licen[cs]e(?:-[\w.-]+)?|copying|readme|\.[a-z]*ignore|\.[a-z]+rc|\.gitattributes|\.editorconfig|\.env)(\.|$)/i.test(
+      /^(dockerfile|containerfile|jenkinsfile|procfile|vagrantfile|brewfile|justfile|tiltfile|caddyfile|go\.(?:mod|sum|work)|(?:gnu)?makefile|gemfile|pipfile|podfile|rakefile|fastfile|appfile|licen[cs]e(?:-[\w.-]+)?|copying|readme|\.[a-z]*ignore|\.[a-z]+rc|\.gitattributes|\.editorconfig|\.env)(\.|$)/i.test(
         basename,
       )
     )
@@ -124,11 +124,12 @@ export function filePreviewKind(
   }
   if (
     mime.startsWith("text/") ||
+    (extension === ".code-workspace" && (generic || mime === "application/x-code-workspace")) ||
     (extension === ".tsx" && mime === "application/x-tiled-tsx") ||
     // Windows labels .csv files as Excel sheets when Excel is installed; some
     // browsers and apps label them application/csv.
     (extension === ".csv" && (mime === "application/csv" || mime === "application/vnd.ms-excel")) ||
-    /^(application\/(json|json5|.*\+json|x-ndjson|xml|xml-dtd|xml-external-parsed-entity|.*\+xml|javascript|x-javascript|yaml|.*\+yaml|x-yaml|toml|sql|typescript|x-shellscript|x-ruby|x-php|x-perl|x-awk|x-csh|x-fishscript|x-powershell|x-bat|x-subrip|x-sami|x-desktop|x-m4|vnd\.coffeescript|vnd\.dart))$/.test(
+    /^(application\/(json|json5|.*\+json|x-ndjson|xml|xml-dtd|xml-external-parsed-entity|.*\+xml|javascript|x-javascript|yaml|.*\+yaml|x-yaml|toml|sql|x-sql|typescript|x-shellscript|x-sh|node|x-ruby|x-php|x-httpd-php|x-tcl|x-tex|x-latex|x-texinfo|x-perl|x-awk|x-csh|x-fishscript|x-powershell|x-bat|x-subrip|x-sami|x-desktop|x-m4|x-nuscript|x-cue|x-gdscript|x-godot-shader|x-godot-project|vnd\.coffeescript|vnd\.dart))$/.test(
       mime,
     )
   )

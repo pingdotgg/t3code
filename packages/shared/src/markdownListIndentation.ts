@@ -150,6 +150,18 @@ function blocksFromIndentedCode(
   };
 }
 
+function definitionIdentifiers(tree: MarkdownAstNode): string[] {
+  const identifiers: string[] = [];
+  const collect = (node: MarkdownAstNode) => {
+    if (node.type === "definition" && typeof node.identifier === "string") {
+      identifiers.push(node.identifier);
+    }
+    node.children?.forEach(collect);
+  };
+  collect(tree);
+  return identifiers;
+}
+
 // CommonMark treats four or more spaces after a list marker as code.
 function attachListItemIndentationNormalizer(this: MarkdownParser) {
   return (tree: MarkdownAstNode, file: MarkdownFile) => {
@@ -158,18 +170,13 @@ function attachListItemIndentationNormalizer(this: MarkdownParser) {
     }
     // Remark omits the leading BOM from its offsets.
     const markdown = file.value.replace(/^\uFEFF/, "");
-    const identifiers: string[] = [];
-    const collect = (node: MarkdownAstNode) => {
-      if (node.type === "definition" && typeof node.identifier === "string") {
-        identifiers.push(node.identifier);
-      }
-      node.children?.forEach(collect);
-    };
-    collect(tree);
+    let identifiers: string[] | undefined;
     // micromark only parses `[text][label]` as a reference when the label is defined; the href
     // still comes from the document's own definition when mdast becomes hast. Stubs are limited
     // to labels the text can name, matched as mdast normalizes identifiers, to keep reparses small.
     const definitionsFor = (value: string) => {
+      // First called before any item is replaced, so recovered definitions are never collected.
+      identifiers ??= definitionIdentifiers(tree);
       if (identifiers.length === 0) return "";
       const text = value
         .replace(/[\t\n\r ]+/g, " ")
@@ -183,10 +190,18 @@ function attachListItemIndentationNormalizer(this: MarkdownParser) {
     };
 
     const visit = (node: MarkdownAstNode, source: string) => {
-      if (!node.children) {
+      if (
+        !node.children ||
+        node.type === "paragraph" ||
+        node.type === "heading" ||
+        node.type === "table"
+      ) {
         return;
       }
-      if (!node.children.some((child) => isSameLineOverIndentedCode(child, node, source))) {
+      if (
+        node.type !== "listItem" ||
+        !node.children.some((child) => isSameLineOverIndentedCode(child, node, source))
+      ) {
         for (const child of node.children) visit(child, source);
         return;
       }
