@@ -181,6 +181,18 @@ it.effect("checks unsaved settings, keeping the saved key behind a redaction mar
         ),
       ),
     );
+    const denied = yield* Effect.flip(
+      managed.classifyPurpose(
+        { socketPath: "unused" },
+        {
+          focus: "Compare pianos",
+          paused: null,
+          history: [],
+          latest: "Draft credits",
+        },
+      ),
+    );
+    expect(denied.detail).toBe("Text generators disabled.");
     const requestsBefore = seen.length;
     const refused = yield* managed
       .listModels({
@@ -340,42 +352,50 @@ it.effect("Jev selects the transition, and only local Qwen writes the card", () 
       subject: card.focus.text,
       latest: "The bridge is open, which route now?",
     });
+    upstream.mockClear();
+    upstream
+      .mockResolvedValueOnce(reply("resume", 0.2))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    expect(yield* resumed).toBeNull();
+    yield* Effect.flip(resumed);
+    expect(upstream).toHaveBeenCalledTimes(2);
   }),
 );
 
-it.effect("uses the Jev socket without a T3 key and reports an offline socket", () =>
-  Effect.gen(function* () {
-    if ((yield* HostProcess.Platform) === "win32") return;
-    const fs = yield* FileSystem.FileSystem;
-    const socketPath = (yield* Path.Path).join(yield* fs.makeTempDirectoryScoped(), "j");
-    const service = yield* TextGenerators.TextGenerators;
-    const classify = service.classifyPurpose(
-      { socketPath },
-      { focus: "Compare piano rentals", paused: null, history: [], latest: "Draft the playbill" },
-    );
-    const calls: unknown[] = [];
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const route = HttpRouter.add(
-          "POST",
-          "/v1/systemone",
-          Effect.gen(function* () {
-            const req = yield* HttpServerRequest.HttpServerRequest;
-            calls.push([req.method, req.url, req.headers.authorization]);
-            return HttpServerResponse.jsonUnsafe({
-              answers: { transition: { type: "choice", choice: "pause", confidence: 0.9 } },
-            });
-          }),
-        );
-        yield* Layer.build(
-          HttpRouter.serve(route, { disableListenLog: true }).pipe(
-            Layer.provide(NodeHttpServer.layer(NodeHttp.createServer, { path: socketPath })),
-          ),
-        );
-        expect((yield* classify).choice).toBe("pause");
-      }),
-    );
-    expect(calls).toEqual([["POST", "/v1/systemone", undefined]]);
-    yield* Effect.flip(classify);
-  }).pipe(Effect.provide(Layer.merge(layer({}), NodeServices.layer))),
+it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "uses the Jev socket without a T3 key and reports an offline socket",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const socketPath = (yield* Path.Path).join(yield* fs.makeTempDirectoryScoped(), "j");
+      const service = yield* TextGenerators.TextGenerators;
+      const classify = service.classifyPurpose(
+        { socketPath },
+        { focus: "Compare piano rentals", paused: null, history: [], latest: "Draft the playbill" },
+      );
+      const calls: unknown[] = [];
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const route = HttpRouter.add(
+            "POST",
+            "/v1/systemone",
+            Effect.gen(function* () {
+              const req = yield* HttpServerRequest.HttpServerRequest;
+              calls.push([req.method, req.url, req.headers.authorization]);
+              return HttpServerResponse.jsonUnsafe({
+                answers: { transition: { type: "choice", choice: "pause", confidence: 0.9 } },
+              });
+            }),
+          );
+          yield* Layer.build(
+            HttpRouter.serve(route, { disableListenLog: true }).pipe(
+              Layer.provide(NodeHttpServer.layer(NodeHttp.createServer, { path: socketPath })),
+            ),
+          );
+          expect((yield* classify).choice).toBe("pause");
+        }),
+      );
+      expect(calls).toEqual([["POST", "/v1/systemone", undefined]]);
+      expect((yield* Effect.flip(classify)).detail).toContain("Couldn't reach Jev");
+    }).pipe(Effect.provide(Layer.merge(layer({}), NodeServices.layer))),
 );

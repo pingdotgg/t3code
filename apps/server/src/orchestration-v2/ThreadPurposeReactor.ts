@@ -32,6 +32,7 @@ const update = Effect.fn("ThreadPurposeReactor.update")(function* (
     latestRunLimit: 6,
   });
   if (thread.deletedAt || thread.archivedAt || isProviderNativeSubagentThread(thread)) return;
+  if (thread.purpose && !classifier) return;
   const completed = runs.filter((run) => run.status === "completed");
   const latest = completed.at(-1);
   if (latest?.id !== runId) return;
