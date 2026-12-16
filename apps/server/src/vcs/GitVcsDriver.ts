@@ -12,7 +12,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import { ChildProcessSpawner } from "effect/process";
 
 import {
@@ -1397,7 +1396,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
   // One bounded, disposable index per server. Only its HEAD entries and stat cache are reusable.
   // A composer can disappear or submit immediately, so captures never wait for this work.
-  const preparationPermit = yield* Semaphore.make(1);
   const maxPreparedBytes = 16 * 1024 * 1024;
   let prepared:
     | {
@@ -1478,13 +1476,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const bytes = yield* fileSystem.readFile(scratch);
       prepared = { cwd, indexPath, head, config: config.stdout, checksum, indexTime, bytes };
     },
-    (effect) =>
-      effect.pipe(
-        Effect.scoped,
-        Effect.timeout("3 seconds"),
-        preparationPermit.withPermitsIfAvailable(1),
-        Effect.ignore,
-      ),
+    (effect) => effect.pipe(Effect.scoped, Effect.ignore),
   );
 
   type CaptureInput = VcsDriver.VcsCaptureCheckpointInput & {

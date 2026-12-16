@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 
 import type { CheckpointStoreError } from "./Errors.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -123,6 +124,7 @@ export class CheckpointStore extends Context.Service<
 /** @public */
 export const make = Effect.gen(function* () {
   const vcsRegistry = yield* VcsDriverRegistry.VcsDriverRegistry;
+  const preparationPermit = yield* Semaphore.make(1);
 
   const prepareProjectCheckpoint = Effect.fn("CheckpointStore.prepareProjectCheckpoint")(
     function* (cwd: string) {
@@ -131,11 +133,17 @@ export const make = Effect.gen(function* () {
       const project = yield* projects.findActiveByWorkspaceRoot(cwd);
       if (Option.isNone(project)) return;
       const root = project.value.workspaceRoot;
-      const handle = yield* vcsRegistry.detect({ cwd: root });
+      // A foreground submit would join a cached probe waiting for a background Git slot.
+      const handle = yield* vcsRegistry.detect({ cwd: root, uncached: true });
       yield* handle?.driver.checkpoints.prepareCheckpoint?.(root) ?? Effect.void;
     },
     (effect) =>
-      effect.pipe(Effect.provideService(VcsProcess.BackgroundGitWork, true), Effect.ignore),
+      effect.pipe(
+        Effect.provideService(VcsProcess.BackgroundGitWork, true),
+        Effect.timeout("3 seconds"),
+        preparationPermit.withPermitsIfAvailable(1),
+        Effect.ignore,
+      ),
   );
 
   const resolveCheckpoints = Effect.fn("CheckpointStore.resolveCheckpoints")(function* (

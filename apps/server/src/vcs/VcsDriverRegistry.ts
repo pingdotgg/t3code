@@ -33,7 +33,7 @@ export class VcsDriverRegistry extends Context.Service<
   {
     readonly get: (kind: VcsDriverKind) => Effect.Effect<VcsDriver.VcsDriver["Service"], VcsError>;
     readonly detect: (
-      input: VcsDriverResolveInput,
+      input: VcsDriverResolveInput & { readonly uncached?: boolean },
     ) => Effect.Effect<VcsDriverHandle | null, VcsError>;
     readonly resolve: (input: VcsDriverResolveInput) => Effect.Effect<VcsDriverHandle, VcsError>;
   }
@@ -157,7 +157,9 @@ const make = Effect.gen(function* () {
     function* (input) {
       const requestedKind = yield* projectConfig.resolveKind(input);
       // Share cached Git probes across explicit checkpoint checks ("git") and project auto-detection.
-      const key = detectionCacheKey(input.cwd, normalizeDetectionKind(requestedKind));
+      const kind = normalizeDetectionKind(requestedKind);
+      if (input.uncached) return yield* detectWithDriver(kind, yield* get(kind), input.cwd);
+      const key = detectionCacheKey(input.cwd, kind);
       const cached = yield* Cache.get(detectionCache, key);
       if (cached === null) return null;
       const disk = yield* readDiskState(input.cwd, cached.handle.repository);
