@@ -3757,6 +3757,11 @@
     ["url"],
     "."
   ],
+  "55b8bb99f03153ce": [
+    "T3 Code nie może połączyć się z ",
+    ["url"],
+    " w Twojej sieci lokalnej. Jeśli ta maszyna jest włączona, macOS może blokować T3 Code: otwórz Ustawienia systemowe → Prywatność i ochrona → Sieć lokalna i włącz T3 Code. Jeśli jest już włączone, wyłącz je i włącz ponownie."
+  ],
   "35348754fe18ee78": [
     "Nie udało się pobrać zdalnego punktu końcowego środowiska ",
     ["url"],
