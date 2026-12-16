@@ -221,6 +221,8 @@ const isRelayPublishRateLimitedError = Schema.is(RelayAgentActivityPublishRateLi
 const PendingRemovalsJson = Schema.fromJsonString(Schema.Array(ThreadId));
 const decodePendingRemovals = Schema.decodeUnknownOption(PendingRemovalsJson);
 const encodePendingRemovals = Schema.encodeEffect(PendingRemovalsJson);
+// The relay expires a finished row a day after its update, so older results are not restored.
+const RELAY_RETAINED_RESULT_WINDOW_MS = 24 * 60 * 60 * 1000;
 // Nothing else re-queues a thread when the network returns, so a lost terminal state is retried until it lands.
 const RELAY_AGENT_ACTIVITY_STEADY_RETRY_DELAY_MS = 60_000;
 
@@ -1122,7 +1124,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     const projectSnapshot = yield* projects.snapshot;
     const activitySnapshot = yield* threads.getAgentAwarenessSnapshot(undefined, {
       completedAfter: DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
-      includeRetainedResults: true,
+      retainedResultsAfter: DateTime.formatIso(
+        DateTime.subtract(yield* DateTime.now, { milliseconds: RELAY_RETAINED_RESULT_WINDOW_MS }),
+      ),
     });
     const nowMs = (yield* DateTime.now).epochMilliseconds;
     yield* Effect.forEach(
