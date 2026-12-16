@@ -18,8 +18,6 @@ import type {
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { videoMimeType } from "@t3tools/shared/video";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { InlineAudioPreview } from "./files/InlineAudioPreview";
 import { MessageCircleIcon, MousePointerClickIcon, QuoteIcon } from "lucide-react";
 import { createContext, type ReactElement, type ReactNode, use } from "react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -282,7 +280,6 @@ function ImageContextChip(props: {
 function FileContextChip(props: {
   record: ComposerFileAttachment;
   upload: AttachmentUploadState | undefined;
-  onRemove: (() => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -296,45 +293,19 @@ function FileContextChip(props: {
   // A failed file has no row in the composer, so its name carries the retry.
   const retry =
     !needsReattach && props.upload?.status === "failed" ? actions.retryFileUpload : undefined;
-  const record = props.record;
-  const duration = voiceMessageDuration(record);
-  const displayName = duration === null ? record.name : messages(msg("Voice"));
-  if (duration !== null && !needsReattach && props.upload?.status !== "failed") {
-    return (
-      <InlineAudioPreview
-        name={record.name}
-        voiceDuration={duration}
-        file={record.file}
-        environmentId={record.uploadEnvironmentId ?? actions.environmentId ?? undefined}
-        resource={
-          !record.file && record.uploadedAttachmentId
-            ? {
-                _tag: "attachment",
-                attachmentId: record.uploadedAttachmentId,
-                fileName: record.name,
-                mimeType: record.mimeType,
-                disposition: "inline",
-              }
-            : undefined
-        }
-        onOpen={() => actions.openFile(record.id)}
-        onRemove={props.onRemove}
-      />
-    );
-  }
   return (
     <FileChip
-      name={displayName}
+      name={props.record.name}
       isVideo={isVideo}
       error={props.upload?.status === "failed"}
       unresolved={needsReattach}
       suffix={suffix}
       accessibleLabel={
         retry
-          ? gt`Retry upload for ${{ name: displayName }}`
+          ? gt`Retry upload for ${{ name: props.record.name }}`
           : isVideo && !needsReattach
-            ? gt`Preview video attachment, ${{ name: displayName }}, ${{ size }}`
-            : gt`File attachment, ${{ name: displayName }}, ${{ size }}`
+            ? gt`Preview video attachment, ${{ name: props.record.name }}, ${{ size }}`
+            : gt`File attachment, ${{ name: props.record.name }}, ${{ size }}`
       }
       onOpen={
         retry
@@ -346,8 +317,8 @@ function FileContextChip(props: {
       }
       tooltip={
         needsReattach
-          ? gt`${{ name: displayName }} was not saved with this draft. Attach it again to send it.`
-          : attachmentTooltip({ ...record, name: displayName }, props.upload, messages, locale)
+          ? gt`${{ name: props.record.name }} was not saved with this draft. Attach it again to send it.`
+          : attachmentTooltip(props.record, props.upload, messages, locale)
       }
     />
   );
@@ -586,7 +557,6 @@ function UnresolvedContextChip(props: { label: string }) {
 
 interface ComposerContextRenderContext {
   label: string;
-  onRemove: (() => void) | undefined;
 }
 
 const composerContextPresentationRegistry = createContextPresentationRegistry<
@@ -632,11 +602,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       canRender: (entry) => entry.kind === "file",
       render: (entry, context) =>
         entry.kind === "file" ? (
-          <FileContextChip
-            record={entry.record}
-            upload={entry.upload}
-            onRemove={context.onRemove}
-          />
+          <FileContextChip record={entry.record} upload={entry.upload} />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),
@@ -707,7 +673,6 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
 });
 
 export function ComposerContextReferenceChip(props: {
-  onRemove?: () => void;
   kind: string;
   contextId: string;
   label: string;
@@ -715,6 +680,5 @@ export function ComposerContextReferenceChip(props: {
   const records = use(ComposerContextRecordsContext);
   return composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
     label: props.label,
-    onRemove: props.onRemove,
   });
 }

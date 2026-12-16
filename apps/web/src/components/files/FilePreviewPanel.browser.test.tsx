@@ -957,7 +957,7 @@ describe("rendered Markdown keyboard scrolling", () => {
     using _style = withAppCss();
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, longMarkdown, "long.md")}
+        {markdownPreview(false, { relativePath: "long.md", contents: longMarkdown })}
       </div>,
     );
     const heading = await vi.waitFor(() => {
@@ -983,7 +983,7 @@ describe("rendered Markdown keyboard scrolling", () => {
         style={{ height: 600, display: "flex", flexDirection: "column" }}
       >
         <div data-right-panel-surface-content style={{ display: "contents" }}>
-          {markdownPreview(false, longMarkdown, "long.md")}
+          {markdownPreview(false, { relativePath: "long.md", contents: longMarkdown })}
         </div>
       </div>,
     );

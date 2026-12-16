@@ -1,4 +1,5 @@
 import {
+  isProviderCheckoutInvestigationCapable,
   type ProviderInstanceId,
   textGeneratorForSelection,
   type UnifiedSettings,
@@ -24,6 +25,7 @@ export function useScopedModelDisabledReason(
   settings: UnifiedSettings,
   entries: readonly ProviderInstanceEntry[],
   textGeneration = false,
+  requireCheckoutInvestigation = false,
 ) {
   const t = useUiTranslation();
   const gt = useGT();
@@ -36,13 +38,16 @@ export function useScopedModelDisabledReason(
   const catalogFor = memoize((candidate: (typeof targets)[number]) => {
     const providers = providersByEnvironment.get(candidate.environmentId);
     if (!providers) return null;
+    const eligibleProviders = requireCheckoutInvestigation
+      ? providers.filter(isProviderCheckoutInvestigationCapable)
+      : providers;
     const options = optionsForInstance(
       mergeEnvironmentSettings(candidate.settings, settings),
-      providers,
+      eligibleProviders,
     );
     return new Map(
       applyProviderInstanceSettings(
-        deriveProviderInstanceEntries(providers),
+        deriveProviderInstanceEntries(eligibleProviders),
         candidate.settings,
         candidate.projectId,
       ).map((entry) => [

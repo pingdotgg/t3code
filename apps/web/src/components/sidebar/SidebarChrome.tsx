@@ -447,7 +447,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const shortcutLabel = (id: string | number) =>
     shortcuts.find((item) => item.id === id)?.label ?? "";
   return (
-    <div className="flex min-w-0 items-center gap-1">
+    <div className="flex min-w-0 items-center gap-1 @max-[14.5rem]:has-[[data-host-pressure]]:[&_[data-size=icon]]:max-w-6">
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -510,6 +510,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
         </SortableContext>
       </DndContext>
       <SidebarUpdatePill placement="footer" />
+      <SidebarHostPressureWarning />
       {privacyModeEnabled ? (
         <SharedTooltipTrigger
           label={t("Turn off privacy mode")}
@@ -607,23 +608,26 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
 export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   archivedActive,
   onToggleArchived,
+  isElectron,
 }: {
   archivedActive?: boolean;
   onToggleArchived?: (() => void) | undefined;
+  isElectron?: boolean;
 }) {
   return (
-    <SidebarFooter>
+    <SidebarFooter className="@container">
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
-        <SidebarHostPressureWarning />
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
         <SidebarThreadUndoNotice inSidebar />
       </div>
-      <SidebarUtilityMenu
-        archivedActive={archivedActive ?? false}
-        onToggleArchived={onToggleArchived}
-      />
+      <div className={cn(isElectron && "drag-region")}>
+        <SidebarUtilityMenu
+          archivedActive={archivedActive ?? false}
+          onToggleArchived={onToggleArchived}
+        />
+      </div>
     </SidebarFooter>
   );
 });

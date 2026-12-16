@@ -59,7 +59,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import {
   clearAllComposerDraftHistory,
   getOrCreateComposerDraftPayloads,
-} from "./components/chat/composerDraftHistory";
+} from "./components/chat/composerDraftHistoryCache";
 import { createMemoryStorage } from "./lib/storage";
 
 import {
@@ -258,6 +258,47 @@ describe("composerDraftStore addImages", () => {
     const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
     expect(draft?.images.map((image) => image.id)).toEqual(["img-a", "img-c"]);
     expect(revokeSpy).toHaveBeenCalledWith("blob:b");
+  });
+
+  it("replaces an edited image in place and keeps its last save on disk when moved", () => {
+    const store = useComposerDraftStore.getState();
+    const first = makeImage({ id: "first", previewUrl: "blob:first" });
+    const second = makeImage({ id: "second", previewUrl: "blob:second", sizeBytes: 6 });
+    const threadKey = queuedRunEditDraftId(threadRef, "run:edit");
+    store.addImages(threadKey, [first, second]);
+    useComposerDraftStore.setState((state) => ({
+      draftsByThreadKey: {
+        ...state.draftsByThreadKey,
+        [threadKey]: {
+          ...state.draftsByThreadKey[threadKey]!,
+          persistedAttachments: [first, second].map(({ id, name, mimeType, sizeBytes }) => ({
+            id,
+            name,
+            mimeType,
+            sizeBytes,
+            dataUrl: `data:${mimeType};base64,AA==`,
+          })),
+        },
+      },
+    }));
+    const edited = new File([new Uint8Array(12).fill(3)], "second.png", { type: "image/png" });
+
+    const saved = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    expect(store.replaceImageFile(threadKey, "second", edited)).toBe(true);
+    store.moveComposerContent(threadKey, threadRef);
+
+    const draft = store.getComposerDraft(threadRef);
+    expect(draft?.images.map((image) => image.id)).toEqual(["first", "second"]);
+    expect(draft?.images[1]).toMatchObject({ file: edited, sizeBytes: 12 });
+    expect(draft?.images[1]?.previewUrl).not.toBe("blob:second");
+    expect(draft?.persistedAttachments.map((attachment) => attachment.id)).toEqual(["first"]);
+    const moved = partializeComposerDraftStoreState(useComposerDraftStore.getState(), saved);
+    expect(moved.draftsByThreadKey[threadKey]).toBeUndefined();
+    expect(moved.draftsByThreadKey[scopedThreadKey(threadRef)]?.attachments).toEqual(
+      saved.draftsByThreadKey[threadKey]?.attachments,
+    );
+    expect(revokeSpy).toHaveBeenCalledWith("blob:second");
+    expect(store.replaceImageFile(threadRef, "missing", edited)).toBe(false);
   });
 });
 

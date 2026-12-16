@@ -85,6 +85,7 @@ import { LIVE_REFRESH_MIN_INTERVAL_MS, useLiveRefresh } from "../hooks/useLiveRe
 import {
   useProject,
   useThreadCheckpointSummaries,
+  useQuietThreadShell,
   useThreadWorkspace,
   useQuietThreadVisibleTurnItems,
   useQuietThreadProjection,
@@ -343,6 +344,7 @@ export default function DiffPanel({
   } | null>(null);
 
   const activeThreadId = threadRef?.threadId ?? null;
+  const serverThread = useQuietThreadShell(threadRef);
   const serverThreadWorkspace = useThreadWorkspace(threadRef);
   // A new thread has no server thread yet; its draft names the checkout to diff.
   const draftThread = useComposerDraftStore((store) =>

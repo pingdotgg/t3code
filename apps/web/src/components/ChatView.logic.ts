@@ -29,7 +29,11 @@ import {
   trimMessageText,
 } from "@t3tools/shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
-import { sanitizeThreadErrorMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  translatableError,
+  sanitizeThreadErrorMessage,
+  thrownErrorMessage,
+} from "@t3tools/client-runtime/errors";
 import type {
   EnvironmentThread,
   EnvironmentThreadShell,
@@ -833,7 +837,6 @@ export async function resolveFileAttachmentUrl(input: {
     input: AssetCreateUrlInput;
   }) => Promise<AtomCommandResult<AssetCreateUrlResult, unknown>>;
 }): Promise<string> {
-  const m = await getMessages();
   const { attachment } = input;
   const result = await input.createAssetUrl({
     environmentId: input.environmentId,
@@ -848,7 +851,10 @@ export async function resolveFileAttachmentUrl(input: {
   });
   if (result._tag === "Failure") throw squashAtomCommandFailure(result);
   const url = resolveAssetUrl(input.httpBaseUrl, result.value.relativeUrl);
-  if (url === null) throw new Error(m(msg("The environment returned an invalid attachment URL.")));
+  if (url === null)
+    throw new Error(
+      (await getMessages())(msg("The environment returned an invalid attachment URL.")),
+    );
   return url;
 }
 
@@ -1156,7 +1162,6 @@ export async function waitForRevertedMessage(
   revert: () => Promise<void>,
   timeoutMs = 120_000,
 ): Promise<ReadonlyArray<string>> {
-  const m = await getMessages();
   const threadAtom = environmentThreadDetails.stateAtom(threadRef);
   const readProjection = () => Option.getOrNull(appAtomRegistry.get(threadAtom).data);
   const initial = readProjection();
@@ -1178,7 +1183,9 @@ export async function waitForRevertedMessage(
     return latest === undefined || run.ordinal > latest.ordinal ? run : latest;
   }, undefined);
   if (witness === undefined) {
-    throw new Error(m(msg("The thread has changed. Select a message to rewind again.")));
+    throw new Error(
+      (await getMessages())(msg("The thread has changed. Select a message to rewind again.")),
+    );
   }
   return new Promise<ReadonlyArray<string>>((resolve, reject) => {
     let settled = false;
@@ -1221,7 +1228,7 @@ export async function waitForRevertedMessage(
     };
     unsubscribe = appAtomRegistry.subscribe(threadAtom, inspect);
     timeout = globalThis.setTimeout(() => {
-      finish(new Error(m(msg("Timed out waiting for the thread to rewind."))));
+      finish(translatableError(msg("Timed out waiting for the thread to rewind.")));
     }, timeoutMs);
     Promise.resolve()
       .then(revert)
@@ -1710,8 +1717,7 @@ export function planComposerTurn(input: {
   readonly sendEnvMode: DraftThreadEnvMode;
   readonly worktreePath: string | null;
   readonly activeThreadBranch: string | null;
-  /** False for a plain folder that tracks repositories: each starts from its own default branch. */
-  readonly projectIsGitRepo: boolean;
+  readonly projectIsGitRepo: boolean | undefined;
   /** For such a plain folder: the branch its repositories start from where they have it. */
   readonly plainProjectBaseBranch?: string | undefined;
   /** The server launches a No project worktree request at its root, so it needs no base. */
@@ -1744,15 +1750,16 @@ export function planComposerTurn(input: {
     // fall back to local execution when branch selection is missing.
     missingWorktreeBaseBranch:
       shouldCreateWorktree &&
-      input.projectIsGitRepo &&
+      input.projectIsGitRepo === true &&
       !input.activeThreadBranch &&
       !input.isScratchProject,
-    // The launch schema requires a base ref; `HEAD` leaves each repository on its default branch.
+    // Omit the base while repository detection is pending. `HEAD` uses each repository’s default branch.
     baseBranchForWorktree: !shouldCreateWorktree
       ? null
-      : input.projectIsGitRepo
-        ? input.activeThreadBranch
-        : input.plainProjectBaseBranch || "HEAD",
+      : input.projectIsGitRepo === false
+        ? input.plainProjectBaseBranch || "HEAD"
+        : (input.activeThreadBranch ??
+          (input.projectIsGitRepo === undefined && !input.isScratchProject ? undefined : null)),
     compactBeforeSend,
     turnDispatchMode:
       compactBeforeSend || (input.sendQueuesBehindSetup && dispatchMode !== "steer")

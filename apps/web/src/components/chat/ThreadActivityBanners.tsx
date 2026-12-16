@@ -40,6 +40,7 @@ import { tickTextContent } from "~/lib/tickTextContent";
 import { isMacPlatform } from "~/lib/utils";
 import { isSensitiveBranchName } from "~/privacy/privacyMode";
 import { BackgroundWorkDetails } from "./BackgroundWorkDetails";
+import { UserExclamationIcon } from "../UserExclamationIcon";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -193,6 +194,7 @@ export function goalNowItem(
 /** A Stop the provider has not finished; Force stop once it stops answering. */
 export function runStopNowItem(
   input: {
+    readonly resolve?: MessageResolver;
     readonly threadId: ThreadId;
     readonly stop: RunStopPresentation;
     readonly canForceStop: boolean;
@@ -200,7 +202,7 @@ export function runStopNowItem(
     readonly onForceStop: () => void;
   },
   t: UiTranslator = translateUi.bind(null, "en"),
-  resolve: MessageResolver = mSource,
+  resolve: MessageResolver = input.resolve ?? mSource,
 ): ThreadNowItem {
   const unresponsive = input.stop.state === "unresponsive";
   const requestedAtMs = Date.parse(input.stop.requestedAt);
@@ -234,24 +236,54 @@ export function runStopNowItem(
   };
 }
 
-/** Background commands and subagents, for the end of the timeline. */
-export function backgroundWorkNowItem(
-  input: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-    readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
-    readonly turnItems: ThreadStructure["turnItems"];
-    readonly stopDisabled: boolean;
-    readonly stopping: boolean;
-    readonly onStop: () => Promise<void>;
-    readonly onOpenThread: (
-      threadId: ThreadId,
-      environmentId?: EnvironmentId,
-      intent?: SideThreadOpenIntent,
-    ) => void;
-  },
+/**
+ * Background commands and subagents, for the end of the timeline. Work only the user can finish
+ * gets its own line, so it never hides among dev servers and watchers.
+ */
+export function backgroundWorkNowItems(
+  input: BackgroundWorkNowInput,
   resolve: MessageResolver = mSource,
   t: UiTranslator = translateUi.bind(null, "en"),
+): { readonly userAction: ThreadNowItem | null; readonly background: ThreadNowItem | null } {
+  const forUser = input.tasks.filter((task) => task.needsUserAction === true);
+  const background = input.tasks.filter((task) => task.needsUserAction !== true);
+  return {
+    // One Stop interrupts the whole run, so it goes on one line only.
+    userAction: backgroundWorkNowItem(
+      { ...input, tasks: forUser, showStop: background.length === 0 },
+      true,
+      resolve,
+      t,
+    ),
+    background: backgroundWorkNowItem(
+      { ...input, tasks: background, showStop: true },
+      false,
+      resolve,
+      t,
+    ),
+  };
+}
+
+interface BackgroundWorkNowInput {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+  readonly turnItems: ThreadStructure["turnItems"];
+  readonly stopDisabled: boolean;
+  readonly stopping: boolean;
+  readonly onStop: () => Promise<void>;
+  readonly onOpenThread: (
+    threadId: ThreadId,
+    environmentId?: EnvironmentId,
+    intent?: SideThreadOpenIntent,
+  ) => void;
+}
+
+function backgroundWorkNowItem(
+  input: BackgroundWorkNowInput & { readonly showStop: boolean },
+  forUser: boolean,
+  resolve: MessageResolver,
+  t: UiTranslator,
 ): ThreadNowItem | null {
   const { onOpenThread } = input;
   const presentation = presentPendingBackgroundWork(input.tasks, t);
@@ -301,9 +333,17 @@ export function backgroundWorkNowItem(
   const isCommand = (row: (typeof rows)[number]) => row.task.kind !== "subagent";
   const startedAtMs = only?.startedAtMs ?? null;
   return {
-    id: `background-work:${input.threadId}`,
-    icon: rows.every(isCommand) ? <TerminalIcon /> : <CircleDashedIcon />,
-    title: onlyNamed ? (
+    id: `${forUser ? "user-action" : "background-work"}:${input.threadId}`,
+    icon: forUser ? (
+      <UserExclamationIcon className="text-info-foreground" />
+    ) : rows.every(isCommand) ? (
+      <TerminalIcon />
+    ) : (
+      <CircleDashedIcon />
+    ),
+    title: forUser ? (
+      <T>Waiting on you</T>
+    ) : onlyNamed ? (
       <>
         {presentation.waiting ? (
           <T>
@@ -318,7 +358,14 @@ export function backgroundWorkNowItem(
     ) : (
       presentation.title
     ),
-    description: only ? (
+    description: forUser ? (
+      compactBackgroundWorkLabels(rows, resolve).map((row, index) => (
+        <Fragment key={row.taskId}>
+          {index > 0 ? ", " : null}
+          {row.label}
+        </Fragment>
+      ))
+    ) : only ? (
       only.activity ? (
         <span data-privacy="message">{only.activity}</span>
       ) : null
@@ -355,11 +402,13 @@ export function backgroundWorkNowItem(
           tasks={input.tasks}
           turnItems={input.turnItems}
           onOpenThread={onOpenThread}
-          lineLabel={only?.task.label}
+          lineLabel={forUser ? undefined : only?.task.label}
         />
-        <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
-          {input.stopping ? resolve(msg("Stopping...")) : resolve(msg("Stop"))}
-        </InlineButton>
+        {input.showStop ? (
+          <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
+            {input.stopping ? resolve(msg("Stopping...")) : resolve(msg("Stop"))}
+          </InlineButton>
+        ) : null}
       </>
     ),
   };

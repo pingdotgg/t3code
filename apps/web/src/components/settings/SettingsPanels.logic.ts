@@ -369,6 +369,10 @@ export function getChangedUnifiedSettingLabels(
     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
       ? [resolve(msg("Tool calls in chat"))]
       : []),
+    ...(settings.openThreadsAtLastUserMessage !==
+    DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage
+      ? [resolve(msg("Open threads at your last message"))]
+      : []),
     ...(settings.screenReaderAnnouncements !== DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements
       ? [resolve(msg("Screen reader announcements"))]
       : []),

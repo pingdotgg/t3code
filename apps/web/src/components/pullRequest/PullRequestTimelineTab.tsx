@@ -42,7 +42,9 @@ import {
 } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { RelativeTime } from "~/components/RelativeTime";
 
@@ -418,6 +420,7 @@ function ConversationGroup({
     setOpenState(next);
     disclosure.onChange(next);
   };
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const actors = uniqueConversationActors(events);
   const first = events[0];
   if (first === undefined) return null;
@@ -441,12 +444,12 @@ function ConversationGroup({
             <span className="min-w-0 flex-1">
               <span className="block text-xs font-semibold">
                 {t(events.length === 1 ? "{count} comment" : "{count} comments", {
-                  count: events.length.toLocaleString(),
+                  count: formatCount(events.length),
                 })}
               </span>
               <span className="block truncate text-3xs text-muted-foreground">
                 {t(actors.length === 1 ? "{count} author" : "{count} authors", {
-                  count: actors.length.toLocaleString(),
+                  count: formatCount(actors.length),
                 })}{" "}
                 · <RelativeTime timestamp={first.at} />
               </span>
@@ -504,6 +507,7 @@ function ReviewThreadEvent({
   reactions: ReactionSurface;
 }) {
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const dismissed = pullRequestReviewOutcome(event.reviewState) === "dismissed";
   const [expanded, setExpanded] = useState(
     () =>
@@ -571,8 +575,8 @@ function ReviewThreadEvent({
                 {gt`${plural(
                   { count: replyCount },
                   {
-                    one: part`${{ formatted: replyCount.toLocaleString() }} reply`,
-                    other: part`${{ formatted: replyCount.toLocaleString() }} replies`,
+                    one: part`${{ formatted: formatCount(replyCount) }} reply`,
+                    other: part`${{ formatted: formatCount(replyCount) }} replies`,
                   },
                 )}`}
               </>
@@ -651,7 +655,10 @@ function CommitEvent({
       />
       <div className="flex min-w-0 items-center gap-2.5 py-1.5">
         <div className="min-w-0 flex-1">
-          <div className="truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary">
+          <div
+            className="truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary"
+            dir={event.body ? textDirection(event.body) : undefined}
+          >
             {event.body ?? t("Untitled commit")}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-3xs text-muted-foreground">

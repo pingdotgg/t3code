@@ -6,18 +6,14 @@ import { useAssetUrlState } from "~/assets/assetUrls";
 import { WorkspaceMutationIdContext } from "../chat/ChatMarkdownMedia";
 
 import { AudioPreview } from "./AudioPreview";
-import { useVoiceSource } from "./voiceWaveform";
 
 export function InlineAudioPreview(props: {
   readonly name: string;
-  readonly environmentId?: EnvironmentId | undefined;
-  readonly resource?: AssetResource | undefined;
-  readonly voiceDuration?: number | null;
-  readonly file?: File | null;
-  readonly onRemove?: (() => void) | undefined;
+  readonly environmentId?: EnvironmentId;
+  readonly resource?: AssetResource;
   readonly src?: string;
   readonly copyMarkdown?: string;
-  readonly onOpen?: (() => void) | undefined;
+  readonly onOpen?: () => void;
   readonly variant?: "chip" | "bubble";
   readonly workspaceMutationId?: string | null | undefined;
 }) {
@@ -49,8 +45,7 @@ export function InlineAudioPreview(props: {
       : fileRevision === undefined
         ? asset.url
         : `${asset.url}${asset.url.includes("?") ? "&" : "?"}file-revision=${encodeURIComponent(fileRevision)}`;
-  const source = useVoiceSource(props.name, props.voiceDuration, props.file, src);
-  const failed = asset._tag === "Failure" || (source.url !== undefined && failedSrc === source.url);
+  const failed = asset._tag === "Failure" || (src !== undefined && failedSrc === src);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- IntersectionObserver defers loading the audio until the element scrolls into view
   useEffect(() => {
@@ -67,21 +62,12 @@ export function InlineAudioPreview(props: {
   }, []);
 
   return (
-    <span
-      ref={container}
-      data-markdown-copy={props.copyMarkdown}
-      className={props.voiceDuration ? "inline-flex max-w-full" : undefined}
-    >
+    <span ref={container} data-markdown-copy={props.copyMarkdown}>
       <AudioPreview
         compact
-        voice={
-          props.voiceDuration
-            ? { duration: props.voiceDuration, peaks: source.peaks, remove: props.onRemove }
-            : undefined
-        }
         variant={props.variant ?? "chip"}
         name={props.name}
-        src={source.url ?? ""}
+        src={src ?? ""}
         revision={
           props.resource
             ? JSON.stringify([props.environmentId, props.resource, fileRevision ?? null])
@@ -90,7 +76,7 @@ export function InlineAudioPreview(props: {
         failed={failed}
         onOpen={props.onOpen}
         onRetry={() => setFailedSrc(null)}
-        onError={() => setFailedSrc(source.url ?? null)}
+        onError={() => setFailedSrc(src ?? null)}
       />
     </span>
   );

@@ -12,9 +12,7 @@ export function pdfPageWidth(viewportWidth: number, pageWidth: number, zoom: num
 }
 
 export function stepPdfZoom(scale: number, direction: 1 | -1) {
-  return direction > 0
-    ? Math.min(PDF_MAX_ZOOM, scale + PDF_ZOOM_STEP)
-    : Math.max(PDF_MIN_ZOOM, scale - PDF_ZOOM_STEP);
+  return Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, scale + direction * PDF_ZOOM_STEP));
 }
 
 /** Top offset of each page plus the end of the last one; ratios are height / width. */
@@ -119,6 +117,8 @@ function pdfFindText(runs: readonly string[]) {
   for (let index = 0; index < chars.length; index++) {
     const { char, run } = chars[index]!;
     if (char === "\n" && CJK.test(last) && CJK.test(chars[index + 1]?.char ?? "")) continue;
+    // Any other line-end hyphen after a non-space keeps its hyphen and drops the line end.
+    if (char === "\n" && chars[index - 1]?.char === "-" && /\S/.test(text.at(-2) ?? " ")) continue;
     if (/\s/.test(char)) {
       if (!text.endsWith(" ")) {
         text += " ";
@@ -152,6 +152,7 @@ export function pdfFindIncludes(text: string, query: string) {
   return foldPdfFindCharacters(text)
     .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
     .replace(CJK_WRAP, "$1")
+    .replace(/(\S-)\n/gu, "$1")
     .replace(/\s+/g, " ")
     .includes(needle);
 }

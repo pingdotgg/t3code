@@ -294,8 +294,10 @@ describe("scoped settings writes", () => {
         },
       };
       const result = await outcome(
-        planScopedSettingsPatch(all, [laptop, newerServer], { reviewGuidesEnabled: true }),
-        upgradedLaptop({ reviewGuidesEnabled: true }),
+        planScopedSettingsPatch(all, [laptop, newerServer], {
+          reviewGuidesEnabled: !DEFAULT_SERVER_SETTINGS.reviewGuidesEnabled,
+        }),
+        upgradedLaptop({ reviewGuidesEnabled: !DEFAULT_SERVER_SETTINGS.reviewGuidesEnabled }),
       );
       expect(result.failed).toHaveLength(1);
       expect(result.failed[0]!.message).not.toContain("Update T3 Code on it");

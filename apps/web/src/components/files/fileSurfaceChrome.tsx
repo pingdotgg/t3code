@@ -222,7 +222,7 @@ export function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLE
   const origin = event.nativeEvent.composedPath()[0] ?? null;
   if (
     !isScopedSelectAllEvent(event) ||
-    (isElementOfAnyWindow(origin) && origin.matches("input, textarea"))
+    (origin && isElementOfAnyWindow(origin) && origin.matches("input, textarea"))
   ) {
     return;
   }

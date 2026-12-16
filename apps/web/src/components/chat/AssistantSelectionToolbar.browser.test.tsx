@@ -22,6 +22,7 @@ it("focuses the Cite button when Tab is pressed after selecting response text", 
     await using _screen = await render(
       <AssistantSelectionToolbar
         viewport={viewport}
+        isWorking={false}
         threadRef={{
           environmentId: EnvironmentId.make("environment"),
           threadId: ThreadId.make("thread"),

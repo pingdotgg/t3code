@@ -314,11 +314,6 @@ function copyChildren(
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   return [
     { id: "copy-thread-id", label: t("Thread ID"), icon: "hash" },
-    {
-      id: "copy-thread",
-      label: t("Thread link"),
-      icon: "message-square",
-    },
     ...(branch
       ? [
           {
@@ -415,6 +410,7 @@ function withShortcutDetails(
 export function buildSidebarThreadMenuItems(
   state: SidebarThreadMenuState,
   t: UiTranslator = translateUi.bind(null, "en"),
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   const status: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.supports.pinning
@@ -545,9 +541,10 @@ export function buildSidebarThreadMenuItems(
         },
         handOff,
       ),
+      { id: "copy-thread", label: resolve(msg("Copy link")) },
       {
         id: "copy",
-        label: t("Copy"),
+        label: resolve(msg({ context: "submenu of other things to copy" })`Copy other`),
         children: copyChildren(state.branch, t).map(({ icon: _icon, ...child }) => child),
       },
     ],
@@ -716,10 +713,15 @@ export function buildThreadActionMenuItems(
       : []),
     ...botSupervisionItems(state, t),
     {
-      id: "copy",
-      label: t("Copy"),
-      icon: "copy",
+      id: "copy-thread",
+      label: resolve(msg("Copy link")),
+      icon: "message-square",
       separatorBefore: true,
+    },
+    {
+      id: "copy",
+      label: resolve(msg({ context: "submenu of other things to copy" })`Copy other`),
+      icon: "copy",
       children: copyChildren(state.branch, t),
     },
     { id: "project-settings", label: t("Project settings"), icon: "settings" },

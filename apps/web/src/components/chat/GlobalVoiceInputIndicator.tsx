@@ -22,7 +22,7 @@ import { VoiceLevelLine } from "./VoiceLevelLine";
 export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean }) {
   const gt = useGT();
   const m = useMessages();
-  const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   const { state, target } = useVoiceInputSessionSnapshot(session);
   const presented = useVoiceOwnerPresented(target?.ownerKey ?? null);
   // The draft's own composer shows this note while it is on screen; off screen it shows here.
@@ -33,10 +33,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
   if (hidden || !session || !target || state.phase === "idle" || presented) return null;
   const recording = state.phase === "recording";
   const threadLabel = target.label ?? gt`Untitled thread`;
-  const status =
-    target.attachRecording && state.phase === "transcribing"
-      ? gt`Saving…`
-      : (resolveSpeechPresentation(state, null, m).status ?? "");
+  const status = resolveSpeechPresentation(state, null, m).status ?? "";
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-3 z-100 flex justify-center px-4">
@@ -84,9 +81,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
         ) : state.phase === "error" ? (
           <VoiceInputErrorPill
             error={state.error}
-            errorAction={
-              target.attachRecording && state.errorAction === "retry" ? null : state.errorAction
-            }
+            errorAction={state.errorAction}
             errorCode={state.errorCode}
             onRetry={() => void session.start(target)}
             onDismiss={() => session.cancel()}

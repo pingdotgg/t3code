@@ -566,7 +566,6 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   onRefresh: () => void;
   onRefreshChecks?: () => void;
 }) {
-  const m = useMessages();
   const t = useUiTranslation();
   const resolve = useMessages();
   const fixFindingLabel = requestedFixFindingLabel ?? t("Fix in a thread");
@@ -810,7 +809,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     const saved = result._tag === "Success";
     setDescriptionDraft((draft) => settleDescriptionSave(draft, key, saved));
     if (!saved) {
-      toastManager.add({ type: "error", title: m(msg("Could not save the description")) });
+      toastManager.add({ type: "error", title: resolve(msg("Could not save the description")) });
     }
     if (descriptionSavesRunning.current === 0) onRefresh();
     return saved;
@@ -1166,7 +1165,6 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           ) : null}
         </div>
         <WorkflowRunsAbout
-          environmentId={environmentId}
           item={{
             subject: detail.url,
             pullRequest: {
