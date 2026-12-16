@@ -84,7 +84,31 @@ export const ThreadPullRequestKey = Schema.Struct({
 });
 export type ThreadPullRequestKey = typeof ThreadPullRequestKey.Type;
 
+export const PullRequestWatchDelivery = Schema.Literals(["agent", "inbox"]);
+export type PullRequestWatchDelivery = typeof PullRequestWatchDelivery.Type;
+
+export const PullRequestInboxNotice = Schema.Struct({
+  kind: Schema.Literals(["feedback", "blocked", "follow-up", "closed", "unavailable"]),
+  at: IsoDateTime,
+  summary: TrimmedNonEmptyString,
+  url: Schema.optional(TrimmedNonEmptyString),
+});
+export type PullRequestInboxNotice = typeof PullRequestInboxNotice.Type;
+
+const PullRequestInbox = Schema.Struct({
+  followUpAt: Schema.optional(IsoDateTime),
+  pendingSnooze: Schema.optional(Schema.Boolean),
+  notifiedAt: Schema.optional(IsoDateTime),
+  /** Only this particular snooze can be cancelled by the watch. */
+  snoozedAt: Schema.optional(IsoDateTime),
+  status: Schema.optional(Schema.String),
+  labels: Schema.optional(Schema.Array(Schema.String)),
+  digests: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  interrupted: Schema.optional(Schema.Boolean),
+});
+
 export const ThreadPullRequestWatch = Schema.Struct({
+  inbox: Schema.optional(PullRequestInbox),
   startedAt: IsoDateTime,
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   failedChecks: Schema.Array(TrimmedNonEmptyString),
@@ -146,6 +170,7 @@ export const ThreadPullRequestLink = Schema.Struct({
   snapshot: Schema.NullOr(ThreadPullRequestSnapshot),
   stack: Schema.NullOr(ThreadPullRequestStack),
   watch: Schema.optional(ThreadPullRequestWatch),
+  inboxNotice: Schema.optional(PullRequestInboxNotice),
   /** Resume from the ended watch to avoid duplicate notifications. */
   endedWatch: Schema.optional(ThreadPullRequestWatch),
 });

@@ -61,6 +61,26 @@ Add `"$schema": "https://t3.codes/schema/t3.json"` for editor autocomplete and v
 | `worktreeLayout`             | Custom `{ "create": "...", "remove": "..." }` commands for multi-repo or custom worktrees (requires approval; see [Custom worktree layout](./multi-repo-projects.md#custom-worktree-layout)). |
 | `scripts`                    | Up to 50 project actions (see below).                                                                                                                                                         |
 
+## PR tracking
+
+Share defaults for tracked pull requests with `prTracking`. For example, bring the thread back if a rebase is requested, and show a quiet update while a maintainer reviews it.
+
+```json
+{
+  "prTracking": {
+    "followUpDays": 4,
+    "labels": {
+      "needs-rebase": { "action": "wake", "text": "Rebase requested" },
+      "reviewing": { "action": "status", "text": "Waiting for review" }
+    }
+  }
+}
+```
+
+Use exact label names. Choose `wake` to bring back the thread, `status` to show an update without waking it, or `ignore` to silence that label. A quiet label never suppresses a review or a closure. The optional `text` is a short explanation for the person following the PR.
+
+T3 uses the local remote-tracking copy of the PR’s base branch. Your personal choices in **Settings → Projects → PR tracking** apply on that server across worktrees of the same repository. Choose **Inherit** to follow the shared action again. Automatic tracking is a personal opt-in. Checking in this file never starts a watch.
+
 ## Project actions (`scripts`)
 
 Import `t3.json` scripts or define local actions in **Settings → Projects → Actions** (run them from the thread details panel, command palette, or [keybindings](./keybindings.md) via `script.<id>.run`).

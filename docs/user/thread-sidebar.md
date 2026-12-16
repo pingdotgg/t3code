@@ -103,7 +103,9 @@ Customize presets in **Settings → Threads → Snooze options** (durations like
 
 The server automatically links open PRs matching an unsettled thread's branch. On web/desktop, right-click any PR link in a thread and choose **Link to thread** or **Unlink from thread** to override it.
 
-Merging or closing a PR can settle the thread if you opened it there, checked it out there, or linked it yourself. This also applies to other PRs in the same stack. If the agent links an unrelated PR, you can track its status without its merge or closure settling the thread. While any linked PR is open, merging or closing another PR cannot settle the thread.
+To wait for review without an agent running, choose [Track & snooze](./source-control.md#track-a-pr-in-your-inbox). A tracked PR that closes without merging returns to Active for your decision.
+
+For other linked PRs, merging or closing a PR can settle the thread if you opened it there, checked it out there, or linked it yourself. This also applies to other PRs in the same stack. If the agent links an unrelated PR, you can track its status without its merge or closure settling the thread. While any linked PR is open, merging or closing another PR cannot settle the thread.
 
 ## Find and reference work
 

@@ -13,6 +13,7 @@ import {
   type OrchestrationProjectShell,
   type PullRequestState,
   type PullRequestWatchUntil,
+  type PullRequestWatchDelivery,
   type OrchestrationV2ThreadShell,
   type SourceControlFailureReason,
   SourceControlProviderError,
@@ -213,6 +214,11 @@ function entryOf(
     url: link.url,
     source: link.source,
     watching: link.watch !== undefined,
+    ...(link.watch?.inbox && {
+      delivery: "inbox" as const,
+      followUpAt: link.watch.inbox.followUpAt,
+    }),
+    ...(link.inboxNotice && { inboxNotice: link.inboxNotice }),
     state: link.snapshot?.state ?? null,
     title: link.snapshot?.title ?? null,
     headBranch: link.snapshot?.headBranch ?? null,
@@ -533,23 +539,37 @@ const make = Effect.gen(function* () {
 
   // The domain service owns the registration span.
   const setWatching = Effect.fnUntraced(function* (
-    input: PullRequestTargetInput & { readonly until?: PullRequestWatchUntil | undefined },
+    input: PullRequestTargetInput & {
+      readonly until?: PullRequestWatchUntil | undefined;
+      readonly delivery?: PullRequestWatchDelivery | undefined;
+    },
     watching: boolean,
   ) {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
     const threadId = input.threadId ?? scope.thread?.threadId;
     if (threadId === undefined) return yield* new PullRequestThreadRequiredError();
     return yield* watches
-      .setWatching({ threadId, target: input, watching, until: input.until })
+      .setWatching({
+        threadId,
+        target: input,
+        watching,
+        until: input.until,
+        delivery: input.delivery,
+      })
       .pipe(
         Effect.map((result) =>
           result.state !== undefined
             ? { ...result, next: alreadyEndedWatchNext(result.state) }
-            : result.checksState === "passing"
-              ? { ...result, next: CHECKS_ALREADY_PASSED_WATCH_NEXT }
-              : result.snoozedUntil !== undefined
-                ? { ...result, next: snoozedUnwatchNext(result.snoozedUntil) }
-                : result,
+            : result.delivery === "inbox"
+              ? {
+                  ...result,
+                  next: "Inbox tracking is on. Leave it on at handback. No agent wake is scheduled.",
+                }
+              : result.checksState === "passing"
+                ? { ...result, next: CHECKS_ALREADY_PASSED_WATCH_NEXT }
+                : result.snoozedUntil !== undefined
+                  ? { ...result, next: snoozedUnwatchNext(result.snoozedUntil) }
+                  : result,
         ),
         Effect.catchTags({
           PullRequestWatchThreadNotFoundError: (error) =>

@@ -393,7 +393,7 @@ function withoutMarkup(body: string): string {
   return parts.join("\n");
 }
 
-function snippet(body: string): string {
+export function pullRequestRemarkSnippet(body: string): string {
   const text = withoutMarkup(body.replaceAll(/<!--[\s\S]*?-->/g, " "))
     .replaceAll(/\s+/g, " ")
     .trim();
@@ -439,7 +439,7 @@ function changeLines(
         `- ${change.remarks.length} new ${change.remarks.length === 1 ? "comment" : "comments"}:`,
         ...listed(change.remarks, (remark) => {
           const where = remark.path === null ? "" : ` on ${remark.path}`;
-          const body = snippet(remark.body);
+          const body = pullRequestRemarkSnippet(remark.body);
           const said = body.length === 0 ? (remark.reviewState ?? "reviewed") : `"${body}"`;
           return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
         }),

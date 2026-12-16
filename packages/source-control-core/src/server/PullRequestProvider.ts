@@ -267,6 +267,7 @@ export interface ProviderChangeRequestStat {
 }
 
 export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
+  readonly labelsComplete?: boolean;
   readonly maintainerCanModify?: boolean;
   readonly headSha?: string | null;
   readonly body: string;

@@ -74,6 +74,7 @@ const layerTest = Layer.mergeAll(
       databaseLayer: layerDatabase,
       runEffectWorker: false,
       settings: {
+        prTracking: { "github.com/pingdotgg/t3code": { autoTrack: true } },
         providerInstances: {
           [modelSelection.instanceId]: { driver, enabled: true },
         },
@@ -446,6 +447,164 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       });
       assert.isFalse(yield* watched);
     }),
+  );
+
+  it.effect.each(["merged", "closed"] as const)(
+    "tracks feedback through %s without a provider run",
+    (terminal) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make(`inbox-${terminal}`);
+        const projectId = ProjectId.make(`project-${terminal}`);
+        const start = yield* DateTime.now;
+        const at = DateTime.formatIso(start);
+        yield* seedProject({
+          projectId,
+          title: "Tracking",
+          workspaceRoot: "/workspace/inbox",
+          defaultModelSelection: null,
+          createdAt: at,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId,
+          title: "Inbox",
+          modelSelection,
+          commandId: CommandId.make(`create-${terminal}`),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const url = "https://github.com/pingdotgg/t3code/pull/12";
+        const change = (watching: boolean, id: string) =>
+          orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${id}-${terminal}`),
+            threadId,
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 12,
+            watching,
+            delivery: "inbox",
+            link: { url, source: "manual" },
+          });
+        if (terminal === "merged") {
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.link",
+            commandId: CommandId.make("inbox-owned-link"),
+            threadId,
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 12,
+            url,
+            source: "created",
+          });
+        } else {
+          yield* change(true, "start");
+        }
+        const projection = orchestrator.getThreadProjection(threadId);
+        let detail: PullRequestDetail = {
+          ...watchedPullRequestDetail({ projectId, number: 12, at }),
+          checks: [],
+          isDraft: true,
+        };
+        const comments: PullRequestComment[] = [];
+        const host = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          layerWatchSource({
+            detail: () => Effect.succeed(detail),
+            activity: () =>
+              Effect.succeed({
+                comments,
+                commentCount: comments.length,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+              }),
+            watchFingerprint: () =>
+              Effect.succeed({ status: detail.state, remarks: String(comments.length) }),
+          }),
+        );
+        const makeReactor = PullRequestWatchReactor.makeFromSource.pipe(Effect.provide(host));
+        const first = yield* makeReactor;
+        yield* first.sweep;
+        assert.isNull((yield* projection).thread.snoozedUntil);
+        detail = {
+          ...detail,
+          isDraft: false,
+          checks: [{ name: "test", status: "success", description: null, url: null }],
+        };
+        yield* first.sweep;
+        const parked = (yield* projection).thread;
+        assert.isNotNull(parked.snoozedUntil);
+        assert.isEmpty(
+          (yield* orchestrator.getThreadShell(threadId))?.pendingBackgroundTasks ?? [],
+        );
+        const deadline = parked.pullRequests?.[0]?.watch?.inbox?.followUpAt;
+        assert.equal(deadline, DateTime.formatIso(DateTime.add(start, { days: 4 })));
+        yield* change(false, "stop");
+        assert.isNull((yield* projection).thread.snoozedUntil);
+        yield* TestClock.adjust("1 hour");
+        yield* change(true, "resume");
+        const restarted = yield* makeReactor;
+        yield* restarted.sweep;
+        assert.equal(
+          (yield* projection).thread.pullRequests?.[0]?.watch?.inbox?.followUpAt,
+          deadline,
+        );
+        comments.push({
+          id: "review",
+          kind: "issue-comment",
+          body: "Please check the filter",
+          createdAt: DateTime.formatIso(DateTime.add(start, { minutes: 30 })),
+          author: { login: "reviewer", name: null, avatarUrl: null },
+          url: url + "#issuecomment-12",
+          path: null,
+          reviewState: null,
+        });
+        yield* restarted.sweep;
+        const active = (yield* projection).thread;
+        assert.isNull(active.snoozedUntil);
+        assert.equal(active.pullRequests?.[0]?.inboxNotice?.kind, "feedback");
+        assert.isDefined(active.pullRequests?.[0]?.watch?.inbox);
+        yield* TestClock.adjust("96 hours");
+        if (terminal === "closed") {
+          yield* restarted.sweep;
+          assert.equal(
+            (yield* projection).thread.pullRequests?.[0]?.inboxNotice?.kind,
+            "follow-up",
+          );
+        }
+        const endedAt = DateTime.formatIso(yield* DateTime.now);
+        detail = {
+          ...detail,
+          state: terminal,
+          closedAt: endedAt,
+          mergedAt: terminal === "merged" ? endedAt : null,
+        };
+        if (terminal === "closed")
+          comments.push({
+            ...comments[0]!,
+            id: "answer",
+            createdAt: endedAt,
+            body: "Closing this because #22 covers it.",
+          });
+        yield* restarted.sweep;
+        yield* (yield* makeReactor).sweep;
+        const ended = yield* projection;
+        assert.lengthOf(ended.runs, 0);
+        const link = ended.thread.pullRequests?.[0];
+        assert.isUndefined(link?.watch);
+        assert.equal(link?.snapshot?.state, terminal);
+        if (terminal === "closed") assert.include(link?.inboxNotice?.summary, "#22");
+        else assert.isUndefined(link?.inboxNotice);
+        assert.isTrue((yield* (yield* ProjectionReplay.ProjectionReplay).rebuild).valid);
+      }),
   );
 
   it.effect("wakes once when a watched pull request merges, naming the merge commit", () =>

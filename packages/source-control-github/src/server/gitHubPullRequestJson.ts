@@ -385,6 +385,7 @@ export interface GitHubPullRequestListItem {
 }
 
 export interface GitHubPullRequestDetail extends GitHubPullRequestListItem {
+  readonly labelsComplete?: boolean;
   readonly isCrossRepository?: boolean;
   readonly headRepositoryOwner: string | null;
   readonly headRepositoryNameWithOwner?: string | null;
@@ -1104,6 +1105,7 @@ export function toPullRequestWatchFingerprint(
       pr.state,
       pr.mergeable,
       pr.headRefOid,
+      pr.updatedAt,
       stateCounts(contexts?.checkRunCountsByState ?? null),
       stateCounts(contexts?.statusContextCountsByState ?? null),
       pr.mergeQueueRemovals?.filteredCount ?? 0,
@@ -1207,6 +1209,7 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
       labels: nodesOf(pr.labels),
       statusCheckRollup: toCheckContexts(nodesOf(contexts)),
     }),
+    labelsComplete: pr.labels?.pageInfo.hasNextPage === false,
     headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
     maintainerCanModify: pr.maintainerCanModify,
     canEditMaintainerEdits:

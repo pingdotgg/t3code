@@ -12,6 +12,8 @@ import {
   resolveThreadSwipeButtons,
 } from "./threadList.ts";
 
+import { hasUnseenCompletion } from "./threadStatus.ts";
+
 const NOW = "2026-06-02T00:00:00.000Z";
 const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   environmentId: EnvironmentId.make("environment-1"),
@@ -179,4 +181,27 @@ describe("buildThreadListItems", () => {
       `${settledOpen!.id}:end=true:active=true:wake=false:div=false`,
     ]);
   });
+});
+
+it("marks a PR notice unread until the thread is visited, even without an agent run", () => {
+  const noticeAt = "2026-06-01T12:00:00.000Z";
+  const thread = {
+    latestRun: null,
+    lastVisitedAt: "2026-06-01T11:00:00.000Z",
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "example/repo",
+        number: 1,
+        url: "https://github.com/example/repo/pull/1",
+        source: "manual" as const,
+        linkedAt: noticeAt,
+        snapshot: null,
+        stack: null,
+        inboxNotice: { kind: "feedback" as const, at: noticeAt, summary: "Review received" },
+      },
+    ],
+  };
+  expect(hasUnseenCompletion(thread)).toBe(true);
+  expect(hasUnseenCompletion({ ...thread, lastVisitedAt: noticeAt })).toBe(false);
 });

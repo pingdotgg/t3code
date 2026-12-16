@@ -221,6 +221,20 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
         >
           {snapshot?.title ?? gt`Waiting for host state`}
         </Text>
+        {link.watch?.inbox ? (
+          <Text className="text-xs text-foreground-muted">{gt`Tracking`}</Text>
+        ) : null}
+        {link.inboxNotice ? (
+          <Text className="text-xs text-foreground">{link.inboxNotice.summary}</Text>
+        ) : null}
+        {link.watch?.inbox?.status ? (
+          <Text className="text-xs text-foreground-muted">{link.watch.inbox.status}</Text>
+        ) : null}
+        {link.watch?.inbox?.followUpAt && !link.watch.inbox.notifiedAt ? (
+          <Text className="text-xs text-foreground-muted">
+            {gt`Follow up`} {new Date(link.watch.inbox.followUpAt).toLocaleDateString()}
+          </Text>
+        ) : null}
       </View>
     </Pressable>
   );

@@ -4,6 +4,8 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import { ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
 import { ProjectScriptIcon } from "./project.ts";
 import type { ProjectScopedServerSettingKey, ServerSettings } from "./settings.ts";
+import { ForwardCompatibleOptional } from "./baseSchemas.ts";
+import { PrTrackingRules } from "./prTracking.ts";
 
 export const T3_PROJECT_FILE_NAME = "t3.json";
 
@@ -77,6 +79,7 @@ export const T3ProjectFileScript = Schema.Struct({
 export type T3ProjectFileScript = typeof T3ProjectFileScript.Type;
 
 export const T3ProjectFile = Schema.Struct({
+  prTracking: ForwardCompatibleOptional(PrTrackingRules),
   $schema: Schema.optionalKey(
     Schema.String.annotate({
       description: `URL of the JSON Schema for this file, typically "${T3_PROJECT_FILE_SCHEMA_URL}".`,

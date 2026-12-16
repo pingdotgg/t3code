@@ -220,6 +220,37 @@ describe("resolveAutoSettlementAt", () => {
     ).toEqual(at(-4 * DAY_MS));
   });
 
+  it("keeps a closed PR's inbox notice visible through both close and inactivity sweeps", () => {
+    const link = persistedLink("open", at(-10 * DAY_MS));
+    const thread = shell({
+      latestUserMessageAt: at(-9 * DAY_MS),
+      pullRequests: [
+        {
+          ...link,
+          snapshot: {
+            ...link.snapshot!,
+            state: "closed",
+            closedAt: DateTime.formatIso(at(-4 * DAY_MS)),
+          },
+          inboxNotice: {
+            kind: "closed",
+            at: DateTime.formatIso(at(-4 * DAY_MS)),
+            summary: "Closed without merging.",
+          },
+        },
+      ],
+    });
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        thread,
+        pullRequest: null,
+        nowMs: NOW_MS,
+        autoSettleAfterDays: 3,
+        autoSettleOnMerge: true,
+      }),
+    ).toBeNull();
+  });
+
   it("settles an idle thread with an open persisted link only while retention is off", () => {
     const input = {
       thread: shell({

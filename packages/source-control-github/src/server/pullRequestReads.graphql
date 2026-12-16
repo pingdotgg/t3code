@@ -162,6 +162,9 @@ fragment PullRequestCoreFields on PullRequest {
     }
   }
   labels(first: 100) {
+    pageInfo {
+      hasNextPage
+    }
     nodes {
       name
       color

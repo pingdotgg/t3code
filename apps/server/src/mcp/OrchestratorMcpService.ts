@@ -1087,6 +1087,11 @@ function threadPullRequests(
         state: link.snapshot?.state ?? null,
         watching: link.watch !== undefined,
         watchStartedAt: link.watch?.startedAt ?? null,
+        ...(link.watch?.inbox && {
+          delivery: "inbox" as const,
+          followUpAt: link.watch.inbox.followUpAt,
+        }),
+        ...(link.inboxNotice && { inboxNotice: link.inboxNotice }),
       })),
     pullRequestCount: visible.length,
     openPullRequestCount: open.length,

@@ -5,6 +5,7 @@ import {
   type PullRequestChecksState,
   type PullRequestUnavailableError,
   type PullRequestWatchUntil,
+  type PullRequestWatchDelivery,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -64,10 +65,13 @@ export class PullRequestWatchService extends Context.Service<
       readonly target: PullRequestTarget;
       readonly watching: boolean;
       readonly until?: PullRequestWatchUntil | undefined;
+      readonly delivery?: PullRequestWatchDelivery | undefined;
     }) => Effect.Effect<
       ResolvedTarget & {
         readonly watching: boolean;
         readonly wasWatching: boolean;
+        readonly delivery?: PullRequestWatchDelivery;
+        readonly followUpAt?: string | undefined;
         /** Set when the PR already ended, so no watch was registered. */
         readonly state?: "merged" | "closed";
         /** CI as the start read saw it. Checks that already passed never wake the watch. */
@@ -114,6 +118,7 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly target: PullRequestTarget;
     readonly watching: boolean;
+    readonly delivery?: PullRequestWatchDelivery | undefined;
     readonly until?: PullRequestWatchUntil | undefined;
   }) {
     const { watching } = input;
@@ -221,6 +226,7 @@ const make = Effect.gen(function* () {
         number: key.number,
         watching,
         ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
+        ...(watching && input.delivery && { delivery: input.delivery }),
         ...(watching && input.until !== undefined && { until: input.until }),
         ...(watching && { expectedEndedWatch }),
         ...(watching && checksPendingAtStart !== undefined
@@ -235,6 +241,7 @@ const make = Effect.gen(function* () {
         ),
       );
     const after = yield* requireThread(thread.id);
+    const current = watchedLink(after)?.watch;
     const now = yield* DateTime.now;
     const snoozedUntil =
       !watching && after.snoozedUntil != null && DateTime.isGreaterThan(after.snoozedUntil, now)
@@ -242,7 +249,8 @@ const make = Effect.gen(function* () {
         : undefined;
     return {
       ...target,
-      watching: watchedLink(after)?.watch !== undefined,
+      watching: current !== undefined,
+      ...(current?.inbox && { delivery: "inbox" as const, followUpAt: current.inbox.followUpAt }),
       wasWatching,
       ...(checksStateAtStart !== undefined && { checksState: checksStateAtStart }),
       ...(snoozedUntil !== undefined && { snoozedUntil }),

@@ -142,6 +142,7 @@ function LinkRowImpl({
   onSetWatching,
   onIntent,
   canStartWatch,
+  canTrackInbox,
   showRepository,
   focusDefault,
 }: {
@@ -150,9 +151,12 @@ function LinkRowImpl({
   reference: PullRequestRef | null;
   speedMode: boolean;
   onUnlink: (link: ThreadPullRequestLink) => void;
-  onSetWatching: ((link: ThreadPullRequestLink, watching: boolean) => void) | null;
+  onSetWatching:
+    | ((link: ThreadPullRequestLink, watching: boolean, delivery?: "inbox") => void)
+    | null;
   onIntent: (link: ThreadPullRequestLink | null) => void;
   canStartWatch: boolean;
+  canTrackInbox: boolean;
   /** Only when the links span several repositories; the number's tooltip names it either way. */
   showRepository: boolean;
   focusDefault: boolean;
@@ -167,6 +171,7 @@ function LinkRowImpl({
     : undefined;
   const { link, depth, stack } = line;
   const snapshot = link.snapshot;
+  const noticeUrl = link.inboxNotice?.url;
   const summary = useSharedPullRequestSummary(threadRef.environmentId, reference, {
     restoreDetail: true,
   });
@@ -294,12 +299,9 @@ function LinkRowImpl({
                   <SharedTooltipTrigger
                     render={<span className="inline-flex shrink-0" />}
                     label={
-                      <>
-                        <T>
-                          Watching: the agent wakes when checks finish, someone comments, or the
-                          branch conflicts
-                        </T>
-                      </>
+                      link.watch?.inbox
+                        ? gt`Tracking for your inbox`
+                        : gt`Watching for agent updates`
                     }
                   >
                     <EyeIcon role="img" aria-label={gt`Watching`} className="size-3.5" />
@@ -331,6 +333,27 @@ function LinkRowImpl({
           }
           meta={
             <>
+              {link.watch?.inbox ? (
+                <span>
+                  <T>Tracking</T>
+                </span>
+              ) : null}
+              {link.inboxNotice ? (
+                <SharedTooltipTrigger
+                  label={link.inboxNotice.summary}
+                  render={<span className="truncate text-foreground" />}
+                >
+                  {link.inboxNotice.summary}
+                </SharedTooltipTrigger>
+              ) : null}
+              {link.watch?.inbox?.status ? (
+                <span className="truncate">{link.watch.inbox.status}</span>
+              ) : null}
+              {link.watch?.inbox?.followUpAt && !link.watch.inbox.notifiedAt ? (
+                <span>
+                  <T>Follow up</T> {new Date(link.watch.inbox.followUpAt).toLocaleDateString()}
+                </span>
+              ) : null}
               {stack ? (
                 <SharedTooltipTrigger
                   render={
@@ -447,10 +470,34 @@ function LinkRowImpl({
               <ArrowUpRightIcon className="size-3.5" />
               <T context="verb, open a link">Open</T>
             </MenuItem>
+            {noticeUrl ? (
+              <MenuItem onClick={(event) => openPrLink(event, noticeUrl, threadRef)}>
+                <ArrowUpRightIcon className="size-3.5" />
+                <T>Open update</T>
+              </MenuItem>
+            ) : null}
+            {onSetWatching !== null &&
+            open &&
+            !link.watch?.inbox &&
+            canStartWatch &&
+            canTrackInbox ? (
+              <MenuItem onClick={() => onSetWatching(link, true, "inbox")}>
+                <EyeIcon className="size-3.5" />
+                {link.endedWatch?.inbox
+                  ? gt`Resume tracking`
+                  : isDraft
+                    ? gt`Track when ready`
+                    : gt`Track & snooze`}
+              </MenuItem>
+            ) : null}
             {onSetWatching !== null && open && (watching || canStartWatch) ? (
               <MenuItem onClick={() => onSetWatching(link, !watching)}>
                 {watching ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
-                {watching ? gt`Stop watching` : gt`Watch for changes`}
+                {link.watch?.inbox
+                  ? gt`Stop tracking`
+                  : watching
+                    ? gt`Stop watching`
+                    : gt`Watch for changes`}
               </MenuItem>
             ) : null}
             <MenuItem onClick={() => onUnlink(link)}>
@@ -651,7 +698,11 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       },
     });
   };
-  const handleSetWatching = (link: ThreadPullRequestLink, watching: boolean) => {
+  const handleSetWatching = (
+    link: ThreadPullRequestLink,
+    watching: boolean,
+    delivery?: "inbox",
+  ) => {
     void watch({
       environmentId: threadRef.environmentId,
       input: {
@@ -660,6 +711,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
         repository: link.repository,
         number: link.number,
         watching,
+        ...(delivery ? { delivery } : {}),
       },
     });
   };
@@ -669,6 +721,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     speedMode,
     references,
     supportsWatch,
+    canTrackInbox: capabilities?.threadPullRequestInbox === true,
     thread,
     opensInApp,
     primaryEnvironmentId,
@@ -776,6 +829,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               onSetWatching={supportsWatch ? handleSetWatching : null}
               onIntent={intendLink}
               canStartWatch={canStartWatch}
+              canTrackInbox={capabilities?.threadPullRequestInbox === true}
               showRepository={showRepository}
               focusDefault={issues.length === 0}
             />

@@ -76,6 +76,17 @@ Without a supported hosting integration, the link is saved but its status cannot
   - Watched threads stay in the **Working** section while checks run (or until merge/close if the agent is waiting to act) and never auto-settle.
   - Watching stops automatically on merge/close, Stop, settle/archive, 10 comment-only wakes in a row, or 8 consecutive read failures. Subagents cannot watch PRs—the parent thread watches instead.
 
+### Track a PR in your inbox
+
+Open **Linked items** on web or desktop, or long-press a linked PR on mobile. Choose **Track & snooze** to set the thread aside while the server watches for feedback. For a draft, **Track when ready** waits until the PR is ready for review. If the PR already needs attention, the thread stays visible.
+
+- New comments, changed findings, reviews and blockers bring the thread back to Active. Open the linked PR’s menu and choose **Open update** to see the source. Passing checks stay quiet.
+- If the PR is still open after four days, T3 reminds you once. The server checks the current PR state first, including after a restart.
+- A merge cancels the reminder and uses your [settlement rules](./thread-sidebar.md#settlement-rules-and-hooks). Closing without merging brings the thread back with a link to the explanation when one is available. Settle it when you’re done.
+- **Wake thread** lets you work on the PR while tracking continues. Snooze indefinitely to wait for the next update. **Stop tracking** cancels the reminder and leaves the PR linked. **Resume tracking** checks what changed while tracking was off.
+
+In **Settings → Projects**, select the project and open **PR tracking** to track newly created PRs automatically on that server. You can also change the follow-up delay for new watches, set label preferences or copy a prompt to set up [shared rules](./t3-json.md#pr-tracking). The server tracks PRs while your apps are closed. Tracking alone never starts an agent turn.
+
 ## GitHub stacks
 
 The Pull requests page displays stack layer positions and navigation:

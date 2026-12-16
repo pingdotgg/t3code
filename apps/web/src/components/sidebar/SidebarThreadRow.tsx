@@ -109,6 +109,7 @@ import {
 } from "../Icons";
 import {
   hasUnseenCompletion,
+  hasUnseenInboxNotice,
   resolveThreadListRowStatus,
   shouldRecedeThreadListRow,
   type ThreadListStatus,
@@ -830,12 +831,14 @@ export function resolveSidebarThreadStatus(
           icon: "connection" as const,
           className: "text-muted-foreground",
         }
-      : resolveThreadStatusPresentation(gt, {
-          status,
-          goal: thread.goal?.status === "active",
-          woke: isWoke,
-          unread: isUnread,
-        });
+      : status === "ready" && hasUnseenInboxNotice({ ...thread, lastVisitedAt })
+        ? { label: gt`PR update`, icon: "woke" as const, className: "text-info-foreground" }
+        : resolveThreadStatusPresentation(gt, {
+            status,
+            goal: thread.goal?.status === "active",
+            woke: isWoke,
+            unread: isUnread,
+          });
   return { status, topStatus, isWoke, isUnread };
 }
 

@@ -186,11 +186,32 @@ export function useLinkedPullRequestActions(input: {
     return [
       { id: "copy", title: gt`Copy link`, image: "link" },
       { id: "browser", title: gt`Open in browser`, image: "safari" },
+      ...(link.inboxNotice?.url ? [{ id: "update", title: gt`Open update`, image: "safari" }] : []),
+      ...(!link.watch?.inbox &&
+      canStartWatch &&
+      capabilities?.threadPullRequestInbox === true &&
+      open
+        ? [
+            {
+              id: "track",
+              title: link.endedWatch?.inbox
+                ? gt`Resume tracking`
+                : link.snapshot?.isDraft
+                  ? gt`Track when ready`
+                  : gt`Track & snooze`,
+              image: "eye",
+            },
+          ]
+        : []),
       ...((watching ? canWatch : canStartWatch) && open
         ? [
             {
               id: "watch",
-              title: watching ? gt`Stop watching` : gt`Watch for changes`,
+              title: link.watch?.inbox
+                ? gt`Stop tracking`
+                : watching
+                  ? gt`Stop watching`
+                  : gt`Watch for changes`,
               image: watching ? "eye.slash" : "eye",
             },
           ]
@@ -212,6 +233,8 @@ export function useLinkedPullRequestActions(input: {
     if (action === "copy") {
       notifyClipboardWriteStart();
       void Clipboard.setStringAsync(link.url);
+    } else if (action === "update" && link.inboxNotice?.url) {
+      void tryOpenExternalUrl(link.inboxNotice.url, "pull-request");
     } else if (action === "browser")
       void tryOpenExternalUrl(link.url, "pull-request").then((opened) => {
         if (!opened) {
@@ -241,7 +264,7 @@ export function useLinkedPullRequestActions(input: {
           );
         }
       });
-    else if (action === "watch" && thread !== null)
+    else if ((action === "watch" || action === "track") && thread !== null)
       void run(
         gt`Couldn't change watching`,
         watch({
@@ -251,7 +274,8 @@ export function useLinkedPullRequestActions(input: {
             host: link.host,
             repository: link.repository,
             number: link.number,
-            watching: link.watch === undefined,
+            watching: action === "track" || link.watch === undefined,
+            ...(action === "track" ? { delivery: "inbox" as const } : {}),
           },
         }),
       );

@@ -694,6 +694,8 @@ export const PullRequestDetail = Schema.Struct({
   closedAt: Schema.NullOr(IsoDateTime),
   reviewers: Schema.Array(PullRequestActor),
   labels: Schema.Array(PullRequestLabel),
+  /** True only when the host returned the complete label membership. */
+  labelsComplete: Schema.optional(Schema.Boolean),
   checks: Schema.Array(PullRequestCheck),
   mergeCapabilities: PullRequestMergeCapabilities,
   viewer: Schema.optional(TrimmedNonEmptyString),

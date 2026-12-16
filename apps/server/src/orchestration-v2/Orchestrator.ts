@@ -17,6 +17,8 @@ import {
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { isListedThreadLineage, sameThreadGroup, threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import { resolvePrTracking } from "@t3tools/shared/projectSettings";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -1008,6 +1010,37 @@ function hasLiveRun(projection: Pick<OrchestrationV2ThreadProjection, "runs">): 
   return projection.runs.some(isLiveRun);
 }
 
+function startInboxWatch(link: ThreadPullRequestLink, startedAt: string): ThreadPullRequestWatch {
+  const previous =
+    link.watch ?? (link.inboxNotice?.kind === "closed" ? undefined : link.endedWatch);
+  const { snoozedAt: _, ...inbox } = previous?.inbox ?? {};
+  return {
+    headSha: null,
+    failedChecks: [],
+    passed: false,
+    passedChecks: [],
+    conflicting: false,
+    awaitingBaseline: "all",
+    remarksThrough: startedAt,
+    remarkIds: [],
+    ...previous,
+    startedAt,
+    wakes: 0,
+    inbox: { ...inbox, pendingSnooze: true },
+  };
+}
+
+function ownsInboxSnooze(thread: OrchestrationV2AppThread, link: ThreadPullRequestLink) {
+  return (
+    thread.snoozedAt != null &&
+    link.watch?.inbox?.snoozedAt === DateTime.formatIso(thread.snoozedAt)
+  );
+}
+
+function releaseInboxSnooze(thread: OrchestrationV2AppThread, now: DateTime.Utc) {
+  return { ...thread, snoozedAt: null, snoozedUntil: null, lastSnoozeWakeAt: now, updatedAt: now };
+}
+
 function withPullRequestWatch(
   link: ThreadPullRequestLink,
   watch: ThreadPullRequestWatch | undefined,
@@ -1027,7 +1060,11 @@ function syncedPullRequestWatch(
 ): ThreadPullRequestWatch | undefined {
   if (command.watch === null) return undefined;
   // Only the agent sets `until`, so a read in flight keeps what the watch has now.
-  const watch = withUntil(command.watch, existing?.until ?? "checks");
+  const synced = withUntil(command.watch, existing?.until ?? "checks");
+  const watch =
+    synced.inbox && existing?.inbox?.snoozedAt
+      ? { ...synced, inbox: { ...synced.inbox, snoozedAt: existing.inbox.snoozedAt } }
+      : synced;
   // A push cleared the answer while this read was in flight, so its answer is the old head's.
   if (command.checksPendingBefore === undefined || existing?.checksPending !== undefined) {
     return watch;
@@ -5687,7 +5724,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
-    const updatedThread: OrchestrationV2AppThread = (() => {
+    const autoTrack =
+      command.type === "thread.pull-request.link" &&
+      command.source === "created" &&
+      thread.settledAt === null &&
+      thread.archivedAt === null &&
+      thread.lineage.relationshipToParent !== "subagent" &&
+      !isProviderNativeSubagentThread(thread) &&
+      resolvePrTracking(
+        yield* serverSettings.getSettings.pipe(Effect.orDie),
+        thread.projectId,
+        null,
+        `${command.host}/${command.repository}`.toLowerCase(),
+      ).autoTrack;
+    let updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
           return {
@@ -5747,6 +5797,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             snoozedUntil,
+            ...(command.snoozedUntil === INDEFINITE_SNOOZE_UNTIL &&
+              thread.pullRequests?.some((link) => link.watch?.inbox) && {
+                pullRequests: thread.pullRequests.map((link) =>
+                  link.watch?.inbox
+                    ? {
+                        ...link,
+                        watch: {
+                          ...link.watch,
+                          inbox: { ...link.watch.inbox, snoozedAt: DateTime.formatIso(now) },
+                        },
+                      }
+                    : link,
+                ),
+              }),
             limitRecovery: thread.limitRecovery ? { ...thread.limitRecovery, snooze: false } : null,
             snoozedAt: now,
             updatedAt: now,
@@ -6009,7 +6073,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ]
                 : []),
               ...links.filter((entry) => !threadPullRequestKeysEqual(entry, key)),
-              link,
+              autoTrack
+                ? withPullRequestWatch(link, startInboxWatch(link, DateTime.formatIso(now)))
+                : link,
             ];
           } else if (command.type === "thread.pull-request.unlink") {
             if (!existing) return thread;
@@ -6065,7 +6131,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
           }
           return {
-            ...thread,
+            ...(command.type === "thread.pull-request.unlink" &&
+            existing &&
+            ownsInboxSnooze(thread, existing)
+              ? releaseInboxSnooze(thread, now)
+              : thread),
             pullRequests,
             linkedPullRequest:
               thread.linkedPullRequest &&
@@ -6168,6 +6238,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : linked;
           const existing = links.find(visible);
           if (existing === undefined) return thread;
+          const previousStamp = existing.watch?.startedAt ?? existing.endedWatch?.startedAt;
+          // Stop and Resume can land within one clock tick.
+          const generation =
+            previousStamp && previousStamp >= startedAt
+              ? DateTime.formatIso(
+                  DateTime.add(DateTime.makeUnsafe(previousStamp), { milliseconds: 1 }),
+                )
+              : startedAt;
           const watch =
             command.type === "thread.pull-request-watch.sync"
               ? existing.watch?.startedAt === command.startedAt
@@ -6175,65 +6253,93 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : existing.watch
               : !command.watching
                 ? undefined
-                : withUntil(
-                    existing.watch ?? {
-                      startedAt,
-                      headSha: null,
-                      failedChecks: [],
-                      passed: false,
-                      passedChecks: [],
-                      conflicting: false,
-                      // Watching again must not repeat check or conflict news the last watch told.
-                      ...(existing.endedWatch && {
-                        headSha: existing.endedWatch.headSha,
-                        failedChecks: existing.endedWatch.failedChecks,
-                        passed: existing.endedWatch.passed,
-                        passedChecks: existing.endedWatch.passedChecks,
-                        conflicting: existing.endedWatch.conflicting,
-                        rebaseRequired: existing.endedWatch.rebaseRequired,
-                      }),
-                      awaitingBaseline: existing.endedWatch
-                        ? existing.endedWatch.awaitingBaseline
-                        : "all",
-                      ...(existing.endedWatch?.owedChecks !== undefined && {
-                        owedChecks: existing.endedWatch.owedChecks,
-                      }),
-                      ...(existing.endedWatch?.awaitingApproval !== undefined && {
-                        awaitingApproval: existing.endedWatch.awaitingApproval,
-                      }),
-                      ...(existing.endedWatch?.approvalAnnounced !== undefined && {
-                        approvalAnnounced: existing.endedWatch.approvalAnnounced,
-                      }),
-                      // CI pending with no failure yet at the start may fail before the first
-                      // read. A caller's fresh read beats the link's last sync; a finished-checks
-                      // answer kept from the last watch may be an older head's.
-                      ...((command.type === "thread.pull-request.watch" &&
-                      command.checksPending !== undefined
-                        ? command.checksPending
-                        : existing.snapshot?.checksState === "pending" ||
-                          existing.endedWatch?.checksPending === true) && { checksPending: true }),
-                      ...(existing.endedWatch?.checksAwaitedSince !== undefined && {
-                        checksAwaitedSince: existing.endedWatch.checksAwaitedSince,
-                      }),
-                      remarksThrough: startedAt,
-                      remarkIds: [],
-                      wakes: 0,
-                    },
-                    command.until,
-                  );
+                : command.delivery === "inbox"
+                  ? existing.watch?.inbox
+                    ? existing.watch
+                    : startInboxWatch(existing, generation)
+                  : existing.watch?.inbox && command.delivery !== "agent"
+                    ? existing.watch
+                    : withUntil(
+                        (existing.watch?.inbox ? undefined : existing.watch) ?? {
+                          startedAt: generation,
+                          headSha: null,
+                          failedChecks: [],
+                          passed: false,
+                          passedChecks: [],
+                          conflicting: false,
+                          // Watching again must not repeat check or conflict news the last watch told.
+                          ...(existing.endedWatch && {
+                            headSha: existing.endedWatch.headSha,
+                            failedChecks: existing.endedWatch.failedChecks,
+                            passed: existing.endedWatch.passed,
+                            passedChecks: existing.endedWatch.passedChecks,
+                            conflicting: existing.endedWatch.conflicting,
+                            rebaseRequired: existing.endedWatch.rebaseRequired,
+                          }),
+                          awaitingBaseline: existing.endedWatch
+                            ? existing.endedWatch.awaitingBaseline
+                            : "all",
+                          ...(existing.endedWatch?.owedChecks !== undefined && {
+                            owedChecks: existing.endedWatch.owedChecks,
+                          }),
+                          ...(existing.endedWatch?.awaitingApproval !== undefined && {
+                            awaitingApproval: existing.endedWatch.awaitingApproval,
+                          }),
+                          ...(existing.endedWatch?.approvalAnnounced !== undefined && {
+                            approvalAnnounced: existing.endedWatch.approvalAnnounced,
+                          }),
+                          // CI pending with no failure yet at the start may fail before the first
+                          // read. A caller's fresh read beats the link's last sync; a finished-checks
+                          // answer kept from the last watch may be an older head's.
+                          ...((command.type === "thread.pull-request.watch" &&
+                          command.checksPending !== undefined
+                            ? command.checksPending
+                            : existing.snapshot?.checksState === "pending" ||
+                              existing.endedWatch?.checksPending === true) && {
+                            checksPending: true,
+                          }),
+                          ...(existing.endedWatch?.checksAwaitedSince !== undefined && {
+                            checksAwaitedSince: existing.endedWatch.checksAwaitedSince,
+                          }),
+                          remarksThrough: startedAt,
+                          remarkIds: [],
+                          wakes: 0,
+                        },
+                        command.until,
+                      );
           if (watch === existing.watch && links === linked) return thread;
           const final =
             command.type === "thread.pull-request-watch.sync" && watch === undefined
               ? command.endedWatch
               : undefined;
+          const changed = withPullRequestWatch(
+            final ? { ...existing, watch: final } : existing,
+            watch,
+          );
+          const sync = command.type === "thread.pull-request-watch.sync" ? command : undefined;
+          const notice = sync?.inboxNotice;
+          const ending = existing.watch?.inbox && !watch?.inbox;
+          const { inboxNotice: _, ...clean } = changed;
+          const updated = {
+            ...(ending ||
+            command.type === "thread.pull-request.watch" ||
+            (changed.inboxNotice?.kind === "unavailable" && !watch?.inbox?.interrupted)
+              ? clean
+              : changed),
+            ...(notice ? { inboxNotice: notice } : {}),
+            ...(sync?.terminalSnapshot ? { snapshot: sync.terminalSnapshot } : {}),
+          };
+          const wake =
+            (ending && ownsInboxSnooze(thread, existing)) ||
+            (notice && links.some((link) => ownsInboxSnooze(thread, link)));
           return {
-            ...thread,
-            pullRequests: links.map((link) =>
-              link === existing
-                ? withPullRequestWatch(final ? { ...link, watch: final } : link, watch)
-                : link,
-            ),
-            updatedAt: command.type === "thread.pull-request.watch" ? now : thread.updatedAt,
+            ...(wake ? releaseInboxSnooze(thread, now) : thread),
+            ...(notice ? { unsettledAt: now } : {}),
+            pullRequests: links.map((link) => (link === existing ? updated : link)),
+            updatedAt:
+              command.type === "thread.pull-request.watch" || notice || wake
+                ? now
+                : thread.updatedAt,
           };
         }
         case "thread.pull-request.sync":
@@ -6303,7 +6409,60 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
       }
     })();
-    if (command.type === "thread.pull-request-watch.checks-reopen") {
+    if (command.type === "thread.pull-request-watch.sync" && command.watch?.inbox) {
+      const inbox = command.watch.inbox;
+      if (inbox.pendingSnooze && (inbox.followUpAt || command.inboxNotice)) {
+        const links = visibleThreadPullRequests(updatedThread.pullRequests ?? []);
+        const primary = links.find((link) => threadPullRequestKeysEqual(link, command));
+        const shell = yield* projectionStore
+          .getThreadShell(command.threadId)
+          .pipe(mapDispatchError(command));
+        const park =
+          !command.inboxNotice &&
+          thread.pinnedAt == null &&
+          thread.snoozedUntil == null &&
+          links.every(
+            (link) => link === primary || (link.snapshot?.state === "merged" && !link.watch),
+          ) &&
+          shell !== null &&
+          shell.pendingRuntimeRequest === null &&
+          (shell.pendingGuestMessageCount ?? 0) === 0 &&
+          !backgroundWorkNeedsUserAction(shell.pendingBackgroundTasks ?? []) &&
+          shell.status !== "failed" &&
+          (yield* snoozeBlocker(
+            command,
+            yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"]),
+          )) === null;
+        const { pendingSnooze: _, ...rest } = inbox;
+        if (primary?.watch) {
+          const replacement = {
+            ...primary,
+            watch: {
+              ...primary.watch,
+              inbox: { ...rest, ...(park ? { snoozedAt: DateTime.formatIso(now) } : {}) },
+            },
+          };
+          updatedThread = {
+            ...updatedThread,
+            ...(park
+              ? {
+                  snoozedAt: now,
+                  snoozedUntil: DateTime.makeUnsafe(INDEFINITE_SNOOZE_UNTIL),
+                  updatedAt: now,
+                }
+              : {}),
+            pullRequests: updatedThread.pullRequests?.map((link) =>
+              link === primary ? replacement : link,
+            ),
+          };
+        }
+      }
+    }
+    if (
+      command.type === "thread.pull-request-watch.checks-reopen" ||
+      (command.type === "thread.pull-request-watch.sync" &&
+        (thread.snoozedAt !== updatedThread.snoozedAt || command.inboxNotice !== undefined))
+    ) {
       if (updatedThread === thread) return;
       yield* emit(
         events,
@@ -15372,7 +15531,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const pullRequests = thread.pullRequests ?? [];
-    if (pullRequests.some((link) => link.watch !== undefined)) {
+    if (pullRequests.some((link) => link.watch !== undefined && !link.watch.inbox)) {
       yield* emitEvent({
         type: "thread.pull-request-synced",
         threadId: thread.id,
@@ -15380,7 +15539,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: input.now,
         payload: {
           ...thread,
-          pullRequests: pullRequests.map((link) => withPullRequestWatch(link, undefined)),
+          pullRequests: pullRequests.map((link) =>
+            link.watch?.inbox ? link : withPullRequestWatch(link, undefined),
+          ),
         },
       });
     }
@@ -18108,6 +18269,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
         if (
           thread.settledOverride !== null ||
+          visibleThreadPullRequests(thread.pullRequests ?? []).some(
+            (link) => link.watch || link.inboxNotice?.kind === "closed",
+          ) ||
           DateTime.toEpochMillis(thread.updatedAt) > DateTime.toEpochMillis(command.snapshotAt)
         ) {
           return yield* new OrchestratorDispatchError({

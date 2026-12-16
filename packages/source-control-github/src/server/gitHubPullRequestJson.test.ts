@@ -394,7 +394,7 @@ describe("pull request detail decoding", () => {
             viewerCanUpdateBranch: false,
             baseRef: null,
             reviewRequests: { nodes: [] },
-            labels: { nodes: [] },
+            labels: { nodes: [], pageInfo: { hasNextPage: false } },
             commits: {
               nodes: [
                 {
@@ -1205,6 +1205,7 @@ describe("pull request watch fingerprints", () => {
       state: "OPEN",
       mergeable: "MERGEABLE",
       headRefOid: "abc123",
+      updatedAt: "2026-10-05T00:00:00Z",
       comments: { totalCount: 1, nodes: [{ lastEditedAt: input.commentEditedAt }] },
       reviews: { totalCount: input.reviews, nodes: [] },
       reviewThreads: { totalCount: 0 },
