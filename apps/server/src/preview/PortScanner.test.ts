@@ -882,12 +882,26 @@ effectIt.effect.each(["linux", "darwin"] as const)(
     // the thread id T3 Code passes in its env. The server opens a loopback port for itself.
     const thread = ThreadId.make("thread-agent");
     const missing = FileSystem.makeNoop({});
+    // A dev server an MCP tool starts detached inherits the MCP server's whole environment.
+    const mcpEnvironment = [
+      `${PortScanner.AGENT_THREAD_ENV}=${thread}`,
+      `${PortScanner.AGENT_MCP_SERVER_ENV}=1`,
+    ];
     const procFiles: Record<string, string> = {
       "/proc/4300/environ": "PATH=/usr/bin\0",
       "/proc/4300/stat": `4300 (codex) S ${process.pid} 4300 4300 0`,
-      "/proc/4500/environ": `${PortScanner.AGENT_THREAD_ENV}=${thread}\0`,
+      "/proc/4500/environ": `${mcpEnvironment.join("\0")}\0`,
       "/proc/4500/stat": "4500 (node) S 4300 4500 4500 0",
+      "/proc/4600/environ": `${mcpEnvironment.join("\0")}\0`,
+      "/proc/4600/stat": "4600 (node) S 4500 4600 4600 0",
     };
+    const parents: Record<string, number> = { "4300": process.pid, "4500": 4300, "4600": 4500 };
+    const psRows: Record<string, string> = {
+      "4500": `4500 4300 4500 node firecrawl-local mcp ${mcpEnvironment.join(" ")}`,
+      "4600": `4600 4500 4600 node vite ${mcpEnvironment.join(" ")}`,
+    };
+    const mcpListener = "p4500\ncnode\nn127.0.0.1:56858\n";
+    let lsofStdout = mcpListener;
     const layer = layerScanner.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -898,18 +912,20 @@ effectIt.effect.each(["linux", "darwin"] as const)(
             },
           }),
           Layer.succeed(ProcessRunner.ProcessRunner, {
-            run: (input) =>
-              Effect.succeed(
+            run: (input) => {
+              const requested = (input.args.at(-1) ?? "").split(",");
+              return Effect.succeed(
                 processOutput(
                   input.command === "lsof"
-                    ? "p4500\ncnode\nn127.0.0.1:56858\n"
+                    ? lsofStdout
                     : input.args.includes("-E")
-                      ? `4500 4300 4500 node firecrawl-local mcp ${PortScanner.AGENT_THREAD_ENV}=${thread}\n`
+                      ? requested.flatMap((pid) => psRows[pid] ?? []).join("\n")
                       : input.args.includes("pid=,ppid=")
-                        ? `4500 4300\n`
-                        : `4300 ${process.pid} 4300\n4500 4300 4500\n`,
+                        ? requested.map((pid) => `${pid} ${parents[pid]}`).join("\n")
+                        : `4300 ${process.pid} 4300\n4500 4300 4500\n4600 4500 4600\n`,
                 ),
-              ),
+              );
+            },
           }),
           Layer.succeed(HostProcess.Platform, platform),
           FetchHttpClient.layer.pipe(
@@ -928,6 +944,20 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       scanner.trackAgent();
       // A pinned session is never closed, so a pending provider update waits on it forever.
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+      expect(yield* scanner.scan()).toEqual([]);
+
+      lsofStdout = `${mcpListener}p4600\ncnode\nn127.0.0.1:5173\n`;
+      expect(yield* scanner.scan()).toMatchObject([{ pid: 4600, agent: { threadId: thread } }]);
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+
+      // The MCP server exits and its dev server is reparented, here to a user service manager.
+      lsofStdout = "p4600\ncnode\nn127.0.0.1:5173\n";
+      parents["4600"] = 900;
+      parents["900"] = 1;
+      procFiles["/proc/4600/stat"] = "4600 (node) S 900 4600 4600 0";
+      procFiles["/proc/900/stat"] = "900 (systemd) S 1 900 900 0";
+      procFiles["/proc/900/environ"] = "PATH=/usr/bin\0";
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
     }).pipe(Effect.provide(layer));
   },
 );
