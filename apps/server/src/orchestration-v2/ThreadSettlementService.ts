@@ -851,14 +851,15 @@ export const make = Effect.gen(function* () {
     function* (threadId: ThreadId, queuedAt: DateTime.Utc) {
       // Leaving the script queued instead runs it again after a restart.
       const dequeue = pendingSettleScripts.settle(threadId, queuedAt);
-      // Another thread's script in the same worktree already covered this one.
-      if (!pendingSettleScripts.isQueued(threadId, queuedAt)) return;
       const held = heldSettleScripts.get(threadId);
       const heldIn =
         held !== undefined && DateTime.Equivalence(held.settledAt, queuedAt)
           ? held.worktreePath
           : undefined;
+      // Cleared before the queue check: a newer settlement leaves this one unqueued but still held.
       if (heldIn !== undefined) heldSettleScripts.delete(threadId);
+      // Another thread's script in the same worktree already covered this one.
+      if (!pendingSettleScripts.isQueued(threadId, queuedAt)) return;
       // Read the thread once the slot is held: it may have re-engaged, moved or gone while queued.
       const queued = yield* projections.getThread(threadId);
       if (queued.deletedAt !== null || queued.settledOverride !== "settled") return yield* dequeue;
@@ -866,6 +867,8 @@ export const make = Effect.gen(function* () {
       if (worktreePath === null) return yield* dequeue;
       // A held script tears down the worktree that held it, never the one its thread moved to.
       if (heldIn !== undefined && heldIn !== worktreePath) return yield* dequeue;
+      // A move drops the queued row in its own write; a waiting run still finds it in memory.
+      if (!(yield* pendingSettleScripts.isPersisted(threadId))) return yield* dequeue;
       if (!(yield* fileSystem.exists(worktreePath))) {
         yield* dequeue;
         // A settle script that tears something down would otherwise be skipped with no trace.
@@ -937,6 +940,7 @@ export const make = Effect.gen(function* () {
                       }
                       // Covered like its own run: a repeated settle event must not queue it again.
                       settleActionRunAt.set(other.id, DateTime.toEpochMillis(other.settledAt));
+                      heldSettleScripts.delete(other.id);
                       return pendingSettleScripts.settle(other.id, other.settledAt);
                     },
                     { discard: true },
@@ -990,12 +994,11 @@ export const make = Effect.gen(function* () {
       const settledAt =
         settled.worktreePath !== null &&
         settled.settledAt !== null &&
-        settleActionRunAt.get(threadId) !== toMillis(settled.settledAt)
+        settleActionRunAt.get(threadId) !== toMillis(settled.settledAt) &&
+        // Marking it here keeps storage cleanup off the worktree while its terminals close.
+        (yield* pendingSettleScripts.enqueue(threadId, settled.settledAt))
           ? settled.settledAt
           : null;
-      // The settlement's write persisted the queue entry; marking it here keeps storage cleanup
-      // off the worktree while its terminals close.
-      if (settledAt !== null) yield* pendingSettleScripts.enqueue(threadId, settledAt);
       yield* terminals.closeOnSettle({ threadId });
       if (settledAt === null) return;
       yield* runSettleScript(threadId, settledAt).pipe(FiberSet.run(settleScriptRuns));

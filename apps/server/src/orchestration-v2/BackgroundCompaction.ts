@@ -48,12 +48,14 @@ export interface PreparedBackgroundCompaction extends BackgroundCompactionSource
 export function shouldPrepareBackgroundCompaction(
   usage: OrchestrationV2ProviderTurnTokenUsage | undefined,
   sessionThreshold?: number,
+  retainedTokens = 0,
 ): boolean {
   const threshold = usage?.autoCompactThreshold ?? sessionThreshold;
   return (
     usage !== undefined &&
     threshold !== undefined &&
-    usage.usedTokens >= BACKGROUND_COMPACTION_START_RATIO * threshold
+    usage.usedTokens - retainedTokens >=
+      BACKGROUND_COMPACTION_START_RATIO * (threshold - retainedTokens)
   );
 }
 
