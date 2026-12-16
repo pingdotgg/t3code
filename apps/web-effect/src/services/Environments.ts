@@ -389,7 +389,7 @@ export const sessionGrantsScopeOnceConnected = (
  * The scopes the host grants this session, read as apps/web's loadEnvironmentSessionState reads
  * them: a relay session signs its request, and an expired one renews.
  */
-export const readSessionGrants = Effect.fn("Environments.readSessionGrants")(function* (
+const readSessionGrants = Effect.fn("Environments.readSessionGrants")(function* (
   prepared: PreparedConnection,
   services: {
     readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot catalog script; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import -- A one-shot catalog script; synchronous Node APIs keep it small.
 // Catalog keys hash the English text, so a string written exactly as apps/web writes it has the
 // same key there. After `gt generate` adds a key with its English value, take apps/web's
 // translation of that key. Values that already differ from English were translated here; keep them.

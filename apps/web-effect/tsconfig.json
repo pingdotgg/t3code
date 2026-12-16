@@ -15,6 +15,7 @@
   "include": [
     "src",
     "vite.config.ts",
+    "scripts/i18n-seed-from-web.ts",
     "../../scripts/lib/cli-test-files.ts",
     "../../scripts/lib/third-party-licenses.ts",
     "../../scripts/lib/public-config.ts",
