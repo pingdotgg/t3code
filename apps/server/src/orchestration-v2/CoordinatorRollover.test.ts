@@ -2154,6 +2154,358 @@ describe("CoordinatorRollover", () => {
     }).pipe(Effect.provide(runtimeLayer), Effect.runPromise);
   });
 
+  it("delivers initial pre-existing project context when an ordinary thread with completed turns is attached as Coordinator", async () => {
+    const ordinaryInstanceId = ProviderInstanceId.make("codex");
+    const ordinaryDriver = ProviderDriverKind.make("codex");
+    const attachProjectId = ProjectId.make("project-attach-initial-ctx");
+    const attachThreadId = ThreadId.make("thread-attach-initial-ctx");
+    const modelSelection = { instanceId: ordinaryInstanceId, model: "gpt-5.4" };
+    const startedTurns: Array<{
+      readonly text: string;
+      readonly inlineContextLength: number | undefined;
+      readonly nativeThreadId: string | undefined;
+    }> = [];
+    let nativeThreadCounter = 0;
+    let turnCounter = 0;
+
+    const fakeAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      instanceId: ordinaryInstanceId,
+      driver: ordinaryDriver,
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+      openSession: Effect.fn("AttachInitialProjectContextTest.openSession")(function* (session) {
+        const openedAt = yield* DateTime.now;
+        const events = yield* Queue.unbounded<
+          ProviderAdapter.ProviderAdapterV2Event,
+          ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+        >();
+        return {
+          instanceId: ordinaryInstanceId,
+          driver: ordinaryDriver,
+          providerSessionId: session.providerSessionId,
+          providerSession: {
+            id: session.providerSessionId,
+            driver: ordinaryDriver,
+            providerInstanceId: ordinaryInstanceId,
+            status: "ready",
+            cwd: session.runtimePolicy.cwd ?? "/test",
+            model: session.modelSelection.model,
+            capabilities: CodexProviderCapabilitiesV2,
+            createdAt: openedAt,
+            updatedAt: openedAt,
+            lastError: null,
+          },
+          events: Stream.fromQueue(events),
+          resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+          ensureThread: Effect.fn("AttachInitialProjectContextTest.ensureThread")(
+            function* (input) {
+              const now = yield* DateTime.now;
+              const existing = input.existingProviderThread;
+              if (!input.forceNewNativeThread && existing?.nativeThreadRef != null) {
+                return existing;
+              }
+              nativeThreadCounter += 1;
+              return {
+                id:
+                  existing?.id ??
+                  ProviderThreadId.make(`provider-thread:attach-ctx:${nativeThreadCounter}`),
+                appThreadId: input.threadId,
+                providerSessionId: input.providerSessionId ?? session.providerSessionId,
+                providerInstanceId: ordinaryInstanceId,
+                driver: ordinaryDriver,
+                ownerNodeId: null,
+                nativeThreadRef: {
+                  driver: ordinaryDriver,
+                  nativeId: `native-attach-ctx-${nativeThreadCounter}`,
+                  strength: "strong",
+                },
+                nativeConversationHeadRef: null,
+                status: "active",
+                firstRunOrdinal: existing?.firstRunOrdinal ?? null,
+                lastRunOrdinal: existing?.lastRunOrdinal ?? null,
+                handoffIds: existing?.handoffIds ?? [],
+                forkedFrom: existing?.forkedFrom ?? null,
+                contextUsage: null,
+                createdAt: existing?.createdAt ?? now,
+                updatedAt: now,
+              };
+            },
+          ),
+          startTurn: Effect.fn("AttachInitialProjectContextTest.startTurn")(function* (turn) {
+            // Advance turn start slightly past pre-existing project context timestamps so a
+            // timestamp fallback would have wrongly treated Turn 1 as having delivered them.
+            const startedAt = DateTime.add(yield* DateTime.now, { seconds: 30 });
+            const completedAt = DateTime.add(startedAt, { seconds: 5 });
+            turnCounter += 1;
+            startedTurns.push({
+              text: turn.message.text,
+              inlineContextLength: turn.inlineContextLength,
+              nativeThreadId: turn.providerThread.nativeThreadRef?.nativeId ?? undefined,
+            });
+            const providerTurnId = ProviderTurnId.make(`pturn-attach-ctx-${turnCounter}`);
+            const assistantMsgId = MessageId.make(`assistant-attach-ctx-${turnCounter}`);
+            const assistantItemId = TurnItemId.make(`item-assistant-attach-ctx-${turnCounter}`);
+            const baseTurn: OrchestrationV2ProviderTurn = {
+              id: providerTurnId,
+              providerThreadId: turn.providerThread.id,
+              nodeId: turn.rootNodeId,
+              runAttemptId: turn.attemptId,
+              nativeTurnRef: {
+                driver: ordinaryDriver,
+                nativeId: `native-attach-turn-${turnCounter}`,
+                strength: "strong",
+              },
+              ordinal: turn.providerTurnOrdinal,
+              status: "running",
+              startedAt,
+              completedAt: null,
+            };
+            yield* Queue.offer(events, {
+              type: "provider_turn.updated",
+              driver: ordinaryDriver,
+              providerTurn: baseTurn,
+            });
+            yield* Queue.offer(events, {
+              type: "message.updated",
+              driver: ordinaryDriver,
+              message: {
+                id: assistantMsgId,
+                threadId: turn.threadId,
+                runId: turn.runId,
+                nodeId: turn.rootNodeId,
+                role: "assistant",
+                text: `Reply #${turnCounter}`,
+                attachments: [],
+                streaming: false,
+                createdBy: "agent",
+                creationSource: "provider",
+                createdAt: completedAt,
+                updatedAt: completedAt,
+              },
+            });
+            yield* Queue.offer(events, {
+              type: "turn_item.updated",
+              driver: ordinaryDriver,
+              turnItem: {
+                id: assistantItemId,
+                threadId: turn.threadId,
+                runId: turn.runId,
+                nodeId: turn.rootNodeId,
+                providerThreadId: turn.providerThread.id,
+                providerTurnId,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: turnCounter * 100 + 1,
+                type: "assistant_message",
+                status: "completed",
+                title: null,
+                messageId: assistantMsgId,
+                text: `Reply #${turnCounter}`,
+                streaming: false,
+                startedAt,
+                completedAt,
+                updatedAt: completedAt,
+              },
+            });
+            yield* Queue.offer(events, {
+              type: "provider_turn.updated",
+              driver: ordinaryDriver,
+              providerTurn: {
+                ...baseTurn,
+                status: "completed",
+                completedAt,
+              },
+            });
+            yield* Queue.offer(events, {
+              type: "turn.terminal",
+              driver: ordinaryDriver,
+              providerThreadId: turn.providerThread.id,
+              providerTurnId,
+              runOrdinal: turn.runOrdinal,
+              status: "completed",
+              failure: null,
+              threadDisposition: "reusable",
+            });
+          }),
+          steerTurn: () => Effect.void,
+          interruptTurn: () => Effect.void,
+          respondToRuntimeRequest: () => Effect.void,
+          applyModelSelection: () => Effect.void,
+          applyThreadTitle: () => Effect.void,
+          stopSubagent: () => Effect.void,
+          unloadThread: () => Effect.void,
+          readThreadSnapshot: () => Effect.die("unused"),
+          rollbackThread: (input) =>
+            Effect.succeed({
+              providerThread: input.providerThread,
+              messages: [],
+              runtimeRequests: [],
+            }),
+          forkThread: () => Effect.die("unused"),
+        };
+      }),
+    };
+
+    const layerDatabase = SqlitePersistence.layerMemory;
+    const runtimeLayer = Layer.mergeAll(
+      layerDatabase,
+      ProjectContextService.layer.pipe(
+        Layer.provide(layerDatabase),
+        Layer.provide(NodeCrypto.layer),
+      ),
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "attach-initial-project-context" },
+        ProviderAdapterRegistry.layerFromAdapters([fakeAdapter]),
+        {
+          databaseLayer: layerDatabase,
+          runEffectWorker: true,
+          settings: {
+            providerInstances: {
+              [ordinaryInstanceId]: {
+                driver: ordinaryDriver,
+                enabled: true,
+                displayName: "Codex",
+              },
+            },
+          },
+        },
+      ),
+    );
+
+    await Effect.gen(function* () {
+      const projectContext = yield* ProjectContextService.ProjectContextService;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const eventSink = yield* EventSink.EventSinkV2;
+
+      // Seed instructions and memory BEFORE the ordinary thread runs Turn 1.
+      yield* projectContext.setInstructions({
+        projectId: attachProjectId,
+        instructions: "Pre-attach rule: always keep changes minimal.",
+      });
+      yield* projectContext.upsertMemory({
+        projectId: attachProjectId,
+        category: "decision",
+        title: "Storage choice",
+        content: "SQLite stores project context watermarks.",
+        actor: { kind: "user" },
+      });
+
+      yield* threadManagement.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("cmd-attach-ctx-create"),
+        threadId: attachThreadId,
+        projectId: attachProjectId,
+        title: "Ordinary feature thread",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+
+      const waitForRunCompleted = (expectedRunOrdinal: number) =>
+        eventSink.stream({ afterSequence: 0 }).pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              stored.event.threadId === attachThreadId &&
+              stored.event.payload.ordinal === expectedRunOrdinal &&
+              (stored.event.payload.status === "completed" ||
+                stored.event.payload.status === "failed"),
+          ),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+
+      // Turn 1 runs while the thread is still ordinary: no project context is delivered.
+      const done1 = yield* waitForRunCompleted(1);
+      yield* threadManagement.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-attach-ctx-turn-1"),
+        threadId: attachThreadId,
+        messageId: MessageId.make("msg-attach-ctx-1"),
+        text: "普通对话第一轮",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* Fiber.join(done1).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("attach test run 1 timed out"),
+        }),
+      );
+      expect(startedTurns[0]?.text).toBe("普通对话第一轮");
+      expect(startedTurns[0]?.inlineContextLength).toBeUndefined();
+
+      // Attach the existing ordinary thread as a Coordinator via persisted title update.
+      yield* threadManagement.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("cmd-attach-ctx-promote"),
+        threadId: attachThreadId,
+        title: "[Coordinator] Ordinary feature thread",
+      });
+
+      // Turn 2 must deliver the full pre-existing instructions + memory snapshot even though
+      // both predate Turn 1's start time.
+      const done2 = yield* waitForRunCompleted(2);
+      yield* threadManagement.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-attach-ctx-turn-2"),
+        threadId: attachThreadId,
+        messageId: MessageId.make("msg-attach-ctx-2"),
+        text: "接管后第一轮",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* Fiber.join(done2).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("attach test run 2 timed out"),
+        }),
+      );
+      expect(startedTurns[1]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
+      expect(startedTurns[1]?.text).toContain("<project_context>");
+      expect(startedTurns[1]?.text).toContain("<project_instructions>");
+      expect(startedTurns[1]?.text).toContain("Pre-attach rule: always keep changes minimal.");
+      expect(startedTurns[1]?.text).toContain("<project_memory>");
+      expect(startedTurns[1]?.text).toContain("SQLite stores project context watermarks.");
+      expect(startedTurns[1]?.text).toContain("接管后第一轮");
+
+      // Turn 3 with unchanged context sends raw user text without repeating the snapshot.
+      const done3 = yield* waitForRunCompleted(3);
+      yield* threadManagement.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-attach-ctx-turn-3"),
+        threadId: attachThreadId,
+        messageId: MessageId.make("msg-attach-ctx-3"),
+        text: "接管后第二轮",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* Fiber.join(done3).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("attach test run 3 timed out"),
+        }),
+      );
+      expect(startedTurns[2]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
+      expect(startedTurns[2]?.text).toBe("接管后第二轮");
+      expect(startedTurns[2]?.inlineContextLength).toBeUndefined();
+    }).pipe(Effect.provide(runtimeLayer), Effect.runPromise);
+  });
+
   it("checks coordinator eligibility and rollover enablement before loading full thread history", async () => {
     const ordinaryRecords = makeRecords({
       title: "Ordinary bugfix chat",

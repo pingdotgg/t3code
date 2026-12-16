@@ -61,6 +61,8 @@ interface Options {
   readonly projectIsRepository: boolean;
   /** The worktrees directory is reached through a symlink. */
   readonly symlinkedWorktrees?: boolean;
+  /** Return the project record from ProjectStore so non-taskFolder recreation falls back to workspaceRoot. */
+  readonly provideProject?: boolean;
 }
 
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
@@ -98,7 +100,14 @@ const layerFor = (state: State, options: Options) => {
     Layer.provideMerge(SqlitePersistence.layerMemory),
   );
   const layerProjects = Layer.mock(ProjectStore.ProjectStoreV2)({
-    get: () => Effect.succeedNone,
+    get: () =>
+      options.provideProject === true && state.workspaceRoot !== "/unset"
+        ? Effect.succeedSome({
+            id: projectId,
+            workspaceRoot: state.workspaceRoot,
+            trackedFolders: state.trackedFolders,
+          } as never)
+        : Effect.succeedNone,
   });
   const layerCheckpointStore = CheckpointStore.layer.pipe(
     Layer.provide(
@@ -708,4 +717,257 @@ it.live.each([{ projectIsRepository: true }])(
         assert.equal(yield* thread.run(folders.web, "rev-parse", "--abbrev-ref", "HEAD"), branch);
       }),
     ),
+);
+
+it.live.each([{ projectIsRepository: false }, { projectIsRepository: true }] as const)(
+  "recreates a cleaned-up tracked-folder worktree from its recorded repository during rewind, project is a repository=$projectIsRepository",
+  (options) => {
+    const state: State = {
+      workspaceRoot: "/unset",
+      trackedFolders: [],
+      thread: null,
+      committed: [],
+    };
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const capture = yield* CheckpointCaptureService.CheckpointCaptureServiceV2;
+      const rollbacks = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const now = yield* DateTime.now;
+      const tmp = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-rewind-tracked-" }),
+      );
+      const run = (cwd: string, ...args: ReadonlyArray<string>) =>
+        git.execute({ operation: "rewind-tracked-test", cwd, args }).pipe(
+          Effect.map((result) => result.stdout.trim()),
+          Effect.orDie,
+        );
+      const write = (file: string, contents: string) =>
+        fileSystem
+          .makeDirectory(path.dirname(file), { recursive: true })
+          .pipe(Effect.andThen(fileSystem.writeFileString(file, contents)), Effect.orDie);
+      const read = (file: string) =>
+        fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => null));
+      const initRepo = Effect.fnUntraced(function* (folder: string) {
+        yield* write(path.join(folder, "README.md"), "start\n");
+        yield* run(folder, "init", "-b", "main");
+        yield* run(folder, "config", "user.email", "rewind@example.test");
+        yield* run(folder, "config", "user.name", "Rewind");
+        yield* run(folder, "add", ".");
+        yield* run(folder, "commit", "-m", "initial");
+      });
+
+      const projectRoot = path.join(tmp, "project-root");
+      const trackedRepo = path.join(tmp, "tracked-repo");
+      yield* fileSystem.makeDirectory(projectRoot, { recursive: true });
+      if (options.projectIsRepository) {
+        yield* initRepo(projectRoot);
+      }
+      yield* initRepo(trackedRepo);
+      state.workspaceRoot = projectRoot;
+      state.trackedFolders = [{ path: trackedRepo, name: "tracked-repo" }];
+
+      const workerBranch = "feature/tracked-rewind";
+      const { worktree } = yield* git
+        .createWorktree({
+          cwd: trackedRepo,
+          refName: "main",
+          newRefName: workerBranch,
+          baseRefName: "main",
+          path: null,
+        })
+        .pipe(Effect.provide(TestClock.layer()));
+      const worktreePath = worktree.path;
+      yield* taskFolders.registerWorktreeRepository({
+        worktreePath,
+        projectId,
+        projectRoot,
+        repositoryPath: trackedRepo,
+      });
+
+      const rootScope = yield* checkpoints.prepareRootRunScope({
+        threadId,
+        runId: RunId.make("run:tracked:1"),
+        rootNodeId: NodeId.make("node:tracked:1"),
+        providerThreadId,
+        cwd: worktreePath,
+        createdAt: now,
+      });
+      let sequence = 0;
+      type EventInput<Event = OrchestrationV2DomainEvent> = Event extends OrchestrationV2DomainEvent
+        ? Omit<Event, "id" | "occurredAt" | "threadId">
+        : never;
+      const apply = (event: EventInput) =>
+        store
+          .apply({
+            ...event,
+            id: EventId.make(`event:tracked:${sequence++}`),
+            threadId,
+            occurredAt: now,
+          } as OrchestrationV2DomainEvent)
+          .pipe(Effect.orDie);
+      yield* apply({
+        type: "thread.created",
+        payload: {
+          id: threadId,
+          createdBy: "user",
+          creationSource: "web",
+          projectId,
+          title: "Tracked Rewind",
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: workerBranch,
+          worktreePath,
+          activeProviderThreadId: providerThreadId,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+      yield* apply({
+        type: "provider-thread.updated",
+        payload: {
+          id: providerThreadId,
+          driver,
+          providerInstanceId,
+          providerSessionId: ProviderSessionId.make("provider-session:tracked-rewind"),
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      yield* apply({ type: "checkpoint-scope.created", payload: rootScope });
+
+      const runTurn = Effect.fnUntraced(function* (ordinal: number, contents: string) {
+        const key = String(ordinal);
+        const runId = RunId.make(`run:tracked:${key}`);
+        const nodeId = NodeId.make(`node:tracked:${key}`);
+        const attemptId = RunAttemptId.make(`attempt:tracked:${key}`);
+        const turnId = ProviderTurnId.make(`turn:tracked:${key}`);
+        yield* apply({
+          type: "run.created",
+          payload: {
+            id: runId,
+            threadId,
+            ordinal,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId,
+            userMessageId: MessageId.make(`message:tracked:${key}`),
+            rootNodeId: nodeId,
+            activeAttemptId: attemptId,
+            status: "waiting",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        yield* apply({
+          type: "node.updated",
+          payload: {
+            id: nodeId,
+            threadId,
+            runId,
+            parentNodeId: null,
+            rootNodeId: nodeId,
+            kind: "root_turn",
+            status: "waiting",
+            countsForRun: true,
+            providerThreadId,
+            providerTurnId: turnId,
+            nativeItemRef: null,
+            runtimeRequestId: null,
+            checkpointScopeId: rootScope.id,
+            startedAt: now,
+            completedAt: null,
+          },
+        });
+        yield* apply({
+          type: "run-attempt.created",
+          runId,
+          payload: {
+            id: attemptId,
+            runId,
+            attemptOrdinal: 1,
+            rootNodeId: nodeId,
+            providerInstanceId,
+            providerThreadId,
+            providerTurnId: turnId,
+            reason: "initial",
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          },
+        });
+        yield* apply({
+          type: "provider-turn.updated",
+          payload: {
+            id: turnId,
+            providerThreadId,
+            nodeId,
+            runAttemptId: attemptId,
+            nativeTurnRef: { driver, nativeId: `native-tracked:${key}`, strength: "strong" },
+            ordinal,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          },
+        });
+        yield* checkpoints
+          .captureBaseline({
+            scope: rootScope,
+            ordinalWithinScope: ordinal - 1,
+            thread: { projectId, worktreePath },
+          })
+          .pipe(Effect.orDie);
+        yield* write(path.join(worktreePath, "worker.txt"), contents);
+        yield* capture.execute({ threadId, runId, scopeId: rootScope.id }).pipe(Effect.orDie);
+      });
+
+      yield* runTurn(1, "turn-1\n");
+      yield* runTurn(2, "turn-2\n");
+
+      // Simulate storage cleanup removing the idle worktree checkout while preserving its branch
+      // and recorded repository ownership.
+      yield* git.removeWorktree({ cwd: trackedRepo, path: worktreePath, force: true });
+      assert.isFalse(yield* fileSystem.exists(worktreePath));
+
+      const targetCheckpointId = yield* ids.allocate
+        .checkpoint({ checkpointScopeId: rootScope.id, name: "1" })
+        .pipe(Effect.orDie);
+      yield* rollbacks.execute({
+        threadId,
+        providerThreadId,
+        checkpointId: targetCheckpointId,
+        scopeId: rootScope.id,
+      });
+
+      assert.isTrue(yield* fileSystem.exists(path.join(worktreePath, ".git")));
+      assert.equal(yield* read(path.join(worktreePath, "worker.txt")), "turn-1\n");
+      assert.equal(yield* run(worktreePath, "rev-parse", "--abbrev-ref", "HEAD"), workerBranch);
+    }).pipe(Effect.provide(layerFor(state, { ...options, provideProject: true })), Effect.scoped);
+  },
 );

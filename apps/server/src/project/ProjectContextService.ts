@@ -218,7 +218,6 @@ export class ProjectContextService extends Context.Service<
       readonly projectId: ProjectId;
       readonly deliveryKey: string;
       readonly priorDeliveryKeys?: ReadonlyArray<string> | undefined;
-      readonly fallbackSinceIso?: string | null | undefined;
       readonly remoteHome?: ProjectContextPromptHome | undefined;
     }) => Effect.Effect<PreparedProjectContextDelivery, ProjectContextStorageError>;
     readonly recordPromptContextDelivery: (
@@ -947,15 +946,8 @@ const make = Effect.gen(function* () {
         memoriesCleared =
           priorDelivery.value.memoriesFingerprint !== "" && memoriesFingerprint === "";
       } else {
-        const sinceIso = input.fallbackSinceIso ?? null;
-        hasFreshInstructions =
-          instructionsFingerprint !== "" &&
-          (sinceIso === null ||
-            snapshot.instructionsUpdatedAt === null ||
-            snapshot.instructionsUpdatedAt > sinceIso);
-        hasFreshMemories =
-          memoriesFingerprint !== "" &&
-          (sinceIso === null || activeMemories.some((entry) => entry.updatedAt > sinceIso));
+        hasFreshInstructions = instructionsFingerprint !== "";
+        hasFreshMemories = memoriesFingerprint !== "";
       }
 
       const text =

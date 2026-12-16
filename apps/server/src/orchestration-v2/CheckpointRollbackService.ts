@@ -348,14 +348,22 @@ export const layer: Layer.Layer<
           (yield* isManagedWorktreePath(worktreePath))
         ) {
           yield* ensureProviderCanOpen;
-          const project = yield* projects.get(context.thread.projectId);
-          if (Option.isSome(project)) {
+          const recordedRepositoryPath = yield* taskFolders
+            .findWorktreeRepository(worktreePath)
+            .pipe(
+              Effect.map((owner) => owner?.repositoryPath ?? null),
+              Effect.orElseSucceed(() => null),
+            );
+          const repositoryCwd =
+            recordedRepositoryPath ??
+            Option.getOrUndefined(yield* projects.get(context.thread.projectId))?.workspaceRoot;
+          if (repositoryCwd !== undefined) {
             const recreate = gitWorkflow
-              .pruneWorktrees({ cwd: project.value.workspaceRoot })
+              .pruneWorktrees({ cwd: repositoryCwd })
               .pipe(
                 Effect.andThen(
                   gitWorkflow.createWorktree(
-                    { cwd: project.value.workspaceRoot, refName: branch, path: worktreePath },
+                    { cwd: repositoryCwd, refName: branch, path: worktreePath },
                     { refreshIndexBeforeReturning: true },
                   ),
                 ),

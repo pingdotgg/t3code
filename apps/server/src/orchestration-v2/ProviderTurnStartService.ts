@@ -3171,21 +3171,11 @@ export const layer: Layer.Layer<
                 pushPriorKey(targetThread.id);
               }
             }
-            // Fallback for pre-migration sessions without a recorded watermark: use startedAt
-            // (never completedAt) so edits made while the previous turn replied are not skipped.
-            const fallbackLastDeliveredStartAt =
-              survivingDeliveredTurns
-                .flatMap((turn) =>
-                  turn.startedAt === null ? [] : [DateTime.formatIso(turn.startedAt)],
-                )
-                .toSorted()
-                .at(-1) ?? null;
             const preparedProjectContext = yield* projectContextService.value
               .preparePromptContextDelivery({
                 projectId: projection.thread.projectId,
                 deliveryKey: projectContextDeliveryKey,
                 priorDeliveryKeys,
-                fallbackSinceIso: fallbackLastDeliveredStartAt,
               })
               .pipe(
                 Effect.tapError((cause) =>
