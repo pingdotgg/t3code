@@ -201,11 +201,17 @@ export function buildVirtualSegments(
   return segments;
 }
 
+function isVirtualListChild(child: Element): child is HTMLElement {
+  if (!(child instanceof HTMLElement) || child.inert) return false;
+  if (child.getAttribute("data-testid") === "sidebar-draft-divider") return false;
+  if (child.firstElementChild?.getAttribute("data-testid") === "sidebar-draft-row") return false;
+  return true;
+}
+
 function measureVirtualGeometryInViewport(list: HTMLUListElement, viewport: HTMLElement) {
   let firstVirtualChild: HTMLElement | null = null;
   for (const child of list.children) {
-    if (!(child instanceof HTMLElement) || child.inert) continue;
-    if (child.firstElementChild?.getAttribute("data-testid") === "sidebar-draft-row") continue;
+    if (!isVirtualListChild(child)) continue;
     firstVirtualChild = child;
     break;
   }
@@ -223,14 +229,12 @@ export function useSidebarVirtualizer<TItem extends SidebarVirtualItemDescriptor
   readonly pinnedIndices: readonly number[];
   readonly enabled: boolean;
   readonly onWindowShift?: (() => void) | undefined;
+  readonly onWindowCommit?: (() => void) | undefined;
 }) {
-  const { items, listRef, pinnedIndices, enabled, onWindowShift } = input;
+  const { items, listRef, pinnedIndices, enabled, onWindowShift, onWindowCommit } = input;
   const [store] = useState(createSidebarVirtualizerStore);
-  const { measuredStrides, groupStrides, windowRange } = useSyncExternalStore(
-    store.subscribe,
-    store.getSnapshot,
-    store.getSnapshot,
-  );
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const { measuredStrides, groupStrides, windowRange } = snapshot;
 
   const offsets = enabled ? computeVirtualOffsets(items, measuredStrides, groupStrides) : null;
   const segments =
@@ -250,7 +254,15 @@ export function useSidebarVirtualizer<TItem extends SidebarVirtualItemDescriptor
   const rangeRef = useRef<SidebarVirtualRange>(windowRange);
   const enabledRef = useRef(enabled);
   const virtualOriginRef = useRef(0);
+  const pendingScrollAnchorRef = useRef<{
+    readonly element: HTMLElement;
+    readonly viewportOffset: number;
+  } | null>(null);
+  const lastSnapshotRef = useRef(snapshot);
+  const lastItemsRef = useRef(items);
+  const lastSegmentsRef = useRef(segments);
   const onWindowShiftStable = useStableCallback(() => onWindowShift?.());
+  const onWindowCommitStable = useStableCallback(() => onWindowCommit?.());
 
   const measureAndSync = useStableCallback(() => {
     const currentOffsets = offsetsRef.current;
@@ -273,15 +285,17 @@ export function useSidebarVirtualizer<TItem extends SidebarVirtualItemDescriptor
 
     const mountedElements: HTMLElement[] = [];
     for (const child of list.children) {
-      if (!(child instanceof HTMLElement) || child.inert) continue;
-      if (child.firstElementChild?.getAttribute("data-testid") === "sidebar-draft-row") continue;
+      if (!isVirtualListChild(child)) continue;
       mountedElements.push(child);
     }
 
     if (mountedElements.length === currentSegments.length) {
       let updates: Map<string, number> | null = null;
       let groupUpdates: Map<string, number> | null = null;
-      let scrollCompensation = 0;
+      let firstVisibleAnchor: {
+        readonly element: HTMLElement;
+        readonly viewportOffset: number;
+      } | null = null;
       for (let i = 0; i < currentSegments.length; i += 1) {
         const segment = currentSegments[i]!;
         if (segment.kind !== "item") continue;
@@ -300,6 +314,12 @@ export function useSidebarVirtualizer<TItem extends SidebarVirtualItemDescriptor
         // rather than painted heights; measure only rows intersecting the visible viewport.
         if (top + height <= visibleTopInList || top >= visibleBottomInList) {
           continue;
+        }
+        if (firstVisibleAnchor === null && viewport.scrollTop > 0) {
+          firstVisibleAnchor = {
+            element,
+            viewportOffset: top - viewport.scrollTop,
+          };
         }
         let measured: number;
         if (entry.strideMode === "folder-header") {
@@ -332,9 +352,6 @@ export function useSidebarVirtualizer<TItem extends SidebarVirtualItemDescriptor
           entry.estimatedStride;
         const expected = effectiveGroupStride ?? entry.estimatedStride;
         if (Math.abs(measured - previous) >= 1) {
-          if (currentOffsets[segment.index]! < scrollOffset && viewport.scrollTop > 0) {
-            scrollCompensation += measured - previous;
-          }
           // Only store per-item overrides when an item diverges from its learned group stride.
           if (Math.abs(measured - expected) >= 1 || curMeasured.has(entry.key)) {
             if (updates === null) updates = new Map(curMeasured);
@@ -344,8 +361,10 @@ export function useSidebarVirtualizer<TItem extends SidebarVirtualItemDescriptor
         }
       }
       if (updates !== null || groupUpdates !== null) {
-        if (scrollCompensation !== 0) {
-          viewport.scrollTop += scrollCompensation;
+        // Re-anchor the first visible row after the spacer heights commit so group stride
+        // updates never shift rows in an overflow-anchor:none scroll container.
+        if (firstVisibleAnchor !== null) {
+          pendingScrollAnchorRef.current = firstVisibleAnchor;
         }
         // Keep the map bounded when scopes change across very large histories.
         if (updates !== null && updates.size > currentItems.length * 2 + 256) {
@@ -361,6 +380,8 @@ export function useSidebarVirtualizer<TItem extends SidebarVirtualItemDescriptor
 
     if (shouldUpdateVirtualRange(currentOffsets, currentRange, scrollOffset, viewportHeight)) {
       const next = findVisibleVirtualRange(currentOffsets, scrollOffset, viewportHeight);
+      rangeRef.current = next;
+      onWindowShiftStable();
       store.setWindowRange(next);
     }
   });
@@ -372,8 +393,42 @@ export function useSidebarVirtualizer<TItem extends SidebarVirtualItemDescriptor
     itemsRef.current = items;
     rangeRef.current = windowRange;
     enabledRef.current = enabled;
+
+    const anchor = pendingScrollAnchorRef.current;
+    pendingScrollAnchorRef.current = null;
+    if (anchor !== null && anchor.element.isConnected) {
+      const viewport =
+        listRef.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null;
+      if (viewport) {
+        const targetScrollTop = Math.max(0, anchor.element.offsetTop - anchor.viewportOffset);
+        if (Math.abs(viewport.scrollTop - targetScrollTop) >= 1) {
+          viewport.scrollTop = targetScrollTop;
+        }
+      }
+    }
+
+    const virtualOnlyCommit =
+      lastSnapshotRef.current !== snapshot ||
+      (lastItemsRef.current === items && lastSegmentsRef.current !== segments);
+    lastSnapshotRef.current = snapshot;
+    lastItemsRef.current = items;
+    lastSegmentsRef.current = segments;
+    if (virtualOnlyCommit) {
+      onWindowCommitStable();
+    }
+
     measureAndSync();
-  }, [enabled, items, measureAndSync, offsets, segments, windowRange]);
+  }, [
+    enabled,
+    items,
+    listRef,
+    measureAndSync,
+    offsets,
+    onWindowCommitStable,
+    segments,
+    snapshot,
+    windowRange,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to scroll and viewport resize on the sidebar scroll viewport while virtualized
   useEffect(() => {
@@ -405,8 +460,19 @@ export function useSidebarVirtualizer<TItem extends SidebarVirtualItemDescriptor
       }
     };
 
+    let lastObservedWidth = viewport.clientWidth;
+    const onViewportResize = (entries: readonly ResizeObserverEntry[]) => {
+      const nextWidth = entries.at(-1)?.contentRect.width ?? viewport.clientWidth;
+      if (Math.abs(nextWidth - lastObservedWidth) >= 0.5) {
+        lastObservedWidth = nextWidth;
+        measureAndSync();
+        return;
+      }
+      syncFromViewport();
+    };
+
     viewport.addEventListener("scroll", syncFromViewport, { passive: true });
-    const stopObservingResize = observeResize(viewport, syncFromViewport);
+    const stopObservingResize = observeResize(viewport, onViewportResize);
     return () => {
       viewport.removeEventListener("scroll", syncFromViewport);
       stopObservingResize();

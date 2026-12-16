@@ -104,21 +104,26 @@ export function resolveSidebarRowAccessibility(input: {
 const SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX = 160;
 const NOOP_LEASE_ROW_REF = () => undefined;
 
-/** True inside a virtualized sidebar list, where the mounted window already bounds live subscriptions. */
-export const SidebarVirtualizedContext = React.createContext(false);
+export type SidebarVirtualLeaseMode = "off" | "visible" | "hidden";
+
+/**
+ * Virtualization lease state for sidebar rows. `"visible"` leases mounted rows without
+ * intersection observers; `"hidden"` pauses inactive leases while the sidebar is closed.
+ */
+export const SidebarVirtualizedContext = React.createContext<SidebarVirtualLeaseMode>("off");
 
 export function useSidebarRowSubscriptionLease(isActive: boolean): {
   readonly leaseLiveStatus: boolean;
   readonly rowRef: (row: HTMLElement | null) => (() => void) | undefined;
 } {
-  const isVirtualized = React.useContext(SidebarVirtualizedContext);
+  const virtualLeaseMode = React.useContext(SidebarVirtualizedContext);
   const [isNearViewport, setIsNearViewport] = React.useState(isActive);
   if (isActive && !isNearViewport) setIsNearViewport(true);
   const canObserve = typeof IntersectionObserver !== "undefined";
 
-  if (isVirtualized) {
+  if (virtualLeaseMode !== "off") {
     return {
-      leaseLiveStatus: true,
+      leaseLiveStatus: isActive || virtualLeaseMode === "visible",
       rowRef: NOOP_LEASE_ROW_REF,
     };
   }

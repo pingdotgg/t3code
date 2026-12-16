@@ -1,7 +1,11 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
-import { attachSidebarTree, type SidebarTreeVirtualRow } from "../lib/sidebarTree";
+import {
+  attachSidebarTree,
+  type SidebarTreeRevealOptions,
+  type SidebarTreeVirtualRow,
+} from "../lib/sidebarTree";
 import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
@@ -262,7 +266,7 @@ import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
-import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
+import { SidebarContent, SidebarGroup, useSidebarMobile, useSidebarVisibility } from "./ui/sidebar";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -549,13 +553,26 @@ type SidebarVirtualEntry = SidebarVirtualItemDescriptor &
 
 interface SidebarVirtualNavBridge {
   rows: ReadonlyArray<SidebarTreeVirtualRow> | null;
-  revealRow: (rowId: string, onMounted: (row: HTMLElement) => void) => void;
+  revealRow: (
+    rowId: string,
+    onMounted: (row: HTMLElement) => void,
+    options?: SidebarTreeRevealOptions,
+  ) => void;
   setFocusedRowId: (rowId: string | null) => void;
   virtualized: boolean;
 }
 
 const NOOP_REVEAL_ROW = () => {};
 const NOOP_SET_FOCUSED_ROW_ID = () => {};
+
+function SidebarVirtualLeaseBoundary({ children }: { readonly children: ReactNode }) {
+  const visible = useSidebarVisibility();
+  return (
+    <SidebarVirtualizedContext value={visible ? "visible" : "hidden"}>
+      {children}
+    </SidebarVirtualizedContext>
+  );
+}
 
 // Isolated from Sidebar so scrolling and focus-pinning never re-render the Sidebar root
 // or split React Compiler's callback memoization scopes.
@@ -566,6 +583,7 @@ function SidebarVirtualList({
   listedDraftIds,
   renderEntry,
   onWindowShift,
+  onWindowCommit,
   onSyncNavBridge,
 }: {
   readonly listRef: RefObject<HTMLUListElement | null>;
@@ -574,6 +592,7 @@ function SidebarVirtualList({
   readonly listedDraftIds: readonly DraftId[];
   readonly renderEntry: (entry: SidebarVirtualEntry) => ReactNode;
   readonly onWindowShift: () => void;
+  readonly onWindowCommit: () => void;
   readonly onSyncNavBridge: (bridge: SidebarVirtualNavBridge | null) => void;
 }) {
   const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
@@ -592,7 +611,30 @@ function SidebarVirtualList({
     pinnedIndices,
     enabled: true,
     onWindowShift,
+    onWindowCommit,
   });
+
+  const revealRow = useStableCallback(
+    (rowId: string, onMounted: (row: HTMLElement) => void, options?: SidebarTreeRevealOptions) => {
+      if (!options?.preventScroll) {
+        virtualizer.revealRow(rowId, onMounted);
+        return;
+      }
+      const list = listRef.current;
+      if (!list) return;
+      const existing = list.querySelector<HTMLElement>(`[data-sidebar-row="${CSS.escape(rowId)}"]`);
+      if (existing) {
+        onMounted(existing);
+        return;
+      }
+      if (!entries.some((entry) => entry.rowId === rowId)) return;
+      flushSync(() => {
+        setFocusedRowId((current) => (current === rowId ? current : rowId));
+      });
+      const mounted = list.querySelector<HTMLElement>(`[data-sidebar-row="${CSS.escape(rowId)}"]`);
+      if (mounted) onMounted(mounted);
+    },
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes virtual navigation rows and reveal callback to stable sidebarTree handlers
   useLayoutEffect(() => {
@@ -608,14 +650,14 @@ function SidebarVirtualList({
     onSyncNavBridge({
       virtualized: true,
       rows: navRows,
-      revealRow: virtualizer.revealRow,
+      revealRow,
       setFocusedRowId: (rowId) =>
         setFocusedRowId((current) => (current === rowId ? current : rowId)),
     });
     return () => {
       onSyncNavBridge(null);
     };
-  }, [entries, listedDraftIds, onSyncNavBridge, virtualizer.revealRow]);
+  }, [entries, listedDraftIds, onSyncNavBridge, revealRow]);
 
   const rendered =
     virtualizer.segments !== null
@@ -634,7 +676,7 @@ function SidebarVirtualList({
         )
       : entries.map(renderEntry);
 
-  return <SidebarVirtualizedContext value={true}>{rendered}</SidebarVirtualizedContext>;
+  return <SidebarVirtualLeaseBoundary>{rendered}</SidebarVirtualLeaseBoundary>;
 }
 
 function scrollSidebarToTop(content: HTMLElement | null) {
@@ -1524,6 +1566,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     draggedProjectKey === null
       ? undefined
       : projectGroups.find((group) => group.projectKey === draggedProjectKey);
+  if (draggedProjectKey !== null && draggedProject === undefined) {
+    setDraggedProjectKey(null);
+  }
   const dropProject = useStableCallback((target: SidebarProjectSnapshot) => {
     if (!draggedProject) return;
     useUiStateStore
@@ -2168,6 +2213,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const suspendListMotion = () => listMotionRef.current?.suspend();
+  const resetShiftGuard = () => shiftGuardRef.current?.reset();
   const syncVirtualNavBridge = (next: SidebarVirtualNavBridge | null) => {
     virtualNavBridgeRef.current = next ?? {
       rows: null,
@@ -2181,7 +2227,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const detachMotion = attachListMotionRef(node);
     const detachTree = attachSidebarTree(node, {
       getRows: () => virtualNavBridgeRef.current.rows,
-      revealRow: (rowId, onMounted) => virtualNavBridgeRef.current.revealRow(rowId, onMounted),
+      revealRow: (rowId, onMounted, options) =>
+        virtualNavBridgeRef.current.revealRow(rowId, onMounted, options),
       onFocusRowChange: (rowId) => {
         if (virtualNavBridgeRef.current.virtualized) {
           virtualNavBridgeRef.current.setFocusedRowId(rowId);
@@ -4017,6 +4064,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const keep =
         (routeRowThreadKey !== null && entry.rowId === routeRowThreadKey) ||
         (renamingThreadKey !== null && entry.rowId === renamingThreadKey) ||
+        (draggedProjectKey !== null &&
+          entry.kind === "folder-header" &&
+          entry.folder.group.projectKey === draggedProjectKey) ||
         (dragState !== null &&
           (entry.key === dragState.activeKey ||
             (draggedMemberKeys !== null && draggedMemberKeys.has(entry.key)) ||
@@ -4721,6 +4771,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           listedDraftIds={listedDraftIds}
                           renderEntry={renderVirtualEntry}
                           onWindowShift={suspendListMotion}
+                          onWindowCommit={resetShiftGuard}
                           onSyncNavBridge={syncVirtualNavBridge}
                         />
                       );

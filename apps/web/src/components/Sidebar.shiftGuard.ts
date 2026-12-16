@@ -128,6 +128,9 @@ export function createSidebarShiftGuard(list: HTMLElement) {
       }
       tops = next;
     },
+    reset() {
+      tops = readTops(list);
+    },
     dispose() {
       view?.removeEventListener("pointerdown", onPointerDown, { capture: true });
       view?.removeEventListener("pointerup", onPointerUp, { capture: true });

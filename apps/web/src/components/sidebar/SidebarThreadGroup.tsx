@@ -4,7 +4,11 @@ import {
   threadGroupPullRequestCount,
   threadGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  hasQueuedTurnStart,
+  QUEUED_TURN_START_GRACE_MS,
+} from "@t3tools/client-runtime/state/thread-settled";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
@@ -16,6 +20,7 @@ import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useState } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useNowAfter } from "../../hooks/useDeadline";
 import { observeResize } from "~/lib/observeResize";
 import { useUiStateStore } from "../../uiStateStore";
 import {
@@ -273,12 +278,24 @@ export function SidebarThreadGroup(props: {
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
   const { environmentId } = members[0]!;
   const [menuOpen, setMenuOpen] = useState(false);
-  const [menuOpenedAt, setMenuOpenedAt] = useState<string | null>(null);
   // Right click opens the menu at the pointer; the ⋯ button opens it under the button.
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
+  let snoozeGraceDeadlineMs: number | null = null;
+  if (menuOpen && !snoozed) {
+    for (const member of members) {
+      if (!hasQueuedTurnStart(member, { now: member.latestUserMessageAt ?? "" })) continue;
+      const expiryMs = Date.parse(member.latestUserMessageAt ?? "") + QUEUED_TURN_START_GRACE_MS;
+      if (Number.isFinite(expiryMs)) {
+        const candidate = expiryMs + 50;
+        if (snoozeGraceDeadlineMs === null || candidate > snoozeGraceDeadlineMs) {
+          snoozeGraceDeadlineMs = candidate;
+        }
+      }
+    }
+  }
+  const snoozeEligibilityNow = new Date(useNowAfter(snoozeGraceDeadlineMs)).toISOString();
   const prepareMenu = () => {
     const now = new Date();
-    setMenuOpenedAt(now.toISOString());
     setDestinations(props.newThreadDestinations());
     if (!snoozed) setPresets(resolveSnoozePresets(now, props.timestampFormat, environmentId, m));
   };
@@ -525,7 +542,7 @@ export function SidebarThreadGroup(props: {
               <MenuSubTrigger
                 disabled={
                   !props.canSettle ||
-                  !members.every((t) => canSnooze(t, { now: menuOpenedAt ?? props.snoozeNow }))
+                  !members.every((t) => canSnooze(t, { now: snoozeEligibilityNow }))
                 }
               >
                 <ClockIcon />

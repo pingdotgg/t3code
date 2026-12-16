@@ -1,15 +1,25 @@
 const ROW = "[data-sidebar-row]";
+const TABBABLE =
+  'a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), [contenteditable=""], [contenteditable="true"]';
 
 export interface SidebarTreeVirtualRow {
   readonly id: string;
   readonly parent?: string | undefined;
 }
 
+export interface SidebarTreeRevealOptions {
+  readonly preventScroll?: boolean;
+}
+
 export interface SidebarTreeVirtualNav {
   /** Full logical row order when the list is virtualized; null/empty falls back to DOM rows. */
   readonly getRows: () => ReadonlyArray<SidebarTreeVirtualRow> | null;
-  /** Scroll and mount `rowId`, then invoke `onMounted` with its row element. */
-  readonly revealRow: (rowId: string, onMounted: (row: HTMLElement) => void) => void;
+  /** Mount `rowId` (scrolling into view unless `preventScroll` is set), then invoke `onMounted`. */
+  readonly revealRow: (
+    rowId: string,
+    onMounted: (row: HTMLElement) => void,
+    options?: SidebarTreeRevealOptions,
+  ) => void;
   /** Reports which logical row currently owns focus so the virtualizer keeps it mounted. */
   readonly onFocusRowChange?: ((rowId: string | null) => void) | undefined;
 }
@@ -51,6 +61,23 @@ export function installSidebarTree(root: HTMLElement, virtualNav?: SidebarTreeVi
       ? root.querySelector<HTMLElement>(`[data-sidebar-row="${CSS.escape(linked)}"]`)
       : null;
   };
+  const directChildOfRoot = (element: HTMLElement) => {
+    let node: HTMLElement | null = element;
+    while (node !== null && node.parentElement !== root) node = node.parentElement;
+    return node;
+  };
+  const isTabbable = (element: HTMLElement) => {
+    if (element.tabIndex < 0 || !isVisibleRow(element)) return false;
+    return element.getClientRects().length > 0 && getComputedStyle(element).visibility !== "hidden";
+  };
+  const tabbablesIn = (container: HTMLElement) => {
+    const result: HTMLElement[] = [];
+    if (container.matches(TABBABLE) && isTabbable(container)) result.push(container);
+    for (const candidate of container.querySelectorAll<HTMLElement>(TABBABLE)) {
+      if (isTabbable(candidate)) result.push(candidate);
+    }
+    return result;
+  };
 
   const focusRow = (row: HTMLElement) => {
     // Revealing before focusing also materializes content-visibility:auto descendants.
@@ -64,10 +91,14 @@ export function installSidebarTree(root: HTMLElement, virtualNav?: SidebarTreeVi
       else focusRow(mounted);
       return;
     }
-    virtualNav?.revealRow(rowId, (row) => {
-      if (preventScroll) row.focus({ preventScroll: true });
-      else focusRow(row);
-    });
+    virtualNav?.revealRow(
+      rowId,
+      (row) => {
+        if (preventScroll) row.focus({ preventScroll: true });
+        else focusRow(row);
+      },
+      preventScroll ? { preventScroll: true } : undefined,
+    );
   };
 
   // A row that moves shelves remounts and drops focus to the body; follow it.
@@ -143,6 +174,49 @@ export function installSidebarTree(root: HTMLElement, virtualNav?: SidebarTreeVi
       event.preventDefault();
       event.stopPropagation();
       contextMenuRow = row;
+      return;
+    }
+    if (
+      !event.defaultPrevented &&
+      !event.isComposing &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      event.key === "Tab" &&
+      row instanceof HTMLElement
+    ) {
+      const virtualRows = virtualNav?.getRows() ?? null;
+      if (virtualRows && virtualRows.length > 0) {
+        const itemContainer = directChildOfRoot(row);
+        const itemRow = ownerRow(row) ?? itemContainer?.querySelector<HTMLElement>(ROW) ?? null;
+        const rowId = itemRow?.dataset.sidebarRow;
+        const index = rowId === undefined ? -1 : virtualRows.findIndex((c) => c.id === rowId);
+        if (itemContainer !== null && index >= 0) {
+          const rowTabbables = tabbablesIn(itemContainer);
+          const pos = rowTabbables.indexOf(row);
+          const leavesRow = event.shiftKey ? pos <= 0 : pos < 0 || pos >= rowTabbables.length - 1;
+          if (leavesRow) {
+            const targetIndex = index + (event.shiftKey ? -1 : 1);
+            if (targetIndex >= 0 && targetIndex < virtualRows.length) {
+              const targetId = virtualRows[targetIndex]!.id;
+              if (!findMountedRow(targetId)) {
+                event.preventDefault();
+                event.stopPropagation();
+                virtualNav?.revealRow(targetId, (mountedRow) => {
+                  mountedRow.scrollIntoView({ block: "nearest" });
+                  const targetContainer = directChildOfRoot(mountedRow) ?? mountedRow;
+                  const targetTabbables = tabbablesIn(targetContainer);
+                  const focusTarget = event.shiftKey
+                    ? (targetTabbables.at(-1) ?? mountedRow)
+                    : (targetTabbables[0] ?? mountedRow);
+                  focusTarget.scrollIntoView({ block: "nearest" });
+                  focusTarget.focus({ preventScroll: true });
+                });
+              }
+            }
+          }
+        }
+      }
       return;
     }
     if (
