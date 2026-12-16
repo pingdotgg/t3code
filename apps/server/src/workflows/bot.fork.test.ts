@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+/* oxlint-disable effecttsgo/node-builtin-import -- workflow engine test sets up temp project and workflow directories on disk */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

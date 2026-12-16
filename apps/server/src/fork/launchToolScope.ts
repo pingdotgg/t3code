@@ -127,7 +127,7 @@ const scopedKey = Effect.fn("launchToolScope.scopedKey")(function* (
 ) {
   if (key === undefined) return {};
   const crypto = yield* Digest.Digest;
-  // @effect-diagnostics-next-line globalJsonInEffect:off - strings only, as launchCommandId keys them.
+  // oxlint-disable-next-line effecttsgo/global-json-in-effect -- strings only, as launchCommandId keys them.
   const bytes = new TextEncoder().encode(JSON.stringify([key, [...new Set(names)].toSorted()]));
   const digest = yield* crypto
     .digest(Digest.sha256, bytes)

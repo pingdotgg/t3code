@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+/* oxlint-disable effecttsgo/node-builtin-import -- descriptor walk test creates symlinks, FIFOs, and temp trees on disk */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

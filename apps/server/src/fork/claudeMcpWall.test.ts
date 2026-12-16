@@ -1,7 +1,7 @@
 // A Claude Code thread launched with a narrowed MCP list (toolOverrides.mcpServers) gets a wall: strictMcpConfig drops
 // the project's and the user's own MCP config, and a PreToolUse hook denies any MCP tool whose server isn't on the
 // list T3 passed. In bypassPermissions, which T3 runs full-access threads in, canUseTool is never consulted; the hook is.
-// @effect-diagnostics nodeBuiltinImport:off -- the old Claude Code and the managed config's checks use real paths.
+/* oxlint-disable effecttsgo/node-builtin-import -- the old Claude Code and the managed config's checks use real paths. */
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -23,7 +23,7 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import { onlyMcpServers } from "./botTools.ts";
 import { claudeMcpWall, claudeMcpWallHook, managedMcpConfigAt } from "./claudeMcpWall.ts";
@@ -158,11 +158,11 @@ describe("which Claude threads are walled", () => {
 
 describe("a Claude launch's MCP wall", () => {
   const modelSelection = {
-    instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+    instanceId: ProviderInstanceId.make(ClaudeAdapter.CLAUDE_PROVIDER),
     model: "claude-sonnet-4-6",
   } satisfies ModelSelection;
   const options = (mcpWall?: ReadonlyArray<string>) =>
-    ClaudeAdapterV2.makeClaudeQueryOptions({
+    ClaudeAdapter.makeClaudeQueryOptions({
       modelSelection,
       nativeThreadId: "native-wall",
       resume: false,
@@ -222,7 +222,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   "a walled launch on a Claude Code too old to hold the wall",
   () => {
-    const realQueryRunner = ClaudeAdapterV2.layerQueryRunner.pipe(
+    const realQueryRunner = ClaudeAdapter.layerQueryRunner.pipe(
       Layer.provide(PortScanner.layerTest),
       Layer.provide(
         Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
@@ -246,7 +246,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         );
         const cli = NodePath.join(dir, "claude");
         NodeFS.writeFileSync(cli, `#!/bin/sh\n${oldCli}\n`, { mode: 0o755 });
-        const runner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner;
+        const runner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner;
         const session = yield* runner.open({
           threadId: ThreadId.make("thread-old-claude"),
           providerSessionId: ProviderSessionId.make("session-old-claude"),

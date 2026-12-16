@@ -31,11 +31,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 // The room's history is Antigravity's, and Antigravity is switched off, so no provider can continue
 // it. Its picker and the provider-settings link are gone, and bots.send uses no provider.
 const ANTIGRAVITY_PROVIDER = {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off
+/* oxlint-disable effecttsgo/node-builtin-import -- checks socket path for push notifications */
 /**
  * Push from this server itself, with no relay in between (FORK.md, "Push"): the phones a paired session registered are told
  * of the questions a workflow waits on a person for, of the kinds in ASKED alone, once each, as they are asked, and of the

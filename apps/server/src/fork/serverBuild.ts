@@ -3,7 +3,7 @@
  * (`buildStamp.ts`, a plugin in the server's bundle), or, run from source, a dev build of the checkout's HEAD. Read
  * once at start, from files alone: no command runs and nothing leaves the machine.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- read once, synchronously, as the descriptor is first built.
+/* oxlint-disable effecttsgo/node-builtin-import -- read once, synchronously, as the descriptor is first built. */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

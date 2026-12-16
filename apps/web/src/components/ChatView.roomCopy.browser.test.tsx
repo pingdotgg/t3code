@@ -30,11 +30,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 // Its own file: the app's shell subscription outlives a test, and it must list both threads.
 it("a keeper-less room's empty thread and placeholder speak of its bots, and other threads keep theirs", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };

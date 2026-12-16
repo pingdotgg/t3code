@@ -1,10 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// The release's own workflows, the bots (fork/workflows/BOTS.md): a release carries fork/workflows beside the server,
-// so the server puts bot.ts and lib/ into its workflows folder itself rather than a person copying them in. It keeps
-// a record of what it put there (.bundled-workflows.json, which a leading dot keeps out of the loader), so a later
-// release upgrades only what is still as the server left it: a file someone edited stays theirs, and one they deleted
-// stays gone. The PR loop and team (pr-loop.ts, team.ts) share lib/: present, they upgrade with it, never put in
-// fresh; one someone edited holds the whole set back, so no file runs against a lib it wasn't written for.
+/* oxlint-disable effecttsgo/node-builtin-import -- installs bundled workflow files into the workflows directory via Node fs */
+/**
+ * Installs the release's bundled workflows (`bot.ts`, `lib/`, and upgrades present `pr-loop.ts`/`team.ts`) into the
+ * workflows folder, tracking installed hashes in `.bundled-workflows.json` so user edits and deletions are preserved.
+ */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

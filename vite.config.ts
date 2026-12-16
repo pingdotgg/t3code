@@ -7,6 +7,39 @@ import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
 import { testNamesPlugin } from "./fork/test-names.ts";
 
+// Existing fork tests grandfathered beside upstream's allowlist; all new fork tests enforce no-mock-soup-in-tests.
+const FORK_LEGACY_MOCK_SOUP_ALLOWLIST = [
+  "apps/mobile/src/features/bots/KeeperlessRoomNote.test.ts",
+  "apps/mobile/src/fork/ownPush.test.ts",
+  "apps/mobile/src/fork/ownRelay.test.ts",
+  "apps/server/src/bots/BotsService.test.ts",
+  "apps/server/src/fork/botMemory.test.ts",
+  "apps/server/src/fork/botTools.test.ts",
+  "apps/server/src/fork/claudeMcpWall.adapter.test.ts",
+  "apps/server/src/fork/hostGit.test.ts",
+  "apps/server/src/fork/launchToolScope.test.ts",
+  "apps/server/src/fork/placementMachines.test.ts",
+  "apps/server/src/fork/scheduledRoomSend.test.ts",
+  "apps/server/src/fork/vmScope.test.ts",
+  "apps/server/src/fork/wallAgents.test.ts",
+  "apps/server/src/fork/wallForge.test.ts",
+  "apps/server/src/fork/wallGuard.test.ts",
+  "apps/server/src/fork/wallTargets.test.ts",
+  "apps/server/src/ownPush/OwnPush.test.ts",
+  "apps/server/src/provider/AgentContextBudget.test.ts",
+  "apps/server/src/provider/Drivers/CodexDriver.fork.test.ts",
+  "apps/server/src/workflows/WorkflowAgentLinks.fork.test.ts",
+  "apps/server/src/workflows/WorkflowAgentThreads.fork.test.ts",
+  "apps/server/src/workflows/WorkflowThreads.test.ts",
+  "apps/server/src/workflows/threadsApi.fork.test.ts",
+  "apps/web/src/components/ChatView.botRoom.browser.test.tsx",
+  "apps/web/src/components/ChatView.botRoomNoProvider.browser.test.tsx",
+  "apps/web/src/components/ChatView.roomCopy.browser.test.tsx",
+  "apps/web/src/components/ChatView.roomProviderBanner.browser.test.tsx",
+  "apps/web/src/components/bots/OwnerMemoryPanel.browser.test.tsx",
+  "apps/web/src/components/bots/ProjectBotsPanel.browser.test.tsx",
+];
+
 const TEST_EXCLUDE = [
   "**/.repos/**",
   "**/.t3/**",
@@ -412,6 +445,8 @@ export default defineConfig({
       "apps/mobile/uniwind-types.d.ts",
       // These re-export nitrogen output, which exists only after a native prepare.
       "apps/mobile-nitro/Modules/**/*.nitro.ts",
+      // Fork plain Node scripts and node:test suites live outside workspace tsconfigs; checked by fork/upstream-merge.sh --check.
+      "fork/**",
     ],
     plugins: [
       "eslint",
@@ -581,7 +616,7 @@ export default defineConfig({
           "**/*.{test,spec,story,testkit}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
           "**/testkit/**/*.{ts,tsx}",
         ],
-        excludeFiles: legacyMockSoupAllowlist,
+        excludeFiles: [...legacyMockSoupAllowlist, ...FORK_LEGACY_MOCK_SOUP_ALLOWLIST],
         rules: { "t3code/no-mock-soup-in-tests": "error" },
       },
       {

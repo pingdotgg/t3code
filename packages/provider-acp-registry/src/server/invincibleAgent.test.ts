@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the stand-in npm is a subprocess, and expect.poll reads its log as it runs.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the stand-in npm is a subprocess, and expect.poll reads its log as it runs.
 import * as NodeFS from "node:fs";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Spawns a real process tree for /proc; a record goes to the test log.
+/* oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Spawns a real process tree for /proc; a record goes to the test log. */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import { describe, expect, it } from "vite-plus/test";

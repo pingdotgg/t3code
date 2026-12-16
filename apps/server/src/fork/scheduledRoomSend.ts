@@ -48,6 +48,9 @@ const make = Effect.gen(function* () {
         ...(ROOMS_END === null ? [] : [sql`key < ${ROOMS_END}`]),
       ])}
     `.pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("ScheduledRoomSend.projectOfRoom failed to read rooms", { cause }),
+      ),
       Effect.mapError(() => new BotsRequestError({ message: "The bots rooms couldn't be read." })),
     );
     for (const row of rows) {

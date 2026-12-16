@@ -3,7 +3,7 @@
  * `INVAPP_BUILD_KIND` (zone, desk; dev unset); commit from `INVAPP_BUILD_COMMIT`, else what git archive wrote into
  * `fork/build-commit.txt` (`export-subst`), else `.fork-tree`, else null; the time it was built, in UTC.
  */
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalConsole:off -- a build plugin, run by the bundler in Node, never in the server.
+/* oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-console -- a build plugin, run by the bundler in Node, never in the server. */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

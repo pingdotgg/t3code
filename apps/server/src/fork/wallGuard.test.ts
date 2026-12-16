@@ -37,12 +37,12 @@ import * as RuntimeRequestService from "../orchestration-v2/RuntimeRequestServic
 import * as ThreadTitleRegenerationService from "../orchestration-v2/ThreadTitleRegenerationService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as HandoffGit from "../peer/handoff/HandoffGit.ts";
 import * as ThreadHandoff from "../peer/handoff/ThreadHandoff.ts";
@@ -73,15 +73,15 @@ const adapter = (instanceId: ProviderInstanceId, driver: string) =>
   ({
     instanceId,
     driver: ProviderDriverKind.make(driver),
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
     openSession: () => Effect.die("No provider process needed"),
-  }) as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+  }) as unknown as ProviderAdapter.ProviderAdapter["Service"];
 
 // The orchestrator as upstream's control-reads test builds it: a database in memory, no provider process, and an agent
 // on Invincible-Agent beside one on Codex.
 const orchestratorOf = (
-  adapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]> = [
+  adapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]> = [
     adapter(codex, "codex"),
     adapter(ia, "acpRegistry"),
   ],

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - one line to a Unix socket and one back.
+/* oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- one line to a Unix socket and one back. */
 /**
  * Asks the one program on this machine that has the owner's Apple key (fork/push/sender.ts) to send. This server has no key
  * and speaks to no host of Apple's. Push is on only where the zone names that program's socket (`T3CODE_PUSH_SOCKET`, which

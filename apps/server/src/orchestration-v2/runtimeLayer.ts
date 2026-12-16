@@ -343,14 +343,17 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
+const layerScheduledTaskBaseDeps = Layer.mergeAll(
+  layerThreadLaunchProvided,
+  layerThreadManagementProvided,
+  layerManagedProjectFoldersProvided,
+  layerSecretRequestsProvided,
+  ProcessRunner.layer,
+);
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      layerThreadLaunchProvided,
-      layerThreadManagementProvided,
-      layerManagedProjectFoldersProvided,
-      layerSecretRequestsProvided,
-      ProcessRunner.layer,
+      layerScheduledTaskBaseDeps,
       // Fork: scheduled prompts into the Bots panel's rooms go through bots.send (fork/scheduledRoomSend.ts).
       ScheduledRoomSend.layer.pipe(Layer.provide(layerBotsProvided)),
     ),
@@ -452,7 +455,10 @@ const layerLeaves = Layer.mergeAll(
 
 export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 
-export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
+export const layerScheduledTask = ScheduledTaskService.layer.pipe(
+  Layer.provide(layerScheduledTaskBaseDeps),
+  Layer.provide(layerLeaves),
+);
 
 export const layerProduction = Layer.mergeAll(
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+/* oxlint-disable effecttsgo/node-builtin-import -- host bare git repository operations run outside Effect FileSystem */
 /**
  * The host's own repository for a routed project (fork/adr/0006): bare, in the zone's home outside its projects, which
  * no VM can write. Its git runs as 2b's routed git does, hooks off and nothing of the project's, and takes the VM's work

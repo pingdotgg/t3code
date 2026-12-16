@@ -5,7 +5,7 @@ import * as Bitwarden from "@t3tools/secret-provider-bitwarden/shared/definition
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import * as Predicate from "effect/Predicate";
 import type * as Schema from "effect/Schema";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure settings mapping.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure settings mapping.
 import * as NodeCrypto from "node:crypto";
 
 type SecretProviders = ServerSettings["secretProviders"];

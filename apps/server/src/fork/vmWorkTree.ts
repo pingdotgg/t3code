@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+/* oxlint-disable effecttsgo/node-builtin-import -- Linux /proc/self/fd descriptor walk uses Node fs syscalls directly */
 /**
  * A routed project's working tree, read on the host as data its VM wrote (fork/adr/0006). The VM may swap a folder for a
  * link meanwhile, so each name is opened relative to its folder's descriptor (/proc/self/fd: Node has no openat); no link

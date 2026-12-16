@@ -31,11 +31,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 // A ceiling below the room's runtime mode (fixtures run "full-access"). bots.send carries no mode,
 // and the server holds the bots' own threads to it, so the composer's check must not strand a room.
 vi.mock(import("~/state/managedPolicy"), async (original) => ({
