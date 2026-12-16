@@ -65,6 +65,15 @@ it("preserves symlink-managed dotfiles and identifies their actual target", asyn
   expect((await NodeFSP.lstat(link)).isSymbolicLink()).toBe(true);
   expect(await NodeFSP.readFile(link, "utf8")).toBe(preview.after);
 });
+it("applies a config selected through a symlink to its directory", async () => {
+  const alias = NodePath.join(directory, "config-directory");
+  await NodeFSP.symlink(directory, alias);
+  const selected = { ...target(), path: NodePath.join(alias, "config.kdl") };
+  const preview = await setup.preview(selected, install);
+  await setup.apply(preview.id, "niri");
+  expect(await NodeFSP.readFile(path, "utf8")).toBe(preview.after);
+  expect(tools.validateNiri).toHaveBeenCalledOnce();
+});
 it("does not apply invalid Niri configs", async () => {
   const preview = await setup.preview(target(), install);
   tools.validateNiri.mockRejectedValue(new Error("Invalid config"));

@@ -27,6 +27,7 @@ const kotlinFile = NodePath.join(
 const SYMBOLS: Record<string, string> = {
   "1.magnifyingglass": "IconMagnifyingGlassReset",
   alarm: "IconAlarm",
+  "alarm.fill": "IconAlarm:fill",
   archivebox: "IconArchive",
   "archivebox.fill": "IconArchive:fill",
   "arrow.branch": "IconBranch",

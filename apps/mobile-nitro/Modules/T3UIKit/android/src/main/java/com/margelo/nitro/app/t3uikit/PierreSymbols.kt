@@ -5,6 +5,7 @@ package com.margelo.nitro.app.t3uikit
 internal val PIERRE_SYMBOLS: Map<String, String> = mapOf(
   "1.magnifyingglass" to "ic_pierre_magnifying_glass_reset",
   "alarm" to "ic_pierre_alarm",
+  "alarm.fill" to "ic_pierre_alarm_fill",
   "archivebox" to "ic_pierre_archive",
   "archivebox.fill" to "ic_pierre_archive_fill",
   "arrow.branch" to "ic_pierre_branch",
