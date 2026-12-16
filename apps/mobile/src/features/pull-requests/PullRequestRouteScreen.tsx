@@ -463,7 +463,8 @@ function PullRequestArtifacts({
       ) : null}
       {data?.items.map((item) => {
         const open = item.markdown !== null && expanded === item.number;
-        const openLink = () => void tryOpenExternalUrl(`${url}/${item.number}`, "pull-request");
+        const artifactUrl = `${url}/${item.number}`;
+        const openLink = () => void tryOpenExternalUrl(artifactUrl, "pull-request");
         return (
           <PullRequestCardGroup key={item.number}>
             <PullRequestCardRow
@@ -480,7 +481,7 @@ function PullRequestArtifacts({
             />
             {open ? (
               <View className="gap-3 p-4">
-                <PullRequestMarkdown markdown={item.markdown} />
+                <PullRequestMarkdown markdown={item.markdown} artifactUrl={artifactUrl} />
                 <Button
                   label={openOnProviderLabel(view.provider, messages)}
                   tone="text"

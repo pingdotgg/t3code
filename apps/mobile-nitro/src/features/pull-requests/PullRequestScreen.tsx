@@ -347,7 +347,8 @@ function Artifacts({ url, provider, revision, expanded, target }: PullRequestArt
       ) : null}
       {data?.items.map((item) => {
         const open = expanded === item.number && markdown != null;
-        const openLink = () => openUrl(`${url}/${item.number}`);
+        const artifactUrl = `${url}/${item.number}`;
+        const openLink = () => openUrl(artifactUrl);
         return (
           <CardGroup key={item.number}>
             <CardRow
@@ -365,7 +366,7 @@ function Artifacts({ url, provider, revision, expanded, target }: PullRequestArt
             />
             {open ? (
               <View layout={{ padding: 16 }}>
-                <ForgeMarkdown text={markdown} />
+                <ForgeMarkdown text={markdown} artifactUrl={artifactUrl} />
               </View>
             ) : null}
             {open ? (
