@@ -386,6 +386,14 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
   discardAttachmentFiles(attachments);
 }
 
+/** Moves `from`'s attachments behind `to`'s, keeping their files and uploads. */
+export function moveDraftAttachments(from: string, to: string, environmentId: EnvironmentId): void {
+  const attachments = readDraftAttachments(from);
+  if (attachments.length === 0) return;
+  setDraft(to, environmentId, [...readDraftAttachments(to), ...attachments]);
+  setDraft(from, environmentId, EMPTY);
+}
+
 /** Puts attachments back in the draft ahead of any picked since, e.g. after a failed send. */
 export function restoreDraftAttachments(
   key: string,
