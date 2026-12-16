@@ -8,6 +8,7 @@ import {
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -284,6 +285,16 @@ describe("v2 thread shell lists", () => {
         "thread-left-behind",
       ]);
 
+      // A failed read cannot name the shelf's project, so the copy stays even where some project
+      // of the destination is in scope.
+      registry.set(
+        threadFamilyAtom(remoteEnvironmentId, continuationId),
+        AsyncResult.failure(Cause.die("unreachable")),
+      );
+      expect(listed(new Set([here, `${remoteEnvironmentId}:${otherProjectId}`]))).toEqual([
+        "thread-left-behind",
+      ]);
+
       // The destination's tag filter keeps it off the shelf, so the copy stays.
       registry.set(hiddenThreadTagsAtom(remoteEnvironmentId), ["private"]);
       family({ ...settledContinuation, tags: ["private"] });
@@ -307,7 +318,12 @@ describe("v2 thread shell lists", () => {
       registry.set(connectionPhaseAtom(remoteEnvironmentId), "reconnecting");
       expect(listed()).toEqual(["thread-left-behind"]);
       registry.set(connectionPhaseAtom(remoteEnvironmentId), "connected");
-      registry.set(shellStateAtom(remoteEnvironmentId), { status: "empty", removedAt: new Map() });
+      // Synchronizing before its first snapshot, the destination has accounted for nothing.
+      registry.set(snapshotAtom(remoteEnvironmentId), null);
+      registry.set(shellStateAtom(remoteEnvironmentId), {
+        status: "synchronizing",
+        removedAt: new Map(),
+      });
       expect(listed()).toEqual(["thread-left-behind"]);
     } finally {
       dispose();

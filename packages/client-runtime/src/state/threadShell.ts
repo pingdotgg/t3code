@@ -1043,15 +1043,17 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-hidden-thread-keys"));
 
-  // A listed continuation is left to `movedThreadCopyKeys`. A destination shell, cached or live,
-  // lists every thread but older settled ones, so a missing continuation is on its Settled shelf or
-  // gone: the copy hides from the first frame, and the family read later names the shelf's project
-  // for scoped lists. Only an unreachable destination, or one with no shell yet, keeps the copy.
+  // A listed continuation is left to `movedThreadCopyKeys`. A destination snapshot lists every
+  // thread but older settled ones, so a missing continuation is on a Settled shelf or gone and the
+  // copy hides from the first frame; the family read names the shelf's project. An unreachable
+  // destination, no snapshot yet, or a failed read keeps the copy.
   const continuationAtom = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
     return Atom.make((get): { readonly gone: true } | { readonly settledIn: string } | null => {
       const shell = get(input.shellStateAtom(environmentId));
-      if (shell.status === "empty") return null;
+      // `synchronizing` can precede the first snapshot, and without one nothing is accounted for.
+      const snapshot = get(input.snapshotAtom(environmentId));
+      if (shell.status === "empty" || snapshot === null) return null;
       if (shell.status !== "live") {
         // A first connect is `connecting`; `reconnecting` means an attempt already failed.
         const phase = get(input.connectionPhaseAtom(environmentId));
@@ -1068,10 +1070,12 @@ export function createEnvironmentThreadShellAtoms(input: {
       const onSomeShelf = { settledIn: `${environmentId}:` };
       if (shell.status !== "live") return onSomeShelf;
       const family = get(input.threadFamilyAtom(environmentId, threadId));
+      // A failed read cannot say which project's shelf lists it, so the copy stays reachable.
+      if (AsyncResult.isFailure(family)) return null;
       if (family.waiting || !AsyncResult.isSuccess(family)) return onSomeShelf;
       const continuation = family.value.threads.find((thread) => thread.id === threadId);
       if (continuation === undefined) return { gone: true };
-      const cut = get(input.snapshotAtom(environmentId))?.olderSettled?.before;
+      const cut = snapshot.olderSettled?.before;
       if (
         cut === undefined ||
         !isOlderSettledThreadShell(continuation, DateTime.toEpochMillis(DateTime.makeUnsafe(cut)))
