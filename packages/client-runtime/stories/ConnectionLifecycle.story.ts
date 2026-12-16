@@ -284,12 +284,9 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         // Let the first recovery check miss before the direct route returns.
         Story.advance("9 seconds"),
         Connection.setEndpoint(box, { origin: lan, socketSilent: false, httpSilent: false }),
-        Connection.stepUntil(box, {
-          step: "500 millis",
-          maxSteps: 24,
-          preparedUrlIncludes: lan,
-          connected: true,
-        }),
+        // Fire the next recovery check, then observe the completed handover.
+        Story.advance("7 seconds"),
+        Story.Client.awaitConnected(box, { minGeneration: 3 }),
         Connection.expectState(box, {
           phase: "connected",
           generation: 3,
