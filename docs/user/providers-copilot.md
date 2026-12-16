@@ -27,8 +27,8 @@ change applies from the next turn. To apply it sooner, stop the turn first.
 When Copilot offers choices, you can pick one or type your own answer, unless Copilot requires one
 of the listed choices.
 
-An MCP server can ask you to fill in a form while a turn runs. The question names the server.
-Requests to open a web page are declined.
+An MCP server can ask you to fill in a form or open a link while a turn runs. The question names the
+server. T3 Code never opens the link itself.
 
 ## Approvals
 

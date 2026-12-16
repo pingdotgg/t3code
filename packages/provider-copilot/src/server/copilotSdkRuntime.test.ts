@@ -1716,26 +1716,32 @@ it.effect("puts an MCP server's question to the user, but only while a turn runs
     const messages: Array<string> = [];
     yield* runtime.handleElicitation((request) =>
       Effect.sync(() => {
-        messages.push(request.message);
+        const form = parseElicitationForm(
+          "requestedSchema" in request ? request.requestedSchema : undefined,
+          request.message,
+        );
+        messages.push(form?.questions[0]?.question ?? request.message);
         return { action: "accept", content: { count: 2, env: "dev" } };
       }),
     );
-    const ask = (mode?: "url") =>
+    const ask = (url?: string) =>
       Effect.promise(async () =>
         fakes.sessionConfig().interaction!.onElicitationRequest!({
           sessionId: "session-1",
           message: "Deploy where?",
           elicitationSource: "fx",
           requestedSchema: { type: "object", properties: { env: { type: "string" } } },
-          ...(mode === undefined ? {} : { mode }),
+          ...(url === undefined ? {} : { mode: "url" as const, url }),
         }),
       );
     yield* runtime.start();
     assert.deepEqual(yield* ask(), { action: "decline" });
 
     const prompt = yield* startPrompt(runtime);
-    assert.deepEqual(yield* ask("url"), { action: "decline" });
+    assert.deepEqual(yield* ask("file:///etc/passwd"), { action: "decline" });
     assert.deepEqual(messages, []);
+    assert.deepEqual(yield* ask("https://fx.test/pay"), { action: "accept" });
+    assert.deepEqual(messages.splice(0), ["fx: Deploy where?\nhttps://fx.test/pay"]);
     assert.deepEqual(yield* ask(), { action: "accept", content: { count: 2, env: "dev" } });
     assert.deepEqual(messages, ["fx: Deploy where?"]);
     fakes.emit(event("session.idle"));

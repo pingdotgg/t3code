@@ -213,6 +213,22 @@ export const copilotSdkMcpAppControls = (
 
 type ElicitationContent = NonNullable<ElicitationResult["content"]>;
 
+/** The shared question card shows forms only, so a link becomes a question with one answer. */
+function openLinkForm(request: { readonly message: string; readonly url?: string }) {
+  if (!/^https?:\/\//i.test(request.url ?? "")) return undefined;
+  return {
+    type: "object" as const,
+    properties: {
+      link: {
+        type: "string" as const,
+        description: `${request.message}\n${request.url}`,
+        enum: ["I opened the link"],
+      },
+    },
+    required: ["link"],
+  };
+}
+
 type CopilotSdkSavedSandbox = Awaited<ReturnType<CopilotSdkClient["savedSandbox"]>>;
 
 interface ActivePrompt {
@@ -706,12 +722,12 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     NonNullable<SessionOptionsBase["interaction"]>["onElicitationRequest"]
   > = (request) => {
     const handler = elicitationHandler;
-    const { requestedSchema } = request;
+    const isLink = request.mode === "url";
+    const requestedSchema = isLink ? openLinkForm(request) : request.requestedSchema;
     // Outside a turn nobody sees the question, and the server would wait on it for good.
     if (
       handler === undefined ||
       requestedSchema === undefined ||
-      (request.mode !== undefined && request.mode !== "form") ||
       request.sessionId !== session?.sessionId ||
       activePrompt === undefined ||
       activePrompt.userCancelled
@@ -743,7 +759,9 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       ),
     ).then((response) =>
       response.action === "accept"
-        ? { action: "accept", content: (response.content ?? {}) as ElicitationContent }
+        ? isLink
+          ? { action: "accept" }
+          : { action: "accept", content: (response.content ?? {}) as ElicitationContent }
         : { action: response.action === "cancel" ? "cancel" : "decline" },
     );
   };

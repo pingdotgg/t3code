@@ -129,14 +129,17 @@ it("shows the files a patch changed, created, moved and deleted", () => {
     "\ndiff --git a/C:/repo/from.txt b/C:/repo/to.txt\nindex 0000000..0000000 100644\n--- a/C:/repo/from.txt\n+++ b/C:/repo/to.txt\n@@ -0,0 +0,0 @@\n\n",
     "\ndiff --git a/C:/repo/gone.txt b/dev/null\nindex 0000000..0000000 100644\n--- a/C:/repo/gone.txt\n+++ b/dev/null\ncopilot:whole-file-v1\n@@ -1,1 +0,0 @@\n-bye\n\n",
   ].join("");
-  const patched = (detailed: string) => {
+  const patched = (detailed: string, root = "C:\\") => {
     const translate = makeCopilotSdkEventTranslator();
     translate(event("tool.execution_start", { toolCallId: "p", toolName: "apply_patch" }));
     const [done] = translate(
       event("tool.execution_complete", {
         toolCallId: "p",
         success: true,
-        fileEdits: edits,
+        fileEdits: edits.map((edit) => ({
+          ...edit,
+          path: root === "/" ? edit.path.slice(2).replaceAll("\\", "/") : edit.path,
+        })),
         result: { content: "Modified", detailedContent: detailed },
       }),
     );
@@ -176,6 +179,12 @@ it("shows the files a patch changed, created, moved and deleted", () => {
     ],
     rawOutput: { content: "Modified" },
   });
+  // On macOS and Linux, whether or not the path keeps its leading slash.
+  for (const root of ["", "/"]) {
+    const posix = JSON.stringify(patched(detailedContent.replaceAll("C:/", root), "/"));
+    assert.include(posix, '"path":"/repo/to.txt","oldPath":"/repo/from.txt"');
+    assert.include(posix, '"operation":"add","path":"/repo/my dir/new.txt"');
+  }
   const cut = `${detailedContent.slice(0, 400)}\n\n[Truncated — full output (89.0 KB) temporarily saved to C:\\Temp\\x.txt]`;
   assert.deepInclude(patched(cut), {
     content: edits.map(({ path, kind }) => ({

@@ -208,7 +208,8 @@ interface FileDiff {
   readonly hunks: string | undefined;
 }
 
-const slashed = (path: string) => path.replaceAll("\\", "/");
+// The CLI may or may not repeat the leading `/` of a POSIX path after `a/`.
+const slashed = (path: string) => path.replaceAll("\\", "/").replace(/^\//, "");
 
 /**
  * Reads Copilot's own diff format: one `diff --git` section per file, with `/`-separated paths, a
@@ -220,7 +221,8 @@ function copilotFileDiffs(diff: string, paths: ReadonlyArray<string>): ReadonlyA
     const firstHunk = section.search(/^@@ /m);
     const header = firstHunk < 0 ? section : section.slice(0, firstHunk);
     const side = (pattern: RegExp) => {
-      const path = pattern.exec(header)?.[1];
+      const found = pattern.exec(header)?.[1];
+      const path = found === undefined ? undefined : slashed(found);
       return path === undefined || path === "dev/null" ? undefined : nativePath(path);
     };
     const before = side(/^--- a\/(.*)$/m);
@@ -360,7 +362,7 @@ export function makeCopilotSdkEventTranslator() {
         toolInputs.delete(event.data.toolCallId);
         openMainTools.delete(event.data.toolCallId);
         const path = stringField(input, "path");
-        const newText = stringField(input, "new_str");
+        const newText = stringField(input, "new_str") ?? stringField(input, "file_text");
         const identity = toolIdentities.get(event.data.toolCallId);
         toolIdentities.delete(event.data.toolCallId);
         // The UI document travels in `_meta` so it never lands in the stored tool output.
@@ -378,9 +380,12 @@ export function makeCopilotSdkEventTranslator() {
                 exitCode,
               };
         const text = event.data.result === undefined ? event.data.error?.message : output.content;
-        const editContent = event.data.success
-          ? copilotEditContent(output.detailedContent, event.data.fileEdits)
-          : [];
+        const replaced = path !== undefined && newText !== undefined;
+        const editContent =
+          // A cut diff is worth less than the texts the tool was given.
+          event.data.success && !(replaced && CUT_DIFF.test(output.detailedContent ?? ""))
+            ? copilotEditContent(output.detailedContent, event.data.fileEdits)
+            : [];
         const { detailedContent: _shownAsDiff, ...withoutDiff } = output;
         const rawOutput = editContent.length > 0 ? withoutDiff : output;
         const content: ReadonlyArray<AcpSchema.ToolCallContent> =
