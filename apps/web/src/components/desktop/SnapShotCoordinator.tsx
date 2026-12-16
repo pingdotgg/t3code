@@ -555,6 +555,8 @@ function Active() {
 
 export function SnapShotCoordinator() {
   const enabled = useClientSettings((s) => s.snapShotEnabled);
+  const [activated, setActivated] = useState(() => enabled && Boolean(getDesktopSnapShotBridge()));
+  if (!activated && enabled && getDesktopSnapShotBridge()) setActivated(true);
   const route = useThreadRouteTarget();
   const target = route ? (route.kind === "server" ? route.threadRef : route.draftId) : "";
   const workspace = useThreadWorkspace(typeof target === "string" ? null : target);
@@ -566,5 +568,5 @@ export function SnapShotCoordinator() {
     if (key && key !== readLastUsedProjectKey())
       writeLocalStorageValue(LAST_USED_PROJECT_STORAGE_KEY, key, null, lastUsedProjectKeySchema);
   }, [key]);
-  return enabled && getDesktopSnapShotBridge() ? <Active /> : null;
+  return activated ? <Active /> : null;
 }
