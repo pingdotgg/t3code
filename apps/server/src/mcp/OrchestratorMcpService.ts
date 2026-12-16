@@ -3267,6 +3267,15 @@ const make = Effect.gen(function* () {
         input.target === undefined
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
+      if (
+        input.isolation === "scratch" &&
+        (environmentId === undefined || input.target?.projectId !== undefined)
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "Scratch delegation requires a linked target.environmentId and no projectId.",
+        );
+      }
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");

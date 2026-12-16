@@ -49,6 +49,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
@@ -61,6 +62,39 @@ const box = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
 const boxThread = ThreadId.make("thread:box-auto");
 const boxRun = RunId.make("run:box-auto");
+const repositoryAt = (rootPath: string) => ({
+  rootPath,
+  canonicalKey: "github.com/acme/app",
+  locator: {
+    source: "git-remote" as const,
+    remoteName: "origin",
+    remoteUrl: "https://github.com/acme/app.git",
+  },
+});
+const laptopProjects = Layer.merge(
+  Layer.effect(
+    ProjectService.ProjectService,
+    Effect.map(ProjectService.ProjectService, (real) =>
+      ProjectService.ProjectService.of({
+        ...real,
+        getById: (id) =>
+          Effect.succeedSome({
+            id,
+            title: "App",
+            workspaceRoot: "/laptop/app",
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-10-18T00:00:00.000Z",
+            updatedAt: "2026-10-18T00:00:00.000Z",
+            deletedAt: null,
+          }),
+      }),
+    ),
+  ),
+  Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+    resolve: (path) => Effect.succeed(repositoryAt(path)),
+  }),
+);
 
 /** What B's thread service was asked to do. */
 interface Seen {
@@ -324,6 +358,16 @@ const wrapBoxProjects = (seen: Ref.Ref<Seen>) =>
       Effect.map(ProjectService.ProjectService, (real) =>
         ProjectService.ProjectService.of({
           ...real,
+          listPage: (input) =>
+            real.listPage(input).pipe(
+              Effect.map((page) => ({
+                ...page,
+                projects: page.projects.map((project) => ({
+                  ...project,
+                  repositoryIdentity: repositoryAt(project.workspaceRoot),
+                })),
+              })),
+            ),
           create: (input) =>
             Ref.update(seen, (current) => ({
               ...current,
@@ -546,6 +590,7 @@ const makeLaptop = Effect.gen(function* () {
     Layer.provide(DocumentText.layer),
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(layerNamedProjectsRoot),
+    Layer.provide(PeerForwarding.layer.pipe(Layer.provide(laptopProjects))),
     Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
     Layer.provide(seedLaptopThreads),
     Layer.provide(FetchHttpClient.layer),
@@ -720,6 +765,9 @@ it.effect(
         }).pipe(
           Effect.provide(
             PeerForwarding.layer.pipe(
+              Layer.provide(
+                laptopProjects.pipe(Layer.provide(McpToolkitSupport.makeMcpTestBaseLayer())),
+              ),
               Layer.provide(
                 layerOrchestrationCore("peer-forwarding-policy").pipe(
                   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

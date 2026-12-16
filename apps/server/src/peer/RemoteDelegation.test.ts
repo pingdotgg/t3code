@@ -12,6 +12,7 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
+  type OrchestratorMcpScheduleTaskResult,
   type OrchestratorMcpThreadReadInput,
   ProjectId,
   ProviderDriverKind,
@@ -34,6 +35,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -93,7 +95,7 @@ const modelSelection = { instanceId, model: "gpt-5.4" };
 
 type LaunchedWith = Pick<
   ThreadLaunch.ThreadLaunchInput,
-  "modelSelection" | "runtimeMode" | "interactionMode"
+  "projectId" | "modelSelection" | "runtimeMode" | "interactionMode"
 >;
 
 /** The thread the box launches for the task, which the test finishes. */
@@ -219,6 +221,7 @@ const boxProjects: ReadonlyArray<Project> = [
     title: "app",
     workspaceRoot: "/srv/app",
     repositoryIdentity: {
+      rootPath: "/srv/app",
       canonicalKey: "github.com/acme/app",
       locator: {
         source: "git-remote",
@@ -234,8 +237,8 @@ const boxProjects: ReadonlyArray<Project> = [
   },
 ];
 
-const serveBox = (thread: BoxThread) => {
-  return servePeer(box, boxToolkitLayer(thread));
+const serveBox = (thread: BoxThread, projects = boxProjects) => {
+  return servePeer(box, boxToolkitLayer(thread, projects));
 };
 
 const boxRunId = RunId.make("run:box");
@@ -244,7 +247,7 @@ const boxQueuedRunId = RunId.make("run:box-queued");
 const boxWakeRunId = RunId.make("run:box-wake");
 const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
 
-const boxToolkitLayer = (thread: BoxThread) => {
+const boxToolkitLayer = (thread: BoxThread, projects = boxProjects) => {
   const runId = boxRunId;
   const interrupts = new Set<string>();
   const shellOf = (threadId: ThreadId) =>
@@ -699,6 +702,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
                 Effect.andThen(Ref.set(thread.message, input.initialMessage?.text ?? null)),
                 Effect.andThen(
                   Ref.set(thread.launchedWith, {
+                    projectId: input.projectId,
                     modelSelection: input.modelSelection,
                     runtimeMode: input.runtimeMode,
                     interactionMode: input.interactionMode,
@@ -774,15 +778,15 @@ const boxToolkitLayer = (thread: BoxThread) => {
         Effect.map(ProjectService.ProjectService, (real) =>
           ProjectService.ProjectService.of({
             ...real,
-            getById: (id) =>
-              Effect.succeed(
-                Option.fromNullishOr(boxProjects.find((project) => project.id === id)),
-              ),
+            getById: (id) => {
+              const project = projects.find((project) => project.id === id);
+              return project === undefined ? real.getById(id) : Effect.succeedSome(project);
+            },
             // More than a page, so finding the project with this repository pages.
             listPage: ({ cursor, limit }) =>
               Effect.succeed({
-                projects: boxProjects.slice(cursor, cursor + limit),
-                nextCursor: cursor + limit < boxProjects.length ? cursor + limit : null,
+                projects: projects.slice(cursor, cursor + limit),
+                nextCursor: cursor + limit < projects.length ? cursor + limit : null,
               }),
           }),
         ),
@@ -887,6 +891,7 @@ const makeLaptop = (
       deletedAt: null,
     };
     const laptopRepoIdentity: RepositoryIdentity = {
+      rootPath: laptopProject.workspaceRoot,
       canonicalKey: "github.com/acme/app",
       locator: {
         source: "git-remote",
@@ -894,7 +899,12 @@ const makeLaptop = (
         remoteUrl: "git@github.com:acme/app.git",
       },
     };
-    const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
+    const layerHere = Layer.mergeAll(
+      McpHttpServer.layerOrchestratorToolkit,
+      McpHttpServer.layerProjectRegistration,
+      McpHttpServer.layerThreadToolkit,
+    ).pipe(
+      Layer.provide(DocumentText.layer),
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(
         RemoteDelegation.layer.pipe(
@@ -1021,7 +1031,7 @@ const seedParent = (
             id: providerThreadId,
             driver,
             providerInstanceId: instanceId,
-            providerSessionId: null,
+            providerSessionId: ProviderSessionId.make("session:laptop"),
             appThreadId: parentThreadId,
             ownerNodeId: parentRootNode,
             nativeThreadRef: { driver, nativeId: "native:laptop-parent", strength: "strong" },
@@ -1170,12 +1180,13 @@ const captureThreadReads = (
 
 const setupDelegation = (options?: {
   readonly access?: AuthMcpClientAccess;
+  readonly projects?: ReadonlyArray<Project>;
   readonly parentModelSelection?: ModelSelection;
   readonly startRemote?: boolean;
 }) =>
   Effect.gen(function* () {
     const thread = yield* makeBoxThread;
-    const b = yield* serveBox(thread);
+    const b = yield* serveBox(thread, options?.projects);
     const offers = yield* SubscriptionRef.make<
       ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
     >([]);
@@ -1186,6 +1197,319 @@ const setupDelegation = (options?: {
     yield* seedParent(a, options?.parentModelSelection);
     return { thread, b, offers, database, a };
   });
+
+const requestWork = Effect.fn("test.requestWork")(function* (
+  a: Effect.Success<ReturnType<typeof makeLaptop>>,
+  tool: string,
+  args: Record<string, unknown>,
+) {
+  const sequence = yield* a.threads.getThreadEventSequence(parentThreadId);
+  const call = yield* a.call(tool, args).pipe(Effect.forkScoped);
+  const pending = yield* a.threads
+    .streamStoredEventsFrom({
+      threadId: parentThreadId,
+      afterSequence: sequence,
+      eventType: "turn-item.updated",
+    })
+    .pipe(
+      Stream.filterMap(({ event }) =>
+        event.type === "turn-item.updated" &&
+        event.payload.type === "approval_request" &&
+        event.payload.status === "waiting"
+          ? Result.succeed(event.payload)
+          : Result.failVoid,
+      ),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+      Effect.raceFirst(
+        Fiber.join(call).pipe(
+          Effect.flatMap((result) => Effect.die(new Error(JSON.stringify(result.content)))),
+        ),
+      ),
+    );
+  const respond = (decision: "accept" | "decline", createdBy: "user" | "agent" = "user") =>
+    a.threads.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make(`answer:${pending.requestId}:${createdBy}`),
+      threadId: parentThreadId,
+      requestId: pending.requestId,
+      decision,
+      createdBy,
+    });
+  return { pending, call, respond };
+});
+
+const matchingProject = boxProjects.at(-1)!;
+it.effect.each([
+  {
+    destination: "an unrelated repository",
+    projects: [
+      {
+        ...matchingProject,
+        repositoryIdentity: {
+          ...matchingProject.repositoryIdentity!,
+          canonicalKey: "github.com/acme/other",
+          locator: {
+            source: "git-remote" as const,
+            remoteName: "origin",
+            remoteUrl: "git@github.com:acme/other.git",
+          },
+        },
+      },
+    ],
+  },
+  {
+    destination: "a fork sharing only an upstream",
+    projects: [
+      {
+        ...matchingProject,
+        repositoryIdentity: {
+          ...matchingProject.repositoryIdentity!,
+          origin: { canonicalKey: "github.com/other/app" },
+        },
+      },
+    ],
+  },
+  {
+    destination: "another folder in the same repository",
+    projects: [{ ...matchingProject, workspaceRoot: "/srv/app/packages/web" }],
+  },
+  {
+    destination: "one of two matching checkouts on different pages",
+    projects: [
+      {
+        ...matchingProject,
+        id: ProjectId.make("second"),
+        workspaceRoot: "/srv/second",
+        repositoryIdentity: { ...matchingProject.repositoryIdentity!, rootPath: "/srv/second" },
+      },
+      ...boxProjects,
+    ],
+  },
+])("neither the machine nor a project ID authorizes $destination", ({ projects }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, a } = yield* setupDelegation({ projects });
+      const environmentId = box.environmentId;
+      const task = "Run the suite.";
+      const noTarget = yield* a.call("delegate_task", { task, target: { environmentId } });
+      expect(noTarget.isError).toBe(true);
+      const { pending, call, respond } = yield* requestWork(a, "delegate_task", {
+        task,
+        target: { environmentId, projectId: boxProject },
+      });
+      expect(pending.prompt).toContain("Box");
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+      yield* respond("decline");
+      expect((yield* Fiber.join(call)).isError).toBe(true);
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+      expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("Stop pressed right after Allow once still sends nothing", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const other = boxProjects[0]!;
+      const { thread, a } = yield* setupDelegation({ projects: [other] });
+      const request = yield* requestWork(a, "delegate_task", {
+        task: "Run the suite.",
+        target: { environmentId: box.environmentId, projectId: other.id },
+      });
+      yield* request.respond("accept");
+      yield* a.threads.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("command:stop:after-approval"),
+        threadId: parentThreadId,
+        reason: "User stopped",
+      });
+      expect((yield* Fiber.join(request.call)).isError).toBe(true);
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "the server waits for a person and rechecks the approved folder without provider elicitation",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const other = boxProjects[0]!;
+        const projects = [other];
+        const { thread, a } = yield* setupDelegation({ projects });
+        const task = {
+          task: "Run the suite.",
+          target: { environmentId: box.environmentId, projectId: other.id },
+        };
+        const first = yield* requestWork(a, "delegate_task", task);
+        expect(first.pending.prompt).toContain(other.workspaceRoot);
+        yield* first.respond("accept", "agent").pipe(Effect.flip);
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+        projects[0] = { ...other, workspaceRoot: "/srv/moved" };
+        yield* first.respond("accept");
+        expect((yield* Fiber.join(first.call)).isError).toBe(true);
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+        const second = yield* requestWork(a, "delegate_task", task);
+        expect(second.pending.prompt).toContain("/srv/moved");
+        yield* second.respond("accept");
+        const approved = yield* Fiber.join(second.call);
+        expect(approved.isError, JSON.stringify(approved.content)).toBe(false);
+        expect((yield* Ref.get(thread.launchedWith))?.projectId).toBe(other.id);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "remote launches and schedules wait in the calling thread and close on cancellation",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { thread, a } = yield* setupDelegation();
+        const project = boxProjects[0]!;
+        const target = { environmentId: box.environmentId, projectId: project.id };
+        const launch = yield* requestWork(a, "t3_thread_launch", {
+          ...target,
+          title: "Suite",
+          message: "Run tests",
+        });
+        expect(launch.pending.prompt).toContain(project.workspaceRoot);
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+        yield* Fiber.interrupt(launch.call);
+        const projection = yield* a.orchestrator.getThreadProjection(parentThreadId);
+        expect(projection.runtimeRequests.some((request) => request.status === "pending")).toBe(
+          false,
+        );
+        yield* launch.respond("accept").pipe(Effect.flip);
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+        const scratch = yield* requestWork(a, "t3_thread_launch", {
+          environmentId: box.environmentId,
+          scratch: true,
+          title: "Check the operating system",
+        });
+        expect(scratch.pending.prompt).toContain("scratch");
+        yield* scratch.respond("decline");
+        expect((yield* Fiber.join(scratch.call)).isError).toBe(true);
+        const scheduled = yield* requestWork(a, "schedule_task", {
+          ...target,
+          prompt: "Run tests",
+          schedule: { type: "interval", everyMs: 3600000 },
+        });
+        expect(scheduled.pending.prompt).toContain(project.workspaceRoot);
+        yield* scheduled.respond("decline");
+        expect((yield* Fiber.join(scheduled.call)).isError).toBe(true);
+        const tasks = yield* a.call("list_scheduled_tasks", target);
+        expect(tasks.structuredContent).toMatchObject({ tasks: [] });
+        const waiting = yield* requestWork(a, "delegate_task", { task: "Run tests", target });
+        yield* a.threads.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("command:stop:remote-approval"),
+          threadId: parentThreadId,
+          reason: "User stopped",
+        });
+        expect((yield* Fiber.join(waiting.call)).isError).toBe(true);
+        yield* waiting.respond("accept").pipe(Effect.flip);
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "existing schedules resolve their own remote project before edits or immediate runs",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const project = { ...boxProjects[0]!, defaultModelSelection: modelSelection };
+        const { a } = yield* setupDelegation({ projects: [project, matchingProject] });
+        const environmentId = box.environmentId;
+        const create = yield* requestWork(a, "schedule_task", {
+          environmentId,
+          projectId: project.id,
+          enabled: false,
+          prompt: "Run tests",
+          schedule: { type: "interval", everyMs: 3600000 },
+        });
+        yield* create.respond("accept");
+        const created = yield* Fiber.join(create.call);
+        expect(created.isError, JSON.stringify(created.content)).toBe(false);
+        const { scheduledTaskId } = created.structuredContent as OrchestratorMcpScheduleTaskResult;
+        expect(scheduledTaskId).toBeDefined();
+        const update = yield* requestWork(a, "schedule_task", {
+          environmentId,
+          scheduledTaskId,
+          projectId: boxProject,
+          enabled: true,
+        });
+        expect(update.pending.prompt).toContain(project.workspaceRoot);
+        yield* update.respond("decline");
+        expect((yield* Fiber.join(update.call)).isError).toBe(true);
+        const run = yield* requestWork(a, "run_scheduled_task_now", {
+          environmentId,
+          taskId: scheduledTaskId,
+        });
+        expect(run.pending.prompt).toContain(project.workspaceRoot);
+        yield* run.respond("decline");
+        expect((yield* Fiber.join(run.call)).isError).toBe(true);
+        const read = yield* a.call("list_scheduled_tasks", { environmentId, scheduledTaskId });
+        expect(read.structuredContent).toMatchObject({
+          tasks: [{ enabled: false, lastRunStatus: "never" }],
+        });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("scratch delegation requires an explicit linked machine and a separate approval", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, a } = yield* setupDelegation();
+      const input = { task: "Check the operating system", isolation: "scratch" };
+      const environmentId = box.environmentId;
+      for (const target of [{}, { environmentId, projectId: boxProject }]) {
+        const result = yield* a.call("delegate_task", { ...input, target });
+        expect(result.isError).toBe(true);
+      }
+      const request = yield* requestWork(a, "delegate_task", {
+        ...input,
+        target: { environmentId },
+      });
+      expect(request.pending.prompt).toContain("scratch");
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+      yield* request.respond("accept");
+      const result = yield* Fiber.join(request.call);
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      const launched = yield* Ref.get(thread.launchedWith);
+      expect(launched).not.toBeNull();
+      expect(boxProjects.some((project) => project.id === launched?.projectId)).toBe(false);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("remote sends and changes to queued work use the receiving thread's actual project", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const project = { ...matchingProject, workspaceRoot: "/srv/app/packages/web" };
+      const { thread, a } = yield* setupDelegation({ projects: [project] });
+      const threadId = ThreadId.make("thread:remote");
+      yield* Ref.set(thread.launched, threadId);
+      const target = { environmentId: box.environmentId, threadId };
+      const edit = yield* requestWork(a, "t3_queue", {
+        ...target,
+        action: "edit",
+        text: "Run tests",
+        queuedRunId: "queued",
+      });
+      expect(edit.pending.prompt).toContain(project.workspaceRoot);
+      yield* edit.respond("decline");
+      expect((yield* Fiber.join(edit.call)).isError).toBe(true);
+      expect(yield* Ref.get(thread.sent)).toEqual([]);
+      const send = yield* requestWork(a, "t3_thread_send", { ...target, message: "Run tests" });
+      yield* send.respond("accept");
+      const sent = yield* Fiber.join(send.call);
+      expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
+      expect(yield* Ref.get(thread.sent)).toEqual(["Run tests"]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("a task delegated to the box wakes the laptop's parent when it ends there", () =>
   Effect.scoped(
@@ -1405,6 +1729,7 @@ it.effect("a task named only by environment inherits the parent's model, within 
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
       // The parent's model and options, and the link's modes rather than the parent's.
       expect(yield* Ref.get(thread.launchedWith)).toEqual({
+        projectId: boxProject,
         modelSelection: parentModelSelection,
         runtimeMode: "auto-accept-edits",
         interactionMode: "default",
@@ -1458,6 +1783,7 @@ it.effect("a task naming another driver there never runs its model on the parent
         task: "Run the suite on the box.",
         target: {
           environmentId: box.environmentId,
+          projectId: boxProject,
           driverKind: "claudeAgent",
           model: "claude-sonnet-4-6",
         },

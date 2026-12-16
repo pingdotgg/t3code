@@ -33,6 +33,7 @@ import {
 } from "../mcp/threadAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as RemoteWork from "./RemoteWork.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 
 type Scope = McpInvocationContext.McpInvocationScope;
@@ -115,6 +116,7 @@ const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function
 
 const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
+  const authorizeWork = yield* RemoteWork.make;
   const links = yield* PeerLinks.PeerLinks;
   const crypto = yield* Digest.Digest;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -188,6 +190,7 @@ const make = Effect.gen(function* () {
         message: "A launch in a linked environment cannot carry attachments yet.",
       });
     }
+    yield* authorizeWork(caller, environmentId, limits, toolName, args);
     if (typeof args.clientRequestId === "string") {
       args.clientRequestId = yield* scopedRequestId(scope.requestNamespace, args.clientRequestId);
     }

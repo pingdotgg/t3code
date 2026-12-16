@@ -46,6 +46,7 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
+import { projectMatch } from "../RemoteWork.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
 /** What the thread there starts with, unless the move names its own. */
@@ -319,11 +320,11 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
     // The project's own identity reads blank while its cache is cold.
-    const key =
+    const match =
       here === undefined
         ? undefined
-        : (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
-    if (key === undefined) {
+        : projectMatch(here.workspaceRoot, yield* repositoryIdentities.resolve(here.workspaceRoot));
+    if (match === undefined) {
       return {
         projectId: null,
         projectSelectionRequired: true,
@@ -333,18 +334,12 @@ const make = Effect.gen(function* () {
     const matchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();
     let cursor: number | null = 0;
     while (cursor !== null) {
-      const page: {
-        readonly projects: ReadonlyArray<
-          ThreadHandoffProjectChoice & {
-            readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
-          }
-        >;
-        readonly nextCursor: number | null;
-      } = yield* forwarding
+      const page: typeof ProjectToolkit.tools.t3_project_list.successSchema.Type = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
         .pipe(Effect.mapError(fromRemote));
-      for (const { id, title, workspaceRoot, repositoryIdentity } of page.projects) {
-        if (repositoryIdentity?.canonicalKey === key) {
+      for (const project of page.projects) {
+        if (match.matches(project)) {
+          const { id, title, workspaceRoot } = project;
           matchesById.set(id, { id, title, workspaceRoot });
         }
       }
@@ -357,7 +352,7 @@ const make = Effect.gen(function* () {
       projectSelectionRequired: true,
       reason:
         matches.length === 0
-          ? `No project there has this repository (${key}). Add it there first.`
+          ? `No project there matches this repository and folder (${match.key}). Choose a destination first.`
           : `Several projects there have this repository; pick one: ${matches.map((p) => p.title).join(", ")}.`,
       ...(matches.length > 1 ? { projectChoices: matches } : {}),
     } as const;
@@ -1018,13 +1013,13 @@ const make = Effect.gen(function* () {
               Effect.map(Option.getOrUndefined),
               Effect.orElseSucceed(() => undefined),
             );
+      // A project id on a card skips the client's picker. Only the person answering may pick a folder.
       const suggestion =
         input.environmentId === undefined
           ? {}
           : {
               environmentId: input.environmentId,
               ...(suggested === undefined ? {} : { label: suggested.label }),
-              ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
             };
       yield* closeOpenRequests(threadId);
       yield* recordRequest(
@@ -1086,10 +1081,11 @@ const make = Effect.gen(function* () {
           message: "That environment is not linked.",
         });
       }
-      // The project the agent named holds only for the machine it suggested.
+      // Older cards could send back the agent's project id without showing the folder.
       const projectHint =
-        input.projectId ??
-        (request?.environmentId === input.environmentId ? request.projectId : undefined);
+        request?.environmentId === input.environmentId && request.projectId === input.projectId
+          ? undefined
+          : input.projectId;
       // Resolved once and kept, so a restart mid-move lands in the same project.
       const projectId = yield* remoteProject(
         scopeFor(thread),

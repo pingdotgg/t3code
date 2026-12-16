@@ -128,7 +128,6 @@ const layerVcsDerived = Layer.mergeAll(
   layerTerminalManager,
   Layer.fresh(HandoffGit.layer),
   SecretRequests.layer,
-  Layer.fresh(PeerForwarding.layer),
   Layer.fresh(PeerLinkRequests.layer),
 ).pipe(Layer.provideMerge(layerSourceControlDrivers));
 
@@ -148,13 +147,17 @@ const layerWorkspaceServices = Layer.mergeAll(
   Layer.fresh(TaskFolders.layer),
 ).pipe(Layer.provideMerge(layerProjectAndGit));
 
+const layerWithForwarding = Layer.fresh(PeerForwarding.layer).pipe(
+  Layer.provideMerge(layerWorkspaceServices),
+);
+
 const layerProjectOrchestration = Layer.mergeAll(
   ProjectCloneTracker.layer,
   ManagedProjectFolders.layer,
   ProjectSetupScriptRunner.layer,
   Layer.fresh(RemoteDelegation.layer),
   Layer.fresh(ThreadHandoff.layer),
-).pipe(Layer.provideMerge(layerWorkspaceServices));
+).pipe(Layer.provideMerge(layerWithForwarding));
 
 const layerLaunch = ThreadLaunch.layer.pipe(Layer.provideMerge(layerProjectOrchestration));
 

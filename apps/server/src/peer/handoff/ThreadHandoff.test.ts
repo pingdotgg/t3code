@@ -1576,12 +1576,17 @@ it.live("a move accepted while startup recovery runs departs when its turn ends"
           capabilities: new Set(["orchestration"]),
           issuedAt: 0,
         },
-        { environmentId: box.environmentId, continuationPrompt: "SELF_HANDOFF_CONTINUE" },
+        {
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:unrelated"),
+          continuationPrompt: "SELF_HANDOFF_CONTINUE",
+        },
       );
       const card = (yield* a.orchestrator.getThreadProjection(threadId)).turnItems.find(
         (item) => item.type === "handoff_request",
       );
       if (card === undefined) return yield* Effect.die("no card");
+      expect(card.projectId).toBeUndefined();
       const accepted = yield* a.handoff.start({
         threadId,
         environmentId: box.environmentId,

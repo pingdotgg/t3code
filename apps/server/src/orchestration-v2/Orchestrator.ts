@@ -827,6 +827,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.created.record":
       return command.parentThreadId;
     case "secret_request.record":
+    case "remote-work.request":
     case "link_request.record":
     case "feedback_request.record":
     case "handoff_request.record":
@@ -12975,6 +12976,105 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const dispatchRemoteWorkRequest = Effect.fn("Orchestrator.dispatchRemoteWorkRequest")(function* (
+    command: Extract<OrchestrationV2InternalCommand, { type: "remote-work.request" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const { threadId, runId, requestId } = command;
+    const { run, providerThread, providerTurn } = yield* projectionStore
+      .getRunningTurnContext(threadId)
+      .pipe(mapDispatchError(command));
+    if (
+      run?.id !== runId ||
+      run.rootNodeId === null ||
+      providerThread?.providerSessionId == null ||
+      (yield* stopReachedRun(command, threadId, runId))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The turn requesting remote work is no longer running.",
+      });
+    }
+    const now = yield* DateTime.now;
+    const nodeId = idAllocator.derive.approvalNode({ requestId });
+    const base = {
+      threadId,
+      runId,
+      nodeId,
+      occurredAt: now,
+      providerInstanceId: run.providerInstanceId,
+    };
+    const item = {
+      threadId,
+      runId,
+      providerThreadId: providerThread.id,
+      providerTurnId: providerTurn?.id ?? null,
+      nativeItemRef: null,
+      status: "waiting" as const,
+      startedAt: now,
+      completedAt: null,
+    };
+    const emitEvent = emit(events, command);
+    yield* emitEvent({
+      ...base,
+      type: "node.updated",
+      payload: {
+        ...item,
+        id: nodeId,
+        kind: "approval_request",
+        parentNodeId: run.rootNodeId,
+        rootNodeId: run.rootNodeId,
+        countsForRun: false,
+        runtimeRequestId: requestId,
+        checkpointScopeId: null,
+      },
+    });
+    yield* emitEvent({
+      ...base,
+      type: "turn-item.updated",
+      payload: {
+        ...item,
+        nodeId,
+        type: "approval_request",
+        id: idAllocator.derive.approvalTurnItem({ requestId }),
+        parentItemId: null,
+        ordinal: yield* projectionStore
+          .getNextTurnItemOrdinal(threadId)
+          .pipe(mapDispatchError(command)),
+        title: null,
+        updatedAt: now,
+        requestId,
+        requestKind: "mcp-elicitation",
+        appName: "T3 Code",
+        prompt: command.prompt,
+        options: [
+          { decision: "decline", label: "Decline" },
+          { decision: "accept", label: "Allow once" },
+        ],
+      },
+    });
+    yield* emitEvent({
+      ...base,
+      type: "runtime-request.updated",
+      payload: {
+        id: requestId,
+        nodeId,
+        providerTurnId: item.providerTurnId,
+        nativeRequestRef: null,
+        kind: "mcp-elicitation",
+        status: "pending",
+        createdAt: now,
+        resolvedAt: null,
+        responseCapability: {
+          type: "live",
+          providerSessionId: providerThread.providerSessionId,
+          serverHandled: true,
+        },
+      },
+    });
+  });
+
   const dispatchRuntimeRequestRespond = Effect.fn("Orchestrator.dispatchRuntimeRequestRespond")(
     function* (
       command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
@@ -13024,8 +13124,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "Feedback requires a live approval that supports it and a decline decision.",
         });
       }
+      const serverHandled =
+        runtimeRequest.responseCapability.type === "live" &&
+        runtimeRequest.responseCapability.serverHandled;
+      if (
+        serverHandled &&
+        command.decision !== "cancel" &&
+        command.decision !== "decline" &&
+        (command.createdBy !== "user" || command.decision !== "accept")
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Remote work requires a one-time approval from the user.",
+        });
+      }
       const providerSessionId =
-        runtimeRequest.responseCapability.type === "live"
+        runtimeRequest.responseCapability.type === "live" && !serverHandled
           ? runtimeRequest.responseCapability.providerSessionId
           : null;
       if (providerSessionId !== null && (yield* DispatchModeLimit) !== undefined) {
@@ -18676,6 +18791,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "handoff_request.record":
         yield* dispatchHandoffRequestRecord(command, events);
+        break;
+      case "remote-work.request":
+        yield* dispatchRemoteWorkRequest(command, events);
         break;
       case "link_request.record":
         yield* dispatchLinkRequestRecord(command, events, effects);
