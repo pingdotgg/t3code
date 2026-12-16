@@ -12,10 +12,14 @@ Desktop control is in beta. It works in the TruHub desktop app on a Mac.
 
 Then ask an agent in one of your threads to do something on your Mac, such as "open TextEdit and write a shopping list", or "show me where the export button is".
 
+## Click by description (optional)
+
+With a click finder set up, agents can click things by name, such as "the Send button in Slack", instead of guessing where to click from a screenshot. It is faster and more accurate on big or crowded screens. In **Settings → Labs → Desktop control**, enter the **Click finder URL** and **Click finder key** your admin gave you. Without them, agents still click by looking at screenshots.
+
 ## What to know
 
 - **The agent has its own cursor.** While it works, your pointer is hidden and parked. When the agent finishes, your pointer comes back where you left it, or wherever you moved it in the meantime. Windows the agent clicks come to the front.
 - **Stop it any time.** Press Escape twice, press Stop on the small bar at the top of the window it is working in, or press Control-Option-Space. The agent's turn ends and it can't use the desktop again until you send it a message.
-- **Drawings stay until they're cleared.** They're indigo unless you ask for a colour, such as "circle it in red". Ask the agent to clear them, or turn desktop control off in Settings.
+- **Drawings stay until they're cleared.** They're indigo unless you ask for a colour, such as "circle it in red". Clear them from TruHub's icon in the menu bar, ask the agent, or turn desktop control off in Settings.
 - **Screenshots go to your model provider.** Each time the agent looks, it sends a picture of one display, including its own cursor and drawings, to the provider the thread uses.
 - **Only your own threads can use it,** from any device you drive them from.

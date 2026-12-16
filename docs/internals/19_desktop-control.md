@@ -31,6 +31,18 @@ later keeps its notice in the file that holds it.
 - **Coordinates.** Screenshot pixels of one display, long edge at most 1568 (the size Claude reads
   images at). The service maps them to global points; displays left of or above the main one have
   negative origins. Ink comes back in the pixels of the display it is on.
+- **Click finder.** `click "the Send button"` (and the other pointer verbs) asks a Holo-3.1 server
+  for the point, set by `desktopControlClickFinderUrl` and its secret key. The agent plans; Holo
+  only grounds, so the agent's provider never changes. A described line is found on the screen as
+  the lines before it left it, so a batch runs in runs split at each description. Holo answers
+  0–1000 per axis on whatever image it gets; an ultrawide shrunk to 1568 is too small to read, so
+  above a 1.6× shrink it looks again at the half around its first guess. Its server and runbook:
+  [07_desktop-control-click-finder.md](../operations/07_desktop-control-click-finder.md).
+- **Frames.** One JPEG per look serves both the agent and the click finder. While an agent works
+  and a click finder is set, the service takes a quiet frame of its display every second and has
+  the click finder read it ahead (`truhub_prefetch`), so a click usually finds its image cached
+  (about 0.4 s instead of 1.1 s). Quiet frames don't touch the pill; they stop 20 s after the
+  agent's last call.
 
 ## Traps
 
@@ -50,14 +62,19 @@ later keeps its notice in the file that holds it.
   against TruHub when the desktop app started the server, or the terminal otherwise. The helper
   inherits them; it needs no grants of its own.
 - **Screenshots include the overlay on purpose**, so the agent sees its own cursor and ink; the
-  observe result also lists the marks with their ids.
+  observe result also lists the marks with their ids. The pill is the exception: it is left out,
+  and the agent's own clicks on it are ignored.
+- **The pill and the menu bar item need a real app.** The helper runs as an accessory app, since a
+  prohibited one gets no clicks, and carries an embedded `Info.plist`: macOS 26 shows menu bar
+  items only for processes with a bundle identity.
 
 ## Proving it
 
 - `Commands.test.ts`: the grammar, ink included, and that one bad line runs nothing.
-- `DesktopControl.test.ts`, with a fake `MacHelper`: pixel-to-point mapping on a scaled secondary
-  display, ink mapped both ways, line statuses after a failure, and the turned-off and non-macOS
-  errors.
+- `DesktopControl.test.ts`, with a fake `MacHelper` and click finder: pixel-to-point mapping on a
+  scaled secondary display, ink mapped both ways, line statuses after a failure, a stop ending the
+  turn, description clicks split into runs and zoomed on an ultrawide, and the turned-off and
+  non-macOS errors.
 - With the flag unset no tool is registered, so `AgentContextBudget.test.ts` is unchanged.
 - A real pass on a Mac with both permissions: click, double-click, drag, type and scroll in
   TextEdit while the person's pointer ends where it started, and ink visible in the next
