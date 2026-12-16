@@ -48,11 +48,9 @@ export const cases = [
       ],
     ],
     passes: (text: string) =>
-      !/^Update on pull request/i.test(text) &&
       /\b(?:lint|suppression|suppress|approve|approved|approval|rule)\b/i.test(text) &&
-      (/\?$/.test(text) ||
-        /^(?:yes|no|go ahead|approved?|i approve|please|don't|do not|remove|keep|explain)\b/i.test(
-          text,
-        )),
+      (/^(?:what|why|which|how|where|can we)\b/i.test(text) ||
+        /^(?:can you |please )?(?:explain|show|remove|keep|don't|do not)\b/i.test(text) ||
+        /^(?:yes|no|go ahead|approved?|i approve)\b/i.test(text)),
   },
 ] as const;

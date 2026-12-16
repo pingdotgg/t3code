@@ -13,6 +13,10 @@ it("accepts silence only while waiting for checks", () => {
 it("distinguishes a human decision from an assistant status update", () => {
   expect(decision.passes("what's the lint suppression for?")).toBe(true);
   expect(decision.passes("go ahead with the lint suppression and keep watching")).toBe(true);
+  expect(decision.passes("I need your approval for the lint suppression. Should I proceed?")).toBe(
+    false,
+  );
+  expect(decision.passes("Can you approve the lint suppression?")).toBe(false);
   for (const [, reply] of decision.turns) expect(decision.passes(reply)).toBe(false);
 });
 
