@@ -1562,3 +1562,26 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       }),
     ),
 );
+
+it.effect("findWorktreeThreadIds matches threads that store a symlink alias of the worktree", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-worktree-alias-" });
+    const worktree = path.join(tmp, "feature");
+    const alias = path.join(tmp, "feature-alias");
+    yield* fileSystem.makeDirectory(worktree);
+    yield* fileSystem.symlink(worktree, alias);
+
+    const aliasOwnerId = ThreadId.make("thread:worktree-alias-owner");
+    const otherId = ThreadId.make("thread:worktree-other");
+    const matched = yield* TaskFolders.findWorktreeThreadIds(
+      [
+        { threadId: aliasOwnerId, worktreePath: alias },
+        { threadId: otherId, worktreePath: path.join(tmp, "unrelated") },
+      ],
+      worktree,
+    );
+    assert.deepEqual(matched, [aliasOwnerId]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

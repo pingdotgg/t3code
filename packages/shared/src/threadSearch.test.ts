@@ -7,6 +7,23 @@ it("finds non-overlapping occurrences without invalidating Unicode offsets", () 
   expect(findThreadSearchOccurrences("İİİ needle", "needle")).toEqual([4]);
   expect(findThreadSearchOccurrences('Add "use client" at the top', "“use client”")).toEqual([4]);
   expect(findThreadSearchOccurrences("Add “use client” at the top", '"use client"')).toEqual([4]);
+  const lengths: number[] = [];
+  expect(findThreadSearchOccurrences("Le café et le café", "café", lengths)).toEqual([3, 15]);
+  expect(lengths).toEqual([5, 4]);
+  expect(findThreadSearchOccurrences("(café) café", "(café)")).toEqual([0]);
+  expect(findThreadSearchOccurrences("한 하 ế ê".normalize("NFD"), "하")).toEqual([4]);
+  expect(findThreadSearchOccurrences("한 하 ế ê".normalize("NFD"), "ê")).toEqual([11]);
+  const decomposed = "café cafe cafétéria cafeteria".normalize("NFD");
+  expect(findThreadSearchOccurrences(decomposed, "cafe")).toEqual([6, 23]);
+  expect(findThreadSearchOccurrences("le café".normalize("NFD"), "le cafe")).toEqual([]);
+  // A rejected hit must not swallow a valid match that overlaps it.
+  expect(findThreadSearchOccurrences("ée\u0301e", "ée")).toEqual([1]);
+  const marked = "กิน नमस्ते ❤\uFE0F";
+  expect(["ก", "नमस", "❤"].map((query) => findThreadSearchOccurrences(marked, query))).toEqual([
+    [0],
+    [4],
+    [11],
+  ]);
 });
 
 it("matches a leading query space against a whole whitespace run in linear time", () => {

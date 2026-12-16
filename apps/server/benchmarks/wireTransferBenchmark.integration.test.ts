@@ -76,6 +76,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as RpcServer from "effect/rpc/RpcServer";
 import { HttpRouter, HttpServer } from "effect/http";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -970,6 +971,37 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         ),
       );
 
+      const BenchmarkWsRpcGroup = Ws.ServerConfigWsRpcGroup.merge(
+        Ws.ServerLifecycleAndTelemetryWsRpcGroup,
+        Ws.OrchestrationReadWsRpcGroup,
+        Ws.OrchestrationDispatchWsRpcGroup,
+        Ws.VcsStatusAndWorkspaceWsRpcGroup,
+        Ws.TerminalWsRpcGroup,
+      );
+
+      const layerBenchmarkWsRoute = Ws.makeWsRoute((connection) =>
+        RpcServer.make(BenchmarkWsRpcGroup, Ws.WS_RPC_SERVER_OPTIONS).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              connection.middleware,
+              Ws.layerServerConfigWsRpc({
+                currentSession: connection.session,
+                settingsClient: connection.settingsClient,
+                directFileAttachments: connection.directFileAttachments,
+              }),
+              Ws.layerServerLifecycleAndTelemetryWsRpc(connection.session.sessionId),
+              Ws.layerOrchestrationReadWsRpc,
+              Ws.layerOrchestrationDispatchWsRpc({
+                currentSession: connection.session,
+                clientAnalyticsProps: connection.clientAnalyticsProps,
+              }),
+              Ws.layerVcsStatusAndWorkspaceWsRpc,
+              Ws.layerTerminalWsRpc,
+            ),
+          ),
+        ),
+      );
+
       const layerRoutes = Layer.mergeAll(
         HttpApiBuilder.layer(BenchmarkHttpApi).pipe(
           Layer.provide(OrchestrationHttp.layer),
@@ -977,7 +1009,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           Layer.provide(layerHttpAuth),
         ),
         layerSseRoute,
-        Ws.layer,
+        layerBenchmarkWsRoute,
       ).pipe(Layer.provide(ServerHttp.layerHttpCompression), Layer.provide(NodeHttpPlatform.layer));
 
       const serviceContext = yield* Layer.build(layerAllServices);

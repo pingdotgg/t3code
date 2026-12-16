@@ -1937,6 +1937,18 @@ describe("buildThreadFeed", () => {
       "thinking:step",
     ]);
     expect(rows([user, step, passed], "zen", running)).toEqual(["user", "thinking:step"]);
+    const commandNotice: OrchestrationV2TurnItem = {
+      ...base("command-notice", at(4), 4),
+      type: "notification",
+      source: { kind: "command" },
+      outcome: "completed",
+      summary: "Command finished",
+    };
+    expect(rows([user, step, passed, commandNotice], "zen", running)).toEqual([
+      "user",
+      "command-notice",
+      "thinking:step",
+    ]);
     expect(rows(turn, "zen", { ...running, turnEnded: true })).toEqual(["user", "final"]);
     const nextRun = { ...running, runId: RunId.make("run-2") };
     const followUp = { ...say("follow-up", 6, true), runId: nextRun.runId };

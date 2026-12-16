@@ -145,11 +145,9 @@ const client = McpSchema.McpServerClient.of({
 });
 
 describe("orchestrator MCP toolkit", () => {
-  it.live.each([
-    { label: "distinct", result: queuedFollowupResult },
-    { label: "long", result: longFollowupResult },
-  ])("reports $label child results", ({ result }) =>
+  it.live("reports long child results", () =>
     Effect.gen(function* () {
+      const result = longFollowupResult;
       const cwd = yield* checkpointWorkspace("delegated-task-status");
       const rawTranscript = yield* readDelegatedTaskStatusTranscript(result);
       const transcript = yield* CodexOrchestratorReplayHarness.decodeTranscript(

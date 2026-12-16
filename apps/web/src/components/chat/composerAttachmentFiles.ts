@@ -12,10 +12,10 @@ import {
   directFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
 import { imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
@@ -46,18 +46,18 @@ export function environmentFileAttachmentBytes(
 
 /**
  * Some sources (drags from other apps, files piped through a shell) hand over a
- * `File` with an empty or generic MIME type.
+ * `File` with an empty, generic, or legacy MIME type.
  */
-function inferImageMimeTypeForUnknownFile(file: Pick<File, "name" | "type">): string | null {
-  const mimeType = file.type.toLowerCase();
-  if (mimeType !== "" && mimeType !== "application/octet-stream") {
+function composerImageMimeTypeOverride(file: Pick<File, "name" | "type">): string | null {
+  const mimeType = file.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (mimeType !== "" && mimeType !== "application/octet-stream" && mimeType !== "image/jpg") {
     return null;
   }
   return imageMimeType({ name: file.name, mimeType });
 }
 
 export function normalizeComposerImageFileMimeType(file: File): File {
-  const inferredMimeType = inferImageMimeTypeForUnknownFile(file);
+  const inferredMimeType = composerImageMimeTypeOverride(file);
   if (!inferredMimeType) {
     return file;
   }
@@ -178,7 +178,7 @@ export function classifyComposerAttachmentFile(
   if (isHeicImageFile(file)) {
     return "image";
   }
-  if (inferImageMimeTypeForUnknownFile(file)) {
+  if (composerImageMimeTypeOverride(file)) {
     return "image";
   }
   if (!file.type.toLowerCase().startsWith("image/")) {
@@ -245,7 +245,7 @@ export function fileAttachmentCapabilityBlockReason(
     >;
     readonly environmentId: EnvironmentId;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (input.files.length === 0) {
     return null;

@@ -1,5 +1,5 @@
 import { describe, it } from "@effect/vitest"
-import { assertNone, strictEqual } from "@effect/vitest/utils"
+import { assertNone, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { Effect, Option, Tracer } from "effect"
 import { Headers, HttpTraceContext } from "effect/http"
 
@@ -104,5 +104,39 @@ describe("HttpTraceContext", () => {
         strictEqual(headers.b3, `463ac35c9f6413ad-${span.spanId}-1-${spanId}`)
         strictEqual(span.traceId, "463ac35c9f6413ad")
       }))
+  })
+
+  describe("baggage", () => {
+    it("parses members leniently, skipping invalid ones", () => {
+      const baggage = HttpTraceContext.baggageFromHeader(
+        " tenant = acme , no-equals, =empty, bad key=1, eq=b=c==, u=%C3%BC;ttl=30, bad=%FF, pct=100%, tenant=override, __proto__=x"
+      )
+      deepStrictEqual(
+        baggage,
+        new Map([
+          ["tenant", { value: "override" }],
+          ["eq", { value: "b=c==" }],
+          ["u", { value: "ü", properties: "ttl=30" }],
+          ["bad", { value: "\uFFFD" }],
+          ["pct", { value: "100%" }],
+          ["__proto__", { value: "x" }]
+        ])
+      )
+    })
+
+    it("encodes values and properties, skipping invalid keys", () => {
+      strictEqual(
+        HttpTraceContext.baggageToHeader(
+          new Map([
+            ["tenant", { value: "acme corp,ü" }],
+            ["bad key", { value: "x" }],
+            ["k", { value: "v", properties: "ttl=30" }],
+            ["surrogate", { value: "a\uD83D" }],
+            ["injected", { value: "v", properties: "p,evil=1" }]
+          ])
+        ),
+        "tenant=acme%20corp%2C%C3%BC,k=v;ttl=30,surrogate=a%EF%BF%BD,injected=v"
+      )
+    })
   })
 })
