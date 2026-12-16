@@ -1,4 +1,4 @@
-export const ISSUE_URL = "https://github.com/holisticbiscuit/biscuit-code/issues/new";
+const ISSUE_URL = "https://github.com/holisticbiscuit/biscuit-code/issues/new";
 // GitHub rejects very long request URLs; stay well under the limit.
 const MAX_URL_CHARS = 7_000;
 const MAX_DESCRIPTION_CHARS = 3_000;

@@ -37,7 +37,7 @@ export class GraphifyContextError extends Schema.TaggedError<GraphifyContextErro
 
 const failed = (message: string) => Effect.fail(new GraphifyContextError({ message }));
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const runner = yield* ProcessRunner.ProcessRunner;
   const fs = yield* FileSystem.FileSystem;

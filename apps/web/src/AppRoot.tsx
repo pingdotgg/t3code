@@ -21,6 +21,19 @@ import { I18nProvider } from "./i18n/I18nProvider";
 import { AppAtomRegistryProvider } from "./rpc/atomRegistry";
 import type { AppRouter } from "./router";
 
+// Outside the component: React Compiler cannot lower a dynamic import, and the import keeps the alarm out of production chunks.
+function startDevPerfAlarmLazily(m: Parameters<typeof startHostFreezeToasts>[0]): () => void {
+  let cancelled = false;
+  let stopPerf = () => {};
+  void import("./components/DevPerfAlarm").then((module) => {
+    if (!cancelled) stopPerf = module.startDevPerfAlarm(m);
+  });
+  return () => {
+    cancelled = true;
+    stopPerf();
+  };
+}
+
 function AppNotifications({ router }: { readonly router: AppRouter }) {
   const m = useStableCallback(useMessages());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep notification history and shortcut registrations across language changes.
@@ -34,17 +47,7 @@ function AppNotifications({ router }: { readonly router: AppRouter }) {
       startPermissionUpdateNotices(router, m),
       startGuideRunNotifications(appAtomRegistry, router, m),
     ];
-    if (import.meta.env.DEV) {
-      let cancelled = false;
-      let stopPerf = () => {};
-      void import("./components/DevPerfAlarm").then((module) => {
-        if (!cancelled) stopPerf = module.startDevPerfAlarm(m);
-      });
-      stop.push(() => {
-        cancelled = true;
-        stopPerf();
-      });
-    }
+    if (import.meta.env.DEV) stop.push(startDevPerfAlarmLazily(m));
     if (isElectron) stop.push(startDesktopUpdateLaunchNotice(m));
     return () => {
       for (const unsubscribe of stop) unsubscribe();

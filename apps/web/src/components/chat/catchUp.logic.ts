@@ -1,4 +1,4 @@
-export const TURN_CHECK_MESSAGE_ID_PREFIX = "turn-check:";
+const TURN_CHECK_MESSAGE_ID_PREFIX = "turn-check:";
 const TOP_PATHS = 3;
 
 export interface CatchUpSummary {

@@ -576,7 +576,7 @@ export const ProjectEnsureScratchResult = Schema.Struct({
 });
 export type ProjectEnsureScratchResult = typeof ProjectEnsureScratchResult.Type;
 
-export const PROJECT_GRAPHIFY_QUERY_MAX_LENGTH = 500;
+const PROJECT_GRAPHIFY_QUERY_MAX_LENGTH = 500;
 
 export const ProjectGraphifyQueryInput = Schema.Struct({
   projectId: ProjectId,
