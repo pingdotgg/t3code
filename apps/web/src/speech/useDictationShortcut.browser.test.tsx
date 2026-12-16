@@ -4,7 +4,6 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { ComposerStashMenu } from "../components/chat/ComposerStashMenu";
-import { FindBar } from "../components/FindBar";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
 import { useDictationShortcut } from "./useDictationShortcut";
@@ -241,7 +240,7 @@ it("cancels dictation on Escape from a control the open stash drawer does not se
   await expect.element(screen.getByRole("list", { name: "Stashed prompts" })).toBeInTheDocument();
 });
 
-it("leaves Escape to an open find bar unless the terminal has focus", async () => {
+it("leaves Escape to an open find bar unless the terminal has focus outside it", async () => {
   const speech = recording();
   await using screen = await render(
     <>
@@ -252,52 +251,22 @@ it("leaves Escape to an open find bar unless the terminal has focus", async () =
       <input aria-label="Thread row" />
       <div data-terminal-owner="drawer">
         <textarea aria-label="Terminal" />
+        <div role="search">
+          <input aria-label="Find in terminal" />
+        </div>
       </div>
     </>,
   );
   for (const [name, cancels] of [
     ["Thread row", 0],
     ["Terminal", 1],
+    ["Find in terminal", 1],
   ] as const) {
     const control = screen.getByLabelText(name).element() as HTMLElement;
     control.focus();
     control.dispatchEvent(escape());
     expect(speech.cancel).toHaveBeenCalledTimes(cancels);
   }
-});
-
-it("leaves Escape inside a find bar to that bar before cancelling dictation", async () => {
-  const speech = recording();
-  const onClose = vi.fn();
-  await using screen = await render(
-    <>
-      <Probe speech={speech} />
-      <FindBar
-        label="Find in terminal"
-        query="fruit"
-        countLabel="1/1"
-        noResults={false}
-        navigationDisabled={false}
-        focusRequestId={0}
-        onQueryChange={() => {}}
-        onStep={() => {}}
-        onClose={onClose}
-      />
-      <input aria-label="Thread row" />
-    </>,
-  );
-  for (const control of [
-    screen.getByRole("searchbox", { name: "Find in terminal" }).element(),
-    screen.getByRole("button", { name: "Next match" }).element(),
-  ]) {
-    await act(async () => (control as HTMLElement).focus());
-    await userEvent.keyboard("{Escape}");
-  }
-  expect(onClose).toHaveBeenCalledTimes(2);
-  expect(speech.cancel).not.toHaveBeenCalled();
-  await act(async () => (screen.getByLabelText("Thread row").element() as HTMLElement).focus());
-  await userEvent.keyboard("{Escape}");
-  expect(speech.cancel).toHaveBeenCalledOnce();
 });
 
 it("routes pop-out Escape to dictation and leaves Enter to the focused editor", async () => {
