@@ -1,10 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
-import {
-  type EnvironmentThreadShell,
-  resolveThreadWorkingStartedAt,
-} from "@t3tools/client-runtime/state/models";
+import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -31,7 +28,6 @@ import { WorkingDuration } from "./SidebarThreadRow";
 // The bot's conversation never ends, so only the tail is read; the current step is always there.
 const ACTIVITY_TURN_ITEM_TAIL = 40;
 
-/** The bot's band at the top of the sidebar: its state at a glance, and the way to its pane. */
 export const SidebarBotBand = memo(function SidebarBotBand() {
   const target = useAtomValue(botTargetAtom);
   return target === null ? null : <BotBand target={target} />;
@@ -52,7 +48,6 @@ export function BotBand({ target }: { readonly target: BotTarget }) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const shortcut = shortcutLabelForCommand(keybindings, "bot.toggle");
   const threadRef = scopeThreadRef(target.environmentId, target.threadId);
-  const shell = useQuietThreadShell(threadRef);
   const joined = useBotPaneJoined();
   const label = joined
     ? shortcut
@@ -67,7 +62,7 @@ export function BotBand({ target }: { readonly target: BotTarget }) {
       className={cn(
         "relative mb-1 flex items-center pointer-coarse:mb-4 md:-mt-(--sidebar-content-inset) md:h-(--bot-tab-height)",
         joined &&
-          "-mr-[calc(var(--sidebar-content-inset)_+_1px)] rounded-l-xl shadow-sm ring-1 ring-border",
+          "[--join-width:calc(var(--sidebar-content-inset)_+_1px)] -mr-(--join-width) rounded-l-xl bg-background pr-(--join-width) shadow-sm ring-1 ring-border surface-grain",
       )}
     >
       <SharedTooltipTrigger
@@ -75,6 +70,7 @@ export function BotBand({ target }: { readonly target: BotTarget }) {
           <SidebarMenuButton
             variant="pane"
             isActive={joined}
+            aria-label={label}
             aria-expanded={paneOpen}
             onClick={() => {
               if (joined) {
@@ -86,52 +82,37 @@ export function BotBand({ target }: { readonly target: BotTarget }) {
             }}
           />
         }
-        label={label}
+        label={
+          <span className="flex flex-col items-center gap-1">
+            {label}
+            <BotBandState threadRef={threadRef} />
+          </span>
+        }
         side="bottom"
       >
-        <BotIcon />
-        <span className="shrink-0">{gt({ context: "the persistent assistant" })`Bot`}</span>
-        <BotBandState threadRef={threadRef} shell={shell} joined={joined} />
+        <BotIcon aria-hidden className="mx-auto" />
       </SharedTooltipTrigger>
     </div>
   );
 }
 
-function BotBandState({
-  threadRef,
-  shell,
-  joined,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly shell: EnvironmentThreadShell | null;
-  readonly joined: boolean;
-}) {
-  const gt = useGT();
+function BotBandState({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const messages = useMessages();
-  const status = shell === null ? "ready" : resolveThreadListStatus(shell);
-  if (shell !== null && (status === "working" || status === "preparing")) {
+  const shell = useQuietThreadShell(threadRef);
+  if (shell === null) return null;
+  const status = resolveThreadListStatus(shell);
+  if (status === "ready") return null;
+  if (status === "working" || status === "preparing") {
     return (
-      <BotBandActivity
-        threadRef={threadRef}
-        startedAt={resolveThreadWorkingStartedAt(shell)}
-        fallback={gt`Working`}
-      />
+      <BotBandActivity threadRef={threadRef} startedAt={resolveThreadWorkingStartedAt(shell)} />
     );
   }
-  const pill =
-    shell === null || status === "ready" ? null : resolveThreadStatusPill({ thread: shell });
-  if (pill !== null) {
-    return (
-      <span className={cn("flex min-w-0 flex-1 items-center gap-1.5 text-xs", pill.colorClass)}>
-        <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", pill.dotClass)} />
-        <span className="truncate">{messages(pill.label)}</span>
-      </span>
-    );
-  }
-  if (joined) return null;
+  const pill = resolveThreadStatusPill({ thread: shell });
+  if (pill === null) return null;
   return (
-    <span className="min-w-0 flex-1 truncate text-xs font-normal text-sidebar-muted-foreground">
-      {gt`Message the bot`}
+    <span className={cn("flex items-center gap-1.5", pill.colorClass)}>
+      <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", pill.dotClass)} />
+      {messages(pill.label)}
     </span>
   );
 }
@@ -140,11 +121,9 @@ function BotBandState({
 function BotBandActivity({
   threadRef,
   startedAt,
-  fallback,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly startedAt: string | null;
-  readonly fallback: string;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -160,9 +139,9 @@ function BotBandActivity({
     messages,
   );
   return (
-    <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs font-normal text-sidebar-muted-foreground">
+    <span className="flex max-w-full items-center gap-1.5 font-normal text-muted-foreground">
       <span className={cn("min-w-0 flex-1 truncate", step?.command && "font-mono")}>
-        {step?.command ?? step?.label ?? fallback}
+        {step?.command ?? step?.label ?? gt`Working`}
       </span>
       {queued > 0 ? <span className="shrink-0">{gt`${{ count: queued }} queued`}</span> : null}
       <span className="shrink-0">

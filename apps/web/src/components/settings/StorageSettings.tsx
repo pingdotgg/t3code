@@ -152,7 +152,7 @@ export function BotDirectoryRow() {
       resetAction={
         mixed || settings.botDirectory !== "" ? (
           <SettingResetButton
-            ariaLabel={gt`Reset bot location to default`}
+            ariaLabel={gt`Reset bot folder to default`}
             onClick={() => updateSettings({ botDirectory: "" })}
           />
         ) : null
@@ -160,7 +160,7 @@ export function BotDirectoryRow() {
       control={
         <Input
           key={`${scopeKey}:${mixed}:${settings.botDirectory}`}
-          aria-label={gt`Bot location`}
+          aria-label={gt`Bot folder`}
           autoCapitalize="none"
           spellCheck={false}
           placeholder={mixed ? gt`Mixed` : (resolvedFolder ?? gt`Default`)}

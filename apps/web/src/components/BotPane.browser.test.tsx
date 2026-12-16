@@ -11,13 +11,14 @@ import { render } from "../../test/render";
 import { useBotPaneStore } from "../botPane";
 import { BotPaneView } from "./BotPane";
 import { BotBand } from "./sidebar/SidebarBotBand";
+import { CommandDialog } from "./ui/command";
 import { SidebarProvider } from "./ui/sidebar";
 
 const environmentId = EnvironmentId.make("environment-laptop");
 const target = { environmentId, threadId: botThreadId(environmentId) };
 
 describe("BotPaneView", () => {
-  it("closes on Esc and on the bot button, leaving the page behind where it was", async () => {
+  it("closes on Esc, the bot button or the backdrop, leaving the page behind where it was", async () => {
     await page.viewport(1280, 800);
     useBotPaneStore.setState({ open: false, creation: null });
     const sidebarPress = vi.fn();
@@ -29,14 +30,16 @@ describe("BotPaneView", () => {
             Sidebar control
           </button>
         </div>
-        <div className="relative flex-1">
-          <BotPaneView target={target} />
-        </div>
+        <main className="relative flex-1">
+          <CommandDialog>
+            <BotPaneView target={target} />
+          </CommandDialog>
+        </main>
       </SidebarProvider>,
       { router: "/pull-requests?state=open" },
     );
     const pane = page.getByRole("dialog", { name: "Bot · environment-laptop" });
-    const botButton = page.getByRole("button", { name: "Bot", exact: true });
+    const botButton = page.getByRole("button", { name: /^Close bot/ });
 
     useBotPaneStore.setState({ open: true });
     await expect.element(pane).toBeVisible();
@@ -50,7 +53,13 @@ describe("BotPaneView", () => {
     await expect.element(pane).toBeVisible();
 
     await page.getByText("Could not start the bot").click();
+    await expect.element(pane).toBeVisible();
     await userEvent.keyboard("{Escape}");
+    await expect.element(pane).not.toBeInTheDocument();
+
+    useBotPaneStore.setState({ open: true });
+    await expect.element(pane).toBeVisible();
+    await userEvent.click(screen.getByRole("main"), { position: { x: 100, y: 20 } });
     await expect.element(pane).not.toBeInTheDocument();
 
     useBotPaneStore.setState({ open: true });
@@ -58,7 +67,7 @@ describe("BotPaneView", () => {
     await botButton.click();
     await expect.element(pane).not.toBeInTheDocument();
     await expect
-      .element(page.getByRole("button", { name: /^Bot\s*Message the bot$/ }))
+      .element(page.getByRole("button", { name: /^Open bot/ }))
       .toHaveAttribute("data-active", "false");
 
     expect(useBotPaneStore.getState().open).toBe(false);
