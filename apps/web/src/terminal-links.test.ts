@@ -213,6 +213,26 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it("opens the script of a GNU sed error at its line", () => {
+    expect(extractTerminalLinks("sed: file fix.sed line 2: unterminated `s' command")).toEqual([
+      { kind: "path", text: "fix.sed:2", start: 10, end: 17 },
+    ]);
+  });
+
+  it.each([
+    ['gawk: prog.awk:3:   print "x', "prog.awk:3", "prog.awk:3"],
+    ['mawk: prog.awk: line 3: runaway string constant "x ...', "prog.awk", "prog.awk:3"],
+  ])("opens the program of the awk error %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it("links nothing in an awk error about an inline program", () => {
+    expect(extractTerminalLinks('gawk: cmd. line:1: BEGIN { print "x }')).toEqual([]);
+  });
+
   it.each([
     ["test_app.py:12: AssertionError", "test_app.py:12"],
     ['app.py:12: error: Name "x" is not defined  [name-defined]', "app.py:12"],
@@ -659,6 +679,30 @@ describe("extractTerminalLinks", () => {
         start,
         end: start + path.length,
       },
+    ]);
+  });
+
+  it.each([
+    [
+      '[!] RollupError: src/main.js (1:9): "nope" is not exported by "src/b.js", imported by "src/main.js".',
+      "src/main.js",
+      "1",
+    ],
+    ["src/main.js (1:9)", "src/main.js", "1"],
+    ["src/main.js (1:9) later", "src/main.js", null],
+  ])("opens the module in the Rollup error %j at its line", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)[0]).toEqual({
+      kind: "path",
+      text: row ? `${path}:${row}` : path,
+      start,
+      end: start + path.length,
+    });
+  });
+
+  it("reads no Rollup position from a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("src/main.js (1:9)", undefined, true)).toEqual([
+      { kind: "path", text: "src/main.js", start: 0, end: 11 },
     ]);
   });
 
