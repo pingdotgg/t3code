@@ -45,7 +45,7 @@ async function applyShareToTarget(
   share: ParsedIncomingShare,
   target: ScopedThreadRef,
 ): Promise<void> {
-  await waitForComposerDraftsLoaded().catch(() => undefined);
+  if (share.text) await waitForComposerDraftsLoaded();
   const key = `${target.environmentId}:${target.threadId}`;
   // The user did not include this share when they pressed Send. Keep it with the transcript for review.
   globalVoiceSession.cancelPendingSend(key);

@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   threadContextRecord,
@@ -51,9 +51,14 @@ it("keeps the follow-up typed while a failed send was pending", () => {
   expect(readComposerDraft("pending").text).toBe("Check the build\n\nAlso check the logs");
 });
 
-it("preserves other threads' drafts when a failed read recovers", async () => {
-  const saved = { text: "Check the build" };
-  let file = JSON.stringify({ version: 1, drafts: { first: saved } });
+it("preserves saved drafts and appends expired answers when a failed read recovers", async () => {
+  const mention = threadContextRecord(ref, "Build");
+  const saved = {
+    text: `Check ${formatComposerContextReference(mention)}`,
+    context: { version: 1, records: [mention] },
+  };
+  const original = { "env:first": saved, untouched: { text: "Keep me" } };
+  let file = JSON.stringify({ version: 1, drafts: original });
   let readable = false;
   vi.useFakeTimers();
   vi.resetModules();
@@ -70,15 +75,39 @@ it("preserves other threads' drafts when a failed read recovers", async () => {
   }));
   try {
     const drafts = await import("./composerDrafts.ts");
+    vi.doMock("./threads.ts", () => ({}));
+    vi.doMock("../features/thread/Composer.tsx", () => ({
+      queueComposerDraft: (target: typeof ref, text: string) =>
+        drafts.setComposerDraftText(`${target.environmentId}:${target.threadId}`, text),
+    }));
+    const { appAtomRegistry } = await import("./registry.ts");
+    const { userInputDraftsAtom } = await import("./threadRequests.ts");
+    const { makeThreadRequestsResolvedAnnouncer, userInputDraftKey } =
+      await import("@t3tools/client-runtime/state/thread-requests");
+    const first = ThreadId.make("first");
+    const id = RuntimeRequestId.make("question");
+    const announce = makeThreadRequestsResolvedAnnouncer(ref.environmentId, first);
+    announce([{ id, status: "pending" }]);
+    appAtomRegistry.set(userInputDraftsAtom, {
+      [userInputDraftKey(ref.environmentId, first, id)]: { color: { customAnswer: "Teal" } },
+    });
+    announce([{ id, status: "expired" }]);
     drafts.setComposerDraftText("second", "Review");
     await vi.runOnlyPendingTimersAsync();
-    expect(JSON.parse(file).drafts).toEqual({ first: saved });
+    expect(appAtomRegistry.get(userInputDraftsAtom)).toEqual({});
+    expect(JSON.parse(file).drafts).toEqual(original);
 
     readable = true;
     drafts.setComposerDraftText("second", "Review the logs");
-    await vi.runOnlyPendingTimersAsync();
-    expect(JSON.parse(file).drafts).toEqual({ first: saved, second: { text: "Review the logs" } });
+    await vi.runAllTimersAsync();
+    expect(JSON.parse(file).drafts).toEqual({
+      ...original,
+      "env:first": { ...saved, text: `${saved.text}\n\nTeal` },
+      second: { text: "Review the logs" },
+    });
   } finally {
+    vi.doUnmock("../features/thread/Composer.tsx");
+    vi.doUnmock("./threads.ts");
     vi.doUnmock("../platform/native.ts");
     vi.useRealTimers();
   }

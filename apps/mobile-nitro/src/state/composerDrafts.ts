@@ -118,6 +118,17 @@ export function waitForComposerDraftsLoaded(): Promise<void> {
   return load();
 }
 
+/** Keep an edit that needs the saved text pending across failed reads. */
+export function onComposerDraftsReady(apply: () => void): void {
+  void load().then(apply, () => {
+    const unsubscribe = appAtomRegistry.subscribe(state, ({ ready }) => {
+      if (!ready) return;
+      unsubscribe();
+      apply();
+    });
+  });
+}
+
 /** Whether the saved drafts have been read, so a composer that mounted earlier can take its own. */
 export function useComposerDraftsReady(): boolean {
   void load();
