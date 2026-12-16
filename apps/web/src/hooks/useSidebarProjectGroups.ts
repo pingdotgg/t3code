@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   getProjectOrderKey,
   selectProjectGroupingSettings,
@@ -18,8 +18,9 @@ import {
   orderItemsByPreferredIds,
   scopeSidebarDelegatedUnderParent,
 } from "../components/Sidebar.logic";
-import { filterNonBotProjects } from "../lib/bot";
+import { collectBotProjectKeys, isBotStandaloneProject, isBotThread } from "../lib/bot";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import { useProjects } from "../state/entities";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { environmentProjects } from "../state/projects";
@@ -37,25 +38,47 @@ type ProjectSortRanks = ReadonlyArray<ProjectSortRankEntry>;
 
 const EMPTY_PROJECT_SORT_RANKS_ATOM = Atom.make<ProjectSortRanks>([]);
 
-function sameProjectList(
-  previous: ReadonlyArray<EnvironmentProject>,
-  next: ReadonlyArray<EnvironmentProject>,
+interface BotProjectMembership {
+  readonly botProjectKeys: ReadonlySet<string>;
+  readonly nonBotProjectKeys: ReadonlySet<string>;
+}
+
+function sameStringSet(previous: ReadonlySet<string>, next: ReadonlySet<string>): boolean {
+  if (previous === next) return true;
+  if (previous.size !== next.size) return false;
+  for (const key of previous) {
+    if (!next.has(key)) return false;
+  }
+  return true;
+}
+
+function sameBotProjectMembership(
+  previous: BotProjectMembership,
+  next: BotProjectMembership,
 ): boolean {
   return (
     previous === next ||
-    (previous.length === next.length && previous.every((project, index) => project === next[index]))
+    (sameStringSet(previous.botProjectKeys, next.botProjectKeys) &&
+      sameStringSet(previous.nonBotProjectKeys, next.nonBotProjectKeys))
   );
 }
 
-const nonBotProjectsAtom = Atom.make((get): ReadonlyArray<EnvironmentProject> =>
-  // Bot's fallback workspace can sit inside a real repository. Drop it before grouping, or the
-  // two projects merge under one repository name instead of the repository keeping its own.
-  filterNonBotProjects(
-    get(environmentProjects.projectsAtom),
-    get(environmentThreadShells.quietThreadShellsAtom),
-    get(environmentPresentations.serverConfigsAtom),
-  ),
-).pipe(Atom.withEquality(sameProjectList));
+// Track only which projects contain Bot or ordinary threads so non-membership thread updates do
+// not re-render project-group consumers while still honoring mocked `useProjects()` in tests.
+const botProjectMembershipAtom = Atom.make((get): BotProjectMembership => {
+  const threads = get(environmentThreadShells.quietThreadShellsAtom);
+  const serverConfigs = get(environmentPresentations.serverConfigsAtom);
+  const botProjectKeys = collectBotProjectKeys(threads, serverConfigs);
+  const nonBotProjectKeys = new Set<string>();
+  for (const thread of threads) {
+    if (thread.archivedAt === null && !isBotThread(thread, serverConfigs)) {
+      nonBotProjectKeys.add(
+        scopedProjectKey({ environmentId: thread.environmentId, projectId: thread.projectId }),
+      );
+    }
+  }
+  return { botProjectKeys, nonBotProjectKeys };
+}).pipe(Atom.withEquality(sameBotProjectMembership));
 
 function sameProjectSortRanks(previous: ProjectSortRanks, next: ProjectSortRanks): boolean {
   if (previous === next) return true;
@@ -198,7 +221,13 @@ export function sortLogicalProjectsByRanks<
 }
 
 export function useSidebarProjectGroupViews(environmentId: EnvironmentId | null = null) {
-  const sidebarProjects = useAtomValue(nonBotProjectsAtom);
+  const projects = useProjects();
+  const { botProjectKeys, nonBotProjectKeys } = useAtomValue(botProjectMembershipAtom);
+  // Bot's fallback workspace can sit inside a real repository. Drop it before grouping, or the
+  // two projects merge under one repository name instead of the repository keeping its own.
+  const sidebarProjects = projects.filter(
+    (project) => !isBotStandaloneProject(project, botProjectKeys, nonBotProjectKeys),
+  );
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   const ranks = useProjectSortRanks(sortOrder, "visible", environmentId);

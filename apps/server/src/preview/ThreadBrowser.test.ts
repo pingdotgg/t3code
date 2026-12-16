@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { DEFAULT_BROWSER_LINK_TARGET, ThreadId } from "@t3tools/contracts";
 import { CLIENT_SETTINGS_FILE_NAME } from "@t3tools/shared/clientSettingsFile";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -28,7 +28,18 @@ const layerFor = (mode: ServerConfig.RuntimeMode) =>
 
 it.effect.each([
   { label: "a standalone server", mode: "web", settings: undefined, target: "app" },
-  { label: "the desktop app by default", mode: "desktop", settings: undefined, target: "system" },
+  {
+    label: "the desktop app by default",
+    mode: "desktop",
+    settings: undefined,
+    target: DEFAULT_BROWSER_LINK_TARGET,
+  },
+  {
+    label: "the desktop app set to open links in the default browser",
+    mode: "desktop",
+    settings: { settings: { browserLinkTarget: "system" } },
+    target: "system",
+  },
   {
     label: "the desktop app set to open links in the app",
     mode: "desktop",

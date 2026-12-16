@@ -545,7 +545,7 @@ describe("ConnectReachability latest result", () => {
   // Turning T3 Connect off and on stores the same config but starts a new connector.
   it.effect("hides a result checked against a connector that has since been replaced", () =>
     Effect.gen(function* () {
-      const layer = reachabilityLayer(Effect.succeed({ status: 200, body: "" }), () =>
+      const layer = reachabilityLayer(Effect.succeed(connectorResponse(200)), () =>
         Effect.succeed(false),
       );
       yield* Effect.gen(function* () {
