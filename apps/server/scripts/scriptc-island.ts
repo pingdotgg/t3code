@@ -308,7 +308,6 @@ const build = Effect.fn("scriptcIsland.build")(function* (input: {
   readonly libnodeRecord: Option.Option<string>;
   readonly optimization: string;
   readonly workerOptimization: string;
-  readonly output: Option.Option<string>;
   readonly clientDist: Option.Option<string>;
   readonly skipCompileCacheSeed: boolean;
   readonly skipWorkers: ReadonlyArray<string>;
@@ -320,7 +319,7 @@ const build = Effect.fn("scriptcIsland.build")(function* (input: {
   const distDir = path.join(server, "dist");
   const stageDir = path.join(server, ".scriptc-island");
   // Children run in other directories, so caller-relative paths are fixed here once.
-  const out = path.resolve(Option.getOrElse(input.output, () => path.join(distDir, "t3-island")));
+  const out = path.join(distDir, "t3-island");
   const node = yield* HostProcess.ExecutablePath;
   const scriptcCli = path.resolve(input.scriptcCli);
   const scriptcLibnode = Option.isSome(input.scriptcLibnode)
@@ -818,16 +817,12 @@ const command = Command.make("scriptc-island").pipe(
         scriptcLibnode: scriptcLibnodeFlag,
         libnodeRecord: Flag.String("libnode-record").pipe(
           Flag.withDescription(
-            "Where the binary looks for libnode (default $ORIGIN/<out>.libnode).",
+            "Where the binary looks for libnode (default $ORIGIN/t3-island.libnode).",
           ),
           Flag.optional,
         ),
         optimization: Flag.String("optimization").pipe(Flag.withDefault("dev")),
         workerOptimization: Flag.String("worker-optimization").pipe(Flag.withDefault("dev")),
-        output: Flag.String("output").pipe(
-          Flag.withDescription("The island binary (default dist/t3-island)."),
-          Flag.optional,
-        ),
         clientDist: Flag.String("client-dist").pipe(
           Flag.withFallbackConfig(Config.String("T3CODE_CLIENT_DIST")),
           Flag.withDescription("A built web client to ship (default apps/web/dist when built)."),

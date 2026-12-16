@@ -210,7 +210,8 @@ const launch = async (socketPath: string, token: string, request: SpawnRequest):
       }
       send({ _tag: "Spawned", id, pid: child.pid });
     });
-    child.on("close", (code, signal) => {
+    // Not `close`: a background descendant holding the output open must not delay the exit status.
+    child.on("exit", (code, signal) => {
       if (!spawnFailed) send({ _tag: "Exit", id, code, signal });
       releaseChild();
     });
