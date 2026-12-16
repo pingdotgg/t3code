@@ -1291,14 +1291,18 @@ export function scriptPunctuationAfterAscii(text: string): number {
 // Curly quotes and guillemets wrap a path in prose like straight quotes do, as German writes ‚…‘.
 const TYPOGRAPHIC_QUOTES = `“”‘’‚‛«»„‟‹›`;
 const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
-// A separator right before `/` starts the next path, so `/a.md,/b.md` is two paths.
-const bareAbsolutePath = (root: string) =>
-  new RegExp(
-    `(^|[\\s(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})((?:${root})(?:(?!(?:${PATH_SEPARATOR})\\/)[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`])+)`,
-    "gu",
-  );
-const BARE_ABSOLUTE_PATH = bareAbsolutePath("\\/");
-const BARE_ABSOLUTE_OR_DRIVE_PATH = bareAbsolutePath("\\/|[A-Za-z]:[\\\\/]");
+// A separator right before a root starts the next path, so `/a.md,/b.md` is two paths.
+const pathFrom = (root: string, nextRoot: string) =>
+  `${root}(?:(?!(?:${PATH_SEPARATOR})(?:${nextRoot}))[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`])+`;
+const bareAbsolutePath = (path: string) =>
+  new RegExp(`(^|[\\s(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})(${path})`, "gu");
+const DRIVE_ROOT = "[A-Za-z]:[\\\\/]";
+const POSIX_PATH = pathFrom("\\/", "\\/");
+const BARE_ABSOLUTE_PATH = bareAbsolutePath(POSIX_PATH);
+// Only a drive path splits before a drive root: POSIX allows `,a:` in a name (`/tmp/notes,a:/x.md`).
+const BARE_ABSOLUTE_OR_DRIVE_PATH = bareAbsolutePath(
+  `${POSIX_PATH}|${pathFrom(DRIVE_ROOT, `\\/|${DRIVE_ROOT}`)}`,
+);
 
 // Bare prose paths need a filesystem root or a position, so `/api/users.json` stays a route,
 // and a file-shaped last segment.
