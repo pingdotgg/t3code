@@ -453,9 +453,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   topFadeEnabled = false,
   historyControls,
 }: MessagesTimelineProps) {
-  const windowsHost =
-    useAtomValue(serverEnvironment.configValueAtom(activeThreadEnvironmentId))?.environment.platform
-      .os === "windows";
+  const windowsHost = useAtomValue(
+    serverEnvironment.configValueAtom(activeThreadEnvironmentId),
+    (config) => config?.environment.platform.os === "windows",
+  );
   const gt = useGT();
   const canvas = useChatCanvas();
   const contentInsetEndAdjustment = resolveTimelineEndInset(composerInsetEnd, canvas);
