@@ -24,17 +24,10 @@ export class GitHubStackRebaseConflictError extends Schema.TaggedError<GitHubSta
 
 export class GitHubStackRebaseGitError extends Schema.TaggedError<GitHubStackRebaseGitError>()(
   "GitHubStackRebaseGitError",
-  {
-    step: Schema.String,
-    number: Schema.Int,
-    completed: Schema.Int,
-    detail: Schema.optional(Schema.String),
-    cause: Schema.Defect(),
-  },
+  { step: Schema.String, number: Schema.Int, completed: Schema.Int, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    const reported = this.detail ? ` Git reported: ${this.detail}` : "";
-    return `Stack rebase stopped at PR #${this.number} while ${this.step}. ${this.completed} layers were rebased.${reported}`;
+    return `Stack rebase stopped at PR #${this.number} while ${this.step}. ${this.completed} layers were rebased.`;
   }
 }
 
@@ -149,17 +142,7 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
           number: layer.number,
           completed: index,
         });
-      return yield* new GitHubStackRebaseGitError({
-        step: "rebasing",
-        number: layer.number,
-        completed: index,
-        // Git's hints point at the scratch repository, which is gone.
-        detail: rebase.stderr
-          .split("\n")
-          .filter((line) => line.trim() !== "" && !line.startsWith("hint:"))
-          .join("\n"),
-        cause: rebase,
-      });
+      return yield* failed("rebasing", layer.number, index)(rebase);
     }
     const rebased = (yield* git(["rev-parse", "HEAD"]).pipe(
       Effect.mapError(failed("rebasing", layer.number, index)),
