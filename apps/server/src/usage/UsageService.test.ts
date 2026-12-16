@@ -2879,6 +2879,51 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("keeps usage that only an older server's v20 snapshot holds", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const deleted = NodePath.join(NodePath.dirname(transcript), "deleted.jsonl");
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(transcript, claudeLine(1, 10));
+        await NodeFSP.writeFile(deleted, claudeLine(2, 5));
+      });
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+        const legacyPath = NodePath.join(stateDir, "usage-scan-cache-v20.json");
+        const older = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* older.readSummary(WINDOW)), 15);
+        yield* older.awaitPersisted;
+        const legacySnapshot = yield* Effect.promise(async () => {
+          const document = decodeUnknownJsonString(
+            await NodeFSP.readFile(cachePath, "utf8"),
+          ) as object;
+          await NodeFSP.rm(cachePath);
+          await NodeFSP.rm(deleted);
+          return encodeUnknownJsonString({ ...document, version: 20 });
+        });
+
+        const current = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* current.readSummary(WINDOW)), 10);
+        yield* current.awaitPersisted;
+        yield* Effect.promise(() => NodeFSP.writeFile(legacyPath, legacySnapshot));
+
+        const merged = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* merged.readSummary(WINDOW)), 15);
+        yield* merged.awaitPersisted;
+        assert.notInclude(
+          yield* Effect.promise(() => NodeFSP.readdir(stateDir)),
+          "usage-scan-cache-v20.json",
+        );
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 15);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-v20-snapshot-merge", home, settings })),
+      );
+    }),
+  );
+
   it.effect(
     "reuses fresh superset scans and cached summaries under maxStaleMs while bypassing them on explicit refresh",
     () =>

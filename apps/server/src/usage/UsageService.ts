@@ -982,6 +982,12 @@ export const make = Effect.gen(function* () {
         const saved = yield* readDocument(legacyPath);
         if (saved === null) continue;
         legacy = decodeSnapshot(saved);
+        // An older server sharing this directory may have saved usage this cache never held.
+        for (const [path, entry] of legacy.files) {
+          if (decoded.has(path)) continue;
+          decoded.set(path, entry);
+          cacheDirty = true;
+        }
         break;
       }
       if (legacy?.id !== undefined && legacyPath !== undefined) {
