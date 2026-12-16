@@ -274,7 +274,7 @@ function TabsScreen() {
 
   return (
     <>
-      <NativeChromeSync />
+      {Platform.OS === "android" ? <NativeChromeSync /> : null}
       <Tabs.Navigator key={visibleTabsKey} initialRouteName={initialRouteName}>
         {visibleTabs.map((tab) => {
           switch (tab) {
