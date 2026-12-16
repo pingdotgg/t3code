@@ -2,6 +2,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
+  FileDiffIcon,
   RadarIcon,
   SettingsIcon,
 } from "lucide-react";
@@ -280,6 +281,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/mission" });
   };
 
+  const handleChangesClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/changes" });
+  };
+
   const handleBackClick = () => {
     closeMobileSidebar();
     void navigateToMainApp();
@@ -348,6 +354,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                 : gt`Mission control`
             }
             onClick={handleMissionClick}
+          />
+          <SidebarUtilityItem
+            icon={<FileDiffIcon />}
+            label={gt`Changes`}
+            onClick={handleChangesClick}
           />
           {!hiddenEntries.includes("usage") ? (
             <SidebarUtilityItem

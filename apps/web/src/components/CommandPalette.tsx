@@ -68,6 +68,7 @@ import {
   BugIcon,
   ChartNoAxesColumnIcon,
   RadarIcon,
+  FileDiffIcon,
   CheckIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
@@ -2092,6 +2093,17 @@ function OpenCommandPaletteDialog(props: {
     icon: <RadarIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/mission" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:changes",
+    searchTerms: ["changes", "diff", "uncommitted", "git", "status", "folders", "board"],
+    title: gt`Changes board`,
+    icon: <FileDiffIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/changes" });
     },
   });
 
