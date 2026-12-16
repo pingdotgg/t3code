@@ -213,6 +213,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   return (
     <Suspense fallback={null}>
       <div
+        inert={!visible}
         className={cn(
           "grid shrink-0 overflow-clip",
           active ? (visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]") : "hidden",
