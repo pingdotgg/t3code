@@ -1,5 +1,6 @@
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
   type IssueTrackerKind,
@@ -7,7 +8,7 @@ import {
   type ScopedThreadRef,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { type M, mSource, useMessages } from "gt-react";
 import { useContext } from "react";
 
@@ -30,8 +31,9 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useQuietThreadShell, useServerConfigs } from "../state/entities";
+import { useQuietThreadShellSelector } from "../state/entities";
 import { issueEnvironment } from "../state/issues";
+import { environmentPresentations } from "../state/presentation";
 import { useEnvironmentQuery } from "../state/query";
 import { environmentServerConfigsAtom } from "../state/server";
 import { environmentThreadShells } from "../state/threads";
@@ -182,6 +184,11 @@ export function useActiveCopyReferenceReader(
   return () => readActiveCopyReferenceTarget(input, { registry, resolve: messages }, messages);
 }
 
+const EMPTY_SERVER_CONFIGS_ATOM = Atom.make<
+  Atom.Type<typeof environmentPresentations.serverConfigsAtom>
+>(new Map());
+const selectShellTitle = (shell: EnvironmentThreadShell | null) => shell?.title ?? null;
+
 /**
  * Reactively resolves the active `thread.copyReference` target for UI surfaces that display
  * the active target label (such as the Command Palette).
@@ -211,7 +218,7 @@ export function useActiveCopyReferenceTarget(
     activeSurface?.kind === "thread" && panelEnvironmentId !== null
       ? scopeThreadRef(panelEnvironmentId, activeSurface.threadId)
       : null;
-  const sideThreadShell = useQuietThreadShell(sideThreadRef);
+  const sideThreadTitle = useQuietThreadShellSelector(sideThreadRef, selectShellTitle);
 
   const issueEnvironmentId =
     activeSurface?.kind === "issue"
@@ -219,10 +226,14 @@ export function useActiveCopyReferenceTarget(
         ? EnvironmentId.make(activeSurface.environmentId)
         : panelEnvironmentId
       : null;
-  const serverConfigs = useServerConfigs();
-  const issuesSupported =
-    issueEnvironmentId !== null &&
-    serverConfigs.get(issueEnvironmentId)?.environment.capabilities.issues === true;
+  const issuesSupported = useAtomValue(
+    issueEnvironmentId === null
+      ? EMPTY_SERVER_CONFIGS_ATOM
+      : environmentPresentations.serverConfigsAtom,
+    (configs) =>
+      issueEnvironmentId !== null &&
+      configs.get(issueEnvironmentId)?.environment.capabilities.issues === true,
+  );
   const issueDetail = useEnvironmentQuery(
     activeSurface?.kind === "issue" && issueEnvironmentId !== null && issuesSupported
       ? issueEnvironment.detail({
@@ -259,7 +270,7 @@ export function useActiveCopyReferenceTarget(
       issueUrl: openPanelIssueUrl,
       workspaceRoot,
       diffSelection,
-      sideThreadTitle: sideThreadShell?.title ?? null,
+      sideThreadTitle,
       panelEnvironmentId,
       thread,
       hostedAppUrl: configuredHostedAppUrl(),
