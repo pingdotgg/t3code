@@ -102,36 +102,45 @@ afterEach(() => {
 });
 
 describe("setMinimapAudioActive", () => {
-  it("reuses a granted stream across permission-dialog blur and refocus instead of looping", async () => {
+  it("reuses a granted stream across slow permission-dialog refocus and brief remounts", async () => {
     vi.useFakeTimers();
     const { promise, resolve } = Promise.withResolvers<MediaStream>();
     const getUserMedia = vi.fn(() => promise);
     const { setMinimapAudioActive } = await setupMinimapAudioSync(getUserMedia);
-    const rail = createFakeRail();
+    const railA = createFakeRail();
+    const railB = createFakeRail();
     const audioTrack = createFakeTrack("System Audio");
     const videoTrack = createFakeTrack("Screen");
 
-    setMinimapAudioActive(rail, true);
+    setMinimapAudioActive(railA, true);
     expect(getUserMedia).toHaveBeenCalledTimes(1);
 
     // Permission dialog / portal picker opens and blurs the window while request is pending.
-    setMinimapAudioActive(rail, false);
+    setMinimapAudioActive(railA, false);
 
     // Request resolves while window is still blurred; stopping video closes the picker.
     resolve(createFakeStream([audioTrack], [videoTrack]));
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-
+    await vi.advanceTimersByTimeAsync(0);
     expect(videoTrack.stop).toHaveBeenCalledTimes(1);
     expect(audioTrack.stop).not.toHaveBeenCalled();
 
-    // Window regains focus right after the picker closes.
-    setMinimapAudioActive(rail, true);
+    // User lingers on the dialog for several seconds before focus returns.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(audioTrack.stop).not.toHaveBeenCalled();
+
+    // Window regains focus after the picker closes.
+    setMinimapAudioActive(railA, true);
     expect(getUserMedia).toHaveBeenCalledTimes(1);
 
-    // Truly leaving the window releases the stream after the grace window.
-    setMinimapAudioActive(rail, false);
+    // Switching threads unmounts railA before railB reports intersection on the next frame.
+    setMinimapAudioActive(railA, false);
+    await vi.advanceTimersByTimeAsync(50);
+    setMinimapAudioActive(railB, true);
+    expect(audioTrack.stop).not.toHaveBeenCalled();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+    // Truly leaving the window releases the stream after the 1s grace window.
+    setMinimapAudioActive(railB, false);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(audioTrack.stop).toHaveBeenCalledTimes(1);
   });
@@ -155,30 +164,5 @@ describe("setMinimapAudioActive", () => {
     expect(audioTrack.stop).toHaveBeenCalledTimes(1);
     expect(storage.getItem("t3code.minimapSystemAudio")).toBe("false");
     expect(toastSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps the active stream across a brief minimap remount", async () => {
-    vi.useFakeTimers();
-    const audioTrack = createFakeTrack("System Audio");
-    const getUserMedia = vi.fn(() => Promise.resolve(createFakeStream([audioTrack])));
-    const { setMinimapAudioActive } = await setupMinimapAudioSync(getUserMedia);
-    const railA = createFakeRail();
-    const railB = createFakeRail();
-
-    setMinimapAudioActive(railA, true);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(getUserMedia).toHaveBeenCalledTimes(1);
-
-    // Switching threads unmounts railA before railB reports intersection on the next frame.
-    setMinimapAudioActive(railA, false);
-    await vi.advanceTimersByTimeAsync(50);
-    setMinimapAudioActive(railB, true);
-
-    expect(audioTrack.stop).not.toHaveBeenCalled();
-    expect(getUserMedia).toHaveBeenCalledTimes(1);
-
-    setMinimapAudioActive(railB, false);
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(audioTrack.stop).toHaveBeenCalledTimes(1);
   });
 });

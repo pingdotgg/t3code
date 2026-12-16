@@ -34,31 +34,49 @@ export function useMinimapAudioSync() {
   return [pending ?? stored, setMinimapAudioSync] as const;
 }
 
-// Keep a granted stream briefly across blur/refocus from permission dialogs or
-// minimap remounts on thread switches so we don't tear down and re-request in a loop.
+// Short grace window for minimap remounts on thread switches or pop-out focus hops;
+// longer wait (bounded by tab hide) when a grant lands while a permission dialog still has focus.
 const RELEASE_GRACE_MS = 1_000;
+const PENDING_REFOCUS_MS = 60_000;
 
 // The main window, linked threads and pop-outs share one renderer and one audio stream.
 const rails = new Set<HTMLElement>();
 interface Session {
   controller: AbortController;
   requesting: boolean;
-  releaseTimer: ReturnType<typeof setTimeout> | undefined;
+  cancelRelease: (() => void) | undefined;
 }
 let session: Session | undefined;
 
 function cancelRelease(current: Session) {
-  if (current.releaseTimer === undefined) return;
-  clearTimeout(current.releaseTimer);
-  current.releaseTimer = undefined;
+  current.cancelRelease?.();
+  current.cancelRelease = undefined;
 }
 
-function scheduleRelease(current: Session) {
-  if (current.releaseTimer !== undefined || current.controller.signal.aborted) return;
-  current.releaseTimer = setTimeout(() => {
-    current.releaseTimer = undefined;
+function scheduleRelease(current: Session, delayMs: number) {
+  if (current.cancelRelease || current.controller.signal.aborted) return;
+  const abortIfIdle = () => {
+    cancelRelease(current);
     if (rails.size === 0) current.controller.abort();
-  }, RELEASE_GRACE_MS);
+  };
+  if (delayMs > RELEASE_GRACE_MS && typeof document !== "undefined") {
+    if (document.visibilityState === "hidden") {
+      current.controller.abort();
+      return;
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") abortIfIdle();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    const timer = setTimeout(abortIfIdle, delayMs);
+    current.cancelRelease = () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+    return;
+  }
+  const timer = setTimeout(abortIfIdle, delayMs);
+  current.cancelRelease = () => clearTimeout(timer);
 }
 
 // Compare each band to its recent energy so drums and quieter transients both register.
@@ -132,7 +150,7 @@ async function syncSystemAudio(current: Session, stop: () => void) {
   track.addEventListener("ended", stop, { signal });
   const context = new AudioContext();
   signal.addEventListener("abort", () => void context.close(), { once: true });
-  if (rails.size === 0) scheduleRelease(current);
+  if (rails.size === 0) scheduleRelease(current, PENDING_REFOCUS_MS);
   await context.resume();
   if (signal.aborted) return;
   signal.addEventListener("abort", observeBeats(context, stream), { once: true });
@@ -143,7 +161,9 @@ export function setMinimapAudioActive(rail: HTMLElement, active: boolean) {
     if (!rails.delete(rail)) return;
     rail.removeAttribute("data-system-audio");
     for (let i = 0; i < 6; i++) rail.style.removeProperty(`--beat-${i}`);
-    if (rails.size === 0 && session && !session.requesting) scheduleRelease(session);
+    if (rails.size === 0 && session && !session.requesting) {
+      scheduleRelease(session, RELEASE_GRACE_MS);
+    }
     return;
   }
   rails.add(rail);
@@ -152,7 +172,7 @@ export function setMinimapAudioActive(rail: HTMLElement, active: boolean) {
     return;
   }
   const controller = new AbortController();
-  const current: Session = { controller, requesting: true, releaseTimer: undefined };
+  const current: Session = { controller, requesting: true, cancelRelease: undefined };
   session = current;
   const { signal } = controller;
   const fail = async () => {
