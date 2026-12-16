@@ -41,12 +41,14 @@ export interface CommitMessagePromptInput {
   stagedPatch: string;
   includeBranch?: boolean;
   producedBy?: ReadonlyArray<ChangeProducer> | undefined;
+  coAuthors?: ReadonlyArray<string> | undefined;
   policy?: TextGenerationPolicy | undefined;
 }
 
 export function buildCommitMessagePrompt(input: CommitMessagePromptInput) {
   const wantsBranch = input.includeBranch === true;
   const producedBy = input.producedBy ?? [];
+  const coAuthors = input.coAuthors ?? [];
 
   const prompt = [
     "You write concise git commit messages.",
@@ -64,6 +66,12 @@ export function buildCommitMessagePrompt(input: CommitMessagePromptInput) {
     ...(producedBy.length > 0
       ? [
           "- attribution an instruction asks for names every model and harness in the implementation metadata, never the commit writer. The metadata is not an attribution request",
+        ]
+      : []),
+    ...(coAuthors.length > 0
+      ? [
+          "- the agents that edited these files are credited by default: end body with these trailers, unless an instruction prohibits attribution or co-author trailers:",
+          ...coAuthors.map((coAuthor) => `  Co-authored-by: ${coAuthor}`),
         ]
       : []),
     ...policyInstruction(input.policy?.commitInstructions),

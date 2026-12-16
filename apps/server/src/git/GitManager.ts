@@ -347,7 +347,7 @@ interface ThreadContext {
   // Unlike producedBy, never falls back to the thread's selected model: a commit message
   // should not credit a model that has not run.
   readonly startedProducedBy: ThreadContext["producedBy"];
-  // Co-authored-by values for started runs whose agent has a known git identity.
+  // Co-authored-by values for started runs that edited files and whose agent has a git identity.
   readonly coAuthors: ReadonlyArray<string>;
   // Rendered on demand: only the PR description uses the digest.
   readonly history: () => string | undefined;
@@ -1061,9 +1061,16 @@ export const make = Effect.gen(function* () {
       );
       // Visibility already hides local rollbacks; an ancestor's later rollback leaves the fork's
       // inherited work in place. A queued run shows its message before it starts.
-      const runSelections = [...runs, ...ancestorRuns.flat()]
-        .filter((run) => visibleRunIds.has(run.id) && run.startedAt !== null)
-        .map((run) => run.modelSelection);
+      const startedRuns = [...runs, ...ancestorRuns.flat()].filter(
+        (run) => visibleRunIds.has(run.id) && run.startedAt !== null,
+      );
+      const runSelections = startedRuns.map((run) => run.modelSelection);
+      // A run that only answered questions took part in the thread but not in the change.
+      const editingRunIds = new Set(
+        visibleTurnItems.flatMap(({ item }) =>
+          item.type === "file_change" && item.runId ? [item.runId] : [],
+        ),
+      );
       const providers = yield* providerRegistry.getProviders;
       const driverOf = (instanceId: ModelSelection["instanceId"]) =>
         providers.find((provider) => provider.instanceId === instanceId)?.driver ??
@@ -1083,7 +1090,11 @@ export const make = Effect.gen(function* () {
         producedBy,
         startedProducedBy: runSelections.length > 0 ? producedBy : undefined,
         coAuthors: Arr.dedupe(
-          runSelections.flatMap(({ instanceId }) => AGENT_CO_AUTHORS[driverOf(instanceId)] ?? []),
+          startedRuns.flatMap((run) =>
+            editingRunIds.has(run.id)
+              ? (AGENT_CO_AUTHORS[driverOf(run.modelSelection.instanceId)] ?? [])
+              : [],
+          ),
         ),
         history: () => {
           const selected = selectHistory({
@@ -1323,6 +1334,22 @@ export const make = Effect.gen(function* () {
           changeRequestInstructions: `${repositoryConventionsTextGenerationPolicy.changeRequestInstructions}\n\n${examples}`,
         };
       }
+    }
+  });
+  const hasWritingInstructions = Effect.fn("GitManager.hasWritingInstructions")(function* (
+    cwd: string,
+    settings: SourceControlTextGenerationSettings,
+  ) {
+    switch (settings.style.mode) {
+      case "conventional_commits":
+        return false;
+      case "custom":
+        return settings.style.customInstructions.trim() !== "";
+      case "repo_conventions":
+        return (
+          (yield* readRepositoryInstructions(cwd, "AGENTS.md")) !== "" ||
+          (yield* readRepositoryInstructions(cwd, "CLAUDE.md")) !== ""
+        );
     }
   });
   const randomUUIDv4 = (cwd: string) =>
@@ -2987,6 +3014,7 @@ export const make = Effect.gen(function* () {
           stagedPatch: limitContext(context.stagedPatch, 50_000),
           ...(input.includeBranch ? { includeBranch: true } : {}),
           ...(producedBy ? { producedBy } : {}),
+          ...(coAuthors.length > 0 ? { coAuthors } : {}),
           ...(policy ? { policy } : {}),
           modelSelection: input.settings.modelSelection,
           projectId: input.settings.projectId,
@@ -2997,7 +3025,12 @@ export const make = Effect.gen(function* () {
           ),
         );
 
-      const body = appendCoAuthors(generated.body, coAuthors);
+      // With nothing that could prohibit credit, T3 adds it even if the writer left it out.
+      // Otherwise the writer decides, since only it can read what the instructions say.
+      const body =
+        coAuthors.length > 0 && !(yield* hasWritingInstructions(input.cwd, input.settings))
+          ? appendCoAuthors(generated.body, coAuthors)
+          : generated.body;
       return {
         subject: generated.subject,
         body,

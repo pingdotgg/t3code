@@ -19,6 +19,8 @@ export interface CommitMessageGenerationInput {
   stagedPatch: string;
   includeBranch?: boolean;
   producedBy?: ReadonlyArray<ChangeProducer> | undefined;
+  /** `Name <email>` values to credit with Co-authored-by unless an instruction prohibits it. */
+  coAuthors?: ReadonlyArray<string> | undefined;
   policy?: TextGenerationPolicy | undefined;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;

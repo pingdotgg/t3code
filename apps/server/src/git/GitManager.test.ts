@@ -3426,6 +3426,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       readonly modelSelection: ModelSelection;
       readonly text: string;
       readonly status?: "rolled_back" | "queued";
+      readonly edits?: boolean;
     }>;
   }) {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -3520,6 +3521,32 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           attachments: [],
         },
       });
+      if (!spec.edits) continue;
+      yield* store.apply({
+        id: EventId.make(`event:${threadId}:edit:${ordinal}`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: createdAt,
+        payload: {
+          id: TurnItemId.make(`item:${threadId}:${ordinal}:edit`),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: input.runs.length + ordinal,
+          status: "completed",
+          title: null,
+          startedAt: createdAt,
+          completedAt: createdAt,
+          updatedAt: createdAt,
+          type: "file_change",
+          fileName: "commit-model.txt",
+        },
+      });
     }
   });
 
@@ -3609,6 +3636,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   const commitPrompt = Effect.fnUntraced(function* (input: {
     readonly action: "commit" | "commit_push_pr";
     readonly threadId: ThreadId;
+    readonly customInstructions?: string;
     readonly seed: (
       worktreePath: string,
     ) => Effect.Effect<
@@ -3636,6 +3664,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       );
     });
     const { manager } = yield* makeManager({
+      ...(input.customInstructions
+        ? {
+            serverSettings: {
+              sourceControlWritingStyle: {
+                mode: "custom" as const,
+                customInstructions: input.customInstructions,
+              },
+            },
+          }
+        : {}),
       textGeneration: {
         generateCommitMessage: writer.generateCommitMessage,
         generatePrContent: writer.generatePrContent,
@@ -3679,11 +3717,20 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             threadId,
             worktreePath,
             runs: [
-              { modelSelection: { instanceId, model: "claude-opus-5-5" }, text: "Add the file" },
+              {
+                modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2" },
+                text: "Explain the file",
+              },
+              {
+                modelSelection: { instanceId, model: "claude-opus-5-5" },
+                text: "Add the file",
+                edits: true,
+              },
               {
                 modelSelection: { instanceId, model: "claude-haiku-5-5" },
                 text: "Undo that",
                 status: "rolled_back",
+                edits: true,
               },
               {
                 modelSelection: {
@@ -3691,6 +3738,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                   model: "claude-sonnet-5-5",
                 },
                 text: "Polish the file",
+                edits: true,
               },
             ],
           }),
@@ -3703,10 +3751,40 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }
       // The commit prompt carries the producers, not the thread's history.
       expect(prompts.commit).not.toContain("Add the file");
-      // The writer returned an empty body; T3 credits the started Claude run itself.
+      // The writer returned an empty body and nothing prohibits credit, so T3 credits the run that
+      // edited files itself; the Codex run only answered a question.
       expect(prompts.message).toBe(
         "Add commit model file\n\nCo-authored-by: Claude <noreply@anthropic.com>",
       );
+    }),
+  );
+
+  it.effect("commit leaves credit to the writer when instructions could prohibit it", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:commit-credit-prohibited");
+      const { commit, message } = yield* commitPrompt({
+        action: "commit",
+        threadId,
+        customInstructions: "Do not add any Co-authored-by trailers.",
+        seed: (worktreePath) =>
+          seedPrThread({
+            threadId,
+            worktreePath,
+            runs: [
+              {
+                modelSelection: {
+                  instanceId: claudeWorkProvider.instanceId,
+                  model: "claude-opus-5-5",
+                },
+                text: "Add the file",
+                edits: true,
+              },
+            ],
+          }),
+      });
+
+      expect(commit).toContain("  Co-authored-by: Claude <noreply@anthropic.com>");
+      expect(message).toBe("Add commit model file");
     }),
   );
 
