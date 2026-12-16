@@ -2929,6 +2929,50 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("stops a turn while a running worker's transcript read is slow", () =>
+    Effect.gen(function* () {
+      const readEntered = yield* Deferred.make<void>();
+      const releaseReads = yield* Deferred.make<void>();
+      let slowReads = false;
+      const agy = yield* openAgyHarness({
+        runtimeMode: "full-access",
+        runtime: {
+          onPrompt: Effect.fn("slowTranscript.onPrompt")(function* (_payload, _options, ctrl) {
+            yield* ctrl.emitSessionUpdate(
+              normalizeAntigravitySessionUpdate({
+                sessionId: SESSION_ID,
+                update: swarmAddTool("call_w", "worker-w", "w", "completed", "worker-w"),
+              }).update,
+            );
+            return yield* Effect.never;
+          }),
+        },
+        flavorOverrides: {
+          outlivingSubagentsAtWork: () => Effect.succeed([]),
+          subagentsOutlivingPrompt: ({ nativeTaskIds }) =>
+            Effect.succeed({ atWork: nativeTaskIds, parked: [], ended: [] }),
+          readSubagentTranscript: () =>
+            Effect.gen(function* () {
+              if (slowReads) {
+                yield* Deferred.succeed(readEntered, undefined);
+                yield* Deferred.await(releaseReads);
+              }
+              return { entries: [], model: undefined };
+            }),
+        },
+      });
+      const turn = yield* agy.thread.startTurn("start");
+      yield* agy.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "running");
+      slowReads = true;
+      yield* TestClock.adjust("5 seconds");
+      yield* Deferred.await(readEntered);
+
+      // Every transcript read stays blocked; Stop must not wait on any of them.
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect.each(["a parked-worker poll", "a tool change"] as const)(
     "wakes a worker the settlement scan found at work when %s overlaps it",
     (overlap) =>

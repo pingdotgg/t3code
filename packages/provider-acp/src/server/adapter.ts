@@ -5269,7 +5269,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const nativeTaskId =
                 subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
               const siblings = yield* subagentSiblings(subagent);
-              const { entries, model } = yield* readTranscript({
+              const read = readTranscript({
                 sessionId: subagent.rootSessionId,
                 nativeTaskId,
                 childSessionId: subagent.childSessionId,
@@ -5277,7 +5277,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 siblings,
                 finalize,
               }).pipe(Effect.catchCause(() => Effect.succeed({ entries: [], model: undefined })));
+              // Stopping a follower must not wait on a slow disk read under the callback permit.
+              const transcript =
+                stop === undefined
+                  ? yield* read
+                  : yield* Effect.raceFirst(read, Effect.as(Deferred.await(stop), undefined));
+              if (transcript === undefined) return false;
               if (stop !== undefined && (yield* Deferred.isDone(stop))) return false;
+              const { entries, model } = transcript;
               if (model !== undefined && model !== subagent.task.model) {
                 subagent.task = { ...subagent.task, model, updatedAt: yield* DateTime.now };
                 yield* emitProviderEvent({
@@ -5719,7 +5726,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
           if (acpSubagentStatusIsTerminal(taskStatus)) {
             yield* stopSubagentTranscriptFollower(subagent);
-            yield* drainSubagentTranscript(subagent, true);
+            // Stop holds the callback permit here; it keeps what the follower already streamed.
+            if (!context.interrupted) yield* drainSubagentTranscript(subagent, true);
             yield* startSubagentTrailingTranscriptDrain(subagent, taskStatus);
           }
 
