@@ -1494,29 +1494,38 @@ function deriveTurnFolds(input: {
     const stoppedAt = stoppedAtByRunId.get(runId) ?? null;
     const lastWorkEnd = timelineEntryEnd(lastTurnEntry);
     const lastEntryEnd = maxIsoTimestamp(lastWorkEnd, stoppedAt) ?? lastWorkEnd;
-    const elapsedMs =
-      input.latestRun?.runId === runId && input.latestRun.startedAt && input.latestRun.completedAt
-        ? computeElapsedMs(input.latestRun.startedAt, input.latestRun.completedAt)
-        : computeElapsedMs(
+    const latestRun = input.latestRun?.runId === runId ? input.latestRun : null;
+    const [turnStart, turnEnd] =
+      latestRun?.startedAt && latestRun.completedAt
+        ? [latestRun.startedAt, latestRun.completedAt]
+        : [
             group.startBoundary ?? firstEntry.createdAt,
             maxIsoTimestamp(terminalEntry?.message.updatedAt ?? null, lastEntryEnd) ?? lastEntryEnd,
-          );
+          ];
+    const firstSteer = group.steerSegments[0];
+    const continuedSegments = group.steerSegments.flatMap(({ startIndex, steer }, index) => {
+      const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
+      const anchorEntry = entries[0];
+      return anchorEntry && hidesNonCompactionWork(entries)
+        ? [{ steer, entries, anchorEntry }]
+        : [];
+    });
+    // Time without a continuation fold stays under the preceding visible fold.
+    const elapsedMs = computeElapsedMs(turnStart, continuedSegments[0]?.steer.createdAt ?? turnEnd);
     const { resolve } = input;
     const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
-    const label = isStoppedTurn
-      ? duration
-        ? resolve(msg`You stopped after ${{ duration }}`)
-        : resolve(msg("You stopped this response"))
-      : duration
-        ? resolve(msg`Worked for ${{ duration }}`)
-        : resolve(msg("Worked"));
+    const label =
+      isStoppedTurn && continuedSegments.length === 0
+        ? duration
+          ? resolve(msg`You stopped after ${{ duration }}`)
+          : resolve(msg("You stopped this response"))
+        : duration
+          ? resolve(msg`Worked for ${{ duration }}`)
+          : resolve(msg("Worked"));
 
-    // The top row keeps the whole turn's time, steers included. Work after a
-    // steer folds under its own row below that steer, keyed apart from the run
-    // so each segment opens on its own.
     const segmentHiddenIds = (entries: ReadonlyArray<TimelineEntry>) =>
       new Set(entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])));
-    const firstSegment = group.entries.slice(0, group.steerSegments[0]?.startIndex);
+    const firstSegment = group.entries.slice(0, firstSteer?.startIndex);
     foldsByAnchorEntryId.set(group.anchorEntryId, {
       runId,
       anchorEntryId: group.anchorEntryId,
@@ -1525,20 +1534,13 @@ function deriveTurnFolds(input: {
       entryIds: new Set(firstSegment.map((entry) => entry.id)),
       label,
     });
-    for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
-      const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
-      const anchorEntry = entries[0];
-      if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) continue;
-      const segmentMs = computeElapsedMs(
-        steer.createdAt,
-        entries
-          .filter((entry) => !lateSubagentIds.has(entry.id))
-          .map(timelineEntryEnd)
-          .reduce<string | null>(
-            maxIsoTimestamp,
-            index === group.steerSegments.length - 1 ? stoppedAt : null,
-          ) ?? steer.createdAt,
-      );
+    for (const [index, { steer, entries, anchorEntry }] of continuedSegments.entries()) {
+      const nextSegment = continuedSegments[index + 1];
+      const segmentMs = computeElapsedMs(steer.createdAt, nextSegment?.steer.createdAt ?? turnEnd);
+      const continuationLabel =
+        segmentMs !== null
+          ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
+          : resolve(msg("Continued"));
       foldsByAnchorEntryId.set(anchorEntry.id, {
         runId: RunId.make(`${runId}:steer:${steer.id}`),
         anchorEntryId: anchorEntry.id,
@@ -1546,9 +1548,9 @@ function deriveTurnFolds(input: {
         hiddenEntryIds: segmentHiddenIds(entries),
         entryIds: new Set(entries.map((entry) => entry.id)),
         label:
-          segmentMs !== null
-            ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
-            : resolve(msg("Continued")),
+          isStoppedTurn && nextSegment === undefined
+            ? `${continuationLabel} · ${resolve(msg("You stopped this response"))}`
+            : continuationLabel,
       });
     }
   }

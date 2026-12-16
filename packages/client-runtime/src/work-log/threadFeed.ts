@@ -1742,57 +1742,54 @@ function deriveThreadFeedRunFolds(
           !(entry.type === "activity-group" && isContextCompactionActivityGroup(entry)),
       );
     if (!hidesNonCompactionWork(group.entries)) continue;
-    const latestRunMatches = latestRun?.runId === runId;
+    const matchingRun = latestRun?.runId === runId ? latestRun : null;
     const lastEntryEnd = feedEntryEnd(lastEntry);
-    const elapsedMs =
-      latestRunMatches && latestRun.startedAt && latestRun.completedAt
-        ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
-        : computeElapsedMs(
+    const [turnStart, turnEnd] =
+      matchingRun?.startedAt && matchingRun.completedAt
+        ? [matchingRun.startedAt, matchingRun.completedAt]
+        : [
             group.startBoundary ?? firstEntry.createdAt,
             maxIsoTimestamp(
               terminalEntry?.type === "message" ? terminalEntry.message.updatedAt : null,
               lastEntryEnd,
             ) ?? lastEntryEnd,
-          );
-    const duration = elapsedMs === null ? null : formatDuration(elapsedMs, resolve);
+          ];
     const interrupted =
-      stopped ||
-      (latestRunMatches &&
-        (latestRun.status === "interrupted" || latestRun.status === "cancelled"));
-    const label = interrupted
-      ? duration
-        ? resolve(msg`You stopped after ${{ duration }}`)
-        : resolve(msg("You stopped this response"))
-      : duration
-        ? resolve(msg`Worked for ${{ duration }}`)
-        : resolve(msg("Worked"));
-    // The top row keeps the whole turn's time. Work after a steer folds under
-    // its own row below that steer, keyed apart so each segment opens alone.
+      stopped || matchingRun?.status === "interrupted" || matchingRun?.status === "cancelled";
     const segments = [
       {
-        runId,
+        steer: null,
         entries: group.entries.slice(0, group.steerSegments[0]?.startIndex),
-        label,
       },
-      ...group.steerSegments.map(({ startIndex, steer }, index) => {
-        const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
-        const segmentMs = computeElapsedMs(
-          steer.createdAt,
-          entries.map(feedEntryEnd).reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
-        );
-        return {
-          runId: steerFoldRunId(runId, steer.id),
-          entries,
-          label:
-            segmentMs !== null
-              ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
-              : resolve(msg("Continued")),
-        };
-      }),
-    ];
-    for (const segment of segments) {
+      ...group.steerSegments.map(({ startIndex, steer }, index) => ({
+        steer,
+        entries: group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex),
+      })),
+    ].filter((segment) => hidesNonCompactionWork(segment.entries));
+    for (const [index, segment] of segments.entries()) {
       const firstHiddenEntry = segment.entries.find((entry) => hiddenEntryIds.has(entry.id));
-      if (!firstHiddenEntry || !hidesNonCompactionWork(segment.entries)) continue;
+      if (!firstHiddenEntry) continue;
+      const { steer } = segment;
+      const startsTurn = steer === null;
+      const nextSegment = segments[index + 1];
+      const showsStop = interrupted && nextSegment === undefined;
+      // A fold covers any following intervals without their own timing row.
+      const elapsedMs = computeElapsedMs(
+        steer?.createdAt ?? turnStart,
+        nextSegment?.steer?.createdAt ?? turnEnd,
+      );
+      const duration = elapsedMs === null ? null : formatDuration(elapsedMs, resolve);
+      const label = startsTurn
+        ? showsStop
+          ? duration
+            ? resolve(msg`You stopped after ${{ duration }}`)
+            : resolve(msg("You stopped this response"))
+          : duration
+            ? resolve(msg`Worked for ${{ duration }}`)
+            : resolve(msg("Worked"))
+        : duration
+          ? resolve(msg`Continued for ${{ duration }}`)
+          : resolve(msg("Continued"));
       const lastHiddenEntry = segment.entries.findLast((entry) => hiddenEntryIds.has(entry.id));
       const deferredWorkItemIds = segment.entries.flatMap((entry) =>
         entry.type === "activity-group"
@@ -1805,13 +1802,16 @@ function deriveThreadFeedRunFolds(
       );
       foldsByAnchorId.set(firstHiddenEntry.id, {
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
-        runId: segment.runId,
+        runId: startsTurn ? runId : steerFoldRunId(runId, steer.id),
         createdAt: firstHiddenEntry.createdAt,
         historyEndOrdinal: lastHiddenEntry && feedEntryHistoryEndOrdinal(lastHiddenEntry),
         hiddenEntryIds: new Set(
           segment.entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])),
         ),
-        label: segment.label,
+        label:
+          showsStop && !startsTurn
+            ? `${label} · ${resolve(msg("You stopped this response"))}`
+            : label,
       });
     }
   }
