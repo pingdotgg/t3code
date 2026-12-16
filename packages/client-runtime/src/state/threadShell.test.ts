@@ -115,7 +115,7 @@ describe("v2 thread shell lists", () => {
     expect(groups()).toEqual([group, group]);
   });
 
-  it("hides a moved thread's copy only once its continuation is known to be archived or deleted", () => {
+  it("hides a moved thread's copy only once its continuation is known to be gone or older settled", () => {
     const { registry, threads, snapshotAtom, shellStateAtom, threadFamilyAtom, catalogValueAtom } =
       makeHarness([environmentId, remoteEnvironmentId]);
     const continuationId = ThreadId.make("thread-continues");
@@ -189,6 +189,16 @@ describe("v2 thread shell lists", () => {
       // Still active below the cut, the conversation keeps its row.
       family([continuation]);
       expectListed(["thread-left-behind"]);
+
+      // Settled below the cut, it is on the Settled shelf, so the copy goes.
+      family([
+        {
+          ...continuation,
+          settledOverride: "settled",
+          settledAt: DateTime.makeUnsafe("2025-12-01T00:00:00.000Z"),
+        },
+      ]);
+      expectListed([]);
 
       // Turned off, the destination lists nothing here, so the copy comes back.
       family([]);

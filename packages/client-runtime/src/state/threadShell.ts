@@ -11,6 +11,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   isListedThreadLineage,
+  isOlderSettledThreadShell,
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
@@ -88,7 +89,7 @@ export function isShownUnderParent(
  * Keys of the copies that moved threads left behind, where this client also lists the thread
  * they continue as. The two are one conversation, so lists show only where it continues. A copy
  * whose continuation the client cannot list stays, and opening it follows the move, unless
- * `movedCopyKeysAtom` dropped it because the continuation was archived or deleted.
+ * `movedCopyKeysAtom` dropped it because the continuation is gone or on the Settled shelf.
  */
 export function movedThreadCopyKeys(
   threads: ReadonlyArray<
@@ -1003,21 +1004,27 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-hidden-thread-keys"));
 
-  // A copy whose continuation is listed is left to `movedThreadCopyKeys`, which honours scopes.
-  // Shells leave out older settled threads, so a missing continuation hides its copy only while
-  // the destination is live and either removed it this generation or reads its family without
-  // it. Otherwise the copy stays listed, so the conversation stays reachable.
-  const continuationGoneAtom = Atom.family((key: string) => {
+  // A listed continuation is left to `movedThreadCopyKeys`, which honours scopes. Shells leave
+  // out older settled threads, so a missing one hides its copy only while the destination is live
+  // and removed it this generation, reads its family without it, or reads it settled below the
+  // cut (on the Settled shelf). Otherwise the copy stays, so the conversation stays reachable.
+  const continuationGoneOrShelvedAtom = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
     return Atom.make((get) => {
       const shell = get(input.shellStateAtom(environmentId));
       if (shell.status !== "live") return false;
       if (shell.removedAt.has(threadId)) return true;
       const family = get(input.threadFamilyAtom(environmentId, threadId));
+      if (family.waiting || !AsyncResult.isSuccess(family)) return false;
+      const continuation = family.value.threads.find((thread) => thread.id === threadId);
+      if (continuation === undefined) return true;
+      const cut = get(input.snapshotAtom(environmentId))?.olderSettled;
       return (
-        !family.waiting &&
-        AsyncResult.isSuccess(family) &&
-        !family.value.threads.some((thread) => thread.id === threadId)
+        cut !== undefined &&
+        isOlderSettledThreadShell(
+          continuation,
+          DateTime.toEpochMillis(DateTime.makeUnsafe(cut.before)),
+        )
       );
     });
   });
@@ -1033,7 +1040,7 @@ export function createEnvironmentThreadShellAtoms(input: {
           enabled.has(handoff.environmentId) &&
           !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
           get(
-            continuationGoneAtom(
+            continuationGoneOrShelvedAtom(
               threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
             ),
           )
@@ -1060,7 +1067,7 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   /**
    * threadShellsAtom without the threads the tag filter hides or moved copies whose continuation
-   * was archived or deleted, for pickers and palettes.
+   * is gone or on the Settled shelf, for pickers and palettes.
    */
   const visibleThreadShellsAtom = Atom.make((get) => {
     const threads = get(threadShellsAtom);
