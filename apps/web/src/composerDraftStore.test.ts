@@ -980,10 +980,9 @@ describe("composerDraftStore project draft thread mapping", () => {
 
     try {
       store.setPrompt(localQuestionDraftId, "question answer");
-      store.addImage(
-        localQuestionDraftId,
+      store.addImages(localQuestionDraftId, [
         makeImage({ id: "img-question", previewUrl: "blob:local-question" }),
-      );
+      ]);
 
       clearComposerDraftsEnvironment(TEST_ENVIRONMENT_ID);
 
