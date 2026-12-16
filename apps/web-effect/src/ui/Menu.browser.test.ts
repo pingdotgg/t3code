@@ -120,13 +120,30 @@ const ThreadMenu = Html.component({
 const rectOf = (name: string) =>
   page.getByRole("menuitem", { name, exact: true }).element().getBoundingClientRect();
 
+/**
+ * The item's box once the popup can take the pointer and its open transition is done. Until its
+ * first frames the kit keeps the popup out of hit testing, and a still pointer that arrived then
+ * never enters the item; mid-transition the box is still scaled.
+ */
+const settledRectOf = async (name: string) => {
+  const item = page.getByRole("menuitem", { name, exact: true });
+  await expect
+    .poll(() => {
+      const box = item.element().getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return document.getAnimations().length === 0 && item.element().contains(hit);
+    })
+    .toBe(true);
+  return rectOf(name);
+};
+
 const submenuOpen = () => document.querySelector('[role="menu"][aria-label="Snooze"]') !== null;
 
 it.live("keeps a context submenu open while moving diagonally across a lower sibling", () =>
   Effect.gen(function* () {
     yield* mount((container) => BrowserHost.mount(ThreadMenu, {}, container));
     yield* step(async () => {
-      const snooze = rectOf("Snooze");
+      const snooze = await settledRectOf("Snooze");
       await commands.movePointer(snooze.left + 10, snooze.top + snooze.height / 2, 2);
       const bottom = page.getByRole("menuitem", { name: "Until I reopen" });
       await expect.element(bottom).toBeVisible();
@@ -151,7 +168,7 @@ it.live("keyboard navigation during a submenu trip keeps the submenu and the tri
   Effect.gen(function* () {
     yield* mount((container) => BrowserHost.mount(ThreadMenu, {}, container));
     yield* step(async () => {
-      const snooze = rectOf("Snooze");
+      const snooze = await settledRectOf("Snooze");
       await commands.movePointer(snooze.left + 10, snooze.top + snooze.height / 2, 2);
       await expect.element(page.getByRole("menuitem", { name: "Until I reopen" })).toBeVisible();
       const deleteRect = rectOf("Delete");
@@ -171,7 +188,7 @@ it.live("a pointer that stops on a sibling during a submenu trip closes the subm
   Effect.gen(function* () {
     yield* mount((container) => BrowserHost.mount(ThreadMenu, {}, container));
     yield* step(async () => {
-      const snooze = rectOf("Snooze");
+      const snooze = await settledRectOf("Snooze");
       await commands.movePointer(snooze.left + 10, snooze.top + snooze.height / 2, 2);
       await expect.element(page.getByRole("menuitem", { name: "Until I reopen" })).toBeVisible();
       const deleteRect = rectOf("Delete");
