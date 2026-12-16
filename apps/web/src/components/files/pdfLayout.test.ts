@@ -54,6 +54,10 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes(page, "bud-get")).toBe(false);
     expect(pdfFindIncludes(page, " ")).toBe(false);
 
+    expect(pdfFindIncludes("Milk: ½ cup", "1/2 cup")).toBe(true);
+    expect(pdfFindIncludes("1/4 cup", "¼ cup")).toBe(true);
+    expect(pdfFindMatchRuns(["¾", " cup", " flour"], "3/4 cup")).toEqual([true, true, false]);
+
     expect(pdfFindIncludes("ΟΣ", "οσ")).toBe(true);
     expect(pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")).toEqual([true, true]);
   });

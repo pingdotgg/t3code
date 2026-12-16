@@ -1,3 +1,4 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeZlib from "node:zlib";
@@ -549,8 +550,6 @@ const CLAUDE_TITLE_PREAMBLE =
 const PI_SKILL_BLOCK =
   /^<skill name="([^"]+)" location="[^"]+">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]+))?$/;
 
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 function piRequestText(text: string): string {
   const skill = PI_SKILL_BLOCK.exec(text);
   return skill ? skill[2]?.trim() || `/skill:${skill[1]}` : text;
@@ -573,7 +572,7 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
   if (line.length <= 100) return line.trim() || undefined;
   // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
   let title = "";
-  for (const { segment } of titleGraphemes.segment(line)) {
+  for (const { segment } of graphemeSegmenter().segment(line)) {
     if (title.length + segment.length > 100) break;
     title += segment;
   }

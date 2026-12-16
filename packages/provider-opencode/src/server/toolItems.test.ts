@@ -80,6 +80,49 @@ describe("openCodeToolTurnItem", () => {
     expect(item).toMatchObject({ type: "file_change", fileName: "src/index.ts", ...expected });
   });
 
+  it("lists the files of an OpenCode 2 patch", () => {
+    const patch = (name: string) =>
+      `Index: ${name}\n${"=".repeat(67)}\n--- ${name}\n+++ ${name}\n@@ -1,1 +1,2 @@\n keep\n+${name}\n`;
+    const item = openCodeToolTurnItem(
+      {
+        id: TurnItemId.make("patch-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: "patch",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+      },
+      // Shape of OpenCode 2.5 `patch` metadata.
+      {
+        name: "patch",
+        input: { patchText: "*** Begin Patch" },
+        output: "Success.",
+        completedMetadata: {
+          files: [
+            { file: "a.ts", status: "modified", additions: 1, deletions: 0, patch: patch("a.ts") },
+            { file: "b.ts", status: "added", additions: 2, deletions: 1, patch: patch("b.ts") },
+          ],
+        },
+      },
+    );
+    expect(item).toMatchObject({
+      type: "file_change",
+      fileName: "a.ts",
+      changes: [
+        { operation: "modified", path: "a.ts" },
+        { operation: "added", path: "b.ts" },
+      ],
+    });
+  });
+
   it.each([
     { names: ["first", "second"], listed: true },
     { names: ["first"], listed: false },
