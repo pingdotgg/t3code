@@ -217,7 +217,7 @@ function DialogPopup({
         {variant === "media" && mediaControlsPlacement === "inside" && nativeTitlebarHeight > 0 && (
           <div
             aria-hidden
-            className="absolute inset-x-0 top-0 h-(--media-dialog-titlebar-height) [-webkit-app-region:drag]"
+            className="absolute inset-x-0 top-0 h-(--media-dialog-titlebar-height) max-h-[50dvh] [-webkit-app-region:drag]"
           />
         )}
         {popup}
