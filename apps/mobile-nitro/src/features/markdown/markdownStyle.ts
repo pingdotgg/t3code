@@ -153,14 +153,16 @@ function buildStyleJson(
   const codeBackground = on(v[bubble ? "--color-md-user-fence-bg" : "--color-md-code-bg"]);
   const mutedColor = bodyColor;
   const body = {
-    // The bubble's plain text is 16/22 at every base size, so its markdown matches it.
-    FontSize: bubble ? 16 : sizes.body,
+    // The bubble's plain text is 16/22 at the default size, so its markdown matches it.
+    FontSize: sizes.body,
     FontFamily: uiFamily,
     FontWeight: "",
     Color: bodyColor,
     MarginTop: 0,
     MarginBottom: 8,
-    LineHeight: bubble ? 22 : sizes.bodyLineHeight,
+    LineHeight: bubble
+      ? Math.round((22 * sizes.body) / DEFAULT_BASE_FONT_SIZE)
+      : sizes.bodyLineHeight,
   };
   const block = {
     MarginTop: 4,
