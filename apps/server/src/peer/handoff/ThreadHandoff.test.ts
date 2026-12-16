@@ -820,36 +820,42 @@ it.live("a subagent report cut short on the move does not leave a code fence ope
       const report = `Here are the records.\n\n\`\`\`json\n${JSON.stringify(records, null, 2)}\n\`\`\``;
       expect(report.length).toBeGreaterThan(8_000);
       const now = yield* DateTime.now;
+      const subagents = [
+        { key: "fenced", prompt: "FENCED_TASK: list scholarships", result: report },
+        {
+          key: "fenced-task",
+          prompt: "```text\n" + "line\n".repeat(480) + "```\nReview this.",
+          result: "Report was successful.",
+        },
+      ];
       yield* a.sink.write({
-        events: [
-          {
-            type: "subagent.updated",
+        events: subagents.map(({ key, prompt, result }) => ({
+          type: "subagent.updated" as const,
+          threadId,
+          id: EventId.make(`event:report:${key}`),
+          occurredAt: now,
+          payload: {
+            id: NodeId.make(`node:report:${key}`),
             threadId,
-            id: EventId.make("event:report:fenced"),
-            occurredAt: now,
-            payload: {
-              id: NodeId.make("node:report:fenced"),
-              threadId,
-              runId: asked.id,
-              parentNodeId: asked.rootNodeId!,
-              origin: "provider_native",
-              createdBy: "agent",
-              driver: ProviderDriverKind.make("claudeAgent"),
-              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-              providerThreadId: null,
-              childThreadId: null,
-              nativeTaskRef: null,
-              prompt: "FENCED_TASK: list scholarships",
-              title: "Scholarships",
-              model: null,
-              status: "completed",
-              result: report,
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-            },
+            runId: asked.id,
+            parentNodeId: asked.rootNodeId!,
+            origin: "provider_native" as const,
+            createdBy: "agent" as const,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+            providerThreadId: null,
+            childThreadId: null,
+            nativeTaskRef: null,
+            prompt,
+            title: key,
+            model: null,
+            status: "completed" as const,
+            result,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
           },
-        ],
+        })),
       });
       yield* a.handoff.start({ threadId, environmentId: box.environmentId });
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
@@ -859,7 +865,10 @@ it.live("a subagent report cut short on the move does not leave a code fence ope
         message.text.includes("Task: FENCED_TASK: list scholarships"),
       )!.text;
       // Every opened fence is closed, so the rest of the note does not render as code.
-      expect((note.match(/^```/gm) ?? []).length % 2).toBe(0);
+      const fences = (text: string) => (text.match(/^```/gm) ?? []).length;
+      expect(fences(note) % 2).toBe(0);
+      // A task that opens with a fenced example and is cut inside it leaves its report as text.
+      expect(fences(note.slice(0, note.indexOf("Report was successful."))) % 2).toBe(0);
       expect(note).toContain("[Shortened]");
     }),
   ).pipe(Effect.provide(layerTestHost)),

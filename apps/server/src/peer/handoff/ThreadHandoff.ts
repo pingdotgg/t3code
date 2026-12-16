@@ -455,7 +455,7 @@ const make = Effect.gen(function* () {
         budget > 0
           ? [
               `## ${heading}`,
-              `Task: ${shortened(task, 2_000)}`,
+              shortened(`Task: ${task}`, 2_006),
               ...(where === undefined ? [] : [where]),
               shortened(said, MAX_SUBAGENT_REPORT_CHARS),
             ].join("\n\n")
