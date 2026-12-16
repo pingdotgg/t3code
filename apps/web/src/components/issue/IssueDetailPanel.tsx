@@ -709,7 +709,7 @@ export function IssueDetailPanel({
             <span className="flex-1" />
             {stateControl}
             <IssueThreadLinks
-              key={`${environmentId}:${detail.url}`}
+              key={`${environmentId}:${detail.projectId}:${detail.url}`}
               environmentId={environmentId}
               reference={{ ...reference, host: reference.host ?? detail.host }}
               issue={detail}

@@ -52,6 +52,7 @@ import {
 } from "./ChatView.logic";
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
+import { useT3ProjectFileState } from "../hooks/useT3ProjectFileScripts";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
@@ -2390,9 +2391,8 @@ export default function ChatView(props: ChatViewProps) {
   const visiblePullRequestCount = visiblePullRequests.length;
   const pullRequestsSurfaceAvailable =
     isServerThread && supportsThreadPullRequests && visiblePullRequestCount > 0;
-  const linkedItemsSurfaceAvailable =
-    pullRequestsSurfaceAvailable ||
-    (isServerThread && (activeThreadShell?.issues?.length ?? 0) > 0);
+  const hasLinkedIssue = isServerThread && (activeThreadShell?.issues?.length ?? 0) > 0;
+  const linkedItemsSurfaceAvailable = pullRequestsSurfaceAvailable || hasLinkedIssue;
   const { eligible: projectedSubagents, rolledBackOnlyChildThreadIds } =
     partitionProjectionSubagents(serverProjection);
   const pendingSubagentTasks = (activeThreadShell?.pendingBackgroundTasks ?? []).flatMap((task) =>
@@ -2707,8 +2707,20 @@ export default function ChatView(props: ChatViewProps) {
       setPendingServerThreadBranchEntry({ threadId: pendingBranchThreadId, branch });
     }
   };
+  const issueThreadDefault =
+    canOverrideServerThreadEnvMode && hasLinkedIssue
+      ? activeProjectSettings.settings.defaultThreadEnvMode
+      : undefined;
+  const issueProjectFile = useT3ProjectFileState(
+    environmentId,
+    issueThreadDefault === null ? (activeProject?.workspaceRoot ?? null) : null,
+  );
   const envMode: DraftThreadEnvMode = canOverrideServerThreadEnvMode
-    ? (pendingServerThreadEnvMode ?? draftThread?.envMode ?? derivedEnvMode)
+    ? (pendingServerThreadEnvMode ??
+      draftThread?.envMode ??
+      issueThreadDefault ??
+      issueProjectFile.file?.defaultThreadEnvMode ??
+      derivedEnvMode)
     : derivedEnvMode;
   const activeThreadBranch =
     canOverrideServerThreadEnvMode && pendingServerThreadBranchEntryForThread !== null

@@ -91,7 +91,7 @@ export function IssueThreadLinks({
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const changeLink = async (threadId: ThreadId, remove: boolean) => {
-    if (pending) return;
+    if (pending) return false;
     setPending(true);
     const result = await (remove
       ? unlink({ environmentId, input: { threadId, ...key } })
@@ -117,10 +117,11 @@ export function IssueThreadLinks({
           m(msg("The server refused it.")),
         ),
       });
-      return;
+      return false;
     }
     if (listsThreads) appAtomRegistry.refresh(relationsAtom);
     setPickerOpen(false);
+    return true;
   };
 
   const { available, creating, create } = useCreateIssueThread(environmentId, issue, (threadId) =>

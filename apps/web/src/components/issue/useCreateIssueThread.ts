@@ -21,7 +21,7 @@ import { toastManager } from "../ui/toast";
 export function useCreateIssueThread(
   environmentId: EnvironmentId,
   issue: IssueDetail,
-  linkIssue: (threadId: ThreadId) => Promise<void>,
+  linkIssue: (threadId: ThreadId) => Promise<boolean>,
 ) {
   const gt = useGT();
   const m = useMessages();
@@ -29,9 +29,10 @@ export function useCreateIssueThread(
   const projectRef = scopeProjectRef(environmentId, issue.projectId);
   const project = useProject(projectRef);
   const [creating, setCreating] = useState(false);
+  const [unlinkedThreadId, setUnlinkedThreadId] = useState<ThreadId | null>(null);
   const createThread = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
 
-  const createAndOpen = async () => {
+  const createEmptyThread = async () => {
     if (!project) return;
     const settings = readEnvironment(environmentId)?.serverConfig?.settings;
     const providers = readEnvironmentProviders(environmentId) ?? [];
@@ -67,7 +68,17 @@ export function useCreateIssueThread(
       },
     });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-    await linkIssue(threadId);
+    return threadId;
+  };
+
+  const createAndOpen = async () => {
+    const threadId = unlinkedThreadId ?? (await createEmptyThread());
+    if (!threadId) return;
+    if (!(await linkIssue(threadId))) {
+      setUnlinkedThreadId(threadId);
+      return;
+    }
+    setUnlinkedThreadId(null);
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
