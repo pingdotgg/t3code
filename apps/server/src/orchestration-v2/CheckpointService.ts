@@ -624,6 +624,22 @@ export const layer: Layer.Layer<
       return yield* captureScopeBaselineLocked(input);
     });
 
+    // Threads starting together share a folder's status: a read that began after a caller asked
+    // tells it no less than its own would. Callers hold the folder's workspace lock.
+    let cleanHeadReadSequence = 0;
+    const cleanHeadReads = new Map<
+      string,
+      { readonly sequence: number; readonly cleanHead: string | null }
+    >();
+    const resolveCleanHeadSince = Effect.fnUntraced(function* (cwd: string, askedAt: number) {
+      const last = cleanHeadReads.get(cwd);
+      if (last !== undefined && last.sequence > askedAt) return last.cleanHead;
+      const sequence = ++cleanHeadReadSequence;
+      const cleanHead = yield* checkpointStore.resolveCleanHead(cwd);
+      cleanHeadReads.set(cwd, { sequence, cleanHead });
+      return cleanHead;
+    });
+
     // A clean repository is only noted, which costs one status. One with uncommitted work is
     // snapshotted now, before the turn can change it.
     const noteRepositoryBaseline = (input: {
@@ -631,31 +647,34 @@ export const layer: Layer.Layer<
       readonly ordinalWithinScope: number;
       readonly excludePaths: ReadonlyArray<string> | undefined;
     }) =>
-      withWorkspaceLock(
-        input.scope.cwd,
-        Effect.gen(function* () {
-          const { cwd, id } = input.scope;
-          // Usually the state its last run ended with, so most turns start without asking Git.
-          if (repositoryStates.get(id)?.ordinal === input.ordinalWithinScope) return;
-          const cleanHead = yield* checkpointStore.resolveCleanHead(cwd);
-          if (cleanHead === null) {
-            const checkpointRef = yield* checkpointRefFor({
-              scopeId: id,
-              ordinalWithinScope: input.ordinalWithinScope,
-            });
-            if (yield* FiberMap.has(preparations, cwd)) return;
-            if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
-              yield* checkpointStore.captureCheckpoint({
-                cwd,
-                checkpointRef,
-                ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+      Effect.suspend(() => {
+        const askedAt = cleanHeadReadSequence;
+        return withWorkspaceLock(
+          input.scope.cwd,
+          Effect.gen(function* () {
+            const { cwd, id } = input.scope;
+            // Usually the state its last run ended with, so most turns start without asking Git.
+            if (repositoryStates.get(id)?.ordinal === input.ordinalWithinScope) return;
+            const cleanHead = yield* resolveCleanHeadSince(cwd, askedAt);
+            if (cleanHead === null) {
+              const checkpointRef = yield* checkpointRefFor({
+                scopeId: id,
+                ordinalWithinScope: input.ordinalWithinScope,
               });
-              yield* Cache.invalidate(preparationAttempts, cwd);
+              if (yield* FiberMap.has(preparations, cwd)) return;
+              if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
+                yield* checkpointStore.captureCheckpoint({
+                  cwd,
+                  checkpointRef,
+                  ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+                });
+                yield* Cache.invalidate(preparationAttempts, cwd);
+              }
             }
-          }
-          yield* noteRepositoryState(id, { ordinal: input.ordinalWithinScope, cleanHead });
-        }),
-      );
+            yield* noteRepositoryState(id, { ordinal: input.ordinalWithinScope, cleanHead });
+          }),
+        );
+      });
 
     const materializeBaselineCheckpoint: CheckpointServiceV2Shape["materializeBaselineCheckpoint"] =
       (input) =>
