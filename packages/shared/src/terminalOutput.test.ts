@@ -54,6 +54,7 @@ describe("appendTerminalOutput", () => {
 
   it("repeats the previous character a bounded number of times", () => {
     expect(feed(["=\u001b[9b|进\u001b[2b"]).text).toBe("==========|进进进");
+    expect(feed(["e\u0301\u001b[2b|ab\u001b[C\u001b[2b"]).text).toBe("e\u0301e\u0301e\u0301|ab");
     expect(feed(["a\u001b[999999999b"], 8).text).toBe("aaaaaaaa");
   });
 

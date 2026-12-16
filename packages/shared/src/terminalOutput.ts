@@ -681,10 +681,14 @@ class Terminal {
         // Rows count from the top of the window: there is no fixed screen height.
         return this.moveTo(count - 1, Math.max(1, numbers[1] || 1) - 1);
       case "b": {
-        // REP repeats the character left of the cursor, capped at maxChars like ICH.
-        const before = sliceLine(this.lines[this.row]!, Math.max(0, this.col - 2), this.col);
-        const character = [...before.map((run) => run.text).join("")].at(-1);
-        if (character !== undefined) this.write(character.repeat(Math.min(count, this.maxChars)));
+        // REP repeats the cell left of the cursor (two columns for a wide glyph), capped at maxChars like ICH.
+        const cell = (start: number) =>
+          sliceLine(this.lines[this.row]!, Math.max(0, start), this.col)
+            .map((run) => run.text)
+            .join("");
+        const wide = cell(this.col - 2);
+        const character = wide !== "" && characterWidth(wide) === 2 ? wide : cell(this.col - 1);
+        if (character !== "") this.write(character.repeat(Math.min(count, this.maxChars)));
         return;
       }
       case "X": {
