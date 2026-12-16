@@ -439,7 +439,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         AND ${
           lane === undefined
             ? sql`1 = 1`
-            : sql`candidate.effect_type IN ${sql.in(EFFECT_TYPES_BY_LANE[lane])}`
+            : lane === "housekeeping"
+              ? // Also claims types this build does not know (after a downgrade) so they fail as unreadable.
+                sql`candidate.effect_type NOT IN ${sql.in(
+                  EFFECT_LANES.filter((other) => other !== lane).flatMap(
+                    (other) => EFFECT_TYPES_BY_LANE[other],
+                  ),
+                )}`
+              : sql`candidate.effect_type IN ${sql.in(EFFECT_TYPES_BY_LANE[lane])}`
         }
         AND NOT EXISTS (
           SELECT 1

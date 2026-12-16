@@ -260,6 +260,29 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
     }),
   );
 
+  it.effect("fails an effect type this build does not know from the housekeeping lane", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT INTO orchestration_v2_effect_outbox (
+          effect_id, command_id, thread_id, effect_type, payload_json, status,
+          available_at, created_at, updated_at
+        )
+        VALUES ('effect:unknown-type', 'command:unknown-type', 'thread:unknown-type',
+          'future.effect', '{"type":"future.effect"}', 'pending', ${now}, ${now}, ${now})
+      `;
+      assert.isTrue(
+        Option.isNone(yield* outbox.claimNext({ workerId: "unknown-type", lane: "housekeeping" })),
+      );
+      const [row] = yield* sql<{ readonly status: string }>`
+        SELECT status FROM orchestration_v2_effect_outbox WHERE effect_id = 'effect:unknown-type'
+      `;
+      assert.equal(row?.status, "failed");
+    }).pipe(Effect.provide(layerIsolatedOutbox)),
+  );
+
   it.effect("prunes settled effects past retention in batches and keeps the rest", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
