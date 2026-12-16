@@ -14255,5 +14255,6 @@
     "”."
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
-  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet."
+  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet.",
+  "3b84ab16e97d274c": "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it."
 }

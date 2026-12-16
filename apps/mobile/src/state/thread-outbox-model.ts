@@ -30,6 +30,7 @@ import * as Schema from "effect/Schema";
 import { normalizeQueuedCodexEffort } from "@t3tools/shared/model";
 
 export {
+  queuedThreadMessageSuperseded,
   resolveThreadOutboxDeliveryAction,
   shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
@@ -219,6 +220,17 @@ export function resolveThreadOutboxDispatchStep(input: {
   readonly fileAttachments: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
   readonly serverConfig: { readonly maxFileUploadBytes: number | undefined } | null;
 }): ThreadOutboxDispatchStep {
+  if (input.deliveryAction === "restore") {
+    return {
+      step: "restore",
+      reason: (m) =>
+        m(
+          msg(
+            "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it.",
+          ),
+        ),
+    };
+  }
   if (input.deliveryAction !== "send") {
     return { step: input.deliveryAction };
   }

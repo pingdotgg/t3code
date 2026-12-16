@@ -174,9 +174,9 @@ vi.mock("./use-composer-drafts", async () => {
     replaceComposerDraftAttachments: vi.fn(),
     scheduleUnusedComposerAttachmentCleanup: vi.fn(),
     setFreshSessionPending: vi.fn(),
-    undoComposerDraftMerge: vi.fn(),
+    undoComposerDraftMerge: vi.fn(async () => {}),
     updateComposerDraftSettings: vi.fn(),
-    waitForComposerDraftsLoaded: vi.fn(),
+    waitForComposerDraftsLoaded: vi.fn(async () => {}),
   };
 });
 
@@ -440,6 +440,36 @@ describe("queued task operation access", () => {
     expect(state.prepare).toHaveBeenCalledOnce();
     expect(state.start).toHaveBeenCalledOnce();
     expect(remaining()).toEqual([]);
+  });
+});
+
+describe("superseded queued messages", () => {
+  it("restores a queued message instead of sending it when a newer message already landed", async () => {
+    setOperateGrant("secondary", true);
+    // The message was queued at 00:00; a user message authored from another client landed at 01:00.
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, latestUserAuthoredMessageAt: "2026-09-05T01:00:00.000Z" },
+    ]);
+    await state.manager.enqueue(message());
+    await runDrain();
+
+    expect(state.start).not.toHaveBeenCalled();
+    expect(state.prepare).not.toHaveBeenCalled();
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toBe("Keep this draft separate\nKeep this queued");
+  });
+
+  it("still sends when the newest user message is the queued one itself", async () => {
+    setOperateGrant("secondary", true);
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, latestUserAuthoredMessageAt: "2026-09-05T00:00:00.000Z" },
+    ]);
+    await state.manager.enqueue(message());
+    await runDrain();
+
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toBe("Keep this draft separate");
   });
 });
 

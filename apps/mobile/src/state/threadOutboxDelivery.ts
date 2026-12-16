@@ -71,6 +71,7 @@ import {
 import { removeThreadOutboxMessage } from "./thread-outbox-removal";
 import {
   isQueuedThreadCreationSendable,
+  queuedThreadMessageSuperseded,
   resolveThreadOutboxDeliveryAction,
   resolveThreadOutboxDispatchStep,
   resolveThreadOutboxFailureAction,
@@ -196,6 +197,19 @@ function findThread(
   return threads.find(
     (candidate) =>
       candidate.environmentId === message.environmentId && candidate.id === message.threadId,
+  );
+}
+
+function queuedMessageSuperseded(
+  message: QueuedThreadMessage,
+  thread: EnvironmentThreadShell | undefined,
+): boolean {
+  return (
+    thread !== undefined &&
+    queuedThreadMessageSuperseded({
+      createdAt: message.createdAt,
+      latestUserMessageAt: thread.latestUserAuthoredMessageAt ?? thread.latestUserMessageAt,
+    })
   );
 }
 
@@ -995,6 +1009,22 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    // A newer message may have landed while settings and attachments were in flight.
+    const liveThread =
+      findThread(
+        appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+        persistedMessage,
+      ) ?? thread;
+    if (queuedMessageSuperseded(persistedMessage, liveThread)) {
+      return yield* restoreQueuedMessage(
+        persistedMessage,
+        m(
+          msg(
+            "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it.",
+          ),
+        ),
+      );
+    }
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -1389,6 +1419,9 @@ export function createThreadOutboxDelivery(): {
       shellStatus,
       environmentConnected: environment?.connectionState === "connected",
       ...(familyRead === undefined ? {} : { familyRead }),
+      ...(creation === undefined && queuedMessageSuperseded(nextQueuedMessage, thread)
+        ? { superseded: true }
+        : {}),
     });
     if (
       deliveryAction === "wait" &&
@@ -1478,6 +1511,9 @@ export function createThreadOutboxDelivery(): {
           threadExists: liveThread !== undefined && !resendLaunch,
           shellStatus,
           environmentConnected: environment?.connectionState === "connected",
+          ...(creation === undefined && queuedMessageSuperseded(nextQueuedMessage, liveThread)
+            ? { superseded: true }
+            : {}),
         });
         if (liveDeliveryAction !== "send") return;
       }

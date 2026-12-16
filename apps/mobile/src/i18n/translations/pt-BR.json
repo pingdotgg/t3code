@@ -14386,5 +14386,6 @@
     "”."
   ],
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
-  "184a922d82984a2b": "Essas instruções da habilidade deixariam a mensagem longa demais para enviar. Encurte o rascunho ou escolha uma habilidade mais curta."
+  "184a922d82984a2b": "Essas instruções da habilidade deixariam a mensagem longa demais para enviar. Encurte o rascunho ou escolha uma habilidade mais curta.",
+  "3b84ab16e97d274c": "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it."
 }

@@ -21,7 +21,21 @@ export function threadOutboxRetryDelayMs(attempt: number): number {
   return Math.min(1_000 * 2 ** Math.max(0, attempt - 1), THREAD_OUTBOX_MAX_RETRY_DELAY_MS);
 }
 
-export type ThreadOutboxDeliveryAction = "wait" | "remove" | "send";
+export type ThreadOutboxDeliveryAction = "wait" | "remove" | "send" | "restore";
+
+/** True when a user-authored message landed after this one was queued, so sending it now would be out of context. */
+export function queuedThreadMessageSuperseded(input: {
+  readonly createdAt: string;
+  /** The shell's newest user-authored message time; callers fall back to `latestUserMessageAt` on older servers. */
+  readonly latestUserMessageAt: string | null | undefined;
+}): boolean {
+  if (!input.latestUserMessageAt) {
+    return false;
+  }
+  const latest = Date.parse(input.latestUserMessageAt);
+  const queued = Date.parse(input.createdAt);
+  return Number.isFinite(latest) && Number.isFinite(queued) && latest > queued;
+}
 
 export function resolveThreadOutboxDeliveryAction(input: {
   readonly isCreation: boolean;
@@ -33,6 +47,11 @@ export function resolveThreadOutboxDeliveryAction(input: {
    * only a settled family read without the row is.
    */
   readonly familyRead?: ThreadFamilyRead;
+  /**
+   * An existing-thread message a newer user-authored message has superseded (see
+   * `queuedThreadMessageSuperseded`). Only trusted from a live shell, below.
+   */
+  readonly superseded?: boolean;
 }): ThreadOutboxDeliveryAction {
   if (input.isCreation) {
     if (input.threadExists) {
@@ -47,7 +66,11 @@ export function resolveThreadOutboxDeliveryAction(input: {
       ? "remove"
       : "wait";
   }
-  return input.environmentConnected ? "send" : "wait";
+  // An unsynchronized shell can hide the message that superseded this one, as it hides creations.
+  if (!input.environmentConnected || input.shellStatus !== "live") {
+    return "wait";
+  }
+  return input.superseded ? "restore" : "send";
 }
 
 function errorMessage(error: unknown): string | null {
