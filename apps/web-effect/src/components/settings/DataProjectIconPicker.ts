@@ -128,6 +128,20 @@ export const DataProjectIconPicker = DataProjectIconPickerDef.make({
     const monogram = draftMonogram(draft);
     const validMonogram = isValidProjectMonogram(monogram);
     const icons = filterLucideIconNames(draft.query);
+    // apps/web's onEnter: Enter in the letters or custom emoji field saves, in the dialog only;
+    // an inline picker's host decides what Enter does.
+    const enterSaves = ({
+      key,
+      composing,
+      repeat,
+    }: {
+      readonly key: string;
+      readonly composing: boolean;
+      readonly repeat: boolean;
+    }) =>
+      h.props.inline !== true && key === "Enter" && !composing && !repeat
+        ? DataProjectIconPickerMessage.PressedSave()
+        : undefined;
     const popular = draft.query.trim() === "";
     const matches = popular ? icons.slice(0, POPULAR_ICON_COUNT) : icons;
     // Without a search, the picked and saved icons stay in view even when they aren't popular.
@@ -227,7 +241,8 @@ export const DataProjectIconPicker = DataProjectIconPickerDef.make({
                 })
                   .attr("id", "project-monogram")
                   .attr("aria-describedby", "project-monogram-hint")
-                  .attr("autocomplete", "off"),
+                  .attr("autocomplete", "off")
+                  .on("keydown", enterSaves, { preventDefault: true }),
                 h.p
                   .attr("id", "project-monogram-hint")
                   .class("text-xs text-muted-foreground")
@@ -261,7 +276,8 @@ export const DataProjectIconPicker = DataProjectIconPickerDef.make({
                   onUpdate: (value) => DataProjectIconPickerMessage.UpdatedCustomEmoji({ value }),
                 })
                   .attr("aria-label", m(msg("Custom emoji")))
-                  .attr("placeholder", m(msg("Paste an emoji"))),
+                  .attr("placeholder", m(msg("Paste an emoji")))
+                  .on("keydown", enterSaves, { preventDefault: true }),
               ),
             ],
     ];

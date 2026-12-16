@@ -29,3 +29,30 @@ it.effect("an inline icon picker draws in place and reports each draft, as Edit 
     });
   }).pipe(Effect.provide(LayersFixtures.makeTest())),
 );
+
+it.effect("Enter in the letters or custom emoji field saves the icon, as apps/web (#56374)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(DataProjectIconPicker), {
+      projectName: "Launch",
+      current: null,
+    });
+    yield* play.click(HtmlLocator.role("button", { name: "Monogram" }));
+    yield* play.type(HtmlLocator.label("Letters"), "LA");
+    yield* play.keydown(HtmlLocator.label("Letters"), "Enter");
+    const picked = play.root.emitted.at(-1);
+    assert.strictEqual(picked?._tag, "Picked");
+    assert.deepInclude(picked?._tag === "Picked" ? picked.icon : null, {
+      kind: "monogram",
+      text: "LA",
+    });
+
+    yield* play.click(HtmlLocator.role("button", { name: "Emoji" }));
+    yield* play.type(HtmlLocator.label("Custom emoji"), "🦊");
+    yield* play.keydown(HtmlLocator.label("Custom emoji"), "Enter");
+    const emoji = play.root.emitted.at(-1);
+    assert.deepInclude(emoji?._tag === "Picked" ? emoji.icon : null, {
+      kind: "emoji",
+      emoji: "🦊",
+    });
+  }).pipe(Effect.provide(LayersFixtures.makeTest())),
+);
