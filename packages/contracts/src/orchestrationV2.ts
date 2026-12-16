@@ -13,6 +13,7 @@ import {
   AgentFeedbackRequestStatus,
   AgentFeedbackTrace,
 } from "./agentFeedback.ts";
+import { CoordinatorRolloverNotice } from "./coordinatorRollover.ts";
 import {
   GitRefName,
   CheckpointId,
@@ -151,6 +152,8 @@ export const OrchestrationV2DelegatedFrom = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
   title: Schema.String,
+  /** Initiator project ID, when present, so the remote side can link back to its Hub. */
+  projectId: Schema.optional(ProjectId),
 });
 export type OrchestrationV2DelegatedFrom = typeof OrchestrationV2DelegatedFrom.Type;
 
@@ -799,6 +802,13 @@ export function parseGoalCommand(message: {
   }
 }
 
+/** True for server-initiated background idle compactions that skip silently if the thread turns busy. */
+export function isBackgroundIdleCompaction(
+  reason: OrchestrationV2IdleCompaction | undefined,
+): boolean {
+  return reason === "beforeCacheExpires" || reason === "idleThreshold";
+}
+
 /** Why T3 Code sent this `/compact` on its own, or undefined for one someone asked for. */
 export function idleCompactionOf(
   message: CompactionMessageFields,
@@ -892,6 +902,7 @@ export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
     baseRef: GitRefName,
     branch: Schema.optional(GitRefName),
     startFromOrigin: Schema.optional(Schema.Boolean),
+    repositoryRoot: Schema.optional(TrimmedNonEmptyString),
     repositories: Schema.optional(
       Schema.Array(Schema.Struct({ path: TrimmedNonEmptyString }))
         .check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX))
@@ -1130,6 +1141,22 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
+export const OrchestrationV2IsolationFallbackCandidate = Schema.Struct({
+  name: Schema.String,
+  path: Schema.String,
+});
+export type OrchestrationV2IsolationFallbackCandidate =
+  typeof OrchestrationV2IsolationFallbackCandidate.Type;
+
+export const OrchestrationV2IsolationFallback = Schema.Struct({
+  requested: Schema.Literal("worktree"),
+  applied: Schema.Literal("shared"),
+  reason: Schema.String,
+  suggestion: Schema.optional(Schema.Literals(["ask-user-init-git", "specify-workspace-folder"])),
+  candidates: Schema.optional(Schema.Array(OrchestrationV2IsolationFallbackCandidate)),
+});
+export type OrchestrationV2IsolationFallback = typeof OrchestrationV2IsolationFallback.Type;
+
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
   threadId: ThreadId,
@@ -1148,6 +1175,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   model: Schema.NullOr(Schema.String),
   modelSelection: Schema.optional(ModelSelection),
   executedModel: Schema.optional(Schema.String),
+  isolationFallback: Schema.optional(OrchestrationV2IsolationFallback),
   completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // The run whose unfinished task was cancelled, committed with its Stop.
@@ -1338,6 +1366,21 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   ),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** ACP instruction state already delivered to this native session so clean resume avoids resending. */
+  acpDeliveredInstructionState: Schema.optional(
+    Schema.Struct({
+      interactionMode: ProviderInteractionMode,
+      hasT3Mcp: Schema.Boolean,
+      hasDeviceTools: Schema.Boolean,
+      hasBrowserTools: Schema.Boolean,
+      toolExposure: Schema.optional(Schema.Literals(["deferred", "deferred-proxy"])),
+      templateDigest: Schema.optional(TrimmedNonEmptyString),
+    }),
+  ),
+  /** SHA-256 base64url digest of `<runtime_info>` already delivered to this ACP session. */
+  acpDeliveredRuntimeInstructionsDigest: Schema.optional(TrimmedNonEmptyString),
+  /** MCP app notes already in the ACP session's history: note key to a SHA-256 digest of its text. */
+  acpDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
 export type OrchestrationV2ProviderThreadNativeMetadata =
   typeof OrchestrationV2ProviderThreadNativeMetadata.Type;
@@ -1650,7 +1693,11 @@ export const OrchestrationV2Notification = Schema.Struct({
 export type OrchestrationV2Notification = typeof OrchestrationV2Notification.Type;
 
 /** Why T3 Code compacted a thread on its own, on the `/compact` it sent. */
-export const OrchestrationV2IdleCompaction = Schema.Literals(["beforeCacheExpires", "onReturn"]);
+export const OrchestrationV2IdleCompaction = Schema.Literals([
+  "beforeCacheExpires",
+  "idleThreshold",
+  "onReturn",
+]);
 export type OrchestrationV2IdleCompaction = typeof OrchestrationV2IdleCompaction.Type;
 
 export const OrchestrationV2ConversationMessage = Schema.Struct({
@@ -4019,6 +4066,8 @@ export const OrchestrationV2Command = Schema.Union([
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     /** Start a new provider session without the thread's earlier context. Never steers. */
     freshContext: Schema.optional(Schema.Boolean),
+    /** Server-computed Coordinator rolling-session notice emitted alongside freshContext. */
+    coordinatorRollover: Schema.optional(CoordinatorRolloverNotice),
     /** Asks the run for a result as data matching this JSON Schema. Never steers. */
     outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
     commandId: CommandId,
@@ -4205,6 +4254,7 @@ export const OrchestrationV2Command = Schema.Union([
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+    isolationFallback: Schema.optional(OrchestrationV2IsolationFallback),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     createdAt: Schema.optional(Schema.DateTimeUtc),

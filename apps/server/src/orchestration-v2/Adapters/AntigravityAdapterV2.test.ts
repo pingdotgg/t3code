@@ -264,6 +264,7 @@ describe("AntigravityAdapterV2 compaction", () => {
         });
         const compactThread = session.compactThread;
         assert.isDefined(compactThread);
+        assert.isDefined(session.canCompactThread);
         assert.equal(session.providerSession.capabilities.turns.supportsNativeGoals, nativeGoals);
         assert.equal((yield* adapter.getCapabilities()).turns.supportsNativeGoals, nativeGoals);
         const providerThread = yield* session.ensureThread({
@@ -271,6 +272,7 @@ describe("AntigravityAdapterV2 compaction", () => {
           modelSelection,
           runtimePolicy,
         });
+        assert.equal(yield* session.canCompactThread!(providerThread), compact);
         const turnInput = makeTurnInput({
           threadId,
           providerThread,

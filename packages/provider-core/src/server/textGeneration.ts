@@ -121,10 +121,35 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface CoordinatorSummaryMemoryCandidate {
+  readonly category: "decision" | "convention" | "context";
+  readonly title: string;
+  readonly content: string;
+}
+
+export interface CoordinatorSummaryGenerationInput {
+  readonly cwd: string;
+  readonly prompt: string;
+  readonly modelSelection: ModelSelection;
+  readonly projectId?: ProjectId | null | undefined;
+}
+
+export interface CoordinatorSummaryGenerationResult {
+  readonly summaryText: string;
+  readonly openItems: ReadonlyArray<string>;
+  readonly keyDecisions: ReadonlyArray<string>;
+  readonly userPreferences: ReadonlyArray<string>;
+  readonly memoryCandidates: ReadonlyArray<CoordinatorSummaryMemoryCandidate>;
+}
+
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;
+
+  readonly generateCoordinatorSummary: (
+    input: CoordinatorSummaryGenerationInput,
+  ) => Effect.Effect<CoordinatorSummaryGenerationResult, TextGenerationError>;
 
   readonly generateCommitMessage: (
     input: CommitMessageGenerationInput,

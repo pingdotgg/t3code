@@ -25,12 +25,14 @@ import { msg } from "gt-i18n";
 /** The working row while T3 Code's own compaction runs. */
 export const IDLE_COMPACTING_LABELS = {
   beforeCacheExpires: msg("Compacting before the cache expires…"),
+  idleThreshold: msg("Compacting idle thread…"),
   onReturn: msg("Compacting…"),
 } satisfies Record<OrchestrationV2IdleCompaction, string>;
 
 /** Leads the finished compaction's token counts, in place of "Context compacted". */
 export const IDLE_COMPACTION_TITLES = {
   beforeCacheExpires: msg("Auto-compacted before cache expiry"),
+  idleThreshold: msg("Auto-compacted while idle"),
   onReturn: msg("Context compacted before sending"),
 } satisfies Record<OrchestrationV2IdleCompaction, string>;
 

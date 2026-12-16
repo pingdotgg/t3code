@@ -274,12 +274,13 @@ export function LinkedThreadPane(props: {
   readonly surface: LinkedThreadSurface;
   /** Whether the tab is showing. */
   readonly visible: boolean;
+  readonly hideHeader?: boolean;
   readonly onBackToSubagents?: (() => void) | undefined;
   readonly onOpenInMainView?: (() => void) | undefined;
   readonly onClose?: (() => void) | undefined;
 }) {
   const renderHeader =
-    props.onBackToSubagents || props.onOpenInMainView
+    !props.hideHeader && (props.onBackToSubagents || props.onOpenInMainView)
       ? (title: string) => (
           <SubagentPaneHeader
             title={title}

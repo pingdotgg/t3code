@@ -409,6 +409,7 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    peerLinkWakeCommands: peerLinkWakeCommandsPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -607,6 +608,20 @@ export function applyServerSettingsPatch(
       : {}),
     ...(patch.fallbackModelSelection !== undefined
       ? { fallbackModelSelection: patch.fallbackModelSelection }
+      : {}),
+    ...(patch.defaultDelegateModelSelection !== undefined
+      ? { defaultDelegateModelSelection: patch.defaultDelegateModelSelection }
+      : {}),
+    ...(patch.defaultDelegateEnvironment !== undefined
+      ? { defaultDelegateEnvironment: patch.defaultDelegateEnvironment }
+      : {}),
+    ...(peerLinkWakeCommandsPatch !== undefined
+      ? {
+          peerLinkWakeCommands: mergeSettingsEntries(
+            current.peerLinkWakeCommands,
+            peerLinkWakeCommandsPatch,
+          ),
+        }
       : {}),
     ...(patch.speechPostProcessingModelSelection !== undefined
       ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }

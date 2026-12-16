@@ -98,6 +98,8 @@ import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
+import { coordinatorRowRuntime } from "../coordinator/coordinatorHub.logic";
+import { useCoordinatorHubStore } from "../coordinator/coordinatorHubStore";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
   hasUnseenCompletion,
@@ -919,7 +921,23 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     : null;
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
-  const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  const boundCoordinator = useCoordinatorHubStore(
+    (state) =>
+      thread.runtime?.status === "idle" &&
+      Object.values(state.coordinatorByProjectKey).some(
+        (binding) =>
+          binding.environmentId === thread.environmentId && binding.threadId === thread.id,
+      ),
+  );
+  const status = resolveThreadListRowStatus({
+    ...thread,
+    lastVisitedAt,
+    runtime: coordinatorRowRuntime(
+      thread,
+      boundCoordinator,
+      props.providerEntryByInstanceId.get(thread.modelSelection.instanceId),
+    ),
+  });
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
   const isWoke =

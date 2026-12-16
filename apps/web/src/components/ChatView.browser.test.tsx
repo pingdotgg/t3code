@@ -1,3 +1,4 @@
+import { useCoordinatorHubStore } from "./coordinator/coordinatorHubStore";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@t3tools/contracts";
@@ -15,12 +16,13 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
@@ -848,6 +850,138 @@ it("pastes oversized local files as path chips in full access and keeps the limi
   await expect
     .element(page.getByRole("button", { name: "Preview /tmp/Fight Night Round 3 (USA).7z" }))
     .not.toBeInTheDocument();
+});
+
+it("toggles a regular project without creating a Coordinator", async () => {
+  const worker = threadWithHistory("regular-project", 1);
+  using _environment = installFakeEnvironment([worker]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    boringSidebarEnabled: true,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const path = `/${ENVIRONMENT_ID}/${worker.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const folder = page
+    .getByTestId("sidebar-project-folder")
+    .getByRole("button", { name: "render", exact: true });
+  await expect.element(folder).toBeVisible();
+  const expanded = folder.element().getAttribute("aria-expanded");
+  await folder.click();
+  await expect
+    .element(folder)
+    .toHaveAttribute("aria-expanded", expanded === "true" ? "false" : "true");
+  expect(router.state.location.pathname).toBe(path);
+  expect(dispatchedCommands().some((command) => command.type === "thread.create")).toBe(false);
+});
+
+it.each([true, false])(
+  "enters the Coordinator from the project row (existing %s)",
+  async (existing) => {
+    const worker = threadWithHistory("normal-worker", 1);
+    const lead = { ...threadWithHistory("project-lead", 1), title: "[Coordinator] render" };
+    const key = `${ENVIRONMENT_ID}:/workspace/render`;
+    using cleanup = new DisposableStack();
+    cleanup.defer(() => useCoordinatorHubStore.getState().clearProjectCoordinator(key));
+    if (!existing)
+      useCoordinatorHubStore
+        .getState()
+        .setProjectCoordinator(key, scopeThreadRef(ENVIRONMENT_ID, lead.id));
+    const modelSelection = { instanceId: CODEX_PROVIDER.instanceId, model: "gpt-5.5" };
+    using _environment = installFakeEnvironment(existing ? [worker, lead] : [worker], {
+      settings: {
+        projectSettingsOverrides: { [PROJECT_ID]: { defaultModelSelection: modelSelection } },
+      },
+      acceptCommands: true,
+      holdCommand: (command) => command.type === "thread.create",
+    });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    await page.viewport(1400, 900);
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${worker.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    const folder = page.getByTestId("sidebar-project-folder");
+    await expect.element(folder).toBeVisible();
+    expect(document.querySelector(`[data-sidebar-row="${ENVIRONMENT_ID}:${lead.id}"]`)).toBeNull();
+    const toggle = folder.getByRole("button", { name: /^(Expand|Collapse) render/ });
+    const expanded = toggle.element().getAttribute("aria-expanded");
+    await toggle.click();
+    await expect
+      .element(toggle)
+      .toHaveAttribute("aria-expanded", expanded === "true" ? "false" : "true");
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${worker.id}`);
+    await folder.getByText("render").click();
+    await expect.element(page.getByTestId("project-coordinator-hub")).toBeVisible();
+    if (existing) {
+      await expect.element(page.getByText("project-lead: question 0")).toBeVisible();
+      expect(dispatchedCommands().some((command) => command.type === "thread.create")).toBe(false);
+    } else {
+      await folder.getByText("render").click();
+      await vi.waitFor(() =>
+        expect(dispatchedCommands().filter((command) => command.type === "thread.create")).toEqual([
+          expect.objectContaining({ projectId: PROJECT_ID, title: lead.title, modelSelection }),
+        ]),
+      );
+      await rejectPendingCommand("Test complete");
+    }
+  },
+);
+
+it("opens and dismisses host files in the Coordinator Hub without leaving the board", async () => {
+  const history = threadWithHistory("host-file", 1);
+  const path = "C:/Users/test/AppData/Local/Temp/coordinator-smoke.md";
+  const thread = {
+    ...history,
+    title: "[Coordinator] render",
+    items: history.items.map((item) =>
+      item.type === "assistant_message"
+        ? { ...item, text: `[Smoke checklist](${path}) [Line seven](${path}:7)` }
+        : item,
+    ),
+  };
+  using _read = answerRpc(
+    WS_METHODS.projectsReadFile,
+    ({ relativePath }: { relativePath: string }) =>
+      Effect.succeed({ relativePath, contents: "Smoke passed", byteLength: 12, truncated: false }),
+  );
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const projectKey = encodeURIComponent(`${ENVIRONMENT_ID}:/workspace/render`);
+  const route = `/coordinator/${projectKey}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [route] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await page.getByText("Smoke checklist").click();
+  await expect.element(page.getByText("Smoke passed")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect
+    .element(page.getByRole("dialog", { name: "Workspace panel" }))
+    .not.toBeInTheDocument();
+  await page.getByText("Line seven").click();
+  await expect.element(page.getByText("Smoke passed")).toBeVisible();
+  const panel = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    scopeThreadRef(ENVIRONMENT_ID, thread.id),
+  );
+  expect(panel.surfaces.find((surface) => surface.id === panel.activeSurfaceId)).toMatchObject({
+    kind: "file",
+    relativePath: path,
+    revealLine: 7,
+  });
+  await expect.element(page.getByTestId("project-coordinator-hub")).toBeInTheDocument();
 });
 
 it("opening the right panel keeps the chat on screen", async () => {

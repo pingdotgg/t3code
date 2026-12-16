@@ -44,7 +44,10 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
-  onToggle: (group: SidebarProjectSnapshot) => void;
+  isCoordinatorHubActive?: boolean;
+  coordinatorAttention: "attention" | "failed" | null;
+  onToggle?: (group: SidebarProjectSnapshot) => void;
+  onOpenCoordinatorHub?: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
   onContextMenu: (
     group: SidebarProjectSnapshot,
@@ -54,11 +57,17 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { group, collapsed, hiddenThreads } = props;
+  const {
+    group,
+    collapsed,
+    hiddenThreads,
+    isCoordinatorHubActive = false,
+    onOpenCoordinatorHub,
+  } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const hasHiddenThreads = hiddenThreads.length > 0;
-  const dot = hasHiddenThreads
+  const folderDot = hasHiddenThreads
     ? resolveSidebarFolderDot(
         hiddenThreads.map((thread) => ({
           ...thread,
@@ -71,6 +80,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         })),
       )
     : null;
+  const dot = folderDot === "attention" ? folderDot : (props.coordinatorAttention ?? folderDot);
   const hasCount = collapsed && hiddenThreads.length > 0;
   return (
     <li
@@ -81,8 +91,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         type="button"
         data-sidebar-row={rowId}
         data-project-folder={group.projectKey}
-        aria-expanded={!collapsed}
-        onClick={() => props.onToggle(group)}
+        aria-expanded={onOpenCoordinatorHub ? undefined : !collapsed}
+        aria-current={isCoordinatorHubActive ? "page" : undefined}
+        onClick={() =>
+          onOpenCoordinatorHub ? onOpenCoordinatorHub(group) : props.onToggle?.(group)
+        }
         onContextMenu={(event) => {
           event.preventDefault();
           props.onContextMenu(
@@ -91,7 +104,13 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             contextMenuSourceOf(event),
           );
         }}
-        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70"
+        className={cn(
+          "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70",
+          onOpenCoordinatorHub && props.onToggle && "pr-8",
+          !props.onToggle && "pr-8",
+          isCoordinatorHubActive &&
+            "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70",
+        )}
       >
         <ProjectFavicon
           project={group}
@@ -112,7 +131,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         {/* Widens to the new-thread button while it shows; empty, it also gives back its flex gap. */}
         <span
           className={cn(
-            "flex min-w-0 shrink-0 justify-end group-hover/project-folder:min-w-4 group-has-[[data-sidebar-action-for]:focus]/project-folder:min-w-4 pointer-coarse:min-w-4",
+            "flex min-w-0 shrink-0 justify-end group-hover/project-folder:min-w-6 group-has-[[data-sidebar-action-for]:focus]/project-folder:min-w-6 pointer-coarse:min-w-6",
             !hasCount &&
               "-ml-2.5 group-hover/project-folder:ml-0 group-has-[[data-sidebar-action-for]:focus]/project-folder:ml-0 pointer-coarse:ml-0",
           )}
@@ -123,16 +142,44 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             </span>
           ) : null}
         </span>
-        <ChevronDownIcon
-          aria-hidden
-          className={cn(
-            "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
-            collapsed && "-rotate-90",
-          )}
-        />
+        {onOpenCoordinatorHub ? null : (
+          <ChevronDownIcon
+            aria-hidden
+            className={cn(
+              "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
+              collapsed && "-rotate-90",
+            )}
+          />
+        )}
       </button>
+      {onOpenCoordinatorHub && props.onToggle ? (
+        <span className="absolute inset-y-0 right-1 flex items-center">
+          <Button
+            data-sidebar-action-for={rowId}
+            size="icon-micro"
+            variant="ghost-muted"
+            aria-expanded={!collapsed}
+            aria-label={
+              collapsed
+                ? gt`Expand ${{ project: group.displayName }}`
+                : gt`Collapse ${{ project: group.displayName }}`
+            }
+            onClick={() => props.onToggle?.(group)}
+          >
+            <ChevronDownIcon
+              aria-hidden
+              className={cn("size-3 transition-transform", collapsed && "-rotate-90")}
+            />
+          </Button>
+        </span>
+      ) : null}
       {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
-      <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
+      <span
+        className={cn(
+          "absolute inset-y-0 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100",
+          props.onToggle ? "right-6" : "right-1",
+        )}
+      >
         <SharedTooltipTrigger
           render={
             <Button

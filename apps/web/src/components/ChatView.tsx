@@ -2,6 +2,7 @@ import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import { ChildThreadUserInputs, type ChildPendingThreadSource } from "./chat/ChildThreadUserInputs";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -37,6 +38,16 @@ import {
   reconcileOptimisticUserMessages,
 } from "./chat/optimisticUserMessages";
 import { useTimelineRewind } from "./chat/useTimelineRewind";
+import {
+  backgroundTasksForBanner,
+  isCoordinatorThreadTitle,
+  resolveCoordinatorHubRouteForThread,
+} from "./coordinator/coordinatorHub.logic";
+import {
+  bindAndOpenCoordinatorHub,
+  buildCoordinatorHubProjectGroups,
+} from "./coordinator/coordinatorNavigation";
+import { useCoordinatorHubStore } from "./coordinator/coordinatorHubStore";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
@@ -212,7 +223,7 @@ import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
-import { PopoverCreateHandle } from "./ui/popover";
+import { Popover, PopoverCreateHandle, PopoverPopup } from "./ui/popover";
 import {
   selectThreadPanelOpen,
   selectThreadRightPanelState,
@@ -263,6 +274,7 @@ import {
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { useThreadPopoutStore } from "~/threadPopoutStore";
 import {
+  deriveProviderEntriesByEnvironment,
   NO_PROVIDER_MODEL_SELECTION,
   providerInstanceEntriesFor,
   resolveProjectDefaultProviderModelSelection,
@@ -327,6 +339,7 @@ import {
   resolveThreadDetailRef,
   useEnvironmentSupportsServerBrowser,
   useProject,
+  useProjects,
   useQuietThreadProjection,
   useThreadUpdatedAt,
   useThreadLastVisitedAt,
@@ -379,6 +392,13 @@ import {
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
+import {
+  ThreadDetailsContext,
+  ThreadDetailsUsage,
+  type ThreadDetailsUsageInput,
+} from "./chat/ThreadDetailsUsage";
+import { usageLimitInstances } from "./chat/ThreadDetailsUsage.logic";
+import { resolveThreadDetailsVisibility } from "./chat/threadDetailsItems";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
   offersWorkspaceModes,
@@ -502,6 +522,14 @@ type ChatViewProps =
       forceExpandedMobileComposer?: boolean;
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
       embedded?: SideChatParentPanel;
+      embeddedPanelSheet?: boolean;
+      workerBoardVisible?: boolean;
+      extraBubbledThreads?: ReadonlyArray<ChildPendingThreadSource>;
+      onInspectChildThread?: (threadRef: ScopedThreadRef) => void;
+      embeddedUsage?: {
+        readonly handle: ReturnType<typeof PopoverCreateHandle>;
+        readonly workers: ReadonlyMap<string, string | null>;
+      };
       routeKind: "server";
       draftId?: never;
     }
@@ -515,6 +543,55 @@ type ChatViewProps =
       routeKind: "draft";
       draftId: DraftId;
     };
+
+function EmbeddedUsage({
+  environmentId,
+  usage,
+  workers,
+}: {
+  environmentId: EnvironmentId;
+  usage: ThreadDetailsUsageInput;
+  workers: ReadonlyMap<string, string | null>;
+}) {
+  const gt = useGT();
+  const visible = useClientSettings(resolveThreadDetailsVisibility);
+  // The Hub has its own explicit trigger, independent of the optional thread details block.
+  const instances = usageLimitInstances(
+    usage.providers,
+    usage.sources,
+    usage.providerInstanceId,
+    workers,
+  );
+  return (
+    <>
+      {instances.length === 0 ? (
+        <div className="px-4 py-3 text-xs text-muted-foreground">{gt`Unavailable`}</div>
+      ) : null}
+      {instances.map(({ instanceId, displayName }) => (
+        <ThreadDetailsUsage
+          key={instanceId}
+          environmentId={environmentId}
+          providers={usage.providers}
+          sources={usage.sources}
+          providerInstanceId={instanceId}
+          model={
+            instanceId === usage.providerInstanceId
+              ? usage.model
+              : (workers.get(instanceId) ?? null)
+          }
+          instanceLabel={
+            displayName && displayName !== instanceId
+              ? displayName + " (" + instanceId + ")"
+              : instanceId
+          }
+        />
+      ))}
+      {visible.context && usage.contextWindow ? (
+        <ThreadDetailsContext usage={usage.contextWindow} />
+      ) : null}
+    </>
+  );
+}
 
 const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
 
@@ -594,6 +671,9 @@ export default function ChatView(props: ChatViewProps) {
     embedded: parentPanel,
   } = props;
   const embedded = parentPanel !== undefined;
+  const embeddedPanelSheet = embedded && props.embeddedPanelSheet === true;
+  const extraBubbledThreads = routeKind === "server" ? props.extraBubbledThreads : undefined;
+  const onInspectChildThread = routeKind === "server" ? props.onInspectChildThread : undefined;
   const view = useOwnerWindow();
   // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
   // only the main window's chat follows the app's route and takes app-wide actions.
@@ -1125,6 +1205,28 @@ export default function ChatView(props: ChatViewProps) {
       ? scopeThreadRef(activeThread.environmentId, activeThread.lineage.parentThreadId)
       : null;
   const sideChatParent = useQuietThreadShell(sideChatParentRef);
+  const needsCoordinatorParentResolution =
+    parentSubagentThreadRef !== null || delegatedFromRef !== null;
+  const allProjectsForCoordinator = useProjects();
+  const coordinatorGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const coordinatorBindings = useCoordinatorHubStore((state) => state.coordinatorByProjectKey);
+  const coordinatorProjectGroups = needsCoordinatorParentResolution
+    ? buildCoordinatorHubProjectGroups(
+        allProjectsForCoordinator,
+        coordinatorGroupingSettings,
+        primaryEnvironment?.environmentId ?? null,
+      )
+    : [];
+  const coordinatorProviderEntriesByEnvironment = needsCoordinatorParentResolution
+    ? deriveProviderEntriesByEnvironment(
+        [...providersByEnvironment.entries()].map(([envId, providers]) => {
+          const envSettings = environmentById.get(envId)?.serverConfig?.settings;
+          return envSettings === undefined
+            ? ([envId, providers] as const)
+            : ([envId, providers, envSettings] as const);
+        }),
+      )
+    : undefined;
   const parentThreadLink = (() => {
     if (sideChatParentRef !== null) {
       const title = sideChatParent?.title ?? gt`Parent thread`;
@@ -1150,9 +1252,28 @@ export default function ChatView(props: ChatViewProps) {
       ) {
         return { title };
       }
+      const localCoordinatorHubRoute = resolveCoordinatorHubRouteForThread({
+        threadRef: parentSubagentThreadRef,
+        threadShell: parentSubagentThread,
+        providerEntriesByEnvironment: coordinatorProviderEntriesByEnvironment,
+        projectGroups: coordinatorProjectGroups,
+        bindings: coordinatorBindings,
+      });
       return {
         title,
+        ...(localCoordinatorHubRoute !== null
+          ? {
+              relation: {
+                label: gt`Dispatched by Coordinator`,
+                actionLabel: gt`Open Coordinator`,
+              },
+            }
+          : {}),
         open: (): void => {
+          if (localCoordinatorHubRoute !== null) {
+            bindAndOpenCoordinatorHub(navigate, localCoordinatorHubRoute);
+            return;
+          }
           void navigate({
             to: "/$environmentId/$threadId",
             params: buildThreadRouteParams(
@@ -1182,14 +1303,37 @@ export default function ChatView(props: ChatViewProps) {
     }
     if (delegatedFrom === null || delegatedFromRef === null) return null;
     const parentRef = delegatedFromRef;
+    const delegatedTitle = delegatedFromThread?.title ?? delegatedFrom.title;
+    const remoteCoordinatorHubRoute = resolveCoordinatorHubRouteForThread({
+      threadRef: parentRef,
+      threadShell: delegatedFromThread,
+      delegatedFrom,
+      providerEntriesByEnvironment: coordinatorProviderEntriesByEnvironment,
+      projectGroups: coordinatorProjectGroups,
+      bindings: coordinatorBindings,
+    });
+    const isRemoteCoordinator =
+      remoteCoordinatorHubRoute !== null || isCoordinatorThreadTitle(delegatedTitle);
     return {
-      title: delegatedFromThread?.title ?? delegatedFrom.title,
+      title: delegatedTitle,
       environmentLabel: delegatedFromEnvironment?.label ?? activeThread?.linkOrigin?.label ?? "",
+      ...(isRemoteCoordinator
+        ? {
+            relation: {
+              label: gt`Dispatched by Coordinator`,
+              actionLabel: gt`Open Coordinator`,
+            },
+          }
+        : {}),
       // Only an environment this client is connected to can open the parent.
       ...(delegatedFromEnvironment === null
         ? {}
         : {
             open: (): void => {
+              if (remoteCoordinatorHubRoute !== null) {
+                bindAndOpenCoordinatorHub(navigate, remoteCoordinatorHubRoute);
+                return;
+              }
               void navigate({
                 to: "/$environmentId/$threadId",
                 params: buildThreadRouteParams(parentRef),
@@ -1328,7 +1472,8 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelState = poppedOut
     ? withoutConversationSurfaces(storedRightPanelState)
     : storedRightPanelState;
-  const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
+  const shouldUsePlanSidebarSheet =
+    embeddedPanelSheet || (prefersPlanSidebarSheet && rightPanelState.maximized !== true);
   const activeRightPanelSurface = rightPanelState.isOpen
     ? (rightPanelState.surfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ??
       null)
@@ -1453,8 +1598,8 @@ export default function ChatView(props: ChatViewProps) {
   const handleOpenDraftProjectSettings = () => {
     if (!activeDraftLogicalProjectKey) return;
     void navigate({
-      to: "/projects/$projectKey",
-      params: { projectKey: activeDraftLogicalProjectKey },
+      to: "/settings/projects",
+      search: { project: activeDraftLogicalProjectKey, machine: undefined },
     });
   };
   const handleOpenDraftProjectSettingsStable = useStableCallback(handleOpenDraftProjectSettings);
@@ -2908,7 +3053,10 @@ export default function ChatView(props: ChatViewProps) {
     isWorking,
     // A waiting run is checkpoint drain; Stop there reaches its background work.
     runIsLive: (isWorking && activeRuntime?.status !== "waiting") || phase === "connecting",
-    pendingBackgroundTasks,
+    pendingBackgroundTasks: backgroundTasksForBanner(
+      pendingBackgroundTasks,
+      props.routeKind === "server" && props.workerBoardVisible === true,
+    ),
     turnItems: serverProjection?.turnItems ?? EMPTY_TURN_ITEMS,
     activePendingApproval,
     activePendingUserInput,
@@ -3981,6 +4129,13 @@ export default function ChatView(props: ChatViewProps) {
     worktreePath: detailsWorktreePath,
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
+  const threadUsage = {
+    providerInstanceId: activeProviderInstanceId,
+    model: activeUsageModel,
+    providers: providerStatuses,
+    sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
+    contextWindow: activeContextWindow,
+  };
 
   const content = (
     <div
@@ -4006,6 +4161,17 @@ export default function ChatView(props: ChatViewProps) {
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
+        {props.embedded && props.embeddedUsage ? (
+          <Popover handle={props.embeddedUsage.handle}>
+            <PopoverPopup align="end" width="md" padding="none" aria-label={gt`Usage limits`}>
+              <EmbeddedUsage
+                environmentId={environmentId}
+                usage={threadUsage}
+                workers={props.embeddedUsage.workers}
+              />
+            </PopoverPopup>
+          </Popover>
+        ) : null}
         {embedded ? null : (
           <header
             ref={threadPanelPopoverAnchorRef}
@@ -4282,7 +4448,16 @@ export default function ChatView(props: ChatViewProps) {
                         : undefined
                     }
                   >
-                    <ChildThreadApprovals threadRef={activeThreadRef} />
+                    <ChildThreadApprovals
+                      threadRef={activeThreadRef}
+                      extraPendingThreads={extraBubbledThreads}
+                      onInspectThread={onInspectChildThread}
+                    />
+                    <ChildThreadUserInputs
+                      threadRef={activeThreadRef}
+                      extraPendingThreads={extraBubbledThreads}
+                      onInspectThread={onInspectChildThread}
+                    />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -4663,13 +4838,7 @@ export default function ChatView(props: ChatViewProps) {
                   onAddProjectScript={saveProjectScriptStable}
                   onUpdateProjectScript={updateProjectScriptStable}
                   onDeleteProjectScript={deleteProjectScriptStable}
-                  usage={{
-                    providerInstanceId: activeProviderInstanceId,
-                    model: activeUsageModel,
-                    providers: providerStatuses,
-                    sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
-                    contextWindow: activeContextWindow,
-                  }}
+                  usage={threadUsage}
                   taskList={detailsTaskList}
                 />
 
@@ -4704,7 +4873,7 @@ export default function ChatView(props: ChatViewProps) {
         ) : null}
       </div>
 
-      {rightPanelPresent && activeThreadRef && !embedded ? (
+      {rightPanelPresent && activeThreadRef && (!embedded || embeddedPanelSheet) ? (
         <ChatRightPanel
           ref={rightPanelTabsRef}
           sheet={shouldUsePlanSidebarSheet}
@@ -4717,7 +4886,14 @@ export default function ChatView(props: ChatViewProps) {
           getShortcutContext={getShortcutContextStable}
           maximized={rightPanelMaximized}
           layoutControls={
-            rightPanelOpen ? (
+            rightPanelOpen && embeddedPanelSheet ? (
+              <PanelLayoutControls
+                {...panelToggleControlProps}
+                showThreadPanelControl={false}
+                showTerminalControl={false}
+                rightPanelShortcutLabel={null}
+              />
+            ) : rightPanelOpen ? (
               <div className="mr-px flex items-center gap-1">
                 <RightPanelMaximizeControl
                   maximized={rightPanelMaximized}

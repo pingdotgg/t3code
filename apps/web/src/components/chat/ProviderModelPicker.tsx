@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { T, useGT, plural, part } from "gt-react";
+import { CheckIcon } from "lucide-react";
 import {
   createContext,
   memo,
@@ -22,7 +23,11 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
-import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
+import {
+  retainedModelWhileProviderLocked,
+  triggerProviderModelPickerHeaderAction,
+  type ProviderModelPickerHeaderAction,
+} from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
@@ -130,6 +135,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
    */
   effortColumn?: ReactNode;
   footer?: ReactNode;
+  /** Optional top-of-popover choice (e.g. "Inherit parent model"); closes the popover on click. */
+  headerAction?: ProviderModelPickerHeaderAction;
 }) {
   const composerFloatingLayerProps = useComposerMenuProps();
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
@@ -491,6 +498,32 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         padding="none"
         touchBackdrop
       >
+        {props.headerAction ? (
+          <div className="border-b border-border/70 p-1.5">
+            <button
+              type="button"
+              data-model-picker-header-action="true"
+              aria-pressed={props.headerAction.selected}
+              disabled={props.disabled}
+              onClick={() => {
+                triggerProviderModelPickerHeaderAction(props.headerAction, props.disabled, () =>
+                  setIsMenuOpen(false),
+                );
+              }}
+              className={cn(
+                "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+                props.headerAction.selected
+                  ? "bg-accent/70 text-foreground"
+                  : "text-muted-foreground",
+              )}
+            >
+              <span className="min-w-0 truncate">{props.headerAction.label}</span>
+              {props.headerAction.selected ? (
+                <CheckIcon aria-hidden className="size-3.5 shrink-0 text-foreground" />
+              ) : null}
+            </button>
+          </div>
+        ) : null}
         {props.effortColumn ? (
           <DockedPickerContext value={{ modelLabel: triggerTitle }}>
             <div className="flex max-h-(--available-height) flex-col">

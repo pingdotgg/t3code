@@ -372,12 +372,18 @@ export function planScopedSettingsPatch(
                   isPlainObject(value) &&
                   isPlainObject(base) &&
                   (key === "defaultModelSelection" ||
+                    key === "defaultDelegateModelSelection" ||
                     key === "sourceControlWriterModelSelection" ||
                     key === "reviewGuideModelSelection" ||
                     key === "textGenerationModelSelection") &&
                   (value.instanceId !== undefined || value.model !== undefined)
                 ) {
                   next[key] = { instanceId: base.instanceId, model: base.model, ...value };
+                  continue;
+                }
+                // Replacing defaultDelegateEnvironment without projectId must drop any inherited projectId.
+                if (key === "defaultDelegateEnvironment") {
+                  next[key] = value;
                   continue;
                 }
                 next[key] =

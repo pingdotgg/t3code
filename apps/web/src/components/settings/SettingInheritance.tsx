@@ -72,13 +72,17 @@ function formatValue(
         ? resolve(msg("Never"))
         : key === "defaultModelSelection"
           ? resolve(msg("Automatic"))
-          : key === "sourceControlWriterModelSelection"
-            ? resolve(msg("Text generation model"))
-            : key === "reviewGuideModelSelection"
-              ? resolve(msg("Source control writer model"))
-              : key === "defaultThreadEnvMode" || key === "worktreeSubmodules"
-                ? resolve(msg("Inherit"))
-                : resolve(msg("Not set"));
+          : key === "defaultDelegateModelSelection"
+            ? resolve(msg("Inherit parent model"))
+            : key === "defaultDelegateEnvironment"
+              ? resolve(msg("This environment"))
+              : key === "sourceControlWriterModelSelection"
+                ? resolve(msg("Text generation model"))
+                : key === "reviewGuideModelSelection"
+                  ? resolve(msg("Source control writer model"))
+                  : key === "defaultThreadEnvMode" || key === "worktreeSubmodules"
+                    ? resolve(msg("Inherit"))
+                    : resolve(msg("Not set"));
   }
   if (typeof value === "boolean") {
     return value
@@ -133,6 +137,13 @@ function formatValue(
       return label ? resolve(label) : value.profile;
     }
     if ("model" in value && typeof value.model === "string") return value.model;
+    if (
+      key === "defaultDelegateEnvironment" &&
+      "environmentId" in value &&
+      typeof value.environmentId === "string"
+    ) {
+      return value.environmentId;
+    }
     if ("mode" in value && typeof value.mode === "string") {
       if (key === "worktreeCleanup") {
         return value.mode === "off"

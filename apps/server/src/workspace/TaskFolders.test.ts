@@ -1425,3 +1425,94 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       }),
     ),
 );
+
+it.live(
+  "removes a tracked-folder worktree when called with the project root and refuses unrelated cwds",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
+        const plainRoot = path.join(tmp, "plain-project");
+        yield* fileSystem.makeDirectory(plainRoot, { recursive: true });
+        const trackedRepo = yield* repository("repos/tracked-git");
+        const unrelatedRepo = yield* repository("repos/unrelated-git");
+        state.workspaceRoot = plainRoot;
+        state.trackedFolders = tracked(trackedRepo);
+
+        const taskFolders = yield* TaskFolders.TaskFolders;
+
+        // 1. Registered tracked-folder worktree survives untracking and refuses unrelated cwd.
+        const recordedCheckout = path.join(tmp, "wt-recorded");
+        yield* run(
+          trackedRepo,
+          "worktree",
+          "add",
+          "-q",
+          "-b",
+          "feature/recorded",
+          recordedCheckout,
+        );
+        yield* taskFolders.registerWorktreeRepository({
+          worktreePath: recordedCheckout,
+          projectId,
+          projectRoot: plainRoot,
+          repositoryPath: trackedRepo,
+        });
+        state.trackedFolders = [];
+
+        const refused = yield* taskFolders
+          .removeWorktree({
+            cwd: unrelatedRepo,
+            path: recordedCheckout,
+            force: true,
+            projectCommands: "permitted",
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused._tag, "GitCommandError");
+        assert.isTrue(yield* fileSystem.exists(recordedCheckout));
+        assert.isNotNull(yield* taskFolders.findWorktreeRepository(recordedCheckout));
+
+        yield* taskFolders.removeWorktree({
+          cwd: plainRoot,
+          path: recordedCheckout,
+          force: true,
+          projectCommands: "permitted",
+        });
+        assert.isFalse(yield* fileSystem.exists(recordedCheckout));
+        assert.equal(yield* worktreeCount(trackedRepo), 1);
+        assert.isNull(yield* taskFolders.findWorktreeRepository(recordedCheckout));
+
+        // 2. Recorded owner still prunes an already-deleted worktree when root is non-git.
+        const goneCheckout = path.join(tmp, "wt-gone");
+        yield* run(trackedRepo, "worktree", "add", "-q", "-b", "feature/gone", goneCheckout);
+        yield* taskFolders.registerWorktreeRepository({
+          worktreePath: goneCheckout,
+          projectId,
+          projectRoot: plainRoot,
+          repositoryPath: trackedRepo,
+        });
+        yield* fileSystem.remove(goneCheckout, { recursive: true });
+        yield* taskFolders.removeWorktree({
+          cwd: plainRoot,
+          path: goneCheckout,
+          force: true,
+          projectCommands: "permitted",
+        });
+        assert.equal(yield* worktreeCount(trackedRepo), 1);
+        assert.isNull(yield* taskFolders.findWorktreeRepository(goneCheckout));
+
+        // 3. Unrecorded pre-existing tracked-folder worktree falls back to project tracked folders.
+        state.trackedFolders = tracked(trackedRepo);
+        const legacyCheckout = path.join(tmp, "wt-legacy");
+        yield* run(trackedRepo, "worktree", "add", "-q", "-b", "feature/legacy", legacyCheckout);
+        yield* taskFolders.removeWorktree({
+          cwd: plainRoot,
+          path: legacyCheckout,
+          force: true,
+          projectCommands: "permitted",
+        });
+        assert.isFalse(yield* fileSystem.exists(legacyCheckout));
+        assert.equal(yield* worktreeCount(trackedRepo), 1);
+      }),
+    ),
+);

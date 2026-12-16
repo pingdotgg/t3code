@@ -362,6 +362,20 @@ const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
   },
   {
+    id: "default-delegate-model",
+    title: msg("Default delegate model"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("delegate subagent worker target provider reasoning effort")],
+  },
+  {
+    id: "default-delegate-environment",
+    title: msg("Default delegate environment"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("delegate subagent worker target linked environment remote project")],
+  },
+  {
     id: "default-permissions",
     title: msg("Permissions"),
     to: "/settings/threads",
@@ -807,6 +821,15 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/providers",
     scope: "environment-defaults",
     searchTerms: [msg("claude context compaction idle cache tokens usage summary resume")],
+  },
+  {
+    id: "coordinator-rollover",
+    title: msg("Coordinator rolling sessions"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [
+      msg("coordinator compact rollover cache ttl rolling summary fresh session tokens"),
+    ],
   },
   {
     id: "auto-settle-merged-threads",

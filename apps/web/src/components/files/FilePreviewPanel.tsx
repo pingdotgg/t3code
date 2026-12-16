@@ -196,6 +196,7 @@ interface FilePreviewPanelProps {
   onPendingChange: (relativePath: string, pending: boolean) => void;
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
+  defaultExplorerOpen?: boolean;
 }
 
 const MermaidFilePreview = lazy(() =>
@@ -1498,6 +1499,7 @@ function FilePreviewPanelContent({
   onPendingChange,
   selectedFilePending,
   workspaceMutationId,
+  defaultExplorerOpen,
 }: FilePreviewPanelProps) {
   const handlePendingChange = useStableCallback((path: string, pending: boolean) => {
     if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
@@ -1589,7 +1591,10 @@ function FilePreviewPanelContent({
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
-  const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
+  const persistExplorerOpen = defaultExplorerOpen === undefined;
+  const [explorerOpen, setExplorerOpen] = useState(() =>
+    defaultExplorerOpen !== undefined ? defaultExplorerOpen : initialExplorerOpen(),
+  );
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
@@ -1839,10 +1844,12 @@ function FilePreviewPanelContent({
   const toggleExplorer = () => {
     setExplorerOpen((current) => {
       const next = !current;
-      try {
-        setLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, next, Schema.Boolean);
-      } catch (error) {
-        console.error(error);
+      if (persistExplorerOpen) {
+        try {
+          setLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, next, Schema.Boolean);
+        } catch (error) {
+          console.error(error);
+        }
       }
       return next;
     });

@@ -1,4 +1,9 @@
 import { ReadAloudPreference, ReadAloudSettings } from "./readAloud.ts";
+import {
+  CoordinatorRolloverSettings,
+  CoordinatorRolloverSettingsPatch,
+  DEFAULT_COORDINATOR_ROLLOVER_SETTINGS,
+} from "./coordinatorRollover.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -1246,9 +1251,17 @@ export const WorktreeCleanup = Schema.NullOr(
 );
 export type WorktreeCleanup = typeof WorktreeCleanup.Type;
 
+export const DefaultDelegateEnvironment = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: Schema.optionalKey(ProjectId),
+});
+export type DefaultDelegateEnvironment = typeof DefaultDelegateEnvironment.Type;
+
 export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "worktreeCleanup",
   "defaultModelSelection",
+  "defaultDelegateModelSelection",
+  "defaultDelegateEnvironment",
   "defaultRuntimeMode",
   "defaultThreadEnvMode",
   "newWorktreesStartFromOrigin",
@@ -1274,6 +1287,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "continueThreadsAfterServerUpdate",
   "responseStreamingMode",
   "speechProjectCustomWords",
+  "coordinatorRollover",
   "mcpServers",
   "disabledSkills",
 ] as const;
@@ -1289,6 +1303,8 @@ export type ProjectProviderInstanceOverride = typeof ProjectProviderInstanceOver
 export const ProjectSettingsOverrides = Schema.Struct({
   worktreeCleanup: Schema.optionalKey(WorktreeCleanup),
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  defaultDelegateModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  defaultDelegateEnvironment: Schema.optionalKey(Schema.NullOr(DefaultDelegateEnvironment)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   defaultThreadEnvMode: Schema.optionalKey(ThreadEnvMode),
   newWorktreesStartFromOrigin: Schema.optionalKey(Schema.Boolean),
@@ -1314,6 +1330,7 @@ export const ProjectSettingsOverrides = Schema.Struct({
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
+  coordinatorRollover: Schema.optionalKey(CoordinatorRolloverSettings),
   providerInstances: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, ProjectProviderInstanceOverride),
   ),
@@ -1343,6 +1360,8 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
   }[ProjectScopedServerSettingKey]
 >([
   "defaultModelSelection",
+  "defaultDelegateModelSelection",
+  "defaultDelegateEnvironment",
   "sourceControlWriterModelSelection",
   "reviewGuideModelSelection",
   "pullRequestMergeMethod",
@@ -1451,6 +1470,15 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+export const DEFAULT_PEER_LINK_WAKE_TIMEOUT_SECONDS = 90;
+export const PeerLinkWakeConfig = Schema.Struct({
+  command: TrimmedNonEmptyString,
+  timeoutSeconds: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 600 })),
+  ),
+});
+export type PeerLinkWakeConfig = typeof PeerLinkWakeConfig.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1526,6 +1554,15 @@ export const ServerSettings = Schema.Struct({
   fallbackModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  defaultDelegateModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  defaultDelegateEnvironment: Schema.NullOr(DefaultDelegateEnvironment).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  peerLinkWakeCommands: Schema.Record(EnvironmentId, PeerLinkWakeConfig).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   defaultRuntimeMode: RuntimeMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_RUNTIME_MODE)),
   ),
@@ -1593,6 +1630,10 @@ export const ServerSettings = Schema.Struct({
   /** Beta: harnesses compact a thread's context beside the turn. Codex threads follow a change at their next turn. */
   backgroundCompactionEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  /** Rolling session management for long-lived Coordinator threads. */
+  coordinatorRollover: CoordinatorRolloverSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_COORDINATOR_ROLLOVER_SETTINGS)),
   ),
   /** Beta: agents reach HTTP MCP servers T3 signed in to through T3, which adds the sign-in. */
   mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -1765,6 +1806,7 @@ const SPARSE_NESTED_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "cloudSpeechCredentials",
   "observability",
   "sourceControlWritingStyle",
+  "coordinatorRollover",
 ]);
 
 const LEGACY_PROJECT_OVERRIDE_KEYS = [
@@ -2061,7 +2103,13 @@ export const resolveTextGenerationSelectionEnabled = (
   textGeneratorForSelection(settings, instanceId)?.enabled ??
   resolveProjectProviderInstanceEnabled(settings, projectId, instanceId);
 
-const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
+const decodeInstanceIdleCompaction = Schema.decodeUnknownOption(
+  Schema.Struct({
+    idleCompaction: InstanceIdleCompaction.pipe(
+      Schema.withDecodingDefault(Effect.succeed("default" as const)),
+    ),
+  }),
+);
 
 type IdleCompactionSettings = Pick<ServerSettings, "compactIdleThreads" | "idleCompaction">;
 
@@ -2103,11 +2151,22 @@ export const resolveIdleCompaction = (
   const instance = Object.hasOwn(settings.providerInstances, instanceId)
     ? settings.providerInstances[instanceId]
     : undefined;
-  const override = decodeClaudeSettings(instance?.config ?? {}).pipe(
+  const override = decodeInstanceIdleCompaction(instance?.config ?? {}).pipe(
     Option.map((config) => config.idleCompaction),
     Option.getOrElse(() => "default" as const),
   );
   return override === "default" ? globalIdleCompaction(settings) : override;
+};
+
+export const resolveCoordinatorRolloverSettings = (
+  settings: Pick<ServerSettings, "coordinatorRollover" | "projectSettingsOverrides">,
+  projectId: ProjectId | null | undefined,
+): CoordinatorRolloverSettings => {
+  const projectOverride =
+    projectId != null && Object.hasOwn(settings.projectSettingsOverrides, projectId)
+      ? settings.projectSettingsOverrides[projectId]?.coordinatorRollover
+      : undefined;
+  return projectOverride ?? settings.coordinatorRollover;
 };
 
 export const ServerSettingsOperation = Schema.Literals([
@@ -2266,6 +2325,11 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  defaultDelegateModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  defaultDelegateEnvironment: Schema.optionalKey(Schema.NullOr(DefaultDelegateEnvironment)),
+  peerLinkWakeCommands: Schema.optionalKey(
+    Schema.Record(EnvironmentId, Schema.NullOr(PeerLinkWakeConfig)),
+  ),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
   projectSettingsOverrides: Schema.optionalKey(
     Schema.Record(
@@ -2304,6 +2368,7 @@ export const ServerSettingsPatch = Schema.Struct({
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
+  coordinatorRollover: Schema.optionalKey(CoordinatorRolloverSettingsPatch),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
   disabledAgentMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -2408,6 +2473,11 @@ function carriesProjectScripts(patch: ServerSettingsPatch): boolean {
   );
 }
 
+/** A linked environment wake command runs on this host when delegating to an unreachable peer. */
+function carriesPeerLinkWakeCommands(patch: ServerSettingsPatch): boolean {
+  return Object.values(patch.peerLinkWakeCommands ?? {}).some((entry) => entry !== null);
+}
+
 export function requiredScopesForServerSettingsPatch(
   patch: ServerSettingsPatch,
 ): ReadonlyArray<AuthEnvironmentScope> {
@@ -2416,7 +2486,11 @@ export function requiredScopesForServerSettingsPatch(
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    if (
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel" ||
+      key === "peerLinkWakeCommands"
+    ) {
       changesAccess = true;
     } else if (
       key === "providers" ||
@@ -2450,8 +2524,10 @@ export function requiredScopesForServerSettingsPatch(
     ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),
     ...(changesProviders ? [AuthProvidersManageScope] : []),
     ...(changesAccess ? [AuthAccessWriteScope] : []),
-    // Saving a script is choosing a command for the host to run, wherever the patch carries it.
-    ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
+    // Saving a script or wake command chooses a command for the host to run, wherever the patch carries it.
+    ...(carriesProjectScripts(patch) || carriesPeerLinkWakeCommands(patch)
+      ? [AuthOrchestrationOperateScope]
+      : []),
   ];
 }
 

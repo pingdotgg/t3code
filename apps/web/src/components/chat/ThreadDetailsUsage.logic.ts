@@ -52,6 +52,30 @@ export function resolveThreadDetailsLimits(
   return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };
 }
 
+/** Keep separate logins on the same driver, including instances backed only by HTTP quotas. */
+export function usageLimitInstances(
+  providers: readonly ServerProvider[],
+  sources: UsageLimitSourceSnapshots,
+  selected: ProviderInstanceId | null,
+  workers: ReadonlyMap<string, string | null>,
+) {
+  const rank = (provider: ServerProvider) =>
+    provider.instanceId === selected ? 0 : workers.has(provider.instanceId) ? 1 : 2;
+  return providers
+    .filter(
+      (provider) =>
+        provider.enabled &&
+        (provider.usageLimits?.windows.length ||
+          provider.usageLimits?.needsUsageAccess ||
+          (provider.usageLimits &&
+            instanceHubs(provider, sources).some((hub) =>
+              hub.accounts.some((account) => limitsNotice(account.usageLimits) === null),
+            )) ||
+          resolveThreadHttpQuotas(provider.instanceId, sources).length > 0),
+    )
+    .sort((a, b) => rank(a) - rank(b));
+}
+
 export function resolveThreadHttpQuotas(
   providerInstanceId: ProviderInstanceId | null,
   sources: UsageLimitSourceSnapshots,

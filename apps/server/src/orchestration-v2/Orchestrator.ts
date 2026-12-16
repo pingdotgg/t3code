@@ -29,6 +29,7 @@ import {
   type ChatAttachment,
   CommandId,
   type GuestMessageId,
+  isBackgroundIdleCompaction,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
   isDelegatedAppThread,
@@ -8217,7 +8218,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The service checked idleness before this command; a run or a delegated result that landed
     // since makes the thread busy, and that turn refreshes the cache anyway.
     if (
-      command.idleCompaction === "beforeCacheExpires" &&
+      isBackgroundIdleCompaction(command.idleCompaction) &&
       (projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.runs.some(
@@ -9607,6 +9608,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(delegatedCompletion === undefined ? {} : { delegatedCompletion }),
         ...(notification === undefined ? {} : { notification }),
       };
+      const baseTurnItemOrdinal = yield* nextTurnItemOrdinal(projection);
+      const rolloverTurnItem: OrchestrationV2TurnItem | null =
+        command.coordinatorRollover === undefined
+          ? null
+          : {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: adapter.driver,
+                nativeItemId: `coordinator-rollover:${runId}`,
+              }),
+              threadId: command.threadId,
+              runId,
+              nodeId: rootNodeId,
+              providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: baseTurnItemOrdinal,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "compaction",
+              driver: adapter.driver,
+              ...(command.coordinatorRollover.summary === undefined
+                ? {}
+                : { summary: command.coordinatorRollover.summary }),
+              ...(command.coordinatorRollover.beforeTokenCount === undefined
+                ? {}
+                : { beforeTokenCount: command.coordinatorRollover.beforeTokenCount }),
+              ...(command.coordinatorRollover.afterTokenCount === undefined
+                ? {}
+                : { afterTokenCount: command.coordinatorRollover.afterTokenCount }),
+            };
       const turnItem: OrchestrationV2TurnItem = {
         createdBy: command.createdBy,
         creationSource: command.creationSource,
@@ -9624,7 +9659,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerTurnId: null,
         nativeItemRef: null,
         parentItemId: null,
-        ordinal: yield* nextTurnItemOrdinal(projection),
+        ordinal: rolloverTurnItem === null ? baseTurnItemOrdinal : baseTurnItemOrdinal + 1,
         status: "completed",
         title: null,
         startedAt: now,
@@ -9743,6 +9778,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: message,
       });
+      if (rolloverTurnItem !== null) {
+        yield* emitEvent({
+          type: "turn-item.updated",
+          threadId: command.threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerInstanceId: modelSelection.instanceId,
+          occurredAt: now,
+          payload: rolloverTurnItem,
+        });
+      }
       yield* emitEvent({
         type: "turn-item.updated",
         threadId: command.threadId,
@@ -11013,6 +11059,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         title: command.title ?? null,
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
+        ...(command.isolationFallback === undefined
+          ? {}
+          : { isolationFallback: command.isolationFallback }),
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
         status: "running",
         result: null,
@@ -11103,6 +11152,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: taskTurnItem,
       });
 
+      const childTaskText =
+        command.isolationFallback === undefined
+          ? command.task
+          : `[Isolation fallback: requested "${command.isolationFallback.requested}", applied "${command.isolationFallback.applied}": ${command.isolationFallback.reason}]\n\n${command.task}`;
       const childMessageCommand = {
         type: "message.dispatch",
         createdBy: command.createdBy,
@@ -11111,7 +11164,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: childThreadId,
         senderThreadId: command.parentThreadId,
         messageId: childMessageId,
-        text: command.task,
+        text: childTaskText,
         attachments: [],
         modelSelection: command.modelSelection,
         dispatchMode:
@@ -11128,6 +11181,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           commandType: command.type,
           cause: `Delegated child thread ${childThreadId} did not create a run.`,
+        });
+      }
+      if (command.isolationFallback !== undefined) {
+        const candidateSuffix =
+          command.isolationFallback.candidates !== undefined &&
+          command.isolationFallback.candidates.length > 0
+            ? ` Candidate Git folders: ${command.isolationFallback.candidates.map((candidate) => `${candidate.name} (${candidate.path})`).join(", ")}.`
+            : "";
+        const suggestionSuffix =
+          command.isolationFallback.suggestion === "ask-user-init-git"
+            ? " Suggested action: ask the user whether to initialize a Git repository (do not run git init automatically)."
+            : command.isolationFallback.suggestion === "specify-workspace-folder"
+              ? " Suggested action: pass `workspaceFolder` on `delegate_task` to isolate a specific Git repository."
+              : "";
+        const fallbackNoticeItem: OrchestrationV2TurnItem = {
+          id: idAllocator.derive.runSignalTurnItem({
+            runId: childRun.id,
+            signal: "isolation-fallback",
+          }),
+          threadId: childThreadId,
+          runId: childRun.id,
+          nodeId: childRun.rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: yield* nextTurnItemOrdinal(childProjection),
+          status: "completed",
+          title: "Worktree isolation fell back to shared",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "system_notice",
+          level: "warning",
+          message: `Requested "${command.isolationFallback.requested}" isolation fell back to "${command.isolationFallback.applied}": ${command.isolationFallback.reason}${candidateSuffix}${suggestionSuffix}`,
+        };
+        yield* emitEvent({
+          type: "turn-item.updated",
+          threadId: childThreadId,
+          runId: childRun.id,
+          ...(childRun.rootNodeId === null ? {} : { nodeId: childRun.rootNodeId }),
+          driver: targetAdapter.driver,
+          providerInstanceId: command.modelSelection.instanceId,
+          occurredAt: now,
+          payload: fallbackNoticeItem,
         });
       }
       const spawnTransferId = yield* mapDispatchError(command)(

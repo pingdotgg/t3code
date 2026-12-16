@@ -39,7 +39,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
@@ -887,6 +887,13 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly compactThread?: (
     input: ProviderAdapterV2TurnInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;
+  /**
+   * Whether `compactThread` can compact this thread in its live runtime (e.g. ACP
+   * `available_commands_update` or handshake capability). Absent means `compactThread !== undefined`.
+   */
+  readonly canCompactThread?: (
+    providerThread: OrchestrationV2ProviderThread,
+  ) => Effect.Effect<boolean>;
   /** A pinned head means rewind on this provider. Others advance it after every turn. */
   readonly compactionRequiresUnpinnedHead?: boolean;
   /**
@@ -996,6 +1003,17 @@ export interface ProviderAdapterV2SessionRuntime {
     input: ProviderAdapterV2ForkThreadInput,
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
 }
+
+/** Resolves whether a live adapter session can compact `providerThread` right now. */
+export const sessionCanCompactThread = (
+  session: Pick<ProviderAdapterV2SessionRuntime, "compactThread" | "canCompactThread">,
+  providerThread: OrchestrationV2ProviderThread,
+): Effect.Effect<boolean> =>
+  session.compactThread === undefined
+    ? Effect.succeed(false)
+    : session.canCompactThread === undefined
+      ? Effect.succeed(true)
+      : session.canCompactThread(providerThread);
 
 export class ProviderAdapterV2 extends Context.Service<
   ProviderAdapterV2,

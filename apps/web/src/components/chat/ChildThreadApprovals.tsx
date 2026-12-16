@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
   fullAccessOverrideExplanation,
@@ -10,15 +15,36 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
+import { ArrowUpRightIcon, ServerIcon } from "lucide-react";
 import { useState } from "react";
+import { useEnvironment } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
-import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
+import {
+  childThreadApprovalsAtom,
+  environmentThreadDetails,
+  threadEnvironment,
+} from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { Button } from "../ui/button";
 import { ApprovalText } from "./ApprovalText";
+import type { ChildPendingThreadSource } from "./ChildThreadUserInputs";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 
-function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
+const EMPTY_EXTRA_PENDING_THREADS: ReadonlyArray<ChildPendingThreadSource> = [];
+
+function ChildApproval({
+  entry,
+  parentEnvironmentId,
+  onInspectThread,
+}: {
+  entry: ChildThreadApproval;
+  parentEnvironmentId: EnvironmentId | null;
+  onInspectThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+}) {
+  const isRemote =
+    parentEnvironmentId !== null && entry.thread.environmentId !== parentEnvironmentId;
+  const remoteEnvironment = useEnvironment(isRemote ? entry.thread.environmentId : null);
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const gt = useGT();
@@ -31,11 +57,27 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
       aria-label={gt`Approval from ${{ title: entry.title }}`}
       className="rounded-lg border border-border bg-background p-3 text-xs"
     >
-      <p className="mb-2 font-medium">
-        <T>
-          Approval needed from <Var>{entry.title}</Var>
-        </T>
-      </p>
+      <div className="mb-2 flex items-center gap-2">
+        <p className="min-w-0 flex-1 truncate font-medium">
+          <T>
+            Approval needed from <Var>{entry.title}</Var>
+          </T>
+        </p>
+        {isRemote ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-info/10 px-1.5 py-0.5 text-3xs font-medium text-info-foreground">
+            <ServerIcon aria-hidden className="size-2.5 shrink-0" />
+            <span className="max-w-24 truncate">
+              {remoteEnvironment?.label ?? entry.thread.environmentId}
+            </span>
+          </span>
+        ) : null}
+        {onInspectThread ? (
+          <Button size="micro" variant="ghost-muted" onClick={() => onInspectThread(entry.thread)}>
+            <T>View thread</T>
+            <ArrowUpRightIcon aria-hidden />
+          </Button>
+        ) : null}
+      </div>
       {approval.pushHooks ? (
         <>
           <p className="mb-1">{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
@@ -93,9 +135,56 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   );
 }
 
-export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef | null }) {
-  const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
+function ExtraThreadApprovalLoader({
+  source,
+  parentEnvironmentId,
+  onInspectThread,
+}: {
+  readonly source: ChildPendingThreadSource;
+  readonly parentEnvironmentId: EnvironmentId | null;
+  readonly onInspectThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+}) {
+  const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(source.thread));
+  const approvals = pending?.approvals ?? [];
   if (approvals.length === 0) return null;
+  return (
+    <>
+      {approvals.map((approval) => (
+        <ChildApproval
+          key={JSON.stringify([
+            source.thread.environmentId,
+            source.thread.threadId,
+            approval.requestId,
+          ])}
+          entry={{
+            thread: source.thread,
+            title: source.title,
+            approval,
+          }}
+          parentEnvironmentId={parentEnvironmentId}
+          onInspectThread={onInspectThread}
+        />
+      ))}
+    </>
+  );
+}
+
+export function ChildThreadApprovals({
+  threadRef,
+  extraPendingThreads = EMPTY_EXTRA_PENDING_THREADS,
+  onInspectThread,
+}: {
+  threadRef: ScopedThreadRef | null;
+  extraPendingThreads?: ReadonlyArray<ChildPendingThreadSource> | undefined;
+  onInspectThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+}) {
+  const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
+  const coveredThreadKeys = new Set(approvals.map((entry) => scopedThreadKey(entry.thread)));
+  const extraApprovalSources = extraPendingThreads.filter(
+    (source) =>
+      source.hasPendingApprovals && !coveredThreadKeys.has(scopedThreadKey(source.thread)),
+  );
+  if (approvals.length === 0 && extraApprovalSources.length === 0) return null;
   return (
     <div className="mb-2 flex max-h-80 flex-col gap-2 overflow-auto">
       {approvals.map((entry) => (
@@ -106,6 +195,16 @@ export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef
             entry.approval.requestId,
           ])}
           entry={entry}
+          parentEnvironmentId={threadRef?.environmentId ?? null}
+          onInspectThread={onInspectThread}
+        />
+      ))}
+      {extraApprovalSources.map((source) => (
+        <ExtraThreadApprovalLoader
+          key={scopedThreadKey(source.thread)}
+          source={source}
+          parentEnvironmentId={threadRef?.environmentId ?? null}
+          onInspectThread={onInspectThread}
         />
       ))}
     </div>

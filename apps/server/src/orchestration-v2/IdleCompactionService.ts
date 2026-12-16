@@ -2,35 +2,86 @@ import {
   CommandId,
   IDLE_COMPACTION_TEXT,
   MessageId,
+  resolveCoordinatorRolloverSettings,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   scheduledTaskThreadMode,
+  type ProviderInstanceId,
   type RunId,
+  type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { idleCompactionWindow } from "./IdleCompaction.ts";
+import { evaluateCoordinatorContextStatus, isCoordinatorThread } from "./CoordinatorRollover.ts";
+import * as CoordinatorRolloverService from "./CoordinatorRolloverService.ts";
+import {
+  driverSupportsNativeCompactionFallback,
+  idleCompactionWindow,
+  providerAdvertisesCompact,
+  shouldDeferIdleCompactionToRollover,
+} from "./IdleCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 /**
- * Sends `/compact` to an idle Claude thread shortly before its prompt cache expires, or right
- * away when its scheduled task fires again after expiry (Codex's cache never expires). Timers
- * live in memory, so a restart skips compactions still waiting.
+ * Sends `/compact` to idle compact-capable threads before cache expiry or session idle release;
+ * Coordinator threads defer to Rollover when cold or triggered. In-memory timers reset on restart.
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+  const providerSessionsOpt = yield* Effect.serviceOption(
+    ProviderSessionManager.ProviderSessionManagerV2,
+  );
+  const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const coordinatorRolloverOpt = yield* Effect.serviceOption(
+    CoordinatorRolloverService.CoordinatorRolloverService,
+  );
+
+  const lookupServerProvider = Effect.fn("IdleCompactionService.lookupServerProvider")(function* (
+    instanceId: ProviderInstanceId,
+  ): Effect.fn.Return<ServerProvider | undefined> {
+    if (Option.isNone(providerRegistryOpt)) return undefined;
+    const providers = yield* providerRegistryOpt.value.getProviders.pipe(
+      Effect.orElseSucceed(() => [] as ReadonlyArray<ServerProvider>),
+    );
+    return providers.find((candidate) => candidate.instanceId === instanceId);
+  });
+
+  /**
+   * Cheap pre-check before reading full thread history so non-compacting providers do zero
+   * extra database work. When a live session is available we still verify authoritatively below.
+   */
+  const canCompactBeforeHistoryRead = (input: {
+    readonly driver: string | undefined;
+    readonly provider: ServerProvider | undefined;
+  }): boolean => {
+    if (driverSupportsNativeCompactionFallback(input.driver)) return true;
+    if (input.provider !== undefined) {
+      if (providerAdvertisesCompact(input.provider)) return true;
+      const reportedCommands =
+        input.provider.slashCommands.length > 0 ||
+        (input.provider.workspaceSnapshots?.some((snapshot) => snapshot.slashCommands.length > 0) ??
+          false);
+      if (reportedCommands) return false;
+      return Option.isSome(providerSessionsOpt);
+    }
+    return Option.isSome(providerSessionsOpt);
+  };
 
   /** When the scheduled task that sent this run fires again in the same session, or null. */
   const nextScheduledRunMs = Effect.fn("IdleCompactionService.nextScheduledRunMs")(function* (
@@ -64,12 +115,8 @@ export const make = Effect.gen(function* () {
       while (true) {
         const current = yield* settings.getSettings;
         const thread = yield* projections.getThread(threadId);
-        const claudeInstance = Object.hasOwn(current.providerInstances, thread.providerInstanceId)
-          ? current.providerInstances[thread.providerInstanceId]?.driver === "claudeAgent"
-          : thread.providerInstanceId === "claudeAgent";
         const mode = resolveIdleCompaction(current, thread.providerInstanceId);
         if (
-          !claudeInstance ||
           mode === "off" ||
           !resolveProjectProviderInstanceEnabled(
             current,
@@ -78,6 +125,11 @@ export const make = Effect.gen(function* () {
           )
         )
           return;
+        const driver = Object.hasOwn(current.providerInstances, thread.providerInstanceId)
+          ? current.providerInstances[thread.providerInstanceId]?.driver
+          : thread.providerInstanceId;
+        const provider = yield* lookupServerProvider(thread.providerInstanceId);
+        if (!canCompactBeforeHistoryRead({ driver, provider })) return;
         const nextRunMs = yield* nextScheduledRunMs(threadId, run.userMessageId);
         if (mode !== "beforeCacheExpires" && nextRunMs === null) return;
         const activeProviderThreadIds =
@@ -120,9 +172,10 @@ export const make = Effect.gen(function* () {
         )
           return;
         const latestRun = records.runs
-          .filter((run) => run.status !== "cancelled" || run.startedAt !== null)
+          .filter((candidate) => candidate.status !== "cancelled" || candidate.startedAt !== null)
           .reduce<(typeof records.runs)[number] | undefined>(
-            (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
+            (latest, candidate) =>
+              latest === undefined || candidate.ordinal > latest.ordinal ? candidate : latest,
             undefined,
           );
         // A late update for an earlier run replaced the latest run's timer, so take it over.
@@ -130,10 +183,69 @@ export const make = Effect.gen(function* () {
           run = latestRun;
           continue;
         }
+        const providerThread = records.providerThreads.find(
+          (candidate) => candidate.id === records.thread.activeProviderThreadId,
+        );
+        if (providerThread === undefined) return;
+        const liveSession =
+          Option.isSome(providerSessionsOpt) && providerThread.providerSessionId !== null
+            ? Option.getOrUndefined(
+                yield* providerSessionsOpt.value
+                  .get(providerThread.providerSessionId)
+                  .pipe(Effect.orElseSucceed(() => Option.none())),
+              )
+            : undefined;
+        if (liveSession !== undefined) {
+          const canCompactLive = yield* ProviderAdapter.sessionCanCompactThread(
+            liveSession,
+            providerThread,
+          );
+          if (!canCompactLive) return;
+        } else {
+          const recordsProvider =
+            records.thread.providerInstanceId === thread.providerInstanceId
+              ? provider
+              : yield* lookupServerProvider(records.thread.providerInstanceId);
+          if (
+            !driverSupportsNativeCompactionFallback(providerThread.driver) &&
+            !providerAdvertisesCompact(recordsProvider)
+          )
+            return;
+        }
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        const window = idleCompactionWindow(records, nowMs);
+        const window = idleCompactionWindow(records, nowMs, {
+          sessionIdleTimeoutMs: liveSession?.idleTimeoutMs,
+        });
         if (window?.runId !== run.id) return;
-        // The next scheduled run would miss the cache, so compact while it is warm.
+        // Avoid cold-starting an exited process solely to run threshold-based idle compaction.
+        if (
+          window.reason === "idleThreshold" &&
+          Option.isSome(providerSessionsOpt) &&
+          liveSession === undefined
+        )
+          return;
+        const providerDisplayName =
+          current.providerInstances[records.thread.modelSelection.instanceId]?.displayName;
+        if (isCoordinatorThread(records.thread, providerDisplayName)) {
+          const rolloverSettings = resolveCoordinatorRolloverSettings(
+            current,
+            records.thread.projectId,
+          );
+          if (rolloverSettings.enabled) {
+            const rolloverStatus = Option.isSome(coordinatorRolloverOpt)
+              ? yield* coordinatorRolloverOpt.value
+                  .getStatus(threadId)
+                  .pipe(Effect.orElseSucceed(() => null))
+              : evaluateCoordinatorContextStatus({
+                  records: { ...records, subagents: [] },
+                  settings: current,
+                  rollingSummary: null,
+                  nowMs,
+                });
+            if (shouldDeferIdleCompactionToRollover(rolloverStatus)) return;
+          }
+        }
+        // The next scheduled run would miss the cache/session window, so compact while it is warm.
         const compactNow = nextRunMs !== null && nextRunMs > window.endMs;
         if (!compactNow && recordsMode !== "beforeCacheExpires") return;
         // Dispatch treats the run as busy until its turn-end capture commits, and that commit
@@ -158,7 +270,7 @@ export const make = Effect.gen(function* () {
           attachments: [],
           createdBy: "agent",
           creationSource: "server",
-          idleCompaction: "beforeCacheExpires",
+          idleCompaction: window.reason,
           dispatchMode: { type: "start_immediately" },
         });
         return;

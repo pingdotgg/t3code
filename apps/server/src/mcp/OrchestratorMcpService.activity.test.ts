@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  MessageId,
   NodeId,
   type OrchestratorMcpThreadReadResult,
   type OrchestrationV2ThreadProjection,
@@ -932,6 +933,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
                     threadId: input.threadId,
                   }),
                 ),
+          hasReceipt: () => Effect.succeed(false),
           sendToThread: () =>
             Effect.succeed({
               run: { id: "run-foreign", status: "queued" },
@@ -1584,5 +1586,392 @@ it("provider-run subagents are read-only to sends; delegate_task children are no
 
     yield* service.sendToThread(makeScope(), { threadId: delegatedChildId, message: "follow-up" });
     expect(sends).toEqual([delegatedChildId]);
+  }).pipe(Effect.provide(layer), Effect.runPromise);
+});
+
+it("filters t3_thread_read history by case-insensitive multi-term query while keeping original positions", async () => {
+  const threadId = ThreadId.make("thread-query");
+  const runId = RunId.make("run-query");
+  const now = DateTime.makeUnsafe("2026-08-04T12:00:00.000Z");
+  const rows = [
+    {
+      position: 0,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make("item-0"),
+      item: {
+        id: TurnItemId.make("item-0"),
+        threadId,
+        runId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        nodeId: NodeId.make("node-0"),
+        parentItemId: null,
+        ordinal: 0,
+        type: "user_message" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        messageId: MessageId.make("msg-0"),
+        inputIntent: "turn_start" as const,
+        text: "Let's configure Redis cache TTL to 15 minutes.",
+        attachments: [],
+        status: "completed" as const,
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    },
+    {
+      position: 1,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make("item-1"),
+      item: {
+        id: TurnItemId.make("item-1"),
+        threadId,
+        runId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        nodeId: NodeId.make("node-1"),
+        parentItemId: null,
+        ordinal: 1,
+        type: "assistant_message" as const,
+        messageId: MessageId.make("msg-1"),
+        text: "Unrelated status update about UI styling.",
+        phase: "final_answer" as const,
+        streaming: false,
+        status: "completed" as const,
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    },
+    {
+      position: 2,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make("item-2"),
+      item: {
+        id: TurnItemId.make("item-2"),
+        threadId,
+        runId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        nodeId: NodeId.make("node-2"),
+        parentItemId: null,
+        ordinal: 2,
+        type: "assistant_message" as const,
+        messageId: MessageId.make("msg-2"),
+        text: "Confirmed: Redis cache expiration is now 15 minutes with TTL override.",
+        phase: "final_answer" as const,
+        streaming: false,
+        status: "completed" as const,
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    },
+  ] as unknown as Array<OrchestrationV2ThreadProjection["visibleTurnItems"][number]>;
+  const projection = {
+    thread: baseThread({
+      threadId,
+      title: "[Coordinator] Demo",
+      instanceId: parentInstanceId,
+      model: "gpt-5.4",
+    }),
+    runs: [makeRun({ id: runId, ordinal: 1, status: "completed" })],
+    attempts: [],
+    messages: [],
+    providerSessions: [],
+    providerThreads: [],
+    providerTurns: [],
+    turnItems: rows.map((row) => row.item),
+    visibleTurnItems: rows,
+    subagents: [],
+    runtimeRequests: [],
+    contextTransfers: [],
+    contextHandoffs: [],
+    checkpointScopes: [],
+    checkpoints: [],
+    plans: [],
+    pullRequests: [],
+    tags: [],
+    group: null,
+  } as unknown as OrchestrationV2ThreadProjection;
+
+  const layer = OrchestratorMcpService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: (id) =>
+            Effect.succeed(
+              id === threadId
+                ? ({
+                    ...projection.thread,
+                    status: "completed",
+                    latestRunId: runId,
+                    activeRunId: null,
+                    activityRunStatus: null,
+                    pendingBackgroundTasks: [],
+                  } as unknown as OrchestrationV2ThreadShell)
+                : null,
+            ),
+          getProjectThreadRecords: () => Effect.succeed(projection),
+          getRunCount: () => Effect.succeed(1),
+          getThreadRecords: () =>
+            Effect.succeed({ thread: projection.thread, messages: [] } as never),
+          getTimelinePage: (_id, options) => {
+            const after = options.afterPosition ?? -1;
+            const before = options.beforePosition ?? Number.POSITIVE_INFINITY;
+            const filtered = rows.filter((row) => row.position > after && row.position < before);
+            const slice =
+              options.beforePosition === undefined
+                ? filtered.slice(0, options.limit)
+                : filtered.slice(Math.max(0, filtered.length - options.limit));
+            return Effect.succeed({
+              items: slice,
+              totalItems: rows.length,
+              hasMore:
+                options.beforePosition === undefined
+                  ? filtered.length > slice.length
+                  : (rows.at(-1)?.position ?? -1) >= before,
+              hasEarlier:
+                (rows[0]?.position ?? Number.POSITIVE_INFINITY) < (slice[0]?.position ?? 0),
+            });
+          },
+        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          list: () => Effect.succeed({ tasks: [] }),
+        } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const matched = yield* service.readThread(makeScope(), {
+      threadId,
+      query: "redis ttl",
+    });
+    expect(matched.items.map((item) => item.position)).toEqual([0, 2]);
+
+    const limited = yield* service.readThread(makeScope(), {
+      threadId,
+      query: "redis ttl",
+      limit: 1,
+    });
+    expect(limited.items.map((item) => item.position)).toEqual([2]);
+    expect(limited.earlierPosition).toBe(2);
+  }).pipe(Effect.provide(layer), Effect.runPromise);
+});
+
+it("returns a continuation cursor when t3_thread_read query scanning hits its scan cap", async () => {
+  const threadId = ThreadId.make("thread-query-scan-cap");
+  const runId = RunId.make("run-query-scan-cap");
+  const now = DateTime.makeUnsafe("2026-08-04T12:00:00.000Z");
+  const totalCount = 4_250;
+  const rows = Array.from({ length: totalCount }, (_, position) => {
+    const text =
+      position === 100
+        ? "Old architectural decision about redis failover."
+        : position === 4_150
+          ? "Recent follow-up on canary rollout."
+          : position === 4_200
+            ? "Recent note mentioning redis failover."
+            : `Routine status update ${position}.`;
+    return {
+      position,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make(`item-${position}`),
+      item: {
+        id: TurnItemId.make(`item-${position}`),
+        threadId,
+        runId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        nodeId: NodeId.make(`node-${position}`),
+        parentItemId: null,
+        ordinal: position,
+        type: "assistant_message" as const,
+        messageId: MessageId.make(`msg-${position}`),
+        text,
+        phase: "final_answer" as const,
+        streaming: false,
+        status: "completed" as const,
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    };
+  }) as unknown as Array<OrchestrationV2ThreadProjection["visibleTurnItems"][number]>;
+  const projection = {
+    thread: baseThread({
+      threadId,
+      title: "[Coordinator] Long thread",
+      instanceId: parentInstanceId,
+      model: "gpt-5.4",
+    }),
+    runs: [makeRun({ id: runId, ordinal: 1, status: "completed" })],
+    attempts: [],
+    messages: [],
+    providerSessions: [],
+    providerThreads: [],
+    providerTurns: [],
+    turnItems: rows.map((row) => row.item),
+    visibleTurnItems: rows,
+    subagents: [],
+    runtimeRequests: [],
+    contextTransfers: [],
+    contextHandoffs: [],
+    checkpointScopes: [],
+    checkpoints: [],
+    plans: [],
+    pullRequests: [],
+    tags: [],
+    group: null,
+  } as unknown as OrchestrationV2ThreadProjection;
+
+  const layer = OrchestratorMcpService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: (id) =>
+            Effect.succeed(
+              id === threadId
+                ? ({
+                    ...projection.thread,
+                    status: "completed",
+                    latestRunId: runId,
+                    activeRunId: null,
+                    activityRunStatus: null,
+                    pendingBackgroundTasks: [],
+                  } as unknown as OrchestrationV2ThreadShell)
+                : null,
+            ),
+          getProjectThreadRecords: () => Effect.succeed(projection),
+          getRunCount: () => Effect.succeed(1),
+          getThreadRecords: () =>
+            Effect.succeed({ thread: projection.thread, messages: [] } as never),
+          getTimelinePage: (_id, options) => {
+            const after = options.afterPosition ?? -1;
+            const before = options.beforePosition ?? Number.POSITIVE_INFINITY;
+            const filtered = rows.filter((row) => row.position > after && row.position < before);
+            const slice =
+              options.beforePosition === undefined
+                ? filtered.slice(0, options.limit)
+                : filtered.slice(Math.max(0, filtered.length - options.limit));
+            return Effect.succeed({
+              items: slice,
+              totalItems: rows.length,
+              hasMore:
+                options.beforePosition === undefined
+                  ? filtered.length > slice.length
+                  : (rows.at(-1)?.position ?? -1) >= before,
+              hasEarlier:
+                (rows[0]?.position ?? Number.POSITIVE_INFINITY) < (slice[0]?.position ?? 0),
+            });
+          },
+        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          list: () => Effect.succeed({ tasks: [] }),
+        } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
+    // Default newest-first scan with no matches in the newest 4,000 items.
+    const newestEmpty = yield* service.readThread(makeScope(), {
+      threadId,
+      query: "architectural decision",
+    });
+    expect(newestEmpty.items).toEqual([]);
+    expect(newestEmpty.nextPosition).toBeNull();
+    expect(newestEmpty.hasMore).toBe(false);
+    expect(newestEmpty.earlierPosition).toBe(250);
+
+    const olderMatch = yield* service.readThread(makeScope(), {
+      threadId,
+      query: "architectural decision",
+      beforePosition: newestEmpty.earlierPosition!,
+    });
+    expect(olderMatch.items.map((item) => item.position)).toEqual([100]);
+    expect(olderMatch.earlierPosition).toBeUndefined();
+
+    // Default newest-first scan with a partial match before hitting the 4,000-item scan cap
+    // advances earlierPosition to the scan boundary instead of re-scanning empty batches.
+    const partialBackward = yield* service.readThread(makeScope(), {
+      threadId,
+      query: "redis failover",
+      limit: 2,
+    });
+    expect(partialBackward.items.map((item) => item.position)).toEqual([4_200]);
+    expect(partialBackward.earlierPosition).toBe(250);
+
+    const partialBackwardNext = yield* service.readThread(makeScope(), {
+      threadId,
+      query: "redis failover",
+      limit: 2,
+      beforePosition: partialBackward.earlierPosition!,
+    });
+    expect(partialBackwardNext.items.map((item) => item.position)).toEqual([100]);
+    expect(partialBackwardNext.earlierPosition).toBeUndefined();
+
+    // Forward scan with no matches in the first 4,000 items exposes nextPosition to continue.
+    const forwardEmpty = yield* service.readThread(makeScope(), {
+      threadId,
+      query: "canary rollout",
+      afterPosition: -1,
+    });
+    expect(forwardEmpty.items).toEqual([]);
+    expect(forwardEmpty.hasMore).toBe(true);
+    expect(forwardEmpty.nextPosition).toBe(3_999);
+    expect(forwardEmpty.earlierPosition).toBeUndefined();
+
+    const forwardMatch = yield* service.readThread(makeScope(), {
+      threadId,
+      query: "canary rollout",
+      afterPosition: forwardEmpty.nextPosition!,
+    });
+    expect(forwardMatch.items.map((item) => item.position)).toEqual([4_150]);
+    expect(forwardMatch.hasMore).toBe(false);
+    expect(forwardMatch.nextPosition).toBe(4_150);
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });

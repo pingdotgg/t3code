@@ -458,6 +458,16 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
   t3_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
   t3_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
+  t3_project_memory_list: tool(["List", "Listing", "Listed", "project memories"], "project-read"),
+  t3_project_memory_upsert: tool(["Save", "Saving", "Saved", "a project memory"], "project-update"),
+  t3_project_library_list: tool(
+    ["List", "Listing", "Listed", "project library items"],
+    "project-read",
+  ),
+  t3_project_library_register: tool(
+    ["Register", "Registering", "Registered", "a library artifact"],
+    "project-update",
+  ),
   t3_attachment_prepare_upload: tool(
     ["Prepare", "Preparing", "Prepared", "an attachment upload"],
     "attachment-prepare",

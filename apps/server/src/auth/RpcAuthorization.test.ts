@@ -589,6 +589,29 @@ describe("settings mutation authorization", () => {
         yield* operator.client[WS_METHODS.serverUpdateSettings]({ patch });
       }
       expect(operator.handled()).toBe(patches.length);
+
+      // Saving a peer link wake command runs a shell command on this host, so it needs both
+      // access:write and orchestration:operate; clearing one only needs access:write.
+      const wakeEnv = EnvironmentId.make("env-wake-auth");
+      const wakePatch = { peerLinkWakeCommands: { [wakeEnv]: { command: "wake.sh" } } };
+      expect(
+        yield* settingsOnly.client[WS_METHODS.serverUpdateSettings]({ patch: wakePatch }).pipe(
+          Effect.flip,
+        ),
+      ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+      const accessOnly = yield* update([AuthAccessWriteScope]);
+      expect(
+        yield* accessOnly.client[WS_METHODS.serverUpdateSettings]({ patch: wakePatch }).pipe(
+          Effect.flip,
+        ),
+      ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+      yield* accessOnly.client[WS_METHODS.serverUpdateSettings]({
+        patch: { peerLinkWakeCommands: { [wakeEnv]: null } },
+      });
+      expect(accessOnly.handled()).toBe(1);
+      const wakeWriter = yield* update([AuthAccessWriteScope, AuthOrchestrationOperateScope]);
+      yield* wakeWriter.client[WS_METHODS.serverUpdateSettings]({ patch: wakePatch });
+      expect(wakeWriter.handled()).toBe(1);
     }),
   );
 

@@ -20,6 +20,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   isCompactionCommandMessage,
+  isDelegatedAppThread,
   isDeliveredProviderTurn,
   parseGoalCommand,
   RunId,
@@ -38,6 +39,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
@@ -48,6 +50,8 @@ import {
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectContextService from "../project/ProjectContextService.ts";
+import * as CoordinatorRolloverService from "./CoordinatorRolloverService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -467,6 +471,13 @@ export const layer: Layer.Layer<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
+    const projectContextService = yield* Effect.serviceOption(
+      ProjectContextService.ProjectContextService,
+    );
+    const coordinatorRolloverService = yield* Effect.serviceOption(
+      CoordinatorRolloverService.CoordinatorRolloverService,
+    );
+    const sqlClient = yield* Effect.serviceOption(SqlClient.SqlClient);
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -2734,13 +2745,54 @@ export const layer: Layer.Layer<
         budget,
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
+      const coordinatorRolloverSeed =
+        (run.freshContext === true || resumeSource?.freshContext === true) && !slashCommand
+          ? Option.isSome(coordinatorRolloverService)
+            ? ((yield* coordinatorRolloverService.value.resolveSeedForMessage({
+                threadId: projection.thread.id,
+                messageId: providerMessage.id,
+                beforeRunOrdinal: resumeSource?.ordinal ?? run.ordinal,
+              })) ?? "")
+            : Option.isSome(sqlClient)
+              ? ((yield* CoordinatorRolloverService.readCoordinatorRolloverSeed(
+                  sqlClient.value,
+                  providerMessage.id,
+                )) ?? "")
+              : ""
+          : "";
+      const isCoordinatorOrDelegatedThread = (
+        thread: OrchestrationV2ThreadProjection["thread"],
+        providerDisplayName: string | undefined,
+      ): boolean =>
+        isDelegatedAppThread(thread) ||
+        thread.title.trim().toLowerCase().startsWith("[coordinator]") ||
+        /coordinator/i.test(thread.modelSelection.instanceId) ||
+        /coordinator/i.test(providerDisplayName ?? "");
+      const mayInjectProjectContext =
+        !slashCommand &&
+        Option.isSome(projectContextService) &&
+        !userText.includes("<project_context>")
+          ? yield* serverSettings.getSettings.pipe(
+              Effect.map((settingsValue) =>
+                isCoordinatorOrDelegatedThread(
+                  projection.thread,
+                  settingsValue.providerInstances[projection.thread.modelSelection.instanceId]
+                    ?.displayName,
+                ),
+              ),
+              Effect.orElseSucceed(() =>
+                isCoordinatorOrDelegatedThread(projection.thread, undefined),
+              ),
+            )
+          : false;
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
-        noteContinuation;
+        noteContinuation ||
+        coordinatorRolloverSeed !== "";
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
         manualResume &&
@@ -3023,13 +3075,12 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
-            .filter((part) => part !== "")
-            .join("\n\n");
-          const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
-          const startInput = noteContinuation ? promptedInput : turnInput;
-          const { resume: _resume, ...contextInput } = startInput;
-          const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
+          const coordinatorRolloverBlock = compact || slashCommand ? "" : coordinatorRolloverSeed;
+          const hasOtherContext =
+            coordinatorRolloverBlock !== "" ||
+            delivery.context !== "" ||
+            sideChatContext !== "" ||
+            restartNote !== "";
           const missedAttachments =
             compact || slashCommand
               ? []
@@ -3037,6 +3088,125 @@ export const layer: Layer.Layer<
                   (missed) =>
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
+          let projectContextBlock = "";
+          let preparedProjectContextWatermark: ProjectContextService.ProjectContextDeliveryWatermark | null =
+            null;
+          if (
+            mayInjectProjectContext &&
+            !compact &&
+            !slashCommand &&
+            Option.isSome(projectContextService) &&
+            !(
+              turnInput.resume &&
+              userText === "" &&
+              !hasOtherContext &&
+              missedAttachments.length === 0
+            )
+          ) {
+            const targetNativeThreadId = targetThread.nativeThreadRef?.nativeId ?? null;
+            const baseProjectContextDeliveryKey =
+              targetNativeThreadId === null
+                ? targetThread.id
+                : `${targetThread.id}:${targetNativeThreadId}`;
+            const projectContextDeliveryKey = `${baseProjectContextDeliveryKey}:attempt:${attempt.id}`;
+            const attemptNativeThreadIds = new Map(
+              projection.attempts.map((runAttempt) => [
+                runAttempt.id,
+                runAttempt.nativeThreadId ?? null,
+              ]),
+            );
+            const rolledBackRunIds = new Set(
+              projection.runs
+                .filter((candidate) => candidate.status === "rolled_back")
+                .map((candidate) => candidate.id),
+            );
+            const rolledBackAttemptIds = new Set(
+              projection.attempts
+                .filter((runAttempt) => rolledBackRunIds.has(runAttempt.runId))
+                .map((runAttempt) => runAttempt.id),
+            );
+            const survivingDeliveredTurns = projection.providerTurns
+              .filter((turn) => {
+                if (
+                  turn.providerThreadId !== targetThread.id ||
+                  !isDeliveredProviderTurn(turn) ||
+                  turn.runAttemptId === attempt.id ||
+                  (turn.runAttemptId !== null && rolledBackAttemptIds.has(turn.runAttemptId))
+                ) {
+                  return false;
+                }
+                if (targetNativeThreadId === null) return true;
+                const turnNativeThreadId =
+                  turn.runAttemptId === null
+                    ? null
+                    : (attemptNativeThreadIds.get(turn.runAttemptId) ?? null);
+                return turnNativeThreadId === null || turnNativeThreadId === targetNativeThreadId;
+              })
+              .toSorted((left, right) => {
+                if (right.ordinal !== left.ordinal) return right.ordinal - left.ordinal;
+                const leftStarted =
+                  left.startedAt === null ? "" : DateTime.formatIso(left.startedAt);
+                const rightStarted =
+                  right.startedAt === null ? "" : DateTime.formatIso(right.startedAt);
+                return rightStarted.localeCompare(leftStarted);
+              });
+            const priorDeliveryKeys: Array<string> = [];
+            if (survivingDeliveredTurns.length > 0) {
+              const seenKeys = new Set<string>();
+              const pushPriorKey = (key: string) => {
+                if (!seenKeys.has(key)) {
+                  seenKeys.add(key);
+                  priorDeliveryKeys.push(key);
+                }
+              };
+              for (const turn of survivingDeliveredTurns) {
+                if (turn.runAttemptId === null) continue;
+                pushPriorKey(`${baseProjectContextDeliveryKey}:attempt:${turn.runAttemptId}`);
+                if (targetNativeThreadId !== null) {
+                  pushPriorKey(`${targetThread.id}:attempt:${turn.runAttemptId}`);
+                }
+              }
+              pushPriorKey(baseProjectContextDeliveryKey);
+              if (targetNativeThreadId !== null) {
+                pushPriorKey(targetThread.id);
+              }
+            }
+            const preparedProjectContext = yield* projectContextService.value
+              .preparePromptContextDelivery({
+                projectId: projection.thread.projectId,
+                deliveryKey: projectContextDeliveryKey,
+                priorDeliveryKeys,
+              })
+              .pipe(
+                Effect.tapError((cause) =>
+                  Effect.logWarning("Failed to format project context for turn", {
+                    projectId: projection.thread.projectId,
+                    threadId: projection.thread.id,
+                    cause,
+                  }),
+                ),
+                Effect.orElseSucceed(() => null),
+              );
+            if (preparedProjectContext !== null) {
+              projectContextBlock = preparedProjectContext.text;
+              preparedProjectContextWatermark = preparedProjectContext.watermark;
+            }
+          }
+          // Byte-stable order across every provider: stable <project_context> strictly precedes
+          // dynamic <coordinator_handoff> and never enters Codex injectHistory ahead of it.
+          const context = [
+            projectContextBlock,
+            coordinatorRolloverBlock,
+            delivery.context,
+            sideChatContext,
+            restartNote,
+          ]
+            .filter((part) => part !== "")
+            .join("\n\n");
+          const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
+          const startInput = noteContinuation ? promptedInput : turnInput;
+          const { resume: _resume, ...contextInput } = startInput;
+          const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
           // Like pending history, pending images need a prompt; native resume carries none.
           const prompted = context !== "" || missedAttachments.length > 0;
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
@@ -3085,6 +3255,21 @@ export const layer: Layer.Layer<
               if (promptDroppedOnTerminal) return;
               // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
               const nativeThreadId = targetThread.nativeThreadRef?.nativeId;
+              if (
+                preparedProjectContextWatermark !== null &&
+                Option.isSome(projectContextService)
+              ) {
+                yield* projectContextService.value
+                  .recordPromptContextDelivery(preparedProjectContextWatermark)
+                  .pipe(
+                    Effect.catchCause(() =>
+                      Effect.logWarning("Failed to record accepted project context delivery", {
+                        runId: run.id,
+                        projectId: projection.thread.projectId,
+                      }),
+                    ),
+                  );
+              }
               yield* Effect.forEach(
                 [
                   delivery.delivered,
@@ -3244,9 +3429,10 @@ export const layer: Layer.Layer<
               }),
         ),
       );
-      const deliverySession = carriesPendingContext
-        ? makeDeliverySession(session, startWithHandoffs)
-        : session;
+      const deliverySession =
+        carriesPendingContext || mayInjectProjectContext
+          ? makeDeliverySession(session, startWithHandoffs)
+          : session;
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,

@@ -346,8 +346,13 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
     if (project === undefined) return;
+    const repositoryCwd =
+      (yield* taskFolders.findWorktreeRepository(worktreePath).pipe(
+        Effect.map((owner) => owner?.repositoryPath ?? null),
+        Effect.orElseSucceed(() => null),
+      )) ?? project.workspaceRoot;
     if (pending) {
-      yield* finishPendingSubmodules({ cwd: project.workspaceRoot, worktreePath }).pipe(
+      yield* finishPendingSubmodules({ cwd: repositoryCwd, worktreePath }).pipe(
         Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
       );
     } else if (!setupOwed) {
@@ -357,9 +362,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
         branch,
       });
       yield* (leftover ? clearLeftovers(worktreePath) : Effect.void).pipe(
-        Effect.andThen(
-          recreateMissingWorktree({ cwd: project.workspaceRoot, worktreePath, branch }),
-        ),
+        Effect.andThen(recreateMissingWorktree({ cwd: repositoryCwd, worktreePath, branch })),
         Effect.tapError(() =>
           fileSystem.exists(path.join(worktreePath, ".git")).pipe(
             Effect.map((checkedOut) => {

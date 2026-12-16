@@ -4,6 +4,7 @@ import {
   type RunId,
   idleCompactionOf,
   isProviderAvailable,
+  linkOriginIsFenced,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -19,7 +20,9 @@ import {
   OrchestratorMcpFailure,
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
+  type OrchestratorMcpIsolationFallback,
   type OrchestratorMcpModelOption,
+  type OrchestratorMcpWorkspaceCapability,
   type OrchestratorMcpCreateThreadsInput,
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
@@ -73,6 +76,7 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -93,10 +97,12 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
@@ -146,6 +152,7 @@ import {
   resolveRuntimeMode,
   runtimeModeRank,
   taskPrompt,
+  withoutAgentModePicks,
 } from "./delegatedTaskModes.ts";
 import {
   assertSendableThread,
@@ -573,6 +580,20 @@ function knownOptions(
 ): ReadonlyArray<ProviderOptionSelection> | undefined {
   if (options === undefined || descriptors === undefined) return options;
   return options.filter((option) => descriptors.some((descriptor) => descriptor.id === option.id));
+}
+
+/** Filter persisted default options to those still valid against a model's advertised descriptors. */
+function validKnownOptions(
+  options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined,
+): ReadonlyArray<ProviderOptionSelection> | undefined {
+  if (options === undefined || descriptors === undefined) return options;
+  return options.filter((option) => {
+    const descriptor = descriptors.find((candidate) => candidate.id === option.id);
+    if (descriptor === undefined) return false;
+    if (descriptor.type === "boolean") return typeof option.value === "boolean";
+    return descriptor.options.some((choice) => choice.id === option.value);
+  });
 }
 
 /** Skip checks without descriptors; reject duplicate IDs because consumers disagree on precedence. */
@@ -1492,6 +1513,22 @@ function timelineItemWithin(
  * The items, read from the end the caller pages toward, whose result fits
  * THREAD_READ_RESULT_MAX_BYTES; `start` is the first kept index. Never empty for a non-empty page.
  */
+function matchesThreadReadQuery(
+  row: OrchestrationV2ThreadProjection["visibleTurnItems"][number],
+  queryTerms: ReadonlyArray<string>,
+): boolean {
+  if (queryTerms.length === 0) return true;
+  const itemText = turnItemText(row.item);
+  const haystack =
+    `${row.item.title ?? ""}\n${itemText === null ? "" : withoutWebhookUrlToken(itemText)}`
+      .normalize("NFD")
+      .toLowerCase();
+  return queryTerms.every((term) => haystack.includes(term));
+}
+
+const THREAD_READ_QUERY_BATCH_LIMIT = 200;
+const THREAD_READ_QUERY_MAX_SCAN_ITEMS = 4_000;
+
 function timelineItemsWithinBudget(
   envelope: Omit<OrchestratorMcpThreadReadResult, "items">,
   inputs: ReadonlyArray<Parameters<typeof timelineItem>[0]>,
@@ -1852,7 +1889,7 @@ const make = Effect.gen(function* () {
     const instanceId =
       input.target?.providerInstanceId ??
       (input.target?.driverKind === undefined
-        ? input.parent.thread.modelSelection.instanceId
+        ? (input.baseSelection ?? input.parent.thread.modelSelection).instanceId
         : undefined);
     const resolved = resolveTarget({
       ...input,
@@ -1876,6 +1913,128 @@ const make = Effect.gen(function* () {
       ),
     );
   };
+
+  /**
+   * Resolve the target for `delegate_task`, applying `settings.defaultDelegateModelSelection`
+   * when the caller omits provider/model, and falling back to parent inheritance with a warning
+   * when the default provider is disabled or its model is unavailable.
+   */
+  const resolveDelegateTarget = Effect.fn("OrchestratorMcpService.resolveDelegateTarget")(
+    function* (input: {
+      readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
+      readonly target: OrchestratorMcpTarget | undefined;
+      readonly providers: ReadonlyArray<ServerProvider>;
+      readonly cwd: string | undefined;
+      readonly skipProjectEnablementFilter?: boolean;
+      readonly skipAgentModeRefusal?: boolean;
+    }): Effect.fn.Return<
+      { readonly target: ResolvedTarget; readonly warning: string | undefined },
+      OrchestratorMcpFailure
+    > {
+      const resolveDefault = () =>
+        resolveTargetRechecking({
+          parent: input.parent,
+          target: input.target,
+          providers: input.providers,
+          cwd: input.cwd,
+          ...(input.skipProjectEnablementFilter === undefined
+            ? {}
+            : { skipProjectEnablementFilter: input.skipProjectEnablementFilter }),
+          ...(input.skipAgentModeRefusal === undefined
+            ? {}
+            : { skipAgentModeRefusal: input.skipAgentModeRefusal }),
+        });
+
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+      );
+      const effectiveSettings = resolveProjectSettings(
+        settings,
+        input.parent.thread.projectId,
+      ).settings;
+      const defaultDelegate = effectiveSettings.defaultDelegateModelSelection;
+      const hasExplicitModel = input.target?.model !== undefined;
+      const hasExplicitProvider =
+        input.target?.providerInstanceId !== undefined || input.target?.driverKind !== undefined;
+
+      if (
+        defaultDelegate === null ||
+        input.skipProjectEnablementFilter === true ||
+        hasExplicitModel
+      ) {
+        return { target: yield* resolveDefault(), warning: undefined };
+      }
+
+      if (
+        input.target?.providerInstanceId !== undefined &&
+        input.target.providerInstanceId !== defaultDelegate.instanceId
+      ) {
+        return { target: yield* resolveDefault(), warning: undefined };
+      }
+
+      const defaultProvider = input.providers.find(
+        (provider) => provider.instanceId === defaultDelegate.instanceId,
+      );
+      if (
+        input.target?.driverKind !== undefined &&
+        defaultProvider?.driver !== input.target.driverKind
+      ) {
+        return { target: yield* resolveDefault(), warning: undefined };
+      }
+
+      const fallbackWithWarning = Effect.fn(
+        "OrchestratorMcpService.resolveDelegateTarget.fallback",
+      )(function* (code: OrchestratorMcpFailure["code"], reason: string) {
+        const fallback = yield* resolveDefault();
+        const warning = `Default delegate model ${defaultDelegate.instanceId}/${defaultDelegate.model} is unavailable (${reason}); fell back to ${fallback.modelSelection.instanceId}/${fallback.modelSelection.model}.`;
+        yield* Effect.logWarning("orchestrator-mcp.delegate-task.default-target-fallback", {
+          defaultInstanceId: defaultDelegate.instanceId,
+          defaultModel: defaultDelegate.model,
+          fallbackInstanceId: fallback.modelSelection.instanceId,
+          fallbackModel: fallback.modelSelection.model,
+          code,
+          reason,
+        });
+        return { target: fallback, warning };
+      });
+
+      if (!hasExplicitProvider) {
+        const enabledForProject = yield* threadManagement.isProviderInstanceEnabledForProject({
+          projectId: input.parent.thread.projectId,
+          instanceId: defaultDelegate.instanceId,
+        });
+        if (!enabledForProject) {
+          return yield* fallbackWithWarning(
+            "provider_unavailable",
+            `Provider instance ${defaultDelegate.instanceId} is disabled for this project.`,
+          );
+        }
+      }
+
+      return yield* resolveTargetRechecking({
+        parent: input.parent,
+        target: input.target,
+        providers: input.providers,
+        cwd: input.cwd,
+        baseSelection: defaultDelegate,
+        requireBaseModelAdvertised: true,
+        ...(input.skipProjectEnablementFilter === undefined
+          ? {}
+          : { skipProjectEnablementFilter: input.skipProjectEnablementFilter }),
+        ...(input.skipAgentModeRefusal === undefined
+          ? {}
+          : { skipAgentModeRefusal: input.skipAgentModeRefusal }),
+      }).pipe(
+        Effect.map((target) => ({ target, warning: undefined as string | undefined })),
+        Effect.catchIf(
+          (error) =>
+            error.code === "model_unavailable" ||
+            (!hasExplicitProvider && error.code === "provider_unavailable"),
+          (error) => fallbackWithWarning(error.code, error.message),
+        ),
+      );
+    },
+  );
 
   /**
    * The user's top starred model on this instance, else their top visible model. With every model
@@ -1904,6 +2063,10 @@ const make = Effect.gen(function* () {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
     readonly target: OrchestratorMcpTarget | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
+    /** Default base selection when omitted in `target`; defaults to `parent.thread.modelSelection`. */
+    readonly baseSelection?: ModelSelection;
+    /** Verify `baseSelection.model` is advertised when used as the fallback model. */
+    readonly requireBaseModelAdvertised?: boolean;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
@@ -1911,6 +2074,8 @@ const make = Effect.gen(function* () {
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
+    const usesDefaultDelegateBase = input.baseSelection !== undefined;
+    const baseSelection = input.baseSelection ?? input.parent.thread.modelSelection;
     const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
     let instanceId = requestedInstanceId;
 
@@ -1957,7 +2122,7 @@ const make = Effect.gen(function* () {
         );
       }
     }
-    instanceId ??= input.parent.thread.modelSelection.instanceId;
+    instanceId ??= baseSelection.instanceId;
 
     const provider = input.providers.find((candidate) => candidate.instanceId === instanceId);
     if (provider === undefined) {
@@ -1983,30 +2148,35 @@ const make = Effect.gen(function* () {
       );
     }
 
-    const inheritedSelection = input.parent.thread.modelSelection;
     const requestedModel = input.target?.model;
+    const effectiveModelInput =
+      requestedModel ?? (instanceId === baseSelection.instanceId ? baseSelection.model : undefined);
     const antigravityTarget =
-      requestedModel === undefined ? undefined : antigravitySuffixedModel(provider, requestedModel);
+      requestedModel !== undefined || (usesDefaultDelegateBase && effectiveModelInput !== undefined)
+        ? effectiveModelInput === undefined
+          ? undefined
+          : antigravitySuffixedModel(provider, effectiveModelInput)
+        : undefined;
     const model =
       antigravityTarget?.model ??
-      requestedModel ??
-      (instanceId === inheritedSelection.instanceId
-        ? inheritedSelection.model
-        : input.skipProjectEnablementFilter === true
-          ? // A retry only replays its accepted command, so it resolves as before preferences.
-            provider.models[0]?.slug
-          : yield* instanceDefaultModel(provider));
+      effectiveModelInput ??
+      (input.skipProjectEnablementFilter === true
+        ? // A retry only replays its accepted command, so it resolves as before preferences.
+          provider.models[0]?.slug
+        : yield* instanceDefaultModel(provider));
     if (model === undefined) {
       return yield* failure(
         "model_unavailable",
         `Provider ${instanceId} has no model available for inheritance.`,
       );
     }
-    const optionCatalogModel =
-      requestedModel === undefined
-        ? undefined
-        : modelCatalogSwitchedByOptions(provider, model, input.target?.options);
-    if (requestedModel !== undefined && optionCatalogModel === undefined) {
+    const requiresAdvertisedModel =
+      requestedModel !== undefined ||
+      (input.requireBaseModelAdvertised === true && instanceId === baseSelection.instanceId);
+    const optionCatalogModel = !requiresAdvertisedModel
+      ? undefined
+      : modelCatalogSwitchedByOptions(provider, model, input.target?.options);
+    if (requiresAdvertisedModel && optionCatalogModel === undefined) {
       yield* requireAdvertisedModel(provider, model);
     }
     const advertised = advertisedModel(provider, model);
@@ -2034,15 +2204,24 @@ const make = Effect.gen(function* () {
     }
 
     const inheritsOptions =
-      instanceId === inheritedSelection.instanceId &&
+      instanceId === baseSelection.instanceId &&
       (advertised?.slug ?? model) ===
-        (advertisedModel(provider, inheritedSelection.model)?.slug ?? inheritedSelection.model);
-    let options = inheritsOptions
-      ? knownOptions(
-          withLegacyUltracodeEffort(descriptors, inheritedSelection.options),
-          descriptors,
-        )
+        (advertisedModel(provider, baseSelection.model)?.slug ?? baseSelection.model);
+    let options: ReadonlyArray<ProviderOptionSelection> | undefined = inheritsOptions
+      ? usesDefaultDelegateBase
+        ? validKnownOptions(
+            withLegacyUltracodeEffort(descriptors, baseSelection.options),
+            descriptors,
+          )
+        : knownOptions(withLegacyUltracodeEffort(descriptors, baseSelection.options), descriptors)
       : undefined;
+    if (
+      usesDefaultDelegateBase &&
+      options !== undefined &&
+      input.parent.thread.runtimeMode !== "full-access"
+    ) {
+      options = withoutAgentModePicks(options, descriptors ?? []);
+    }
     if (requestedOptions !== undefined || antigravityTarget !== undefined) {
       const selections = new Map(
         (requestedOptions?.length === 0 ? [] : (options ?? [])).map((selection) => [
@@ -2300,6 +2479,9 @@ const make = Effect.gen(function* () {
           ? null
           : pendingTaskApproval(childControls, task.id, childRun),
       waitTimedOut,
+      ...(task.isolationFallback === undefined
+        ? {}
+        : { isolationFallback: task.isolationFallback }),
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
       endsTaskWait(result) || task.completionDelivery?.state === "disposed"
@@ -3118,8 +3300,69 @@ const make = Effect.gen(function* () {
         cwd,
       );
       const inherited = parent?.thread.modelSelection;
+      const effectiveSettings =
+        parent === undefined
+          ? settings
+          : resolveProjectSettings(settings, parent.thread.projectId).settings;
+      const defaultDelegate = effectiveSettings.defaultDelegateModelSelection;
+      const defaultDelegateEnv = effectiveSettings.defaultDelegateEnvironment;
+      const remoteDefaultEnvId =
+        defaultDelegateEnv === null
+          ? undefined
+          : PeerForwarding.remoteTarget(scope, defaultDelegateEnv.environmentId);
+      const defaultDelegateProvider =
+        defaultDelegate === null
+          ? undefined
+          : providers.find((provider) => provider.instanceId === defaultDelegate.instanceId);
+      const defaultDelegateDescriptors =
+        defaultDelegate === null || defaultDelegateProvider === undefined
+          ? undefined
+          : advertisedModel(defaultDelegateProvider, defaultDelegate.model)?.capabilities
+              ?.optionDescriptors;
+      let defaultDelegateTarget: OrchestratorMcpCapabilitiesResult["defaultDelegateTarget"] = null;
+      if (defaultDelegate !== null || defaultDelegateEnv !== null) {
+        const envCheck =
+          remoteDefaultEnvId === undefined
+            ? null
+            : yield* remoteDelegation.checkEnvironment(remoteDefaultEnvId);
+        const options =
+          defaultDelegate === null
+            ? []
+            : remoteDefaultEnvId === undefined
+              ? (knownOptions(defaultDelegate.options, defaultDelegateDescriptors) ?? [])
+              : [...(defaultDelegate.options ?? [])];
+        defaultDelegateTarget = {
+          providerInstanceId: defaultDelegate?.instanceId ?? null,
+          model: defaultDelegate?.model ?? null,
+          options,
+          environmentId: remoteDefaultEnvId ?? null,
+          ...(envCheck === null ? {} : { environmentLabel: envCheck.label }),
+          environmentReachable: envCheck === null ? true : envCheck.reachable,
+          ...(remoteDefaultEnvId !== undefined && defaultDelegateEnv?.projectId !== undefined
+            ? { projectId: defaultDelegateEnv.projectId }
+            : {}),
+        };
+      }
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const inspectedWorkspace =
+        parent === undefined
+          ? null
+          : yield* threadLaunch.inspectProjectWorkspace(parent.thread.projectId);
+      const workspace: OrchestratorMcpWorkspaceCapability | undefined =
+        inspectedWorkspace === null
+          ? undefined
+          : {
+              vcs: inspectedWorkspace.vcs,
+              worktreeSupported: inspectedWorkspace.worktreeSupported,
+              folders: inspectedWorkspace.folders.map((folder) => ({
+                path: folder.path,
+                name: folder.name,
+                role: folder.role,
+                vcs: folder.vcs,
+                worktreeSupported: folder.worktreeSupported,
+              })),
+            };
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3132,8 +3375,10 @@ const make = Effect.gen(function* () {
               ?.models.find((model) => model.slug === inherited?.model)?.capabilities
               ?.optionDescriptors,
           ) ?? [],
+        defaultDelegateTarget,
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
+        ...(workspace === undefined ? {} : { workspace }),
         providers: providers.map((provider) => {
           // Snapshots list instances any project enables; delegate_task checks the caller's project.
           const constraints = providerConstraints(
@@ -3153,6 +3398,8 @@ const make = Effect.gen(function* () {
             isPinned: (model) =>
               model.isCustom ||
               (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
+              (defaultDelegate?.instanceId === provider.instanceId &&
+                defaultDelegate.model === model.slug) ||
               isFavorite(model),
           });
           return {
@@ -3194,24 +3441,119 @@ const make = Effect.gen(function* () {
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       const title = firstLineTitle(input.title);
-      const environmentId =
-        input.target === undefined
-          ? undefined
-          : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
-      if (input.target !== undefined && environmentId !== undefined) {
-        yield* requireCapability(callerScope);
-        const scope = yield* requireThreadScope(callerScope, "delegate_task");
+      const hasExplicitEnvironment = input.target?.environmentId !== undefined;
+      const explicitRemoteEnvId = hasExplicitEnvironment
+        ? PeerForwarding.remoteTarget(callerScope, input.target?.environmentId)
+        : undefined;
+      const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+      // Replay an already accepted remote delegation before checking reachability or falling back locally.
+      if (input.clientRequestId !== undefined) {
+        const remoteCommandId = stableCommandId({
+          scope,
+          requestKey: input.clientRequestId,
+          operation: "remote-delegate",
+        });
+        if (yield* threadManagement.hasReceipt(remoteCommandId)) {
+          const remoteTaskId = IdAllocator.derive.delegatedTaskNode({
+            commandId: remoteCommandId,
+          });
+          const existingRemoteTask = (yield* loadTasks(scope.thread.threadId, [remoteTaskId])).find(
+            (task) =>
+              task.id === remoteTaskId &&
+              task.origin === "app_owned" &&
+              task.threadId === scope.thread.threadId &&
+              task.remoteChild !== undefined,
+          );
+          if (existingRemoteTask !== undefined) {
+            return yield* input.mode === "wait"
+              ? awaitTask(scope, existingRemoteTask.id, existingRemoteTask.id, input.timeoutMs)
+              : readTask(scope, existingRemoteTask.id, false, true);
+          }
+        }
+      }
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+      );
+      const effectiveSettings = resolveProjectSettings(settings, parent.thread.projectId).settings;
+      const defaultDelegateEnv = effectiveSettings.defaultDelegateEnvironment;
+      const defaultRemoteEnvId =
+        !hasExplicitEnvironment && defaultDelegateEnv !== null
+          ? PeerForwarding.remoteTarget(callerScope, defaultDelegateEnv.environmentId)
+          : undefined;
+
+      if (explicitRemoteEnvId !== undefined) {
+        const effectiveProjectId =
+          input.target?.projectId ??
+          (defaultDelegateEnv !== null && explicitRemoteEnvId === defaultDelegateEnv.environmentId
+            ? defaultDelegateEnv.projectId
+            : undefined);
         // The task's child runs as an ordinary thread there; this thread keeps the task.
-        const { taskId } = yield* remoteDelegation.delegate(scope, {
+        const { taskId, warning: remoteWarning } = yield* remoteDelegation.delegate(scope, {
           ...input,
           ...(title === undefined ? {} : { title }),
-          target: { ...input.target, environmentId },
+          target: {
+            ...input.target,
+            environmentId: explicitRemoteEnvId,
+            ...(effectiveProjectId === undefined ? {} : { projectId: effectiveProjectId }),
+          },
+          defaultModelSelection: effectiveSettings.defaultDelegateModelSelection,
         });
-        return yield* input.mode === "wait"
+        const taskResult = yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
           : readTask(scope, taskId, false, true);
+        return remoteWarning === undefined ? taskResult : { ...taskResult, warning: remoteWarning };
       }
-      const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+
+      const key = yield* requestKey(input.clientRequestId);
+      const commandId = stableCommandId({
+        scope,
+        requestKey: key,
+        operation: "delegate-task",
+      });
+      const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      const callerIsFenced =
+        parent.thread.linkOrigin !== undefined && linkOriginIsFenced(parent.thread.linkOrigin);
+
+      let environmentFallbackWarning: string | undefined;
+      if (defaultRemoteEnvId !== undefined && !isRetryOfAcceptedDelegation && !callerIsFenced) {
+        if (input.isolation === "worktree") {
+          environmentFallbackWarning = `Default delegate environment ${defaultRemoteEnvId} does not support worktree isolation; fell back to local execution.`;
+        } else {
+          const reachability = yield* remoteDelegation
+            .ensureReachable(defaultRemoteEnvId)
+            .pipe(Effect.result);
+          if (Result.isFailure(reachability)) {
+            environmentFallbackWarning = `Default delegate environment ${defaultRemoteEnvId} is unavailable (${reachability.failure.message}); fell back to local execution.`;
+            yield* Effect.logWarning(
+              "orchestrator-mcp.delegate-task.default-environment-fallback",
+              {
+                defaultEnvironmentId: defaultRemoteEnvId,
+                code: reachability.failure.code,
+              },
+            );
+          } else {
+            const effectiveProjectId = input.target?.projectId ?? defaultDelegateEnv?.projectId;
+            const { taskId, warning: remoteWarning } = yield* remoteDelegation.delegate(scope, {
+              ...input,
+              ...(title === undefined ? {} : { title }),
+              target: {
+                ...input.target,
+                environmentId: defaultRemoteEnvId,
+                ...(effectiveProjectId === undefined ? {} : { projectId: effectiveProjectId }),
+              },
+              defaultModelSelection: effectiveSettings.defaultDelegateModelSelection,
+              alreadyReachable: true,
+            });
+            const taskResult = yield* input.mode === "wait"
+              ? awaitTask(scope, taskId, taskId, input.timeoutMs)
+              : readTask(scope, taskId, false, true);
+            return remoteWarning === undefined
+              ? taskResult
+              : { ...taskResult, warning: remoteWarning };
+          }
+        }
+      }
+
       if (
         input.target?.projectId !== undefined &&
         input.target.projectId !== parent.thread.projectId
@@ -3235,14 +3577,7 @@ const make = Effect.gen(function* () {
         );
       }
       const providers = yield* loadProviders;
-      const key = yield* requestKey(input.clientRequestId);
-      const commandId = stableCommandId({
-        scope,
-        requestKey: key,
-        operation: "delegate-task",
-      });
-      const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const target = yield* resolveTargetRechecking({
+      const { target, warning: targetWarning } = yield* resolveDelegateTarget({
         parent,
         target: input.target,
         providers,
@@ -3250,6 +3585,8 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      const combinedWarning =
+        [environmentFallbackWarning, targetWarning].filter(Boolean).join(" ") || undefined;
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3260,74 +3597,240 @@ const make = Effect.gen(function* () {
         input.interactionMode,
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
-      if (
-        input.isolation === "worktree" &&
-        !isRetryOfAcceptedDelegation &&
-        (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
-      ) {
-        const repositories = yield* threadLaunch
-          .childWorktreeRepositories({
-            projectId: parent.thread.projectId,
-            parentWorktreePath: parent.thread.worktreePath,
-          })
-          .pipe(
-            Effect.mapError((error) =>
-              failure(
-                "invalid_request",
-                `${error.detail} Use isolation "shared" to work in the parent's folder.`,
-              ),
-            ),
-          );
-        // A plain project folder has no commit of its own: each repository starts from the
-        // parent's branch where it has it, and `HEAD` leaves it on its default branch.
-        workspaceStrategy = {
-          type: "worktree",
-          baseRef: parent.thread.branch ?? "HEAD",
-          ...(repositories === undefined ? {} : { repositories }),
-        };
-      } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
+      let isolationFallback: OrchestratorMcpIsolationFallback | undefined;
+      if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = yield* requireProject(parent.thread.projectId);
-        const base = yield* gitDriver
-          .resolveCommit({
-            cwd: parent.thread.worktreePath ?? project.workspaceRoot,
-            revision: "HEAD",
-          })
-          .pipe(
-            Effect.mapError(() =>
-              failure("invalid_request", "Unable to resolve the parent checkout commit."),
-            ),
+        const inspectedWorkspace = yield* threadLaunch.inspectProjectWorkspace(
+          parent.thread.projectId,
+        );
+        const folders = inspectedWorkspace?.folders ?? [];
+        const rootFolder = folders.find((folder) => folder.role === "root");
+        const trackedGitFolders = folders.filter(
+          (folder) => folder.role === "tracked" && folder.vcs === "git",
+        );
+        const trackedUnusableGitFolders = folders.filter(
+          (folder) => folder.role === "tracked" && folder.vcsUnusable === true,
+        );
+
+        const resolveDirectWorktree = Effect.fn("OrchestratorMcpService.resolveDirectWorktree")(
+          function* (targetRepoRoot: string, isRootRepo: boolean) {
+            if (isRootRepo) {
+              const base = yield* gitDriver
+                .resolveCommit({
+                  cwd: parent.thread.worktreePath ?? project.workspaceRoot,
+                  revision: "HEAD",
+                })
+                .pipe(
+                  Effect.mapError(() =>
+                    failure("invalid_request", "Unable to resolve the parent checkout commit."),
+                  ),
+                );
+              // Launch preparation creates the worktree from the project root, so a
+              // parent checkout in another repository (such as a Git folder inside
+              // Scratch) would hand it a commit it cannot find.
+              if (parent.thread.worktreePath !== null) {
+                yield* gitDriver
+                  .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
+                  .pipe(
+                    Effect.mapError(() =>
+                      failure(
+                        "invalid_request",
+                        `Isolation "worktree" creates the child checkout in project "${project.title}" (${project.workspaceRoot}), which does not contain the parent checkout's commit. Use isolation "shared" to work in the parent's checkout.`,
+                      ),
+                    ),
+                  );
+              }
+              // Other repositories in the project can only match a branch name, so name the
+              // parent's branch when it still points at the parent's commit.
+              const branch = parent.thread.branch;
+              const branchAtBase =
+                branch !== null &&
+                (yield* gitDriver
+                  .resolveCommit({ cwd: project.workspaceRoot, revision: `refs/heads/${branch}` })
+                  .pipe(
+                    Effect.map((resolved) => resolved.commitSha === base.commitSha),
+                    Effect.orElseSucceed(() => false),
+                  ));
+              return {
+                type: "worktree" as const,
+                baseRef: branchAtBase ? branch : base.commitSha,
+                startFromOrigin: false,
+              } satisfies OrchestrationV2ThreadLaunchWorkspaceStrategy;
+            }
+            // Creating a worktree directly in a tracked Git repository folder (including cross-drive).
+            const parentCommitInRepo =
+              parent.thread.worktreePath === null
+                ? null
+                : yield* gitDriver
+                    .resolveCommit({ cwd: parent.thread.worktreePath, revision: "HEAD" })
+                    .pipe(
+                      Effect.tap((parentHead) =>
+                        gitDriver.resolveCommit({
+                          cwd: targetRepoRoot,
+                          revision: parentHead.commitSha,
+                        }),
+                      ),
+                      Effect.orElseSucceed(() => null),
+                    );
+            const base =
+              parentCommitInRepo ??
+              (yield* gitDriver
+                .resolveCommit({ cwd: targetRepoRoot, revision: "HEAD" })
+                .pipe(
+                  Effect.mapError(() =>
+                    failure(
+                      "invalid_request",
+                      `Unable to resolve the HEAD commit in repository "${targetRepoRoot}".`,
+                    ),
+                  ),
+                ));
+            const branch = parent.thread.branch;
+            const branchAtBase =
+              branch !== null &&
+              (yield* gitDriver
+                .resolveCommit({ cwd: targetRepoRoot, revision: `refs/heads/${branch}` })
+                .pipe(
+                  Effect.map((resolved) => resolved.commitSha === base.commitSha),
+                  Effect.orElseSucceed(() => false),
+                ));
+            return {
+              type: "worktree" as const,
+              baseRef: branchAtBase ? branch : base.commitSha,
+              startFromOrigin: false,
+              repositoryRoot: targetRepoRoot,
+            } satisfies OrchestrationV2ThreadLaunchWorkspaceStrategy;
+          },
+        );
+
+        if (input.workspaceFolder !== undefined) {
+          const requestedFolder = input.workspaceFolder;
+          const requestedNormalized = normalizeProjectPathForComparison(requestedFolder);
+          const candidateFolders =
+            folders.length > 0
+              ? folders
+              : [
+                  {
+                    path: project.workspaceRoot,
+                    name: project.title,
+                    role: "root" as const,
+                    vcs: null,
+                    worktreeSupported: false,
+                  },
+                ];
+          const pathMatch = candidateFolders.find(
+            (folder) => normalizeProjectPathForComparison(folder.path) === requestedNormalized,
           );
-        // Launch preparation creates the worktree from the project root, so a
-        // parent checkout in another repository (such as a Git folder inside
-        // Scratch) would hand it a commit it cannot find.
-        if (parent.thread.worktreePath !== null) {
-          yield* gitDriver
-            .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
-            .pipe(
-              Effect.mapError(() =>
-                failure(
-                  "invalid_request",
-                  `Isolation "worktree" creates the child checkout in project "${project.title}" (${project.workspaceRoot}), which does not contain the parent checkout's commit. Use isolation "shared" to work in the parent's checkout.`,
-                ),
-              ),
+          const exactNameMatches =
+            pathMatch !== undefined
+              ? [pathMatch]
+              : candidateFolders.filter((folder) => folder.name === requestedFolder);
+          const ciNameMatches =
+            exactNameMatches.length > 0
+              ? exactNameMatches
+              : candidateFolders.filter(
+                  (folder) => folder.name.toLowerCase() === requestedFolder.toLowerCase(),
+                );
+          if (ciNameMatches.length === 0) {
+            const available = candidateFolders
+              .map((folder) => `${folder.name} (${folder.path})`)
+              .join(", ");
+            return yield* failure(
+              "invalid_request",
+              `Workspace folder "${requestedFolder}" was not found in project "${project.title}". Available folders: ${available}.`,
             );
+          }
+          if (ciNameMatches.length > 1) {
+            const matches = ciNameMatches.map((folder) => folder.path).join(", ");
+            return yield* failure(
+              "invalid_request",
+              `Workspace folder "${requestedFolder}" matches multiple folders (${matches}). Pass the full folder path.`,
+            );
+          }
+          const selected = ciNameMatches[0]!;
+          if (selected.vcsUnusable === true) {
+            // Real Git error (corrupt/unreadable repository): do not swallow into fallback.
+            workspaceStrategy = yield* resolveDirectWorktree(
+              selected.path,
+              selected.role === "root",
+            );
+          } else if (selected.vcs === "git") {
+            workspaceStrategy = yield* resolveDirectWorktree(
+              selected.path,
+              selected.role === "root",
+            );
+          } else {
+            const allGitFolders = candidateFolders.filter((folder) => folder.vcs === "git");
+            isolationFallback = {
+              requested: "worktree",
+              applied: "shared",
+              reason: `Workspace folder "${selected.path}" is not a Git repository (no VCS driver resolved). Running in shared mode; ask the user whether to initialize a Git repository or choose a Git folder.`,
+              suggestion:
+                allGitFolders.length > 0 ? "specify-workspace-folder" : "ask-user-init-git",
+              ...(allGitFolders.length > 0
+                ? {
+                    candidates: allGitFolders.map((folder) => ({
+                      name: folder.name,
+                      path: folder.path,
+                    })),
+                  }
+                : {}),
+            };
+          }
+        } else {
+          const rootIsNonGit =
+            rootFolder !== undefined
+              ? rootFolder.vcs === null && rootFolder.vcsUnusable !== true
+              : yield* threadLaunch.isNonGitProject(parent.thread.projectId);
+          if (rootIsNonGit) {
+            // Preserve multi-repo TaskFolder delegation when the parent is already in a TaskFolder.
+            if (parent.thread.worktreePath !== null) {
+              const repositories = yield* threadLaunch
+                .childWorktreeRepositories({
+                  projectId: parent.thread.projectId,
+                  parentWorktreePath: parent.thread.worktreePath,
+                })
+                .pipe(Effect.orElseSucceed(() => undefined));
+              if (repositories !== undefined && repositories.length > 0) {
+                workspaceStrategy = {
+                  type: "worktree",
+                  baseRef: parent.thread.branch ?? "HEAD",
+                  repositories,
+                };
+              }
+            }
+            if (workspaceStrategy === undefined) {
+              if (trackedGitFolders.length === 1) {
+                workspaceStrategy = yield* resolveDirectWorktree(trackedGitFolders[0]!.path, false);
+              } else if (trackedGitFolders.length > 1) {
+                isolationFallback = {
+                  requested: "worktree",
+                  applied: "shared",
+                  reason: `Project root "${project.workspaceRoot}" is not a Git repository and multiple Git folders are attached (${trackedGitFolders.map((folder) => `${folder.name} (${folder.path})`).join(", ")}). Running in shared mode; pass \`workspaceFolder\` to create a worktree for a specific repository.`,
+                  suggestion: "specify-workspace-folder",
+                  candidates: trackedGitFolders.map((folder) => ({
+                    name: folder.name,
+                    path: folder.path,
+                  })),
+                };
+              } else if (trackedUnusableGitFolders.length > 0) {
+                // Real Git error (corrupt/unreadable repository): do not swallow into fallback.
+                workspaceStrategy = yield* resolveDirectWorktree(
+                  trackedUnusableGitFolders[0]!.path,
+                  false,
+                );
+              } else {
+                isolationFallback = {
+                  requested: "worktree",
+                  applied: "shared",
+                  reason: `Project directory "${project.workspaceRoot}" is not a Git repository (no VCS driver resolved). Running in shared mode in the original folder; ask the user whether to initialize a Git repository or point to the real repository.`,
+                  suggestion: "ask-user-init-git",
+                };
+              }
+            }
+          } else {
+            workspaceStrategy = yield* resolveDirectWorktree(project.workspaceRoot, true);
+          }
         }
-        // Other repositories in the project can only match a branch name, so name the
-        // parent's branch when it still points at the parent's commit.
-        const branch = parent.thread.branch;
-        const branchAtBase =
-          branch !== null &&
-          (yield* gitDriver
-            .resolveCommit({ cwd: project.workspaceRoot, revision: `refs/heads/${branch}` })
-            .pipe(
-              Effect.map((resolved) => resolved.commitSha === base.commitSha),
-              Effect.orElseSucceed(() => false),
-            ));
-        workspaceStrategy = {
-          type: "worktree",
-          baseRef: branchAtBase ? branch : base.commitSha,
-          startFromOrigin: false,
-        };
       }
       const parentNodeId = parentRun.rootNodeId;
       // The command commits the child's preparing run, which only this call
@@ -3352,6 +3855,7 @@ const make = Effect.gen(function* () {
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+              ...(isolationFallback === undefined ? {} : { isolationFallback }),
               // Async delegations wake the parent on every child terminal; wait
               // delegations deliver through the blocking tool call until `awaitTask`
               // gives up the wait (timeout, cancelled call) and upgrades the wake.
@@ -3395,9 +3899,16 @@ const make = Effect.gen(function* () {
               runId: childRunEvent.event.payload.id,
             });
           }
-          return yield* input.mode === "wait"
+          const taskResult = yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, false, true));
+          const withFallback =
+            isolationFallback === undefined || taskResult.isolationFallback !== undefined
+              ? taskResult
+              : { ...taskResult, isolationFallback };
+          return combinedWarning === undefined
+            ? withFallback
+            : { ...withFallback, warning: combinedWarning };
         }),
       );
     }),
@@ -3960,17 +4471,129 @@ const make = Effect.gen(function* () {
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
       const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
-      const timeline = yield* threadManagement
-        .getTimelinePage(shell.id, {
-          ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
-          ...(newestFirst
-            ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
+      const queryTerms =
+        input.query === undefined || input.itemId !== undefined
+          ? []
+          : input.query.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean);
+      let timeline: {
+        readonly items: ReadonlyArray<OrchestrationV2ThreadProjection["visibleTurnItems"][number]>;
+        readonly totalItems: number;
+        readonly hasMore: boolean;
+        readonly hasEarlier: boolean;
+        readonly scannedEarlierPosition?: number;
+        readonly scannedNextPosition?: number;
+      };
+      if (queryTerms.length === 0) {
+        timeline = yield* threadManagement
+          .getTimelinePage(shell.id, {
+            ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
+            ...(newestFirst
+              ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
+              : {}),
+            limit,
+            view,
+            ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+      } else {
+        const matched: Array<OrchestrationV2ThreadProjection["visibleTurnItems"][number]> = [];
+        let totalItems = 0;
+        let scanned = 0;
+        let cursorBefore = input.beforePosition ?? Number.POSITIVE_INFINITY;
+        let cursorAfter = input.afterPosition;
+        let hasMore = false;
+        let hasEarlier = false;
+        let firstBatch = true;
+        let scanCapReached = false;
+        while (matched.length < limit && scanned < THREAD_READ_QUERY_MAX_SCAN_ITEMS) {
+          const batch = yield* threadManagement
+            .getTimelinePage(shell.id, {
+              ...(cursorAfter === undefined ? {} : { afterPosition: cursorAfter }),
+              ...(newestFirst ? { beforePosition: cursorBefore } : {}),
+              limit: THREAD_READ_QUERY_BATCH_LIMIT,
+              view,
+            })
+            .pipe(Effect.mapError(threadManagementFailure));
+          totalItems = batch.totalItems;
+          if (batch.items.length === 0) {
+            if (firstBatch) {
+              hasMore = batch.hasMore;
+              hasEarlier = batch.hasEarlier;
+            } else if (newestFirst) {
+              hasEarlier = false;
+            } else {
+              hasMore = false;
+            }
+            break;
+          }
+          if (firstBatch) {
+            if (newestFirst) {
+              hasMore = input.beforePosition !== undefined && batch.hasMore;
+            } else {
+              hasEarlier = input.afterPosition !== undefined && batch.hasEarlier;
+            }
+            firstBatch = false;
+          }
+          scanned += batch.items.length;
+          if (newestFirst) {
+            let exhaustedInBatch = false;
+            for (let idx = batch.items.length - 1; idx >= 0; idx -= 1) {
+              const row = batch.items[idx]!;
+              if (!matchesThreadReadQuery(row, queryTerms)) continue;
+              matched.unshift(row);
+              if (matched.length >= limit) {
+                hasEarlier = idx > 0 || batch.hasEarlier;
+                exhaustedInBatch = true;
+                break;
+              }
+            }
+            if (exhaustedInBatch) break;
+            if (!batch.hasEarlier) {
+              hasEarlier = false;
+              break;
+            }
+            cursorBefore = batch.items[0]!.position;
+            hasEarlier = true;
+            if (scanned >= THREAD_READ_QUERY_MAX_SCAN_ITEMS) {
+              scanCapReached = true;
+            }
+          } else {
+            let exhaustedInBatch = false;
+            for (let idx = 0; idx < batch.items.length; idx += 1) {
+              const row = batch.items[idx]!;
+              if (!matchesThreadReadQuery(row, queryTerms)) continue;
+              matched.push(row);
+              if (matched.length >= limit) {
+                hasMore = idx + 1 < batch.items.length || batch.hasMore;
+                exhaustedInBatch = true;
+                break;
+              }
+            }
+            if (exhaustedInBatch) break;
+            if (!batch.hasMore) {
+              hasMore = false;
+              break;
+            }
+            cursorAfter = batch.items.at(-1)!.position;
+            hasMore = true;
+            if (scanned >= THREAD_READ_QUERY_MAX_SCAN_ITEMS) {
+              scanCapReached = true;
+            }
+          }
+        }
+        timeline = {
+          items: matched,
+          totalItems,
+          hasMore,
+          hasEarlier,
+          ...(scanCapReached && newestFirst && Number.isSafeInteger(cursorBefore)
+            ? { scannedEarlierPosition: cursorBefore }
             : {}),
-          limit,
-          view,
-          ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
-        })
-        .pipe(Effect.mapError(threadManagementFailure));
+          ...(scanCapReached && !newestFirst && cursorAfter !== undefined && cursorAfter >= 0
+            ? { scannedNextPosition: cursorAfter }
+            : {}),
+        };
+      }
       const messageIdsByThread = new Map<ThreadId, Array<MessageId>>();
       for (const row of timeline.items) {
         if (row.item.type !== "user_message" && row.item.type !== "assistant_message") continue;
@@ -4078,12 +4701,20 @@ const make = Effect.gen(function* () {
         }
       }
       const earlierPosition =
-        timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null;
+        start > 0
+          ? (items[0]?.position ?? null)
+          : timeline.hasEarlier
+            ? (timeline.scannedEarlierPosition ?? items[0]?.position ?? null)
+            : null;
+      const nextPosition =
+        !newestFirst && items.length < timeline.items.length
+          ? (items.at(-1)?.position ?? null)
+          : (timeline.scannedNextPosition ?? items.at(-1)?.position ?? null);
       return {
         thread,
         recentRuns,
         items,
-        nextPosition: items.at(-1)?.position ?? null,
+        nextPosition,
         hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
         ...(earlierPosition === null ? {} : { earlierPosition }),
         ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),

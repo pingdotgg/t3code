@@ -2,6 +2,7 @@ import {
   AuthMcpClientAccess,
   AuthMcpRegistrationError,
   AuthMcpTokenError,
+  DEFAULT_PEER_LINK_WAKE_TIMEOUT_SECONDS,
   EnvironmentHttpApi,
   EnvironmentId,
   type ExecutionEnvironmentCapabilities,
@@ -12,11 +13,13 @@ import {
   PeerLinkError,
   type PeerLinkName,
   type PeerLinkSummary,
+  type PeerLinkWakeConfig,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -27,7 +30,10 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -60,6 +66,8 @@ export const probeTimeout = (origin: string) =>
   isLocalLoopbackHost(new URL(origin).hostname) ? Duration.seconds(3) : Duration.seconds(10);
 /** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
+/** Interval between reachability probes after running a linked environment's wake command. */
+const WAKE_POLL_INTERVAL = Duration.seconds(3);
 
 /** Node's TLS verification code in a failed request's cause chain, if any. */
 const certificateErrorCode = (error: unknown) => {
@@ -117,6 +125,17 @@ export class PeerLinks extends Context.Service<
     readonly get: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<Option.Option<PeerLink>, PeerLinkError>;
+    /** Whether one linked environment is reachable right now, without waking it. */
+    readonly status: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<Option.Option<PeerLinkSummary>, PeerLinkError>;
+    /**
+     * Ensures a linked environment answers, running its configured wake command on this host
+     * and polling until reachable (bounded by timeout) when it is initially unreachable.
+     */
+    readonly ensureReachable: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<{ readonly link: PeerLink; readonly woke: boolean }, PeerLinkError>;
     /** Forgets the link here, then asks the peer to end the link's session. */
     readonly unlink: (
       environmentId: EnvironmentId,
@@ -251,8 +270,12 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const isOwnLoopback = yield* LoopbackHost;
   const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
+  const inFlightWakes = yield* Ref.make<
+    ReadonlyMap<EnvironmentId, Deferred.Deferred<PeerLink, PeerLinkError>>
+  >(new Map());
 
   /** A fresh name for one link's token; the row records it. */
   const newSecretName = random.randomBytes(16).pipe(
@@ -694,6 +717,23 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const status: PeerLinks["Service"]["status"] = Effect.fn("PeerLinks.status")(
+    function* (environmentId) {
+      const row = yield* readRow(environmentId);
+      if (Option.isNone(row)) return Option.none();
+      const link = yield* toLink(row.value);
+      const now = yield* DateTime.now;
+      if (disabled !== undefined) {
+        return Option.some({
+          ...link,
+          status: DateTime.isLessThanOrEqualTo(link.expiresAt, now) ? "expired" : "unreachable",
+          lastError: disabled,
+        });
+      }
+      return Option.some(yield* statusOf(link, now));
+    },
+  );
+
   /** Best effort: a peer that is gone or too old to revoke lets its session expire instead. */
   const revokeAtPeer = Effect.fn("PeerLinks.revokeAtPeer")(
     function* (environmentId: EnvironmentId, urlsJson: string, token: string) {
@@ -834,6 +874,145 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const wakeAndPoll = Effect.fn("PeerLinks.wakeAndPoll")(function* (
+    link: PeerLink,
+    wakeConfig: PeerLinkWakeConfig,
+  ): Effect.fn.Return<PeerLink, PeerLinkError> {
+    const timeoutSeconds = wakeConfig.timeoutSeconds ?? DEFAULT_PEER_LINK_WAKE_TIMEOUT_SECONDS;
+    const deadlineMs = (yield* Clock.currentTimeMillis) + timeoutSeconds * 1_000;
+    yield* Effect.logInfo("peer-links.wake.start", {
+      environmentId: link.environmentId,
+      timeoutSeconds,
+    });
+    const remainingDuration = Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      return Duration.millis(Math.max(0, deadlineMs - now));
+    });
+    const runCommand = Effect.scoped(
+      spawner
+        .spawn(
+          ChildProcess.make(wakeConfig.command, [], {
+            shell: true,
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "ignore",
+            env: {
+              T3_WAKE_ENVIRONMENT_ID: link.environmentId,
+              T3_WAKE_ENVIRONMENT_LABEL: link.label,
+            },
+            extendEnv: true,
+            forceKillAfter: Duration.seconds(5),
+          }),
+        )
+        .pipe(Effect.flatMap((handle) => handle.exitCode)),
+    );
+    const commandBudget = yield* remainingDuration;
+    const exitCode = yield* runCommand.pipe(
+      Effect.timeout(commandBudget),
+      Effect.mapError((cause) =>
+        Cause.isTimeoutError(cause)
+          ? new PeerLinkError({
+              reason: "unreachable",
+              message: `${link.label} wake command timed out after ${timeoutSeconds}s.`,
+            })
+          : new PeerLinkError({
+              reason: "unreachable",
+              message: `Failed to run wake command for ${link.label}.`,
+              cause,
+            }),
+      ),
+    );
+    if (exitCode !== 0) {
+      return yield* new PeerLinkError({
+        reason: "unreachable",
+        message: `Wake command for ${link.label} exited with code ${exitCode}.`,
+      });
+    }
+    while (true) {
+      const remaining = yield* remainingDuration;
+      if (Duration.toMillis(remaining) <= 0) {
+        return yield* new PeerLinkError({
+          reason: "unreachable",
+          message: `${link.label} did not become reachable within ${timeoutSeconds}s after running the wake command.`,
+        });
+      }
+      const attempt = yield* resolve(link.environmentId).pipe(
+        Effect.timeoutOption(remaining),
+        Effect.result,
+      );
+      if (Result.isSuccess(attempt)) {
+        if (Option.isSome(attempt.success)) {
+          yield* Effect.logInfo("peer-links.wake.ready", { environmentId: link.environmentId });
+          return attempt.success.value.link;
+        }
+        return yield* new PeerLinkError({
+          reason: "unreachable",
+          message: `${link.label} did not become reachable within ${timeoutSeconds}s after running the wake command.`,
+        });
+      }
+      if (attempt.failure.reason !== "unreachable") {
+        return yield* attempt.failure;
+      }
+      const afterAttempt = yield* remainingDuration;
+      if (Duration.toMillis(afterAttempt) <= 0) {
+        return yield* new PeerLinkError({
+          reason: "unreachable",
+          message: `${link.label} did not become reachable within ${timeoutSeconds}s after running the wake command.`,
+        });
+      }
+      yield* Effect.sleep(Duration.min(WAKE_POLL_INTERVAL, afterAttempt));
+    }
+  });
+
+  const ensureReachable: PeerLinks["Service"]["ensureReachable"] = Effect.fn(
+    "PeerLinks.ensureReachable",
+  )(function* (environmentId) {
+    const initial = yield* resolve(environmentId).pipe(Effect.result);
+    if (Result.isSuccess(initial)) {
+      return { link: initial.success.link, woke: false };
+    }
+    if (initial.failure.reason !== "unreachable") {
+      return yield* initial.failure;
+    }
+    const row = yield* readRow(environmentId);
+    if (Option.isNone(row)) return yield* initial.failure;
+    const link = yield* toLink(row.value);
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+    const wakeConfig = settings?.peerLinkWakeCommands[environmentId];
+    if (wakeConfig === undefined) {
+      return yield* new PeerLinkError({
+        reason: "unreachable",
+        message: `${initial.failure.message} No wake command is configured for ${link.label}.`,
+      });
+    }
+    const claimed = yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        const existing = (yield* Ref.get(inFlightWakes)).get(environmentId);
+        if (existing !== undefined) {
+          return { owner: false as const, deferred: existing };
+        }
+        const deferred = yield* Deferred.make<PeerLink, PeerLinkError>();
+        yield* Ref.update(inFlightWakes, (current) =>
+          new Map(current).set(environmentId, deferred),
+        );
+        return { owner: true as const, deferred };
+      }),
+    );
+    if (!claimed.owner) {
+      return { link: yield* Deferred.await(claimed.deferred), woke: true };
+    }
+    const woken = yield* wakeAndPoll(link, wakeConfig).pipe(
+      Effect.onExit((exit) =>
+        Ref.update(inFlightWakes, (current) => {
+          const next = new Map(current);
+          next.delete(environmentId);
+          return next;
+        }).pipe(Effect.andThen(Deferred.done(claimed.deferred, exit)), Effect.ignore),
+      ),
+    );
+    return { link: woken, woke: true };
+  });
+
   const recordOutcome: PeerLinks["Service"]["recordOutcome"] = (environmentId, outcome) =>
     DateTime.now.pipe(
       Effect.flatMap((now) =>
@@ -865,6 +1044,8 @@ const make = Effect.gen(function* () {
     list,
     names,
     get,
+    status,
+    ensureReachable,
     unlink,
     resolve,
     recordOutcome,

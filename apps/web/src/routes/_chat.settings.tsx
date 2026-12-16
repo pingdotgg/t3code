@@ -208,6 +208,7 @@ function SettingsRouteLayout() {
             checkout: next.checkout,
           }),
           hash: "",
+          replace: true,
           resetScroll: false,
         });
       }}

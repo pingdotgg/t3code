@@ -10209,6 +10209,7 @@ describe("AcpAdapterV2", () => {
           modelSelection,
           runtimePolicy,
         });
+        let latestProviderThread = providerThread;
         const sessionId = providerThread.nativeThreadRef?.nativeId;
         if (sessionId == null) return assert.fail("expected native session id");
         let ordinal = 0;
@@ -10226,7 +10227,7 @@ describe("AcpAdapterV2", () => {
             yield* runtime.startTurn({
               ...makeTurnInput({
                 threadId,
-                providerThread,
+                providerThread: latestProviderThread,
                 instanceId,
                 runtimePolicy,
                 now: yield* DateTime.now,
@@ -10241,6 +10242,11 @@ describe("AcpAdapterV2", () => {
                 Stream.runCollect,
               ),
             );
+            for (const event of events) {
+              if (event.type === "provider_thread.updated") {
+                latestProviderThread = event.providerThread;
+              }
+            }
             const terminal = events.at(-1);
             return {
               prompt: prompts.at(-1) ?? "",
@@ -10412,6 +10418,41 @@ describe("AcpAdapterV2", () => {
         });
         assert.isAbove(runtimeCount, 1);
         assert.include(postRestartTurn.prompt, tag("Updated Jira issue PROJ-43"));
+
+        // Clean idle reopen (a fresh session runtime resuming persisted nativeMetadata)
+        // must not resend unchanged T3 instructions, runtime info, or MCP appContext.
+        const reopenedRuntime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(
+            "provider-session-acp-app-context-lifecycle-reopen",
+          ),
+          modelSelection,
+          runtimePolicy,
+        });
+        ordinal += 1;
+        yield* reopenedRuntime.startTurn({
+          ...makeTurnInput({
+            threadId,
+            providerThread: latestProviderThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal,
+            messageText: "After idle session reopen",
+          }),
+          appContext: [
+            { key: "mcp_app_item-1", text: "Updated Jira issue PROJ-43", updatedAt: noteSetAt },
+          ],
+        });
+        yield* reopenedRuntime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
+        const reopenedPrompt = prompts.at(-1) ?? "";
+        assert.notInclude(reopenedPrompt, "<t3_code_instructions>");
+        assert.notInclude(reopenedPrompt, "<runtime_info>");
+        assert.notInclude(reopenedPrompt, "external_mcp_app_item-1");
+        assert.equal(reopenedPrompt, "After idle session reopen");
       }).pipe(Effect.provide(layerTest)),
   );
 

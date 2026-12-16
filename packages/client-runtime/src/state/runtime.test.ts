@@ -2,7 +2,17 @@ import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  ProjectLibraryItemId,
+  ProviderDriverKind,
+  ThreadId,
+  type CoordinatorContextStatus,
+  type ProjectContextSnapshot,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type PreviewEvent,
@@ -21,6 +31,7 @@ import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -40,6 +51,8 @@ import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
+import { createCoordinatorRolloverAtoms } from "./coordinatorRollover.ts";
+import { createProjectContextAtoms } from "./projectContext.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
 import {
@@ -2489,6 +2502,339 @@ describe("persisted environment queries", () => {
         yield* Effect.yieldNow;
         expect(yield* readEnvironmentQuery(registry, restarted.atom)).toBe("updated");
         expect(yield* Queue.take(saves)).toBe("updated");
+      }),
+  );
+});
+
+describe("project context external invalidation", () => {
+  const makeSnapshot = (
+    projectId: ProjectId,
+    titles: ReadonlyArray<string>,
+  ): ProjectContextSnapshot => ({
+    projectId,
+    instructions: "",
+    instructionsUpdatedAt: null,
+    memories: [],
+    libraryItems: titles.map((title, index) => ({
+      id: ProjectLibraryItemId.make(`plib_${index + 1}`),
+      projectId,
+      kind: "report",
+      origin: "agent_registered",
+      title,
+      summary: null,
+      filePath: `reports/${index + 1}.md`,
+      url: null,
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      threadId: null,
+      archivedAt: null,
+      createdAt: IsoDateTime.make("2026-12-16T00:00:00.000Z"),
+      updatedAt: IsoDateTime.make("2026-12-16T00:00:00.000Z"),
+    })),
+  });
+
+  it.effect(
+    "refreshes mounted project context on external change events, closes on unmount, and survives reconnect revision resets",
+    () =>
+      Effect.gen(function* () {
+        const projectId = ProjectId.make("project-context-live");
+        const changePubSub = yield* PubSub.unbounded<number>();
+        let currentTitles: ReadonlyArray<string> = [];
+        let getCalls = 0;
+        let activeSubscriptions = 0;
+        let onNextGet: Deferred.Deferred<void> | null = null;
+        let onSubscriptionClosed: Deferred.Deferred<void> | null = null;
+
+        const makeSession = () =>
+          ({
+            client: {
+              [WS_METHODS.projectContextGet]: (input: { readonly projectId: ProjectId }) =>
+                Effect.sync(() => {
+                  getCalls += 1;
+                  if (onNextGet !== null) {
+                    const pending = onNextGet;
+                    onNextGet = null;
+                    Deferred.doneUnsafe(pending, Exit.void);
+                  }
+                  return makeSnapshot(input.projectId, currentTitles);
+                }),
+              [WS_METHODS.projectContextSubscribeChanges]: () =>
+                Stream.unwrap(
+                  Effect.acquireRelease(
+                    Effect.gen(function* () {
+                      activeSubscriptions += 1;
+                      return yield* PubSub.subscribe(changePubSub);
+                    }),
+                    () =>
+                      Effect.sync(() => {
+                        activeSubscriptions -= 1;
+                        if (activeSubscriptions === 0 && onSubscriptionClosed !== null) {
+                          const pending = onSubscriptionClosed;
+                          onSubscriptionClosed = null;
+                          Deferred.doneUnsafe(pending, Exit.void);
+                        }
+                      }),
+                  ).pipe(Effect.map(Stream.fromSubscription)),
+                ),
+            },
+          }) as unknown as RpcSession.RpcSession;
+
+        const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
+          rpcSession: makeSession(),
+        });
+        const projectContext = createProjectContextAtoms(harness.runtime);
+        const queryAtom = projectContext.get({
+          environmentId: QUERY_ENVIRONMENT.environmentId,
+          input: { projectId },
+        });
+        const registry = AtomRegistry.make();
+        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+        const read = readEnvironmentQuery(registry, queryAtom);
+
+        // Initial mount fetches once and attaches the live invalidation stream.
+        const unmount = registry.mount(queryAtom);
+        expect((yield* read).libraryItems).toEqual([]);
+        expect(getCalls).toBe(1);
+        expect(activeSubscriptions).toBe(1);
+
+        // External MCP or cross-device mutation emits a change revision and refreshes while mounted.
+        currentTitles = ["Worker audit report"];
+        yield* PubSub.publish(changePubSub, 1);
+        yield* Effect.yieldNow;
+        expect((yield* read).libraryItems.map((item) => item.title)).toEqual([
+          "Worker audit report",
+        ]);
+        expect(getCalls).toBe(2);
+
+        // Reconnect with a fresh session whose revision counter restarts at 1 still refreshes.
+        yield* SubscriptionRef.set(harness.supervisorSession, Option.some(makeSession()));
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ generation: 2 }),
+        );
+        yield* Effect.yieldNow;
+        expect((yield* read).libraryItems.map((item) => item.title)).toEqual([
+          "Worker audit report",
+        ]);
+        const callsAfterReconnect = getCalls;
+
+        currentTitles = ["Worker audit report", "Follow-up plan"];
+        yield* PubSub.publish(changePubSub, 1);
+        yield* Effect.yieldNow;
+        expect((yield* read).libraryItems.map((item) => item.title)).toEqual([
+          "Worker audit report",
+          "Follow-up plan",
+        ]);
+        expect(getCalls).toBe(callsAfterReconnect + 1);
+
+        // Unmounting tears down the server subscription immediately while keeping the warm cache.
+        const subscriptionClosed = yield* Deferred.make<void>();
+        onSubscriptionClosed = subscriptionClosed;
+        unmount();
+        yield* Deferred.await(subscriptionClosed);
+        expect(activeSubscriptions).toBe(0);
+
+        // Remounting revalidates immediately even within a few milliseconds to catch missed edits.
+        currentTitles = ["Worker audit report", "Follow-up plan", "Offline edit"];
+        const remountRefetch = yield* Deferred.make<void>();
+        onNextGet = remountRefetch;
+        const remount = registry.mount(queryAtom);
+        yield* Effect.addFinalizer(() => Effect.sync(remount));
+        yield* Deferred.await(remountRefetch);
+        expect((yield* read).libraryItems.map((item) => item.title)).toEqual([
+          "Worker audit report",
+          "Follow-up plan",
+          "Offline edit",
+        ]);
+      }),
+  );
+});
+
+describe("coordinator rollover live refresh", () => {
+  const makeStatus = (
+    threadId: ThreadId,
+    overrides: Partial<CoordinatorContextStatus> = {},
+  ): CoordinatorContextStatus => ({
+    threadId,
+    projectId: ProjectId.make("project-coordinator-live"),
+    isCoordinator: true,
+    driver: ProviderDriverKind.make("antigravity"),
+    usedTokens: NonNegativeInt.make(42_000),
+    maxTokens: PositiveInt.make(200_000),
+    usedRatio: 0.21,
+    tokenUsageEstimated: false,
+    cachedInputTokens: NonNegativeInt.make(36_000),
+    inputTokens: NonNegativeInt.make(40_000),
+    cacheHitRatio: 0.9,
+    cacheState: "warm",
+    cacheExpiresAt: IsoDateTime.make("2026-12-16T03:05:00.000Z"),
+    cacheTtlMs: NonNegativeInt.make(300_000),
+    lastTurnCompletedAt: IsoDateTime.make("2026-12-16T03:00:00.000Z"),
+    hasRollingSummary: true,
+    summaryUpdatedAt: IsoDateTime.make("2026-12-16T03:00:00.000Z"),
+    summarySource: "deterministic",
+    lastSummarizedRunOrdinal: NonNegativeInt.make(4),
+    pendingManualRollover: true,
+    blockedByBackgroundWork: false,
+    rolloverRecommended: true,
+    rolloverReason: "manual",
+    estimatedSeedTokens: NonNegativeInt.make(2_400),
+    effectiveSettings: DEFAULT_SERVER_SETTINGS.coordinatorRollover,
+    ...overrides,
+  });
+
+  it.effect(
+    "refreshes mounted rollover status on external changes, bounded cache-expiry polls, reconnects, and remounts",
+    () =>
+      Effect.gen(function* () {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+        const threadId = ThreadId.make("thread-coordinator-live");
+        const changePubSub = yield* PubSub.unbounded<number>();
+        let currentStatus = makeStatus(threadId, {
+          pendingManualRollover: true,
+          cacheState: "warm",
+          usedTokens: NonNegativeInt.make(42_000),
+        });
+        let getStatusCalls = 0;
+        let activeSubscriptions = 0;
+        let onNextGet: Deferred.Deferred<void> | null = null;
+        let onSubscriptionClosed: Deferred.Deferred<void> | null = null;
+
+        const makeSession = () =>
+          ({
+            client: {
+              [WS_METHODS.coordinatorRolloverGetStatus]: () =>
+                Effect.sync(() => {
+                  getStatusCalls += 1;
+                  if (onNextGet !== null) {
+                    const pending = onNextGet;
+                    onNextGet = null;
+                    Deferred.doneUnsafe(pending, Exit.void);
+                  }
+                  return currentStatus;
+                }),
+              [WS_METHODS.coordinatorRolloverSubscribeChanges]: () =>
+                Stream.unwrap(
+                  Effect.acquireRelease(
+                    Effect.gen(function* () {
+                      activeSubscriptions += 1;
+                      return yield* PubSub.subscribe(changePubSub);
+                    }),
+                    () =>
+                      Effect.sync(() => {
+                        activeSubscriptions -= 1;
+                        if (activeSubscriptions === 0 && onSubscriptionClosed !== null) {
+                          const pending = onSubscriptionClosed;
+                          onSubscriptionClosed = null;
+                          Deferred.doneUnsafe(pending, Exit.void);
+                        }
+                      }),
+                  ).pipe(Effect.map(Stream.fromSubscription)),
+                ),
+            },
+          }) as unknown as RpcSession.RpcSession;
+
+        const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
+          rpcSession: makeSession(),
+        });
+        const rollover = createCoordinatorRolloverAtoms(harness.runtime);
+        const queryAtom = rollover.getStatus({
+          environmentId: QUERY_ENVIRONMENT.environmentId,
+          input: { threadId },
+        });
+        const registry = AtomRegistry.make({
+          scheduleTask: (task) => {
+            let cancelled = false;
+            queueMicrotask(() => {
+              if (!cancelled) task();
+            });
+            return () => {
+              cancelled = true;
+            };
+          },
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+        const read = readEnvironmentQuery(registry, queryAtom);
+
+        // Initial mount fetches once and attaches the live change stream.
+        const unmount = registry.mount(queryAtom);
+        expect((yield* read).pendingManualRollover).toBe(true);
+        expect((yield* read).cacheState).toBe("warm");
+        expect(getStatusCalls).toBe(1);
+        expect(activeSubscriptions).toBe(1);
+
+        // Consuming an armed rollover on another device or next turn pushes an invalidation immediately.
+        currentStatus = makeStatus(threadId, {
+          pendingManualRollover: false,
+          rolloverRecommended: false,
+          rolloverReason: null,
+          usedTokens: NonNegativeInt.make(12_000),
+          cacheState: "warm",
+        });
+        yield* PubSub.publish(changePubSub, 1);
+        yield* Effect.yieldNow;
+        const afterConsumed = yield* read;
+        expect(afterConsumed.pendingManualRollover).toBe(false);
+        expect(afterConsumed.usedTokens).toBe(12_000);
+        expect(getStatusCalls).toBe(2);
+
+        // Bounded periodic refresh catches pure wall-clock cache expiry while mounted.
+        currentStatus = makeStatus(threadId, {
+          pendingManualRollover: false,
+          rolloverRecommended: false,
+          rolloverReason: null,
+          usedTokens: NonNegativeInt.make(12_000),
+          cacheState: "cold",
+        });
+        vi.advanceTimersByTime(30_000);
+        yield* Effect.yieldNow;
+        expect((yield* read).cacheState).toBe("cold");
+        expect(getStatusCalls).toBe(3);
+
+        // Reconnect with a fresh session whose revision restarts at 1 still refreshes on changes.
+        yield* SubscriptionRef.set(harness.supervisorSession, Option.some(makeSession()));
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ generation: 2 }),
+        );
+        yield* Effect.yieldNow;
+        const callsAfterReconnect = getStatusCalls;
+        currentStatus = makeStatus(threadId, {
+          pendingManualRollover: true,
+          cacheState: "cold",
+        });
+        yield* PubSub.publish(changePubSub, 1);
+        yield* Effect.yieldNow;
+        expect((yield* read).pendingManualRollover).toBe(true);
+        expect(getStatusCalls).toBe(callsAfterReconnect + 1);
+
+        // Unmounting tears down the server subscription and stops interval polling immediately.
+        const subscriptionClosed = yield* Deferred.make<void>();
+        onSubscriptionClosed = subscriptionClosed;
+        const callsBeforeUnmount = getStatusCalls;
+        unmount();
+        yield* Deferred.await(subscriptionClosed);
+        yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
+        expect(activeSubscriptions).toBe(0);
+        vi.advanceTimersByTime(90_000);
+        yield* Effect.yieldNow;
+        expect(getStatusCalls).toBe(callsBeforeUnmount);
+
+        // Remounting revalidates immediately to pick up missed changes.
+        currentStatus = makeStatus(threadId, {
+          pendingManualRollover: false,
+          usedTokens: NonNegativeInt.make(64_000),
+          cacheState: "warm",
+        });
+        const remountRefetch = yield* Deferred.make<void>();
+        onNextGet = remountRefetch;
+        const remount = registry.mount(queryAtom);
+        yield* Effect.addFinalizer(() => Effect.sync(remount));
+        yield* Deferred.await(remountRefetch);
+        const afterRemount = yield* read;
+        expect(afterRemount.pendingManualRollover).toBe(false);
+        expect(afterRemount.usedTokens).toBe(64_000);
       }),
   );
 });

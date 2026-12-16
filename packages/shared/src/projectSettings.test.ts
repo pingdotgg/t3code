@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -287,6 +288,73 @@ describe("projectSettingsOverrides patches", () => {
       projectAgentBrowserAccessOverrides: { [projectId]: null, [otherProjectId]: null },
     });
     expect(cleared.projectSettingsOverrides).toEqual({ [projectId]: { defaultAutoPull: true } });
+  });
+
+  it("resolves project overrides for defaultDelegateModelSelection and defaultDelegateEnvironment including explicit null and disabled local providers", () => {
+    const gcpEnv = EnvironmentId.make("env-gcp");
+    const macEnv = EnvironmentId.make("env-mac");
+    const gcpProject = ProjectId.make("proj-gcp");
+    const antigravity = ProviderInstanceId.make("antigravity");
+    const codex = ProviderInstanceId.make("codex");
+    const globalModel = createModelSelection(antigravity, "gemini-4-neon");
+    const projectModel = createModelSelection(codex, "gpt-5.4");
+
+    const base = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      defaultDelegateModelSelection: globalModel,
+      defaultDelegateEnvironment: { environmentId: gcpEnv, projectId: gcpProject },
+      providerInstances: {
+        ...DEFAULT_SERVER_SETTINGS.providerInstances,
+        [codex]: {
+          driver: ProviderDriverKind.make("codex"),
+          config: { enabled: false },
+        },
+      },
+      providerModelPreferences: {
+        [codex]: { hiddenModels: ["gpt-5.4"], modelOrder: [] },
+      },
+      projectSettingsOverrides: {
+        [projectId]: {
+          defaultDelegateModelSelection: null,
+          defaultDelegateEnvironment: null,
+        },
+        [otherProjectId]: {
+          defaultDelegateModelSelection: projectModel,
+          defaultDelegateEnvironment: { environmentId: macEnv },
+        },
+      },
+    });
+
+    // Explicit null overrides global values and reports project source.
+    const localHardware = resolveProjectSettings(base, projectId);
+    expect(localHardware.settings.defaultDelegateModelSelection).toBeNull();
+    expect(localHardware.settings.defaultDelegateEnvironment).toBeNull();
+    expect(localHardware.sources.defaultDelegateModelSelection).toBe("project");
+    expect(localHardware.sources.defaultDelegateEnvironment).toBe("project");
+
+    // Project override with locally disabled/hidden provider is preserved (e.g. for remote env or explicit warning).
+    const other = resolveProjectSettings(base, otherProjectId);
+    expect(other.settings.defaultDelegateModelSelection).toEqual(projectModel);
+    expect(other.settings.defaultDelegateEnvironment).toEqual({ environmentId: macEnv });
+    expect(other.sources.defaultDelegateModelSelection).toBe("project");
+    expect(other.sources.defaultDelegateEnvironment).toBe("project");
+
+    // Clearing project overrides restores environment inheritance.
+    const cleared = applyServerSettingsPatch(base, {
+      projectSettingsOverrides: {
+        [projectId]: clearProjectSettingsOverrides(base, projectId, [
+          "defaultDelegateModelSelection",
+          "defaultDelegateEnvironment",
+        ]),
+      },
+    });
+    const inherited = resolveProjectSettings(cleared, projectId);
+    expect(inherited.settings.defaultDelegateModelSelection).toEqual(globalModel);
+    expect(inherited.settings.defaultDelegateEnvironment).toEqual({
+      environmentId: gcpEnv,
+      projectId: gcpProject,
+    });
+    expect(inherited.sources.defaultDelegateModelSelection).toBe("environment");
+    expect(inherited.sources.defaultDelegateEnvironment).toBe("environment");
   });
 });
 
