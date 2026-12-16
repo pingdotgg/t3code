@@ -197,6 +197,7 @@ export function makeAntigravityAcpAdapterFlavor(
       const startOrder = yield* Semaphore.make(1);
       let promptActivity: Deferred.Deferred<void> | undefined;
       let openPrompts = 0;
+      let cancels = 0;
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
       return {
         ...runtime,
@@ -231,8 +232,14 @@ export function makeAntigravityAcpAdapterFlavor(
           }
           // A steer sent during the readiness wait must reach agy after the prompt it follows.
           const dispatched = promptOptions?.dispatched ?? (yield* Deferred.make<void>());
+          const cancelsBefore = cancels;
           const sending = yield* startOrder.withPermit(
             Effect.gen(function* () {
+              // Stop cancels a prompt that waited for its turn as well as the one ahead of it.
+              if (cancels !== cancelsBefore) {
+                yield* Deferred.succeed(dispatched, undefined);
+                return undefined;
+              }
               if (!profileMcpChecked) {
                 const stopped = yield* Deferred.make<void>();
                 stopProfileMcpWait = stopped;
@@ -276,11 +283,12 @@ export function makeAntigravityAcpAdapterFlavor(
           if (sending === undefined) return { stopReason: "cancelled" as const };
           return yield* Fiber.join(sending);
         }),
-        cancel: Effect.suspend(() =>
-          stopProfileMcpWait === undefined
+        cancel: Effect.suspend(() => {
+          cancels += 1;
+          return stopProfileMcpWait === undefined
             ? Effect.void
-            : Deferred.succeed(stopProfileMcpWait, undefined),
-        ).pipe(Effect.andThen(runtime.cancel)),
+            : Deferred.succeed(stopProfileMcpWait, undefined);
+        }).pipe(Effect.andThen(runtime.cancel)),
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {
