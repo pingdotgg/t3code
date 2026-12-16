@@ -36,7 +36,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
 import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
-import { useChatTypography } from "./chatTypography.ts";
+import { useTextScale } from "../../ui/typography.ts";
 
 type HandoffProvider = ServerProvider & {
   readonly driverKind: ServerProvider["driver"];
@@ -67,17 +67,17 @@ export function ContextDividerLabel(props: {
   readonly active: boolean;
 }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   if (!props.active) {
     return (
-      <Text {...textStyle.label} color={props.color} numberOfLines={2} layout={DIVIDER_LABEL}>
+      <Text fontSize={textSize(12)} color={props.color} numberOfLines={2} layout={DIVIDER_LABEL}>
         {props.label}
       </Text>
     );
   }
   const copy = (color: string) => (
     <Text
-      {...textStyle.label}
+      fontSize={textSize(12)}
       fontWeight="medium"
       color={color}
       numberOfLines={1}
@@ -130,7 +130,7 @@ export function ThreadMovedDivider(props: {
   readonly toEnvironmentId: EnvironmentId;
 }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const m = useMessages();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const from =
@@ -144,7 +144,7 @@ export function ThreadMovedDivider(props: {
         color={theme.muted}
       />
       <Text
-        {...textStyle.label}
+        fontSize={textSize(12)}
         fontWeight="medium"
         color={theme.muted}
         numberOfLines={1}
@@ -175,7 +175,7 @@ export function ThreadMovedDivider(props: {
           }}
         >
           {from === undefined ? (
-            <Text {...textStyle.label} color={theme.muted}>
+            <Text fontSize={textSize(12)} color={theme.muted}>
               {m(msg("from another machine"))}
             </Text>
           ) : (
@@ -248,7 +248,7 @@ export function ThreadHandoffDivider(props: {
   readonly failed?: boolean;
 }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const { endpoints } = props;
   const providers: ReadonlyArray<HandoffProvider> = (config?.providers ?? []).map((provider) => {
@@ -287,7 +287,7 @@ export function ThreadHandoffDivider(props: {
           >
             <HandoffEndpoint {...endpoint} providers={providers} />
             {index < endpoints.from.length - 1 ? (
-              <Text {...textStyle.label} color={theme.muted}>
+              <Text fontSize={textSize(12)} color={theme.muted}>
                 ,
               </Text>
             ) : null}
@@ -312,7 +312,7 @@ function HandoffEndpoint(props: {
   readonly providers: ReadonlyArray<HandoffProvider>;
 }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const provider = props.providers.find((candidate) => candidate.instanceId === props.instanceId);
   const model = provider?.models.find((candidate) => candidate.slug === props.model);
   const label =
@@ -351,7 +351,7 @@ function HandoffEndpoint(props: {
         />
       )}
       <Text
-        {...textStyle.label}
+        fontSize={textSize(12)}
         color={theme.muted}
         numberOfLines={1}
         iosRenderer="label"

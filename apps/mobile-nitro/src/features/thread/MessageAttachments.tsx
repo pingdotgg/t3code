@@ -22,7 +22,7 @@ import { MediaMenu, shareMediaUrl } from "../files/FilePreviews.tsx";
 import { openAttachment } from "../files/openAttachment.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
-import { useChatTypography } from "./chatTypography.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { cachedImageDimensions, displaySize, rememberImageDimensions } from "./ViewedImages.tsx";
 
 // apps/mobile's UserMessageMedia: a 320 pt collage, 20 pt corners and hairline gaps.
@@ -286,7 +286,7 @@ export function AttachmentFileCard(props: {
   readonly download?: boolean;
 }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const m = useMessages();
   const locale = useFormattingLocale();
   const { attachment } = props;
@@ -344,14 +344,14 @@ export function AttachmentFileCard(props: {
         </View>
         <View layout={{ flex: 1, minWidth: 0, gap: 4 }}>
           <Text
-            {...textStyle.footnote}
+            fontSize={textSize(14)}
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={2}
           >
             {attachment.name}
           </Text>
-          <Text {...textStyle.label} color={theme.muted} numberOfLines={1} iosRenderer="label">
+          <Text fontSize={textSize(12)} color={theme.muted} numberOfLines={1} iosRenderer="label">
             {detail}
           </Text>
         </View>

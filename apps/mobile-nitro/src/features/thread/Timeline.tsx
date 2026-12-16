@@ -100,7 +100,7 @@ import {
   openAssistantCitationSheet,
   openQuoteAssistantMessageSheet,
 } from "./AssistantCitationSheet.tsx";
-import { useChatTypography } from "./chatTypography.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
@@ -378,15 +378,15 @@ const RUN_FOLD_SKELETON_BARS = [
 const WORK_TOGGLE_OUTER = { paddingLeft: 20, paddingRight: 16, gap: 2 } as const;
 const WORK_TOGGLE_THOUGHT = { flexDirection: "row", alignItems: "flex-start", gap: 6 } as const;
 const WORK_TOGGLE_ROW = {
-  minHeight: 28,
+  minHeight: 32,
   flexDirection: "row",
   alignItems: "center",
   gap: 6,
 } as const;
 const WORK_READ_OUTER = { flexDirection: "row", alignItems: "center" } as const;
 const WORK_READ_ROW = { ...WORK_TOGGLE_ROW, flex: 1 } as const;
-const ACTIVITY_GROUP_CONT = { paddingLeft: 20, paddingRight: 16, gap: 1 } as const;
-const ACTIVITY_GROUP_END = { ...ACTIVITY_GROUP_CONT, paddingBottom: 4 } as const;
+const ACTIVITY_GROUP_CONT = { paddingLeft: 20, paddingRight: 16, paddingBottom: 0 } as const;
+const ACTIVITY_GROUP_END = { paddingLeft: 20, paddingRight: 16, paddingBottom: 4 } as const;
 const SENT_MESSAGE_OUTER = { paddingLeft: 16, paddingRight: 16, paddingBottom: 4 } as const;
 
 interface TimelineThemeStyles {
@@ -498,7 +498,7 @@ function UserMessageBubbleContent(props: {
 }) {
   const { workspaceRoot } = useActions();
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const bubbleImages = props.bubbleAttachments.filter(isImageAttachment);
   return (
     <>
@@ -524,7 +524,7 @@ function UserMessageBubbleContent(props: {
             >
               <Icon name="text.bubble" size={11} color={theme.userBubbleForeground} />
               <Text
-                {...textStyle.label}
+                fontSize={textSize(12)}
                 fontWeight="medium"
                 color={theme.userBubbleForeground}
                 numberOfLines={1}
@@ -572,7 +572,7 @@ function UserMessageBubbleContent(props: {
           variant="userBubble"
         />
       ) : props.text.length > 0 ? (
-        <Text {...textStyle.body} color={theme.userBubbleForeground}>
+        <Text fontSize={textSize(16)} lineHeight={textSize(22)} color={theme.userBubbleForeground}>
           {props.shown}
         </Text>
       ) : null}
@@ -589,7 +589,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   readonly expanded: boolean;
 }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
   const { threadRef, toggleRow } = useActions();
@@ -637,7 +637,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
           <Pressable onPress={() => toggleRow(rowId)} layout={AUTOMATION_HEADER_LAYOUT}>
             <Icon name="calendar.badge.clock" size={14} color={theme.userBubbleForegroundMuted} />
             <Text
-              {...textStyle.footnote}
+              fontSize={textSize(14)}
               fontWeight="medium"
               color={theme.userBubbleForegroundMuted}
               numberOfLines={1}
@@ -648,7 +648,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
             </Text>
             {summary.length > 0 ? (
               <Text
-                {...textStyle.footnote}
+                fontSize={textSize(14)}
                 color={theme.userBubbleForeground}
                 numberOfLines={1}
                 iosRenderer="label"
@@ -685,12 +685,12 @@ const AutomationMessage = memo(function AutomationMessage(props: {
                 onPress={() => openScheduledTask(threadRef.environmentId, scheduledTaskId)}
                 layout={AUTOMATION_LINK_LAYOUT}
               >
-                <Text {...textStyle.label} fontWeight="medium" color={theme.secondary}>
+                <Text fontSize={textSize(12)} fontWeight="medium" color={theme.secondary}>
                   {m(msg("Open automation"))}
                 </Text>
               </Pressable>
             ) : null}
-            <Text {...textStyle.label} fontWeight="medium" color={theme.secondary}>
+            <Text fontSize={textSize(12)} fontWeight="medium" color={theme.secondary}>
               {formatMessageTime(message.createdAt)}
             </Text>
             {text.length > 0 ? <CopyButton text={shown} /> : null}
@@ -705,7 +705,7 @@ const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
 }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
   const { threadRef } = useActions();
@@ -779,7 +779,7 @@ const UserMessage = memo(function UserMessage(props: {
       <View layout={USER_OUTER_LAYOUT}>
         {presentation.attribution === "t3code" ? (
           <Text
-            {...textStyle.caption}
+            fontSize={textSize(11)}
             fontWeight="medium"
             color={theme.muted}
             layout={USER_ATTRIBUTION_LAYOUT}
@@ -790,7 +790,7 @@ const UserMessage = memo(function UserMessage(props: {
           <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
         ) : null}
         {props.entry.pendingMediaLabel ? (
-          <Text {...textStyle.footnote} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={textSize(14)} color={theme.secondary} numberOfLines={1}>
             {props.entry.pendingMediaLabel}
           </Text>
         ) : null}
@@ -816,7 +816,7 @@ const UserMessage = memo(function UserMessage(props: {
             {props.entry.pendingFileLabel ? (
               <Text
                 layout={{ width: Math.min(FILE_CARD_WIDTH, mediaWidth - 28) }}
-                {...textStyle.footnote}
+                fontSize={textSize(16)}
                 color={theme.userBubbleForeground}
                 numberOfLines={1}
               >
@@ -858,7 +858,7 @@ const UserMessage = memo(function UserMessage(props: {
           </View>
         ) : null}
         <View layout={USER_META_LAYOUT}>
-          <Text {...textStyle.label} fontWeight="medium" color={theme.secondary}>
+          <Text fontSize={textSize(12)} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.createdAt)}
           </Text>
           {text.length > 0 ? <CopyButton text={shown} /> : null}
@@ -875,7 +875,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   readonly showMeta: boolean;
 }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
   const { message } = props.entry;
   const embedWidth = useTimelineEmbedWidth();
@@ -945,7 +945,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           {message.projectedItem ? (
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
           ) : null}
-          <Text {...textStyle.label} fontWeight="medium" color={theme.secondary}>
+          <Text fontSize={textSize(12)} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.updatedAt)}
           </Text>
         </View>
@@ -981,7 +981,7 @@ const RunFold = memo(function RunFold(props: {
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
 }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
   const { toggleFold, openAgents } = useActions();
@@ -1026,7 +1026,7 @@ const RunFold = memo(function RunFold(props: {
             layout={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}
           >
             <Text
-              {...textStyle.footnote}
+              fontSize={textSize(14)}
               fontWeight="medium"
               color={theme.muted}
               numberOfLines={1}
@@ -1054,7 +1054,7 @@ const RunFold = memo(function RunFold(props: {
               }}
             >
               <Text
-                {...textStyle.footnote}
+                fontSize={textSize(14)}
                 fontWeight="medium"
                 color={theme.muted}
                 numberOfLines={1}
@@ -1108,7 +1108,7 @@ function ShimmerWorkContent(props: {
   readonly iconSlot?: boolean;
 }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const copy = (highlighted: boolean) => (
     <View layout={SHIMMER_CONTENT}>
       {props.iconSlot ? (
@@ -1127,7 +1127,7 @@ function ShimmerWorkContent(props: {
         />
       )}
       <Text
-        {...textStyle.footnote}
+        fontSize={textSize(14)}
         color={highlighted ? theme.foreground : theme.muted}
         numberOfLines={1}
         iosRenderer="label"
@@ -1150,7 +1150,10 @@ function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
   return (
     <View
       layout={{
-        ...WORK_TOGGLE_ROW,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        minHeight: 32,
         paddingLeft: 22,
         paddingRight: 16,
       }}
@@ -1164,7 +1167,7 @@ const WorkToggle = memo(function WorkToggle(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "work-toggle" }>;
 }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const { toggleGroup } = useActions();
   const { entry } = props;
   const icon = entry.toolSurface
@@ -1178,7 +1181,7 @@ const WorkToggle = memo(function WorkToggle(props: {
           <View layout={ICON_SLOT_TOP}>
             <Icon name="brain" size={14} color={theme.iconSubtle} />
           </View>
-          <Text {...textStyle.footnote} color={theme.muted} numberOfLines={4} layout={FLEX_ONE}>
+          <Text fontSize={textSize(14)} color={theme.muted} numberOfLines={4} layout={FLEX_ONE}>
             {entry.thought}
           </Text>
         </Pressable>
@@ -1222,7 +1225,7 @@ function DetailText(props: {
   readonly tone?: "muted" | "foreground" | "danger";
 }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const color =
     props.tone === "danger"
       ? theme.danger
@@ -1230,7 +1233,7 @@ function DetailText(props: {
         ? theme.foreground
         : theme.muted;
   return (
-    <Text {...textStyle.detail} color={color}>
+    <Text fontSize={textSize(12)} lineHeight={textSize(17)} color={color}>
       {tail(props.text)}
     </Text>
   );
@@ -1254,7 +1257,7 @@ function WorkRowDetail(props: {
   const m = useMessages();
   const { threadRef, workspaceRoot } = useActions();
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const answer = row.workEntry.questionAnswer;
   if (answer) {
     const questions = userInputRequestQuestions(row.projectedItem.item);
@@ -1264,17 +1267,17 @@ function WorkRowDetail(props: {
         {entries.map(({ id, question, text, attachments }) => (
           <View key={id} layout={{ gap: 4 }}>
             {question ? (
-              <Text {...textStyle.footnote} color={theme.muted}>
+              <Text fontSize={textSize(14)} color={theme.muted}>
                 {question}
               </Text>
             ) : null}
             {text ? (
-              <Text {...textStyle.footnote} color={theme.foreground} layout={{ marginLeft: 12 }}>
+              <Text fontSize={textSize(14)} color={theme.foreground} layout={{ marginLeft: 12 }}>
                 {text}
               </Text>
             ) : null}
             {attachments.map((attachment) => (
-              <Text key={attachment.id} {...textStyle.footnote} color={theme.foreground}>
+              <Text key={attachment.id} fontSize={textSize(14)} color={theme.foreground}>
                 {attachment.name}
               </Text>
             ))}
@@ -1367,7 +1370,7 @@ function WorkRowDetail(props: {
 
 function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const m = useMessages();
   const { copyWorkRow } = useActions();
   const item = props.row.projectedItem.item;
@@ -1394,15 +1397,15 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
         <View layout={{ width: 20 }}>
           <Icon name="exclamationmark.circle" size={14} color={color} />
         </View>
-        <Text {...textStyle.footnote} fontWeight="medium" color={color} layout={{ flex: 1 }}>
+        <Text fontSize={textSize(14)} fontWeight="medium" color={color} layout={{ flex: 1 }}>
           {label}
         </Text>
-        <Text {...textStyle.label} color={theme.muted}>
+        <Text fontSize={textSize(12)} color={theme.muted}>
           {shortDateTimeFormat().format(new Date(props.row.createdAt))}
         </Text>
       </View>
       {warning ? null : (
-        <Text {...textStyle.footnote} color={theme.foreground} layout={{ marginLeft: 26 }}>
+        <Text fontSize={textSize(14)} color={theme.foreground} layout={{ marginLeft: 26 }}>
           {item.failure.message}
         </Text>
       )}
@@ -1465,7 +1468,7 @@ const WorkRow = memo(function WorkRow(props: {
   readonly expanded: boolean;
 }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const m = useMessages();
   const { copyWorkRow, toggleRow, threadRef } = useActions();
   const { row, expanded } = props;
@@ -1580,21 +1583,21 @@ const WorkRow = memo(function WorkRow(props: {
           {commandNotice ? (
             <View layout={{ flex: 1, flexDirection: "row", alignItems: "center" }}>
               <Text
-                {...textStyle.footnote}
+                fontSize={textSize(14)}
                 color={tone ?? theme.muted}
                 numberOfLines={1}
                 layout={FLEX_SHRINK}
               >
                 {commandNotice.label}
               </Text>
-              <Text {...textStyle.footnote} color={tone ?? theme.muted} numberOfLines={1}>
+              <Text fontSize={textSize(14)} color={tone ?? theme.muted} numberOfLines={1}>
                 {commandNotice.suffix}
               </Text>
             </View>
           ) : answerPreview ? (
             <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
               <Text
-                {...textStyle.footnote}
+                fontSize={textSize(14)}
                 color={theme.muted}
                 numberOfLines={1}
                 layout={FLEX_SHRINK}
@@ -1602,7 +1605,7 @@ const WorkRow = memo(function WorkRow(props: {
                 {label}
               </Text>
               <Text
-                {...textStyle.footnote}
+                fontSize={textSize(14)}
                 color={expanded ? theme.muted : theme.foreground}
                 numberOfLines={1}
                 layout={{ maxWidth: "50%" }}
@@ -1612,7 +1615,7 @@ const WorkRow = memo(function WorkRow(props: {
             </View>
           ) : (
             <Text
-              {...textStyle.footnote}
+              fontSize={textSize(14)}
               color={tone ?? theme.muted}
               numberOfLines={expanded ? 0 : 1}
               layout={FLEX_ONE}
@@ -1623,12 +1626,12 @@ const WorkRow = memo(function WorkRow(props: {
         </>
       )}
       {copied ? (
-        <Text {...textStyle.micro} fontWeight="medium" color={theme.online}>
+        <Text fontSize={textSize(10)} fontWeight="medium" color={theme.online}>
           {m(msg("Copied"))}
         </Text>
       ) : mcpSignIn !== null ? (
         <Text
-          {...textStyle.footnote}
+          fontSize={textSize(14)}
           fontWeight="medium"
           color={
             mcpSignIn.signedIn ? theme.online : mcpSignIn.turnedOff ? theme.muted : theme.primary
@@ -1669,7 +1672,7 @@ const WorkRow = memo(function WorkRow(props: {
 
 function ProposedPlan(props: { readonly planId: string; readonly markdown: string }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const m = useMessages();
   const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
   const canWrite = useAtomValue(
@@ -1717,7 +1720,12 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
         style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
       >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text {...textStyle.body} fontWeight="bold" color={theme.foreground} layout={{ flex: 1 }}>
+          <Text
+            fontSize={textSize(16)}
+            fontWeight="bold"
+            color={theme.foreground}
+            layout={{ flex: 1 }}
+          >
             {proposedPlanTitle(props.markdown) ?? m(msg("Proposed plan"))}
           </Text>
           <CopyButton text={contents} size={30} />
@@ -1783,7 +1791,7 @@ function Subagents({
   readonly entry: Extract<ThreadFeedEntry, { type: "activity-group" }>;
 }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const m = useMessages();
   const { threadRef, toggleGroup } = useActions();
   const openAgentThread = useOpenAgentThread();
@@ -1814,7 +1822,7 @@ function Subagents({
               <AgentMark item={agent} />
             </View>
             <Text
-              {...textStyle.footnote}
+              fontSize={textSize(14)}
               fontWeight="medium"
               color={theme.foreground}
               numberOfLines={1}
@@ -1823,7 +1831,7 @@ function Subagents({
             >
               {presentation.title}
             </Text>
-            <Text {...textStyle.label} color={theme.muted} numberOfLines={1} iosRenderer="label">
+            <Text fontSize={textSize(12)} color={theme.muted} numberOfLines={1} iosRenderer="label">
               {presentation.statusLabel}
             </Text>
             <SubagentStatusDot tone={presentation.tone} />
@@ -1835,7 +1843,7 @@ function Subagents({
           onPress={() => toggleGroup(toggle.groupId)}
           layout={{ minHeight: 44, justifyContent: "center", paddingLeft: 26 }}
         >
-          <Text {...textStyle.footnote} color={theme.muted} iosRenderer="label">
+          <Text fontSize={textSize(14)} color={theme.muted} iosRenderer="label">
             {toggle.expanded
               ? m(msg("Show less"))
               : m(
@@ -2089,7 +2097,7 @@ export function LoadEarlier(props: {
   readonly hasMore: boolean;
 }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const m = useMessages();
   const { loadEarlier } = useActions();
   return (
@@ -2107,7 +2115,7 @@ export function LoadEarlier(props: {
         </View>
       ) : null}
       {props.error === null ? null : (
-        <Text {...textStyle.label} color={theme.iconSubtle} textAlign="center">
+        <Text fontSize={textSize(12)} color={theme.iconSubtle} textAlign="center">
           {props.error}
         </Text>
       )}

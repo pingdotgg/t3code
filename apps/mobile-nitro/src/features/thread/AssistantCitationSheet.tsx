@@ -35,7 +35,7 @@ import {
   assistantCitationDraftWithinLimit,
   extractQuotablePassages,
 } from "./assistantCitationHelpers.ts";
-import { useChatTypography } from "./chatTypography.ts";
+import { useTextScale } from "../../ui/typography.ts";
 
 export { assistantCitationDraftWithinLimit, extractQuotablePassages };
 
@@ -148,9 +148,15 @@ function FileQuoteLine({
   readonly tokens: readonly HighlightedToken[] | undefined;
   readonly color: string;
 }) {
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const label = (
-    <Text font={monoFont} {...textStyle.label} color={color} numberOfLines={1} ellipsizeMode="tail">
+    <Text
+      font={monoFont}
+      fontSize={textSize(12)}
+      color={color}
+      numberOfLines={1}
+      ellipsizeMode="tail"
+    >
       {text}
     </Text>
   );
@@ -165,7 +171,7 @@ function FileQuoteLine({
       <Text
         key={offset}
         font={monoFont}
-        {...textStyle.label}
+        fontSize={textSize(12)}
         numberOfLines={1}
         layout={{ flexShrink: 0 }}
         style={{ background: token.color ?? color }}
@@ -184,7 +190,7 @@ function FileQuoteLine({
 
 export function FileQuoteCard({ record }: { readonly record: ReviewCommentContextRecord }) {
   const theme = useTheme();
-  const textStyle = useChatTypography();
+  const textSize = useTextScale();
   const { lines, code } = fileQuotePreview(record);
   const language = resolveHighlightLanguage({ path: record.filePath });
   const tokens = useMemo(
@@ -200,7 +206,7 @@ export function FileQuoteCard({ record }: { readonly record: ReviewCommentContex
       style={{ background: `${theme.userBubbleForeground}20`, cornerRadius: 8 }}
     >
       <Text
-        {...textStyle.label}
+        fontSize={textSize(12)}
         fontWeight="medium"
         color={theme.userBubbleForeground}
         numberOfLines={1}
@@ -213,7 +219,7 @@ export function FileQuoteCard({ record }: { readonly record: ReviewCommentContex
             <Text
               key={line.number}
               font={monoFont}
-              {...textStyle.label}
+              fontSize={textSize(12)}
               color={theme.userBubbleForeground}
               textAlign="end"
             >
