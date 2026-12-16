@@ -63,6 +63,7 @@ import {
   createLocalDispatchSnapshot,
   deriveLockedProvider,
   hasServerAcknowledgedLocalDispatch,
+  optimisticMessageAttachments,
   waitForRevertedMessage,
 } from "./ChatView.logic";
 
@@ -1234,5 +1235,25 @@ describe("reconcileProjectedSubagent", () => {
     expect(reconciled?.startedAt).toBe("2026-03-29T00:00:12.000Z");
     expect(reconciled?.completedAt).toBe("2026-03-29T00:00:20.000Z");
     expect(reconciled?.result).toBeNull();
+  });
+});
+
+describe("optimisticMessageAttachments", () => {
+  it("keeps a local preview for a video that is still uploading", () => {
+    const [attachment] = optimisticMessageAttachments([
+      {
+        type: "file",
+        id: "file:clip",
+        name: "clip.mov",
+        mimeType: "video/quicktime",
+        sizeBytes: 4,
+        file: new File(["clip"], "clip.mov", { type: "video/quicktime" }),
+      },
+    ]);
+
+    expect(attachment).toMatchObject({ type: "file", downloadable: false });
+    expect(attachment && "previewUrl" in attachment ? attachment.previewUrl : undefined).toEqual(
+      expect.stringMatching(/^blob:/),
+    );
   });
 });
