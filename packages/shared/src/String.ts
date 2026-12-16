@@ -50,6 +50,13 @@ export function trimCutPrefix(prefix: string, next: string): string {
 
 export function truncate(text: string, maxLength = 50): string {
   const trimmed = text.trim();
+  if (
+    Number.isInteger(maxLength) &&
+    maxLength >= 0 &&
+    !/[^\x00-\x7f]/.test(trimmed.slice(0, maxLength + 1))
+  ) {
+    return trimmed.length <= maxLength ? trimmed : trimmed.slice(0, maxLength).trimEnd() + "...";
+  }
   let end = Math.trunc(maxLength);
   const characters: string[] = [];
   for (const character of trimmed) {
