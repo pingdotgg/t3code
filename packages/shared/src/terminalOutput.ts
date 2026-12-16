@@ -731,6 +731,13 @@ class Terminal {
       }
     } else if (sequence === `${ESC}M`) {
       this.moveTo(this.row - 1, this.col);
+    } else if (sequence === `${ESC}E`) {
+      this.newline();
+    } else if (sequence === `${ESC}D`) {
+      // IND is a line feed that keeps the column.
+      const col = this.col;
+      this.newline();
+      this.col = col;
     }
   }
 

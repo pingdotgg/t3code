@@ -77,6 +77,10 @@ describe("appendTerminalOutput", () => {
     expect(feed(["a\u001b[3\u000c1mb"]).text).toBe("a\n\u001b[0;31mb\u001b[0m");
   });
 
+  it("moves to the next line on ESC E, keeping the column on ESC D", () => {
+    expect(feed(["one\u001bEtwo\u001bDthree"]).text).toBe("one\ntwo\n   three");
+  });
+
   it("holds an escape sequence split across chunks until it finishes", () => {
     const first = appendTerminalOutput(EMPTY_TERMINAL_OUTPUT, "red: \u001b[3");
     expect(first.text).toBe("red: ");
