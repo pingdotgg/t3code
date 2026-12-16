@@ -70,6 +70,9 @@ type ProviderInstanceInitialsEntry = ProviderInstanceBadgeEntry & {
   readonly displayName: string;
 };
 
+const isDefaultInstance = (entry: ProviderInstanceInitialsEntry) =>
+  entry.instanceId === defaultInstanceIdForDriver(entry.driverKind);
+
 /** Pairs that tell one of several same-initials siblings apart, best first. */
 function distinguishingInitials(
   entry: ProviderInstanceInitialsEntry,
@@ -101,7 +104,10 @@ export function resolveProviderInstanceInitials(
   entries: Iterable<ProviderInstanceInitialsEntry>,
 ): string {
   const initials = providerInstanceInitials(entry.displayName);
-  const siblings = Array.from(entries).filter((candidate) => isBadgeSibling(entry, candidate));
+  const siblings = Array.from(entries)
+    .filter((candidate) => isBadgeSibling(entry, candidate))
+    // Default instance first, as the model picker lists it, so rows and picker pick alike.
+    .sort((left, right) => Number(isDefaultInstance(right)) - Number(isDefaultInstance(left)));
   const siblingInitials = siblings.map((sibling) => providerInstanceInitials(sibling.displayName));
   const taken = new Set(siblingInitials);
   for (const [index, sibling] of siblings.entries()) {

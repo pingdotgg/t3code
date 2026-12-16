@@ -8,6 +8,7 @@ import type { EnvironmentThreadShell } from "./models.ts";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "./providerInstanceDisplay.ts";
 import type { ThreadListProvider } from "./threadListEnvironments.ts";
@@ -18,6 +19,8 @@ export interface ThreadRowProviderInstance {
   readonly displayName: string;
   readonly accentColor?: string | undefined;
   readonly showBadge: boolean;
+  /** Initials that differ from every sibling's; set when `showBadge` is. */
+  readonly badgeText?: string | undefined;
 }
 
 /** Scope by environment; default instance ids name different accounts on different servers. */
@@ -34,12 +37,18 @@ export function resolveThreadProviderInstance(
     displayName: resolveProviderInstanceDisplayName(snapshot),
     accentColor: normalizeProviderAccentColor(snapshot.accentColor),
   };
+  const own = { ...entry, instanceId: snapshot.instanceId, enabled: snapshot.enabled };
+  const siblings = providers.map((provider) => ({
+    instanceId: provider.instanceId,
+    driverKind: provider.driver,
+    displayName: resolveProviderInstanceDisplayName(provider),
+    enabled: provider.enabled,
+  }));
+  const showBadge = shouldShowInstanceBadge(own, siblings);
   return {
     ...entry,
-    showBadge: shouldShowInstanceBadge(
-      { ...entry, enabled: snapshot.enabled },
-      providers.map((provider) => ({ driverKind: provider.driver, enabled: provider.enabled })),
-    ),
+    showBadge,
+    badgeText: showBadge ? resolveProviderInstanceInitials(own, siblings) : undefined,
   };
 }
 

@@ -375,4 +375,19 @@ describe("resolveProviderInstanceInitials", () => {
       "BA",
     ]);
   });
+
+  it("hands a contended pair to the default instance wherever it is listed", () => {
+    const claude = ProviderDriverKind.make("claudeAgent");
+    const entries = deriveProviderInstanceEntries([
+      provider({ provider: claude, instanceId: "claude_smith", displayName: "Team Owen Smith" }),
+      provider({ provider: claude, instanceId: "claudeAgent", displayName: "Team Oscar Sims" }),
+    ]);
+    const badges = (listed: typeof entries) =>
+      Object.fromEntries(
+        listed.map((entry) => [entry.instanceId, resolveProviderInstanceInitials(entry, listed)]),
+      );
+
+    expect(badges(entries)).toEqual({ claudeAgent: "OS", claude_smith: "TO" });
+    expect(badges(entries.toReversed())).toEqual(badges(entries));
+  });
 });
