@@ -44,12 +44,18 @@ import { type TagFilter, tagFilterShowsLinked } from "../../model.ts";
 import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import { CopyReference, pullRequestCopyTarget } from "../../lib/copyReference.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
-import { ArrowDownUp, CircleDot, GitCommitHorizontal, MessageSquare } from "lucide";
+import { ArrowDownUp, CircleCheck, CircleDot, GitCommitHorizontal, MessageSquare } from "lucide";
 
 import { Button, Empty, LucideIcon, SegmentedControl, Toast } from "../../ui/index.ts";
 import { PullRequestCodeTab } from "./PullRequestCodeTab.ts";
 import { ChecksPopover } from "./PullRequestChecksPopover.ts";
-import { Composer, FinishedStatusRef, SummaryTab } from "./PullRequestConversation.ts";
+import {
+  Composer,
+  FinishedStatusRef,
+  latestReviewOutcomes,
+  REVIEW_OUTCOME_TONE,
+  SummaryTab,
+} from "./PullRequestConversation.ts";
 import { TimelineTab } from "./PullRequestTimelineTab.ts";
 import {
   KeepTabScroll,
@@ -80,7 +86,13 @@ import { LinkPullRequestThread } from "./pullRequestThreadLink.ts";
 import { ThreadLinkPickerDialog } from "../issue/ThreadLinkPicker.ts";
 import { PullRequestDetailGhost } from "./PullRequestDetailGhost.ts";
 import { PullRequestGuideTab } from "./PullRequestGuideTab.ts";
-import { changeRequestTerm, checksSummary, CopyToClipboard, TEXT_2XS } from "./presentation.ts";
+import {
+  changeRequestTerm,
+  checksSummary,
+  CopyToClipboard,
+  ReviewDecisionGlyph,
+  TEXT_2XS,
+} from "./presentation.ts";
 import {
   BODY_REACTION_SUBJECT,
   PullRequestDetailPanelEvents,
@@ -1478,6 +1490,13 @@ export const PullRequestDetailPanel = Html.component({
       // An unavailable tab falls back without overwriting the saved choice, as in apps/web.
       const tab = model.tab === "guide" && !loaded.guidesEnabled ? "summary" : model.tab;
       const checks = checksSummary(detail.checks, m);
+      // apps/web's approvalCount: current approvals, only with every verdict in hand.
+      const approvalCount =
+        activity === null || activity.commentsTruncated
+          ? 0
+          : [...latestReviewOutcomes(activity.comments, activity.commits).values()].filter(
+              (entry) => entry.outcome === "approved" && !entry.stale,
+            ).length;
 
       const tabBar = h.nav
         .attr("aria-label", m(msg("Pull request tabs")))
@@ -1538,6 +1557,25 @@ export const PullRequestDetailPanel = Html.component({
                           LucideIcon(h, GitCommitHorizontal, { size: 12 }),
                           activity.commits.length.toLocaleString(localeOf(m)),
                         ),
+                      detail.reviewDecision
+                        ? ReviewDecisionGlyph(h, detail.reviewDecision, m, true)
+                        : approvalCount > 0
+                          ? h.span
+                              .class("inline-flex items-center gap-1", REVIEW_OUTCOME_TONE.approved)
+                              .children(
+                                LucideIcon(h, CircleCheck, { size: 12 }),
+                                h.span
+                                  .attr("aria-hidden", "true")
+                                  .children(approvalCount.toLocaleString(localeOf(m))),
+                                h.span
+                                  .class("sr-only")
+                                  .children(
+                                    m(
+                                      msg`${plural({ count: approvalCount }, { one: part`${{ formatted: approvalCount.toLocaleString(localeOf(m)) }} approval`, other: part`${{ formatted: approvalCount.toLocaleString(localeOf(m)) }} approvals` })}`,
+                                    ),
+                                  ),
+                              )
+                          : null,
                     ),
                     Button(h, {
                       variant: "ghost-muted",

@@ -268,6 +268,9 @@ it.effect("pull requests: approve from the header in two presses, as apps/web (#
     yield* play.expect(Locator.text("Review submitted")).toExist();
     yield* play.expect(HtmlLocator.role("img", { name: "You approved" })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Approve" })).toBeAbsent();
+    // Without the host's review decision, the Timeline's counts add the current approvals.
+    yield* play.click(HtmlLocator.role("button", { name: "Timeline" }));
+    yield* play.expect(Locator.text("1 approval")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
 
