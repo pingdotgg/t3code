@@ -13,7 +13,7 @@ import {
 import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { glyphIcons } from "./icons/index.ts";
-import { PIERRE_ICON_PAD, pierreSymbolIcons } from "./icons/pierreSymbols.ts";
+import { getPierreSymbolIcon, PIERRE_ICON_PAD } from "./icons/pierreSymbols.ts";
 import { lazyComponent } from "./lazyComponent.tsx";
 import { preloadSymbols } from "./uikit.ts";
 
@@ -174,7 +174,7 @@ function IconView(props: {
     );
   }
   const name = ALIASES[props.name] ?? props.name;
-  const pierre = Platform.OS === "android" ? pierreSymbolIcons[name] : undefined;
+  const pierre = Platform.OS === "android" ? getPierreSymbolIcon(name) : undefined;
   if (pierre !== undefined) {
     return (
       <Image

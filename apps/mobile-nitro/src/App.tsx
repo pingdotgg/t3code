@@ -20,16 +20,10 @@ import pierrePullRequestFillIcon from "./ui/icons/pierre/pull-request-fill.svg";
 import pierrePullRequestIcon from "./ui/icons/pierre/pull-request.svg";
 import squircleDotFillIcon from "./ui/icons/pierre/squircle-dot-fill.svg";
 import squircleDotIcon from "./ui/icons/pierre/squircle-dot.svg";
-import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
-import { HardwareKeyboardCommandProvider } from "./features/keyboard/HardwareKeyboardCommandProvider.tsx";
-import { installIncomingShareRuntime } from "./features/sharing/incomingShareRuntime.ts";
 import { installAgentThreadRowLayout } from "./features/home/agentThreadRowLayout.ts";
 import { installAppShortcuts } from "./features/shortcuts/appShortcutsRuntime.ts";
-import { installAppIntents } from "./features/intents/intentsRuntime.ts";
-import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
-import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
 import { detailScreens } from "./navigation/detailScreens.tsx";
@@ -78,6 +72,24 @@ const UsageScreen = lazyComponent(() =>
 );
 const UsageAccountScreen = lazyComponent(() =>
   import("./features/usage/UsageAccountScreen.tsx").then((module) => module.UsageAccountScreen),
+);
+const ConnectDeviceApprovalCoordinator = lazyComponent(() =>
+  import("./features/connection/ConnectDeviceApprovalCoordinator.tsx").then(
+    (module) => module.ConnectDeviceApprovalCoordinator,
+  ),
+);
+const WidgetSyncCoordinator = lazyComponent(() =>
+  import("./widgets/WidgetSyncCoordinator.tsx").then((module) => module.WidgetSyncCoordinator),
+);
+const GlobalVoiceInputControl = lazyComponent(() =>
+  import("./features/voice/GlobalVoiceInputControl.tsx").then(
+    (module) => module.GlobalVoiceInputControl,
+  ),
+);
+const HardwareKeyboardCommandProvider = lazyComponent(() =>
+  import("./features/keyboard/HardwareKeyboardCommandProvider.tsx").then(
+    (module) => module.HardwareKeyboardCommandProvider,
+  ),
 );
 
 const Tabs = createBottomTabNavigator<TabRoutes>();
@@ -202,30 +214,49 @@ const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
 };
 
 export function App() {
+  const [deferredReady, setDeferredReady] = useState(false);
+
   // Restore unsent threads once navigation mounts.
   useEffect(() => {
     installAppLinks();
     void startThreadOutbox();
     const stopShortcuts = installAppShortcuts();
-    const stopIntents = installAppIntents();
-    const stopShares = installIncomingShareRuntime();
     const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);
     const stopAgentRowLayout = installAgentThreadRowLayout();
-    const stopAfterLaunch = afterLaunch(preloadLazyComponents);
+    let cancelled = false;
+    let stopIntents: (() => void) | undefined;
+    let stopShares: (() => void) | undefined;
+    // Native queues intents and shares until their listeners attach, so these can wait for launch.
+    const stopAfterLaunch = afterLaunch(() => {
+      setDeferredReady(true);
+      const stopPreload = preloadLazyComponents();
+      void import("./features/intents/intentsRuntime.ts")
+        .then(({ installAppIntents }) => {
+          if (!cancelled) stopIntents = installAppIntents();
+        })
+        .catch(() => undefined);
+      void import("./features/sharing/incomingShareRuntime.ts")
+        .then(({ installIncomingShareRuntime }) => {
+          if (!cancelled) stopShares = installIncomingShareRuntime();
+        })
+        .catch(() => undefined);
+      return stopPreload;
+    });
     return () => {
+      cancelled = true;
       stopAfterLaunch();
       stopAgentRowLayout();
       stopShortcuts();
-      stopIntents();
-      stopShares();
+      stopIntents?.();
+      stopShares?.();
       stopSplitSync();
     };
   }, []);
 
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
-      <ConnectDeviceApprovalCoordinator />
-      <WidgetSyncCoordinator />
+      {deferredReady ? <ConnectDeviceApprovalCoordinator /> : null}
+      {deferredReady ? <WidgetSyncCoordinator /> : null}
       <NavigationContainer
         ref={attachRootNavigation}
         onReady={flushRootNavigation}
@@ -241,8 +272,8 @@ export function App() {
         </RootStack.Navigator>
       </NavigationContainer>
       <WelcomeCoordinator />
-      <GlobalVoiceInputControl />
-      <HardwareKeyboardCommandProvider />
+      {deferredReady ? <GlobalVoiceInputControl /> : null}
+      {deferredReady ? <HardwareKeyboardCommandProvider /> : null}
     </RegistryContext.Provider>
   );
 }
