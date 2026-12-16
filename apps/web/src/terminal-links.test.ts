@@ -190,6 +190,16 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["make: *** [Makefile:2: all] Error 1", "Makefile:2"],
+    ["make: [Makefile:2: all] Error 1 (ignored)", "Makefile:2"],
+  ])("opens the makefile of the GNU Make recipe failure %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line).filter((match) => match.start === start)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
     ["In deploy.sh line 3:", "deploy.sh", "deploy.sh:3"],
     ["In install.bash line 12:", "install.bash", "install.bash:12"],
   ])("opens the file of the ShellCheck finding %j at its line", (line, path, text) => {
@@ -224,6 +234,24 @@ describe("extractTerminalLinks", () => {
 
   it("leaves a bare name before text that is not a failed assert unlinked", () => {
     expect(extractTerminalLinks("see main.c:12: for details")).toEqual([]);
+  });
+
+  it.each([
+    ["In file included from main.c:1:", "main.c:1", 22],
+    ["In file included from b.h:1,", "b.h:1", 22],
+    ["                 from main.c:1:", "main.c:1", 22],
+  ])("opens the including file of the gcc or clang line %j at its line", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("leaves a bare name after a from that is not an include chain unlinked", () => {
+    expect(extractTerminalLinks("copied from notes.md:3,")).toEqual([]);
+  });
+
+  it("leaves an include chain location unlinked on a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("In file included from notes.md:3,", undefined, true)).toEqual([]);
   });
 
   it("opens the script of a GNU sed error at its line", () => {
@@ -286,6 +314,25 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["Main.hx:3: characters 5-8 : Unknown identifier : foo", "Main.hx:3"],
+    ["Main.hx:5: hello", "Main.hx:5"],
+  ])("opens the Haxe file in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
+    ["deploy.sh:2: command not found: foo_missing_cmd", "deploy.sh:2"],
+    ["build.zsh:2: parse error near `\\n'", "build.zsh:2"],
+    ["setup.bash:2: command not found: foo_missing_cmd", "setup.bash:2"],
+  ])("opens the zsh script in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
     ["scanner.l:2: unrecognized rule", "scanner.l:2"],
     ["lexer.ll:3: undefined definition {nodef}", "lexer.ll:3"],
   ])("opens the flex scanner in %j at its line", (line, text) => {
@@ -333,12 +380,13 @@ describe("extractTerminalLinks", () => {
     },
   );
 
-  it.each(["Makefile:2: warning: overriding recipe", "see Makefile:2: *** missing separator"])(
-    "leaves the makefile in %j unlinked",
-    (line) => {
-      expect(extractTerminalLinks(line)).toEqual([]);
-    },
-  );
+  it.each([
+    "Makefile:2: warning: overriding recipe",
+    "see Makefile:2: *** missing separator",
+    "make[1]: *** [Makefile:2: all] Error 1",
+  ])("leaves the makefile in %j unlinked", (line) => {
+    expect(extractTerminalLinks(line)).toEqual([]);
+  });
 
   it.each([
     "│   on my main.tf line 5, in resource",
@@ -509,6 +557,15 @@ describe("extractTerminalLinks", () => {
     (text) => {
       expect(
         extractTerminalLinks(`${text} - error TS2322: Type 'number' is not assignable`),
+      ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
+    },
+  );
+
+  it.each(["app/(home,search)/[user].tsx:3:5", "(home,search)/[user].tsx:3:5"])(
+    "keeps the Expo Router shared route %s whole in a tsc error",
+    (text) => {
+      expect(
+        extractTerminalLinks(`${text}: error TS2322: Type 'number' is not assignable`),
       ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
     },
   );
