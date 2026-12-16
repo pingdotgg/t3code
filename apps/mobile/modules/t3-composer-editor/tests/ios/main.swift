@@ -170,6 +170,21 @@ do {
   check(view.text.utf16.elementsEqual("@e\u{0301}".utf16), "A renormalized chip source kept the old text")
 }
 
+// The hint can make one line slightly taller than the configured line height.
+do {
+  let view = makeEditor("")
+  let scale: CGFloat = 14.0 / 17
+  view.setFontSize(16 * scale)
+  view.setLineHeight(23 * scale)
+  view.setPlaceholder("Show the remaining changes next")
+  view.setPlaceholderHint("Space to use")
+  view.frame.size.width = 370
+  view.setNeedsLayout()
+  view.layoutIfNeeded()
+  let size = view.onComposerContentSizeChange.payloads.last
+  check((size?["width"] as? CGFloat ?? 0) > 210, "A one-line suggestion must retain its width after expansion")
+}
+
 // The placeholder label is hidden from VoiceOver, so the text view must carry it.
 do {
   let view = makeEditor("")
