@@ -1,12 +1,19 @@
 import type { LinkedPrompt } from "@t3tools/shared/promptLinks";
-import { msg, plural, part } from "gt-react";
+import { type M, mSource, msg, plural, part } from "gt-react";
 
-import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
-import { m } from "~/i18n/messages";
+import {
+  composerDraftHasUserContent,
+  composerTargetKey,
+  type ComposerThreadTarget,
+  resolveComposerDraftKey,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
+import { discardComposerDraftContent } from "~/lib/discardComposerDraft";
 
+import { countPreparingComposerImages } from "../chat/preparingComposerImages";
 import { toastManager } from "../ui/toast";
 
-export function warnAboutHiddenCharacters(prompt: LinkedPrompt): void {
+export function warnAboutHiddenCharacters(prompt: LinkedPrompt, m: M): void {
   if (prompt.hiddenCharacters === 0) return;
   toastManager.add({
     type: "warning",
@@ -28,8 +35,9 @@ export function placeLinkedPrompt(
   target: ComposerThreadTarget,
   prompt: LinkedPrompt,
   notes: ReadonlyArray<string> = [],
+  m: M = mSource,
 ): void {
-  warnAboutHiddenCharacters(prompt);
+  warnAboutHiddenCharacters(prompt, m);
   const place = () => {
     useComposerDraftStore.getState().setPrompt(target, prompt.text);
     toastManager.add({
@@ -38,8 +46,19 @@ export function placeLinkedPrompt(
       description: [m(msg("Read it before you send.")), ...notes].join(" "),
     });
   };
-  const existing = useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "";
-  if (existing.trim().length === 0 || existing === prompt.text) {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getComposerDraft(target);
+  const existing = draft?.prompt ?? "";
+  // Same keys discardComposerDraftContent cancels: the composer may key them by the draft id.
+  const draftKey = resolveComposerDraftKey(store, target);
+  const preparingImages =
+    countPreparingComposerImages(composerTargetKey(target)) +
+    (draftKey === null ? 0 : countPreparingComposerImages(draftKey));
+  if (
+    (existing.trim().length === 0 || existing === prompt.text) &&
+    !composerDraftHasUserContent(draft && { ...draft, prompt: "" }) &&
+    preparingImages === 0
+  ) {
     place();
     return;
   }
@@ -52,6 +71,7 @@ export function placeLinkedPrompt(
       children: m(msg("Replace draft")),
       onClick: () => {
         toastManager.close(id);
+        discardComposerDraftContent(target);
         place();
       },
     },

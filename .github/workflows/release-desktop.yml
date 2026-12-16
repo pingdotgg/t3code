@@ -312,7 +312,7 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/jsign"
           mkdir -p "$dir"
-          curl -fsSL --retry 3 -o "$dir/jsign.jar" https://github.com/ebourg/jsign/releases/download/7.6/jsign-7.6.jar
+          curl -fsSL --retry 3 --retry-all-errors -o "$dir/jsign.jar" https://github.com/ebourg/jsign/releases/download/7.6/jsign-7.6.jar
           echo "6cf58aa080e7ff82656f320cff8d4a3bff30408df8766806dcba3740dd839fa5  $dir/jsign.jar" | sha256sum -c -
           printf '#!/bin/sh\nexec java -jar "%s" "$@"\n' "$dir/jsign.jar" > "$dir/jsign"
           chmod +x "$dir/jsign"

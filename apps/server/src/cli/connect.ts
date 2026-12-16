@@ -2,11 +2,13 @@ import {
   AuthRelayReadScope,
   AuthRelayWriteScope,
   type EnvironmentConnectReachability,
+  EnvironmentHttpApi,
   formatConnectReachable,
   type RelayClientInstallProgressEvent,
   type RelayClientInstallProgressStage,
 } from "@t3tools/contracts";
 import { RelayOkResponse } from "@t3tools/contracts/relay";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
@@ -14,6 +16,7 @@ import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Signature from "effect/crypto/Signature";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -23,7 +26,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as CliError from "effect/cli/CliError";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
@@ -32,6 +37,8 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
+import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
+import * as HostEnrollment from "../cloud/HostEnrollment.ts";
 import { formatReachabilityFailure } from "../cloud/ConnectReachability.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
 import {
@@ -57,6 +64,7 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as RunningServer from "./runningServer.ts";
 import { resolveHostCliHint } from "./invocation.ts";
 import * as CliService from "./service.ts";
+import { printJson } from "./thread.ts";
 
 const jsonFlag = Flag.Boolean("json").pipe(
   Flag.withDescription("Emit JSON instead of human-readable output."),
@@ -487,6 +495,18 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
   readonly clearAuthorization: boolean;
 }) {
   yield* CliState.setCliDesiredCloudLink(false);
+  // Drop any open host request first, under its lock, so the server cannot
+  // activate it after the live unlink below.
+  const hostRequest = yield* HostEnrollment.withHostRequestLock(
+    HostEnrollment.removeLocalHostRequestUnlocked(),
+  );
+  if (hostRequest !== null && HostEnrollment.isActiveHostRequestStatus(hostRequest.status)) {
+    yield* HostEnrollment.cancelHostRequest(hostRequest).pipe(
+      Effect.provide(EnvironmentKeys.layer),
+      Effect.timeout("5 seconds"),
+      Effect.ignore,
+    );
+  }
   const liveResult = yield* runLiveCloudUnlink();
   const relayResult = yield* Effect.exit(unlinkRelayEnvironment());
   yield* CliState.clearPersistedCloudLink;
@@ -521,6 +541,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     | EnvironmentAuth.EnvironmentAuth
     | BootService.BootService
     | SecureRandom.SecureRandom
+    | Signature.Signature
     | FileSystem.FileSystem
     | Path.Path
     | HttpClient.HttpClient
@@ -547,7 +568,6 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     CliService.layer(config),
     RelayTracing.layerHeadlessRelayClient.pipe(Layer.provide(ManagedPolicy.layer)),
   ).pipe(
-    Layer.provideMerge(FetchHttpClient.layer),
     Layer.provideMerge(ServerConfig.layer(config)),
     Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
   );
@@ -661,6 +681,85 @@ const connectLinkCommand = Command.make("link", {
       }),
     ),
   ),
+);
+
+// A revoked link can still have a live connector.
+const hasManagedLink = Effect.fn("cli.mcp.hasManagedLink")(function* () {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  return (
+    Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID)) &&
+    Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)) &&
+    Option.isNone(yield* secrets.get(CLOUD_LINK_REVOKED))
+  );
+});
+
+const mcpUrlCommand = Command.make("url", {
+  ...projectLocationFlags,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Print the MCP URL of the running server on this machine."),
+  Command.withHandler(
+    Effect.fn("cli.mcp.url")(function* (flags) {
+      const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
+        quietLogs: true,
+        prepareDirectories: false,
+      });
+      const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath).pipe(
+        Effect.provideService(References.MinimumLogLevel, "None"),
+      );
+      if (Option.isNone(running)) {
+        return yield* new CliError.UserError({
+          cause: "server-not-running",
+          userMessage: `No running T3 Code server uses ${config.baseDir}. Start T3 Code, then retry.`,
+        });
+      }
+      const { origin, connectTunnel } = running.value;
+      const client = yield* HttpApiClient.group(EnvironmentHttpApi, {
+        group: "metadata",
+        httpClient: yield* HttpClient.HttpClient,
+        baseUrl: origin,
+      });
+      yield* client.descriptor().pipe(
+        Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
+        Effect.scoped,
+        Effect.mapError(
+          (cause) =>
+            new CliError.UserError({
+              cause,
+              userMessage: "Could not reach the running T3 Code server.",
+            }),
+        ),
+      );
+      const local = new URL(origin);
+      const connect =
+        connectTunnel !== undefined &&
+        isProcessAlive(connectTunnel.pid) &&
+        (yield* hasManagedLink().pipe(
+          Effect.provide(ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config)))),
+        ));
+      const loopback = isLocalLoopbackHost(local.hostname);
+      if (!connect && local.protocol !== "https:" && !loopback) {
+        return yield* new CliError.UserError({
+          cause: "no-mcp-url",
+          userMessage: "MCP sign-in requires HTTPS or localhost. Turn on T3 Connect and retry.",
+        });
+      }
+      if (!connect && loopback) {
+        yield* Console.error(
+          "Only agents on this machine can reach this URL. Turn on T3 Connect for hosted agents.",
+        );
+      } else if (connect && connectTunnel.unreachable) {
+        yield* Console.error("T3 Connect is unreachable. This URL will work when it recovers.");
+      }
+      const url = connect ? `https://${connectTunnel.hostname}/mcp` : `${local.origin}/mcp`;
+      yield* flags.json ? printJson({ url, connect }) : Console.log(url);
+    }),
+  ),
+);
+
+export const mcpCommand = Command.make("mcp").pipe(
+  Command.withDescription("Connect outside agents to this environment over MCP."),
+  Command.withSubcommands([mcpUrlCommand]),
 );
 
 const connectStatusCommand = Command.make("status", {

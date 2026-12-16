@@ -97,11 +97,29 @@ export const renderCliShim = (input: {
     "trap '' TERM",
     'setsid "$app" --appimage-mount >"$work/mount" 2>/dev/null &',
     "mounter=$!",
-    // It unmounts itself on TERM, which it now ignores, so the trap unmounts it. Lazily, like the
-    // runtime: the server's own children may still be exiting.
-    `trap '[ -z "$mount" ] || fusermount3 -uz "$mount" 2>/dev/null || fusermount -uz "$mount" 2>/dev/null; kill -HUP "$mounter" 2>/dev/null; rm -rf "$work"' EXIT`,
-    "trap 'exit 130' INT TERM HUP",
     "mount=",
+    // It unmounts itself on TERM, which it now ignores, so the trap unmounts it. Lazily, like the
+    // runtime: the server's own children may still be exiting. Wrappers such as AppImageLauncher's
+    // binfmt-bypass run the runtime as a child in the session, and a caller that ignores HUP passes
+    // that on, so HUP goes to the whole group and KILL follows when it is not enough.
+    "cleanup() {",
+    "  trap '' INT TERM HUP",
+    '  if [ -n "$mounter" ]; then',
+    '    [ -z "$mount" ] || fusermount3 -uz "$mount" 2>/dev/null || fusermount -uz "$mount" 2>/dev/null',
+    '    kill -HUP -"$mounter" 2>/dev/null',
+    "    i=0",
+    '    while [ "$i" -lt 20 ] && kill -0 -"$mounter" 2>/dev/null; do',
+    '      [ "$i" -ne 6 ] || kill -KILL -"$mounter" 2>/dev/null',
+    "      sleep 0.05",
+    "      i=$((i + 1))",
+    "    done",
+    // A killed runtime cannot remove its mount point; rmdir leaves it if anything is still in it.
+    '    [ -z "$mount" ] || rmdir "$mount" 2>/dev/null',
+    "  fi",
+    '  rm -rf "$work"',
+    "}",
+    "trap cleanup EXIT",
+    "trap 'exit 130' INT TERM HUP",
     'while kill -0 "$mounter" 2>/dev/null; do',
     '  mount=$(head -n 1 "$work/mount")',
     '  [ -d "$mount" ] && break',
@@ -110,6 +128,8 @@ export const renderCliShim = (input: {
     "done",
     // Without FUSE the runtime cannot mount (it prints why and exits); extracting the image still works.
     'if [ -z "$mount" ]; then',
+    '  wait "$mounter" 2>/dev/null',
+    "  mounter=",
     '  (cd "$work" && "$app" --appimage-extract >/dev/null) || { echo "Could not open $app." >&2; exit 1; }',
     '  mount="$work/squashfs-root"',
     "fi",

@@ -1,4 +1,8 @@
-import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import {
+  cloudSpeechLanguages,
+  effectiveSpeechLanguage,
+  encodeSpeechPcm16,
+} from "@t3tools/shared/speech";
 import {
   requireCloudSpeechKey,
   transcribeCloudPcm,
@@ -7,7 +11,7 @@ import {
   openSpeechStream,
   throwIfVoiceTranscriptionAborted,
   transcribeEnvironmentPcm,
-  type VoiceInputErrorCode,
+  type VoiceInputFailure,
   VoiceTranscriptionError,
   type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
@@ -24,7 +28,7 @@ import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech"
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { msg } from "gt-react";
-import { m } from "../i18n/messages";
+import { messageFromError, translatableMessage } from "@t3tools/client-runtime/errors";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
@@ -37,11 +41,12 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getStatusListener?: () => ((status: EnvironmentSpeechStatus) => void) | undefined;
   readonly getStreamingEnabled: () => boolean;
+  /** False when the recording's editor shows no live transcript. */
+  readonly getPartialText?: () => boolean;
   readonly getMicrophoneId: () => string | Promise<string>;
   readonly onLevel: (level: number) => void;
-  readonly onDurationLimit: () => void;
   readonly onText: (text: SpeechStreamText) => void;
-  readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
+  readonly onError: (failure: VoiceInputFailure) => void;
 }) {
   return createBrowserPcmCapture(input, async (options, canStream) => {
     const onStatus = input.getStatusListener?.();
@@ -53,7 +58,11 @@ export function createBrowserVoiceInputPlatform(input: {
     ) => {
       try {
         const response = await fetch(uri, { signal: transcriptionSignal });
-        const pcm = new Uint8Array(await response.arrayBuffer());
+        const recording = await response.arrayBuffer();
+        // PCM16 halves the upload; older environments only take the recorder's Float32.
+        const pcm = input.prepared.descriptor?.capabilities.voicePcm16
+          ? { s16le: encodeSpeechPcm16(new Float32Array(recording)) }
+          : new Uint8Array(recording);
         const result = await runEnvironmentSpeech(
           input.cloudProvider
             ? transcribeCloudPcm(
@@ -79,7 +88,9 @@ export function createBrowserVoiceInputPlatform(input: {
         if (isVoiceTranscriptionError(cause)) throw cause;
         throw new VoiceTranscriptionError({
           code: "transcription-failed",
-          message: m(msg("Voice transcription failed. Check the destination in Settings → Voice.")),
+          ...translatableMessage(
+            msg("Voice transcription failed. Check the destination in Settings → Voice."),
+          ),
           cause,
         });
       }
@@ -88,7 +99,7 @@ export function createBrowserVoiceInputPlatform(input: {
       if (input.cloudProvider === "openrouter" && !input.cloudModel)
         throw new VoiceTranscriptionError({
           code: "unavailable",
-          message: m(msg("Choose an OpenRouter model in Settings → Voice.")),
+          ...translatableMessage(msg("Choose an OpenRouter model in Settings → Voice.")),
         });
       await runEnvironmentSpeech(
         requireCloudSpeechKey(input.prepared, input.cloudProvider),
@@ -109,7 +120,7 @@ export function createBrowserVoiceInputPlatform(input: {
     if (status.state === "missing-model")
       throw new VoiceTranscriptionError({
         code: "unavailable",
-        message: m(msg("Could not start voice input")),
+        ...translatableMessage(msg("Could not start voice input")),
       });
     const language = status.languages
       ? effectiveSpeechLanguage(
@@ -139,9 +150,11 @@ export function createBrowserVoiceInputPlatform(input: {
         url,
         canSend: input.hasAudioConsent,
         options: recordingOptions,
+        audioEncoding: status.supportsStreamPcm16 ? "pcm16" : "float32",
+        partialText: input.getPartialText?.() ?? true,
         signal: options.signal,
         onText: input.onText,
-        onError: (error) => input.onError(error.message),
+        onError: (error) => input.onError(messageFromError(error)),
       }),
     };
   });
@@ -165,8 +178,7 @@ export function createAppleSpeechVoiceInputPlatform(input: {
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getMicrophoneId: () => string | Promise<string>;
   readonly onLevel: (level: number) => void;
-  readonly onDurationLimit: () => void;
-  readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
+  readonly onError: (failure: VoiceInputFailure) => void;
 }) {
   return createBrowserPcmCapture(input, async ({ signal }) => {
     const appleSpeech = window.desktopBridge?.appleSpeech;
@@ -187,10 +199,11 @@ export function createAppleSpeechVoiceInputPlatform(input: {
       if (prepared.code === "failed") throw new Error("Apple Speech could not prepare.");
       throw new VoiceTranscriptionError({
         code: prepared.code,
-        message:
+        ...translatableMessage(
           prepared.code === "unsupported-locale"
-            ? m(msg("Apple Speech does not support this language."))
-            : m(msg("Apple Speech is not available on this Mac.")),
+            ? msg("Apple Speech does not support this language.")
+            : msg("Apple Speech is not available on this Mac."),
+        ),
       });
     }
     const locale = prepared.value;
@@ -203,7 +216,7 @@ export function createAppleSpeechVoiceInputPlatform(input: {
         if (!input.hasAudioConsent())
           throw new VoiceTranscriptionError({
             code: "cancelled",
-            message: m(msg("Voice transcription was cancelled.")),
+            ...translatableMessage(msg("Voice transcription was cancelled.")),
           });
         const result = await waitForAppleSpeech(
           appleSpeech.transcribe({ locale, pcm }),
