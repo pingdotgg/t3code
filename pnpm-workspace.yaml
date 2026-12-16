@@ -133,6 +133,7 @@ overrides:
   expo-network: 58.0.5
   "@clerk/expo-native-components": 1.1.3
   "@cursor/sdk": 1.5.5
+  "@novnc/novnc": 1.7.0
   expo-sharing: 58.0.23
   expo-widgets: 58.0.29
   "@ff-labs/fff-node": 0.11.0
@@ -341,6 +342,9 @@ patchedDependencies:
   # Its warning pill's window took the status bar, keeping the iPhone Duo's clock in the rail over sheets.
   nitro-ui-dev@0.6.1: patches/nitro-ui-dev@0.6.1.patch
   nitro-ui-runtime@0.6.1: patches/nitro-ui-runtime@0.6.1.patch
+  # The bot computer viewer lazy-loads noVNC; its one top-level await split the whole app into
+  # ~370 startup chunks (apps/web/scripts/verify-eager-chunks.ts).
+  "@novnc/novnc@1.7.0": patches/@novnc__novnc@1.7.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
