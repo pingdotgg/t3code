@@ -177,13 +177,34 @@ const INLINE_FILE_POSITION_PATTERN = String.raw`(?::\d+(?::\d+|-\d+)?|#[Ll]\d+(?
  */
 const INLINE_CODE_SEGMENT_ATOM = String.raw`(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]|${PARAM_MATCHER_ATOM})`;
 
-// `127.0.0.1:8080` is an address and port. Named hosts stay linked: `Dockerfile.dev:12` and
-// `logo.ai:1` are files, and nothing in the text tells them from `example.dev:12`.
-const NUMERIC_HOST_AND_PORT_GUARD = String.raw`(?!\d+(?:\.\d+)+[:#])`;
+// Suffixes of host names that no source or text file uses. `dev`, `ai`, `org`, `io`, `me`, `app`,
+// `info` and `xyz` are left out: `Dockerfile.dev:12`, `logo.ai:1` and `notes.org:12` are files.
+const HOST_ONLY_TLDS = [
+  "com",
+  "net",
+  "co",
+  "edu",
+  "gov",
+  "mil",
+  "biz",
+  "tv",
+  "gg",
+  "chat",
+  "cloud",
+  "site",
+  "online",
+  "tech",
+  "store",
+  "link",
+];
+
+// `127.0.0.1:8080` and `example.com:8080` are a host and port. Only one trailing `:digits` can be
+// a port, so `1.2.3:4:2` and `2026.12#L5` stay file positions.
+const HOST_AND_PORT_GUARD = String.raw`(?!(?:\d+(?:\.\d+)+|[^:#]*\.(?:${HOST_ONLY_TLDS.join("|")})):\d+$)`;
 
 const inlineCodeFileLinkRegex = (drives: string) =>
   new RegExp(
-    String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|${NUMERIC_HOST_AND_PORT_GUARD}(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN})$`,
+    String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|${HOST_AND_PORT_GUARD}(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN})$`,
     "u",
   );
 
@@ -209,30 +230,15 @@ export function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
 const SINGLE_LABEL_HOSTNAMES = new Set(["localhost"]);
 
 const GENERIC_HOSTNAME_TLDS = new Set([
-  "com",
-  "net",
+  ...HOST_ONLY_TLDS,
   "org",
   "io",
   "dev",
   "app",
   "ai",
-  "co",
-  "edu",
-  "gov",
-  "mil",
   "info",
-  "biz",
   "xyz",
   "me",
-  "tv",
-  "gg",
-  "chat",
-  "cloud",
-  "site",
-  "online",
-  "tech",
-  "store",
-  "link",
 ]);
 
 const COUNTRY_HOSTNAME_TLDS = new Set([

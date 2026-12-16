@@ -349,8 +349,12 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
 
   it.each([
     ["127.0.0.1:8080", false],
-    ["10.0.0.5:443", false],
+    ["example.com:8080", false],
+    ["api.example.net:443", false],
     ["1.2.3.ts:4", true],
+    ["1.2.3:4:2", true],
+    ["2026.12#L5", true],
+    ["example.com:8:2", true],
     ["Dockerfile.dev:12", true],
     ["logo.ai:1", true],
   ])("links %s in inline code only when it can name a file", (text, linked) => {
