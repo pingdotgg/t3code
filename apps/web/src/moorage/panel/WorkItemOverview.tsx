@@ -15,6 +15,7 @@ import {
   KIND_LABEL,
   findItem,
   isFinished,
+  isPlanning,
   itemKey,
   itemsUnder,
   linesToAgree,
@@ -338,12 +339,13 @@ function StoriesAndBugs({ row, onOpen }: ItemProps) {
     (_, index) => row.record.requirementLinks?.[index + 1]?.coveredBy === undefined,
   );
   if (under.length === 0) return null;
+  const epic = row.kind === "epic";
   return (
-    <Section title="Stories and Bugs" count={progressUnder(under)}>
+    <Section title={epic ? "Features" : "Stories and Bugs"} count={progressUnder(under)}>
       <ItemRows rows={under} from={row} onOpen={onOpen} />
       {without.length > 0 ? (
         <div className="mt-2 text-muted-foreground">
-          <p>Still without a Story:</p>
+          <p>Still without a {epic ? "Feature" : "Story"}:</p>
           <Bullets lines={without} />
         </div>
       ) : null}
@@ -377,7 +379,7 @@ export function WorkItemMain({ row, onOpen }: ItemProps) {
           ) : null}
         </Section>
       ) : null}
-      {row.kind === "feature" ? (
+      {isPlanning(row) ? (
         <StoriesAndBugs row={row} onOpen={onOpen} />
       ) : (
         <>

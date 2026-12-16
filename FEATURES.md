@@ -30,8 +30,8 @@ and desktop app.
 - A Work Item says what is happening, what it needs from you and the proof for each acceptance line,
   and shows where its thread and pull request are. (moorage#7012,
   [#2](https://github.com/herki18/moorage-next/pull/2))
-- The Work list sorts by any column and narrows to Features, Stories or Bugs, and so does a
-  Milestone's list. (moorage#7041, [#20](https://github.com/herki18/moorage-next/pull/20))
+- The Work list sorts by any column and narrows to Epics, Features, Stories or Bugs, and so does a
+  Milestone's list. (moorage#7041, Story 10000, [#20](https://github.com/herki18/moorage-next/pull/20))
 - A Milestone counts only finished items and shows the same rows as the Work list. (moorage#7019,
   [#2](https://github.com/herki18/moorage-next/pull/2))
 - A Goal page shows whether a Goal is getting better; Goals can't yet be made or measured in the
@@ -42,6 +42,8 @@ and desktop app.
   [#14](https://github.com/herki18/moorage-next/pull/14))
 - Agents read, file and update Work Items; only you accept, reject or mark an item Done.
   (moorage#7037, [#16](https://github.com/herki18/moorage-next/pull/16))
+- An agent plans an Epic or a Feature with the items under it. You or an agent can move a Story or
+  Bug under another Feature, or a Feature under an Epic, after it is filed. (Story 10000)
 - Every agent with the Work tools gets the rules, and names items like Bug 233 so they show as
   chips. (moorage#7042, [#22](https://github.com/herki18/moorage-next/pull/22))
 - A Work Item or artifact named in a thread shows as a chip, and one click opens it on the right.

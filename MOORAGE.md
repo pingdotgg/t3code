@@ -198,9 +198,11 @@ fork's file.
   Story moves to Merged when somebody records that the pull request with its landings merged
   (`moorage.work.recordMerged`). The capability is `moorageWork`.
 - Agents work with Work Items through tools of our own in T3 Code's MCP server
-  (`apps/server/src/moorage/work/agent/`): list, read, file a Story or Bug (tied to the agent's
-  thread as filed there), update, note, record a landing, link a pull request, and add an item to
-  the thread. Accept, reject, Done, `put` and `remove` stay with the person: no tool does them,
+  (`apps/server/src/moorage/work/agent/`): list, read, file an Epic, Feature, Story or Bug (tied to
+  the agent's thread as filed there), update (its parent too), note, record a landing, link a pull
+  request, and add an item to the thread. Agents file no Tasks. The work kinds decide what may sit
+  under what, for agents and people alike, and a move drops what the item covered of its old
+  parent's requirements. Accept, reject, Done, `put` and `remove` stay with the person: no tool does them,
   and `WorkStore` refuses them from an agent. Each change keeps the agent and its thread
   (`MoorageWorkActor.thread`); the name the history shows carries the thread's title, and an
   agent's update leaves a note that says what it changed. The tools and a short rules text

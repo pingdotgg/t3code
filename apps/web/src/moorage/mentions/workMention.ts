@@ -1,6 +1,6 @@
 import type { Element, ElementContent, Root } from "hast";
 
-export type WorkKind = "bug" | "story" | "feature" | "task";
+export type WorkKind = "bug" | "story" | "feature" | "epic" | "task";
 
 /** A Work Item as a message names it. A kind's word only names an item of that kind. */
 export interface WorkMention {
@@ -10,7 +10,7 @@ export interface WorkMention {
 
 // "Bug 233", "Story #12", "Task#7", "Work Item 7". A bare `#233` is left alone: it means a pull
 // request too. "Task 1.2" and "Bug 233.ts" name no item.
-const WORDS = String.raw`(Bug|Story|Feature|Task|Work Item)(?:[  ]#?|#)(\d{1,9})(?![\p{L}\p{N}_]|\.[\p{L}\p{N}])`;
+const WORDS = String.raw`(Bug|Story|Feature|Epic|Task|Work Item)(?:[  ]#?|#)(\d{1,9})(?![\p{L}\p{N}_]|\.[\p{L}\p{N}])`;
 const IN_TEXT = new RegExp(String.raw`(?<![\p{L}\p{N}_#/.-])${WORDS}`, "gu");
 const AS_LABEL = new RegExp(String.raw`^\s*${WORDS}[\s\p{P}]*$`, "u");
 const WITH_TITLE = new RegExp(String.raw`^\s*${WORDS}(.+)$`, "su");

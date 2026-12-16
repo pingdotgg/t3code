@@ -191,12 +191,14 @@ const ReadTool = Tool.make("work_read", {
 
 const FileTool = Tool.make("work_file", {
   description:
-    "File a Story or Bug; it shows in this thread as filed here, Proposed until the person accepts it. Write what a person gets and why, as a product owner would: no file paths, line numbers or Given/When/Then. New requirements are numbered 1, 2, … in order, and an acceptance line's covers names them. Never file a step of your own work.",
+    "File an Epic, Feature, Story or Bug; it shows in this thread as filed here, Proposed until the person accepts it. To plan a Feature with its Stories, file the Feature first, then each Story with the Feature as its parent. Write what a person gets and why, as a product owner would: no file paths, line numbers or Given/When/Then. New requirements are numbered 1, 2, … in order, and an acceptance line's covers names them. Never file a step of your own work.",
   parameters: Schema.Struct({
     project: MoorageProductSlug.annotate({ description: "A Project slug from work_list." }),
-    kind: Schema.Literals(["story", "bug"]),
+    kind: Schema.Literals(["epic", "feature", "story", "bug"]),
     parent: Schema.optionalKey(
-      MoorageWorkNumber.annotate({ description: "A Feature it belongs to." }),
+      MoorageWorkNumber.annotate({
+        description: "The Feature a Story or Bug belongs to, or the Epic a Feature belongs to.",
+      }),
     ),
     ...ContentParameters,
     title: Line.check(Schema.isMaxLength(256)),
@@ -214,10 +216,16 @@ const FileTool = Tool.make("work_file", {
 
 const UpdateTool = Tool.make("work_update", {
   description:
-    "Change a Work Item's words, from the revision you last read. Only the person accepts, rejects or marks an item Done; no tool does.",
+    "Change a Work Item's words or its parent, from the revision you last read. Only the person accepts, rejects or marks an item Done; no tool does.",
   parameters: Schema.Struct({
     ...NumberParameter,
     expectedRevision: PositiveInt,
+    parent: Schema.optionalKey(
+      Schema.NullOr(MoorageWorkNumber).annotate({
+        description:
+          "Move it under this Feature (a Story or Bug) or Epic (a Feature); null takes it out.",
+      }),
+    ),
     ...ContentParameters,
   }),
   success: WorkItemRef,

@@ -86,6 +86,8 @@ export interface WorkRecord {
   readonly approach?: string;
   /** The Feature it is under, by number in the same Project. */
   readonly feature?: number;
+  /** The Epic a Feature is under. */
+  readonly epic?: number;
   /** The finished Feature a Bug was found in. */
   readonly foundIn?: number;
   /** A Goal of the Product, by its key. */

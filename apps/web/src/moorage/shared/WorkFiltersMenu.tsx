@@ -27,6 +27,7 @@ export function WorkFiltersMenu({
 }) {
   const gt = useGT();
   const label = {
+    epic: gt({ context: "work item kind, plural" })`Epics`,
     feature: gt({ context: "work item kind, plural" })`Features`,
     story: gt({ context: "work item kind, plural" })`Stories`,
     bug: gt({ context: "work item kind, plural" })`Bugs`,

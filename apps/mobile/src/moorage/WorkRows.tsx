@@ -11,7 +11,7 @@ import { SymbolView } from "../components/ui/AppSymbol";
 import { cn } from "../lib/cn";
 import { STATE_COLOR } from "./work";
 
-const KIND = { story: "Story", bug: "Bug", feature: "Feature" };
+const KIND = { story: "Story", bug: "Bug", feature: "Feature", epic: "Epic" };
 const PRIORITY = { p0: "Urgent", p1: "High", p2: "Medium", p3: "Low" };
 
 function ago(hours: number) {

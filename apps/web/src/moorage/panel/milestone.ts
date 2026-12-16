@@ -2,6 +2,7 @@
 import type { Milestone } from "@t3tools/client-runtime/moorage-sample-work";
 
 import { workOf, type MilestoneView, type WorkRowView } from "../products/model";
+import { isPlanning } from "./workItem";
 import { DEFAULT_WORK_SORT, sortWork, type WorkSort } from "../shared/workSort";
 
 /** Moorage's states, in the order a Milestone shows them. */
@@ -44,8 +45,8 @@ export function milestoneWork(milestone: MilestoneView) {
     total: rows.length - of("rejected").length,
     building: of("in_progress"),
     toAccept: of("proposed"),
-    // A Feature is built through its Stories, so it is never started itself.
-    toStart: of("accepted").filter((row) => row.kind !== "feature"),
+    // An Epic or Feature is built through the items under it, so it is never started itself.
+    toStart: of("accepted").filter((row) => !isPlanning(row)),
   };
 }
 

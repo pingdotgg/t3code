@@ -635,6 +635,19 @@ const make = Effect.gen(function* () {
     return { requirements, acceptance, nextRequirementId, nextAcceptanceId };
   });
 
+  /** The kinds decide what may sit under what, and nothing goes under a finished item. */
+  const checkParent = Effect.fnUntraced(function* (
+    kinds: Taxonomy,
+    kindKey: string,
+    parent: ItemRow | undefined,
+  ) {
+    const kind = kinds.find((entry) => entry.key === kindKey)!;
+    if (parent === undefined ? !kind.topLevel : !kind.parents.includes(parent.kind))
+      return yield* rejected("kind-parent", parent?.number);
+    if (parent !== undefined && stateOf(kinds, parent.kind, parent.state)?.final)
+      return yield* rejected("parent-final");
+  });
+
   const checkCovers = Effect.fnUntraced(function* (
     parent: ItemRow | undefined,
     covers: ReadonlyArray<number> | undefined,
@@ -825,10 +838,7 @@ const make = Effect.gen(function* () {
         const kinds = yield* taxonomy;
         const kind = kinds.find((entry) => entry.key === input.kind)!;
         const parent = input.parent === undefined ? undefined : yield* existingItem(input.parent);
-        if (parent === undefined ? !kind.topLevel : !kind.parents.includes(parent.kind))
-          return yield* rejected("kind-parent", parent?.number);
-        if (parent !== undefined && stateOf(kinds, parent.kind, parent.state)?.final)
-          return yield* rejected("parent-final");
+        yield* checkParent(kinds, input.kind, parent);
         yield* checkWords(product, input.area, input.tags);
         yield* checkCovers(parent, input.covers);
         const lines = yield* nextLines(
@@ -916,11 +926,18 @@ const make = Effect.gen(function* () {
         if (input.area !== undefined && input.area !== row.area)
           yield* checkWords(product, input.area, undefined);
         yield* checkWords(product, undefined, input.tags);
-        if (input.covers !== undefined && input.covers.join() !== item.covers.join())
-          yield* checkCovers(
-            row.parent === null ? undefined : yield* itemRow(row.parent),
-            input.covers,
-          );
+        const moved = input.parent !== undefined && input.parent !== row.parent;
+        const parentNumber = moved ? (input.parent ?? null) : row.parent;
+        const parent =
+          parentNumber === null
+            ? undefined
+            : moved
+              ? yield* existingItem(parentNumber)
+              : yield* itemRow(parentNumber);
+        if (moved) yield* checkParent(kinds, row.kind, parent);
+        // What it covers are its parent's requirements, so a move drops them unless it names new ones.
+        const covers = input.covers ?? (moved ? [] : item.covers);
+        if (moved || covers.join() !== item.covers.join()) yield* checkCovers(parent, covers);
         const lines = yield* nextLines(item, input);
         const now = yield* Clock.currentTimeMillis;
 
@@ -981,7 +998,9 @@ const make = Effect.gen(function* () {
             acceptance_json = ${AcceptanceJson.write(lines.acceptance)},
             next_requirement_id = ${lines.nextRequirementId},
             next_acceptance_id = ${lines.nextAcceptanceId},
-            covers_json = ${input.covers === undefined ? row.covers_json : NumbersJson.write(input.covers)},
+            parent = ${parentNumber},
+            covers_json = ${NumbersJson.write(covers)},
+            review_flags_json = ${moved ? FlagsJson.write([]) : row.review_flags_json},
             touches_json = ${input.touches === undefined ? row.touches_json : TouchesJson.write(input.touches)},
             revision = revision + 1,
             touched = touched + 1,

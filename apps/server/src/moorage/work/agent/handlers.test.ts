@@ -154,6 +154,73 @@ describe("Work tools", () => {
     }),
   );
 
+  it.effect("plan a Feature with its Stories, and move an item only where its kind may go", () =>
+    Effect.gen(function* () {
+      const { call, store } = yield* setup;
+      const project = "wayfarer-app";
+      const feature = yield* call("work_file", {
+        project,
+        kind: "feature",
+        title: "Shared trip links end",
+        requirements: [{ text: "A link can be set to end on a date." }],
+      });
+      const story = yield* call("work_file", {
+        project,
+        kind: "story",
+        title: "A shared trip link can be set to end on a date",
+        parent: feature.number,
+      });
+      const epic = yield* call("work_file", { project, kind: "epic", title: "Sharing trips" });
+      assert.deepStrictEqual(
+        [feature, story, epic].map(({ kind, state }) => ({ kind, state })),
+        [
+          { kind: "feature", state: "proposed" },
+          { kind: "story", state: "proposed" },
+          { kind: "epic", state: "proposed" },
+        ],
+      );
+      assert.strictEqual((yield* store.get(story.number)).item.parent, feature.number);
+
+      const refused = yield* call("work_file", {
+        project,
+        kind: "feature",
+        title: "Under a Story",
+        parent: story.number,
+      }).pipe(Effect.flip);
+      assert.deepInclude(refused, { _tag: "MoorageWorkRejectedError", reason: "kind-parent" });
+      const notUnderEpic = yield* call("work_update", {
+        number: story.number,
+        expectedRevision: story.revision,
+        parent: epic.number,
+      }).pipe(Effect.flip);
+      assert.deepInclude(notUnderEpic, { _tag: "MoorageWorkRejectedError", reason: "kind-parent" });
+
+      yield* call("work_update", {
+        number: feature.number,
+        expectedRevision: feature.revision,
+        parent: epic.number,
+      });
+      assert.strictEqual((yield* store.get(feature.number)).item.parent, epic.number);
+
+      // What a Story covers are its Feature's requirements, so taking it out drops them.
+      const covering = yield* store.update(
+        { number: story.number, expectedRevision: story.revision, covers: [1] },
+        { type: "person", name: null },
+      );
+      yield* call("work_update", {
+        number: story.number,
+        expectedRevision: covering.revision,
+        parent: null,
+      });
+      const out = (yield* store.get(story.number)).item;
+      assert.deepInclude(out, { parent: null, covers: [] });
+      assert.deepStrictEqual(
+        out.notes.map(({ text }) => text),
+        ["Changed the parent."],
+      );
+    }),
+  );
+
   it.effect("are refused to a session without Work, and leave the item as it was", () =>
     Effect.gen(function* () {
       const { call } = yield* setup;

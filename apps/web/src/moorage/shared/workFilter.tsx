@@ -43,7 +43,7 @@ export function readWorkFilter(raw: unknown): WorkFilter {
 
 export type WorkKind = WorkRowView["kind"];
 
-export const WORK_KINDS: ReadonlyArray<WorkKind> = ["feature", "story", "bug"];
+export const WORK_KINDS: ReadonlyArray<WorkKind> = ["epic", "feature", "story", "bug"];
 
 /** The kinds the address names, in their usual order. None shows every kind. */
 export function readWorkKinds(raw: unknown): ReadonlyArray<WorkKind> {

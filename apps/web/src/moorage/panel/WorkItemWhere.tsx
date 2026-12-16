@@ -191,6 +191,7 @@ export function usePlaces(
       };
     }),
     ...item("Feature", record.feature),
+    ...item("Epic", record.epic),
     ...item("Found in", record.foundIn),
     ...workOf([project])
       .milestones.filter((entry) => entry.numbers.includes(row.number))

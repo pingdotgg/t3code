@@ -22,7 +22,7 @@ import type {
 const HOUR = 60 * 60 * 1000;
 
 /** The pages show these kinds as rows; Tasks show under their Story or Bug. */
-const LISTED = new Set(["feature", "story", "bug"]);
+const LISTED = new Set(["epic", "feature", "story", "bug"]);
 
 const hoursSince = (at: number, now: number) => Math.max(0, Math.round((now - at) / HOUR));
 
@@ -59,6 +59,7 @@ function workRowOf(
     detail: null,
     record: {
       ...(parent?.kind === "feature" ? { feature: parent.number } : {}),
+      ...(parent?.kind === "epic" ? { epic: parent.number } : {}),
       ...(summary.goal === null ? {} : { goal: String(summary.goal) }),
     },
     revision: summary.revision,

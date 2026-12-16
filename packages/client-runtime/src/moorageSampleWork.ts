@@ -34,7 +34,7 @@ export interface SampleDetail {
 
 export interface WorkRow {
   readonly number: number;
-  readonly kind: "feature" | "story" | "bug";
+  readonly kind: "epic" | "feature" | "story" | "bug";
   readonly title: string;
   readonly state:
     | "proposed"
