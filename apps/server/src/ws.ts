@@ -141,6 +141,7 @@ import {
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
   WS_METHODS,
+  WsPluginRpcGroup,
   WsRpcGroup,
 } from "@t3tools/contracts";
 import {
@@ -172,6 +173,12 @@ import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
+import * as PluginCatalog from "./plugins/PluginCatalog.ts";
+import * as PluginSettings from "./plugins/PluginSettings.ts";
+import * as PluginActions from "./plugins/PluginActions.ts";
+import * as PluginViews from "./plugins/PluginViews.ts";
+import * as PluginNpm from "./plugins/PluginNpm.ts";
+import * as PluginNotifications from "./plugins/PluginNotifications.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
   SHELL_EVENT_BATCH_SIZE,
@@ -298,6 +305,7 @@ import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
+import * as ContributionStatusStore from "@t3tools/provider-core/server/ContributionStatusStore";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { requiredScopeForDeviceList, rpcAuthorizationError } from "./auth/RpcAuthorization.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
@@ -1209,6 +1217,7 @@ const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 
 // Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
 const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
+const ServerWsPluginRpcGroup = WsPluginRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
 
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
@@ -1285,6 +1294,31 @@ const TERMINAL_WS_RPC_TAGS = [
 ] as const;
 export const TerminalWsRpcGroup = pickServerWsRpcGroup(TERMINAL_WS_RPC_TAGS);
 
+const PLUGIN_WS_RPC_TAGS = [
+  WS_METHODS.pluginsList,
+  WS_METHODS.pluginsSubscribe,
+  WS_METHODS.pluginsAdd,
+  WS_METHODS.pluginsRefresh,
+  WS_METHODS.pluginsConsent,
+  WS_METHODS.pluginsEnable,
+  WS_METHODS.pluginsDisable,
+  WS_METHODS.pluginsRemove,
+  WS_METHODS.pluginsResume,
+  WS_METHODS.pluginsSettingsSubscribe,
+  WS_METHODS.pluginsSettingsUpdate,
+  WS_METHODS.pluginActionsSubscribe,
+  WS_METHODS.pluginActionsInvoke,
+  WS_METHODS.pluginViewsSubscribe,
+  WS_METHODS.pluginViewsReadBundle,
+  WS_METHODS.pluginViewsCall,
+  WS_METHODS.pluginsNpmList,
+  WS_METHODS.pluginsNpmAdd,
+  WS_METHODS.pluginsNpmStageUpdate,
+  WS_METHODS.pluginsNpmApplyUpdate,
+  WS_METHODS.pluginsNpmDiscardUpdate,
+  WS_METHODS.pluginsNotificationsSubscribe,
+] as const;
+
 const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...SERVER_CONFIG_WS_RPC_TAGS,
   ...SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS,
@@ -1293,6 +1327,7 @@ const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...ORCHESTRATION_DISPATCH_WS_RPC_TAGS,
   ...VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS,
   ...TERMINAL_WS_RPC_TAGS,
+  ...PLUGIN_WS_RPC_TAGS,
 ]);
 type ExtractedWsRpcTag =
   | (typeof SERVER_CONFIG_WS_RPC_TAGS)[number]
@@ -1301,7 +1336,8 @@ type ExtractedWsRpcTag =
   | (typeof ORCHESTRATION_READ_WS_RPC_TAGS)[number]
   | (typeof ORCHESTRATION_DISPATCH_WS_RPC_TAGS)[number]
   | (typeof VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS)[number]
-  | (typeof TERMINAL_WS_RPC_TAGS)[number];
+  | (typeof TERMINAL_WS_RPC_TAGS)[number]
+  | (typeof PLUGIN_WS_RPC_TAGS)[number];
 type RemainingWsRpc = Exclude<ServerWsRpc, { readonly _tag: ExtractedWsRpcTag }>;
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
@@ -3125,6 +3161,43 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
   }),
 );
 
+// The plugin RPCs' handlers; see `WsPluginRpcGroup` for why they are a layer of their own.
+const layerWsPluginRpc = ServerWsPluginRpcGroup.toLayer(
+  Effect.gen(function* () {
+    const pluginCatalog = yield* PluginCatalog.PluginCatalog;
+    const pluginSettings = yield* PluginSettings.PluginSettings;
+    const pluginActions = yield* PluginActions.PluginActions;
+    const pluginViews = yield* PluginViews.PluginViews;
+    const pluginNpm = yield* PluginNpm.PluginNpm;
+    const pluginNotifications = yield* PluginNotifications.PluginNotifications;
+    return ServerWsPluginRpcGroup.of({
+      [WS_METHODS.pluginsList]: (_input) => pluginCatalog.list,
+      [WS_METHODS.pluginsSubscribe]: (_input) => pluginCatalog.subscribe,
+      [WS_METHODS.pluginsAdd]: (input) => pluginCatalog.add(input),
+      [WS_METHODS.pluginsRefresh]: (input) => pluginCatalog.refresh(input),
+      [WS_METHODS.pluginsConsent]: (input) => pluginCatalog.consent(input),
+      [WS_METHODS.pluginsEnable]: (input) => pluginCatalog.enable(input),
+      [WS_METHODS.pluginsDisable]: (input) => pluginCatalog.disable(input),
+      [WS_METHODS.pluginsRemove]: (input) => pluginCatalog.remove(input),
+      [WS_METHODS.pluginsResume]: (input) => pluginCatalog.resume(input),
+      [WS_METHODS.pluginsSettingsSubscribe]: (input) =>
+        pluginSettings.subscribe(input.installationId),
+      [WS_METHODS.pluginsSettingsUpdate]: (input) => pluginSettings.update(input),
+      [WS_METHODS.pluginActionsSubscribe]: (_input) => pluginActions.subscribe,
+      [WS_METHODS.pluginActionsInvoke]: (input) => pluginActions.invoke(input),
+      [WS_METHODS.pluginViewsSubscribe]: (_input) => pluginViews.subscribe,
+      [WS_METHODS.pluginViewsReadBundle]: (input) => pluginViews.readBundle(input),
+      [WS_METHODS.pluginViewsCall]: (input) => pluginViews.call(input),
+      [WS_METHODS.pluginsNpmList]: (_input) => pluginNpm.list,
+      [WS_METHODS.pluginsNpmAdd]: (input) => pluginNpm.add(input),
+      [WS_METHODS.pluginsNpmStageUpdate]: (input) => pluginNpm.stageUpdate(input),
+      [WS_METHODS.pluginsNpmApplyUpdate]: (input) => pluginNpm.applyUpdate(input),
+      [WS_METHODS.pluginsNpmDiscardUpdate]: (input) => pluginNpm.discardUpdate(input),
+      [WS_METHODS.pluginsNotificationsSubscribe]: () => pluginNotifications.subscribe,
+    });
+  }),
+);
+
 export const layerOrchestrationDispatchWsRpc = (options: {
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
@@ -3327,6 +3400,7 @@ const layerWsRpc = (
     }),
     layerVcsStatusAndWorkspaceWsRpc,
     layerTerminalWsRpc,
+    layerWsPluginRpc,
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
@@ -3453,6 +3527,7 @@ const layerWsRpc = (
         const hostResources = yield* HostResources.HostResources;
         const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
         const relayClient = yield* RelayClient.RelayClient;
+        const contributionStatus = yield* ContributionStatusStore.ContributionStatusStore;
         // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.
         const withVisibleWebhookUrls = (result: ScheduledTaskListResult): ScheduledTaskListResult =>
           currentSession.scopes.includes(AuthOrchestrationOperateScope)
@@ -4543,6 +4618,8 @@ const layerWsRpc = (
               .pipe(Effect.map((applied) => ({ applied }))),
           [WS_METHODS.projectCloneRetry]: (input) =>
             projectCloneTracker.retry(input.projectId).pipe(Effect.map((applied) => ({ applied }))),
+          [WS_METHODS.subscribeContributionStatus]: (_input) =>
+            ContributionStatusStore.subscriptionStream(contributionStatus),
           [WS_METHODS.subscribeProjectClones]: () => projectCloneTracker.stream,
           [WS_METHODS.sourceControlPublishRepository]: (input) =>
             sourceControlRepositories.publishRepository(input).pipe(

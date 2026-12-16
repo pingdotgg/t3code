@@ -2,7 +2,19 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeOS from "node:os";
 
-import { assert, it } from "vite-plus/test";
+import { assert, describe, it } from "vite-plus/test";
+
+import { resolveDesktopEntryArguments } from "./electron-launcher.mjs";
+
+describe("electron development launcher", () => {
+  it("keeps launcher flags before the app entry", () => {
+    assert.deepEqual(resolveDesktopEntryArguments(["--accessibility"]), [
+      "--accessibility",
+      "dist-electron/main.cjs",
+    ]);
+    assert.deepEqual(resolveDesktopEntryArguments(), ["dist-electron/main.cjs"]);
+  });
+});
 
 import { devAppPattern } from "./dev-app-cleanup.ts";
 

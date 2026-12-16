@@ -41,6 +41,7 @@ import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as KeepAwake from "./background/KeepAwake.ts";
 import * as ServerConfig from "./config.ts";
 import packageJson from "../package.json" with { type: "json" };
+import * as ContributionStatusStore from "@t3tools/provider-core/server/ContributionStatusStore";
 import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
 import {
@@ -133,6 +134,19 @@ import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
+import * as PluginApprovals from "./plugins/PluginApprovals.ts";
+import * as PluginCatalog from "./plugins/PluginCatalog.ts";
+import * as PluginEventDelivery from "./plugins/PluginEventDelivery.ts";
+import * as PluginEventFeed from "./plugins/PluginEventFeed.ts";
+import * as PluginActions from "./plugins/PluginActions.ts";
+import * as PluginSettings from "./plugins/PluginSettings.ts";
+import * as PluginNpm from "./plugins/PluginNpm.ts";
+import * as PluginStatus from "./plugins/PluginStatus.ts";
+import * as PluginNotifications from "./plugins/PluginNotifications.ts";
+import * as PluginSupervisor from "./plugins/PluginSupervisor.ts";
+import * as PluginContextEnrichment from "./plugins/PluginContextEnrichment.ts";
+import * as PluginTools from "./plugins/PluginTools.ts";
+import * as PluginViews from "./plugins/PluginViews.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
@@ -605,6 +619,22 @@ const layerDevice = DeviceService.layer.pipe(
   Layer.provide(NetService.layer),
 );
 
+// Zero enabled plugins means zero plugin processes; each starts on first use.
+const layerPlugin = Layer.mergeAll(
+  PluginTools.layer,
+  PluginSettings.layer(),
+  PluginViews.layer,
+  PluginNpm.layer,
+  PluginStatus.layer,
+  PluginNotifications.layer,
+  PluginContextEnrichment.layer,
+).pipe(
+  Layer.provideMerge(PluginCatalog.layer()),
+  Layer.provide(PluginSupervisor.layer()),
+  // Shared with the event feed: the catalogue starts event cursors on enable.
+  Layer.provideMerge(PluginEventDelivery.layer),
+);
+
 const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));
 
 const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
@@ -835,6 +865,16 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
+  // Resolves action targets from the orchestrator's threads and projects.
+  PluginActions.layer,
+  // The orchestrator's own event sink, so commits wake event delivery.
+  PluginEventFeed.layer().pipe(
+    Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
+  ),
+  // Plugins answer pending approvals through the orchestrator, like a client.
+  PluginApprovals.layer.pipe(
+    Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
+  ),
   Layer.effectDiscard(
     Effect.gen(function* () {
       const settings = yield* ServerSettings.ServerSettingsService;
@@ -860,50 +900,56 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       );
     }),
   ),
-).pipe(
-  Layer.provideMerge(layerOrchestrationApplication),
-  // One hub, which the feeders above and the workflow store inside the runtime publish to.
-  Layer.provideMerge(MilestoneHub.layer),
-  Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
-  Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
-  // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.
-  Layer.provideMerge(
-    Layer.mergeAll(ProjectStore.layer, ThreadSearch.layer, PendingSettleScripts.layer),
-  ),
-  Layer.provideMerge(SecretCheck.layer),
-  Layer.provideMerge(SecretResolver.layer),
-  // Above the settings it writes when a theme is applied.
-  Layer.provideMerge(Layer.merge(EnvironmentTheme.layer, HomeWidgets.layer)),
-  Layer.provideMerge(layerServerSettings),
-  Layer.provideMerge(layerSourceControlProviderRegistry),
-  Layer.provideMerge(layerGit),
-  Layer.provideMerge(layerVcs),
-  Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),
-  Layer.provideMerge(HistoryReads.layer.pipe(Layer.provideMerge(layerPersistence))),
-  Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
-  Layer.provideMerge(ProviderRegistry.layer),
-  Layer.provideMerge(
-    ProviderInstanceRegistryHydration.layer.pipe(
-      Layer.provide(SqlitePersistence.layerConfig),
-      Layer.provide(layerNativeTelemetry),
+)
+  .pipe(
+    Layer.provideMerge(layerOrchestrationApplication),
+    // One hub, which the feeders above and the workflow store inside the runtime publish to.
+    Layer.provideMerge(MilestoneHub.layer),
+    Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
+    Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
+    // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.
+    Layer.provideMerge(
+      Layer.mergeAll(ProjectStore.layer, ThreadSearch.layer, PendingSettleScripts.layer),
     ),
-  ),
-  // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
-  // reference, so the runtime layer shares it.
-  Layer.provideMerge(ProviderInstallationGate.layer),
-  // Provider hydration builds the Claude runner, which reports agents to the same scanner the
-  // terminal and preview layers share.
-  Layer.provideMerge(layerPortScanner),
-  Layer.provideMerge(
-    Layer.mergeAll(
-      AntigravityInstallation.AntigravityInstallation.layer.pipe(
-        Layer.provide(layerServerSettings),
+    Layer.provideMerge(SecretCheck.layer),
+    Layer.provideMerge(SecretResolver.layer),
+    // Above the settings it writes when a theme is applied.
+    Layer.provideMerge(Layer.merge(EnvironmentTheme.layer, HomeWidgets.layer)),
+    Layer.provideMerge(layerServerSettings),
+    Layer.provideMerge(layerSourceControlProviderRegistry),
+    Layer.provideMerge(layerGit),
+    Layer.provideMerge(layerVcs),
+    Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice, layerPlugin)),
+    // The same layer reference provider adapters write through, so memoization
+    // gives producers and the WebSocket stream one store.
+    Layer.provideMerge(ContributionStatusStore.layer),
+    Layer.provideMerge(HistoryReads.layer.pipe(Layer.provideMerge(layerPersistence))),
+    Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
+    Layer.provideMerge(ProviderRegistry.layer),
+    Layer.provideMerge(
+      ProviderInstanceRegistryHydration.layer.pipe(
+        Layer.provide(SqlitePersistence.layerConfig),
+        Layer.provide(layerNativeTelemetry),
       ),
-      CodexInstallation.CodexInstallation.layer,
-      VendorCliInstallation.layer,
     ),
-  ),
-);
+    // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
+    // reference, so the runtime layer shares it.
+    Layer.provideMerge(ProviderInstallationGate.layer),
+    // Provider hydration builds the Claude runner, which reports agents to the same scanner the
+    // terminal and preview layers share.
+    Layer.provideMerge(layerPortScanner),
+  )
+  .pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        AntigravityInstallation.AntigravityInstallation.layer.pipe(
+          Layer.provide(layerServerSettings),
+        ),
+        CodexInstallation.CodexInstallation.layer,
+        VendorCliInstallation.layer,
+      ),
+    ),
+  );
 
 const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerPtyAdapter),

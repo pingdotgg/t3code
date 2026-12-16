@@ -97,10 +97,16 @@ export function useAvailableSettingsSearchItems() {
   const wslSettingsRowVisible =
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
+  const hasPluginEnvironment =
+    environments.some(
+      (environment) => environment.serverConfig?.environment.capabilities.plugins === true,
+    ) === true;
+
   return filterAvailableSettingsSearchItems({
     localEnvironmentDisabled,
     hasCloudPublicConfig: cloudPublicConfig,
     hasEnvironment,
+    hasPluginEnvironment,
     hasProviderSettingsEnvironment,
     canManageLocalBackend,
     isWslSettingsRowVisible: wslSettingsRowVisible,

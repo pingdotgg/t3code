@@ -188,6 +188,9 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerProviderSessionManagerProvided,
       layerProviderAuthServiceProvided,
       layerRunExecutionServiceProvided,
+      layerRuntimePolicyProvided,
+      // The orchestrator's layer reference, so both share one thread lock.
+      ThreadCommandExecutor.layer,
       TurnItemPositionStore.layer,
     ),
   ),
@@ -224,7 +227,8 @@ const layerCheckpointCaptureServiceProvided = CheckpointCaptureService.layer.pip
   ),
 );
 const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
-  Layer.provide(layerCheckpointCaptureServiceProvided),
+  Layer.provide(Layer.mergeAll(layerCheckpointCaptureServiceProvided, layerEventSink)),
+  Layer.provide(ProjectionStore.layer),
 );
 
 const layerOrchestratorProvided = Orchestrator.layer.pipe(

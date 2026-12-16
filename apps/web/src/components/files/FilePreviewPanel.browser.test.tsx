@@ -188,6 +188,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
+import { PanelHostContext } from "~/panels/panelHost";
 import FilePreviewPanel from "./FilePreviewPanel";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
@@ -241,25 +242,29 @@ function filePreview(
   thread = threadRef,
 ) {
   return (
-    <FilePreviewPanel
-      environmentId={environmentId}
-      cwd="/workspace"
-      projectName="Project"
-      relativePath={relativePath}
-      threadRef={thread}
-      composerDraftTarget={thread}
-      keybindings={[]}
-      availableEditors={[]}
-      openInShortcutEnabled={false}
-      revealLine={reveal?.line ?? null}
-      revealRequestId={reveal?.requestId ?? 0}
-      onOpenFile={vi.fn()}
-      onNavigateFolder={vi.fn()}
-      folderTrail={undefined}
-      onPendingChange={vi.fn()}
-      selectedFilePending={false}
-      workspaceMutationId={workspaceMutationId}
-    />
+    <PanelHostContext
+      value={{
+        threadRef: thread,
+        visible: true,
+        composerDraftTarget: thread,
+        workspaceMutationId,
+        sendAnnotation: () => undefined,
+      }}
+    >
+      <FilePreviewPanel
+        cwd="/workspace"
+        projectName="Project"
+        relativePath={relativePath}
+        availableEditors={[]}
+        openInShortcutEnabled={false}
+        revealLine={reveal?.line ?? null}
+        revealRequestId={reveal?.requestId ?? 0}
+        onNavigateFolder={vi.fn()}
+        folderTrail={undefined}
+        onPendingChange={vi.fn()}
+        selectedFilePending={false}
+      />
+    </PanelHostContext>
   );
 }
 

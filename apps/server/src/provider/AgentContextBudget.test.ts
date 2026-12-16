@@ -31,6 +31,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as IssueService from "../issue/IssueService.ts";
 import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
+import * as McpSignIn from "../mcpApps/McpSignIn.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
@@ -59,6 +60,7 @@ import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as PluginTools from "../plugins/PluginTools.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DesktopBrowserChannel from "../preview/DesktopBrowserChannel.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -170,6 +172,8 @@ const layerRoot = Layer.mergeAll(
   layerEmptyProviderInstanceRegistry,
   ProviderInstallationGate.layer,
   ThreadViewers.layer,
+  Layer.mock(PluginTools.PluginTools)({}),
+  Layer.mock(McpSignIn.McpSignIn)({}),
   MilestoneHub.layer,
   WorktreeSetupTracker.layer,
   PortScanner.layerTest,

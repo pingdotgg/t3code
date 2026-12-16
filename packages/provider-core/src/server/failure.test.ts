@@ -87,6 +87,41 @@ it("reports an oversized provider request as not retryable instead of the gatewa
   }
 });
 
+it("reports a provider image limit as not retryable with recovery guidance", () => {
+  const failure = makeProviderFailure({
+    message:
+      '400: {"param":null,"type":"invalid_request_error","message":"Upstream request failed: [invalid_request_error] Too many images in request: 124 > 30"}',
+    class: "provider_error",
+    retryable: true,
+  });
+
+  assert.equal(failure.class, "provider_error");
+  assert.equal(failure.retryable, false);
+  assert.equal(
+    failure.message,
+    "This thread's conversation has 124 images and the provider accepts at most 30 per request, so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.",
+  );
+
+  const withoutCounts = makeProviderFailure({
+    message: "Too many images in the request.",
+    retryable: true,
+  });
+  assert.equal(withoutCounts.retryable, false);
+  assert.equal(
+    withoutCounts.message,
+    "This thread's conversation has more images than the provider accepts per request, so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.",
+  );
+
+  for (const message of [
+    "Tool returned too many images to display.",
+    "The chart has too many images to render at once.",
+  ]) {
+    const unrelated = makeProviderFailure({ message, retryable: true });
+    assert.equal(unrelated.message, message);
+    assert.equal(unrelated.retryable, true);
+  }
+});
+
 it("does not expose arbitrary cause messages and preserves explicit messages", () => {
   const cause = new Error("Adapter failed", {
     cause: new Error("Session expired. Sign in again."),

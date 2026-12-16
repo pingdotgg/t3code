@@ -29,6 +29,7 @@ const RIGHT_PANEL_KINDS = [
   "pull-request",
   "pull-requests",
   "subagents",
+  "plugin-view",
   "issue",
   "thread",
   "linked-thread",
@@ -91,8 +92,22 @@ export type RightPanelSurface =
       revealUrl?: string;
       detailTab?: PullRequestDetailTab;
     }
+  /** The thread's linked pull requests, one singleton tab beside any number of `pull-request` tabs. */
   | { id: "pull-requests"; kind: "pull-requests" }
   | { id: "subagents"; kind: "subagents" }
+  | {
+      /**
+       * A plugin view from the thread's environment. Keyed by installation and view, not
+       * generation, so the tab survives a re-enable or restart and mounts whatever generation
+       * the environment serves now.
+       */
+      id: `plugin-view:${string}`;
+      kind: "plugin-view";
+      installationId: string;
+      viewId: string;
+      /** The view's title when opened; the tab prefers the live one. */
+      title: string;
+    }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
    * the reference lives in the id so several issues can stay open as peer tabs.
@@ -213,7 +228,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "plugin-view"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -245,6 +267,10 @@ interface RightPanelStoreState {
     keepSource?: boolean,
   ) => void;
   openAttachment: (ref: ScopedThreadRef, attachment: ChatFileAttachment) => void;
+  openPluginView: (
+    ref: ScopedThreadRef,
+    view: { installationId: string; viewId: string; title: string },
+  ) => void;
   openPullRequest: (
     ref: ScopedThreadRef,
     target: {
@@ -312,6 +338,20 @@ interface RightPanelStoreState {
   close: (ref: ScopedThreadRef) => void;
   setMaximized: (ref: ScopedThreadRef, maximized: boolean) => void;
   toggleVisibility: (ref: ScopedThreadRef, inPopout?: boolean) => void;
+  toggle: (
+    ref: ScopedThreadRef,
+    kind: Exclude<
+      RightPanelKind,
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "plugin-view"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+    >,
+  ) => void;
   setThreadPanelOpen: (
     ref: ScopedThreadRef,
     presentation: ThreadPanelPresentation,
@@ -344,6 +384,7 @@ const singletonSurface = (
     | "preview"
     | "terminal"
     | "pull-request"
+    | "plugin-view"
     | "issue"
     | "thread"
     | "linked-thread"
@@ -416,6 +457,15 @@ const terminalSurface = (terminalId: string): RightPanelSurface => ({
   terminalIds: [terminalId],
   activeTerminalId: terminalId,
 });
+
+export type PluginViewSurface = Extract<RightPanelSurface, { kind: "plugin-view" }>;
+
+export function pluginViewSurfaceId(view: {
+  installationId: string;
+  viewId: string;
+}): PluginViewSurface["id"] {
+  return `plugin-view:${encodeURIComponent(view.installationId)}:${view.viewId}`;
+}
 
 export type PullRequestSurface = Extract<RightPanelSurface, { kind: "pull-request" }>;
 
@@ -1224,6 +1274,23 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return upsertSurface({ ...current, surfaces: withoutPlaceholder }, surface);
           }),
         ),
+      openPluginView: (ref, view) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const surface: RightPanelSurface = {
+              id: pluginViewSurfaceId(view),
+              kind: "plugin-view",
+              installationId: view.installationId,
+              viewId: view.viewId,
+              title: view.title,
+            };
+            const next = upsertSurface(current, surface);
+            return {
+              ...next,
+              surfaces: next.surfaces.map((entry) => (entry.id === surface.id ? surface : entry)),
+            };
+          }),
+        ),
       openPullRequest: (ref, target) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
@@ -1687,6 +1754,22 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               return { ...rest, isOpen: true, activeSurfaceId: null };
             }
             return { ...current, isOpen: !current.isOpen };
+          }),
+        ),
+      toggle: (ref, kind) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const active = current.surfaces.find(
+              (surface) => surface.id === current.activeSurfaceId,
+            );
+            if (current.isOpen && active?.kind === kind) {
+              return { ...current, isOpen: false };
+            }
+            if (kind === "preview") {
+              const existing = current.surfaces.find((surface) => surface.kind === "preview");
+              return upsertSurface(current, existing ?? browserSurface(null));
+            }
+            return upsertSurface(current, singletonSurface(kind));
           }),
         ),
       setThreadPanelOpen: (ref, presentation, open) =>

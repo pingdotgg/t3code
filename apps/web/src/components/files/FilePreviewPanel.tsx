@@ -1,3 +1,7 @@
+import { usePanelHost } from "~/panels/panelHost";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { useScopedComposerInsert, useScopeLifetime } from "~/panels/files/fileScope";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import {
@@ -20,7 +24,6 @@ import {
   type EditorId,
   type EnvironmentId,
   type ProjectId,
-  type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
@@ -127,8 +130,8 @@ import {
   formatFileCommentRange,
   nextFileCommentId,
   normalizeFileCommentRange,
-  remapFileCommentAnnotations,
   promptFileCommentEntries,
+  remapFileCommentAnnotations,
 } from "./fileCommentAnnotations";
 import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fileEditorDismissal";
 import {
@@ -170,36 +173,33 @@ import {
   getProjectFileQueryAtom,
   setProjectFileQueryData,
   useProjectFileQuery,
-} from "./projectFilesQueryState";
+} from "~/components/files/projectFilesQueryState";
 
 const NO_FILE_REVISION_ATOM = Atom.make(null);
 
-interface FilePreviewPanelProps {
-  environmentId: EnvironmentId;
+interface FilesSidePanelProps {
   cwd: string;
   projectName: string;
   projectId?: ProjectId | undefined;
   relativePath: string | null;
   attachment?: ChatFileAttachment;
   onAttachFile?: AttachPreviewFile | undefined;
-  threadRef: ScopedThreadRef;
-  composerDraftTarget: ScopedThreadRef | DraftId;
-  keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
   openInShortcutEnabled: boolean;
   revealLine: number | null;
   revealRequestId: number;
-  onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
+  /** Moves this folder browser to another folder in place; see `navigateFolder`. */
   onNavigateFolder: (relativePath: string, folderTrail: string, keepSource: boolean) => void;
-  /** Retained descendant breadcrumb path after navigating up; see navigateFolder. */
+  /** The deeper path breadcrumbs keep after the browser moved up; see `navigateFolder`. */
   folderTrail: string | undefined;
   onPendingChange: (relativePath: string, pending: boolean) => void;
   selectedFilePending: boolean;
-  workspaceMutationId: string | null;
 }
 
 const MermaidFilePreview = lazy(() =>
-  import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
+  import("~/components/files/MermaidFilePreview").then((module) => ({
+    default: module.MermaidFilePreview,
+  })),
 );
 
 const FILE_EXPLORER_STORAGE_KEY = "t3code.fileExplorerOpen";
@@ -1462,14 +1462,16 @@ function initialExplorerOpen(): boolean {
   }
 }
 
-export default function FilePreviewPanel(props: FilePreviewPanelProps) {
+export default function FilesSidePanel(props: FilesSidePanelProps) {
+  const { threadRef } = usePanelHost();
+  const environmentId = threadRef.environmentId;
   const relativePath =
     props.attachment === undefined
       ? resolveFilePreviewPath(props.relativePath, props.cwd)
       : props.relativePath;
   const positionKey =
     props.attachment === undefined && relativePath !== null
-      ? previewPositionKey(props.environmentId, props.threadRef.threadId, props.cwd, relativePath)
+      ? previewPositionKey(environmentId, threadRef.threadId, props.cwd, relativePath)
       : null;
   return (
     <PreviewPositionKey value={positionKey}>
@@ -1479,27 +1481,31 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
 }
 
 function FilePreviewPanelContent({
-  environmentId,
   cwd,
   projectName,
   projectId,
   relativePath: requestedPath,
   attachment,
   onAttachFile,
-  threadRef,
-  composerDraftTarget,
-  keybindings,
   availableEditors,
   openInShortcutEnabled,
   revealLine,
   revealRequestId,
-  onOpenFile,
   onNavigateFolder,
   folderTrail,
   onPendingChange,
   selectedFilePending,
-  workspaceMutationId,
-}: FilePreviewPanelProps) {
+}: FilesSidePanelProps) {
+  const { threadRef, composerDraftTarget, workspaceMutationId } = usePanelHost();
+  const environmentId = threadRef.environmentId;
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const onOpenFile = (path: string, tabMode?: FileTabMode) =>
+    useRightPanelStore.getState().openFile(threadRef, path, undefined, tabMode);
+  const isScopeCurrent = useScopeLifetime(
+    `${scopedThreadKey(threadRef)}|${typeof composerDraftTarget === "string" ? composerDraftTarget : scopedThreadKey(composerDraftTarget)}`,
+  );
+  const addToChat = useScopedComposerInsert(isScopeCurrent);
+  const isThreadVisitCurrent = useScopeLifetime(scopedThreadKey(threadRef));
   const handlePendingChange = useStableCallback((path: string, pending: boolean) => {
     if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
     onPendingChange(path, pending);
@@ -1854,13 +1860,18 @@ function FilePreviewPanelContent({
     void (async () => {
       const result = await openFileInPreview({
         threadRef,
+        isScopeCurrent: isThreadVisitCurrent,
         filePath: absolutePath,
         workspaceRoot: cwd,
         httpBaseUrl: environmentHttpBaseUrl,
         createAssetUrl,
         openPreview,
       });
-      if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+      if (
+        result._tag === "Success" ||
+        isAtomCommandInterrupted(result) ||
+        !isThreadVisitCurrent()
+      ) {
         return;
       }
       const error = squashAtomCommandFailure(result);
@@ -2268,6 +2279,7 @@ function FilePreviewPanelContent({
                 }}
                 answersPanelFind={!previewPath}
                 workspaceMutationId={workspaceMutationId}
+                addToChat={addToChat}
                 {...(previewPath
                   ? {
                       onRefreshSelectedFile: () => {

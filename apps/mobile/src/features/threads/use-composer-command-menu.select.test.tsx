@@ -34,6 +34,7 @@ it("follows the selected command across edits only while it remains eligible", a
       draftMessage: text,
       ownerKey: "draft",
       environmentId: null,
+      projectId: null,
       projectCwd: null,
       selectedProviderStatus: null,
       hasThread: true,

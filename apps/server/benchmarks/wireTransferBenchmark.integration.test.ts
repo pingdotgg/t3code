@@ -88,6 +88,32 @@ import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as OrchestrationHttp from "../src/orchestration-v2/http.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
+import * as ProviderSessionManager from "../src/orchestration-v2/ProviderSessionManager.ts";
+import * as PullRequestSyncReactor from "../src/orchestration-v2/PullRequestSyncReactor.ts";
+import * as ThreadIssueService from "../src/orchestration-v2/ThreadIssueService.ts";
+import * as ThreadLaunchService from "../src/orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
+import * as ThreadSearch from "../src/orchestration-v2/ThreadSearch.ts";
+import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
+import * as PeerClientPairing from "../src/peer/PeerClientPairing.ts";
+import * as PeerLinkRequests from "../src/peer/PeerLinkRequests.ts";
+import * as PeerLinks from "../src/peer/PeerLinks.ts";
+import * as PeerThreadRelay from "../src/peer/PeerThreadRelay.ts";
+import * as ThreadHandoff from "../src/peer/handoff/ThreadHandoff.ts";
+import * as DatabaseStorage from "../src/persistence/DatabaseStorage.ts";
+import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
+import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import * as PluginActions from "../src/plugins/PluginActions.ts";
+import * as PluginCatalog from "../src/plugins/PluginCatalog.ts";
+import * as PluginNotifications from "../src/plugins/PluginNotifications.ts";
+import * as PluginNpm from "../src/plugins/PluginNpm.ts";
+import * as PluginSettings from "../src/plugins/PluginSettings.ts";
+import * as PluginViews from "../src/plugins/PluginViews.ts";
+import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
+import * as PreviewManager from "../src/preview/Manager.ts";
+import * as PortScanner from "../src/preview/PortScanner.ts";
+import * as ServerBrowser from "../src/preview/ServerBrowser.ts";
+import * as ExternalLauncher from "../src/process/externalLauncher.ts";
 import * as ProcessRunner from "../src/processRunner.ts";
 import * as PullRequestHttp from "../src/pullRequest/http.ts";
 import * as ServerLifecycleEvents from "../src/serverLifecycleEvents.ts";
@@ -947,6 +973,291 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         benchWorkspaceRoot: BENCH_WORKSPACE_ROOT,
         fixedTime: FIXED_TIME,
       });
+
+      const layerVcs = VcsStatusBroadcaster.layer.pipe(
+        Layer.provide(
+          Layer.succeed(
+            VcsAutomaticFetchInterval.VcsAutomaticFetchInterval,
+            Effect.succeed(Duration.hours(1)),
+          ),
+        ),
+        Layer.provide(layerGitWorkflow),
+      );
+
+      const layerTelemetry = Layer.effect(
+        ResourceTelemetry.ResourceTelemetry,
+        Effect.map(ResourceTelemetry.ResourceTelemetry, (service) => ({
+          ...service,
+          readHistory: (input) =>
+            service
+              .readHistory(input)
+              .pipe(Effect.provideService(Clock.Clock, fixedTelemetryClock)),
+        })),
+      ).pipe(
+        Layer.provide(
+          ResourceTelemetry.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                NativeTelemetryClient.layerTest({
+                  readHistory: () => Effect.succeed(telemetrySnapshots),
+                }),
+                layerDesktopTelemetry,
+                ResourceAttribution.layer,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      const layerEnrichment = Layer.unwrap(
+        Effect.gen(function* () {
+          const changes = yield* PubSub.unbounded<never>();
+          return Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({
+            getAvailable: () =>
+              Effect.succeed({
+                repositoryIdentity: FLEET_PROJECT_IDENTITY,
+                faviconPath: null,
+                repositoryIdentityResolved: true,
+              }),
+            subscribeChanges: PubSub.subscribe(changes),
+          });
+        }),
+      );
+
+      const layerUnusedServices = Layer.mergeAll(
+        Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
+        Layer.mock(DocumentText.DocumentText)({}),
+        Layer.mock(ServerSecretStore.ServerSecretStore)({}),
+        Layer.mock(SecretCheck.SecretCheck)({}),
+        Layer.mock(WorkspacePaths.WorkspacePaths)({}),
+        Layer.mock(TraceDiagnostics.TraceDiagnostics)({}),
+        Layer.mock(TriageService.TriageService)({}),
+        Layer.mock(TextGenerators.TextGenerators)({}),
+        Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
+        Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({}),
+        Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({}),
+        Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({}),
+        Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
+        Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
+        Layer.mock(AnalyticsService.AnalyticsService)({
+          record: () => Effect.succeed(false),
+          recordOwners: () => Effect.void,
+        }),
+        Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+          managedDirectory: "/unused",
+          supported: true,
+        }),
+        Layer.mock(CheckpointDiffQuery.CheckpointDiffQuery)({}),
+        Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
+        Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
+        Layer.mock(DeviceService.DeviceService)({}),
+        Layer.mock(EnvironmentTheme.EnvironmentThemeService)({ streamChanges: Stream.never }),
+        Layer.mock(HostResources.HostResources)({ pressure: Stream.never }),
+        Layer.mock(McpAppRequests.McpAppRequests)({}),
+        Layer.mock(McpSignIn.McpSignIn)({}),
+        Layer.mock(ModelManifest.ModelManifest)({}),
+        Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
+        Layer.mock(PairingGrantStore.PairingGrantStore)({}),
+        Layer.mock(PeerLinks.PeerLinks)({}),
+        Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
+        Layer.mock(PeerThreadRelay.PeerThreadRelay)({}),
+        Layer.mock(PeerClientPairing.PeerClientPairing)({}),
+        Layer.mock(ThreadHandoff.ThreadHandoff)({}),
+        Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
+        Layer.mock(PreviewManager.PreviewManager)({}),
+        Layer.mock(ProcessDiagnostics.ProcessDiagnostics)({}),
+        Layer.mock(ProcessResourceMonitor.ProcessResourceMonitor)({}),
+        Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
+        Layer.mock(ProjectService.ProjectService)({
+          getShell: () => Effect.succeedNone,
+        }),
+        Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
+        Layer.mock(ProviderAuthService.ProviderAuthService)({}),
+        Layer.mock(ProviderInstallation.ProviderInstallation)({}),
+        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+          listInstances: Effect.succeed([
+            { instanceId: CODEX_PROVIDER, snapshotForCwd: () => Effect.die("unused") } as never,
+            { instanceId: CLAUDE_PROVIDER, snapshotForCwd: () => Effect.die("unused") } as never,
+          ]),
+        }),
+        Layer.mock(ProviderLatestVersions.ProviderLatestVersions)({}),
+        Layer.mock(ProviderMaintenanceRunner.ProviderMaintenanceRunner)({}),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
+        Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
+        Layer.mock(IssueService.IssueService)({}),
+        Layer.mock(AgentMcpServers.AgentMcpServers)({}),
+        Layer.mock(ThreadIssueService.ThreadIssueService)({}),
+        Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({}),
+        Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({}),
+        Layer.mock(RelayClient.RelayClient)({}),
+        Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+        Layer.mock(ReviewService.ReviewService)({
+          getDiffPreview: () => Effect.succeed(reviewDiffFixture),
+        }),
+        Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
+        Workflows.layerDisabled,
+        Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(FeedbackStore.FeedbackStore)({}),
+        Layer.mock(SecretResolver.SecretResolver)({}),
+        Layer.mock(GuestShareService.GuestShareService)({}),
+        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+          enqueueCommand: (effect) => effect,
+        }),
+        Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
+        Layer.mock(NpmRelease.NpmRelease)({}),
+        Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
+        Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
+        Layer.mock(SourceControlSignIn.SourceControlSignIn)({}),
+        Layer.mock(StorageCleanup.StorageCleanup)({}),
+        Layer.mock(DatabaseStorage.DatabaseStorage)({}),
+        Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+        Layer.mock(ThreadSearch.ThreadSearch)({}),
+        Layer.mock(UsageService.UsageService)({}),
+        Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
+        Layer.mock(WorkspaceEntries.WorkspaceEntries)({
+          list: () =>
+            Effect.succeed({
+              entries: WORKSPACE_ENTRIES_FIXTURE,
+              truncated: false,
+            }),
+        }),
+        Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
+        Layer.mock(TaskFolders.TaskFolders)({}),
+        Layer.mock(ThreadWorktreeRestore)({}),
+        Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
+        Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
+        Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(VcsProcess.VcsProcess)({
+          run: (input) =>
+            Effect.fail(
+              new VcsProcessSpawnError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                cause: "No VCS subprocesses in wire benchmark",
+              }),
+            ),
+        }),
+        ProviderInstallationGate.layer,
+        Layer.mock(PluginActions.PluginActions)({}),
+        Layer.mock(PluginCatalog.PluginCatalog)({}),
+        Layer.mock(PluginNotifications.PluginNotifications)({}),
+        Layer.mock(PluginNpm.PluginNpm)({}),
+        Layer.mock(PluginSettings.PluginSettings)({}),
+        Layer.mock(PluginViews.PluginViews)({}),
+        FetchHttpClient.layer,
+        FeatureFlags.layerTest(),
+      );
+
+      const layerAllServices = Layer.mergeAll(
+        layerUnusedServices,
+        layerThreadManagement,
+        layerGitWorkflow,
+        layerVcs,
+        layerDesktopTelemetry,
+        layerTelemetry,
+        layerEnrichment,
+        Layer.succeed(TerminalManager.TerminalManager, terminalManager),
+        Layer.mock(Orchestrator.OrchestratorV2)({}),
+        Layer.mock(PullRequestService.PullRequestService)({
+          diff: () => Effect.succeed(prDiffFixture),
+        }),
+        Layer.mock(ServerBrowser.ServerBrowser)({
+          profileReporter: Effect.succeed(() => Effect.void),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          scratchRoot: Effect.succeedNone,
+          namedProjectsRoot: terminalCwd,
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed(initialProviders),
+          streamChanges: Stream.fromQueue(providerChanges),
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({
+          current: Effect.succeed([]),
+          streamChanges: Stream.make([]),
+        }),
+        Layer.mock(ExternalLauncher.ExternalLauncher)({
+          resolveAvailableEditors: () =>
+            Deferred.await(lateEditorsGate).pipe(
+              Effect.as(["cursor", "vscode", "zed", "file-manager"] as const),
+            ),
+          resolveSettledAvailableEditors: () =>
+            Deferred.await(lateEditorsGate).pipe(
+              Effect.as(["cursor", "vscode", "zed", "file-manager"] as const),
+            ),
+          resolveFileManagerRevealKind: () => Effect.succeed("file-explorer" as const),
+          resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer" as const),
+        }),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+          resolveTargets: () =>
+            Deferred.await(lateRemoteTargetsGate).pipe(
+              Effect.as([{ kind: "mdns" as const, host: "bench.local" }]),
+            ),
+          resolveSettledTargets: () =>
+            Deferred.await(lateRemoteTargetsGate).pipe(
+              Effect.as([{ kind: "mdns" as const, host: "bench.local" }]),
+            ),
+        }),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({
+          resolveAvailable: () =>
+            Effect.succeed([{ kind: "lan" as const, httpBaseUrl: "http://127.0.0.1:3773/" }]),
+          resolve: () =>
+            Deferred.await(lateDirectEndpointsGate).pipe(
+              Effect.as([
+                { kind: "lan" as const, httpBaseUrl: "http://127.0.0.1:3773/" },
+                { kind: "tailnet" as const, httpBaseUrl: "https://bench.ts.net/" },
+              ]),
+            ),
+        }),
+        Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(BENCH_ENV_ID),
+        }),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: BENCH_ENV_ID,
+            label: "Wire Benchmark Host",
+            platform: { os: "linux", arch: "x64", machine: "server" },
+            serverVersion: "0.1.14",
+            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+            capabilities: {
+              repositoryIdentity: true,
+              connectionProbe: true,
+              pullRequests: true,
+              commandOutputStreaming: true,
+              shellThreadFamilies: true,
+              shellOlderSettled: true,
+              providerWorkspaceSnapshotsOnDemand: true,
+              environmentThemes: true,
+            },
+          }),
+        }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          getDescriptor: () =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "wire-bench-session",
+            }),
+          authenticateWebSocketUpgrade: () =>
+            Effect.succeed({
+              sessionId: AuthSessionId.make(`wire-bench-${mode}`),
+              subject: sessionSubject,
+              method: "bearer-access-token",
+              scopes: [...AuthEnvironmentScope.literals],
+            }),
+        }),
+        Layer.mock(SessionStore.SessionStore)({
+          cookieName: "wire-bench-session",
+          legacyCookieName: undefined,
+          markConnected: () => Effect.void,
+          markDisconnected: () => Effect.void,
+          awaitInvalidation: () => Effect.never,
+        }),
+      ).pipe(Layer.provideMerge(layerConfigAndAuth));
 
       class BenchmarkHttpApi extends HttpApi.make("environment")
         .add(EnvironmentHttpApi.groups.orchestration)

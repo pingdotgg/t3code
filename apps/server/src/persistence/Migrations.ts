@@ -15,6 +15,7 @@ import {
   reconciledV2PreviewHistory,
   reconcileV2PreviewMigration,
 } from "./reconcileV2PreviewMigration.ts";
+import { reconcilePluginPreviewMigrations } from "./reconcilePluginPreviewMigrations.ts";
 
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
 import Migration0002 from "./Migrations/002_OrchestrationCommandReceipts.ts";
@@ -165,6 +166,9 @@ import Migration0146 from "./Migrations/146_EffectOutboxPruneIndex.ts";
 import Migration0147 from "./Migrations/147_WorkflowStepThreadIndex.ts";
 import Migration0148 from "./Migrations/148_HomeWidgets.ts";
 import Migration0149 from "./Migrations/149_HomeWidgetInlineWorkOutput.ts";
+import Migration0150 from "./Migrations/150_PluginInstallations.ts";
+import Migration0151 from "./Migrations/151_PluginEventCursors.ts";
+import Migration0152 from "./Migrations/152_PluginSettings.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -317,6 +321,9 @@ const migrationEntries = [
   [147, "WorkflowStepThreadIndex", Migration0147],
   [148, "HomeWidgets", Migration0148],
   [149, "HomeWidgetInlineWorkOutput", Migration0149],
+  [150, "PluginInstallations", Migration0150],
+  [151, "PluginEventCursors", Migration0151],
+  [152, "PluginSettings", Migration0152],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -433,12 +440,37 @@ export interface RunMigrationsOptions {
   readonly toMigrationInclusive?: number | undefined;
 }
 
+export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
+  `;
+  if (tables.length === 0) return true;
+  const rows = yield* sql<{ readonly latestId: number | null; readonly previewRows: number }>`
+    SELECT
+      MAX(migration_id) AS latestId,
+      SUM(name = 'OrchestrationV2' AND migration_id IN (53, 54)) AS previewRows
+    FROM effect_sql_migrations
+  `;
+  const row = rows[0];
+  return (row?.latestId ?? 0) < BUILD_MIGRATION_HEAD || (row?.previewRows ?? 0) > 0;
+});
+
 export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
   // The desktop waits past its readiness budget until the finished line follows this one.
+  const hasPending = yield* hasPendingMigrations();
+  const includesV2 =
+    toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
+  // The reconciles take the write lock; CLI startup must not contend with the server for a no-op.
+  // Plugin preview ledgers move to their canonical ids before history validation below.
+  const pluginMigrations =
+    includesV2 && hasPending
+      ? yield* reconcilePluginPreviewMigrations(migrationManifest, toMigrationInclusive)
+      : [];
+  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
   if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   }
@@ -449,7 +481,10 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   );
   // One transaction per migration: an index build on a large database can take minutes, and a
   // restart then resumes after the last finished migration instead of rolling all of them back.
-  const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
+  const executedMigrations: Array<readonly [id: number, name: string]> = [
+    ...previewMigrations,
+    ...pluginMigrations,
+  ];
   yield* Effect.gen(function* () {
     for (const [index, [id, name]] of pending.entries()) {
       const step = {

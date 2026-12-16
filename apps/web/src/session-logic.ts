@@ -42,6 +42,8 @@ import type {
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  approvalRequestDetail,
+  approvalResolutionLabel,
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -580,8 +582,8 @@ function projectedWorkEntry(
     case "approval_request":
       return {
         ...common,
-        label: title ?? resolve(msg("Approval requested")),
-        detail: item.prompt ?? item.requestKind,
+        label: approvalResolutionLabel(item) ?? title ?? resolve(msg("Approval requested")),
+        detail: approvalRequestDetail(item) ?? item.prompt ?? item.requestKind,
         toolData: item,
       };
     case "user_input_request":

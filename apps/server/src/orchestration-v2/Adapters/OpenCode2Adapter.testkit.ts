@@ -225,6 +225,7 @@ export const replayServer = (
   transcript: ProviderReplayTranscript,
   options?: {
     readonly external?: boolean;
+    readonly serverUrl?: string;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
@@ -251,9 +252,10 @@ export const replayServer = (
         ),
       ),
     );
+    const serverUrl = options?.serverUrl ?? BASE_URL;
     const connection = {
-      ...(yield* opencode.connect({ baseUrl: BASE_URL, password: "replay" })),
-      url: BASE_URL,
+      ...(yield* opencode.connect({ baseUrl: serverUrl, password: "replay" })),
+      url: serverUrl,
       version: transcript.version,
       external: options?.external ?? false,
       ...(options?.external ? {} : { processExit: options?.processExit ?? Effect.never }),
@@ -283,6 +285,7 @@ const makeReplayAdapter = (
   transcript: ProviderReplayTranscript,
   options?: {
     readonly external?: boolean;
+    readonly serverUrl?: string;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
@@ -340,6 +343,7 @@ export const openCode2ReplayAdapter = (
   entries: ReadonlyArray<ProviderReplayEntry>,
   options?: {
     readonly external?: boolean;
+    readonly serverUrl?: string;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly version?: string;

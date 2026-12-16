@@ -24,6 +24,7 @@ import {
 } from "@t3tools/client-runtime/user-message";
 import type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
+import { approvalResolutionLabel } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   commandDisplayText,
   commandProgramName,
@@ -165,6 +166,9 @@ export function workEntryDisplayLabel(
   resolve: MessageResolver = mSource,
 ) {
   if (entry.itemType === "system_notice") return entry.label;
+  // A plugin's answer leads with who answered; the prompt and reason stay in the detail.
+  const resolution = entry.structuredPayload && approvalResolutionLabel(entry.structuredPayload);
+  if (resolution) return resolution;
   if (entry.itemType === "reasoning" || entry.tone === "thinking") {
     const thought = entry.detail?.trim().replace(/\s+/g, " ");
     return thought || entry.label;

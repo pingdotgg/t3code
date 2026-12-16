@@ -2963,6 +2963,14 @@
   "a9406cb603a18154": "Imagens anexadas",
   "d18a37db2d462005": ["Arquivo: ", ["name"]],
   "27a6b1d0f7d6626c": "Nova thread",
+  "df60e09883711a21": "The view's environment could not take the call.",
+  "b2ac766304da6808": "The answer is nested too deeply.",
+  "40945bcbca39bbc5": "The answer is not JSON.",
+  "b68adf7bb38549f3": "The answer is too large.",
+  "f2e69d56551e52ec": "The error is too large.",
+  "3b5eba203082211a": "Too many calls are in flight.",
+  "cefcd9061a1be3c1": "Too many messages; try again shortly.",
+  "05e2efb2f33a6662": "The call was cancelled.",
   "65a50986c7272583": "Somente leitura",
   "9de35f14a75f98a8": "Você tem o controle",
   "643c9b87c32198a6": "O agente tem o controle",
@@ -3550,6 +3558,9 @@
   ],
   "f5655e9e3559a718": "Trabalhando",
   "8f87dd57633cf866": "Precisa de aprovação",
+  "eb27221318880dca": "Review its files and capabilities to approve it. Nothing runs until then.",
+  "bcfa55dda06b6d53": "Changed since approval",
+  "cfe6e9eefade8d36": "Files in its directory changed after you approved it, so it was stopped. Review the new files to run it again.",
   "775c4a4f12684201": "Precisa da sua resposta",
   "0a85b907cb9dc873": "Concluído",
   "7648cd8201317d85": "Falhou",
@@ -6070,6 +6081,8 @@
   "db8f903a7fe7f4bc": "Esse pacote de extensão não corresponde à licença anunciada.",
   "1e04834c2ea257b5": "Não foi possível importar com segurança um ou mais temas de cores dessa extensão.",
   "c6b2ce032370ce8d": "Essa extensão não tem temas de cores compatíveis.",
+  "95534c03084d6083": "This connection cannot run plugin actions.",
+  "cfc0dbd275304fdf": "The plugin action failed.",
   "e6923dd37872e51a": "Cinza",
   "f49d6ba6c406a5f7": "Vermelho",
   "0785d19a6f4077ec": "Laranja",
@@ -6662,9 +6675,40 @@
   "c3d067503b300cdb": "Sugestões",
   "ecba5df38e97ffdd": "Projetos",
   "5c9546c1890c92e4": "Configurações",
+  "0a03aee5a90c3c98": "Events",
+  "5302145b72c3d90f": "Finished runs",
+  "9c2e917391671ff7": "Each run's outcome with its thread's title and IDs; never message contents. Delivered in order, at least once.",
+  "cd6de180d26353b4": ["From ", ["plugin"]],
+  "d1a36a86b5f797d3": "Enter an npm package name, such as t3-notifier or @acme/t3-notifier.",
+  "49d78e87f591c1b3": "The registry URL is too long.",
+  "a6234524c57a1b34": "T3 Code stops the plugin, forgets your approval, and deletes its saved settings and storage.",
+  "409b45a030253875": [
+    ["forgets"],
+    " It also deletes the copy of ",
+    ["package"],
+    " it downloaded to ",
+    ["label"],
+    "'s machine."
+  ],
+  "58b52f661864b95f": [["forgets"], " Its directory stays on ", ["label"], "'s machine."],
+  "664b66b46e7c884e": [
+    ["forgets"],
+    " A plugin added from a directory keeps it; one downloaded from npm has its copy deleted from ",
+    ["label"],
+    "'s machine."
+  ],
+  "5965c28381c509d7": [["source"], " · Download ready to review"],
+  "3165c451f509d64d": [["source"], " · Update ", ["version"], " ready to review"],
+  "4fe8634efd59c21d": "Unknown state",
+  "86665b89ccf77667": "The server reported a plugin state this app does not recognize. Update the app.",
   "12f9d264060c664a": "Nas mensagens",
   "f201ccf0028e4ba8": "Diretórios",
   "21909c9df33e218b": "Ações",
+  "d98a24f70a7963e4": "Tools for agents",
+  "8a3b77f5ea3eb3f7": "Views",
+  "104149b3184e2281": "Side panel on web and desktop",
+  "60c8f60bf6f7aff6": "Declares views. Their titles show here while the plugin is enabled.",
+  "b821633da0c69265": "Declares no views it can show.",
   "3ec25100b0f3be83": "Threads recentes",
   "44f7c61f6dae5296": "Pesquisar comandos, projetos e threads...",
   "12e3af154119250d": "Informe o caminho do projeto (ex.: ~/projects/my-app)",
@@ -7714,15 +7758,19 @@
   "bd64f274f3a7c225": "As pré-visualizações no navegador só estão disponíveis no app para desktop do T3 Code.",
   "0391227db64b87f9": "Os terminais só estão disponíveis a partir de uma thread de projeto.",
   "102c7f0fb471514a": "Os arquivos só estão disponíveis com um projeto aberto.",
+  "5ca10a84463884eb": "Plugin view",
+  "87aa4985666275f1": "Available when an enabled plugin offers a view.",
+  "8ce36bc807554cec": "Plugin views appear when an enabled plugin in this environment offers one.",
   "f50dec606ae09c8d": "O diff só está disponível para threads do servidor em repositórios Git.",
   "8bd90cda18ebade3": "O branch desta thread ainda não tem pull request.",
-  "a6eca6c52b605d23": "Esta thread não tem itens vinculados.",
+  "a9d38099daec27d0": "Loading pull request",
+  "3e8ddc807f44312c": "No linked pull requests available.",
+  "a84a09e462b103ea": "No linked pull requests are available for this thread.",
   "7c0ef22b4d86d3b2": "Os dispositivos só estão disponíveis a partir de uma thread.",
   "55c60f20f43cc38d": "Disponível só no app para desktop.",
   "867cd06c54968cc5": "Disponível com um projeto aberto.",
   "087a6522627d7159": "Disponível para repositórios Git.",
   "73b40c54f292b3df": "Ainda não há pull request neste branch.",
-  "e5fd2e5bc474f6f6": "Nenhum item vinculado disponível.",
   "386a6a7a91f8971f": "Disponível a partir de uma thread.",
   "a431afada3e32d25": "Disponível após a primeira mensagem.",
   "e16e8202786b7d0a": "Ativar som da aba",
@@ -7733,8 +7781,6 @@
   "40fbe6a49d8e0c2b": "Diff",
   "3b14d39c5094189f": "Itens vinculados",
   "1764defd1d3b1deb": "Dispositivo",
-  "c3117cc485d775d5": "Acompanhe um iOS Simulator ou Android Emulator.",
-  "e00d3a5841d2ccdc": "Faça uma pergunta paralela enquanto esta thread continua trabalhando.",
   "39727ba5f67a4a40": ["Thread em ", ["label"]],
   "f95dc5670367329e": "precisa de aprovação",
   "89d8a5ccb300286d": "precisa de resposta",
@@ -8416,7 +8462,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitação de alteração", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8425,7 +8475,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitações de alteração", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -9960,6 +10014,37 @@
   "68e178d0ad5e4929": "Seta",
   "6d4a636057dee7f2": "Adicionar um rótulo de texto (T)",
   "9af41779502534ed": "Texto",
+  "2b59298cb771cc8a": "Secret, kept on the server",
+  "a2d82a44ef0345e4": "On or off",
+  "b3f641a942820a5b": "Number",
+  "fc805a025dc72377": "Choice",
+  "07715ea9ee285970": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " plugin"],
+        "other": [["count"], " plugins"]
+      }
+    ]
+  ],
+  "42dda6495686f82c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " action"],
+        "other": [["count"], " actions"]
+      }
+    ]
+  ],
+  "b78033e79a3124e1": [
+    "Not offered: this environment's action limit left out ",
+    ["plugins"],
+    " with ",
+    ["actions"],
+    ", including this one. Disable another plugin with actions to make room."
+  ],
   "ab278e51c22e201a": "Apagar um traço (E)",
   "39aaa5d9fd739713": "Apagar",
   "ad422c0ee1a91555": "Cor do traço",
@@ -10540,6 +10625,10 @@
       "v": "v"
     }
   ],
+  "6714752b34a80eb8": ["From the ", ["name"], " plugin."],
+  "0390ec9788c9120c": ["From a ", ["name"], " extension. It can lag a session change."],
+  "95423d24767a9272": ["From ", ["name"], ". It can lag a session change."],
+  "2b288b0d12506e5c": ["Thread status: ", ["status"]],
   "6cfcdea92cfd773f": "Controle de versão",
   "913eaa8bec3d6292": "Para pegar um bloco, pressione Espaço ou Enter. Mova-o com as setas, solte-o com Espaço ou Enter e cancele com Esc.",
   "aef65e1ba59f67a4": [["item"], " selecionado."],
@@ -10574,6 +10663,7 @@
   "6db1a671fe0d556c": "Carga da máquina",
   "a249c54a2e2de3b4": "CPU",
   "15166c1be00d83be": "Indisponível",
+  "fc6396ff0390d67f": "The plugin directory could not be read.",
   "9086c514bf648d6b": [
     [
       "count",
@@ -11897,6 +11987,7 @@
   "a96f5ab812199261": "Parece que você está offline.",
   "8085d385a04ac120": "Salvo sem o T3 Connect",
   "3f8d665962f5a2a4": "Não adicionado",
+  "f1290a6e9ccd864c": "No reason was recorded.",
   "129078f5268de503": "Relay online",
   "05ef30f104d234b1": "Relay offline",
   "d0ffdce542456c62": "Verificando o status do relay…",
@@ -13407,6 +13498,8 @@
   "7f5a37821edc1814": "Permitido",
   "86a2917f997a6e61": "Permitir",
   "7293917d0331ceb3": "Não foi possível verificar as permissões. Vamos tentar novamente automaticamente.",
+  "245ec097b84c62eb": "Choose an option",
+  "84ae69a515de73c6": "Saved. Enter a new value to replace it.",
   "7bf72c5da65c0021": "Não foi possível atualizar a entrada de voz da anotação",
   "78c2fb198de6b9b1": "Navegação",
   "7a48cfcf7874524b": "Voltar",
@@ -13633,7 +13726,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quer mesclar em ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quer mesclar em ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
   "0132728080519974": [
     "Falha ao copiar o link ",
@@ -15285,7 +15388,14 @@
   "90084d8fffa782d8": "Vinculado por você",
   "d7ed527e069220cf": "Criado a partir desta thread",
   "8f6d43742110dd63": "Vinculado pelo agente",
-  "a3d03da7c8b9912e": ["vinculado", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrado na pilha",
   "edd5611a96a67013": "Dispensado",
   "3d6039f3e56f6448": "Aguardando o estado do host",
@@ -15318,10 +15428,24 @@
   "5f029a6440de2840": "Itens vinculados indisponíveis",
   "f4c3f09d10b451b3": "O ambiente da thread não está disponível.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculado"], "other": [["count"], " vinculados"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculado"],
+        "other": [["count"], " vinculados"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " aberto"], "other": [["count"], " abertos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aberto"],
+        "other": [["count"], " abertos"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito",
   "15a560968264b0ed": "Abrir",
@@ -16011,7 +16135,16 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -17872,6 +18005,8 @@
   "dfabc4c20ab78d41": "Nenhuma licença corresponde a essa pesquisa.",
   "a6f0345697704afa": "Carregando avisos de código aberto…",
   "b52370a0dcac31a2": "Repetir a pré-visualização da animação do painel",
+  "980a4781bf602f39": "Nothing listed",
+  "3d50622824f3cdca": "Nothing declared",
   "1ecf552066a9867c": ["Enviar ", ["signal"]],
   "7048eb1a797cac72": [
     "Enviar ",
@@ -18173,6 +18308,27 @@
   "f8629709823c09c4": "Execute-o em um terminal quando estiver pronto para atualizar.",
   "1dab73615bc88ab3": ["Não foi possível copiar o comando de atualização do ", ["provider"]],
   "d756b352c0ab8b98": "Incompatível",
+  "4e14fc863290bbd9": [["reason"], " Update the plugin, then resume it."],
+  "83109902bad3f0a8": "Event delivery unknown",
+  "1b60460bcdcaf643": "The server has not reported how event delivery is going.",
+  "d9dd759572da1e46": "Receiving events",
+  "d31aac6ae48b495f": "Event delivery retrying",
+  "77145f7f269274f5": [
+    "Failed ",
+    ["failures"],
+    ": ",
+    ["reason"],
+    " It tries again shortly, or resume it now."
+  ],
+  "2e85fb2c3da39194": "An event could not be read.",
+  "b494a3505552c833": ["Failed ", ["failures"], "."],
+  "49a73a5bd5971061": "Event delivery stopped",
+  "014887be98057975": [
+    ["failure"],
+    " ",
+    ["reason"],
+    " Fix the problem, then resume it. No events are skipped."
+  ],
   "cefb1c0307768675": "Sem suporte",
   "bd07ccc79ad985fc": "Suporte limitado",
   "99bf362c59c64097": [["status"], ", ver detalhes"],
@@ -18518,7 +18674,30 @@
   "422555fc3d8132fd": "Energia externa",
   "964dfac8128e3c84": "Modo de pouca energia",
   "d5042c871aa6729a": "Ativado",
+  "9936601f204df83d": "Starts when first used.",
   "e42fd25c651cf773": "Desativado",
+  "bd02e7f4e47c7e40": [
+    "Plugins are trusted local code, not a sandbox. Once enabled, this plugin runs as your user account on ",
+    ["environment"],
+    "'s machine, with the same access to its files, programs, and network. Only approve code you trust."
+  ],
+  "6e01cf7b232452ff": ["on ", ["environment"], "'s machine (this device)"],
+  "8bc51638800782f4": ["on ", ["environment"], "'s machine, not on this device"],
+  "f5842efb55fe4ed7": ["on ", ["environment"], "'s machine, which may not be this device"],
+  "d730daa62e1cf09c": [
+    "An absolute path ",
+    ["where"],
+    ". Adding reads its manifest and files; nothing runs until you approve it."
+  ],
+  "728701b11df6a6b1": ["Reconnect ", ["environment"], " to manage its plugins."],
+  "23a58446feed2b94": [
+    "Could not load the current plugins from ",
+    ["environment"],
+    ". Retry to manage them."
+  ],
+  "3cb57d1a946c5697": "Loading plugins…",
+  "71b9917af2a0a8f4": [["environment"], " does not support plugins. Update T3 Code there."],
+  "960c340e4677f8d1": "The plugin command failed. Try again.",
   "8d60a0a27c146cab": "Ocioso",
   "2cca418a60f63106": "Ativo",
   "e55b6868eba798d4": "Sessão",
@@ -18614,6 +18793,15 @@
   "2fb402f2177b704f": "Não foi possível copiar a URL do MCP",
   "98bf1d8f67015315": "Não foi possível copiar o ID do trace",
   "5e7f506d8ccf54bb": "Reiniciando",
+  "76899eb382531a1c": [
+    "Failed ",
+    ["failures"],
+    ": ",
+    ["reason"],
+    " It starts again on next use after a short wait."
+  ],
+  "083fd689abed2705": "Stopped after repeated failures",
+  "33d5b75914574fc0": [["reason"], " Fix the problem, then resume it."],
   "5e0da5abb10c02b6": "Desligado",
   "9d9a2dbc8c0ad072": ["Atualização disponível: ", ["serverVersion"], " → ", ["clientVersion"]],
   "7f209eb6bb209579": "Rotas",
@@ -18718,6 +18906,15 @@
   "0b55e124bf2b5da8": ["Teste do filtro ", ["number"]],
   "19b2368587d9f9dc": ["Valor do filtro ", ["number"]],
   "73bdcde8e15c5551": "Seleção indisponível",
+  "b514d4982b9baa8a": ["Reconnect ", ["label"], " to manage its plugins."],
+  "2af578de184e5280": "Could not load plugins",
+  "a7176246592abe76": "View only",
+  "abbdb336f8419774": "No plugins",
+  "c176a288b839086b": [
+    "Plugins are trusted local code that runs on ",
+    ["label"],
+    "'s machine. Add one from a directory there."
+  ],
   "6127c8cf5b30f592": "Tarefa indisponível",
   "3061e50bc3dcb4ed": "Esta tarefa foi excluída ou pertence a outro projeto. Verifique o filtro de projeto.",
   "66afbc53d179fdf9": "Nenhuma tarefa agendada",
@@ -18751,6 +18948,30 @@
   "1c4e8f979f5fe1f0": "Aguardando",
   "9eef6c4b1c023fee": ["Ativar ", ["title"]],
   "8e922e5211799412": ["Ações de ", ["title"]],
+  "2ad3ceed2f78d17e": "t3-notifier or @acme/t3-notifier",
+  "e990e77c26149ed6": ["Review ", ["title"]],
+  "978832cadbbfaee0": "Plugin removed",
+  "496055dfb115a62c": [["stateLabel"], " on ", ["label"], "."],
+  "f086ebd20fbfeb23": ["Approve these exact files to run this plugin on ", ["label"], "."],
+  "4db8722bc6cbfe33": "Its files changed since you approved it. Approve the new files to run it again.",
+  "7f5d09bc6e7089f2": ["This plugin is no longer installed on ", ["label"], "."],
+  "3061d9cd122a95fd": ["Could not load the current plugins from ", ["label"], ": ", ["message"]],
+  "0eaff39ddd09585f": "Loading plugin…",
+  "88d10f5f7d822ccd": "Plugin ID",
+  "9461528513ba8117": "Package",
+  "8662bb7ea4b1bc51": "Integrity",
+  "1ddc276cc88cb5f9": "Directory",
+  "4d15f46c70066ddd": "Digest",
+  "51b8ff262e7f5865": "Capabilities",
+  "b701edbb7949c4c6": "Contributes",
+  "9727e7b77a9d7880": "Event delivery",
+  "b18e3e588eda37c4": "Approved",
+  "46447f4be9add57c": "New version",
+  "3d505b9c30df37a2": "Downloaded",
+  "1fcb5bf4a2bf7dbc": "Plugins are not available",
+  "4a009e9c7b7e39b9": "Update T3 Code on the selected environments to manage plugins.",
+  "607045576d4a95cb": "Add plugin",
+  "7b8c2fee9f725d5e": "Install from npm",
   "8b56e0605e19e3dc": "Execução agendada",
   "f0d49fad92e40d2e": "Prompt enviado ao agente",
   "bb1b44f68d7576b1": "Execução agendada para quando a janela fechar; nenhuma execução iniciada ainda.",
@@ -18908,6 +19129,9 @@
   "a8fad08ceff4e04f": "Tarefas desativadas continuam salvas, mas não são executadas.",
   "defe064067aaf23a": "Segredo armazenado, informe um novo valor para substituir",
   "baae238d32303934": "Não definido",
+  "3ec5fb24a1d31358": "Clear",
+  "b35f3e01cce70c76": "Reset",
+  "4eb369bdc08b8895": "Plugin",
   "7b421fa00833aeca": "Informe um nome.",
   "ee817488b5716bc0": "Informe a conta do 1Password.",
   "75302d75e5939d6a": "Já existe um provedor de segredos com este nome.",
@@ -18958,6 +19182,92 @@
       "v": "v"
     },
     "?"
+  ],
+  "17f36227eb829593": [
+    "Add a plugin directory on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "84bde583163f9396": "Plugin directory",
+  "2c6e3f745c5d89c8": "Add and review",
+  "fcf8ab66ea137675": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " downloads the package, checks it against the registry's checksum, and unpacks it. Review its files before approving it."
+  ],
+  "824d3e7344789074": "Package",
+  "c1847bba2542b2ec": "Version or tag",
+  "a8c1d15519ada81d": "Registry (optional)",
+  "15fad37048668996": "Download and review",
+  "765587d98ea9ef80": "None declared",
+  "d8aa838e6db31bbe": "Checking what is installed…",
+  "07635758ca4d74f0": "Not known: where it came from did not load",
+  "d68c439eebdaa1e8": "Checking where it came from…",
+  "cfc7c46ce842e5f8": "Unreadable",
+  "7f88415e419315f5": "Uses proposed APIs that may change between T3 Code versions.",
+  "819a1de7dd829e41": " (different files)",
+  "298ff7a5cf4e2568": "Unavailable",
+  "0a66e4c8b2e6bd3b": "Trusted local code",
+  "29f3067da3f66f6b": [
+    "I trust this code to run as my user on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "35e951019f79f442": [
+    "Could not load where this plugin came from: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "989ba7318419ec0c": "Approve and enable",
+  "6aae8ca25ebd3c77": "Updates",
+  "e297913b1aae5d3c": "Download update",
+  "8017fbc2b39b6a62": "Downloads that version next to the installed one and checks it. The installed version keeps running until you apply the update.",
+  "6cce19c49db3216a": " (the files already installed)",
+  "85e934af98c44890": [
+    "New: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "e36198f664d5175d": [
+    "No longer declared: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "032e7670ec8d8a89": [
+    "I trust version ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to run as my user on",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "70a449e515ae1ff8": "Discard update",
+  "567ea35679b943cb": "Apply update",
+  "1ebeb44db9b159b2": [
+    "Updated to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
   ],
   "0d5b3b39f92c04e4": "Remover provedor",
   "7702fc857b2ebb7c": [
@@ -20474,6 +20784,8 @@
   "e0b808b15d869b20": "Resultados da pesquisa",
   "4afab85ec995a8cb": "Resultado atual",
   "5933fca88a9e6e44": "Contexto",
+  "c74ca9f34b69dfb9": "The saved context is not available here.",
+  "55386518d785f65e": "None.",
   "a304b478ac9d5bd6": "Fundo da barra lateral",
   "93bcc448d9f131d0": "Controles da barra lateral",
   "5351d8c32e601f49": "Seleção da barra lateral",
@@ -21159,6 +21471,7 @@
   "bc8eac5a8919c85d": "Manutenção",
   "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "Sobre",
+  "60b330d6c0b5f65c": "Plugins",
   "c9fdb65e43b1029c": "Voz",
   "b9bb3d505fb6423f": "Versões e issues",
   "b5833e5aa46f8faa": "Compartilhamento",
@@ -22774,6 +23087,7 @@
     }
   ],
   "3d9761e81798fcd8": "Retomar",
+  "4a9550ea7f912b33": "Check files again",
   "8cebd63fc4c967d5": "Só a etapa que falhou é executada de novo; o que terminou antes dela é mantido.",
   "bc1e0a2a0f1e9552": "Precisam de você",
   "baafd874834e2074": "Ir para a decisão",
@@ -22833,6 +23147,13 @@
   "eeb1387135b7fac1": "Tempo esgotado aguardando a sessão autenticada após a inicialização.",
   "aee0d3fc14ca731a": "Informe um token de pareamento para continuar.",
   "819c3ca502415a0b": "O ambiente local está desativado.",
+  "0e7bb02560ce299f": "Waiting for the environment.",
+  "d064ad74044d3e24": "Plugin views are unavailable",
+  "42ca0e1cd0bd3d27": "This environment's T3 Code server cannot show plugin views.",
+  "428ae58b0ca6d5ab": [["title"], " is not available"],
+  "8012661be762f032": "Its plugin is disabled, removed, still loading, or changed since it was approved.",
+  "fc01d24a7de14dd7": [["title"], " could not load"],
+  "4b8ad8e203cc5ddc": "Loading the view.",
   "79183ccad52902e4": "Entrada do terminal",
   "44d5235a44eca3e1": "Histórico de rolagem do terminal",
   "b10c32722fb81062": ["Slide ", ["number"]],
@@ -23325,10 +23646,7 @@
   "d5955ff43dc976f4": "Janelas destacadas de thread",
   "0419a86dcbff1088": "beta popout destacar flutuante independente thread janela",
   "1157f537c401b4c1": "Mostrar subagentes",
-  "812a2837be6f89a7": "Esta conversa ainda não tem subagentes.",
-  "af78759c2937cec5": "Ainda não há subagentes nesta conversa.",
   "9a471246c0b75e69": "Subagentes",
-  "87c43dba480dd8e0": "Acompanhe e abra os subagentes em execução nesta conversa.",
   "37369a29116b293b": "Voltar para subagentes",
   "8d085c9ed0273724": "Parar todo o fluxo de trabalho",
   "e7f34f4a3a1ad8ad": "Parar subagente",
@@ -23659,7 +23977,20 @@
   "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
   "6bfbb7478e35f0f6": "dicionário",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ]
 }

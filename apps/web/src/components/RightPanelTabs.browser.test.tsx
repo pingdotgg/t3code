@@ -11,9 +11,7 @@ import { act, render } from "../../test/render";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
 import { subscribePreviewAction } from "./preview/previewActionBus";
 
-const navigateHistory = vi.hoisted(() => vi.fn());
 const showContextMenu = vi.hoisted(() => vi.fn());
-vi.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
 vi.mock(import("../localApi"), async (original) => ({
   ...(await original()),
   readLocalApi: () => ({ contextMenu: { show: showContextMenu } }) as never,
@@ -43,6 +41,16 @@ const BROWSER_SURFACE: RightPanelSurface = {
   resourceId: "tab-1",
 };
 const DIFF_SURFACE: RightPanelSurface = { id: "diff", kind: "diff" };
+
+const ALL_PANELS: RightPanelTabsProps["panels"] = {
+  diff: { available: true, onOpen: () => {} },
+  preview: { available: true, onOpen: () => {} },
+  terminal: { available: true, onOpen: () => {} },
+  device: { available: true, onOpen: () => {} },
+  "pull-request": { available: true, onOpen: () => {} },
+  "pull-requests": { available: true, onOpen: () => {} },
+  files: { available: true, onOpen: () => {} },
+};
 
 function panel(
   activeSurface: RightPanelSurface,
@@ -74,21 +82,8 @@ function panel(
     onCloseSurfacesToRight: noop,
     onCloseAllSurfaces: noop,
     onCopyFilePath: noop,
-    onAddBrowser: noop,
+    panels: ALL_PANELS,
     onAddBrowserInProfile: noop,
-    onAddTerminal: noop,
-    onAddDiff: noop,
-    onAddFiles: noop,
-    onAddPullRequest: noop,
-    onAddPullRequests: noop,
-    onAddDevice: noop,
-    browserAvailable: true,
-    terminalAvailable: true,
-    diffAvailable: true,
-    filesAvailable: true,
-    pullRequestAvailable: true,
-    pullRequestsAvailable: true,
-    deviceAvailable: true,
     children: (
       <div data-testid="surface-content">
         {/* Stands in for ServerBrowserSurface, whose page canvas handles thumb buttons itself. */}
@@ -166,7 +161,7 @@ describe("add surface launcher", () => {
         surfaces={[]}
         activeSurfaceId={null}
         keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
-        onAddFiles={onAddFiles}
+        panels={{ ...ALL_PANELS, files: { available: true, onOpen: onAddFiles } }}
       >
         {null}
       </RightPanelTabs>,

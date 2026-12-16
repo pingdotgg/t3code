@@ -11,7 +11,7 @@ Configure the default for new threads in **Settings → Threads → New threads 
 | **Auto**              | Uses the provider's automatic review to approve routine actions and ask about risky ones. |
 | **Full access**       | Runs commands and edits without approval prompts.                                         |
 
-Permission modes never stop an agent from asking clarifying questions. Subagent approval requests appear in the parent conversation with the subagent's name so you can approve without switching threads.
+Permission modes never stop an agent from asking clarifying questions. An enabled plugin with the approvals capability can answer a request before you do; see [Plugins](./plugins.md#approvals). Subagent approval requests appear in the parent conversation with the subagent's name so you can approve without switching threads.
 
 ## Remembering T3 Code tool approvals
 

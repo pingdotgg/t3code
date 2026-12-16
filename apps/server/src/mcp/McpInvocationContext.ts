@@ -18,6 +18,8 @@ import * as Fiber from "effect/Fiber";
 import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
 
+import type { PluginToolGrant } from "../plugins/PluginTools.ts";
+
 const ALL_MCP_CAPABILITIES = [
   "preview",
   "orchestration",
@@ -165,6 +167,8 @@ export interface McpInvocationScope {
   readonly requestNamespace: string;
   readonly thread: McpThreadCaller | undefined;
   readonly client: McpClientCaller | undefined;
+  /** Tool plugins enabled when the session was prepared; see PluginTools.ts. */
+  readonly pluginToolGrants?: ReadonlyArray<PluginToolGrant>;
   /** False while a managed policy turns links off here. */
   readonly linkedEnvironments?: boolean;
   /** The Agent feedback mode here; `/mcp` reads it per request. Unset is off. */

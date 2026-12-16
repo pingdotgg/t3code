@@ -1,7 +1,11 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 
-import { desktopDir, resolveElectronLaunchCommand } from "./electron-launcher.mjs";
+import {
+  desktopDir,
+  resolveDesktopEntryArguments,
+  resolveElectronLaunchCommand,
+} from "./electron-launcher.mjs";
 
 NodeChildProcess.execFileSync(
   process.execPath,
@@ -17,7 +21,9 @@ NodeChildProcess.execFileSync(
 const childEnv = { ...process.env };
 delete childEnv.ELECTRON_RUN_AS_NODE;
 
-const electronCommand = resolveElectronLaunchCommand(["dist-electron/main.cjs"]);
+const electronCommand = resolveElectronLaunchCommand(
+  resolveDesktopEntryArguments(process.argv.slice(2)),
+);
 const child = NodeChildProcess.spawn(electronCommand.electronPath, electronCommand.args, {
   stdio: "inherit",
   cwd: desktopDir,

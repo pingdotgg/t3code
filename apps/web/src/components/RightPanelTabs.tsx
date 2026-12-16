@@ -46,21 +46,17 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   Bot,
   CircleDotIcon,
-  Smartphone,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  FileDiff,
-  Files,
-  Globe2,
   MessagesSquare,
   Plus,
-  TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
   WorkflowIcon,
 } from "lucide-react";
 import {
+  type ComponentType,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
@@ -76,6 +72,7 @@ import {
 } from "react";
 
 import { isElectron } from "~/env";
+import { getSidePanelMetadata, type LauncherSidePanelId } from "~/panels/bundledPanels";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
 import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
@@ -173,31 +170,33 @@ export interface RightPanelTabsProps {
   onCloseAllSurfaces: () => void;
   onMoveSurfaces?: (surfaceIds: readonly string[], targetId: string) => void;
   onCopyFilePath: (relativePath: string) => void;
+  /** Whether each registered panel can open here, and how; titles and icons come from its definition. */
+  panels: Readonly<Record<LauncherSidePanelId, SidePanelLauncher>>;
+  /** Plugin views the thread's environment offers now, listed after the built-in panels. */
+  pluginViews?: readonly PluginViewLauncher[];
   onDuplicateBrowser?: (surface: RightPanelSurface) => void;
-  onAddBrowser: () => void;
   /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
   onAddBrowserInProfile: (profileId: string) => void;
-  onAddTerminal: () => void;
-  onAddDiff: () => void;
-  onAddFiles: () => void;
-  onAddPullRequest: () => void;
-  onAddPullRequests: () => void;
-  onAddDevice: () => void;
+  onAddTerminal?: (() => void) | undefined;
+  onAddDiff?: (() => void) | undefined;
+  onAddFiles?: (() => void) | undefined;
+  onAddPullRequest?: (() => void) | undefined;
+  onAddPullRequests?: (() => void) | undefined;
+  onAddDevice?: (() => void) | undefined;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
-  browserAvailable: boolean;
-  terminalAvailable: boolean;
-  diffAvailable: boolean;
-  filesAvailable: boolean;
-  pullRequestAvailable: boolean;
-  pullRequestsAvailable: boolean;
-  deviceAvailable: boolean;
+  browserAvailable?: boolean;
+  terminalAvailable?: boolean;
+  diffAvailable?: boolean;
+  filesAvailable?: boolean;
+  pullRequestAvailable?: boolean;
+  pullRequestsAvailable?: boolean;
+  deviceAvailable?: boolean;
   subagentsAvailable?: boolean;
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
   sideChatAvailable?: boolean;
-  /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
   pullRequestStatusSeeds?: Readonly<Record<string, PullRequestTabStatusSeed>>;
   children: ReactNode;
@@ -217,18 +216,6 @@ function shouldOpenDefaultBrowserProfileFromMenuClick(pointerType: string | unde
   return pointerType !== "touch";
 }
 
-const SURFACE_DISABLED_REASONS = {
-  browser: msg("Browser previews are only available in the T3 Code desktop app."),
-  terminal: msg("Terminal surfaces are only available from a project thread."),
-  files: msg("Files are only available when a project is open."),
-  diff: msg("Diff is only available for server threads in Git repositories."),
-  pullRequest: msg("This thread's branch has no pull request yet."),
-  pullRequests: msg("This thread has no linked items."),
-  device: msg("Devices are only available from a thread."),
-  subagents: msg("This thread has no subagents yet."),
-  sideChat: msg("Side chats start after the first message."),
-} as const;
-
 // Closed keepMounted popups must stop blocking shortcuts once their exit transition ends.
 const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   "dialog-popup",
@@ -244,17 +231,94 @@ const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   .concat('[data-context-menu="true"]')
   .join(",");
 
-const SURFACE_UNAVAILABLE_HINTS = {
-  browser: msg("Only available in the desktop app."),
-  terminal: msg("Available when a project is open."),
-  files: msg("Available when a project is open."),
-  diff: msg("Available for Git repositories."),
-  pullRequest: msg("No pull request on this branch yet."),
-  pullRequests: msg("No linked items available."),
-  device: msg("Available from a thread."),
-  subagents: msg("No subagents in this thread yet."),
-  sideChat: msg("Available after the first message."),
-} as const;
+interface SidePanelLauncher {
+  available: boolean;
+  onOpen: () => void;
+}
+
+export interface PluginViewLauncher {
+  /** The plugin-view surface this opens; its tab takes `title` while the view is offered. */
+  surfaceId: string;
+  title: string;
+  onOpen: () => void;
+}
+
+interface SurfaceAction {
+  id: string;
+  label: string;
+  icon: ComponentType<{ className?: string }>;
+  shortcut: string;
+  available: boolean;
+  /** One-line reason for the empty launcher rows. */
+  unavailableHint: string;
+  /** Full reason for the add menu tooltip. */
+  unavailableReason: string;
+  onClick: () => void;
+}
+
+type SurfaceActionInputs = Pick<
+  RightPanelTabsProps,
+  "panels" | "pluginViews" | "onAddSideChat" | "sideChatAvailable" | "sideChatDisabledReason"
+>;
+
+/**
+ * The surfaces the empty launcher and the add menu offer, in launcher order.
+ * Registered panels describe themselves; the rest are listed here until they
+ * move onto the panel registry.
+ */
+export function rightPanelSurfaceActions(props: SurfaceActionInputs): SurfaceAction[] {
+  const registered = (id: LauncherSidePanelId): SurfaceAction => {
+    const panel = getSidePanelMetadata(id);
+    const launcher = props.panels[id];
+    return {
+      id,
+      label: panel.title,
+      icon: panel.icon,
+      shortcut: panel.launcherKey,
+      available: (panel.isSupported?.() ?? true) && launcher.available,
+      unavailableHint: panel.unavailableHint,
+      unavailableReason: panel.unavailableReason,
+      // Never forward the click event as an argument.
+      onClick: () => launcher.onOpen(),
+    };
+  };
+  return [
+    registered("preview"),
+    registered("terminal"),
+    registered("files"),
+    registered("diff"),
+    registered("pull-request"),
+    registered("pull-requests"),
+    registered("device"),
+    ...(props.onAddSideChat
+      ? [
+          {
+            id: "side-chat",
+            label: msg("Side chat"),
+            icon: MessagesSquare,
+            shortcut: "S",
+            available: props.sideChatAvailable === true && !props.sideChatDisabledReason,
+            unavailableHint:
+              props.sideChatDisabledReason ?? msg("Available after the first message."),
+            unavailableReason:
+              props.sideChatDisabledReason ?? msg("Side chats start after the first message."),
+            onClick: () => props.onAddSideChat?.(),
+          },
+        ]
+      : []),
+    // Plugin views have no letter: their titles come from plugins and could claim any key.
+    ...(props.pluginViews ?? []).map((view): SurfaceAction => ({
+      id: view.surfaceId,
+      label: view.title,
+      icon: getSidePanelMetadata("plugin-view").icon,
+      shortcut: "",
+      available: true,
+      unavailableHint: "",
+      unavailableReason: "",
+      onClick: () => view.onOpen(),
+    })),
+  ];
+}
 
 type TabContextMenuAction =
   | "open-in-main-view"
@@ -323,7 +387,10 @@ export function surfaceShortcutActionForKey<
   if (event.metaKey || event.ctrlKey || event.altKey) return null;
   const key = surfaceShortcutKey(event);
   return (
-    actions.find((action) => action.available && action.shortcut.toLowerCase() === key) ?? null
+    actions.find(
+      (action) =>
+        action.available && action.shortcut !== "" && action.shortcut.toLowerCase() === key,
+    ) ?? null
   );
 }
 
@@ -356,10 +423,10 @@ function SurfaceMenuItem(props: {
       onFocus={props.available ? props.onPreload : undefined}
       onClick={props.onClick}
       disabled={!props.available}
-      aria-keyshortcuts={props.shortcut}
+      aria-keyshortcuts={props.shortcut || undefined}
     >
       {props.children}
-      <MenuShortcut>{props.shortcut}</MenuShortcut>
+      {props.shortcut ? <MenuShortcut>{props.shortcut}</MenuShortcut> : null}
     </MenuItem>
   );
   if (props.available || !props.disabledReason) return item;
@@ -368,124 +435,14 @@ function SurfaceMenuItem(props: {
 
 function RightPanelEmptyState(props: {
   open: boolean;
-  onAddBrowser: () => void;
+  actions: readonly SurfaceAction[];
   onAddBrowserInProfile: (profileId: string) => void;
   browserProfiles: ReadonlyArray<{ readonly id: string; readonly name: string }>;
-  onAddTerminal: () => void;
-  onAddDiff: () => void;
-  onAddFiles: () => void;
-  onAddPullRequest: () => void;
-  onAddPullRequests: () => void;
-  onAddDevice: () => void;
-  /** Absent where subagents are not offered. */
-  onAddSubagents?: (() => void) | undefined;
-  /** Absent where side chats are not offered. */
-  onAddSideChat?: (() => void) | undefined;
-  browserAvailable: boolean;
-  terminalAvailable: boolean;
-  diffAvailable: boolean;
-  filesAvailable: boolean;
-  pullRequestAvailable: boolean;
-  pullRequestsAvailable: boolean;
-  deviceAvailable: boolean;
-  subagentsAvailable: boolean;
-  sideChatAvailable: boolean;
-  sideChatDisabledReason: string | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const [highlight, setHighlight] = useState(-1);
-
-  const actions = [
-    {
-      label: msg("Browser"),
-      icon: Globe2,
-      shortcut: "B",
-      available: props.browserAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.browser),
-      onClick: props.onAddBrowser,
-    },
-    {
-      label: msg("Terminal"),
-      icon: TerminalSquare,
-      shortcut: "T",
-      available: props.terminalAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.terminal),
-      onClick: props.onAddTerminal,
-    },
-    {
-      label: msg("Files"),
-      icon: Files,
-      shortcut: "F",
-      available: props.filesAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.files),
-      onClick: props.onAddFiles,
-    },
-    {
-      label: msg("Diff"),
-      icon: FileDiff,
-      shortcut: "D",
-      available: props.diffAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.diff),
-      onClick: props.onAddDiff,
-    },
-    {
-      label: msg("Pull request"),
-      icon: PullRequestGlyph.pullRequest,
-      shortcut: "P",
-      available: props.pullRequestAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.pullRequest),
-      onPreload: preloadPullRequestDetailPanel,
-      onClick: props.onAddPullRequest,
-    },
-    {
-      label: msg("Linked items"),
-      icon: PullRequestGlyph.link,
-      shortcut: "L",
-      available: props.pullRequestsAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.pullRequests),
-      onPreload: preloadThreadPullRequestsPanel,
-      onClick: props.onAddPullRequests,
-    },
-    {
-      label: msg("Device"),
-      description: msg("Watch an iOS Simulator or Android Emulator."),
-      icon: Smartphone,
-      shortcut: "M",
-      available: props.deviceAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
-      onClick: props.onAddDevice,
-    },
-    ...(props.onAddSubagents
-      ? [
-          {
-            label: msg("Subagents"),
-            description: msg("Watch and open subagents running for this thread."),
-            icon: Bot,
-            shortcut: "A",
-            available: props.subagentsAvailable,
-            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.subagents),
-            onClick: props.onAddSubagents,
-          },
-        ]
-      : []),
-    ...(props.onAddSideChat
-      ? [
-          {
-            label: msg("Side chat"),
-            description: msg("Ask a side question while this thread keeps working."),
-            icon: MessagesSquare,
-            shortcut: "S",
-            available: props.sideChatAvailable && !props.sideChatDisabledReason,
-            disabledReason:
-              props.sideChatDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.sideChat),
-            onClick: props.onAddSideChat,
-          },
-        ]
-      : []),
-  ] as const;
-
-  type SurfaceAction = (typeof actions)[number];
+  const actions = props.actions;
 
   const availableActions = actions.filter((action) => action.available);
   const highlightIndex =
@@ -571,7 +528,7 @@ function RightPanelEmptyState(props: {
           {actions.map((action) =>
             action.available ? (
               <div
-                key={action.label}
+                key={action.id}
                 className="group relative"
                 onMouseEnter={() => setHighlight(availableActions.indexOf(action))}
                 onMouseLeave={() =>
@@ -582,8 +539,6 @@ function RightPanelEmptyState(props: {
               >
                 <button
                   type="button"
-                  onPointerEnter={"onPreload" in action ? action.onPreload : undefined}
-                  onFocus={"onPreload" in action ? action.onPreload : undefined}
                   onClick={action.onClick}
                   className={cn(
                     "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
@@ -595,14 +550,14 @@ function RightPanelEmptyState(props: {
                   <span
                     className={cn(
                       "min-w-0 flex-1 truncate",
-                      action.label === "Browser" && props.browserProfiles.length > 1 && "pr-7",
+                      action.id === "preview" && props.browserProfiles.length > 1 && "pr-7",
                     )}
                   >
                     {messages(action.label)}
                   </span>
-                  <Kbd>{action.shortcut}</Kbd>
+                  {action.shortcut ? <Kbd>{action.shortcut}</Kbd> : null}
                 </button>
-                {action.label === "Browser" && props.browserProfiles.length > 1 ? (
+                {action.id === "preview" && props.browserProfiles.length > 1 ? (
                   <Menu>
                     <MenuTrigger
                       render={
@@ -633,8 +588,8 @@ function RightPanelEmptyState(props: {
               </div>
             ) : (
               <DisabledReasonTooltip
-                key={action.label}
-                reason={action.disabledReason}
+                key={action.id}
+                reason={action.unavailableHint}
                 trigger={
                   <div
                     tabIndex={0}
@@ -642,8 +597,8 @@ function RightPanelEmptyState(props: {
                     className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm opacity-50"
                   >
                     {actionIcon(action, "size-4")}
-                    <span className="min-w-0 flex-1 truncate">{messages(action.label)}</span>
-                    <Kbd>{action.shortcut}</Kbd>
+                    <span className="min-w-0 flex-1 truncate">{action.label}</span>
+                    {action.shortcut ? <Kbd>{action.shortcut}</Kbd> : null}
                   </div>
                 }
               />
@@ -659,9 +614,12 @@ function surfaceTitle(
   surface: RightPanelSurface,
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
   terminalLabelsById: ReadonlyMap<string, string>,
+  pluginViews: readonly PluginViewLauncher[] | undefined,
   resolve: MessageResolver = mSource,
 ): string {
   switch (surface.kind) {
+    case "plugin-view":
+      return pluginViews?.find((view) => view.surfaceId === surface.id)?.title ?? surface.title;
     case "diff":
       return resolve(msg("Diff"));
     case "files":
@@ -694,13 +652,14 @@ function surfaceTitle(
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
     case "preview": {
+      const fallback = getSidePanelMetadata("preview").title;
       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
-      if (!snapshot || snapshot.navStatus._tag === "Idle") return resolve(msg("Browser"));
+      if (!snapshot || snapshot.navStatus._tag === "Idle") return fallback;
       if (snapshot.navStatus.title.trim().length > 0) return snapshot.navStatus.title;
       try {
-        return new URL(snapshot.navStatus.url).host || resolve(msg("Browser"));
+        return new URL(snapshot.navStatus.url).host || fallback;
       } catch {
-        return resolve(msg("Browser"));
+        return fallback;
       }
     }
   }
@@ -708,10 +667,11 @@ function surfaceTitle(
 
 function PreviewFavicon({ capturedUrl, url }: { capturedUrl: string | null; url: string | null }) {
   const publicProviderUrl = faviconUrlForOrigin(url, 32);
+  const Icon = getSidePanelMetadata("preview").icon;
   return (
     <FaviconImage
       sources={[capturedUrl, publicProviderUrl]}
-      fallback={<Globe2 className="size-3 shrink-0" />}
+      fallback={<Icon className="size-3 shrink-0" />}
       className="size-3 shrink-0 rounded-sm object-contain"
     />
   );
@@ -758,10 +718,14 @@ function SurfaceIcon({
   switch (surface.kind) {
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
-    case "diff":
-      return <FileDiff className="size-3 shrink-0" />;
-    case "files":
-      return <Files className="size-3 shrink-0" />;
+    case "diff": {
+      const Icon = getSidePanelMetadata("diff").icon;
+      return <Icon className="size-3 shrink-0" />;
+    }
+    case "files": {
+      const Icon = getSidePanelMetadata("files").icon;
+      return <Icon className="size-3 shrink-0" />;
+    }
     case "file":
       return (
         <PierreEntryIcon
@@ -771,8 +735,10 @@ function SurfaceIcon({
           className="size-3"
         />
       );
-    case "terminal":
-      return <TerminalSquare className="size-3 shrink-0" />;
+    case "terminal": {
+      const Icon = getSidePanelMetadata("terminal").icon;
+      return <Icon className="size-3 shrink-0" />;
+    }
     case "pull-request":
       return (
         <PullRequestSurfaceIcon
@@ -798,6 +764,10 @@ function SurfaceIcon({
           ) : null}
         </>
       );
+    case "plugin-view": {
+      const Icon = getSidePanelMetadata("plugin-view").icon;
+      return <Icon className="size-3 shrink-0" />;
+    }
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -806,14 +776,16 @@ function SurfaceIcon({
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
-    case "device":
+    case "device": {
+      const DeviceIcon = getSidePanelMetadata("device").icon;
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
       ) : surface.target?.platform === "android" ? (
         <AndroidIcon className="size-3 shrink-0" />
       ) : (
-        <Smartphone className="size-3 shrink-0" />
+        <DeviceIcon className="size-3 shrink-0" />
       );
+    }
   }
 }
 
@@ -1359,91 +1331,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     });
   };
 
-  const addSurfaceActions = [
-    {
-      label: msg("Browser"),
-      icon: Globe2,
-      shortcut: "B",
-      available: props.browserAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
-      onClick: props.onAddBrowser,
-    },
-    {
-      label: msg("Terminal"),
-      icon: TerminalSquare,
-      shortcut: "T",
-      available: props.terminalAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.terminal),
-      onClick: props.onAddTerminal,
-    },
-    {
-      label: msg("Files"),
-      icon: Files,
-      shortcut: "F",
-      available: props.filesAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.files),
-      onClick: props.onAddFiles,
-    },
-    {
-      label: msg("Diff"),
-      icon: FileDiff,
-      shortcut: "D",
-      available: props.diffAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.diff),
-      onClick: props.onAddDiff,
-    },
-    {
-      label: msg("Pull request"),
-      icon: PullRequestGlyph.pullRequest,
-      shortcut: "P",
-      available: props.pullRequestAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.pullRequest),
-      onPreload: preloadPullRequestDetailPanel,
-      onClick: props.onAddPullRequest,
-    },
-    {
-      label: msg("Linked items"),
-      icon: PullRequestGlyph.link,
-      shortcut: "L",
-      available: props.pullRequestsAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.pullRequests),
-      onPreload: preloadThreadPullRequestsPanel,
-      onClick: props.onAddPullRequests,
-    },
-    {
-      label: msg("Device"),
-      icon: Smartphone,
-      shortcut: "M",
-      available: props.deviceAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.device),
-      onClick: props.onAddDevice,
-    },
-    ...(props.onAddSubagents
-      ? [
-          {
-            label: msg("Subagents"),
-            icon: Bot,
-            shortcut: "A",
-            available: props.subagentsAvailable === true,
-            disabledReason: messages(SURFACE_DISABLED_REASONS.subagents),
-            onClick: props.onAddSubagents,
-          },
-        ]
-      : []),
-    ...(props.onAddSideChat
-      ? [
-          {
-            label: msg("Side chat"),
-            icon: MessagesSquare,
-            shortcut: "S",
-            available: props.sideChatAvailable === true && !props.sideChatDisabledReason,
-            disabledReason:
-              props.sideChatDisabledReason ?? messages(SURFACE_DISABLED_REASONS.sideChat),
-            onClick: props.onAddSideChat,
-          },
-        ]
-      : []),
-  ] as const;
+  const addSurfaceActions = rightPanelSurfaceActions(props);
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
@@ -1530,7 +1418,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       items.push({
         id: "duplicate",
         label: gt`Duplicate`,
-        disabled: !props.browserAvailable || !menuPreviewTabId || !props.onDuplicateBrowser,
+        disabled:
+          props.browserAvailable === false || !menuPreviewTabId || !props.onDuplicateBrowser,
       });
       items.push({
         id: "toggle-mute",
@@ -1714,6 +1603,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                 focusedSurface,
                 props.previewSessions,
                 props.terminalLabelsById,
+                props.pluginViews,
                 messages,
               ),
             }}`
@@ -1753,7 +1643,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             radius="none"
             hideScrollbars
             scrollFade
-            className="min-w-0 flex-1"
             data-drag-region-clipped-no-drag={
               ownsDesktopTitleBar && tabScrollState.hasOverflow ? "" : undefined
             }
@@ -1793,6 +1682,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         surface,
                         props.previewSessions,
                         props.terminalLabelsById,
+                        props.pluginViews,
                         messages,
                       )}
                       audio={tabAudioState(
@@ -1899,9 +1789,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         <SurfaceMenuItem
                           key={action.label}
                           available={action.available}
-                          disabledReason={action.disabledReason}
+                          disabledReason={action.unavailableReason}
                           shortcut={action.shortcut}
-                          {...("onPreload" in action ? { onPreload: action.onPreload } : {})}
                           onClick={action.onClick}
                         >
                           <Icon />
@@ -1978,27 +1867,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             open={props.open ?? true}
-            onAddBrowser={props.onAddBrowser}
+            actions={addSurfaceActions}
             onAddBrowserInProfile={props.onAddBrowserInProfile}
             browserProfiles={browserProfiles}
-            onAddTerminal={props.onAddTerminal}
-            onAddDiff={props.onAddDiff}
-            onAddFiles={props.onAddFiles}
-            onAddPullRequest={props.onAddPullRequest}
-            onAddPullRequests={props.onAddPullRequests}
-            onAddDevice={props.onAddDevice}
-            onAddSubagents={props.onAddSubagents}
-            onAddSideChat={props.onAddSideChat}
-            browserAvailable={props.browserAvailable}
-            terminalAvailable={props.terminalAvailable}
-            diffAvailable={props.diffAvailable}
-            filesAvailable={props.filesAvailable}
-            pullRequestAvailable={props.pullRequestAvailable}
-            pullRequestsAvailable={props.pullRequestsAvailable}
-            deviceAvailable={props.deviceAvailable}
-            subagentsAvailable={props.subagentsAvailable === true}
-            sideChatAvailable={props.sideChatAvailable === true}
-            sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />
         ) : (
           props.children

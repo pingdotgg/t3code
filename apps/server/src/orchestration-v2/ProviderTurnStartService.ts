@@ -100,8 +100,10 @@ import {
   knownProviderFailureMessage,
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
+import * as RunContextEnrichment from "./RunContextEnrichment.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   isRestartNoteContinuation,
@@ -461,6 +463,7 @@ export const layer: Layer.Layer<
   | ProviderSessionManager.ProviderSessionManagerV2
   | RunExecutionService.RunExecutionServiceV2
   | RuntimePolicy.RuntimePolicyV2
+  | ThreadCommandExecutor.ThreadCommandExecutor
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | TaskFolders.TaskFolders
   | ThreadWorktreeRestore
@@ -480,6 +483,8 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
+    const contextEnricher = yield* Effect.serviceOption(RunContextEnrichment.RunContextEnricherV2);
+    const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree(
       worktreeRestore.markSetupPending,
@@ -1407,6 +1412,7 @@ export const layer: Layer.Layer<
       });
       const { isCurrentAttemptInStatus } = runControls;
 
+      // A side chat shares its parent's worktree; the turn that gets its context asks before acting.
       const resolvedPolicy = yield* runtimePolicy
         .resolve({
           thread: projection.thread,
@@ -1425,6 +1431,35 @@ export const layer: Layer.Layer<
         return;
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
+      const providerUserText = projectComposerContextForProvider({
+        text: providerMessage.text,
+        records: providerMessage.context?.records ?? [],
+      });
+      // Saved before the session opens, so a retried or replayed start reuses
+      // the plugins' answers instead of calling them again.
+      const messageItem = projection.turnItems.find(
+        (item) => item.type === "user_message" && item.messageId === providerMessage.id,
+      );
+      const pluginContext =
+        Option.isNone(contextEnricher) || !RunContextEnrichment.enrichesRunTurn(messageItem)
+          ? { _tag: "ready" as const, entries: [] }
+          : yield* RunContextEnrichment.prepareRunContext({
+              enricher: contextEnricher.value,
+              withThreadLock: (effect) => threadCommands.withLock(projection.thread.id, effect),
+              eventSink,
+              idAllocator,
+              threadId: projection.thread.id,
+              projectId: projection.thread.projectId,
+              runId,
+              attemptId: attempt.id,
+              rootNodeId: rootNode.id,
+              providerThreadId: providerThread.id,
+              providerInstanceId: run.providerInstanceId,
+              turnItems: projection.turnItems,
+              userText: providerUserText,
+              cwd: resolvedRuntimePolicy.cwd ?? null,
+            });
+      if (pluginContext._tag === "stale") return;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
@@ -1765,10 +1800,12 @@ export const layer: Layer.Layer<
         supportsReceipts: session.supportsRestartSteerReceipts?.() === true,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
-      const userText =
+      const userText = RunContextEnrichment.withPluginContext(
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? promptText
-          : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
+          : `${promptText}\n\n${outputInstructions(run.outputSchema)}`,
+        pluginContext.entries,
+      );
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
       const followUp = resumeSource ?? run;
       // An undelivered send stays in the retry handoff until a prompt reaches the provider.

@@ -2986,6 +2986,14 @@
   "a9406cb603a18154": "Images jointes",
   "d18a37db2d462005": ["Fichier : ", ["name"]],
   "27a6b1d0f7d6626c": "Nouveau fil",
+  "df60e09883711a21": "The view's environment could not take the call.",
+  "b2ac766304da6808": "The answer is nested too deeply.",
+  "40945bcbca39bbc5": "The answer is not JSON.",
+  "b68adf7bb38549f3": "The answer is too large.",
+  "f2e69d56551e52ec": "The error is too large.",
+  "3b5eba203082211a": "Too many calls are in flight.",
+  "cefcd9061a1be3c1": "Too many messages; try again shortly.",
+  "05e2efb2f33a6662": "The call was cancelled.",
   "65a50986c7272583": "Lecture seule",
   "9de35f14a75f98a8": "Vous avez le contrôle",
   "643c9b87c32198a6": "L’agent a le contrôle",
@@ -3573,6 +3581,9 @@
   ],
   "f5655e9e3559a718": "En cours",
   "8f87dd57633cf866": "Approbation requise",
+  "eb27221318880dca": "Review its files and capabilities to approve it. Nothing runs until then.",
+  "bcfa55dda06b6d53": "Changed since approval",
+  "cfe6e9eefade8d36": "Files in its directory changed after you approved it, so it was stopped. Review the new files to run it again.",
   "775c4a4f12684201": "Attend votre réponse",
   "0a85b907cb9dc873": "Terminé",
   "7648cd8201317d85": "Échec",
@@ -6097,6 +6108,8 @@
   "db8f903a7fe7f4bc": "Ce paquet d’extension ne correspond pas à la licence annoncée.",
   "1e04834c2ea257b5": "Un ou plusieurs thèmes de couleurs de cette extension n’ont pas pu être importés en toute sécurité.",
   "c6b2ce032370ce8d": "Cette extension n’a aucun thème de couleurs compatible.",
+  "95534c03084d6083": "This connection cannot run plugin actions.",
+  "cfc0dbd275304fdf": "The plugin action failed.",
   "e6923dd37872e51a": "Gris",
   "f49d6ba6c406a5f7": "Rouge",
   "0785d19a6f4077ec": "Orange",
@@ -6703,9 +6716,40 @@
   "c3d067503b300cdb": "Suggestions",
   "ecba5df38e97ffdd": "Projets",
   "5c9546c1890c92e4": "Paramètres",
+  "0a03aee5a90c3c98": "Events",
+  "5302145b72c3d90f": "Finished runs",
+  "9c2e917391671ff7": "Each run's outcome with its thread's title and IDs; never message contents. Delivered in order, at least once.",
+  "cd6de180d26353b4": ["From ", ["plugin"]],
+  "d1a36a86b5f797d3": "Enter an npm package name, such as t3-notifier or @acme/t3-notifier.",
+  "49d78e87f591c1b3": "The registry URL is too long.",
+  "a6234524c57a1b34": "T3 Code stops the plugin, forgets your approval, and deletes its saved settings and storage.",
+  "409b45a030253875": [
+    ["forgets"],
+    " It also deletes the copy of ",
+    ["package"],
+    " it downloaded to ",
+    ["label"],
+    "'s machine."
+  ],
+  "58b52f661864b95f": [["forgets"], " Its directory stays on ", ["label"], "'s machine."],
+  "664b66b46e7c884e": [
+    ["forgets"],
+    " A plugin added from a directory keeps it; one downloaded from npm has its copy deleted from ",
+    ["label"],
+    "'s machine."
+  ],
+  "5965c28381c509d7": [["source"], " · Download ready to review"],
+  "3165c451f509d64d": [["source"], " · Update ", ["version"], " ready to review"],
+  "4fe8634efd59c21d": "Unknown state",
+  "86665b89ccf77667": "The server reported a plugin state this app does not recognize. Update the app.",
   "12f9d264060c664a": "Dans les messages",
   "f201ccf0028e4ba8": "Dossiers",
   "21909c9df33e218b": "Actions",
+  "d98a24f70a7963e4": "Tools for agents",
+  "8a3b77f5ea3eb3f7": "Views",
+  "104149b3184e2281": "Side panel on web and desktop",
+  "60c8f60bf6f7aff6": "Declares views. Their titles show here while the plugin is enabled.",
+  "b821633da0c69265": "Declares no views it can show.",
   "3ec25100b0f3be83": "Fils récents",
   "44f7c61f6dae5296": "Rechercher des commandes, des projets et des fils...",
   "12e3af154119250d": "Saisissez le chemin du projet (ex. ~/projects/my-app)",
@@ -7761,15 +7805,19 @@
   "bd64f274f3a7c225": "Les aperçus du navigateur ne sont disponibles que dans l’app desktop T3 Code.",
   "0391227db64b87f9": "Les terminaux ne sont disponibles que depuis un fil de projet.",
   "102c7f0fb471514a": "Les fichiers ne sont disponibles que lorsqu’un projet est ouvert.",
+  "5ca10a84463884eb": "Plugin view",
+  "87aa4985666275f1": "Available when an enabled plugin offers a view.",
+  "8ce36bc807554cec": "Plugin views appear when an enabled plugin in this environment offers one.",
   "f50dec606ae09c8d": "Le diff n’est disponible que pour les fils de serveur dans des dépôts Git.",
   "8bd90cda18ebade3": "La branche de ce fil n’a pas encore de pull request.",
-  "a6eca6c52b605d23": "Ce fil n’a aucun élément associé.",
+  "a9d38099daec27d0": "Loading pull request",
+  "3e8ddc807f44312c": "No linked pull requests available.",
+  "a84a09e462b103ea": "No linked pull requests are available for this thread.",
   "7c0ef22b4d86d3b2": "Les appareils ne sont disponibles que depuis un fil.",
   "55c60f20f43cc38d": "Disponible uniquement dans l’app desktop.",
   "867cd06c54968cc5": "Disponible lorsqu’un projet est ouvert.",
   "087a6522627d7159": "Disponible pour les dépôts Git.",
   "73b40c54f292b3df": "Pas encore de pull request sur cette branche.",
-  "e5fd2e5bc474f6f6": "Aucun élément associé disponible.",
   "386a6a7a91f8971f": "Disponible depuis un fil.",
   "a431afada3e32d25": "Disponible après le premier message.",
   "e16e8202786b7d0a": "Réactiver le son de l’onglet",
@@ -7780,8 +7828,6 @@
   "40fbe6a49d8e0c2b": "Diff",
   "3b14d39c5094189f": "Éléments associés",
   "1764defd1d3b1deb": "Appareil",
-  "c3117cc485d775d5": "Regardez un simulateur iOS ou un émulateur Android.",
-  "e00d3a5841d2ccdc": "Posez une question annexe pendant que ce fil continue de travailler.",
   "39727ba5f67a4a40": ["Fil sur ", ["label"]],
   "f95dc5670367329e": "approbation requise",
   "89d8a5ccb300286d": "réponse requise",
@@ -8431,7 +8477,11 @@
           [
             "term",
             "select",
-            { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8440,7 +8490,11 @@
           [
             "term",
             "select",
-            { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -9990,6 +10044,37 @@
   "68e178d0ad5e4929": "Flèche",
   "6d4a636057dee7f2": "Ajouter une étiquette de texte (T)",
   "9af41779502534ed": "Texte",
+  "2b59298cb771cc8a": "Secret, kept on the server",
+  "a2d82a44ef0345e4": "On or off",
+  "b3f641a942820a5b": "Number",
+  "fc805a025dc72377": "Choice",
+  "07715ea9ee285970": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " plugin"],
+        "other": [["count"], " plugins"]
+      }
+    ]
+  ],
+  "42dda6495686f82c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " action"],
+        "other": [["count"], " actions"]
+      }
+    ]
+  ],
+  "b78033e79a3124e1": [
+    "Not offered: this environment's action limit left out ",
+    ["plugins"],
+    " with ",
+    ["actions"],
+    ", including this one. Disable another plugin with actions to make room."
+  ],
   "ab278e51c22e201a": "Effacer un trait (E)",
   "39aaa5d9fd739713": "Effacer",
   "ad422c0ee1a91555": "Couleur du trait",
@@ -10576,6 +10661,10 @@
       "v": "v"
     }
   ],
+  "6714752b34a80eb8": ["From the ", ["name"], " plugin."],
+  "0390ec9788c9120c": ["From a ", ["name"], " extension. It can lag a session change."],
+  "95423d24767a9272": ["From ", ["name"], ". It can lag a session change."],
+  "2b288b0d12506e5c": ["Thread status: ", ["status"]],
   "6cfcdea92cfd773f": "Gestion de versions",
   "913eaa8bec3d6292": "Pour saisir un bloc, appuie sur Espace ou Entrée. Déplace-le avec les flèches, dépose-le avec Espace ou Entrée, et annule avec Échap.",
   "aef65e1ba59f67a4": [["item"], " saisi."],
@@ -10611,6 +10700,7 @@
   "6db1a671fe0d556c": "Charge de la machine",
   "a249c54a2e2de3b4": "Processeur",
   "15166c1be00d83be": "Indisponible",
+  "fc6396ff0390d67f": "The plugin directory could not be read.",
   "9086c514bf648d6b": [
     [
       "count",
@@ -11941,6 +12031,7 @@
   "a96f5ab812199261": "Vous semblez hors ligne.",
   "8085d385a04ac120": "Enregistré sans T3 Connect",
   "3f8d665962f5a2a4": "Non ajouté",
+  "f1290a6e9ccd864c": "No reason was recorded.",
   "129078f5268de503": "Relais en ligne",
   "05ef30f104d234b1": "Relais hors ligne",
   "d0ffdce542456c62": "Vérification de l’état du relais…",
@@ -13445,6 +13536,8 @@
   "7f5a37821edc1814": "Autorisé",
   "86a2917f997a6e61": "Autoriser",
   "7293917d0331ceb3": "Impossible de vérifier les autorisations. Nous réessaierons automatiquement.",
+  "245ec097b84c62eb": "Choose an option",
+  "84ae69a515de73c6": "Saved. Enter a new value to replace it.",
   "7bf72c5da65c0021": "Impossible de mettre à jour la saisie vocale des annotations",
   "78c2fb198de6b9b1": "Navigation",
   "7a48cfcf7874524b": "Précédent",
@@ -13671,7 +13764,17 @@
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
   "2fa87a620c5db1e0": "Associer une pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " veut fusionner dans ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " veut fusionner dans ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "0132728080519974": [
     "Impossible de copier le lien de la ",
@@ -15323,7 +15426,14 @@
   "90084d8fffa782d8": "Associée par vous",
   "d7ed527e069220cf": "Créée depuis ce fil",
   "8f6d43742110dd63": "Associée par l’agent",
-  "a3d03da7c8b9912e": ["associée", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "associée",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Trouvée dans la pile",
   "edd5611a96a67013": "Écartée",
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
@@ -15356,10 +15466,24 @@
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " associée"], "other": [["count"], " associées"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " associée"],
+        "other": [["count"], " associées"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " ouverte"], "other": [["count"], " ouvertes"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ouverte"],
+        "other": [["count"], " ouvertes"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
   "15a560968264b0ed": "Ouvrir",
@@ -16052,7 +16176,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -17925,6 +18058,8 @@
   "dfabc4c20ab78d41": "Aucune licence ne correspond à cette recherche.",
   "a6f0345697704afa": "Chargement des mentions open source…",
   "b52370a0dcac31a2": "Rejouer l’aperçu de l’animation du panneau",
+  "980a4781bf602f39": "Nothing listed",
+  "3d50622824f3cdca": "Nothing declared",
   "1ecf552066a9867c": ["Envoyer ", ["signal"]],
   "7048eb1a797cac72": [
     "Envoyer ",
@@ -18225,6 +18360,27 @@
   "f8629709823c09c4": "Lancez-la dans un terminal quand vous êtes prêt à mettre à jour.",
   "1dab73615bc88ab3": ["Impossible de copier la commande de mise à jour de ", ["provider"]],
   "d756b352c0ab8b98": "Incompatible",
+  "4e14fc863290bbd9": [["reason"], " Update the plugin, then resume it."],
+  "83109902bad3f0a8": "Event delivery unknown",
+  "1b60460bcdcaf643": "The server has not reported how event delivery is going.",
+  "d9dd759572da1e46": "Receiving events",
+  "d31aac6ae48b495f": "Event delivery retrying",
+  "77145f7f269274f5": [
+    "Failed ",
+    ["failures"],
+    ": ",
+    ["reason"],
+    " It tries again shortly, or resume it now."
+  ],
+  "2e85fb2c3da39194": "An event could not be read.",
+  "b494a3505552c833": ["Failed ", ["failures"], "."],
+  "49a73a5bd5971061": "Event delivery stopped",
+  "014887be98057975": [
+    ["failure"],
+    " ",
+    ["reason"],
+    " Fix the problem, then resume it. No events are skipped."
+  ],
   "cefb1c0307768675": "Non pris en charge",
   "bd07ccc79ad985fc": "Prise en charge limitée",
   "99bf362c59c64097": [["status"], ", voir les détails"],
@@ -18582,7 +18738,30 @@
   "422555fc3d8132fd": "Alimentation externe",
   "964dfac8128e3c84": "Mode économie d’énergie",
   "d5042c871aa6729a": "Activé",
+  "9936601f204df83d": "Starts when first used.",
   "e42fd25c651cf773": "Désactivé",
+  "bd02e7f4e47c7e40": [
+    "Plugins are trusted local code, not a sandbox. Once enabled, this plugin runs as your user account on ",
+    ["environment"],
+    "'s machine, with the same access to its files, programs, and network. Only approve code you trust."
+  ],
+  "6e01cf7b232452ff": ["on ", ["environment"], "'s machine (this device)"],
+  "8bc51638800782f4": ["on ", ["environment"], "'s machine, not on this device"],
+  "f5842efb55fe4ed7": ["on ", ["environment"], "'s machine, which may not be this device"],
+  "d730daa62e1cf09c": [
+    "An absolute path ",
+    ["where"],
+    ". Adding reads its manifest and files; nothing runs until you approve it."
+  ],
+  "728701b11df6a6b1": ["Reconnect ", ["environment"], " to manage its plugins."],
+  "23a58446feed2b94": [
+    "Could not load the current plugins from ",
+    ["environment"],
+    ". Retry to manage them."
+  ],
+  "3cb57d1a946c5697": "Loading plugins…",
+  "71b9917af2a0a8f4": [["environment"], " does not support plugins. Update T3 Code there."],
+  "960c340e4677f8d1": "The plugin command failed. Try again.",
   "8d60a0a27c146cab": "Inactif",
   "2cca418a60f63106": "Actif",
   "e55b6868eba798d4": "Session",
@@ -18681,6 +18860,15 @@
   "2fb402f2177b704f": "Impossible de copier l’URL MCP",
   "98bf1d8f67015315": "Impossible de copier l’ID de trace",
   "5e7f506d8ccf54bb": "Redémarrage",
+  "76899eb382531a1c": [
+    "Failed ",
+    ["failures"],
+    ": ",
+    ["reason"],
+    " It starts again on next use after a short wait."
+  ],
+  "083fd689abed2705": "Stopped after repeated failures",
+  "33d5b75914574fc0": [["reason"], " Fix the problem, then resume it."],
   "5e0da5abb10c02b6": "Éteint",
   "9d9a2dbc8c0ad072": ["Mise à jour disponible : ", ["serverVersion"], " → ", ["clientVersion"]],
   "7f209eb6bb209579": "Routes",
@@ -18788,6 +18976,15 @@
   "0b55e124bf2b5da8": ["Test du filtre ", ["number"]],
   "19b2368587d9f9dc": ["Valeur du filtre ", ["number"]],
   "73bdcde8e15c5551": "Sélection indisponible",
+  "b514d4982b9baa8a": ["Reconnect ", ["label"], " to manage its plugins."],
+  "2af578de184e5280": "Could not load plugins",
+  "a7176246592abe76": "View only",
+  "abbdb336f8419774": "No plugins",
+  "c176a288b839086b": [
+    "Plugins are trusted local code that runs on ",
+    ["label"],
+    "'s machine. Add one from a directory there."
+  ],
   "6127c8cf5b30f592": "Tâche indisponible",
   "3061e50bc3dcb4ed": "Cette tâche a été supprimée ou appartient à un autre projet. Vérifiez votre filtre de projet.",
   "66afbc53d179fdf9": "Aucune tâche planifiée",
@@ -18821,6 +19018,30 @@
   "1c4e8f979f5fe1f0": "À l’écoute",
   "9eef6c4b1c023fee": ["Activer ", ["title"]],
   "8e922e5211799412": ["Actions pour ", ["title"]],
+  "2ad3ceed2f78d17e": "t3-notifier or @acme/t3-notifier",
+  "e990e77c26149ed6": ["Review ", ["title"]],
+  "978832cadbbfaee0": "Plugin removed",
+  "496055dfb115a62c": [["stateLabel"], " on ", ["label"], "."],
+  "f086ebd20fbfeb23": ["Approve these exact files to run this plugin on ", ["label"], "."],
+  "4db8722bc6cbfe33": "Its files changed since you approved it. Approve the new files to run it again.",
+  "7f5d09bc6e7089f2": ["This plugin is no longer installed on ", ["label"], "."],
+  "3061d9cd122a95fd": ["Could not load the current plugins from ", ["label"], ": ", ["message"]],
+  "0eaff39ddd09585f": "Loading plugin…",
+  "88d10f5f7d822ccd": "Plugin ID",
+  "9461528513ba8117": "Package",
+  "8662bb7ea4b1bc51": "Integrity",
+  "1ddc276cc88cb5f9": "Directory",
+  "4d15f46c70066ddd": "Digest",
+  "51b8ff262e7f5865": "Capabilities",
+  "b701edbb7949c4c6": "Contributes",
+  "9727e7b77a9d7880": "Event delivery",
+  "b18e3e588eda37c4": "Approved",
+  "46447f4be9add57c": "New version",
+  "3d505b9c30df37a2": "Downloaded",
+  "1fcb5bf4a2bf7dbc": "Plugins are not available",
+  "4a009e9c7b7e39b9": "Update T3 Code on the selected environments to manage plugins.",
+  "607045576d4a95cb": "Add plugin",
+  "7b8c2fee9f725d5e": "Install from npm",
   "8b56e0605e19e3dc": "Exécution planifiée",
   "f0d49fad92e40d2e": "Prompt envoyé à l’agent",
   "bb1b44f68d7576b1": "Exécution prévue à la fermeture de la fenêtre ; aucune exécution démarrée pour l’instant.",
@@ -18978,6 +19199,9 @@
   "a8fad08ceff4e04f": "Les tâches désactivées restent enregistrées mais ne s’exécutent pas.",
   "defe064067aaf23a": "Secret enregistré, saisissez une nouvelle valeur pour le remplacer",
   "baae238d32303934": "Non défini",
+  "3ec5fb24a1d31358": "Clear",
+  "b35f3e01cce70c76": "Reset",
+  "4eb369bdc08b8895": "Plugin",
   "7b421fa00833aeca": "Saisissez un nom.",
   "ee817488b5716bc0": "Saisissez le compte 1Password.",
   "75302d75e5939d6a": "Un fournisseur de secrets porte déjà ce nom.",
@@ -19028,6 +19252,92 @@
       "v": "v"
     },
     " ?"
+  ],
+  "17f36227eb829593": [
+    "Add a plugin directory on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "84bde583163f9396": "Plugin directory",
+  "2c6e3f745c5d89c8": "Add and review",
+  "fcf8ab66ea137675": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " downloads the package, checks it against the registry's checksum, and unpacks it. Review its files before approving it."
+  ],
+  "824d3e7344789074": "Package",
+  "c1847bba2542b2ec": "Version or tag",
+  "a8c1d15519ada81d": "Registry (optional)",
+  "15fad37048668996": "Download and review",
+  "765587d98ea9ef80": "None declared",
+  "d8aa838e6db31bbe": "Checking what is installed…",
+  "07635758ca4d74f0": "Not known: where it came from did not load",
+  "d68c439eebdaa1e8": "Checking where it came from…",
+  "cfc7c46ce842e5f8": "Unreadable",
+  "7f88415e419315f5": "Uses proposed APIs that may change between T3 Code versions.",
+  "819a1de7dd829e41": " (different files)",
+  "298ff7a5cf4e2568": "Unavailable",
+  "0a66e4c8b2e6bd3b": "Trusted local code",
+  "29f3067da3f66f6b": [
+    "I trust this code to run as my user on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "35e951019f79f442": [
+    "Could not load where this plugin came from: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "989ba7318419ec0c": "Approve and enable",
+  "6aae8ca25ebd3c77": "Updates",
+  "e297913b1aae5d3c": "Download update",
+  "8017fbc2b39b6a62": "Downloads that version next to the installed one and checks it. The installed version keeps running until you apply the update.",
+  "6cce19c49db3216a": " (the files already installed)",
+  "85e934af98c44890": [
+    "New: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "e36198f664d5175d": [
+    "No longer declared: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "032e7670ec8d8a89": [
+    "I trust version ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to run as my user on",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "70a449e515ae1ff8": "Discard update",
+  "567ea35679b943cb": "Apply update",
+  "1ebeb44db9b159b2": [
+    "Updated to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
   ],
   "0d5b3b39f92c04e4": "Supprimer le fournisseur",
   "7702fc857b2ebb7c": [
@@ -20544,6 +20854,8 @@
   "e0b808b15d869b20": "Résultats de recherche",
   "4afab85ec995a8cb": "Résultat actuel",
   "5933fca88a9e6e44": "Contexte",
+  "c74ca9f34b69dfb9": "The saved context is not available here.",
+  "55386518d785f65e": "None.",
   "a304b478ac9d5bd6": "Arrière-plan de la barre latérale",
   "93bcc448d9f131d0": "Contrôles de la barre latérale",
   "5351d8c32e601f49": "Sélection de la barre latérale",
@@ -21251,6 +21563,7 @@
   "bc8eac5a8919c85d": "Maintenance",
   "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "À propos",
+  "60b330d6c0b5f65c": "Plugins",
   "c9fdb65e43b1029c": "Voix",
   "b9bb3d505fb6423f": "Versions et tickets",
   "b5833e5aa46f8faa": "Partage et accès",
@@ -22869,6 +23182,7 @@
     }
   ],
   "3d9761e81798fcd8": "Reprendre",
+  "4a9550ea7f912b33": "Check files again",
   "8cebd63fc4c967d5": "Seule l’étape en échec est relancée ; ce qui s’est terminé avant est conservé.",
   "bc1e0a2a0f1e9552": "Vous attendent",
   "baafd874834e2074": "Aller à la décision",
@@ -22928,6 +23242,13 @@
   "eeb1387135b7fac1": "Délai dépassé en attendant la session authentifiée après l’amorçage.",
   "aee0d3fc14ca731a": "Saisissez un jeton d’appairage pour continuer.",
   "819c3ca502415a0b": "L’environnement local est désactivé.",
+  "0e7bb02560ce299f": "Waiting for the environment.",
+  "d064ad74044d3e24": "Plugin views are unavailable",
+  "42ca0e1cd0bd3d27": "This environment's T3 Code server cannot show plugin views.",
+  "428ae58b0ca6d5ab": [["title"], " is not available"],
+  "8012661be762f032": "Its plugin is disabled, removed, still loading, or changed since it was approved.",
+  "fc01d24a7de14dd7": [["title"], " could not load"],
+  "4b8ad8e203cc5ddc": "Loading the view.",
   "79183ccad52902e4": "Saisie du terminal",
   "44d5235a44eca3e1": "Historique du terminal",
   "b10c32722fb81062": ["Diapositive ", ["number"]],
@@ -23424,10 +23745,7 @@
   "d5955ff43dc976f4": "Fenêtres de fil détachées",
   "0419a86dcbff1088": "beta popout détacher flottante indépendante fil fenêtre",
   "1157f537c401b4c1": "Afficher les sous-agents",
-  "812a2837be6f89a7": "Ce fil n’a pas encore de sous-agents.",
-  "af78759c2937cec5": "Aucun sous-agent dans ce fil pour le moment.",
   "9a471246c0b75e69": "Sous-agents",
-  "87c43dba480dd8e0": "Suivez et ouvrez les sous-agents en cours pour ce fil.",
   "37369a29116b293b": "Retour aux sous-agents",
   "8d085c9ed0273724": "Arrêter tout le flux de travail",
   "e7f34f4a3a1ad8ad": "Arrêter le sous-agent",
@@ -23758,7 +24076,20 @@
   "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
   "6bfbb7478e35f0f6": "dictionnaire",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ]
 }

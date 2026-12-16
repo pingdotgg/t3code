@@ -47,6 +47,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
+  type OrchestrationV2TurnItem,
   type RunId,
   type ScopedThreadRef,
   type ServerSettings,
@@ -79,6 +80,7 @@ import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../../lib/layout";
+import { toolCallLines } from "@t3tools/client-runtime/work-log/item-detail";
 import {
   formatItemFullDetail,
   type ThreadFeedActivity,
@@ -89,7 +91,6 @@ import {
   isJsonToolText,
   threadReadTarget,
   toolArgumentLanguage,
-  toolCallLines,
   turnItemOutputImages,
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
@@ -850,6 +851,22 @@ function EdgeFade(props: { readonly color: string; readonly direction: "up" | "d
   );
 }
 
+/** The tool call a work row shows when expanded, or null when the row has no call lines. */
+function expandedWorkRowCall(
+  item: OrchestrationV2TurnItem,
+  isRead: boolean,
+): ReturnType<typeof toolCallLines> | null {
+  if (isRead) return null;
+  switch (item.type) {
+    case "command_execution":
+      return toolCallLines({ command: item.input });
+    case "dynamic_tool":
+      return toolCallLines({ args: item.input });
+    default:
+      return null;
+  }
+}
+
 function workLogRowKey(row: ThreadFeedActivity): string {
   return row.id;
 }
@@ -1220,16 +1237,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           : gt`Loading output…`;
   const isRead = toolGroupAction(row.workEntry) === "read";
   const shownItem = fetchedItem ?? row.projectedItem.item;
-  const call =
-    expanded && !isRead && shownItem.type === "command_execution"
-      ? toolCallLines({ command: shownItem.input })
-      : expanded && !isRead && shownItem.type === "dynamic_tool"
-        ? toolCallLines({ args: shownItem.input })
-        : expanded && shownItem.type === "file_search"
-          ? toolCallLines({ args: { pattern: shownItem.pattern } })
-          : expanded && shownItem.type === "web_search"
-            ? toolCallLines({ args: { query: shownItem.patterns?.join(", ") } })
-            : null;
+  const call = expanded ? expandedWorkRowCall(shownItem, isRead) : null;
   const failedExitCode =
     call && shownItem.type === "command_execution" && shownItem.exitCode
       ? shownItem.exitCode

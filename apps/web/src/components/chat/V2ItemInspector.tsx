@@ -19,6 +19,8 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ExternalLinkIcon } from "lucide-react";
+import { approvalResolutionDetail } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { pluginContextInspection } from "@t3tools/client-runtime/work-log/presentation";
 import { memo, type ReactNode, Suspense, use } from "react";
 
 import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
@@ -400,6 +402,8 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
     filePaths?.filePath != null && labelNamesFile(props.rowLabel ?? "", filePaths.filePath);
   const fileSearchFailure = item.type === "file_search" ? fileSearchFailureText(item) : null;
   const outputState = fetched.output;
+  const pluginContext = pluginContextInspection(item);
+  const approvalResolution = approvalResolutionDetail(item);
   return (
     <div className="space-y-2 text-xs" data-v2-item-inspector={item.type}>
       {item.type === "reasoning" && (item.text || outputState.pending || outputState.error) ? (
@@ -544,7 +548,23 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         </ul>
       ) : null}
 
-      {item.type === "dynamic_tool" ? (
+      {pluginContext ? (
+        <div className="space-y-2">
+          <p className="text-muted-foreground">
+            <T>
+              From <Var>{pluginContext.source}</Var>
+            </T>
+          </p>
+          {pluginContext.blocks.map((block) => (
+            <div key={JSON.stringify(block)}>
+              <p className="mb-1 text-3xs font-medium tracking-wide uppercase text-muted-foreground">
+                {block.label}
+              </p>
+              <StructuredValue value={block.text} />
+            </div>
+          ))}
+        </div>
+      ) : item.type === "dynamic_tool" ? (
         <ToolCallBody
           tool={item}
           args={item.input}
@@ -554,6 +574,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
 
       {item.type === "approval_request" ? <StructuredValue value={item.prompt} /> : null}
+      {approvalResolution ? <p className="text-muted-foreground">{approvalResolution}</p> : null}
       {item.type === "user_input_request" ? (
         <StructuredValue
           value={item.questions

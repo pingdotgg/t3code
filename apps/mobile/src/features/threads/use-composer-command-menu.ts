@@ -1,11 +1,13 @@
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import * as Dialog from "../../components/ui/Dialog";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ServerProvider,
-  ThreadId,
-  ThreadPullRequestLink,
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type PluginAction,
+  type ProjectId,
+  type ServerProvider,
+  type ThreadId,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import {
   type ComposerEnvironmentCandidate,
@@ -65,7 +67,7 @@ import {
 import { useAtomRefresh } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { mSource, msg, useGT, useMessages } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
@@ -74,6 +76,16 @@ import {
   useComposerPullRequestSearch,
   useThreadSearch,
 } from "../../state/queries";
+import { useEnvironmentScope } from "../../state/session";
+import {
+  canRunPluginActionsNow,
+  runPluginAction,
+  usePluginActions,
+} from "../../state/plugin-actions";
+import {
+  type PluginActionContext,
+  pluginActionsAt,
+} from "@t3tools/client-runtime/state/pluginActions";
 import type { ModelOption } from "../../lib/modelOptions";
 import type { MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
@@ -263,6 +275,32 @@ export function resolveComposerCommandSelection(input: {
   return replaceTextRange(draftMessage, trigger.rangeStart, trigger.rangeEnd, replacement);
 }
 
+/**
+ * Slash entries for the plugin actions matching `query` (lowercase) by name or title.
+ * They run when picked, so they are offered anywhere in the message.
+ */
+export function buildPluginActionSlashItems(
+  actions: ReadonlyArray<PluginAction>,
+  query: string,
+  context: PluginActionContext,
+): ComposerCommandItem[] {
+  return pluginActionsAt(actions, "composer-slash", context)
+    .filter(
+      // Names are lowercase today, but the wire accepts any string from a newer server.
+      ({ action }) =>
+        action.name.toLowerCase().includes(query) || action.title.toLowerCase().includes(query),
+    )
+    .map(({ action, target }) => ({
+      id: `plugin-action:${action.id}`,
+      type: "plugin-action" as const,
+      action,
+      target,
+      label: `/${action.name}`,
+      description: `${action.title} · ${action.pluginName}`,
+    }));
+}
+
+/** Shared autocomplete for thread composers and unsent new-task drafts. */
 export function useComposerCommandMenu({
   draftMessage,
   ownerKey,
@@ -272,6 +310,7 @@ export function useComposerCommandMenu({
   environments = EMPTY_ENVIRONMENTS,
   linkedEnvironments = NO_LINKED_ENVIRONMENTS,
   currentThreadId = null,
+  projectId,
   projectCwd,
   pullRequestProjectId = null,
   pullRequestRepository = null,
@@ -298,6 +337,8 @@ export function useComposerCommandMenu({
   /** The machines `environmentId` links to, by name, whose threads the picker also offers. */
   readonly linkedEnvironments?: ReadonlyMap<EnvironmentId, string>;
   readonly currentThreadId?: ThreadId | null;
+  /** The project plugin actions with a project target run on; required so no composer drops them. */
+  readonly projectId: ProjectId | null;
   readonly projectCwd: string | null;
   readonly pullRequestProjectId?: ProjectId | null;
   readonly pullRequestRepository?: string | null;
@@ -334,6 +375,7 @@ export function useComposerCommandMenu({
   });
   const setSelection = (next: ComposerEditorSelection) =>
     setLocalSelection({ ownerKey, start: next.start, end: next.end });
+  const pluginActionRunningRef = useRef(false);
 
   const skills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, projectCwd)
@@ -388,6 +430,9 @@ export function useComposerCommandMenu({
     query: trigger?.kind === "pull-request" ? trigger.query : null,
   });
 
+  const pluginActions = usePluginActions(environmentId);
+  // Running a plugin action needs `orchestration:operate`.
+  const canRunPluginActions = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const items = ((): ComposerCommandItem[] => {
     if (!trigger) return [];
 
@@ -453,7 +498,16 @@ export function useComposerCommandMenu({
           description: skill.shortDescription ?? skill.description ?? "",
         }));
 
-      return dedupeSlashMenuItems([...commandItems, ...skillItems]);
+      return dedupeSlashMenuItems([
+        ...commandItems,
+        ...skillItems,
+        ...(canRunPluginActions
+          ? buildPluginActionSlashItems(pluginActions, q, {
+              threadId: currentThreadId,
+              projectId,
+            })
+          : []),
+      ]);
     }
 
     if (trigger.kind === "skill") {
@@ -589,6 +643,22 @@ export function useComposerCommandMenu({
     return [];
   })();
 
+  const liveSelection = {
+    draftMessage,
+    trigger,
+    items,
+    canRunPluginActions,
+    environmentId,
+    ownerKey,
+    currentThreadId,
+    projectId,
+  };
+  const liveSelectionRef = useRef(liveSelection);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed composer ownership to asynchronous native menu callbacks
+  useLayoutEffect(() => {
+    liveSelectionRef.current = liveSelection;
+  });
+
   const onSelect = (item: ComposerCommandItem, live?: ComposerDraftInsertion) => {
     if (!trigger) return;
     const text = live?.text ?? draftMessage;
@@ -713,6 +783,48 @@ export function useComposerCommandMenu({
       return;
     }
 
+    if (item.type === "plugin-action") {
+      const current = liveSelectionRef.current;
+      const liveTrigger = current.trigger;
+      const offered = current.items.find(
+        (candidate) => candidate.id === item.id && candidate.type === "plugin-action",
+      );
+      // An old menu may outlive its draft, target, permission, or plugin generation.
+      if (
+        current.environmentId === null ||
+        current.environmentId !== environmentId ||
+        current.ownerKey !== ownerKey ||
+        current.currentThreadId !== currentThreadId ||
+        current.projectId !== projectId ||
+        !current.canRunPluginActions ||
+        !canRunPluginActionsNow(current.environmentId) ||
+        trigger.kind !== "slash-command" ||
+        liveTrigger?.kind !== "slash-command" ||
+        liveTrigger.rangeStart !== trigger.rangeStart ||
+        liveTrigger.rangeEnd !== trigger.rangeEnd ||
+        liveTrigger.query !== trigger.query ||
+        offered?.type !== "plugin-action"
+      )
+        return;
+      if (pluginActionRunningRef.current) return;
+      pluginActionRunningRef.current = true;
+      const cleared = replaceTextRange(
+        current.draftMessage,
+        liveTrigger.rangeStart,
+        liveTrigger.rangeEnd,
+        "",
+      );
+      setSelection({ start: cleared.cursor, end: cleared.cursor });
+      onChangeDraftMessage(cleared.text);
+      void runPluginAction({
+        environmentId: current.environmentId,
+        action: offered.action,
+        target: offered.target,
+      }).finally(() => {
+        pluginActionRunningRef.current = false;
+      });
+      return;
+    }
     const clearTriggerThen = (action: () => void) => {
       const cleared = replaceTextRange(text, active.rangeStart, active.rangeEnd, "");
       setSelection({ start: cleared.cursor, end: cleared.cursor });

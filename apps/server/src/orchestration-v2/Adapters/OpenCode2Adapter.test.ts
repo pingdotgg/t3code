@@ -2708,6 +2708,44 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("registers T3 MCP on an external OpenCode server bound to loopback", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcp.set({
+        environmentId: EnvironmentId.make("environment:opencode2-adapter"),
+        threadId,
+        providerSessionId: "mcp:opencode2-adapter",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer thread-credential",
+        browserToolsAvailable: false,
+      });
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      const { thread } = yield* openResumed(
+        [
+          out("mcp.add", {
+            server: "t3-code-c26f2f1fb6fbbcc2",
+            "location[directory]": WORK,
+            config: {
+              type: "remote",
+              url: "http://127.0.0.1:3773/mcp",
+              headers: { Authorization: "Bearer thread-credential" },
+              oauth: false,
+            },
+          }),
+          reply("mcp.add", null),
+          ...promptSeq(),
+          execOk(),
+          ...req("mcp.remove", { server: "t3-code-c26f2f1fb6fbbcc2", "location[directory]": WORK }),
+        ],
+        { external: true, serverUrl: "http://127.0.0.1:4096" },
+      );
+      const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("250 millis");
+      assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+    }),
+  );
+
   it.effect(
     "re-registers T3 MCP each turn, drops instructions on failure, and names servers within limits",
     () =>

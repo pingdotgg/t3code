@@ -20,7 +20,7 @@ import {
 import {
   PersistentThreadTerminalDrawer,
   type PersistentTerminalLaunchContext,
-} from "../PersistentThreadTerminals";
+} from "~/components/PersistentThreadTerminals";
 
 interface ChatTerminalDrawersProps {
   readonly activeThreadKey: string | null;

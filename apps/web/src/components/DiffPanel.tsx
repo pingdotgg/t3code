@@ -12,8 +12,8 @@ import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/s
 import {
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
   type ReviewBranchCommitsResult,
-  type ScopedThreadRef,
   type RunId,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
   ArrowRightIcon,
@@ -30,7 +30,15 @@ import {
   ChevronsUpDownIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { memo, type MouseEvent, useContext, useEffect, useRef, useState } from "react";
+import {
+  memo,
+  type MouseEvent,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "./diffs/useCodeViewScrollRestore";
 import { useFilesystemReadAccess } from "~/state/filesystem";
@@ -59,8 +67,8 @@ import {
   selectThreadDiffPanelSelection,
   useDiffPanelSessionStore,
   useDiffPanelStore,
-} from "../diffPanelStore";
-import { useLocalStorage } from "../hooks/useLocalStorage";
+} from "~/diffPanelStore";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -91,10 +99,13 @@ import {
   useQuietThreadVisibleTurnItems,
   useQuietThreadProjection,
 } from "../state/entities";
+import { observeIntersection } from "~/lib/observeIntersection";
 import { useClientSettings, updateClientSettings } from "../hooks/useSettings";
 import { formatRelativeTimeLabel, formatShortTimestamp } from "../timestampFormat";
 import { DiffFilePathCopyButton } from "./DiffFilePathCopyButton";
-import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./DiffPanelShell";
+import { DiffPanelLoadingState } from "./diffs/DiffLoadingState";
+import type { DiffPanelMode } from "./DiffPanelShell";
+import { usePanelHost } from "~/panels/panelHost";
 import { useDiffWorkerPool, useDiffWorkerPoolReady } from "./DiffWorkerPoolProvider";
 import { DiffStatLabel } from "./chat/DiffStatLabel";
 import { AnnotatableCodeView, type AnnotatableCodeViewHandle } from "./diffs/AnnotatableCodeView";
@@ -113,7 +124,7 @@ import {
   ComboboxList,
   ComboboxPopup,
   ComboboxTrigger,
-} from "./ui/combobox";
+} from "~/components/ui/combobox";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -136,7 +147,6 @@ import { vcsEnvironment } from "../state/vcs";
 import { buildBaseRefChoices, filterBaseRefChoices } from "../lib/baseRefChoices";
 import { createGitDiffFileContentsLoader } from "../lib/diffFileContents";
 
-import { observeIntersection } from "~/lib/observeIntersection";
 import { useReviewFilePatches } from "./diffs/useReviewFilePatches";
 import { DiffFileLoadingBoundary } from "./diffs/DiffFileLoadingBoundary";
 import { DiffFileStatus } from "./diffs/DiffFileStatus";
@@ -149,7 +159,7 @@ import {
   turnDiffSections,
   type TurnDiffSection,
 } from "@t3tools/client-runtime/state/thread-repositories";
-import { useOpenLink } from "../browser/useOpenLink";
+import { useOpenLink } from "~/browser/useOpenLink";
 
 type DiffThemeType = "light" | "dark";
 const AUTOMATIC_BASE_REF = "__automatic_base_ref__";
@@ -270,6 +280,33 @@ function useRetainedScopedValue<T>(
   return retain && scopeKey !== null && retained?.scopeKey === scopeKey ? retained.value : null;
 }
 
+export default function DiffSidePanel() {
+  const { threadRef, composerDraftTarget, workspaceMutationId, visible } = usePanelHost();
+  return (
+    <DiffPanel
+      mode="embedded"
+      threadRef={threadRef}
+      composerDraftTarget={composerDraftTarget}
+      workspaceMutationId={workspaceMutationId}
+      visible={visible}
+    />
+  );
+}
+
+function DiffSidePanelFrame({ header, children }: { header: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex h-full min-w-0 flex-col bg-background w-full">
+      <div
+        className="flex items-center justify-between gap-2 px-2 h-10 min-h-10 shrink-0 border-b border-border/60 bg-background in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-transparent"
+        data-surface-subheader
+      >
+        {header}
+      </div>
+      {children}
+    </div>
+  );
+}
+
 interface DiffPanelProps {
   mode?: DiffPanelMode;
   /**
@@ -282,8 +319,7 @@ interface DiffPanelProps {
   visible: boolean;
 }
 
-export default function DiffPanel({
-  mode = "inline",
+function DiffPanel({
   threadRef,
   composerDraftTarget,
   workspaceMutationId,
@@ -1892,7 +1928,7 @@ export default function DiffPanel({
   );
 
   return (
-    <DiffPanelShell mode={mode} header={headerRow}>
+    <DiffSidePanelFrame header={headerRow}>
       {!activeThread ? (
         <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">
           <T>Select a thread to inspect turn diffs.</T>
@@ -2145,6 +2181,6 @@ export default function DiffPanel({
           </div>
         </>
       )}
-    </DiffPanelShell>
+    </DiffSidePanelFrame>
   );
 }

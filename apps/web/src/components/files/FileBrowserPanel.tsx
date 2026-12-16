@@ -19,7 +19,6 @@ import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
 import { toastManager } from "~/components/ui/toast";
-import { useComposerHandleContext } from "~/composerHandleContext";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
@@ -55,7 +54,10 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
+export type AddToChatResult = "inserted" | "no-composer" | "not-ready" | "dropped";
+
 interface FileBrowserPanelProps {
+  addToChat: (text: string) => AddToChatResult;
   environmentId: EnvironmentId;
   cwd: string;
   projectName: string;
@@ -182,6 +184,7 @@ export default function FileBrowserPanel({
   onOpenFilePreview,
   onRefreshSelectedFile,
   workspaceMutationId,
+  addToChat,
   hostFolder = false,
   answersPanelFind = false,
 }: FileBrowserPanelProps) {
@@ -190,7 +193,6 @@ export default function FileBrowserPanel({
   const gt = useGT();
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
-  const composerRef = useComposerHandleContext();
   const fileContextMenu = useFileContextMenu(environmentId);
   const downloadFile = useFileDownload(environmentId);
   const {
@@ -304,8 +306,8 @@ export default function FileBrowserPanel({
           return;
         }
         if (clicked === "add-to-chat") {
-          const composer = composerRef?.current;
-          if (!composer) {
+          const result = addToChat(`${mention} `);
+          if (result === "no-composer") {
             toastManager.add({
               type: "error",
               title: gt`Unable to add to chat`,
@@ -313,8 +315,7 @@ export default function FileBrowserPanel({
             });
             return;
           }
-          const inserted = composer.insertTextAtEnd(`${mention} `, { ensureLeadingBoundary: true });
-          if (!inserted) {
+          if (result === "not-ready") {
             toastManager.add({
               type: "error",
               title: gt`Unable to add to chat`,

@@ -86,6 +86,7 @@ import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 
 import {
   isProviderNativeImageAttachment,
@@ -443,6 +444,15 @@ interface PendingRequest {
 }
 
 const rule = (action: string, effect: Rule["effect"]): Rule => ({ action, resource: "*", effect });
+
+/** An external server on this machine's loopback can still reach T3's MCP endpoint. */
+const isLoopbackServerUrl = (url: string): boolean => {
+  try {
+    return isLocalLoopbackHost(new NodeURL.URL(url).hostname);
+  } catch {
+    return false;
+  }
+};
 
 /** OpenCode names tools `<server>_<tool>` and models reject names over 64 chars; a short hashed
  * server name leaves room for the longest T3 tool name. */
@@ -4877,9 +4887,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
       const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
       const name = yield* mcpServerNameFor(turnInput.threadId);
-      // An external server may not reach T3's MCP endpoint, as with 1.x.
+      // An external server elsewhere may not reach T3's MCP endpoint, as with 1.x.
+      // One on loopback is local by definition, so it gets the server like an owned one.
+      const externalIsRemote = connection.external && !isLoopbackServerUrl(connection.url);
       const wanted =
-        mcpSession === undefined || connection.external
+        mcpSession === undefined || externalIsRemote
           ? undefined
           : { name, directory, credential: mcpSession.authorizationHeader };
       if (

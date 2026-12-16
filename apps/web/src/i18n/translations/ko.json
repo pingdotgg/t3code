@@ -2610,6 +2610,14 @@
   "a9406cb603a18154": "첨부된 이미지",
   "d18a37db2d462005": ["파일: ", ["name"]],
   "27a6b1d0f7d6626c": "새 스레드",
+  "df60e09883711a21": "The view's environment could not take the call.",
+  "b2ac766304da6808": "The answer is nested too deeply.",
+  "40945bcbca39bbc5": "The answer is not JSON.",
+  "b68adf7bb38549f3": "The answer is too large.",
+  "f2e69d56551e52ec": "The error is too large.",
+  "3b5eba203082211a": "Too many calls are in flight.",
+  "cefcd9061a1be3c1": "Too many messages; try again shortly.",
+  "05e2efb2f33a6662": "The call was cancelled.",
   "65a50986c7272583": "읽기 전용",
   "9de35f14a75f98a8": "내가 제어 중",
   "643c9b87c32198a6": "에이전트가 제어 중",
@@ -3172,6 +3180,9 @@
   ],
   "f5655e9e3559a718": "작업 중",
   "8f87dd57633cf866": "승인 필요",
+  "eb27221318880dca": "Review its files and capabilities to approve it. Nothing runs until then.",
+  "bcfa55dda06b6d53": "Changed since approval",
+  "cfe6e9eefade8d36": "Files in its directory changed after you approved it, so it was stopped. Review the new files to run it again.",
   "775c4a4f12684201": "입력 필요",
   "0a85b907cb9dc873": "완료",
   "7648cd8201317d85": "실패",
@@ -5631,6 +5642,8 @@
   "db8f903a7fe7f4bc": "해당 확장 패키지가 명시된 라이선스와 일치하지 않습니다.",
   "1e04834c2ea257b5": "해당 확장의 색 테마 중 일부를 안전하게 가져올 수 없습니다.",
   "c6b2ce032370ce8d": "해당 확장에는 호환되는 색 테마가 없습니다.",
+  "95534c03084d6083": "This connection cannot run plugin actions.",
+  "cfc0dbd275304fdf": "The plugin action failed.",
   "e6923dd37872e51a": "회색",
   "f49d6ba6c406a5f7": "빨간색",
   "0785d19a6f4077ec": "주황색",
@@ -6197,9 +6210,40 @@
   "c3d067503b300cdb": "제안",
   "ecba5df38e97ffdd": "프로젝트",
   "5c9546c1890c92e4": "설정",
+  "0a03aee5a90c3c98": "Events",
+  "5302145b72c3d90f": "Finished runs",
+  "9c2e917391671ff7": "Each run's outcome with its thread's title and IDs; never message contents. Delivered in order, at least once.",
+  "cd6de180d26353b4": ["From ", ["plugin"]],
+  "d1a36a86b5f797d3": "Enter an npm package name, such as t3-notifier or @acme/t3-notifier.",
+  "49d78e87f591c1b3": "The registry URL is too long.",
+  "a6234524c57a1b34": "T3 Code stops the plugin, forgets your approval, and deletes its saved settings and storage.",
+  "409b45a030253875": [
+    ["forgets"],
+    " It also deletes the copy of ",
+    ["package"],
+    " it downloaded to ",
+    ["label"],
+    "'s machine."
+  ],
+  "58b52f661864b95f": [["forgets"], " Its directory stays on ", ["label"], "'s machine."],
+  "664b66b46e7c884e": [
+    ["forgets"],
+    " A plugin added from a directory keeps it; one downloaded from npm has its copy deleted from ",
+    ["label"],
+    "'s machine."
+  ],
+  "5965c28381c509d7": [["source"], " · Download ready to review"],
+  "3165c451f509d64d": [["source"], " · Update ", ["version"], " ready to review"],
+  "4fe8634efd59c21d": "Unknown state",
+  "86665b89ccf77667": "The server reported a plugin state this app does not recognize. Update the app.",
   "12f9d264060c664a": "메시지 내",
   "f201ccf0028e4ba8": "디렉터리",
   "21909c9df33e218b": "작업",
+  "d98a24f70a7963e4": "Tools for agents",
+  "8a3b77f5ea3eb3f7": "Views",
+  "104149b3184e2281": "Side panel on web and desktop",
+  "60c8f60bf6f7aff6": "Declares views. Their titles show here while the plugin is enabled.",
+  "b821633da0c69265": "Declares no views it can show.",
   "3ec25100b0f3be83": "최근 스레드",
   "44f7c61f6dae5296": "명령, 프로젝트, 스레드 검색...",
   "12e3af154119250d": "프로젝트 경로 입력(예: ~/projects/my-app)",
@@ -7234,15 +7278,19 @@
   "bd64f274f3a7c225": "브라우저 미리 보기는 T3 Code 데스크톱 앱에서만 사용할 수 있습니다.",
   "0391227db64b87f9": "터미널은 프로젝트 스레드에서만 사용할 수 있습니다.",
   "102c7f0fb471514a": "파일은 프로젝트가 열려 있을 때만 사용할 수 있습니다.",
+  "5ca10a84463884eb": "Plugin view",
+  "87aa4985666275f1": "Available when an enabled plugin offers a view.",
+  "8ce36bc807554cec": "Plugin views appear when an enabled plugin in this environment offers one.",
   "f50dec606ae09c8d": "변경 사항은 Git 저장소의 서버 스레드에서만 사용할 수 있습니다.",
   "8bd90cda18ebade3": "이 스레드의 브랜치에 아직 풀 리퀘스트가 없습니다.",
-  "a6eca6c52b605d23": "이 스레드에 연결된 항목이 없습니다.",
+  "a9d38099daec27d0": "Loading pull request",
+  "3e8ddc807f44312c": "No linked pull requests available.",
+  "a84a09e462b103ea": "No linked pull requests are available for this thread.",
   "7c0ef22b4d86d3b2": "기기는 스레드에서만 사용할 수 있습니다.",
   "55c60f20f43cc38d": "데스크톱 앱에서만 사용할 수 있습니다.",
   "867cd06c54968cc5": "프로젝트가 열려 있을 때 사용할 수 있습니다.",
   "087a6522627d7159": "Git 저장소에서 사용할 수 있습니다.",
   "73b40c54f292b3df": "이 브랜치에 아직 풀 리퀘스트가 없습니다.",
-  "e5fd2e5bc474f6f6": "연결된 항목이 없습니다.",
   "386a6a7a91f8971f": "스레드에서 사용할 수 있습니다.",
   "a431afada3e32d25": "첫 메시지 후에 사용할 수 있습니다.",
   "e16e8202786b7d0a": "탭 음소거 해제",
@@ -7253,8 +7301,6 @@
   "40fbe6a49d8e0c2b": "변경 사항",
   "3b14d39c5094189f": "연결된 항목",
   "1764defd1d3b1deb": "기기",
-  "c3117cc485d775d5": "iOS 시뮬레이터나 Android 에뮬레이터를 봅니다.",
-  "e00d3a5841d2ccdc": "이 스레드가 계속 작업하는 동안 곁가지 질문을 하세요.",
   "39727ba5f67a4a40": [["label"], "의 스레드"],
   "f95dc5670367329e": "승인 필요",
   "89d8a5ccb300286d": "입력 필요",
@@ -7821,7 +7867,15 @@
       "plural",
       {
         "other": [
-          ["term", "select", { "cr": "변경 요청", "mr": "병합 요청", "other": "풀 리퀘스트" }],
+          [
+            "term",
+            "select",
+            {
+              "cr": "변경 요청",
+              "mr": "병합 요청",
+              "other": "풀 리퀘스트"
+            }
+          ],
           " ",
           ["count"],
           "개"
@@ -9308,6 +9362,37 @@
   "68e178d0ad5e4929": "화살표",
   "6d4a636057dee7f2": "텍스트 라벨 추가 (T)",
   "9af41779502534ed": "텍스트",
+  "2b59298cb771cc8a": "Secret, kept on the server",
+  "a2d82a44ef0345e4": "On or off",
+  "b3f641a942820a5b": "Number",
+  "fc805a025dc72377": "Choice",
+  "07715ea9ee285970": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " plugin"],
+        "other": [["count"], " plugins"]
+      }
+    ]
+  ],
+  "42dda6495686f82c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " action"],
+        "other": [["count"], " actions"]
+      }
+    ]
+  ],
+  "b78033e79a3124e1": [
+    "Not offered: this environment's action limit left out ",
+    ["plugins"],
+    " with ",
+    ["actions"],
+    ", including this one. Disable another plugin with actions to make room."
+  ],
   "ab278e51c22e201a": "획 지우기 (E)",
   "39aaa5d9fd739713": "지우기",
   "ad422c0ee1a91555": "획 색상",
@@ -9871,6 +9956,10 @@
       "v": "v"
     }
   ],
+  "6714752b34a80eb8": ["From the ", ["name"], " plugin."],
+  "0390ec9788c9120c": ["From a ", ["name"], " extension. It can lag a session change."],
+  "95423d24767a9272": ["From ", ["name"], ". It can lag a session change."],
+  "2b288b0d12506e5c": ["Thread status: ", ["status"]],
   "6cfcdea92cfd773f": "버전 관리",
   "913eaa8bec3d6292": "블록을 집으려면 Space 또는 Enter를 누르세요. 화살표 키로 옮기고, Space 또는 Enter로 놓고, Escape로 취소합니다.",
   "aef65e1ba59f67a4": [["item"], "을(를) 집었습니다."],
@@ -9904,6 +9993,7 @@
   "6db1a671fe0d556c": "머신 부하",
   "a249c54a2e2de3b4": "CPU",
   "15166c1be00d83be": "사용할 수 없음",
+  "fc6396ff0390d67f": "The plugin directory could not be read.",
   "9086c514bf648d6b": ["CPU ", ["count"], "개"],
   "84abaaf04253aea5": "작업이 여유 CPU나 디스크를 기다리고 있어 에이전트가 느리게 실행됩니다.",
   "74e11fa4858279e7": "메모리",
@@ -11175,6 +11265,7 @@
   "a96f5ab812199261": "오프라인 상태인 것 같습니다.",
   "8085d385a04ac120": "T3 Connect 없이 저장됨",
   "3f8d665962f5a2a4": "추가되지 않음",
+  "f1290a6e9ccd864c": "No reason was recorded.",
   "129078f5268de503": "릴레이 온라인",
   "05ef30f104d234b1": "릴레이 오프라인",
   "d0ffdce542456c62": "릴레이 상태 확인 중…",
@@ -12636,6 +12727,8 @@
   "7f5a37821edc1814": "허용됨",
   "86a2917f997a6e61": "허용",
   "7293917d0331ceb3": "권한을 확인할 수 없습니다. 자동으로 다시 시도합니다.",
+  "245ec097b84c62eb": "Choose an option",
+  "84ae69a515de73c6": "Saved. Enter a new value to replace it.",
   "7bf72c5da65c0021": "주석 음성 입력을 업데이트할 수 없습니다",
   "78c2fb198de6b9b1": "탐색",
   "7a48cfcf7874524b": "뒤로",
@@ -12858,9 +12951,15 @@
   "3e42814d5a07cf27": "연결",
   "2fa87a620c5db1e0": "풀 리퀘스트 연결",
   "d623762e04508b76": [
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " 님이 ",
-    { "i": 2, "v": "v" },
+    {
+      "i": 2,
+      "v": "v"
+    },
     "(으)로 병합하려고 합니다"
   ],
   "0c29d9cc83d6b7a4": "관리자 액세스를 저장할 수 없습니다",
@@ -14402,7 +14501,14 @@
   "90084d8fffa782d8": "내가 연결함",
   "d7ed527e069220cf": "이 스레드에서 생성됨",
   "8f6d43742110dd63": "에이전트가 연결함",
-  "a3d03da7c8b9912e": [{ "i": 1, "v": "v" }, " ", "연결됨"],
+  "a3d03da7c8b9912e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "연결됨"
+  ],
   "3b86a20ad2f01d95": "스택에서 발견됨",
   "edd5611a96a67013": "무시됨",
   "3d6039f3e56f6448": "호스트 상태 대기 중",
@@ -14434,8 +14540,24 @@
   "4b45e056cfaefaf6": "스레드에서 제외",
   "5f029a6440de2840": "연결된 항목을 사용할 수 없음",
   "f4c3f09d10b451b3": "스레드의 환경을 사용할 수 없습니다.",
-  "d2645d42c8609ac7": [["count", "plural", { "other": [["count"], "개 연결됨"] }]],
-  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], "개 열림"] }]],
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 연결됨"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 열림"]
+      }
+    ]
+  ],
   "106c1bf3308a8c33": "지켜보는 중: 검사가 끝나거나, 누군가 댓글을 달거나, 브랜치가 충돌하면 에이전트가 깨어납니다",
   "15a560968264b0ed": "열기",
   "a4e0e1e0bad3dcd8": "연결된 풀 리퀘스트 없음",
@@ -15079,7 +15201,15 @@
   "e05df18a60c4310e": "공유 정책",
   "1a242d5421628927": "구독한 간격이 도래한 후 백그라운드 작업 실행 여부를 제어합니다.",
   "77fdf9a4e5c0285d": "백그라운드에서 원격 브랜치 상태를 새로 고칩니다.",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "초" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "초"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "제공자 상태 확인 간격",
   "bae66b38e31db722": "제공자 사용 가능 여부, 버전, 인증 상태를 새로 고칩니다. 모델 카탈로그 업데이트는 제공자 업데이트 확인을 따릅니다.",
   "4105164e21ea3baf": "호스트 전원 모니터",
@@ -16873,6 +17003,8 @@
   "dfabc4c20ab78d41": "검색과 일치하는 라이선스가 없습니다.",
   "a6f0345697704afa": "오픈 소스 고지 불러오는 중…",
   "b52370a0dcac31a2": "패널 애니메이션 미리 보기 다시 재생",
+  "980a4781bf602f39": "Nothing listed",
+  "3d50622824f3cdca": "Nothing declared",
   "1ecf552066a9867c": [["signal"], " 보내기"],
   "7048eb1a797cac72": [
     {
@@ -17170,6 +17302,27 @@
   "f8629709823c09c4": "업데이트할 준비가 되면 터미널에서 실행하세요.",
   "1dab73615bc88ab3": [["provider"], " 업데이트 명령을 복사할 수 없습니다"],
   "d756b352c0ab8b98": "호환되지 않음",
+  "4e14fc863290bbd9": [["reason"], " Update the plugin, then resume it."],
+  "83109902bad3f0a8": "Event delivery unknown",
+  "1b60460bcdcaf643": "The server has not reported how event delivery is going.",
+  "d9dd759572da1e46": "Receiving events",
+  "d31aac6ae48b495f": "Event delivery retrying",
+  "77145f7f269274f5": [
+    "Failed ",
+    ["failures"],
+    ": ",
+    ["reason"],
+    " It tries again shortly, or resume it now."
+  ],
+  "2e85fb2c3da39194": "An event could not be read.",
+  "b494a3505552c833": ["Failed ", ["failures"], "."],
+  "49a73a5bd5971061": "Event delivery stopped",
+  "014887be98057975": [
+    ["failure"],
+    " ",
+    ["reason"],
+    " Fix the problem, then resume it. No events are skipped."
+  ],
   "cefb1c0307768675": "지원되지 않음",
   "bd07ccc79ad985fc": "제한적 지원",
   "99bf362c59c64097": [["status"], ", 세부 정보 보기"],
@@ -17492,7 +17645,30 @@
   "422555fc3d8132fd": "외부 전원",
   "964dfac8128e3c84": "저전력 모드",
   "d5042c871aa6729a": "사용",
+  "9936601f204df83d": "Starts when first used.",
   "e42fd25c651cf773": "사용 안 함",
+  "bd02e7f4e47c7e40": [
+    "Plugins are trusted local code, not a sandbox. Once enabled, this plugin runs as your user account on ",
+    ["environment"],
+    "'s machine, with the same access to its files, programs, and network. Only approve code you trust."
+  ],
+  "6e01cf7b232452ff": ["on ", ["environment"], "'s machine (this device)"],
+  "8bc51638800782f4": ["on ", ["environment"], "'s machine, not on this device"],
+  "f5842efb55fe4ed7": ["on ", ["environment"], "'s machine, which may not be this device"],
+  "d730daa62e1cf09c": [
+    "An absolute path ",
+    ["where"],
+    ". Adding reads its manifest and files; nothing runs until you approve it."
+  ],
+  "728701b11df6a6b1": ["Reconnect ", ["environment"], " to manage its plugins."],
+  "23a58446feed2b94": [
+    "Could not load the current plugins from ",
+    ["environment"],
+    ". Retry to manage them."
+  ],
+  "3cb57d1a946c5697": "Loading plugins…",
+  "71b9917af2a0a8f4": [["environment"], " does not support plugins. Update T3 Code there."],
+  "960c340e4677f8d1": "The plugin command failed. Try again.",
   "8d60a0a27c146cab": "유휴",
   "2cca418a60f63106": "활성",
   "e55b6868eba798d4": "세션",
@@ -17588,6 +17764,15 @@
   "2fb402f2177b704f": "MCP URL을 복사할 수 없습니다",
   "98bf1d8f67015315": "추적 ID를 복사할 수 없습니다",
   "5e7f506d8ccf54bb": "다시 시작 중",
+  "76899eb382531a1c": [
+    "Failed ",
+    ["failures"],
+    ": ",
+    ["reason"],
+    " It starts again on next use after a short wait."
+  ],
+  "083fd689abed2705": "Stopped after repeated failures",
+  "33d5b75914574fc0": [["reason"], " Fix the problem, then resume it."],
   "5e0da5abb10c02b6": "꺼짐",
   "9d9a2dbc8c0ad072": ["업데이트 가능: ", ["serverVersion"], " → ", ["clientVersion"]],
   "7f209eb6bb209579": "경로",
@@ -17691,6 +17876,15 @@
   "0b55e124bf2b5da8": ["필터 ", ["number"], " 테스트"],
   "19b2368587d9f9dc": ["필터 ", ["number"], " 값"],
   "73bdcde8e15c5551": "사용할 수 없는 선택",
+  "b514d4982b9baa8a": ["Reconnect ", ["label"], " to manage its plugins."],
+  "2af578de184e5280": "Could not load plugins",
+  "a7176246592abe76": "View only",
+  "abbdb336f8419774": "No plugins",
+  "c176a288b839086b": [
+    "Plugins are trusted local code that runs on ",
+    ["label"],
+    "'s machine. Add one from a directory there."
+  ],
   "6127c8cf5b30f592": "작업을 사용할 수 없음",
   "3061e50bc3dcb4ed": "이 작업은 삭제되었거나 다른 프로젝트에 속해 있습니다. 프로젝트 필터를 확인하세요.",
   "66afbc53d179fdf9": "예약된 작업 없음",
@@ -17724,6 +17918,30 @@
   "1c4e8f979f5fe1f0": "수신 대기 중",
   "9eef6c4b1c023fee": [["title"], " 사용"],
   "8e922e5211799412": [["title"], " 작업"],
+  "2ad3ceed2f78d17e": "t3-notifier or @acme/t3-notifier",
+  "e990e77c26149ed6": ["Review ", ["title"]],
+  "978832cadbbfaee0": "Plugin removed",
+  "496055dfb115a62c": [["stateLabel"], " on ", ["label"], "."],
+  "f086ebd20fbfeb23": ["Approve these exact files to run this plugin on ", ["label"], "."],
+  "4db8722bc6cbfe33": "Its files changed since you approved it. Approve the new files to run it again.",
+  "7f5d09bc6e7089f2": ["This plugin is no longer installed on ", ["label"], "."],
+  "3061d9cd122a95fd": ["Could not load the current plugins from ", ["label"], ": ", ["message"]],
+  "0eaff39ddd09585f": "Loading plugin…",
+  "88d10f5f7d822ccd": "Plugin ID",
+  "9461528513ba8117": "Package",
+  "8662bb7ea4b1bc51": "Integrity",
+  "1ddc276cc88cb5f9": "Directory",
+  "4d15f46c70066ddd": "Digest",
+  "51b8ff262e7f5865": "Capabilities",
+  "b701edbb7949c4c6": "Contributes",
+  "9727e7b77a9d7880": "Event delivery",
+  "b18e3e588eda37c4": "Approved",
+  "46447f4be9add57c": "New version",
+  "3d505b9c30df37a2": "Downloaded",
+  "1fcb5bf4a2bf7dbc": "Plugins are not available",
+  "4a009e9c7b7e39b9": "Update T3 Code on the selected environments to manage plugins.",
+  "607045576d4a95cb": "Add plugin",
+  "7b8c2fee9f725d5e": "Install from npm",
   "8b56e0605e19e3dc": "예약된 실행",
   "f0d49fad92e40d2e": "에이전트에 보낸 프롬프트",
   "bb1b44f68d7576b1": "창이 닫힐 때 실행이 예약되었으며 아직 시작된 실행이 없습니다.",
@@ -17879,6 +18097,9 @@
   "a8fad08ceff4e04f": "비활성화된 작업은 저장된 상태로 유지되지만 실행되지 않습니다.",
   "defe064067aaf23a": "저장된 시크릿입니다. 바꾸려면 새 값을 입력하세요",
   "baae238d32303934": "설정되지 않음",
+  "3ec5fb24a1d31358": "Clear",
+  "b35f3e01cce70c76": "Reset",
+  "4eb369bdc08b8895": "Plugin",
   "7b421fa00833aeca": "이름을 입력하세요.",
   "ee817488b5716bc0": "1Password 계정을 입력하세요.",
   "75302d75e5939d6a": "이 이름의 시크릿 제공자가 이미 있습니다.",
@@ -17927,6 +18148,92 @@
       "v": "v"
     },
     "을(를) 제거할까요?"
+  ],
+  "17f36227eb829593": [
+    "Add a plugin directory on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "84bde583163f9396": "Plugin directory",
+  "2c6e3f745c5d89c8": "Add and review",
+  "fcf8ab66ea137675": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " downloads the package, checks it against the registry's checksum, and unpacks it. Review its files before approving it."
+  ],
+  "824d3e7344789074": "Package",
+  "c1847bba2542b2ec": "Version or tag",
+  "a8c1d15519ada81d": "Registry (optional)",
+  "15fad37048668996": "Download and review",
+  "765587d98ea9ef80": "None declared",
+  "d8aa838e6db31bbe": "Checking what is installed…",
+  "07635758ca4d74f0": "Not known: where it came from did not load",
+  "d68c439eebdaa1e8": "Checking where it came from…",
+  "cfc7c46ce842e5f8": "Unreadable",
+  "7f88415e419315f5": "Uses proposed APIs that may change between T3 Code versions.",
+  "819a1de7dd829e41": " (different files)",
+  "298ff7a5cf4e2568": "Unavailable",
+  "0a66e4c8b2e6bd3b": "Trusted local code",
+  "29f3067da3f66f6b": [
+    "I trust this code to run as my user on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "35e951019f79f442": [
+    "Could not load where this plugin came from: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "989ba7318419ec0c": "Approve and enable",
+  "6aae8ca25ebd3c77": "Updates",
+  "e297913b1aae5d3c": "Download update",
+  "8017fbc2b39b6a62": "Downloads that version next to the installed one and checks it. The installed version keeps running until you apply the update.",
+  "6cce19c49db3216a": " (the files already installed)",
+  "85e934af98c44890": [
+    "New: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "e36198f664d5175d": [
+    "No longer declared: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "032e7670ec8d8a89": [
+    "I trust version ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to run as my user on",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "70a449e515ae1ff8": "Discard update",
+  "567ea35679b943cb": "Apply update",
+  "1ebeb44db9b159b2": [
+    "Updated to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
   ],
   "0d5b3b39f92c04e4": "제공자 제거",
   "7702fc857b2ebb7c": [
@@ -19397,6 +19704,8 @@
   "e0b808b15d869b20": "검색 일치 항목",
   "4afab85ec995a8cb": "현재 일치 항목",
   "5933fca88a9e6e44": "컨텍스트",
+  "c74ca9f34b69dfb9": "The saved context is not available here.",
+  "55386518d785f65e": "None.",
   "a304b478ac9d5bd6": "사이드바 배경",
   "93bcc448d9f131d0": "사이드바 컨트롤",
   "5351d8c32e601f49": "사이드바 선택 항목",
@@ -20086,6 +20395,7 @@
   "bc8eac5a8919c85d": "유지 관리",
   "65be55ab7a5695a0": "실험 기능",
   "b9048fe222bb7936": "정보",
+  "60b330d6c0b5f65c": "Plugins",
   "c9fdb65e43b1029c": "음성",
   "b9bb3d505fb6423f": "소스 제어 및 이슈",
   "b5833e5aa46f8faa": "공유 및 액세스",
@@ -21598,6 +21908,7 @@
     "의 스레드"
   ],
   "3d9761e81798fcd8": "재개",
+  "4a9550ea7f912b33": "Check files again",
   "8cebd63fc4c967d5": "실패한 단계만 다시 실행되며, 그 전에 완료된 내용은 유지됩니다.",
   "bc1e0a2a0f1e9552": "확인 필요",
   "baafd874834e2074": "결정으로 이동",
@@ -21651,6 +21962,13 @@
   "eeb1387135b7fac1": "부트스트랩 후 인증된 세션을 기다리다 시간이 초과되었습니다.",
   "aee0d3fc14ca731a": "계속하려면 페어링 토큰을 입력하세요.",
   "819c3ca502415a0b": "로컬 환경이 꺼져 있습니다.",
+  "0e7bb02560ce299f": "Waiting for the environment.",
+  "d064ad74044d3e24": "Plugin views are unavailable",
+  "42ca0e1cd0bd3d27": "This environment's T3 Code server cannot show plugin views.",
+  "428ae58b0ca6d5ab": [["title"], " is not available"],
+  "8012661be762f032": "Its plugin is disabled, removed, still loading, or changed since it was approved.",
+  "fc01d24a7de14dd7": [["title"], " could not load"],
+  "4b8ad8e203cc5ddc": "Loading the view.",
   "79183ccad52902e4": "터미널 입력",
   "44d5235a44eca3e1": "터미널 스크롤백",
   "b10c32722fb81062": ["슬라이드 ", ["number"]],
@@ -22117,10 +22435,7 @@
   "d5955ff43dc976f4": "스레드 팝아웃 창",
   "0419a86dcbff1088": "beta 팝아웃 분리 플로팅 독립 스레드 창",
   "1157f537c401b4c1": "서브에이전트 표시",
-  "812a2837be6f89a7": "이 스레드에는 아직 서브에이전트가 없습니다.",
-  "af78759c2937cec5": "이 스레드에는 아직 서브에이전트가 없습니다.",
   "9a471246c0b75e69": "서브에이전트",
-  "87c43dba480dd8e0": "이 스레드에서 실행 중인 서브에이전트를 확인하고 엽니다.",
   "37369a29116b293b": "서브에이전트 목록으로 돌아가기",
   "8d085c9ed0273724": "전체 워크플로 중지",
   "e7f34f4a3a1ad8ad": "서브에이전트 중지",
@@ -22305,8 +22620,24 @@
   "f98a3eced4876b0c": "취미와 생활",
   "99787fcc8906b220": "이모지",
   "9f218771174cc38d": "모노그램",
-  "d181b3bad4079daa": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건을 작성함"] }]],
-  "e7c9da1231bedb7a": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건 작성 시도"] }]],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 피드백 ", ["count"], "건을 작성함"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 피드백 ", ["count"], "건 작성 시도"]
+      }
+    ]
+  ],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -22321,8 +22652,24 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [["count", "plural", { "other": ["T3 도구 ", ["count"], "회 검색함"] }]],
-  "8da6d26f2524bdc3": [["count", "plural", { "other": ["T3 도구 검색 ", ["count"], "회 시도"] }]],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 도구 ", ["count"], "회 검색함"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 도구 검색 ", ["count"], "회 시도"]
+      }
+    ]
+  ],
   "0bbbf11cb77ddc50": [
     [
       "status",
@@ -22396,7 +22743,20 @@
   "a0a40e4f3b7652dd": [["label"], " 항목"],
   "6bfbb7478e35f0f6": "사전",
   "08af79b31299d04c": [
-    { "t": "span", "i": 2, "c": [{ "i": 3, "v": "v" }, "을(를) 통한 "] },
-    { "i": 1, "v": "v" }
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        {
+          "i": 3,
+          "v": "v"
+        },
+        "을(를) 통한 "
+      ]
+    },
+    {
+      "i": 1,
+      "v": "v"
+    }
   ]
 }

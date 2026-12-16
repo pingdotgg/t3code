@@ -49,6 +49,20 @@ const REQUEST_TOO_LARGE_REASON = /\b(?:Request Entity|Payload|Content) Too Large
 const REQUEST_TOO_LARGE_MESSAGE =
   "This thread's request is too large for the provider (HTTP 413), so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.";
 
+// A provider request carries the whole native conversation, so its old screenshots
+// push the count over the cap on every retry.
+const TOO_MANY_IMAGES_REASON =
+  /\btoo many images\b[^\n]{0,80}\b(?:request|message|prompt|conversation)\b/iu;
+const TOO_MANY_IMAGES_COUNTS = /\btoo many images\b[^\n]{0,80}?\b(\d{1,9})\s*>\s*(\d{1,9})\b/iu;
+const tooManyImagesMessage = (message: string) => {
+  const counts = TOO_MANY_IMAGES_COUNTS.exec(message);
+  const detail =
+    counts === null
+      ? "more images than the provider accepts per request"
+      : `${counts[1]} images and the provider accepts at most ${counts[2]} per request`;
+  return `This thread's conversation has ${detail}, so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.`;
+};
+
 const PROVIDER_FAILURE_CATEGORIES: Partial<
   Record<string, { readonly summary: string; readonly guidance: string }>
 > = {
@@ -354,9 +368,13 @@ export function makeProviderFailure(input: {
   const requestTooLarge =
     input.message !== undefined &&
     (REQUEST_TOO_LARGE_STATUS.test(input.message) || REQUEST_TOO_LARGE_REASON.test(input.message));
+  const tooManyImages =
+    input.message !== undefined && !requestTooLarge && TOO_MANY_IMAGES_REASON.test(input.message);
   const rawMessage = requestTooLarge
     ? REQUEST_TOO_LARGE_MESSAGE
-    : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
+    : tooManyImages
+      ? tooManyImagesMessage(input.message)
+      : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
   const rawCode = input.code ?? stringField(input.cause, "code") ?? null;
   const code =
@@ -367,7 +385,7 @@ export function makeProviderFailure(input: {
     class: input.class ?? "unknown",
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
-    retryable: requestTooLarge ? false : (input.retryable ?? null),
+    retryable: requestTooLarge || tooManyImages ? false : (input.retryable ?? null),
     ...(input.class === "usage_limit" &&
     input.resetAt != null &&
     Number.isFinite(Date.parse(input.resetAt))

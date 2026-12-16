@@ -395,6 +395,10 @@ export function applyOrchestrationV2ProjectionEvent(
         ? { ...visible, visibleTurnItems: restoreQueuedUserItems(visible, event.payload.id) }
         : visible;
     }
+    // Milestones over state the run rows already hold.
+    case "run.finalized":
+    case "run.finalization-failed":
+      return projection;
     case "run.background-work-cancelled":
       return {
         ...base,

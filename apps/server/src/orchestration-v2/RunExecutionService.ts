@@ -68,6 +68,7 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
+import { checkpointCaptureEffectId } from "./RunFinalized.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
@@ -994,7 +995,7 @@ export const layer: Layer.Layer<
           keepStoredContextUsage: true,
           effects: [
             {
-              id: `effect:checkpoint.capture:${input.run.id}`,
+              id: checkpointCaptureEffectId(input.run.id),
               commandId: checkpointCaptureCommandId,
               threadId: input.run.threadId,
               request: {

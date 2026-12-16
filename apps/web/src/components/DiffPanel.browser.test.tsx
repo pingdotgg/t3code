@@ -170,7 +170,8 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
 vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
-import DiffPanel from "./DiffPanel";
+import DiffSidePanel from "~/components/DiffPanel";
+import { PanelHostContext } from "~/panels/panelHost";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useDiffPanelSessionStore, useDiffPanelStore } from "~/diffPanelStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
@@ -321,12 +322,17 @@ it.each([
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId={null}
-          visible
-        />
+        <PanelHostContext
+          value={{
+            threadRef: context.threadRef,
+            composerDraftTarget: context.threadRef,
+            workspaceMutationId: null,
+            visible: true,
+            sendAnnotation: () => {},
+          }}
+        >
+          <DiffSidePanel />
+        </PanelHostContext>
       </div>
     </RegistryContext.Provider>,
   );
@@ -399,12 +405,17 @@ it.each([{ checkout: "the thread folder", repository: null }])(
     await using screen = await render(
       <RegistryContext.Provider value={context.registry}>
         <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-          <DiffPanel
-            threadRef={context.threadRef}
-            composerDraftTarget={context.threadRef}
-            workspaceMutationId={null}
-            visible
-          />
+          <PanelHostContext
+            value={{
+              threadRef: context.threadRef,
+              composerDraftTarget: context.threadRef,
+              workspaceMutationId: null,
+              visible: true,
+              sendAnnotation: () => {},
+            }}
+          >
+            <DiffSidePanel />
+          </PanelHostContext>
         </div>
       </RegistryContext.Provider>,
     );
@@ -432,12 +443,17 @@ it.each([false])(
     await using screen = await render(
       <RegistryContext.Provider value={context.registry}>
         <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-          <DiffPanel
-            threadRef={context.threadRef}
-            composerDraftTarget={context.threadRef}
-            workspaceMutationId={null}
-            visible
-          />
+          <PanelHostContext
+            value={{
+              threadRef: context.threadRef,
+              composerDraftTarget: context.threadRef,
+              workspaceMutationId: null,
+              visible: true,
+              sendAnnotation: () => {},
+            }}
+          >
+            <DiffSidePanel />
+          </PanelHostContext>
         </div>
       </RegistryContext.Provider>,
     );
@@ -481,12 +497,17 @@ it("says a turn diff cut off at the server's size limit is incomplete", async ()
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId={null}
-          visible
-        />
+        <PanelHostContext
+          value={{
+            threadRef: context.threadRef,
+            composerDraftTarget: context.threadRef,
+            workspaceMutationId: null,
+            visible: true,
+            sendAnnotation: () => {},
+          }}
+        >
+          <DiffSidePanel />
+        </PanelHostContext>
       </div>
     </RegistryContext.Provider>,
   );
@@ -520,12 +541,17 @@ it("opens a tool call diff expanded and uses the path its agent recorded", async
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
       <div className="flex h-[600px] flex-col">
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId={null}
-          visible
-        />
+        <PanelHostContext
+          value={{
+            threadRef: context.threadRef,
+            composerDraftTarget: context.threadRef,
+            workspaceMutationId: null,
+            visible: true,
+            sendAnnotation: () => {},
+          }}
+        >
+          <DiffSidePanel />
+        </PanelHostContext>
       </div>
     </RegistryContext.Provider>,
   );
@@ -545,12 +571,17 @@ it("selects the first matching base ref on Enter after searching", async () => {
   useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
-      <DiffPanel
-        threadRef={context.threadRef}
-        composerDraftTarget={context.threadRef}
-        workspaceMutationId={null}
-        visible
-      />
+      <PanelHostContext
+        value={{
+          threadRef: context.threadRef,
+          composerDraftTarget: context.threadRef,
+          workspaceMutationId: null,
+          visible: true,
+          sendAnnotation: () => {},
+        }}
+      >
+        <DiffSidePanel />
+      </PanelHostContext>
     </RegistryContext.Provider>,
   );
   await userEvent.click(screen.getByRole("combobox", { name: /Change comparison target/ }));
@@ -633,12 +664,17 @@ it("skips diff, patch, status, checkpoint, and ref queries while hidden and load
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId="mut-1"
-          visible={false}
-        />
+        <PanelHostContext
+          value={{
+            threadRef: context.threadRef,
+            composerDraftTarget: context.threadRef,
+            workspaceMutationId: "mut-1",
+            visible: false,
+            sendAnnotation: () => {},
+          }}
+        >
+          <DiffSidePanel />
+        </PanelHostContext>
       </div>
     </RegistryContext.Provider>,
   );
@@ -647,12 +683,17 @@ it("skips diff, patch, status, checkpoint, and ref queries while hidden and load
   await screen.rerender(
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId="mut-2"
-          visible={false}
-        />
+        <PanelHostContext
+          value={{
+            threadRef: context.threadRef,
+            composerDraftTarget: context.threadRef,
+            workspaceMutationId: "mut-2",
+            visible: false,
+            sendAnnotation: () => {},
+          }}
+        >
+          <DiffSidePanel />
+        </PanelHostContext>
       </div>
     </RegistryContext.Provider>,
   );
@@ -689,12 +730,17 @@ it("skips diff, patch, status, checkpoint, and ref queries while hidden and load
   await screen.rerender(
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId="mut-2"
-          visible
-        />
+        <PanelHostContext
+          value={{
+            threadRef: context.threadRef,
+            composerDraftTarget: context.threadRef,
+            workspaceMutationId: "mut-2",
+            visible: true,
+            sendAnnotation: () => {},
+          }}
+        >
+          <DiffSidePanel />
+        </PanelHostContext>
       </div>
     </RegistryContext.Provider>,
   );
@@ -734,12 +780,17 @@ it("defers listRefs queries until the base-ref picker is opened", async () => {
 
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
-      <DiffPanel
-        threadRef={context.threadRef}
-        composerDraftTarget={context.threadRef}
-        workspaceMutationId={null}
-        visible
-      />
+      <PanelHostContext
+        value={{
+          threadRef: context.threadRef,
+          composerDraftTarget: context.threadRef,
+          workspaceMutationId: null,
+          visible: true,
+          sendAnnotation: () => {},
+        }}
+      >
+        <DiffSidePanel />
+      </PanelHostContext>
     </RegistryContext.Provider>,
   );
 
@@ -784,12 +835,17 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId="mut-1"
-          visible
-        />
+        <PanelHostContext
+          value={{
+            threadRef: context.threadRef,
+            composerDraftTarget: context.threadRef,
+            workspaceMutationId: "mut-1",
+            visible: true,
+            sendAnnotation: () => {},
+          }}
+        >
+          <DiffSidePanel />
+        </PanelHostContext>
       </div>
     </RegistryContext.Provider>,
   );
@@ -817,24 +873,34 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
   await screen.rerender(
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId="mut-1"
-          visible={false}
-        />
+        <PanelHostContext
+          value={{
+            threadRef: context.threadRef,
+            composerDraftTarget: context.threadRef,
+            workspaceMutationId: "mut-1",
+            visible: false,
+            sendAnnotation: () => {},
+          }}
+        >
+          <DiffSidePanel />
+        </PanelHostContext>
       </div>
     </RegistryContext.Provider>,
   );
   await screen.rerender(
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId="mut-2"
-          visible={false}
-        />
+        <PanelHostContext
+          value={{
+            threadRef: context.threadRef,
+            composerDraftTarget: context.threadRef,
+            workspaceMutationId: "mut-2",
+            visible: false,
+            sendAnnotation: () => {},
+          }}
+        >
+          <DiffSidePanel />
+        </PanelHostContext>
       </div>
     </RegistryContext.Provider>,
   );
@@ -845,12 +911,17 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
   await screen.rerender(
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId="mut-2"
-          visible
-        />
+        <PanelHostContext
+          value={{
+            threadRef: context.threadRef,
+            composerDraftTarget: context.threadRef,
+            workspaceMutationId: "mut-2",
+            visible: true,
+            sendAnnotation: () => {},
+          }}
+        >
+          <DiffSidePanel />
+        </PanelHostContext>
       </div>
     </RegistryContext.Provider>,
   );
@@ -862,12 +933,17 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
   await screen.rerender(
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId="mut-2"
-          visible={false}
-        />
+        <PanelHostContext
+          value={{
+            threadRef: context.threadRef,
+            composerDraftTarget: context.threadRef,
+            workspaceMutationId: "mut-2",
+            visible: false,
+            sendAnnotation: () => {},
+          }}
+        >
+          <DiffSidePanel />
+        </PanelHostContext>
       </div>
     </RegistryContext.Provider>,
   );

@@ -29,6 +29,7 @@ import { MessageId, RunId } from "@t3tools/contracts";
 import {
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
+  isTimelineMinimapTurnVisible,
   liveAnswerPreview,
   deriveMessagesTimelineRowsWithState,
   type MessagesTimelineRow,
@@ -3984,4 +3985,76 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
     },
   );
+});
+
+describe("plugin approval attribution", () => {
+  it("titles a plugin-answered approval with the plugin and keeps the reason in its detail", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const source = fixture.visibleTurnItems[0]!;
+    const approval = (
+      id: string,
+      resolvedBy?: { readonly decision: "accept" | "decline"; readonly reason: string },
+    ): OrchestrationV2ProjectedTurnItem => {
+      const item: OrchestrationV2ProjectedTurnItem["item"] = {
+        ...source.item,
+        id: TurnItemId.make(id),
+        threadId: fixture.threadId,
+        runId: fixture.runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        status: resolvedBy?.decision === "decline" ? "cancelled" : "completed",
+        type: "approval_request",
+        requestId: RuntimeRequestId.make(`request-${id}`),
+        requestKind: "command",
+        prompt: `Create ${id}.txt file`,
+        ...(resolvedBy
+          ? {
+              resolvedBy: {
+                _tag: "plugin" as const,
+                pluginId: "proof.policy",
+                pluginName: "Proof policy",
+                ...resolvedBy,
+              },
+            }
+          : {}),
+      };
+      return { ...source, item, sourceItemId: item.id };
+    };
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        approval("approved", {
+          decision: "accept",
+          reason: "The proof allows this exact command.",
+        }),
+        approval("declined", { decision: "decline", reason: "Not on the list." }),
+        approval("answered"),
+      ].map((item, position) => ({ ...item, position })),
+      optimisticMessages: [],
+    }).flatMap((timelineEntry) => (timelineEntry.kind === "work" ? [timelineEntry.entry] : []));
+
+    expect(
+      entries.map((workEntry) => [workEntryDisplayLabel(workEntry, undefined), workEntry.detail]),
+    ).toEqual([
+      [
+        "Approved by plugin Proof policy",
+        "Create approved.txt file · The proof allows this exact command.",
+      ],
+      ["Declined by plugin Proof policy", "Create declined.txt file · Not on the list."],
+      ["Create answered.txt file", "Create answered.txt file"],
+    ]);
+  });
+});
+
+describe("isTimelineMinimapTurnVisible", () => {
+  it("keeps a turn lit while only its reply is on screen", () => {
+    // Turn rows 10..499, viewport inside the reply.
+    expect(isTimelineMinimapTurnVisible(10, 500, 200, 210)).toBe(true);
+    expect(isTimelineMinimapTurnVisible(500, undefined, 600, 610)).toBe(true);
+    expect(isTimelineMinimapTurnVisible(500, undefined, 200, 210)).toBe(false);
+    expect(isTimelineMinimapTurnVisible(10, 500, 500, 510)).toBe(false);
+    expect(isTimelineMinimapTurnVisible(10, 500, null, null)).toBe(false);
+  });
 });

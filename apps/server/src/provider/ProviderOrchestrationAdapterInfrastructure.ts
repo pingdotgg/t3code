@@ -3,6 +3,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ContributionStatusStore from "@t3tools/provider-core/server/ContributionStatusStore";
 import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as CodexAdapter from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProviderProcesses from "../process/providerProcesses.ts";
@@ -59,6 +60,7 @@ const resolveCursorWorkerLaunch = Effect.gen(function* () {
 });
 
 /** Reuse the continuation worker's exact layer reference so memoization shares one queue. */
+// Reuse exact continuation and contribution-status layer references so their consumers share state.
 export const layer = Layer.mergeAll(
   ClaudeAdapter.layerQueryRunner,
   CodexAdapter.layerAppServerClientFactory,
@@ -73,4 +75,5 @@ export const layer = Layer.mergeAll(
   CursorSdk.layer,
   layerIdAllocator,
   ProviderContinuationRequests.layer,
+  ContributionStatusStore.layer,
 );

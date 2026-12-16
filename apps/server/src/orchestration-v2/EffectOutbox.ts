@@ -248,6 +248,10 @@ export interface EffectOutboxV2Shape {
     threadId: ThreadId,
     messageId: MessageId,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
+  /**
+   * Cancelling a checkpoint capture abandons its run's finalization. Do that
+   * through `EventSink.commitCommand`, which records the failure.
+   */
   readonly cancelUnsettled: (input: {
     readonly threadId: ThreadId;
     readonly threadIds?: ReadonlyArray<ThreadId>;

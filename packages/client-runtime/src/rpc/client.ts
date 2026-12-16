@@ -15,6 +15,7 @@ import {
   type EnvironmentId,
   type ClientGuardedRpcTag,
   ORCHESTRATION_V2_WS_METHODS,
+  type ServerConfig,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -76,6 +77,10 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.workflowsSubscribe
   | typeof WS_METHODS.workflowsCounts
   | typeof WS_METHODS.serverGetStorageCleanupReport
+  | typeof WS_METHODS.pluginsSubscribe
+  | typeof WS_METHODS.pluginsSettingsSubscribe
+  | typeof WS_METHODS.pluginActionsSubscribe
+  | typeof WS_METHODS.pluginViewsSubscribe
   | typeof WS_METHODS.serverGetDatabaseStorage
   | typeof WS_METHODS.subscribeTerminalMetadata
   | typeof WS_METHODS.subscribePreviewEvents
@@ -83,6 +88,8 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeDiscoveredLocalServers
   | typeof WS_METHODS.subscribeDeviceState
   | typeof WS_METHODS.subscribeResourceTelemetry
+  | typeof WS_METHODS.subscribeContributionStatus
+  | typeof WS_METHODS.pluginsNotificationsSubscribe
   | typeof WS_METHODS.pullRequestsSubscribeRefreshes
   | typeof WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes
   | typeof WS_METHODS.subscribeVcsStatus
@@ -230,6 +237,22 @@ const authorizeRequest = Effect.fn("EnvironmentRpc.authorize")(function* (
   yield* guard.authorize(supervisor.target.environmentId, method, input);
 });
 
+const requestOnSession = Effect.fn("EnvironmentRpc.requestOnSession")(function* <
+  TTag extends EnvironmentUnaryRpcTag,
+>(session: RpcSession, tag: TTag, input: EnvironmentRpcInput<TTag>) {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const observer = yield* EnvironmentRpcRequestObserver;
+  const method = session.client[tag] as (
+    input: EnvironmentRpcInput<TTag>,
+  ) => Effect.Effect<EnvironmentRpcSuccess<TTag>, EnvironmentRpcFailure<TTag>>;
+  const completeObservation = yield* observer.observe({
+    environmentId: supervisor.target.environmentId,
+    environmentLabel: supervisor.target.label,
+    method: tag,
+  });
+  return yield* method(input).pipe(Effect.ensuring(completeObservation));
+});
+
 export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes: routineSpan })(
   function* <TTag extends EnvironmentUnaryRpcTag>(
     session: RpcSession,
@@ -242,16 +265,7 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes
       "rpc.method": tag,
     });
     yield* authorizeRequest(tag, input);
-    const observer = yield* EnvironmentRpcRequestObserver;
-    const method = session.client[tag] as (
-      input: EnvironmentRpcInput<TTag>,
-    ) => Effect.Effect<EnvironmentRpcSuccess<TTag>, EnvironmentRpcFailure<TTag>>;
-    const completeObservation = yield* observer.observe({
-      environmentId: supervisor.target.environmentId,
-      environmentLabel: supervisor.target.label,
-      method: tag,
-    });
-    return yield* method(input).pipe(Effect.ensuring(completeObservation));
+    return yield* requestOnSession(session, tag, input);
   },
 );
 
@@ -261,6 +275,39 @@ export const requestGuarded = Effect.fnUntraced(function* <TTag extends Environm
   input: EnvironmentRpcInput<TTag>,
 ) {
   return yield* requestInSession(yield* currentSession(), tag, input);
+});
+
+/**
+ * Like `request`, but only to a server whose capabilities pass `supported`.
+ * The check and the request use the same session, so a reconnect to an older
+ * server in between cannot receive the call. Otherwise fails with
+ * `EnvironmentRpcUnavailableError` and sends nothing.
+ */
+export const requestIfSupported = Effect.fn("EnvironmentRpc.requestIfSupported")(function* <
+  TTag extends Exclude<EnvironmentUnaryRpcTag, ClientGuardedRpcTag>,
+>(
+  tag: TTag,
+  input: EnvironmentRpcInput<TTag>,
+  supported: (capabilities: ServerConfig["environment"]["capabilities"]) => boolean,
+) {
+  const session = yield* currentSession();
+  const isSupported = yield* session.initialConfig.pipe(
+    Effect.map((config) => supported(config.environment.capabilities)),
+    Effect.orElseSucceed(() => false),
+  );
+  if (!isSupported) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    return yield* new EnvironmentRpcUnavailableError({
+      environmentId: supervisor.target.environmentId,
+      message: `${supervisor.target.label} runs a server version without this feature.`,
+    });
+  }
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  yield* Effect.annotateCurrentSpan({
+    "environment.id": supervisor.target.environmentId,
+    "rpc.method": tag,
+  });
+  return yield* requestOnSession(session, tag, input);
 });
 
 export function runStreamGuarded<TTag extends EnvironmentStreamCommandRpcTag>(
@@ -298,6 +345,8 @@ export function runStreamInSession<TTag extends EnvironmentStreamCommandRpcTag>(
 }
 
 interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
+  /** Pins a subscription to a session already checked by its caller. */
+  readonly session?: RpcSession;
   /** Reports defects; the subscription then waits for the next session or resubscribe. */
   readonly onDefect?: (
     cause: Cause.Cause<EnvironmentRpcStreamFailure<TTag>>,
@@ -331,26 +380,31 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
     Effect.gen(function* () {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const observer = yield* EnvironmentRpcSubscriptionObserver;
+      const pinnedSession = options?.session;
       const openingSession =
         options?.includeOpeningSession === true ? supervisor.openingSession : undefined;
       const readSession = () =>
-        openingSession === undefined
-          ? SubscriptionRef.get(supervisor.session)
-          : SubscriptionRef.get(supervisor.session).pipe(
-              Effect.filterOrElse(Option.isSome, () => SubscriptionRef.get(openingSession)),
-            );
+        pinnedSession !== undefined
+          ? Effect.succeedSome(pinnedSession)
+          : openingSession === undefined
+            ? SubscriptionRef.get(supervisor.session)
+            : SubscriptionRef.get(supervisor.session).pipe(
+                Effect.filterOrElse(Option.isSome, () => SubscriptionRef.get(openingSession)),
+              );
       const sessionChanges =
-        openingSession === undefined
-          ? SubscriptionRef.changes(supervisor.session)
-          : Stream.merge(
-              SubscriptionRef.changes(supervisor.session),
-              SubscriptionRef.changes(openingSession),
-            ).pipe(
-              Stream.mapEffect(readSession),
-              Stream.changesWith(
-                (previous, next) => Option.getOrNull(previous) === Option.getOrNull(next),
-              ),
-            );
+        pinnedSession !== undefined
+          ? Stream.succeed(Option.some(pinnedSession))
+          : openingSession === undefined
+            ? SubscriptionRef.changes(supervisor.session)
+            : Stream.merge(
+                SubscriptionRef.changes(supervisor.session),
+                SubscriptionRef.changes(openingSession),
+              ).pipe(
+                Stream.mapEffect(readSession),
+                Stream.changesWith(
+                  (previous, next) => Option.getOrNull(previous) === Option.getOrNull(next),
+                ),
+              );
       const sessions =
         options?.resubscribe === undefined
           ? sessionChanges

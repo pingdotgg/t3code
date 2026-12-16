@@ -156,6 +156,15 @@ const SORT_OPTIONS = [
 ] as const satisfies ReadonlyArray<Unresolved<PullRequestFilterOption<IssueListSort>>>;
 
 const PAGE_SIZE = 50;
+const UNAVAILABLE_SIDE_PANELS = {
+  preview: { available: false, onOpen: () => undefined },
+  diff: { available: false, onOpen: () => undefined },
+  terminal: { available: false, onOpen: () => undefined },
+  device: { available: false, onOpen: () => undefined },
+  "pull-request": { available: false, onOpen: () => undefined },
+  "pull-requests": { available: false, onOpen: () => undefined },
+  files: { available: false, onOpen: () => undefined },
+};
 const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_RECORD = {} as const;
 const EMPTY_MAP = new Map<string, string>();
@@ -906,21 +915,8 @@ export function IssuesPage() {
               useRightPanelStore.getState().moveSurfaces(rightPanelRef, surfaceIds, targetId)
             }
             onCopyFilePath={() => undefined}
-            onAddBrowser={() => undefined}
+            panels={UNAVAILABLE_SIDE_PANELS}
             onAddBrowserInProfile={() => undefined}
-            onAddTerminal={() => undefined}
-            onAddDiff={() => undefined}
-            onAddFiles={() => undefined}
-            onAddPullRequest={() => undefined}
-            onAddPullRequests={() => undefined}
-            onAddDevice={() => undefined}
-            browserAvailable={false}
-            terminalAvailable={false}
-            diffAvailable={false}
-            filesAvailable={false}
-            pullRequestAvailable={false}
-            pullRequestsAvailable={false}
-            deviceAvailable={false}
           >
             <PullRequestMarkdownPanelContext value={rightPanelRef}>
               {renderedSurface.kind === "issue" ? (

@@ -177,6 +177,12 @@ import {
   selectAssistantCitationKey,
   useSideChatCitationReveal,
 } from "../lib/assistantCitationNavigation";
+import {
+  PanelHostContext,
+  threadBoundAnnotationSender,
+  type PanelHost,
+  type ThreadAnnotationSender,
+} from "~/panels/panelHost";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { useStore } from "zustand";
 import { shallow } from "zustand/vanilla/shallow";
@@ -214,6 +220,7 @@ import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider"
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
+  pluginViewSurfaceId,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
   withoutConversationSurfaces,
@@ -236,6 +243,7 @@ import {
   usePreviewMiniPlayerStore,
 } from "../previewMiniPlayerStore";
 import { threadPullRequestPanelTarget } from "./pullRequest/pullRequestDetail.logic";
+import type { PluginViewLauncher } from "./RightPanelTabs";
 import { LinkPullRequestDialogHost } from "./pullRequest/LinkPullRequestDialog";
 import { GuestPendingMessages } from "./chat/GuestShareControls";
 import {
@@ -243,6 +251,7 @@ import {
   threadHandoffSendBlockReason,
   useThreadHandoffBannerItem,
 } from "./chat/ThreadHandoffBanner";
+import { sidePanelPluginViews, usePluginViews } from "~/state/pluginViews";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
@@ -730,7 +739,7 @@ export default function ChatView(props: ChatViewProps) {
   const hasDeferredTurnWork = serverVisibleTurnItems.some(
     (row) => row.item.deferredWork?.deferredTurn === true,
   );
-  const threadHistoryControls = (() => {
+  const threadHistoryControls = ((): MessagesTimelineHistoryControls | undefined => {
     const historyGaps = serverThreadHistory.gaps ?? [];
     if (
       routeThreadDetailRef === null ||
@@ -762,7 +771,7 @@ export default function ChatView(props: ChatViewProps) {
           input: { threadId: routeThreadDetailRef.threadId, gapSeamItemId },
         }),
     };
-  })() as MessagesTimelineHistoryControls | undefined;
+  })();
   const committedServerMessageIds = deriveCommittedServerUserMessageIds(serverVisibleTurnItems);
   // Queued messages have no turn item until starting, so cancellation must retire their optimistic rows
   // separately.
@@ -2390,6 +2399,16 @@ export default function ChatView(props: ChatViewProps) {
   const visiblePullRequestCount = visiblePullRequests.length;
   const pullRequestsSurfaceAvailable =
     isServerThread && supportsThreadPullRequests && visiblePullRequestCount > 0;
+  const sessionPluginViews = usePluginViews(activeThreadRef?.environmentId ?? null).views;
+  const pluginViews = sidePanelPluginViews(sessionPluginViews);
+  const pluginViewLaunchers: PluginViewLauncher[] =
+    activeThreadRef === null
+      ? []
+      : pluginViews.map((view) => ({
+          surfaceId: pluginViewSurfaceId(view),
+          title: view.title,
+          onOpen: () => useRightPanelStore.getState().openPluginView(activeThreadRef, view),
+        }));
   const linkedItemsSurfaceAvailable =
     pullRequestsSurfaceAvailable ||
     (isServerThread && (activeThreadShell?.issues?.length ?? 0) > 0);
@@ -2871,7 +2890,6 @@ export default function ChatView(props: ChatViewProps) {
     addSubagentsSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
-    createBrowserSurface,
     createBrowserSurfaceStable,
     duplicateBrowserSurfaceStable,
     keepFileSurfaceStable,
@@ -3900,6 +3918,36 @@ export default function ChatView(props: ChatViewProps) {
     pendingSidebarFileDrops,
   ]);
 
+  // Plain server threads share one ChatView, so the sender carries its thread
+  // and a host only forwards to a sender for the thread it was built for.
+  // Updated after commit so a discarded render cannot lend its `onSend`.
+  const annotationSenderRef = useRef<ThreadAnnotationSender | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lends the committed composer sender to browser annotation callbacks
+  useLayoutEffect(() => {
+    annotationSenderRef.current = activeThreadKey
+      ? {
+          threadKey: activeThreadKey,
+          send: (annotation, image) => {
+            void onSend(undefined, "auto", "foreground", { annotation, image });
+          },
+        }
+      : null;
+  });
+  const panelHost: PanelHost | null = activeThreadRef
+    ? {
+        threadRef: activeThreadRef,
+        visible: rightPanelOpen,
+        composerDraftTarget,
+        workspaceMutationId,
+        sendAnnotation: (annotation, image) => {
+          threadBoundAnnotationSender(
+            () => annotationSenderRef.current,
+            scopedThreadKey(activeThreadRef),
+          )(annotation, image);
+        },
+      }
+    : null;
+
   const addDroppedFilesToComposer = useStableCallback(
     (files: Parameters<ChatComposerHandle["addDroppedFiles"]>[0]) =>
       composerRef.current?.addDroppedFiles(files),
@@ -3919,7 +3967,7 @@ export default function ChatView(props: ChatViewProps) {
     return embedded ? null : <NoActiveThreadState />;
   }
 
-  const rightPanelContent = activeThreadRef ? (
+  const rightPanelSurfaceContent = activeThreadRef ? (
     <RightPanelSurfaceContent
       surface={renderedRightPanelSurface}
       activeSurfaceId={activeRightPanelSurface?.id ?? null}
@@ -3977,6 +4025,27 @@ export default function ChatView(props: ChatViewProps) {
       }}
     />
   ) : null;
+  const rightPanelContent = (
+    <PanelHostContext value={panelHost}>{rightPanelSurfaceContent}</PanelHostContext>
+  );
+  const sidePanelLaunchers = {
+    preview: {
+      available: canOperatePreview && browserAvailable,
+      onOpen: createBrowserSurfaceStable,
+    },
+    diff: { available: isServerThread && isGitRepo, onOpen: addDiffSurfaceStable },
+    terminal: {
+      available: activeProject !== null && canOperateTerminal,
+      onOpen: addTerminalSurfaceStable,
+    },
+    device: { available: activeThreadRef !== null, onOpen: addDeviceSurfaceStable },
+    files: { available: activeProject !== null, onOpen: addFilesSurfaceStable },
+    "pull-request": { available: pullRequestSurfaceAvailable, onOpen: addPullRequestSurfaceStable },
+    "pull-requests": {
+      available: pullRequestsSurfaceAvailable,
+      onOpen: addPullRequestsSurfaceStable,
+    },
+  };
   const panelToggleControlProps = {
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
@@ -4806,7 +4875,6 @@ export default function ChatView(props: ChatViewProps) {
           onCloseAllSurfaces={closeAllRightPanelSurfacesStable}
           onMoveSurfaces={moveRightPanelSurfacesStable}
           onCopyFilePath={copyRightPanelFilePathStable}
-          onAddBrowser={() => createBrowserSurface()}
           onAddBrowserInProfile={createBrowserSurfaceStable}
           onDuplicateBrowser={duplicateBrowserSurfaceStable}
           onAddTerminal={addTerminalSurfaceStable}
@@ -4816,6 +4884,8 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
+          panels={sidePanelLaunchers}
+          pluginViews={pluginViewLaunchers}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}

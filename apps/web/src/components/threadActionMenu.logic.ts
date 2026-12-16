@@ -35,7 +35,8 @@ export type ThreadActionMenuId =
   | "copy-thread"
   | "copy-thread-id"
   | "archive"
-  | "delete";
+  | "delete"
+  | `plugin-action:${string}`;
 
 /** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
 export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup";
@@ -133,6 +134,11 @@ export interface ThreadActionMenuState {
     readonly titleRegeneration: boolean;
   };
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
+  /** Actions enabled plugins offer on this thread's menu, in listing order. */
+  readonly pluginActions?: ReadonlyArray<{
+    readonly id: `plugin-action:${string}`;
+    readonly label: string;
+  }>;
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
   readonly canShareWithGuest?: boolean;
   /** The thread's machine offers links, this client may move threads, and no move is under way. */
@@ -501,6 +507,12 @@ export function buildSidebarThreadMenuItems(
         },
         handOff,
       ),
+      ...(state.pluginActions ?? []).map((action, index) => ({
+        id: action.id,
+        label: action.label,
+        icon: "plug",
+        ...(index === 0 ? { separatorBefore: true } : {}),
+      })),
       { id: "copy-thread", label: resolve(msg("Copy link")) },
       {
         id: "copy",
@@ -674,6 +686,12 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...(state.pluginActions ?? []).map((action, index) => ({
+      id: action.id,
+      label: action.label,
+      icon: "plug",
+      ...(index === 0 ? { separatorBefore: true } : {}),
+    })),
     {
       id: "copy-thread",
       label: resolve(msg("Copy link")),

@@ -145,6 +145,7 @@ const makePiDiscoveryConnection = Effect.fnUntraced(function* (
   environment: NodeJS.ProcessEnv,
   launchArgs: ReadonlyArray<string>,
   cwd?: string,
+  trustProjectResources?: boolean,
   textGenerationLaunch = false,
 ) {
   const launch = buildPiRpcLaunch({
@@ -153,6 +154,7 @@ const makePiDiscoveryConnection = Effect.fnUntraced(function* (
     mcpSession: undefined,
     extensionPath: undefined,
     ephemeral: true,
+    ...(trustProjectResources === undefined ? {} : { trustProjectResources }),
     disableExtensions: textGenerationLaunch,
     disableTools: textGenerationLaunch,
     shortLived: true,
@@ -216,6 +218,7 @@ const discoverPiTextGenerationModelSlugs = Effect.fn(
     environment,
     launchArgs,
     cwd,
+    undefined,
     true,
   );
   const modelsData = yield* connection.request({ type: "get_available_models" });
@@ -311,6 +314,7 @@ export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
       providerProbeEnvironment(environment),
       launchArgs.args,
       cwd,
+      piSettings.trustProjectResources,
     );
     // A failed read must not replace a previously usable workspace catalog with an empty one.
     const commandsData = yield* connection.request(

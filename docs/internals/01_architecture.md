@@ -52,6 +52,15 @@ A provider turn ending and follow-up work settling (checkpoints, diffs, PR sync)
 milestones. Late finalization must not keep the client showing provider work as active or extend
 recorded provider duration.
 
+Every newly finished run that was not rolled back records exactly one of `run.finalized` or
+`run.finalization-failed`. A run that never enqueues a checkpoint capture records it in the commit
+that writes its terminal status, through
+[EventSink](../../apps/server/src/orchestration-v2/EventSink.ts), so new terminal paths need no
+extra work. A run that captures records it in a later write, after the capture and the workspace
+refresh; a replayed capture first checks for a recorded outcome and stops there, so a restart
+either redoes the unrecorded work or honours the recorded outcome. Neither event is
+`thread.settled`, which is the sidebar's parking state.
+
 A run is `completed` when its provider turn ends; the turn-end checkpoint is captured afterwards as
 an outbox effect on the thread's effect lane. Until that capture commits, readers treat the missing
 checkpoint as pending, and command decisions still see the run as `waiting`, so steers, queued

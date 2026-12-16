@@ -44,6 +44,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as RunFinalized from "./RunFinalized.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
@@ -242,6 +243,25 @@ export interface EventSinkV2Shape {
     },
     EventSinkV2Error
   >;
+  /**
+   * Fails a claimed effect and records `events` in one transaction. Commits
+   * nothing when `workerId` no longer holds the effect's lease.
+   */
+  readonly failEffect: (input: {
+    readonly commandId: CommandId;
+    readonly effectId: string;
+    readonly workerId: string;
+    readonly error: string;
+    readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+  }) => Effect.Effect<
+    {
+      readonly committed: boolean;
+      readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
+    },
+    EventSinkV2Error
+  >;
+  /** Whether the run recorded `run.finalized` or `run.finalization-failed`. */
+  readonly hasRunFinalization: (runId: RunId) => Effect.Effect<boolean, EventSinkV2Error>;
   readonly commitRejectedCommand: (input: {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
@@ -455,6 +475,95 @@ const layerBase: Layer.Layer<
         });
       });
 
+    const isRunFinalizationRecorded = (runId: RunId) =>
+      sql<{ readonly found: number }>`
+        SELECT 1 AS found
+        FROM orchestration_events
+        WHERE event_id = ${RunFinalized.runFinalizedEventId(runId)}
+        LIMIT 1
+      `.pipe(Effect.map((rows) => rows.length > 0));
+
+    // Capture runs finalize through RunFinalizationService; uncaptured or abandoned runs finalize with their terminal write.
+    // Stored state prevents duplicate milestones; the enclosing EventSink operation owns tracing.
+    const withRunFinalizedEvents = Effect.fnUntraced(function* (
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+      effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>,
+    ) {
+      const isFinalizationRecord = (event: OrchestrationV2DomainEvent) =>
+        event.type === "run.finalized" || event.type === "run.finalization-failed";
+      if (!events.some((event) => event.type === "run.updated" || isFinalizationRecord(event))) {
+        return events;
+      }
+      const captureStatus = (runId: RunId) =>
+        effects.some(
+          (effect) =>
+            effect.request.type === "checkpoint.capture" && effect.request.runId === runId,
+        )
+          ? Effect.succeedSome<EffectOutbox.OrchestrationEffectStatusV2>("pending")
+          : effectOutbox
+              .get(RunFinalized.checkpointCaptureEffectId(runId))
+              .pipe(Effect.map(Option.map((effect) => effect.status)));
+      const statuses = new Map<RunId, string | undefined>();
+      const previousStatus = (runId: RunId) =>
+        statuses.has(runId)
+          ? Effect.succeed(statuses.get(runId))
+          : sql<{ readonly status: string }>`
+                SELECT status
+                FROM orchestration_v2_projection_runs
+                WHERE run_id = ${runId}
+                LIMIT 1
+              `.pipe(Effect.map((rows) => rows[0]?.status));
+      const finalized = new Set<RunId>();
+      const result: Array<OrchestrationV2DomainEvent> = [];
+      // Appended last so the milestone follows every write in its commit.
+      const milestones: Array<OrchestrationV2DomainEvent> = [];
+      for (const event of events) {
+        if (event.type === "run.finalized" || event.type === "run.finalization-failed") {
+          const runId = event.payload.runId;
+          if (!finalized.has(runId) && !(yield* isRunFinalizationRecorded(runId))) {
+            finalized.add(runId);
+            result.push(event);
+          }
+          continue;
+        }
+        result.push(event);
+        if (event.type === "run.created") {
+          statuses.set(event.payload.id, event.payload.status);
+          continue;
+        }
+        if (event.type !== "run.updated") continue;
+        const run = event.payload;
+        const previous = yield* previousStatus(run.id);
+        statuses.set(run.id, run.status);
+        const outcome = RunFinalized.runFinalizedOutcome(run.status);
+        // Only the transition into a final status finalizes, so later
+        // updates to old runs never produce a late milestone.
+        if (
+          outcome === null ||
+          finalized.has(run.id) ||
+          (previous !== undefined && RunFinalized.isSettledRunStatus(previous)) ||
+          (yield* isRunFinalizationRecorded(run.id))
+        ) {
+          continue;
+        }
+        const capture = yield* captureStatus(run.id);
+        const abandoned =
+          Option.isSome(capture) && (capture.value === "failed" || capture.value === "cancelled");
+        if (Option.isSome(capture) && !abandoned) continue;
+        finalized.add(run.id);
+        milestones.push(
+          abandoned
+            ? RunFinalized.makeRunFinalizationFailedEvent({
+                run,
+                operation: RunFinalized.abandonedOperation(run),
+                occurredAt: event.occurredAt,
+              })
+            : RunFinalized.makeRunFinalizedEvent({ run, outcome, occurredAt: event.occurredAt }),
+        );
+      }
+      return [...result, ...milestones];
+    });
+
     // Live adapters report a resolved question from their own pending copy, which
     // never carries the user's answer. Keep the answer the orchestrator recorded.
     const decodeStoredAnswers = Schema.decodeUnknownEffect(
@@ -550,11 +659,13 @@ const layerBase: Layer.Layer<
       };
     });
 
-    const normalizeEvents = (
-      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    const normalizeEvents = Effect.fnUntraced(function* (
+      input: ReadonlyArray<OrchestrationV2DomainEvent>,
+      effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2> = [],
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
       keepStoredContextUsage = false,
-    ) => {
+    ) {
+      const events = yield* withRunFinalizedEvents(input, effects);
       const runOrdinals = new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"
@@ -562,12 +673,12 @@ const layerBase: Layer.Layer<
             : [],
         ),
       );
-      return Effect.forEach(
+      return yield* Effect.forEach(
         events,
-        (input) =>
+        (eventInput) =>
           Effect.gen(function* (): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
             const event = yield* keepNewerContextUsage(
-              yield* keepRecordedAnswer(input),
+              yield* keepRecordedAnswer(eventInput),
               keepStoredContextUsage,
             );
             if (event.type !== "turn-item.updated") return event;
@@ -580,7 +691,7 @@ const layerBase: Layer.Layer<
           }),
         { concurrency: 1 },
       );
-    };
+    });
 
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -809,6 +920,7 @@ const layerBase: Layer.Layer<
             input.guardPendingRequestCancellations === true
               ? yield* guardRequestCancellations(events)
               : events,
+            input.effects,
             input.moveTurnItemToEnd,
             input.keepStoredContextUsage,
           );
@@ -890,10 +1002,13 @@ const layerBase: Layer.Layer<
               }
             }
 
+            // The checkpoint capture enqueued below decides how a run that
+            // settles here finalizes, so it must be visible to normalization.
             const normalized = yield* normalizeEvents(
               input.guardPendingRequestCancellations === true
                 ? yield* guardRequestCancellations(input.events)
                 : input.events,
+              input.effects,
               undefined,
               input.keepStoredContextUsage,
             );
@@ -1094,6 +1209,80 @@ const layerBase: Layer.Layer<
         return { receipt: existing.value, storedEvents };
       });
 
+    // Cancelling a checkpoint capture abandons its run's finalization, so the
+    // cancelling commit records `run.finalization-failed` for that run.
+    // The enclosing EventSink operation already traces this persistence work.
+    const recordAbandonedCaptures = Effect.fnUntraced(function* (
+      commandId: CommandId,
+      cancelledEffectIds: ReadonlyArray<string>,
+      occurredAt: DateTime.Utc,
+    ) {
+      const events: Array<OrchestrationV2DomainEvent> = [];
+      for (const effectId of cancelledEffectIds) {
+        const effect = yield* effectOutbox.get(effectId);
+        if (Option.isNone(effect) || effect.value.request.type !== "checkpoint.capture") continue;
+        const { run } = yield* projectionStore.getCheckpointCaptureContext(
+          effect.value.threadId,
+          effect.value.request,
+        );
+        if (run === undefined || run.status === "rolled_back") continue;
+        events.push(
+          RunFinalized.makeRunFinalizationFailedEvent({
+            run,
+            operation: RunFinalized.abandonedOperation(run),
+            occurredAt,
+          }),
+        );
+      }
+      if (events.length === 0) return [];
+      const storedEvents = yield* eventStore.append({
+        commandId,
+        events: yield* normalizeEvents(events),
+      });
+      yield* applyStoredEvents(storedEvents);
+      return storedEvents;
+    });
+
+    const failEffectEffect = Effect.fn("orchestrationV2.EventSink.failEffect")(function* (
+      input: Parameters<EventSinkV2Shape["failEffect"]>[0],
+    ) {
+      yield* Effect.annotateCurrentSpan({
+        "orchestration_v2.command_id": input.commandId,
+        "orchestration_v2.effect_id": input.effectId,
+        "orchestration_v2.event_count": input.events.length,
+      });
+
+      return yield* commitThenPublish(
+        projectedThreadIds(input.events),
+        Effect.gen(function* () {
+          const failed = yield* effectOutbox.fail({
+            effectId: input.effectId,
+            workerId: input.workerId,
+            error: input.error,
+          });
+          if (!failed) {
+            return {
+              committed: false as const,
+              storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+            };
+          }
+          const normalized = yield* normalizeEvents(input.events);
+          const storedEvents =
+            normalized.length === 0
+              ? []
+              : yield* eventStore.append({ commandId: input.commandId, events: normalized });
+          const outcomes = yield* applyStoredEvents(storedEvents);
+          return { committed: true as const, storedEvents, outcomes };
+        }),
+        (result) =>
+          result.committed
+            ? effectOutbox
+                .notifyAvailable()
+                .pipe(Effect.andThen(publishStoredEvents(result.storedEvents, result.outcomes)))
+            : Effect.void,
+      );
+    });
+
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
@@ -1151,14 +1340,15 @@ const layerBase: Layer.Layer<
             runId === undefined
               ? input.events
               : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
+            input.effects,
           );
-          const storedEvents = yield* eventStore.append({
+          const appended = yield* eventStore.append({
             commandId: input.commandId,
             events: normalized,
           });
           // A Stop that changes nothing can still queue the stop of its delegated tasks.
           const sequence =
-            storedEvents.at(-1)?.sequence ??
+            appended.at(-1)?.sequence ??
             (input.effects.length === 0
               ? undefined
               : yield* eventStore.latestSequence({ threadId: input.threadId }));
@@ -1167,18 +1357,30 @@ const layerBase: Layer.Layer<
               new Error(`Command ${input.commandId} produced no orchestration events.`),
             );
           }
-          const outcomes = yield* applyStoredEvents(storedEvents);
+          const outcomes = yield* applyStoredEvents(appended);
           const cancelledEffectIds = yield* cancelUnsettledEffects(
             input.threadId,
             input.cancelUnsettledEffects,
           );
           yield* effectOutbox.enqueue(input.effects);
+          const storedEvents = input.cancelUnsettledEffects?.effectTypes.includes(
+            "checkpoint.capture",
+          )
+            ? [
+                ...appended,
+                ...(yield* recordAbandonedCaptures(
+                  input.commandId,
+                  cancelledEffectIds,
+                  input.acceptedAt,
+                )),
+              ]
+            : appended;
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
             threadId: input.threadId,
             commandType: input.commandType,
             acceptedAt: input.acceptedAt,
-            resultSequence: sequence,
+            resultSequence: storedEvents.at(-1)?.sequence ?? sequence,
             status: "accepted",
             error: null,
           };
@@ -1596,6 +1798,21 @@ const layerBase: Layer.Layer<
                 cause,
               }),
           ),
+        ),
+      failEffect: (input) =>
+        failEffectEffect(input).pipe(
+          Effect.mapError(
+            (cause) =>
+              new EventSinkWriteError({
+                commandId: input.commandId,
+                eventCount: input.events.length,
+                cause,
+              }),
+          ),
+        ),
+      hasRunFinalization: (runId) =>
+        isRunFinalizationRecorded(runId).pipe(
+          Effect.mapError((cause) => new EventSinkStreamError({ cause })),
         ),
       commitRejectedCommand: (input) =>
         commitRejectedCommandEffect(input).pipe(

@@ -55,6 +55,7 @@ import {
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
 import { settleAndAdvance, snoozeAndAdvance } from "../settleAndAdvance";
+import { runPluginAction, threadMenuPluginActions } from "../pluginActions";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -153,6 +154,7 @@ export function useThreadActionMenu(input: {
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId, m);
     const groups = joinableGroups([thread]);
+    const pluginActions = threadMenuPluginActions(threadRef, thread.projectId);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
     const items = buildThreadActionMenuItems(
@@ -176,6 +178,7 @@ export function useThreadActionMenu(input: {
         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
         supports,
         snoozePresets,
+        pluginActions,
         canShareWithGuest,
         canMoveWorkspace:
           thread.lineage.relationshipToParent !== "subagent" &&
@@ -202,6 +205,11 @@ export function useThreadActionMenu(input: {
           new Error(m(msg("This connection cannot change threads."))),
           m,
         );
+        return;
+      }
+      const pluginAction = pluginActions.find((entry) => entry.id === action);
+      if (pluginAction) {
+        await runPluginAction(pluginAction);
         return;
       }
       if (action.startsWith("snooze:")) {

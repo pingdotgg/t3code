@@ -10,6 +10,7 @@ import {
   isDelegatedAppThread,
   ProviderDriverKind,
   type ChatAttachment,
+  type ContributionStatusItem,
   type ModelSelection,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderCapabilities,
@@ -37,8 +38,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
@@ -61,6 +62,7 @@ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as ContributionStatusStore from "@t3tools/provider-core/server/ContributionStatusStore";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
@@ -514,6 +516,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const statusStore = yield* ContributionStatusStore.ContributionStatusStore;
   const { continuationRequests } = options;
 
   const protocolError = (detail: string, payload?: unknown) =>
@@ -599,6 +602,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
+            trustProjectResources: options.settings.trustProjectResources,
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",
@@ -719,6 +723,34 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       let latestAsyncSnapshotRuns: ReadonlyArray<unknown> = [];
       // Pi can settle immediately after dialog response; serialize so terminal cannot overtake request resolution.
       const sessionEventPermit = yield* Semaphore.make(1);
+      // Extensions set statuses from session_start, before the first thread
+      // registration, so the source starts on the thread this session opened for.
+      const statusSource = yield* statusStore.openSource({
+        kind: "provider-session",
+        providerSessionId: input.providerSessionId,
+        providerInstanceId: options.instanceId,
+        driver: PI_PROVIDER,
+      });
+      yield* statusSource.bindThread(input.threadId);
+      // The statuses a pending rollback's marker cleared, as the store held
+      // them, minus every key the session has written since. At most one
+      // source's capped items, dropped once the rollback's fork is answered.
+      let rollbackStatuses: Map<string, ContributionStatusItem> | null = null;
+      /**
+       * Starts a new status generation on `threadId` in event order: statuses
+       * read before the marker are cleared, later ones land on `threadId`, or
+       * nowhere when it is null. A rollback's marker keeps the cleared statuses
+       * until its `t3.status_settle`.
+       */
+      const queueStatusGeneration = (
+        threadId: OrchestrationV2ProviderThread["appThreadId"],
+        rollback = false,
+      ) =>
+        // The marker carries its own target, so concurrent callers cannot
+        // pair a marker with another caller's thread.
+        Queue.offer(connection.events, { type: "t3.status_generation", rollback, threadId }).pipe(
+          Effect.asVoid,
+        );
       let threadState: PiThreadState | null = null;
       let registrationAttempted = initialSessionPath !== undefined;
       let registrationInProgress = false;
@@ -1108,8 +1140,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         return null;
       };
 
+      /**
+       * Switches Pi to another native session whose statuses belong to
+       * `statusThreadId`. Pi rebinds every extension for the new session, and
+       * their startup statuses can arrive before the response, so both status
+       * generations start before the request is written.
+       */
       const lifecycleRequest = Effect.fn("PiAdapter.lifecycleRequest")(
-        function* (record: PiRpcRecord) {
+        function* (
+          record: PiRpcRecord,
+          statusThreadId: OrchestrationV2ProviderThread["appThreadId"],
+          rollback = false,
+        ) {
+          yield* queueStatusGeneration(statusThreadId, rollback);
           if (extensionStatusReset !== null)
             return yield* protocolError("A Pi session lifecycle request is already pending");
           const reset = {
@@ -1174,9 +1217,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 errorTag: error._tag,
               }),
             ),
-            // A failed lifecycle RPC can leave Pi's previous native session disposed.
+            // A refused fork leaves Pi on its session, so its statuses can still be restored.
             Effect.tapError((error) =>
-              error._tag === "PiRpcError" || error._tag === "PiRpcTimeoutError"
+              error._tag === "PiRpcTimeoutError" ||
+              (error._tag === "PiRpcError" && record["type"] !== "fork")
                 ? connection.terminate
                 : Effect.void,
             ),
@@ -2193,14 +2237,16 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           customAnswerRoute: askUser?.customAnswerRoute,
         };
         pendingPrompts.set(String(requestId), pending);
+        // The card comes before the request, so an answer recorded as soon as the
+        // request is pending finds the card to resolve.
+        yield* emit({ type: "node.updated", driver: PI_PROVIDER, node });
+        yield* emit({ type: "turn_item.updated", driver: PI_PROVIDER, turnItem });
         yield* emit({
           type: "runtime_request.updated",
           driver: PI_PROVIDER,
           threadId,
           runtimeRequest,
         });
-        yield* emit({ type: "node.updated", driver: PI_PROVIDER, node });
-        yield* emit({ type: "turn_item.updated", driver: PI_PROVIDER, turnItem });
         if (expiresAt !== null) {
           const now = yield* DateTime.now;
           pending.expirationFiber = yield* Effect.sleep(
@@ -2534,6 +2580,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             return;
           }
           yield* updateExtensionStatus(event);
+          // Contribution statuses follow the same extension event as the session's own list.
+          const key = recordString(event, "statusKey");
+          if (key !== undefined) {
+            const text = recordString(event, "statusText");
+            rollbackStatuses?.delete(key);
+            yield* text === undefined ? statusSource.clear(key) : statusSource.set({ key, text });
+          }
           return;
         }
         // Model hooks can show dialogs before turn ownership; keep requests session-scoped and buffer output.
@@ -3057,6 +3110,32 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             yield* cancelPrompt(pending, yield* DateTime.now);
             return;
           }
+          case "t3.status_generation": {
+            // Statuses queued before this marker came from the session Pi is
+            // leaving. Pi exposes no native-session boundary, so shutdown writes
+            // after the marker are attributed to the target session.
+            rollbackStatuses =
+              event["rollback"] === true
+                ? new Map((yield* statusSource.items).map((item) => [item.key, item]))
+                : null;
+            yield* statusSource.clearAll;
+            yield* statusSource.bindThread(
+              (event["threadId"] as OrchestrationV2ProviderThread["appThreadId"] | undefined) ??
+                null,
+            );
+            return;
+          }
+          case "t3.status_settle": {
+            // Queued once Pi answers a rollback's fork, behind every status it
+            // wrote before answering. A cancelled fork kept Pi on its session
+            // and the marker's target was the same thread, so put back what
+            // the marker kept; otherwise just drop it.
+            const kept = rollbackStatuses;
+            rollbackStatuses = null;
+            if (kept === null || event["restore"] !== true) return;
+            for (const item of kept.values()) yield* statusSource.set(item);
+            return;
+          }
           case "t3.flush_extension_errors": {
             for (const extensionError of outOfTurnExtensionErrors.splice(0)) {
               yield* emitExtensionError(extensionError);
@@ -3284,6 +3363,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           shortLived: true,
           disableExtensions: true,
           disableTools: true,
+          trustProjectResources: options.settings.trustProjectResources,
         });
         return yield* Effect.scoped(
           Effect.gen(function* () {
@@ -3883,8 +3963,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           const alreadyOnResumeFile =
             resumeId != null &&
             liveSessionFile !== undefined &&
-            liveSessionFile === path.resolve(cwd, resumeId);
-          if (!alreadyOnResumeFile && (resumeId != null || needsNewSession)) {
+            path.resolve(cwd, liveSessionFile) === path.resolve(cwd, resumeId);
+          const switchedSession = !alreadyOnResumeFile && (resumeId != null || needsNewSession);
+          if (switchedSession) {
             if (pendingWake !== null) {
               return yield* protocolError(
                 "Cannot switch Pi threads while native work is awaiting a turn",
@@ -3903,12 +3984,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             const lifecycle =
               resumeId != null && existing !== undefined
                 ? reportingResume(
-                    lifecycleRequest({
-                      type: "switch_session",
-                      sessionPath: yield* sessionFileInCwd(resumeId, existing.createdAt),
-                    }),
+                    lifecycleRequest(
+                      {
+                        type: "switch_session",
+                        sessionPath: yield* sessionFileInCwd(resumeId, existing.createdAt),
+                      },
+                      existing === undefined ? threadInput.threadId : existing.appThreadId,
+                    ),
                   )
-                : lifecycleRequest({ type: "new_session" });
+                : lifecycleRequest(
+                    { type: "new_session" },
+                    existing === undefined ? threadInput.threadId : existing.appThreadId,
+                  );
             const gate = yield* Deferred.make<void>();
             registrationLifecycle = gate;
             const result = yield* lifecycle.pipe(
@@ -4013,6 +4100,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               supersededSessionFiles: new Set(),
             };
           }
+          // A lifecycle request already targeted the statuses at the new thread in event order.
+          if (alreadyOnResumeFile) yield* queueStatusGeneration(providerThread.appThreadId);
+          else if (!switchedSession) yield* statusSource.bindThread(providerThread.appThreadId);
           const baselineEntries = yield* request({ type: "get_entries" }).pipe(
             Effect.orElseSucceed(() => undefined),
           );
@@ -4034,7 +4124,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               registrationInProgress = true;
               return Effect.void;
             }),
-            () => effect,
+            () =>
+              effect.pipe(
+                Effect.onError(() =>
+                  threadState === null ? queueStatusGeneration(null) : Effect.void,
+                ),
+              ),
             () =>
               Effect.sync(() => {
                 registrationInProgress = false;
@@ -4644,33 +4739,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (pending.method === "confirm" && requestInput.decision === "acceptForSession") {
               sessionApprovals.add(pending.approvalKey);
             }
-            const resolvedAt = yield* DateTime.now;
-            pending.runtimeRequest = {
-              ...pending.runtimeRequest,
-              status: "resolved",
-              resolvedAt,
-            };
-            yield* emit({
-              type: "runtime_request.updated",
-              driver: PI_PROVIDER,
-              threadId: pending.node.threadId,
-              runtimeRequest: pending.runtimeRequest,
-            });
-            yield* emit({
-              type: "node.updated",
-              driver: PI_PROVIDER,
-              node: { ...pending.node, status: "completed", completedAt: resolvedAt },
-            });
-            yield* emit({
-              type: "turn_item.updated",
-              driver: PI_PROVIDER,
-              turnItem: {
-                ...pending.turnItem,
-                status: "completed",
-                completedAt: resolvedAt,
-                updatedAt: resolvedAt,
-              },
-            });
+            // The orchestrator records the answer and its attribution before this response.
+            // Re-emitting the cached card would overwrite that record.
           },
           (effect, requestInput) =>
             effect.pipe(
@@ -4936,10 +5006,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     );
                     // Pi can change files before its switch response arrives.
                     switchedSession = true;
-                    const switched = yield* lifecycleRequest({
-                      type: "switch_session",
-                      sessionPath: switchedTo,
-                    });
+                    const switched = yield* lifecycleRequest(
+                      {
+                        type: "switch_session",
+                        sessionPath: switchedTo,
+                      },
+                      state.providerThread.appThreadId,
+                      true,
+                    );
                     if (recordField(switched, "cancelled") === true) {
                       switchedSession = false;
                       return yield* protocolError("A Pi extension cancelled the session switch");
@@ -5047,23 +5121,45 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     );
                   }
                   if (forkEntryId !== undefined) {
-                    const forkData = yield* lifecycleRequest({
-                      type: "fork",
-                      entryId: forkEntryId,
-                    });
+                    const forkData = yield* lifecycleRequest(
+                      { type: "fork", entryId: forkEntryId },
+                      state.providerThread.appThreadId,
+                      true,
+                    ).pipe(
+                      Effect.onExit((exit) =>
+                        Queue.offer(connection.events, {
+                          type: "t3.status_settle",
+                          // Pi stays on its session when an extension cancels the fork or
+                          // Pi refuses it; a timeout, interruption or dead transport says nothing.
+                          restore: Exit.isSuccess(exit)
+                            ? recordField(exit.value, "cancelled") === true
+                            : !Cause.hasInterrupts(exit.cause) &&
+                              Option.exists(
+                                Cause.findErrorOption(exit.cause),
+                                (error) =>
+                                  error._tag === "PiRpcError" &&
+                                  (error.operation === "fork" || error.operation === "request"),
+                              ),
+                        }),
+                      ),
+                    );
                     if (recordField(forkData, "cancelled") === true)
                       return yield* protocolError("A Pi extension cancelled the session fork");
                   }
+                  // Without the fork's identity the thread is unusable, so, like a
+                  // failed registration, no thread shows this session's statuses
+                  // until one registers. An interrupted read leaves the identity
+                  // just as unknown as a failed one.
+                  const invalidateThread = Effect.suspend(() => {
+                    threadState = null;
+                    return queueStatusGeneration(null);
+                  });
                   const forkState = yield* request({ type: "get_state" }).pipe(
-                    Effect.onError(() =>
-                      Effect.sync(() => {
-                        threadState = null;
-                      }),
-                    ),
+                    Effect.onError(() => invalidateThread),
                   );
                   const forkSessionFile = stateSessionFile(forkState);
                   if (forkSessionFile === undefined) {
-                    threadState = null;
+                    yield* invalidateThread;
                     return yield* protocolError("Pi fork did not return a persisted session file");
                   }
                   const entriesData = yield* request({ type: "get_entries" }).pipe(

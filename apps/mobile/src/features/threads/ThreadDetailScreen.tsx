@@ -202,6 +202,10 @@ import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
+import {
+  ThreadContributionStatusStrip,
+  useThreadContributionStatusStripInset,
+} from "./ThreadContributionStatusStrip";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
 import {
   FLOATING_WORKING_CONTROL_COVERAGE,
@@ -1331,6 +1335,12 @@ function ThreadDetailBody(
         providerSubagentProvider.models,
       )
     : null;
+  const statusStripInset = useThreadContributionStatusStripInset({
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+    supported: props.serverConfig?.environment.capabilities.contributionStatus === true,
+    driver: providerSubagentProvider?.driver,
+  });
   const providerSubagentCatalogModel = providerSubagentProvider?.models.find(
     (model) => model.slug === providerSubagentModelSlug,
   );
@@ -1703,6 +1713,7 @@ function ThreadDetailBody(
                     onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
                     contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
                     keyboardOffset={composerKeyboardOffset}
+                    topOverlayInset={statusStripInset}
                     sendingWithKeyboard={sendingWithKeyboard}
                     fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
                     contentBottomInset={
@@ -1746,8 +1757,29 @@ function ThreadDetailBody(
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}
           enabled={serverBrowserEnabled}
-          top={navigationHeaderHeight + 8}
+          top={
+            navigationHeaderHeight +
+            (props.usesAutomaticContentInsets === true && Platform.OS === "ios"
+              ? statusStripInset
+              : 0) +
+            8
+          }
           onOpen={openBrowserPreview}
+        />
+      ) : null}
+
+      {showContent ? (
+        <ThreadContributionStatusStrip
+          environmentId={props.environmentId}
+          threadId={props.selectedThread.id}
+          // A transparent (glass) header overlaps the screen; an opaque one
+          // ends where the screen begins.
+          top={
+            props.usesAutomaticContentInsets === true && Platform.OS === "ios"
+              ? navigationHeaderHeight
+              : 0
+          }
+          contentMaxWidth={contentMaxWidth}
         />
       ) : null}
 

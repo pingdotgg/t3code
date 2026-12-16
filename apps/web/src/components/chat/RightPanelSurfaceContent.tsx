@@ -1,4 +1,5 @@
 import { useGT } from "gt-react";
+import { Suspense } from "react";
 import type {
   EditorId,
   EnvironmentId,
@@ -12,44 +13,24 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
-import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import {
   type FileTabMode,
   type RightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
-import {
-  PersistentThreadTerminalPanel,
-  type PersistentThreadTerminalPanelProps,
-} from "../PersistentThreadTerminals";
+import { type PersistentThreadTerminalPanelProps } from "../PersistentThreadTerminals";
 import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import {
-  loadIssueDetailPanel,
-  loadPullRequestDetailPanel,
-  loadThreadPullRequestsPanel,
-} from "./rightPanelSurfacePreload";
-
-const PreviewPanel = lazy(() =>
-  import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
-);
-const DiffPanel = lazy(() => import("../DiffPanel"));
-const DevicePanel = lazy(() =>
-  import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
-);
-const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
-const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
-const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
-const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
+import { IssueDetailPanel } from "../issue/IssueDetailPanel";
+import { RegisteredSidePanel } from "~/panels/bundledPanels";
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -113,39 +94,16 @@ export function RightPanelSurfaceContent(props: {
   switch (surface.kind) {
     case "preview":
       return (
-        <Suspense fallback={null}>
-          <PreviewPanel
-            mode="embedded"
-            threadRef={threadRef}
-            tabId={surface.resourceId}
-            configuredUrls={getConfiguredPreviewUrls(props.previewScripts)}
-            visible={visible}
-            onSendAnnotation={props.onSendAnnotation}
-          />
-        </Suspense>
-      );
-    case "terminal":
-      return (
-        <PersistentThreadTerminalPanel
-          {...props.terminal}
-          visible={visible}
-          threadRef={threadRef}
-          surface={surface}
+        <RegisteredSidePanel
+          id="preview"
+          tabId={surface.resourceId}
+          configuredUrls={getConfiguredPreviewUrls(props.previewScripts)}
         />
       );
+    case "terminal":
+      return <RegisteredSidePanel id="terminal" {...props.terminal} surface={surface} />;
     case "diff":
-      return (
-        <Suspense fallback={null}>
-          <DiffPanel
-            key={scopedThreadKey(threadRef)}
-            mode="embedded"
-            threadRef={props.serverThreadRef}
-            composerDraftTarget={props.composerDraftTarget}
-            workspaceMutationId={props.workspaceRevision}
-            visible={visible}
-          />
-        </Suspense>
-      );
+      return <RegisteredSidePanel key={scopedThreadKey(threadRef)} id="diff" />;
     case "pull-request": {
       const pullRequest = props.pullRequest;
       if (!pullRequest.capabilityKnown) return <PullRequestDetailGhost />;
@@ -158,55 +116,36 @@ export function RightPanelSurfaceContent(props: {
         );
       }
       return (
-        <Suspense fallback={null}>
-          <PullRequestDetailPanel
-            getShortcutContext={props.getShortcutContext}
-            shortcutsEnabled={visible && props.activeSurfaceId === surface.id}
-            key={`${scopedThreadKey(threadRef)}:${surface.id}`}
-            environmentId={
-              (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
-            }
-            onSelectPullRequest={(reference) => {
-              useRightPanelStore.getState().openPullRequest(threadRef, {
-                ...(surface.environmentId === undefined
-                  ? {}
-                  : { environmentId: surface.environmentId }),
-                projectId: reference.projectId,
-                repository: reference.repository,
-                number: reference.number,
-                ...(reference.host ? { host: reference.host } : {}),
-              });
-            }}
-            threadRef={threadRef}
-            reference={{
-              projectId: surface.projectId as ProjectId,
-              ...(surface.host ? { host: surface.host } : {}),
-              repository: surface.repository,
-              number: surface.number,
-            }}
-            initialTab={surface.detailTab ?? "summary"}
-            revealUrl={surface.revealUrl}
-            onRevealSettled={(revealUrl) => {
-              useRightPanelStore
-                .getState()
-                .settlePullRequestReveal(threadRef, surface.id, revealUrl);
-            }}
-            onTabChange={(tab) => {
-              useRightPanelStore.getState().setPullRequestDetailTab(threadRef, surface.id, tab);
-            }}
-            context={pullRequestPanelContext(
-              {
-                projectId: pullRequest.projectId,
-                pullRequests: pullRequest.pullRequests,
-                linkedPullRequest: pullRequest.linkedPullRequest,
-                branchPullRequest: pullRequest.branchPullRequest,
-              },
-              surface,
-            )}
-            composerDraftTarget={props.composerDraftTarget}
-            onBack={pullRequest.onBack}
-          />
-        </Suspense>
+        <RegisteredSidePanel
+          id="pull-request"
+          getShortcutContext={props.getShortcutContext}
+          shortcutsEnabled={visible && props.activeSurfaceId === surface.id}
+          key={`${scopedThreadKey(threadRef)}:${surface.id}`}
+          reference={{
+            projectId: surface.projectId as ProjectId,
+            ...(surface.host ? { host: surface.host } : {}),
+            repository: surface.repository,
+            number: surface.number,
+          }}
+          initialTab={surface.detailTab ?? "summary"}
+          revealUrl={surface.revealUrl}
+          onRevealSettled={(revealUrl) => {
+            useRightPanelStore.getState().settlePullRequestReveal(threadRef, surface.id, revealUrl);
+          }}
+          onTabChange={(tab) => {
+            useRightPanelStore.getState().setPullRequestDetailTab(threadRef, surface.id, tab);
+          }}
+          context={pullRequestPanelContext(
+            {
+              projectId: pullRequest.projectId,
+              pullRequests: pullRequest.pullRequests,
+              linkedPullRequest: pullRequest.linkedPullRequest,
+              branchPullRequest: pullRequest.branchPullRequest,
+            },
+            surface,
+          )}
+          onBack={pullRequest.onBack}
+        />
       );
     }
     case "issue":
@@ -258,13 +197,11 @@ export function RightPanelSurfaceContent(props: {
         </Suspense>
       );
     case "pull-requests":
-      return (
-        <Suspense fallback={null}>
-          <ThreadPullRequestsPanel threadRef={threadRef} />
-        </Suspense>
-      );
+      return <RegisteredSidePanel id="pull-requests" />;
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
+    case "plugin-view":
+      return <RegisteredSidePanel id="plugin-view" key={surface.id} surface={surface} />;
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
@@ -296,19 +233,15 @@ export function RightPanelSurfaceContent(props: {
       );
     case "device":
       return (
-        <Suspense fallback={null}>
-          <DevicePanel
-            mode="embedded"
-            threadRef={threadRef}
-            key={surface.id}
-            surface={surface}
-            visible={visible}
-            onDismissSetup={() => {
-              props.onCloseSurface(surface);
-              useRightPanelStore.getState().show(threadRef);
-            }}
-          />
-        </Suspense>
+        <RegisteredSidePanel
+          id="device"
+          key={surface.id}
+          surface={surface}
+          onDismissSetup={() => {
+            props.onCloseSurface(surface);
+            useRightPanelStore.getState().show(threadRef);
+          }}
+        />
       );
     case "files":
     case "file": {
@@ -316,37 +249,29 @@ export function RightPanelSurfaceContent(props: {
       const attachment = surface.kind === "file" ? surface.attachment : undefined;
       if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
       return (
-        <Suspense fallback={null}>
-          <FilePreviewPanel
-            key={`${props.environmentId}:${
-              attachment ? `attachment:${attachment.id}` : files.workspaceRoot
-            }`}
-            environmentId={props.environmentId}
-            cwd={files.workspaceRoot ?? ""}
-            projectName={files.projectName ?? ""}
-            projectId={files.projectId}
-            threadRef={threadRef}
-            composerDraftTarget={props.composerDraftTarget}
-            keybindings={props.keybindings}
-            availableEditors={files.availableEditors}
-            openInShortcutEnabled={visible}
-            relativePath={surface.kind === "file" ? surface.relativePath : null}
-            {...(attachment ? { attachment } : {})}
-            revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
-            revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
-            onOpenFile={files.onOpenFile}
-            onAttachFile={files.onAttachFile}
-            onNavigateFolder={(relativePath, folderTrail, keepSource) =>
-              useRightPanelStore
-                .getState()
-                .navigateFolder(threadRef, surface.id, relativePath, folderTrail, keepSource)
-            }
-            folderTrail={surface.folderTrail}
-            onPendingChange={files.onPendingChange}
-            selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}
-            workspaceMutationId={props.workspaceMutationId}
-          />
-        </Suspense>
+        <RegisteredSidePanel
+          id="files"
+          openInShortcutEnabled={visible && props.activeSurfaceId === surface.id}
+          key={`${props.environmentId}:${
+            attachment ? `attachment:${attachment.id}` : files.workspaceRoot
+          }`}
+          cwd={files.workspaceRoot ?? ""}
+          projectName={files.projectName ?? ""}
+          projectId={files.projectId}
+          availableEditors={files.availableEditors}
+          relativePath={surface.kind === "file" ? surface.relativePath : null}
+          {...(attachment ? { attachment } : {})}
+          revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
+          revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
+          onNavigateFolder={(relativePath, folderTrail, keepSource) =>
+            useRightPanelStore
+              .getState()
+              .navigateFolder(threadRef, surface.id, relativePath, folderTrail, keepSource)
+          }
+          folderTrail={surface.folderTrail}
+          onPendingChange={files.onPendingChange}
+          selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}
+        />
       );
     }
   }

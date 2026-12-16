@@ -41,6 +41,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
     name: props.name,
     subProvider: props.subProvider,
   };
+  const displayModelName = getDisplayModelName(model);
+  const modelAndProviderName = [displayModelName, props.providerDisplayName]
+    .filter(Boolean)
+    .join(" · ");
 
   const row = (
     <ComboboxItem
@@ -69,18 +73,17 @@ export const ModelListRow = memo(function ModelListRow(props: {
         indicatorBackground="var(--popover)"
       />
       <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
-        <div
-          className="min-w-0 truncate text-sm font-normal leading-snug"
-          // Names the row in full on hover only when it is cut off.
-          onPointerEnter={(event) => {
-            const name = event.currentTarget;
-            name.title = name.scrollWidth > name.clientWidth ? getDisplayModelName(model) : "";
-          }}
-        >
-          {getDisplayModelName(model)}
-          {/* The logo is decorative, so name the provider for screen readers. */}
-          <span className="sr-only">, {props.providerDisplayName}</span>
-        </div>
+        <SharedTooltipTrigger
+          render={
+            <div className="min-w-0 truncate text-sm font-normal leading-snug">
+              {displayModelName}
+              {/* The logo is decorative, so name the provider for screen readers. */}
+              <span className="sr-only">, {props.providerDisplayName}</span>
+            </div>
+          }
+          label={modelAndProviderName}
+          disabled={Boolean(props.disabledReason)}
+        />
         {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
         {props.subProvider ? (
           <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
