@@ -10,7 +10,7 @@ import {
   resolveSubagentMetadata,
   subagentDetailPreview,
 } from "@t3tools/client-runtime/state/subagent-display";
-import { readSelectedEffortValue } from "@t3tools/client-runtime/state/thread-execution";
+import { formatSelectedEffort } from "@t3tools/client-runtime/state/thread-execution";
 import {
   EnvironmentId,
   type ModelSelection,
@@ -423,7 +423,7 @@ export const SubagentHoverCard = Html.component({
         childModel === modelSlug && childSelection?.instanceId === member.providerInstanceId
           ? childSelection
           : undefined;
-      const effort = readSelectedEffortValue(
+      const effort = formatSelectedEffort(
         matchingSelection,
         providerModel?.capabilities?.optionDescriptors,
       );

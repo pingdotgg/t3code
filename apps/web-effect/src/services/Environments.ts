@@ -1,19 +1,10 @@
-import {
-  EnvironmentServers,
-  type ServerConfigSubscriptionOptions,
-} from "@t3tools/client-runtime/state/server";
-import { AssetUrlMinter, ProjectFaviconUrls } from "@t3tools/client-runtime/state/assets";
-import {
-  PullRequestDiffLoader,
-  PullRequestRefreshes,
-} from "@t3tools/client-runtime/state/pull-requests";
-import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
-import { EnvironmentShells, ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
+import type { ServerConfigSubscriptionOptions } from "@t3tools/client-runtime/state/server";
+import * as ClientState from "@t3tools/client-runtime/state/client-state";
+import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
+import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
 import * as ThreadVisits from "@t3tools/client-runtime/state/thread-visits";
 import {
   BoundedThreadSnapshotLoader,
-  EnvironmentThreads,
-  ThreadCommandQueue,
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
 import type { ConnectionPersistenceError } from "@t3tools/client-runtime/platform";
@@ -1077,12 +1068,7 @@ export const layer = Layer.merge(
     Layer.provide(DocumentViewing.layer),
     Layer.provideMerge(
       Layer.mergeAll(
-        ThreadCommandQueue.layer.pipe(Layer.provideMerge(EnvironmentShells.layer)),
-        EnvironmentThreads.layer,
-        EnvironmentServers.layer(serverConfigOptions),
-        VcsStatuses.layer,
-        PullRequestRefreshes.layer,
-        ProjectFaviconUrls.layer.pipe(Layer.provideMerge(AssetUrlMinter.layer)),
+        ClientState.layer(serverConfigOptions),
         // One ledger for the client: the visit tracker records opens that composer search ranks by.
         ThreadOpens.layer,
       ),

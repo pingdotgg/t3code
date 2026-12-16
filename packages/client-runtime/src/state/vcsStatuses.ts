@@ -50,6 +50,7 @@ interface CheckoutReaders {
   readers: number;
   remote: number;
   files: number;
+  activeStreams: number;
   reconcileScheduled: boolean;
   readonly mode: SubscriptionRef.SubscriptionRef<StatusMode>;
 }
@@ -84,6 +85,11 @@ const make = Effect.gen(function* () {
   const serviceScope = yield* Effect.scope;
   const checkouts = new Map<string, CheckoutReaders>();
   const checkoutKey = ({ environmentId, cwd }: VcsCheckout) => JSON.stringify([environmentId, cwd]);
+  const pruneCheckout = (key: string, state: CheckoutReaders) => {
+    if (state.readers === 0 && state.activeStreams === 0 && checkouts.get(key) === state) {
+      checkouts.delete(key);
+    }
+  };
   const readersFor = Effect.fn("VcsStatuses.readersFor")(function* (key: string) {
     const existing = checkouts.get(key);
     if (existing !== undefined) return existing;
@@ -91,18 +97,21 @@ const make = Effect.gen(function* () {
       readers: 0,
       remote: 0,
       files: 0,
+      activeStreams: 0,
       reconcileScheduled: false,
       mode: yield* SubscriptionRef.make<StatusMode>("local:slim"),
     };
+    const published = checkouts.get(key);
+    if (published !== undefined) return published;
     checkouts.set(key, state);
     return state;
   });
   // Once the last reader leaves, the idle subscription keeps its mode so it never reopens.
   const reconcile = (state: CheckoutReaders) =>
-    state.readers === 0
-      ? Effect.void
-      : SubscriptionRef.set(state.mode, encodeStatusMode(state.remote > 0, state.files > 0));
-  // Deferred so readers leaving together are all counted before the mode narrows.
+    SubscriptionRef.update(state.mode, (current) =>
+      state.readers === 0 ? current : encodeStatusMode(state.remote > 0, state.files > 0),
+    );
+  // Yield once so readers leaving together are all counted before the mode narrows.
   const scheduleReconcile = (state: CheckoutReaders) =>
     state.reconcileScheduled
       ? Effect.void
@@ -110,7 +119,7 @@ const make = Effect.gen(function* () {
           state.reconcileScheduled = true;
         }).pipe(
           Effect.andThen(
-            Effect.sleep("1 millis").pipe(
+            Effect.yieldNow.pipe(
               Effect.andThen(
                 Effect.suspend(() => {
                   state.reconcileScheduled = false;
@@ -124,6 +133,7 @@ const make = Effect.gen(function* () {
         );
   // A new reader widens the mode at once; narrowing waits for `scheduleReconcile`.
   const adjust = Effect.fn("VcsStatuses.adjust")(function* (
+    key: string,
     state: CheckoutReaders,
     mode: StatusMode,
     delta: 1 | -1,
@@ -133,13 +143,16 @@ const make = Effect.gen(function* () {
     if (includeRemote) state.remote = Math.max(0, state.remote + delta);
     if (includeFiles) state.files = Math.max(0, state.files + delta);
     if (delta === 1) {
-      const current = decodeStatusMode(yield* SubscriptionRef.get(state.mode));
-      const upgraded = encodeStatusMode(
-        current.includeRemote || state.remote > 0,
-        current.includeFiles || state.files > 0,
-      );
-      yield* SubscriptionRef.set(state.mode, upgraded);
+      const upgraded = yield* SubscriptionRef.updateAndGet(state.mode, (currentMode) => {
+        const current = decodeStatusMode(currentMode);
+        return encodeStatusMode(
+          current.includeRemote || state.remote > 0,
+          current.includeFiles || state.files > 0,
+        );
+      });
       if (upgraded === encodeStatusMode(state.remote > 0, state.files > 0)) return;
+    } else {
+      pruneCheckout(key, state);
     }
     yield* scheduleReconcile(state);
   });
@@ -147,8 +160,9 @@ const make = Effect.gen(function* () {
   const statuses = yield* SharedSubscriptions.make({
     lookup: (checkout: VcsCheckout) =>
       Stream.unwrap(
-        Effect.map(readersFor(checkoutKey(checkout)), (state) =>
-          followStreamInEnvironment(
+        Effect.map(readersFor(checkoutKey(checkout)), (state) => {
+          state.activeStreams += 1;
+          return followStreamInEnvironment(
             checkout.environmentId,
             SubscriptionRef.changes(state.mode).pipe(
               Stream.changes,
@@ -165,12 +179,12 @@ const make = Effect.gen(function* () {
             ),
             Stream.ensuring(
               Effect.sync(() => {
-                const key = checkoutKey(checkout);
-                if (state.readers === 0 && checkouts.get(key) === state) checkouts.delete(key);
+                state.activeStreams = Math.max(0, state.activeStreams - 1);
+                pruneCheckout(checkoutKey(checkout), state);
               }),
             ),
-          ),
-        ),
+          );
+        }),
       ),
     idleTimeToLive: IDLE_TIME_TO_LIVE,
   });
@@ -178,10 +192,11 @@ const make = Effect.gen(function* () {
   const checkout = (target: VcsCheckout) =>
     statuses({ environmentId: target.environmentId, cwd: target.cwd });
   const retain = (target: VcsStatusTarget) => {
+    const key = checkoutKey(target);
     const mode = targetMode(target);
     return Effect.acquireRelease(
-      Effect.tap(readersFor(checkoutKey(target)), (state) => adjust(state, mode, 1)),
-      (state) => adjust(state, mode, -1),
+      Effect.tap(readersFor(key), (state) => adjust(key, state, mode, 1)),
+      (state) => adjust(key, state, mode, -1),
     ).pipe(Effect.asVoid);
   };
   return VcsStatuses.of({

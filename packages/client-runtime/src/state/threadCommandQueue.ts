@@ -154,9 +154,13 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     change: (pending: ReadonlyArray<PendingThreadUpdate>) => ReadonlyArray<PendingThreadUpdate>,
   ) =>
-    SubscriptionRef.update(pendingByEnvironment, (current) =>
-      new Map(current).set(environmentId, change(current.get(environmentId) ?? EMPTY_PENDING)),
-    );
+    SubscriptionRef.update(pendingByEnvironment, (current) => {
+      const next = change(current.get(environmentId) ?? EMPTY_PENDING);
+      const updated = new Map(current);
+      if (next.length === 0) updated.delete(environmentId);
+      else updated.set(environmentId, next);
+      return updated;
+    });
 
   const serial = <A, E, R>(thread: ScopedThreadRef, effect: Effect.Effect<A, E, R>) => {
     const key = JSON.stringify([thread.environmentId, thread.threadId]);
@@ -259,6 +263,7 @@ const make = Effect.gen(function* () {
 
   const outbox = yield* makeThreadTriageOutbox({
     shells,
+    runInLane: serial,
     send: ({ environmentId, threadId, commandId, action }) => {
       const thread = { environmentId, threadId };
       const [update, operation] =
@@ -271,12 +276,9 @@ const make = Effect.gen(function* () {
       return optimistic(
         thread,
         update,
-        serial(
-          thread,
-          registry.run(
-            environmentId,
-            Effect.provideService(operation, SecureRandom.SecureRandom, random),
-          ),
+        registry.run(
+          environmentId,
+          Effect.provideService(operation, SecureRandom.SecureRandom, random),
         ),
       );
     },

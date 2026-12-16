@@ -665,7 +665,7 @@ describe("createSteadyShellAtoms", () => {
     registry.set(shellStates(B), {
       ...EMPTY_SHELL_STATE,
       status: "cached",
-      error: Option.some(new ShellSyncError()),
+      error: Option.some(new ShellSyncError({ cause: new Error("stream failed") })),
     });
     expect(shown()).toEqual([[A], [A]]);
     registry.set(shellStates(A), { ...EMPTY_SHELL_STATE, status: "live" });

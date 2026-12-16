@@ -103,6 +103,11 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
   ReadError,
 >(input: {
   readonly shells: EnvironmentShells["Service"];
+  /** Runs the stored-entry recheck and send inside the thread's command lane so undo cannot race. */
+  readonly runInLane: <A, E, R>(
+    thread: ScopedThreadRef,
+    effect: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E, R>;
   /** Sends the action under its command id, which the server answers only once. */
   readonly send: (entry: PendingThreadTriage) => Effect.Effect<unknown, SendError>;
   /** The host's rows for the thread's family, for a thread the shell left out as older settled. */
@@ -147,8 +152,6 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
             ? stored.filter((entry) => entry.commandId !== commandId)
             : stored,
         ).pipe(Effect.ignore);
-  const forgetPending = (thread: ScopedThreadRef) =>
-    pendingFor(thread).pipe(Effect.flatMap((entry) => forget(entry?.commandId)));
 
   // What the current live replay read first; a change stored after that needs a new replay.
   const replayed = new Map<EnvironmentId, ReadonlySet<CommandId>>();
@@ -171,28 +174,38 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
           ? yield* Effect.exit(input.readFamily({ environmentId, threadId: entry.threadId }))
           : undefined;
       if (family?._tag === "Failure") continue;
-      // Read again: this or another tab may have cancelled or replaced it while an earlier
-      // change was being sent.
-      const stored = yield* read;
-      if (!stored.some((current) => current.commandId === entry.commandId)) continue;
-      const current = yield* shell();
-      // A shell past the host's read may have changed or removed the row: replay with a new read.
-      if (family && (current?.snapshotSequence ?? 0) > family.value.snapshotSequence) return true;
-      // The shell may have trimmed the row while storage was read; the host may still have it.
-      if (!family && find(current) === undefined && current?.olderSettled !== undefined) {
-        return true;
-      }
-      const thread = find(family?.value ?? current);
-      if (
-        thread !== undefined &&
-        // A change stored before order keys were compared has none, so it matches without them.
-        (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
-        applyQueuedTriage(thread, entry.action, yield* DateTime.now) !== thread
-      ) {
-        const sent = yield* Effect.exit(input.send(entry));
-        if (Exit.isFailure(sent) && isTransient(sent.cause)) continue;
-      }
-      yield* forget(entry.commandId);
+      const outcome = yield* input.runInLane(
+        { environmentId, threadId: entry.threadId },
+        Effect.gen(function* () {
+          // Read again inside the lane: undo or another tab may have cancelled or replaced it.
+          const stored = yield* read;
+          if (!stored.some((current) => current.commandId === entry.commandId)) {
+            return "skip" as const;
+          }
+          const current = yield* shell();
+          // A shell past the host's read may have changed or removed the row: replay with a new read.
+          if (family && (current?.snapshotSequence ?? 0) > family.value.snapshotSequence) {
+            return "restart" as const;
+          }
+          // The shell may have trimmed the row while storage was read; the host may still have it.
+          if (!family && find(current) === undefined && current?.olderSettled !== undefined) {
+            return "restart" as const;
+          }
+          const thread = find(family?.value ?? current);
+          if (
+            thread !== undefined &&
+            // A change stored before order keys were compared has none, so it matches without them.
+            (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
+            applyQueuedTriage(thread, entry.action, yield* DateTime.now) !== thread
+          ) {
+            const sent = yield* Effect.exit(input.send(entry));
+            if (Exit.isFailure(sent) && isTransient(sent.cause)) return "skip" as const;
+          }
+          yield* forget(entry.commandId);
+          return "done" as const;
+        }),
+      );
+      if (outcome === "restart") return true;
     }
     return false;
   });
@@ -288,7 +301,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
             },
           ];
     });
-    return stored.some((entry) => entry.commandId === commandId);
+    return stored.some((entry) => entry.commandId === commandId) ? commandId : undefined;
   });
 
   /** Sends `send`, or queues the action on the device when its environment is not connected. */
@@ -300,9 +313,10 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     // Read before sending: the change is judged against what the user saw when acting.
     const snapshot = Option.getOrNull((yield* shellState(thread.environmentId)).snapshot);
     const row = snapshot?.threads.find((candidate) => candidate.id === thread.threadId);
+    const priorCommandId = (yield* pendingFor(thread))?.commandId;
     return yield* send.pipe(
-      // The server now has a newer decision than the queued one.
-      Effect.tap(() => forgetPending(thread)),
+      // The server now has a newer decision than the action queued before this send.
+      Effect.tap(() => forget(priorCommandId)),
       Effect.catchIf(
         (error): error is E & EnvironmentRpcUnavailableError => isUnavailable(error),
         (unavailable) =>
@@ -316,9 +330,16 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
               return yield* unavailable;
             }
             const queued = yield* Effect.exit(queue(thread.environmentId, row, action, queuedAt));
-            return Exit.isSuccess(queued) && queued.value
-              ? { sequence: snapshot.snapshotSequence }
-              : yield* unavailable;
+            if (Exit.isFailure(queued) || queued.value === undefined) return yield* unavailable;
+            // If the shell turned live before this local write landed, wake its replay now.
+            const restarts = replayRestarts.get(thread.environmentId);
+            if (
+              restarts !== undefined &&
+              replayed.get(thread.environmentId)?.has(queued.value) !== true
+            ) {
+              yield* SubscriptionRef.update(restarts, (count) => count + 1);
+            }
+            return { sequence: snapshot.snapshotSequence };
           }),
       ),
     );
@@ -352,8 +373,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
       return removed ? kept : stored;
     });
     if (removed && !live) return CANCELLED_ON_DEVICE;
+    const priorCommandId = (yield* pendingFor(thread))?.commandId;
     return yield* send.pipe(
-      Effect.tap(() => forgetPending(thread)),
+      Effect.tap(() => forget(priorCommandId)),
       // The connection dropped before the shell noticed, so nothing was sent.
       Effect.catchIf(
         (error): error is E & EnvironmentRpcUnavailableError => isUnavailable(error),

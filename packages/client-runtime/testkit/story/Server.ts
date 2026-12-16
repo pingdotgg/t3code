@@ -262,7 +262,11 @@ const bootAtomsImpl = Effect.fn("ServerStory.bootAtoms")(function* (
 
   const { omitRefreshedProviders, ...subscription } = options?.atomOptions ?? {};
   // The config subscription opens with these options, as an app's EnvironmentServers layer does.
-  const serversLayer = EnvironmentServers.layer(subscription);
+  // Provide the observer into EnvironmentServers so its RcMap lookups capture it in context.
+  const serversLayer =
+    observerLayer === undefined
+      ? EnvironmentServers.layer(subscription)
+      : EnvironmentServers.layer(subscription).pipe(Layer.provide(observerLayer));
   const atomRuntime = yield* makeAtomRuntime(
     state,
     observerLayer === undefined ? serversLayer : Layer.mergeAll(serversLayer, observerLayer),

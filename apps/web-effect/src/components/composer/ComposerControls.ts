@@ -1,6 +1,9 @@
 import { Mount, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
+import {
+  selectableProviderOptionChoices,
+  serviceTierSpeed,
+} from "@t3tools/client-runtime/model-traits";
 import type { ProviderSkillSourceKind } from "@t3tools/client-runtime/providerSkills";
 import {
   formatProviderUpdateRequiredNotice,
@@ -1036,8 +1039,9 @@ const SpeedControl = (h: H, m: Messages, descriptors: ReadonlyArray<ProviderOpti
       .attr("aria-label", speedSelect.label)
       .class("flex rounded-lg bg-input/40 p-0.5")
       .children(
-        selectableProviderOptionChoices(speedSelect).map((option) =>
-          h.button
+        selectableProviderOptionChoices(speedSelect).map((option) => {
+          const speed = serviceTierSpeed(option);
+          return h.button
             .key(option.id)
             .attr("type", "button")
             .attr("role", "radio")
@@ -1047,12 +1051,8 @@ const SpeedControl = (h: H, m: Messages, descriptors: ReadonlyArray<ProviderOpti
               "click",
               ComposerMessage.SelectedModelOption({ id: speedSelect.id, value: option.id }),
             )
-            .children(
-              (option.label === "Fast" || option.label === "Ultrafast") &&
-                FastBolt(h, option.label === "Ultrafast"),
-              option.label,
-            ),
-        ),
+            .children(speed !== null && FastBolt(h, speed === "ultrafast"), option.label);
+        }),
       );
   }
   if (!fastToggle) return null;

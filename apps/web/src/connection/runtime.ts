@@ -1,22 +1,13 @@
+import * as ClientState from "@t3tools/client-runtime/state/client-state";
 import { Connection, type ConnectionTarget } from "@t3tools/client-runtime/connection";
-import {
-  EnvironmentServers,
-  type ServerConfigSubscriptionOptions,
-} from "@t3tools/client-runtime/state/server";
-import { EnvironmentShells, ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
+import type { ServerConfigSubscriptionOptions } from "@t3tools/client-runtime/state/server";
+import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
 import {
   BoundedThreadSnapshotLoader,
-  EnvironmentThreads,
-  ThreadCommandQueue,
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
-import { AssetUrlMinter, ProjectFaviconUrls } from "@t3tools/client-runtime/state/assets";
-import {
-  PullRequestDiffLoader,
-  PullRequestRefreshes,
-} from "@t3tools/client-runtime/state/pull-requests";
-import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
+import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
@@ -56,15 +47,7 @@ const layerSnapshotLoader = Layer.mergeAll(
   Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
 );
 
-// client-runtime's sync engines, one per environment or thread, shared by every atom over them.
-const layerClientState = Layer.mergeAll(
-  ThreadCommandQueue.layer.pipe(Layer.provideMerge(EnvironmentShells.layer)),
-  EnvironmentThreads.layer,
-  EnvironmentServers.layer(WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS),
-  VcsStatuses.layer,
-  PullRequestRefreshes.layer,
-  ProjectFaviconUrls.layer.pipe(Layer.provideMerge(AssetUrlMinter.layer)),
-);
+const layerClientState = ClientState.layer();
 
 type ConnectionLayerSource =
   | typeof layerClientState

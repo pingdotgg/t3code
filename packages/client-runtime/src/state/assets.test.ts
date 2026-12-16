@@ -26,110 +26,95 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { resolveMediaSource } from "../mediaSource.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import * as Story from "../../testkit/story/Story.ts";
+import { type HostRef, makeAtomRuntime } from "../../testkit/story/Runner.ts";
 import {
   AssetUrlMinter,
   createAssetEnvironmentAtoms,
   makeRevisionedAssetUrlFamily,
-  ProjectFaviconUrls,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
   retainShownAssetUrl,
 } from "./assets.ts";
 
 describe("project favicon URLs", () => {
-  it.effect("mints one URL per environment, folder and icon path, shared by its readers", () =>
-    Effect.gen(function* () {
-      const mints: Array<string> = [];
-      const supervisor = (environmentId: EnvironmentId) =>
-        Effect.gen(function* () {
-          const session = {
-            client: {
-              [WS_METHODS.assetsCreateUrl]: ({ resource }: { resource: AssetResource }) =>
-                Effect.sync(() => {
-                  const name =
-                    resource._tag === "project-favicon"
-                      ? `${environmentId}${resource.cwd}/${resource.path ?? "icon"}`
-                      : "other";
-                  mints.push(name);
-                  return { relativeUrl: `/api/assets/${name}`, expiresAt: 4e12 };
-                }),
-            },
-          } as unknown as RpcSession.RpcSession;
-          return EnvironmentSupervisor.EnvironmentSupervisor.of({
-            target: new PrimaryConnectionTarget({
-              environmentId,
-              label: environmentId,
-              httpBaseUrl: "https://host.test",
-              wsBaseUrl: "wss://host.test",
+  it.effect("mints one URL per environment, folder and icon path, shared by its readers", () => {
+    const remote = Story.Host.define("remote", {
+      label: "Remote",
+      httpBaseUrl: "https://remote.example.test",
+    });
+    const other = Story.Host.define("other", {
+      label: "Other",
+      httpBaseUrl: "https://other.example.test",
+    });
+    const mints: Array<string> = [];
+    const serveAssets = (box: HostRef) =>
+      Story.do(`serve assetsCreateUrl on ${box.environmentId}`, (state) =>
+        Effect.sync(() => {
+          state.host(box).setRpcHandler(WS_METHODS.assetsCreateUrl, ({ socket, request }) =>
+            Effect.sync(() => {
+              const payload = request.payload as { readonly resource: AssetResource };
+              const name =
+                payload.resource._tag === "project-favicon"
+                  ? `${box.environmentId}-${payload.resource.cwd.replaceAll("/", "")}/${payload.resource.path ?? "icon"}`
+                  : "other/icon";
+              mints.push(name);
+              socket.sendExitSuccess(request.id, {
+                relativeUrl: `/api/assets/${name}`,
+                expiresAt: 4e12,
+              });
             }),
-            state: yield* SubscriptionRef.make<SupervisorConnectionState>(
-              AVAILABLE_CONNECTION_STATE,
-            ),
-            session: yield* SubscriptionRef.make(Option.some(session)),
-            prepared: yield* SubscriptionRef.make(
-              Option.some({ httpBaseUrl: "https://host.test" } as PreparedConnection),
-            ),
-            connect: Effect.void,
-            disconnect: Effect.void,
-            retryNow: Effect.void,
-          } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-        });
-      const supervisors = new Map([
-        [EnvironmentId.make("remote"), yield* supervisor(EnvironmentId.make("remote"))],
-        [EnvironmentId.make("other"), yield* supervisor(EnvironmentId.make("other"))],
-      ]);
-      const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
-        followStream: (environmentId, stream) =>
-          Stream.provideService(
-            stream,
-            EnvironmentSupervisor.EnvironmentSupervisor,
-            supervisors.get(environmentId)!,
-          ),
-      } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
-      const favicon = createProjectFaviconUrlAtomFamily({
-        runtime: Atom.runtime(
-          ProjectFaviconUrls.layer.pipe(
-            Layer.provideMerge(AssetUrlMinter.layer),
-            Layer.provideMerge(
-              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
-            ),
-          ),
-        ),
-      });
-      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
-        Effect.sync(() => value.dispose()),
+          );
+        }),
       );
-      const target = { environmentId: EnvironmentId.make("remote"), cwd: "/workspace" };
-      const read = (value: Parameters<typeof favicon>[0]) =>
-        Stream.runHead(
-          AtomRegistry.toStream(registry, favicon(value)).pipe(
-            Stream.filter((url) => url !== null),
-          ),
-        );
 
-      expect(
-        yield* Effect.all([
-          read(target),
-          read({ ...target, faviconPath: null }),
-          read({ ...target, environmentId: EnvironmentId.make("other") }),
-          read({ ...target, cwd: "/other" }),
-          read({ ...target, faviconPath: "brand.svg" }),
-        ]),
-      ).toEqual([
-        Option.some("https://host.test/api/assets/remote/workspace/icon"),
-        Option.some("https://host.test/api/assets/remote/workspace/icon"),
-        Option.some("https://host.test/api/assets/other/workspace/icon"),
-        Option.some("https://host.test/api/assets/remote/other/icon"),
-        Option.some("https://host.test/api/assets/remote/workspace/brand.svg"),
-      ]);
-      expect(mints.toSorted()).toEqual([
-        "other/workspace/icon",
-        "remote/other/icon",
-        "remote/workspace/brand.svg",
-        "remote/workspace/icon",
-      ]);
-    }),
-  );
+    return Story.make({ name: "project-favicon-urls", hosts: [remote, other] })(
+      serveAssets(remote),
+      serveAssets(other),
+      Story.Client.registerBearer(remote),
+      Story.Client.registerBearer(other),
+      Story.Client.awaitConnected(remote),
+      Story.Client.awaitConnected(other),
+      Story.do("deduplicate favicon mints per environment, folder, and path", (state) =>
+        Effect.gen(function* () {
+          const atomRuntime = yield* makeAtomRuntime(state);
+          const favicon = createProjectFaviconUrlAtomFamily({ runtime: atomRuntime });
+          const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+            Effect.sync(() => value.dispose()),
+          );
+          const target = { environmentId: remote.environmentId, cwd: "/workspace" };
+          const read = (value: Parameters<typeof favicon>[0]) =>
+            Stream.runHead(
+              AtomRegistry.toStream(registry, favicon(value)).pipe(
+                Stream.filter((url) => url !== null),
+              ),
+            );
+
+          expect(
+            yield* Effect.all([
+              read(target),
+              read({ ...target, faviconPath: null }),
+              read({ ...target, environmentId: other.environmentId }),
+              read({ ...target, cwd: "/other" }),
+              read({ ...target, faviconPath: "brand.svg" }),
+            ]),
+          ).toEqual([
+            Option.some("https://remote.example.test/api/assets/remote-workspace/icon"),
+            Option.some("https://remote.example.test/api/assets/remote-workspace/icon"),
+            Option.some("https://other.example.test/api/assets/other-workspace/icon"),
+            Option.some("https://remote.example.test/api/assets/remote-other/icon"),
+            Option.some("https://remote.example.test/api/assets/remote-workspace/brand.svg"),
+          ]);
+          expect(mints.toSorted()).toEqual([
+            "other-workspace/icon",
+            "remote-other/icon",
+            "remote-workspace/brand.svg",
+            "remote-workspace/icon",
+          ]);
+        }),
+      ),
+    );
+  });
 });
 
 /**

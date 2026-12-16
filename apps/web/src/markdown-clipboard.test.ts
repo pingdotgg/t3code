@@ -605,6 +605,23 @@ describe("copying a table as CSV", () => {
     );
   });
 
+  it("keeps literal backslashes before pipes in inline code without shifting the next cell", () => {
+    const patterns = [String.raw`red\|blue`, String.raw`red\\|blue`, String.raw`red\\\|blue`];
+    const table = renderedTable(
+      [new FakeText("Regex"), new FakeText("Matches")],
+      ...patterns.map((pattern) => [
+        new FakeElement("CODE").append(new FakeText(pattern)),
+        new FakeText("red|blue"),
+      ]),
+    );
+
+    const parsed = readBack(serializeTableElementToMarkdown(table as unknown as Element));
+    const rows = elementsOf(elementsOf(parsed)[1]!);
+    expect(rows.map((row) => elementsOf(row).map(textOf))).toEqual(
+      patterns.map((pattern) => [pattern, "red|blue"]),
+    );
+  });
+
   it("keeps Markdown values under their headers when cells are merged", () => {
     const text = (value: string) => td(new FakeText(value));
     const table = new FakeElement("TABLE").append(

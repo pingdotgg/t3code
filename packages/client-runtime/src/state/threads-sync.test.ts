@@ -5,6 +5,7 @@ import {
   MessageId,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ProjectedTurnItem,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -2362,7 +2363,13 @@ describe("EnvironmentThreads", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness({ cached: BASE_PROJECTION });
       yield* Queue.offer(harness.inputs, snapshot(BASE_PROJECTION));
-      yield* Queue.offer(harness.inputs, new Error("stream failed"));
+      yield* Queue.offer(
+        harness.inputs,
+        new OrchestrationV2GetThreadProjectionError({
+          threadId: BASE_PROJECTION.thread.id,
+          message: "stream failed",
+        }),
+      );
 
       const state = yield* awaitThreadState(harness.observed, (value) =>
         Option.isSome(value.error),
@@ -2411,7 +2418,9 @@ describe("EnvironmentThreads", () => {
           Option.isSome(value.error),
         );
         expect(failed.status).toBe("empty");
-        expect(Option.getOrThrow(failed.error).detail).toBeUndefined();
+        const syncError = Option.getOrThrow(failed.error);
+        expect(syncError.detail).toBeUndefined();
+        expect(syncError.message).toBe("Could not synchronize the thread.");
 
         yield* TestClock.adjust("60 seconds");
         expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);

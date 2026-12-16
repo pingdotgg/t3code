@@ -255,9 +255,11 @@ export function describeEffort(
         ? null
         : getProviderOptionCurrentLabel(contextWindowDescriptor),
     speed:
-      display.speedLabel === "Fast" || display.speedLabel === "Ultrafast"
-        ? display.speedLabel
-        : null,
+      display.speedIcon === "ultrafast"
+        ? "Ultrafast"
+        : display.speedIcon === "fast"
+          ? "Fast"
+          : null,
     ultracode: display.ultracode,
     detail: display.label,
   };

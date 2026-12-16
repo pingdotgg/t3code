@@ -136,7 +136,9 @@ function withoutDeferredPullRequests(value: DeferredShellSnapshot): Orchestratio
 const SHELL_SYNCHRONIZATION_ERROR_MESSAGE = msg("Could not synchronize environment data.");
 
 /** The shell stream failed; the rows it already holds stay on screen. */
-export class ShellSyncError extends Schema.TaggedError<ShellSyncError>()("ShellSyncError", {}) {
+export class ShellSyncError extends Schema.TaggedError<ShellSyncError>()("ShellSyncError", {
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
     return SHELL_SYNCHRONIZATION_ERROR_MESSAGE;
   }
@@ -434,7 +436,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         SubscriptionRef.update(state, (current) => ({
           ...current,
           status: shellStatusForSnapshot(current.snapshot),
-          error: Option.some(new ShellSyncError()),
+          error: Option.some(new ShellSyncError({ cause: error })),
         })),
       ),
     );
@@ -884,12 +886,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const pendingLinkIds = new Set(
       deferred.loadPullRequests === undefined ? [] : deferred.threads.map((thread) => thread.id),
     );
-    yield* snapshotWriteLock.withPermit(
-      applyLocked([{ kind: "snapshot", snapshot }], identity, pendingLinkIds, session),
+    const committed = yield* snapshotWriteLock.withPermit(
+      applyLocked([{ kind: "snapshot", snapshot }], identity, pendingLinkIds, session).pipe(
+        Effect.andThen(SubscriptionRef.get(state)),
+      ),
     );
-    const current = yield* SubscriptionRef.get(state);
-    if (Option.isSome(current.snapshot)) {
-      yield* fillDeferredPullRequests(deferred, current.snapshot.value);
+    if (Option.isSome(committed.snapshot)) {
+      yield* fillDeferredPullRequests(deferred, committed.snapshot.value);
     }
   }, Effect.uninterruptible);
 
@@ -1368,6 +1371,7 @@ const make = Effect.gen(function* () {
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
+        { onRemoved: Stream.make(EMPTY_SHELL_STATE) },
       ).pipe(
         Stream.runForEach((next) => SubscriptionRef.set(state, next)),
         Effect.forkScoped,

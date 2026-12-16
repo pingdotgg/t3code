@@ -1,8 +1,10 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
+  EnvironmentAuthorizationError,
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetThreadProjectionError,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
@@ -31,6 +33,7 @@ import * as Queue from "effect/Queue";
 import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -42,6 +45,7 @@ import { connectionProjectionPhase } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
+import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
@@ -59,6 +63,7 @@ import {
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
+import { removedEnvironmentIds } from "./environmentStreams.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
@@ -114,11 +119,17 @@ export function threadErrorText(error: string | ThreadSyncError, resolve: M = mS
   return THREAD_ERRORS.has(error) ? resolve(error) : error;
 }
 
+const isServerThreadSyncError = Schema.is(
+  Schema.Union([OrchestrationV2GetThreadProjectionError, EnvironmentAuthorizationError]),
+);
+
 function threadSyncError(cause: Cause.Cause<unknown>): ThreadSyncError {
   const error = Cause.squash(cause);
-  return error instanceof Error && error.message.trim().length > 0
-    ? new ThreadSyncError({ detail: error.message })
-    : new ThreadSyncError();
+  if (isServerThreadSyncError(error)) {
+    const detail = error.message.trim();
+    if (detail.length > 0) return new ThreadSyncError({ detail, cause: error });
+  }
+  return new ThreadSyncError({ cause: error });
 }
 
 function historyMetaFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot): ThreadHistoryMeta {
@@ -339,7 +350,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               Effect.annotateLogs({
                 environmentId,
                 threadId,
-                error: error.message,
+                ...safeErrorLogAttributes(error),
               }),
               Effect.as(Option.none<OrchestrationV2ThreadDetailSnapshot>()),
             ),
@@ -465,7 +476,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           Effect.annotateLogs({
             environmentId,
             threadId,
-            error: error.message,
+            ...safeErrorLogAttributes(error),
           }),
         ),
       ),
@@ -630,7 +641,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           Effect.annotateLogs({
             environmentId,
             threadId,
-            error: error.message,
+            ...safeErrorLogAttributes(error),
           }),
         ),
       ),
@@ -1732,7 +1743,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         Cause.hasInterrupts(cause)
           ? Effect.interrupt
           : Effect.logWarning("Thread subscription failed; resubscribing.", {
-              cause: Cause.pretty(cause),
+              ...safeErrorLogAttributes(Cause.squash(cause)),
               environmentId,
               threadId,
             }).pipe(
@@ -1746,21 +1757,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
   return state;
 });
-
-// Following stops at removal but leaves the last value, so an open screen would keep the thread.
-const environmentRemovals = (environmentId: EnvironmentIdType) =>
-  Stream.unwrap(
-    EnvironmentRegistry.EnvironmentRegistry.pipe(
-      Effect.map((registry) =>
-        SubscriptionRef.changes(registry.entries).pipe(
-          Stream.map((entries) => entries.has(environmentId)),
-          Stream.changes,
-          Stream.dropWhile((registered) => !registered),
-          Stream.filter((registered) => !registered),
-        ),
-      ),
-    ),
-  );
 
 /**
  * Every open thread's live state, synced once per thread and shared by everyone reading it.
@@ -1796,40 +1792,81 @@ export class EnvironmentThreads extends Context.Service<
 >()("@t3tools/client-runtime/state/environmentThreads") {}
 
 const make = Effect.gen(function* () {
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const historyController = yield* Effect.serviceOption(
     ThreadHistoryController.ThreadHistoryController,
   );
+  const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
+  const activeStateKeys = new Set<string>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
-    lookup: (_key: string) =>
-      Effect.succeed<ThreadResumeCache>({ snapshot: undefined, owner: undefined }),
+    lookup: (key: string) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const { environmentId } = parseThreadKey(key);
+          const cache: ThreadResumeCache = { snapshot: undefined, owner: undefined };
+          let entries = activeResumes.get(environmentId);
+          if (entries === undefined) {
+            entries = new Map();
+            activeResumes.set(environmentId, entries);
+          }
+          entries.set(key, cache);
+          return cache;
+        }),
+        (cache) =>
+          Effect.sync(() => {
+            const { environmentId } = parseThreadKey(key);
+            const entries = activeResumes.get(environmentId);
+            if (entries === undefined || entries.get(key) !== cache) return;
+            entries.delete(key);
+            if (entries.size === 0) activeResumes.delete(environmentId);
+          }),
+      ),
     idleTimeToLive: THREAD_SNAPSHOT_IDLE_TTL_MS,
   });
+  // Clear idle resume snapshots on explicit removal when no live thread sync owns them;
+  // mounted thread syncs clear their own resume after stopping inside `onRemoved`.
+  yield* removedEnvironmentIds(registry).pipe(
+    Stream.runForEach((environmentId) =>
+      Effect.sync(() => {
+        for (const [key, cache] of activeResumes.get(environmentId) ?? []) {
+          if (activeStateKeys.has(key)) continue;
+          cache.snapshot = undefined;
+          cache.owner = undefined;
+        }
+      }),
+    ),
+    Effect.forkScoped,
+  );
   const states = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentThreads.sync")(function* (key: string) {
       const { environmentId, threadId } = parseThreadKey(key);
       const resume = yield* RcMap.get(resumes, key);
+      activeStateKeys.add(key);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          activeStateKeys.delete(key);
+        }),
+      );
       const state = yield* SubscriptionRef.make(
         resume.snapshot === undefined
           ? EMPTY_ENVIRONMENT_THREAD_STATE
           : cachedThreadState(resume.snapshot.state),
       );
-      yield* Stream.merge(
-        followStreamInEnvironment(
-          environmentId,
-          Stream.unwrap(
-            makeEnvironmentThreadState(threadId, resume).pipe(Effect.map(SubscriptionRef.changes)),
-          ),
+      yield* followStreamInEnvironment(
+        environmentId,
+        Stream.unwrap(
+          makeEnvironmentThreadState(threadId, resume).pipe(Effect.map(SubscriptionRef.changes)),
         ),
-        environmentRemovals(environmentId).pipe(
-          Stream.tap(() =>
+        {
+          onRemoved: Stream.fromEffect(
             Effect.sync(() => {
               resume.snapshot = undefined;
               resume.owner = undefined;
+              return EMPTY_ENVIRONMENT_THREAD_STATE;
             }),
           ),
-          Stream.as(EMPTY_ENVIRONMENT_THREAD_STATE),
-        ),
+        },
       ).pipe(
         Stream.runForEach((next) => SubscriptionRef.set(state, next)),
         Effect.forkScoped,

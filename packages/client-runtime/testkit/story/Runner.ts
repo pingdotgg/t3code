@@ -53,14 +53,7 @@ import { EnvironmentQueryStore } from "../../src/state/queryPersistence.ts";
 import * as ShellSnapshotLoader from "../../src/state/shellSnapshotHttp.ts";
 import * as ThreadHistoryController from "../../src/state/threadHistoryController.ts";
 import * as ThreadSnapshotLoader from "../../src/state/threadSnapshotHttp.ts";
-import * as AssetUrlMinter from "../../src/state/assetUrlMinter.ts";
-import * as EnvironmentServers from "../../src/state/environmentServers.ts";
-import * as EnvironmentShells from "../../src/state/environmentShells.ts";
-import * as EnvironmentThreads from "../../src/state/environmentThreads.ts";
-import * as ProjectFaviconUrls from "../../src/state/projectFaviconUrls.ts";
-import * as PullRequestRefreshes from "../../src/state/pullRequestRefreshes.ts";
-import * as ThreadCommandQueue from "../../src/state/threadCommandQueue.ts";
-import * as VcsStatuses from "../../src/state/vcsStatuses.ts";
+import * as ClientState from "../../src/state/clientState.ts";
 import {
   FakeWebSocket,
   makeFakeHost,
@@ -126,26 +119,8 @@ export type StoryRuntimeServices =
   | SecureRandom.SecureRandom
   | ClientStateServices;
 
-// The per-environment sync engines the apps build (apps/web connection/runtime.ts).
-type ClientStateServices =
-  | ThreadCommandQueue.ThreadCommandQueue
-  | EnvironmentShells.EnvironmentShells
-  | EnvironmentThreads.EnvironmentThreads
-  | EnvironmentServers.EnvironmentServers
-  | VcsStatuses.VcsStatuses
-  | PullRequestRefreshes.PullRequestRefreshes
-  | ProjectFaviconUrls.ProjectFaviconUrls
-  | AssetUrlMinter.AssetUrlMinter;
-
-const layerClientState = (subscription: EnvironmentServers.ServerConfigSubscriptionOptions) =>
-  Layer.mergeAll(
-    ThreadCommandQueue.layer.pipe(Layer.provideMerge(EnvironmentShells.layer)),
-    EnvironmentThreads.layer,
-    EnvironmentServers.layer(subscription),
-    VcsStatuses.layer,
-    PullRequestRefreshes.layer,
-    ProjectFaviconUrls.layer.pipe(Layer.provideMerge(AssetUrlMinter.layer)),
-  );
+// The sync engines each app builds over its connections.
+type ClientStateServices = Layer.Success<ReturnType<typeof ClientState.layer>>;
 
 export interface ClientStoryState {
   readonly hosts: Map<EnvironmentId, FakeHost>;
@@ -353,7 +328,7 @@ const runStory = Effect.fn("ClientStory.run")(function* (
       layerDeterministicRandom,
       ...(options.extraLayer === undefined ? [] : [options.extraLayer]),
     );
-    const fullLayer = layerClientState({}).pipe(
+    const fullLayer = ClientState.layer().pipe(
       Layer.provideMerge(
         Layer.mergeAll(
           ShellSnapshotLoader.layer,

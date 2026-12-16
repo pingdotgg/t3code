@@ -1,17 +1,10 @@
+import * as ClientState from "@t3tools/client-runtime/state/client-state";
 import { Connection } from "@t3tools/client-runtime/connection";
-import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
-import { EnvironmentShells, ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
-import { AssetUrlMinter, ProjectFaviconUrls } from "@t3tools/client-runtime/state/assets";
-import {
-  PullRequestDiffLoader,
-  PullRequestRefreshes,
-} from "@t3tools/client-runtime/state/pull-requests";
-import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
+import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
+import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import {
   BoundedThreadSnapshotLoader,
-  EnvironmentThreads,
-  ThreadCommandQueue,
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
 import { Platform } from "react-native";
@@ -50,15 +43,7 @@ const serverConfigOptions = {
   modelCapabilityProfiles: true,
 };
 
-// client-runtime's sync engines, one per environment or thread, shared by every atom over them.
-const layerClientState = Layer.mergeAll(
-  ThreadCommandQueue.layer.pipe(Layer.provideMerge(EnvironmentShells.layer)),
-  EnvironmentThreads.layer,
-  EnvironmentServers.layer(serverConfigOptions),
-  VcsStatuses.layer,
-  PullRequestRefreshes.layer,
-  ProjectFaviconUrls.layer.pipe(Layer.provideMerge(AssetUrlMinter.layer)),
-);
+const layerClientState = ClientState.layer();
 
 type ConnectionLayerSource =
   | typeof layerClientState

@@ -26,14 +26,15 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { ConnectionTarget } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { subscribe, subscribeDynamicWithSession } from "../rpc/client.ts";
-import type { RpcSession } from "../rpc/session.ts";
+import { type RpcSession, ServerConfigSubscription } from "../rpc/session.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
-import { followStreamInEnvironment } from "./environmentStreams.ts";
+import { followStreamInEnvironment, removedEnvironmentIds } from "./environmentStreams.ts";
 import {
   applyServerConfigProjection,
   reuseUnchanged,
@@ -582,6 +583,8 @@ export interface ProviderRefreshReply {
   readonly providers: ServerConfig["providers"];
   /** The config's provider entry when the refresh started. */
   readonly startedProvider: ServerProviderEntry | undefined;
+  /** Token from `registrationToken` when the refresh started, so late replies cannot refill a removed env. */
+  readonly registrationToken?: number;
 }
 
 /**
@@ -608,6 +611,8 @@ export class EnvironmentServers extends Context.Service<
     readonly workspaceSnapshots: (
       environmentId: EnvironmentId,
     ) => Stream.Stream<ReadonlyArray<FetchedWorkspaceSnapshot>>;
+    /** Monotonic token bumped on explicit environment removal to reject late refresh replies. */
+    readonly registrationToken: (environmentId: EnvironmentId) => Effect.Effect<number>;
     /** Keeps the machine lists and workspace snapshot a cwd refresh loaded. */
     readonly recordProviderRefresh: (
       environmentId: EnvironmentId,
@@ -620,21 +625,79 @@ export class EnvironmentServers extends Context.Service<
 const IDLE_TIME_TO_LIVE = "5 minutes";
 
 const make = Effect.fn("EnvironmentServers.make")(function* (
-  subscription: ServerConfigSubscriptionOptions,
+  explicitSubscription?: ServerConfigSubscriptionOptions,
 ) {
+  const subscription = explicitSubscription ?? (yield* ServerConfigSubscription);
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const sessions = yield* EnvironmentSessions.EnvironmentSessions;
-  // Lists and snapshots a refresh fetched outlive every reader, like the server's own state.
+  const registrationTokens = new Map<EnvironmentId, number>();
+  interface FetchedLists {
+    readonly machineCatalogs: SubscriptionRef.SubscriptionRef<ReadonlyArray<FetchedMachineCatalog>>;
+    readonly workspaceSnapshots: SubscriptionRef.SubscriptionRef<
+      ReadonlyArray<FetchedWorkspaceSnapshot>
+    >;
+    holders: number;
+  }
+  const activeFetched = new Map<EnvironmentId, FetchedLists>();
+  // Lists and snapshots outlive readers across disconnects, but clear on explicit removal.
   const fetched = yield* RcMap.make({
-    lookup: (_environmentId: EnvironmentId) =>
-      Effect.all({
-        machineCatalogs: SubscriptionRef.make<ReadonlyArray<FetchedMachineCatalog>>([]),
-        workspaceSnapshots: SubscriptionRef.make<ReadonlyArray<FetchedWorkspaceSnapshot>>([]),
-      }),
+    lookup: (environmentId: EnvironmentId) =>
+      Effect.acquireRelease(
+        Effect.gen(function* () {
+          const lists: FetchedLists = {
+            machineCatalogs: yield* SubscriptionRef.make<ReadonlyArray<FetchedMachineCatalog>>([]),
+            workspaceSnapshots: yield* SubscriptionRef.make<
+              ReadonlyArray<FetchedWorkspaceSnapshot>
+            >([]),
+            holders: 0,
+          };
+          activeFetched.set(environmentId, lists);
+          return lists;
+        }),
+        (lists) =>
+          Effect.sync(() => {
+            if (activeFetched.get(environmentId) === lists) activeFetched.delete(environmentId);
+          }),
+      ),
     idleTimeToLive: Duration.infinity,
   });
+  const acquireFetched = (environmentId: EnvironmentId) =>
+    Effect.acquireRelease(
+      Effect.map(RcMap.get(fetched, environmentId), (lists) => {
+        lists.holders += 1;
+        return lists;
+      }),
+      (lists) =>
+        Effect.gen(function* () {
+          lists.holders -= 1;
+          if (lists.holders > 0 || activeFetched.get(environmentId) !== lists) return;
+          const entries = yield* SubscriptionRef.get(registry.entries);
+          if (!entries.has(environmentId)) {
+            yield* RcMap.invalidate(fetched, environmentId);
+          }
+        }),
+    );
+  yield* removedEnvironmentIds(registry).pipe(
+    Stream.runForEach((environmentId) =>
+      Effect.gen(function* () {
+        registrationTokens.set(environmentId, (registrationTokens.get(environmentId) ?? 0) + 1);
+        const lists = activeFetched.get(environmentId);
+        if (lists !== undefined) {
+          yield* SubscriptionRef.set(lists.machineCatalogs, []);
+          yield* SubscriptionRef.set(lists.workspaceSnapshots, []);
+          // Keep the cleared refs shared while any config or snapshot reader still holds them;
+          // the last holder evicts `fetched` on release if the environment is still unregistered.
+          if (lists.holders === 0) {
+            yield* RcMap.invalidate(fetched, environmentId);
+          }
+        }
+      }),
+    ),
+    Effect.forkScoped,
+  );
   const configs = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentServers.syncConfig")(function* (environmentId: EnvironmentId) {
-      const lists = yield* RcMap.get(fetched, environmentId);
+      const lists = yield* acquireFetched(environmentId);
       const projection = yield* SubscriptionRef.make(Option.none<ServerConfigProjection>());
       yield* followStreamInEnvironment(
         environmentId,
@@ -644,6 +707,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
             SubscriptionRef.changes(lists.machineCatalogs),
           ).pipe(Effect.map(SubscriptionRef.changes)),
         ),
+        { onRemoved: Stream.make(Option.none<ServerConfigProjection>()) },
       ).pipe(
         Stream.runForEach((next) => SubscriptionRef.set(projection, next)),
         Effect.forkScoped,
@@ -674,6 +738,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
         Stream.unwrap(
           makeEnvironmentServerWelcomeState().pipe(Effect.map(SubscriptionRef.changes)),
         ),
+        { onRemoved: Stream.make(EMPTY_SERVER_LIFECYCLE_STATE) },
       ).pipe(
         Stream.changesWith((a, b) => a === b),
         Stream.runForEach((next) => SubscriptionRef.set(lifecycle, next)),
@@ -684,10 +749,21 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     idleTimeToLive: IDLE_TIME_TO_LIVE,
   });
 
+  const registrationToken = (environmentId: EnvironmentId) =>
+    Effect.sync(() => registrationTokens.get(environmentId) ?? 0);
+
   const recordProviderRefresh = Effect.fn("EnvironmentServers.recordProviderRefresh")(function* (
     environmentId: EnvironmentId,
     reply: ProviderRefreshReply,
   ) {
+    const entries = yield* SubscriptionRef.get(registry.entries);
+    if (!entries.has(environmentId)) return;
+    if (
+      reply.registrationToken !== undefined &&
+      reply.registrationToken !== (registrationTokens.get(environmentId) ?? 0)
+    ) {
+      return;
+    }
     const lists = yield* RcMap.get(fetched, environmentId);
     const refreshed = reply.providers.find((provider) => provider.instanceId === reply.instanceId);
     if (refreshed?.catalogDigest !== undefined) {
@@ -730,16 +806,17 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
       Stream.unwrap(Effect.map(RcMap.get(lifecycles, environmentId), SubscriptionRef.changes)),
     workspaceSnapshots: (environmentId) =>
       Stream.unwrap(
-        Effect.map(RcMap.get(fetched, environmentId), (lists) =>
+        Effect.map(acquireFetched(environmentId), (lists) =>
           SubscriptionRef.changes(lists.workspaceSnapshots),
         ),
       ),
+    registrationToken,
     recordProviderRefresh,
   });
 });
 
-/** `subscription` must be the options the connection's sessions were made with. */
-export const layer = (subscription: ServerConfigSubscriptionOptions) =>
+/** Inherits `ServerConfigSubscription` from `Connection.layerWithOptions` unless overridden. */
+export const layer = (subscription?: ServerConfigSubscriptionOptions) =>
   Layer.effect(EnvironmentServers, make(subscription)).pipe(
     Layer.provideMerge(EnvironmentSessions.layer),
   );
