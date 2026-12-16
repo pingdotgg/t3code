@@ -167,6 +167,32 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   );
 }
 
+/** Discards a recording by pointer or touch; `Esc` does the same from the keyboard. */
+function ComposerSpeechDiscard(props: {
+  size: "icon-xs" | "icon-sm" | "icon-sm-pill";
+  onCancel(): void;
+}) {
+  const gt = useGT();
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          size={props.size}
+          variant="ghost"
+          aria-label={gt`Discard recording`}
+          onPointerDown={keepFocus}
+          onClick={props.onCancel}
+          className="pointer-events-auto shrink-0"
+        />
+      }
+      label={gt`Discard recording`}
+    >
+      <XIcon />
+    </SharedTooltipTrigger>
+  );
+}
+
 /** Every dictation state for one editor: the mic, its error, and Skip while a transcript is cleaned up. */
 export function ComposerSpeechControls(
   props: SpeechControlsProps & { onCancel(): void; onSkipPostProcessing(): void },
@@ -203,6 +229,12 @@ export function ComposerSpeechControls(
   }
   return (
     <>
+      {props.state.phase === "recording" ? (
+        <ComposerSpeechDiscard
+          size={props.size === "compact" ? "icon-xs" : "icon-sm"}
+          onCancel={props.onCancel}
+        />
+      ) : null}
       {props.state.phase !== "post-processing" ? null : (
         <Button
           type="button"
@@ -287,11 +319,18 @@ export function ComposerDictationLevel(props: {
   );
 }
 
-export function ComposerDictationLevelPill(props: { ownerKey: string; live: boolean }) {
+export function ComposerDictationLevelPill(props: {
+  ownerKey: string;
+  live: boolean;
+  onDiscard?: (() => void) | undefined;
+}) {
   return (
     // The capsule is translucent; this backs it so the conversation under it does not show through.
     <div className="rounded-full bg-popover shadow-lg">
       <VoiceInputPill>
+        {props.onDiscard ? (
+          <ComposerSpeechDiscard size="icon-sm-pill" onCancel={props.onDiscard} />
+        ) : null}
         <span className="flex items-center px-3">
           <ComposerDictationLevel size="pill" ownerKey={props.ownerKey} live={props.live} />
         </span>

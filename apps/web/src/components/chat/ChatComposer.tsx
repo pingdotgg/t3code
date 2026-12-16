@@ -2442,6 +2442,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerDictationLevelPill
         ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
         live={speechInput.state.phase === "recording"}
+        onDiscard={() => speechInput.cancel()}
       />
     </div>
   ) : null;
