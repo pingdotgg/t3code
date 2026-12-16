@@ -112,6 +112,8 @@ export interface Row {
   readonly value: string;
   readonly ariaValue: string;
   readonly tooltip: ReadonlyArray<string>;
+  /** Tooltip details a screen reader reads after the value, as part of the row's name. */
+  readonly description?: ReadonlyArray<string> | undefined;
   /** apps/web's disk tooltip, in place of `tooltip`'s lines. */
   readonly storage?: StorageTooltip | undefined;
   readonly muted: boolean;
@@ -190,7 +192,11 @@ function storageTooltip<Msg>(h: Html.H<Msg>, storage: StorageTooltip) {
 
 /** One label, hairline bar and value row; `onPress` is the message a row that opens Usage sends. */
 export function usageRow<Msg>(h: Html.H<Msg>, m: M, row: Row, onPress?: Msg) {
-  const label = m(msg`${{ label: row.label }}: ${{ value: row.ariaValue }}`);
+  // A description is only read on focus, so NVDA browse mode would skip these details.
+  const label = [
+    m(msg`${{ label: row.label }}: ${{ value: row.ariaValue }}`),
+    ...(row.description ?? []),
+  ].join(". ");
   const content = [
     h.span
       .class("max-w-28 truncate text-muted-foreground group-hover:text-foreground")
@@ -373,8 +379,7 @@ function limitTile(
           time: formatUpcomingTimestamp(resetsAt, display.timestampFormat, now, undefined, m),
         }
       : null;
-  const details = [
-    identity || accountLabel || null,
+  const timing = [
     pace && timeLeft !== null
       ? `${m(PACE_LABEL[pace])} · ${m(msg`${{ timeLeft }}% of the window left`)}`
       : null,
@@ -387,6 +392,8 @@ function limitTile(
       : null,
     sources.length > 0 ? m(msg`From ${{ sources: sources.join(", ") }}`) : null,
   ].filter((detail) => detail !== null);
+  const account = identity || accountLabel;
+  const details = account ? [account, ...timing] : timing;
   const title = showUsed
     ? accounts > 1
       ? m(
@@ -407,7 +414,12 @@ function limitTile(
     tone,
     ahead,
     value: `${displayed}%`,
-    ariaLabel: accounts > 1 ? title : m(msg`${{ label: window.label }}: ${{ value: ariaValue }}`),
+    // A description is only read on focus, so NVDA browse mode would skip these details.
+    ariaLabel: [
+      accounts > 1 ? title : m(msg`${{ label: window.label }}: ${{ value: ariaValue }}`),
+      ...timing,
+      ...(account ? [account] : []),
+    ].join(". "),
     title,
     details,
     wide: member !== undefined || window.label.length > 9 || window.label.includes("·"),
@@ -571,7 +583,6 @@ const limitTileView = (h: H, m: M, tile: LimitTile) =>
     render: (trigger) =>
       trigger(h.button.attr("type", "button"))
         .attr("aria-label", tile.ariaLabel)
-        .attr("aria-description", tile.details.length > 0 ? tile.details.join(". ") : undefined)
         .class(
           "relative isolate flex min-h-8 min-w-[min(7rem,100%)] grow cursor-pointer items-center justify-between gap-1 rounded-md px-2 py-1 text-left text-foreground/80 outline-none hover:bg-black/[0.035] hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-black/[0.06] data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:active:bg-white/[0.12] dark:data-popup-open:bg-white/[0.08]",
           tile.wide ? "basis-full" : "basis-[45%]",
@@ -1007,6 +1018,7 @@ export const UsageSection = Html.component({
               value: m(msg("Unavailable")),
               ariaValue: m(msg("Unavailable")),
               tooltip: [notice],
+              description: [notice],
               muted: false,
               opensUsage: true,
             }

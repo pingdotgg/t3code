@@ -96,6 +96,46 @@ it.effect("keeps a row open that an older save left open", () =>
   }),
 );
 
+it.effect("a limit's name carries its reset time, which NVDA browse mode reads (#47178)", () =>
+  Effect.gen(function* () {
+    const resetting = serverConfig({
+      providers: [
+        {
+          instanceId: "codex",
+          driver: "codex",
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-26T12:00:00.000Z",
+          models: [],
+          usageLimits: {
+            checkedAt: "2026-11-26T12:00:00.000Z",
+            windows: [
+              {
+                id: "5h",
+                kind: "session",
+                label: "5-hour",
+                usedPercent: 30,
+                resetsAt: "2026-11-26T14:00:00.000Z",
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const s = yield* HtmlScene.make(UsageSection, props);
+    s.shared(I18n, { locale: "en" })
+      .shared(CollapsedLimits, [])
+      .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+      .loaded("config", resetting)
+      .resolve(readNow, now)
+      .expect(HtmlLocator.role("button", { name: /^5-hour: 70% left\. Resets in .+ · / }))
+      .toExist();
+  }),
+);
+
 it.effect("follows another tab opening a provider row, as apps/web", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(UsageSection, props);
