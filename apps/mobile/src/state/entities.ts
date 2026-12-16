@@ -32,6 +32,7 @@ import {
 } from "@t3tools/shared/threadLinks";
 import type { FaviconColorScheme } from "@t3tools/shared/projectFaviconColorScheme";
 import { relabelThreadLinks } from "@t3tools/shared/threadLinksCopy";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -135,9 +136,8 @@ const threadListEnvironmentFilterAtom = Atom.make((get) => {
 
 const threadProjectChipIconAtom = Atom.family((ref: ScopedThreadRef) =>
   Atom.make((get) => {
-    const shell = get(environmentThreadShells.threadShellAtom(ref));
     const metadata =
-      shell ??
+      get(environmentThreadShells.threadWorkspaceAtom(ref)) ??
       AsyncResult.getOrElse(
         get(
           orchestrationEnvironment.threadLinkMetadata({
@@ -173,7 +173,7 @@ const threadProjectChipIconAtom = Atom.family((ref: ScopedThreadRef) =>
         ),
       fallbacks,
     );
-  }).pipe(Atom.withLabel("mobile-thread-project-chip-icon")),
+  }).pipe(Atom.withEquality(Equal.equals), Atom.withLabel("mobile-thread-project-chip-icon")),
 );
 
 const EMPTY_THREAD_CHIP_ICONS: ReadonlyMap<string, string> = new Map();
@@ -201,7 +201,7 @@ const threadChipIconsAtom = Atom.family(
         if (uri) icons.set(target.href, uri);
       }
       return icons;
-    }).pipe(Atom.withLabel("mobile-thread-chip-icons")),
+    }).pipe(Atom.withEquality(Equal.equals), Atom.withLabel("mobile-thread-chip-icons")),
 );
 
 export function waitForProject(
@@ -337,7 +337,7 @@ export function resolveThreadLink(
   messageEnvironmentId: EnvironmentId,
 ): ScopedThreadRef | null {
   const known = threadLinkCandidates(link, messageEnvironmentId).find((ref) => {
-    if (read(environmentThreadShells.quietThreadShellAtom(ref)) !== null) return true;
+    if (read(environmentThreadShells.threadWorkspaceAtom(ref)) !== null) return true;
     const metadata = read(
       orchestrationEnvironment.threadLinkMetadata({
         environmentId: ref.environmentId,
