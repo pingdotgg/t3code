@@ -90,12 +90,6 @@ try {
     if (r.isError) throw Error("tool failed");
     return JSON.parse(r.content[0].text);
   }
-  const started = Date.now();
-  const other = await tool("chrome_request_share");
-  const { code } = await tool("chrome_request_share");
-  const read = () => tool("chrome_read_share", { code });
-  NodeAssert.equal((await read()).status, "waiting");
-  console.log("PASS: Codex app-server request and unapproved read");
   context = await chromium.launchPersistentContext(root, {
     headless: false,
     executablePath: process.env.T3_TEST_CHROME,
@@ -105,24 +99,31 @@ try {
       "--disable-extensions-except=" + ext,
       "--load-extension=" + ext,
       "--disable-background-networking",
+      "--disable-gpu",
       "--no-first-run",
     ],
   });
   const background = context.pages()[0];
-  await background.goto(site + "/background");
+  await background.goto(site + "/background", { waitUntil: "domcontentloaded", timeout: 90000 });
   await background.evaluate(() => {
     document.title = "Do not share";
   });
   const page = await context.newPage();
   await page.goto(site + "/secret?private=1#fragment");
   await page.bringToFront();
-  await NodeTimersPromises.setTimeout(700);
+  await NodeTimersPromises.setTimeout(1500);
+  const started = Date.now();
+  const other = await tool("chrome_request_share");
+  const { code } = await tool("chrome_request_share");
+  const read = () => tool("chrome_read_share", { code });
+  NodeAssert.equal((await read()).status, "waiting");
+  console.log("PASS: Codex app-server request and unapproved read");
   const key = (...args) => NodeChildProcess.execFileSync("xdotool", args, { env });
   key("key", "alt+shift+y");
-  await NodeTimersPromises.setTimeout(700);
+  await NodeTimersPromises.setTimeout(1500);
   key("type", "000000000000");
   key("key", "Return");
-  await NodeTimersPromises.setTimeout(500);
+  await NodeTimersPromises.setTimeout(1200);
   NodeAssert.equal((await read()).status, "waiting");
   console.log("PASS: wrong code did not deliver");
   key("key", "ctrl+a");
@@ -143,11 +144,12 @@ try {
   key("key", "Escape");
   const outlineRequest = await tool("chrome_request_share");
   key("key", "alt+shift+y");
-  await NodeTimersPromises.setTimeout(700);
+  await NodeTimersPromises.setTimeout(1500);
   key("type", outlineRequest.code);
   key("key", "Tab", "space");
-  await NodeTimersPromises.setTimeout(800);
-  key("key", "shift+Tab", "Return");
+  await NodeTimersPromises.setTimeout(1800);
+  key("key", "shift+Tab");
+  key("key", "Return");
   let snapshot;
   for (let n = 0; n < 25; n++) {
     await NodeTimersPromises.setTimeout(200);
@@ -161,14 +163,90 @@ try {
   });
   console.log("PASS: opt-in outline excludes hidden, editable and input data");
   key("key", "Escape");
-  await page.goto("chrome://version/");
+  const pause = NodeTimersPromises.setTimeout;
+  async function attach(outline = false) {
+    const request = await tool("chrome_request_share", { live: true });
+    const current = (cancel = false) => tool("chrome_read_share", { code: request.code, cancel });
+    await page.bringToFront();
+    await pause(350);
+    key("key", "alt+shift+y");
+    await pause(1600);
+    key("type", request.code);
+    key("key", "Tab", "Tab", "space");
+    if (outline) {
+      key("key", "shift+Tab", "space");
+      await pause(1600);
+      key("key", "shift+Tab");
+      key("key", "Return");
+    } else key("key", "Tab", "Return");
+    await pause(1000);
+    let initial = await current();
+    for (let n = 0; n < 20 && initial.status === "waiting"; n++) {
+      await pause(300);
+      initial = await current();
+    }
+    NodeAssert.equal(initial.connected, true, JSON.stringify(initial));
+    NodeAssert.equal(Boolean(initial.outline), outline);
+    key("key", "Escape");
+    await pause(300);
+    return current;
+  }
+  const mismatch = await tool("chrome_request_share", { live: true });
   key("key", "alt+shift+y");
-  await NodeTimersPromises.setTimeout(500);
-  key("type", other.code);
+  await pause(1600);
+  key("type", mismatch.code);
   key("key", "Return");
-  await NodeTimersPromises.setTimeout(500);
-  NodeAssert.equal((await tool("chrome_read_share", { code: other.code })).status, "waiting");
+  await pause(1600);
+  NodeAssert.equal((await tool("chrome_read_share", { code: mismatch.code })).status, "waiting");
+  await tool("chrome_read_share", { code: mismatch.code, cancel: true });
+  key("key", "Escape");
+  console.log("PASS: one-time approval cannot activate live mode");
+  const first = await attach();
+  await page.evaluate(() => {
+    document.title = "Updated";
+  });
+  await background.bringToFront();
+  NodeAssert.deepEqual(await first(), { title: "Updated", origin: site, connected: true });
+  NodeAssert.equal((await first(true)).status, "cancelled");
+  NodeAssert.equal((await first()).status, "unknown_or_expired");
+  console.log("PASS: fresh background reads stay pinned and T3 can revoke");
+  const second = await attach(true);
+  await page.evaluate(() => {
+    document.querySelector("h1").textContent = "Changed";
+  });
+  NodeAssert.match((await second()).outline, /Changed/);
+  key("key", "alt+shift+y");
+  await pause(1600);
+  key("key", "Return");
+  await pause(1300);
+  NodeAssert.equal((await second()).status, "unknown_or_expired");
+  console.log("PASS: live outline and Chrome disconnect");
+  key("key", "Escape");
+  const third = await attach();
+  await page.reload();
+  await pause(350);
+  NodeAssert.equal((await third()).status, "unknown_or_expired");
+  console.log("PASS: same-origin reload revokes");
+  const fourth = await attach();
+  await page.goto("chrome://version/");
+  await pause(350);
+  NodeAssert.equal((await fourth()).status, "unknown_or_expired");
+  console.log("PASS: cross-origin navigation revokes");
+  key("key", "alt+shift+y");
+  await NodeTimersPromises.setTimeout(1200);
+  const restricted = await tool("chrome_request_share");
+  key("type", restricted.code);
+  key("key", "Return");
+  await NodeTimersPromises.setTimeout(1200);
+  NodeAssert.equal((await tool("chrome_read_share", { code: restricted.code })).status, "waiting");
   console.log("PASS: restricted page did not deliver");
+  key("key", "Escape");
+  await page.goto(site + "/close");
+  const fifth = await attach();
+  await page.close();
+  await pause(400);
+  NodeAssert.equal((await fifth()).status, "unknown_or_expired");
+  console.log("PASS: closing tab revokes");
   if (process.argv.includes("--expiry")) {
     await NodeTimersPromises.setTimeout(
       Math.max(0, started + other.expiresInSeconds * 1000 + 1500 - Date.now()),

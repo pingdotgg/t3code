@@ -1,4 +1,5 @@
 import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import * as ChromeShare from "./toolkits/previewControls/ChromeShare.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -176,6 +177,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       if (!record || record.expired) return [undefined, { records }] as const;
       if (idleMs(record.lastAlive, alive) > livenessWindowMs) {
         const next = new Map(records);
+        ChromeShare.cleanup(ChromeShare.ownerFor(record.scope));
         next.set(tokenHash, { ...record, expired: true });
         return [undefined, { records: next }] as const;
       }
@@ -201,9 +203,15 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   );
 
   const revokeWhere = (predicate: (record: CredentialRecord) => boolean) =>
-    SynchronizedRef.update(state, ({ records }) => ({
-      records: new Map(Array.from(records).filter(([, record]) => !predicate(record))),
-    }));
+    SynchronizedRef.update(state, ({ records }) => {
+      const next = new Map(records);
+      for (const [key, record] of records) {
+        if (!predicate(record)) continue;
+        ChromeShare.cleanup(ChromeShare.ownerFor(record.scope));
+        next.delete(key);
+      }
+      return { records: next };
+    });
 
   return McpSessionRegistry.of({
     issue,
@@ -217,7 +225,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     revokeThread: Effect.fn("McpSessionRegistry.revokeThread")(function* (threadId) {
       yield* revokeWhere((record) => record.scope.thread.threadId === threadId);
     }),
-    revokeAll: SynchronizedRef.set(state, { records: new Map() }),
+    revokeAll: revokeWhere(() => true),
   });
 });
 
@@ -232,11 +240,14 @@ const make = Effect.acquireRelease(
     ),
   ),
   (registry) =>
-    Effect.sync(() => {
-      if (activeMcpSessionRegistry === registry) {
-        activeMcpSessionRegistry = undefined;
-      }
-    }),
+    Effect.andThen(
+      registry.revokeAll,
+      Effect.sync(() => {
+        if (activeMcpSessionRegistry === registry) {
+          activeMcpSessionRegistry = undefined;
+        }
+      }),
+    ),
 );
 
 export const layer = Layer.effect(McpSessionRegistry, make);

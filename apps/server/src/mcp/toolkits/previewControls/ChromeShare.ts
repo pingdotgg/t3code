@@ -5,12 +5,26 @@ import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 
+import type { McpThreadInvocationScope } from "../../McpInvocationContext.ts";
+export function ownerFor(scope: McpThreadInvocationScope) {
+  return [
+    scope.environmentId,
+    scope.thread.threadId,
+    scope.thread.providerSessionId,
+    scope.thread.providerInstanceId,
+  ]
+    .map((value) => encodeURIComponent(String(value)))
+    .join("/");
+}
 export interface Snapshot {
   origin: string;
   title: string;
   outline?: string;
 }
 interface Request {
+  live: boolean;
+  connection?: NodeNet.Socket;
+  finish?: (value: Snapshot | undefined) => void;
   owner: string;
   server: NodeNet.Server;
   timer: ReturnType<typeof NodeTimers.setTimeout>;
@@ -48,19 +62,36 @@ function clear(code: string) {
   if (!request) return;
   NodeTimers.clearTimeout(request.timer);
   pending.delete(code);
+  request.connection?.destroy();
+  request.finish?.(undefined);
   if (request.server.listening) request.server.close();
 }
-export function read(owner: string, code: string, cancel = false) {
+export async function read(owner: string, code: string, cancel = false) {
   const req = pending.get(code);
   if (!req || req.owner !== owner) return { status: "unknown_or_expired" as const };
   if (cancel || req.details) clear(code);
   if (cancel) return { status: "cancelled" as const };
+  if (req.connection) {
+    if (req.finish) return { status: "busy" as const };
+    const socket = req.connection;
+    const snapshot = await new Promise<Snapshot | undefined>((resolve) => {
+      // oxlint-disable-next-line effecttsgo/global-timers -- close the native socket when its Chrome worker stops responding.
+      const timeout = NodeTimers.setTimeout(() => clear(code), 5000);
+      req.finish = (value) => {
+        NodeTimers.clearTimeout(timeout);
+        delete req.finish;
+        resolve(value);
+      };
+      socket.write("read\n");
+    });
+    return snapshot ? { ...snapshot, connected: true } : { status: "unknown_or_expired" as const };
+  }
   return req.details ?? { status: "waiting" as const };
 }
 export function cleanup(owner: string) {
   for (const [code, req] of pending) if (req.owner === owner) clear(code);
 }
-export async function begin(owner: string) {
+export async function begin(owner: string, live = false) {
   if (
     pending.size >= 64 ||
     Array.from(pending.values()).filter((r) => r.owner === owner).length >= 4
@@ -70,6 +101,7 @@ export async function begin(owner: string) {
   const path = socketPath(code);
   const server = NodeNet.createServer((client) => {
     client.on("error", () => client.destroy()).setTimeout(2000, () => client.destroy());
+    let pinned: { origin: string; outline: boolean } | undefined;
     let text = "";
     client.setEncoding("utf8").on("data", (chunk: string) => {
       text += chunk;
@@ -77,9 +109,44 @@ export async function begin(owner: string) {
       if (!text.includes("\n")) return;
       try {
         const d: unknown = JSON.parse(text);
+        text = "";
         const req = pending.get(code);
         if (!req || req.details || !valid(d) || !("code" in d) || d.code !== code)
           return client.destroy();
+        if (req.live) {
+          if (!req.connection) {
+            if (!("live" in d) || d.live !== true) return client.destroy();
+            const origin = d.origin;
+            const outline = d.outline !== undefined;
+            req.connection = client;
+            server.close();
+            client.setTimeout(0);
+            client.once("close", () => clear(code));
+            NodeTimers.clearTimeout(req.timer);
+            // oxlint-disable-next-line effecttsgo/global-timers -- absolute native port lifetime, never extended by reads.
+            req.timer = NodeTimers.setTimeout(() => clear(code), 900000);
+            req.timer.unref();
+            client.write("connected\n");
+
+            pinned = { origin, outline };
+            return;
+          }
+          if (
+            req.connection !== client ||
+            !req.finish ||
+            !pinned ||
+            d.origin !== pinned.origin ||
+            (!pinned.outline && d.outline !== undefined)
+          )
+            return client.destroy();
+          req.finish({
+            title: d.title,
+            origin: d.origin,
+            ...(d.outline === undefined ? {} : { outline: d.outline }),
+          });
+          return;
+        }
+        if ("live" in d) return client.destroy();
         req.details = {
           origin: d.origin,
           title: d.title,
@@ -95,7 +162,7 @@ export async function begin(owner: string) {
   // oxlint-disable-next-line effecttsgo/global-timers -- the standalone native host shares this unref-able expiry timer outside the Effect runtime.
   const timer = NodeTimers.setTimeout(() => clear(code), 120000);
   timer.unref();
-  pending.set(code, { server, timer, owner });
+  pending.set(code, { server, timer, owner, live });
   try {
     await new Promise<void>((resolve, reject) =>
       server.once("error", reject).listen(path, resolve),

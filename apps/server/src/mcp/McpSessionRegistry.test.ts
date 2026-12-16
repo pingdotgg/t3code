@@ -1,3 +1,7 @@
+import * as ChromeShare from "./toolkits/previewControls/ChromeShare.ts";
+import * as FileSystem from "effect/FileSystem";
+import * as NodeNet from "node:net";
+import { vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
@@ -259,5 +263,73 @@ it.effect.each(["provider-session", "thread", "all"] as const)(
       }[revocation];
       yield* registry.touch(threadId);
       expect(yield* registry.resolve(token)).toBeUndefined();
+    }),
+);
+
+it.effect.each(["provider-session", "thread", "all", "idle"] as const)(
+  "closes the live Chrome socket on %s revocation and resolves an in-flight read",
+  (revocation) =>
+    Effect.gen(function* () {
+      if (!process.getuid) return;
+      const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-live-" });
+      vi.stubEnv("XDG_RUNTIME_DIR", root);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.unstubAllEnvs();
+        }),
+      );
+      let timestamp = 1000;
+      const registry = yield* makeRegistry(() => timestamp);
+      const threadId = ThreadId.make("attached-tab");
+      const { config } = yield* registry.issue({
+        threadId,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set(["preview"]),
+      });
+      const token = config.authorizationHeader.replace(/^Bearer\s+/, "");
+      const scope = yield* registry.resolve(token);
+      if (!scope) throw Error("Missing MCP session");
+      const owner = ChromeShare.ownerFor(scope);
+      const { code } = yield* Effect.promise(() => ChromeShare.begin(owner, true));
+      const client = NodeNet.connect(ChromeShare.socketPath(code));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          client.destroy();
+          ChromeShare.cleanup(owner);
+        }),
+      );
+      const receive = () =>
+        new Promise<string>((resolve, reject) => {
+          client.once("error", reject).once("data", (chunk) => resolve(chunk.toString()));
+        });
+      const connected = receive();
+      client.write(
+        `{"code":"${code}","live":true,"title":"Sample","origin":"https://example.com"}\n`,
+      );
+      expect(yield* Effect.promise(() => connected)).toBe("connected\n");
+      expect(
+        yield* Effect.promise(() => ChromeShare.read("different-session", code, true)),
+      ).toEqual({ status: "unknown_or_expired" });
+      const reading = receive();
+      const result = ChromeShare.read(owner, code);
+      expect(yield* Effect.promise(() => reading)).toBe("read\n");
+      expect(yield* Effect.promise(() => ChromeShare.read(owner, code))).toEqual({
+        status: "busy",
+      });
+      const closed = new Promise<void>((resolve) => client.once("close", () => resolve()));
+      timestamp += 101;
+      yield* {
+        "provider-session": registry.revokeProviderSession(config.providerSessionId),
+        thread: registry.revokeThread(threadId),
+        all: registry.revokeAll,
+        idle: Effect.asVoid(registry.resolve(token)),
+      }[revocation];
+      expect(yield* Effect.promise(() => result)).toEqual({ status: "unknown_or_expired" });
+      yield* Effect.promise(() => closed);
+      yield* registry.touch(threadId);
+      expect(yield* Effect.promise(() => ChromeShare.read(owner, code))).toEqual({
+        status: "unknown_or_expired",
+      });
     }),
 );

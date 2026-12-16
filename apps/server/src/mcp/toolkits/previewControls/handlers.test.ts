@@ -129,6 +129,41 @@ it.effect("preview controls enforce capability and Chrome shares are session bou
       expect(yield* call("t3_chrome_read", { code }, ["preview"])).toEqual({
         status: "unknown_or_expired",
       });
+      const live = yield* call("t3_chrome_request", { live: true }, ["preview"]);
+      if (!live || !("expiresInSeconds" in live)) throw Error("No live request");
+      const peer = NodeNet.connect(ChromeShare.socketPath(live.code));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          peer.destroy();
+        }),
+      );
+      let reads = 0;
+      const handshake = new Promise<void>((resolve, reject) => {
+        peer.on("error", reject).on("data", (chunk) => {
+          if (chunk.toString() === "connected\n") {
+            resolve();
+            return;
+          }
+          if (chunk.toString() === "read\n")
+            peer.write(
+              `{"code":"${live.code}","title":"Sample ${++reads}","origin":"https://example.org"}\n`,
+            );
+        });
+      });
+      peer.write(
+        `{"code":"${live.code}","title":"Start","origin":"https://example.org","live":true}\n`,
+      );
+      yield* Effect.promise(() => handshake);
+      for (const title of ["Sample 1", "Sample 2"]) {
+        expect(yield* call("t3_chrome_read", { code: live.code }, ["preview"])).toEqual({
+          title,
+          origin: "https://example.org",
+          connected: true,
+        });
+      }
+      expect(yield* call("t3_chrome_read", { code: live.code, cancel: true }, ["preview"])).toEqual(
+        { status: "cancelled" },
+      );
       const next = yield* call("t3_chrome_request", {}, ["preview"]);
       if (!next || !("expiresInSeconds" in next)) throw Error("No second Chrome request");
       expect(yield* call("t3_chrome_read", { code: next.code, cancel: true }, ["preview"])).toEqual(

@@ -3,6 +3,12 @@ const input = document.querySelector("input");
 const statusLine = document.querySelector("[role=status]");
 async function load() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const current = await chrome.runtime.sendMessage({ action: "status", tabId: tab.id });
+  if (current?.active) {
+    document.querySelector("#origin").textContent = current.origin;
+    showConnection(tab.id, current);
+    return;
+  }
   const url = new URL(tab.url);
   if (!["http:", "https:"].includes(url.protocol)) throw new Error();
   const details = { origin: url.origin, title: (tab.title ?? "").slice(0, 256) };
@@ -13,18 +19,24 @@ async function load() {
   const include = document.querySelector("#include");
   const preview = document.querySelector("pre");
   const notice = document.querySelector("#notice");
-  const submit = document.querySelector("button");
+  const submit = form.querySelector("button");
+  const live = document.querySelector("#live");
+  live.onchange = () => {
+    document.querySelector("#warning").hidden = !live.checked;
+    submit.textContent = live.checked ? "Connect for 15 minutes" : "Share once";
+  };
   include.onchange = async () => {
     preview.hidden = notice.hidden = true;
     delete details.outline;
     preview.textContent = "";
     if (!include.checked) return;
+    const restoreFocus = document.activeElement === include;
     submit.disabled = include.disabled = true;
     statusLine.textContent = "Reading this page…";
     try {
       const [frame] = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        func: collectOutline,
+        func: globalThis.collectOutline,
         args: [tab.url],
       });
       if (!frame.result) throw new Error();
@@ -37,6 +49,7 @@ async function load() {
       statusLine.textContent = "No outline available. You can still share the title and site.";
     } finally {
       submit.disabled = include.disabled = false;
+      if (restoreFocus && document.activeElement === document.body) include.focus();
     }
   };
   form.onsubmit = async (event) => {
@@ -44,6 +57,18 @@ async function load() {
     if (submit.disabled) return;
     form.hidden = true;
     try {
+      if (live.checked) {
+        const result = await chrome.runtime.sendMessage({
+          action: "connect",
+          tabId: tab.id,
+          url: tab.url,
+          details,
+          code: input.value.toLowerCase(),
+        });
+        if (!result?.active) throw Error();
+        showConnection(tab.id, result);
+        return;
+      }
       const reply = await chrome.runtime.sendNativeMessage("dev.t3code.share_tab", {
         ...details,
         code: input.value.toLowerCase(),
@@ -51,7 +76,8 @@ async function load() {
       if (!reply.ok) throw new Error();
       statusLine.textContent = "Shared once.";
     } catch {
-      statusLine.textContent = "Unable to share. Check the code and native host, then try again.";
+      statusLine.textContent =
+        "Unable to share. Check the code, sharing mode and native host, then try again.";
       form.hidden = false;
       input.focus();
     }
@@ -61,41 +87,24 @@ load().catch(() => {
   statusLine.textContent = "Only HTTP and HTTPS tabs can be shared.";
 });
 
-// Executed in Chrome's isolated world, in the main frame only.
-function collectOutline(expectedUrl) {
-  if (location.href !== expectedUrl) return null;
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  const lines = [];
-  let length = 0;
-  for (let n = 0; n < 15000 && length < 5980; n++) {
-    const node = walker.nextNode();
-    if (!node) break;
-    const el = node.parentElement;
-    if (
-      !el ||
-      el.closest(
-        "script,style,template,noscript,textarea,input,select,[hidden],[inert],[aria-hidden=true],[role=textbox]",
-      ) ||
-      el.isContentEditable
-    )
-      continue;
-    const text = node.data.slice(0, 6000).replace(/\s+/g, " ").trim();
-    if (
-      !text ||
-      !el.checkVisibility({
-        opacityProperty: true,
-        visibilityProperty: true,
-        contentVisibilityAuto: true,
-      })
-    )
-      continue;
-    const role = el.closest(
-      "h1,h2,h3,h4,h5,h6,a,button,label,th,li,[role=heading],[role=link],[role=button]",
-    );
-    const line = role ? "[" + (role.getAttribute("role") || role.localName) + "] " + text : text;
-    lines.push(line);
-    length += line.length + 1;
-  }
-  const result = lines.join("\n");
-  return length >= 5980 ? result.slice(0, 5980) + "\n[… truncated]" : result;
+function showConnection(tabId, current) {
+  const stop = document.querySelector("#stop");
+  const end = () => {
+    statusLine.textContent = "Disconnected. Reopen to share again.";
+    stop.hidden = true;
+  };
+  statusLine.textContent =
+    "Connected until " +
+    new Date(current.until).toLocaleTimeString() +
+    ". " +
+    (current.outline ? "Page outline included." : "Title and site only.");
+  stop.hidden = false;
+  stop.focus();
+  stop.onclick = async () => {
+    await chrome.runtime.sendMessage({ action: "stop", tabId });
+    end();
+  };
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg.action === "ended" && msg.tabId === tabId) end();
+  });
 }

@@ -9,30 +9,26 @@ import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as ChromeShare from "./ChromeShare.ts";
 const shareOwner = Effect.gen(function* () {
   const scope = yield* requireThreadMcpCapability("preview");
-  return [
-    scope.environmentId,
-    scope.thread.threadId,
-    scope.thread.providerSessionId,
-    scope.thread.providerInstanceId,
-  ]
-    .map((value) => encodeURIComponent(String(value)))
-    .join("/");
+  return ChromeShare.ownerFor(scope);
 });
 const access = Effect.gen(function* () {
   const scope = yield* requireThreadMcpCapability("preview");
   return { scope, manager: yield* Preview.PreviewManager };
 });
 export const layer = McpToolAccess.toLayer(PreviewControlsToolkit, {
-  t3_chrome_request: McpToolAccess.actsAsCaller(() =>
+  t3_chrome_request: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const owner = yield* shareOwner;
-      return yield* Effect.tryPromise({ try: () => ChromeShare.begin(owner), catch: unavailable });
+      return yield* Effect.tryPromise({
+        try: () => ChromeShare.begin(owner, input.live),
+        catch: unavailable,
+      });
     }),
   ),
   t3_chrome_read: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const owner = yield* shareOwner;
-      return ChromeShare.read(owner, input.code, input.cancel);
+      return yield* Effect.promise(() => ChromeShare.read(owner, input.code, input.cancel));
     }),
   ),
   t3_preview_list: McpToolAccess.readsAsCaller((input) =>

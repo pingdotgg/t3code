@@ -15,7 +15,7 @@ export function pack(destination) {
   );
   NodeFS.mkdirSync(target, { mode: 0o700 });
   NodeFS.mkdirSync(NodePath.join(target, "extension"));
-  for (const file of ["manifest.json", "share.html", "share.js"]) {
+  for (const file of ["manifest.json", "share.html", "share.js", "worker.js", "outline.js"]) {
     NodeFS.copyFileSync(
       new URL("extension/" + file, source),
       NodePath.join(target, "extension", file),
