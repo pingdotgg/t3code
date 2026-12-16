@@ -4,7 +4,7 @@ import {
   normalizeCustomEditorCommand,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useEnvironmentsWithScope } from "../../state/session";
 import { Textarea } from "../ui/textarea";
@@ -43,15 +43,26 @@ export function CustomEditorCommandSettingsRow() {
     managed,
   });
   const [draft, setDraft] = useState<string | null>(null);
+  // Bumped on every edit, commit and reset so a stale failed save can't clobber newer input.
+  const edits = useRef(0);
   const value = draft ?? (mixed ? "" : saved.join("\n"));
   const args = normalizeCustomEditorCommand(value.split("\n"));
   const invalidFirstArgument = args.length > 0 && configuredCustomEditorCommand(args) === undefined;
 
   const commit = () => {
     if (draft === null) return;
+    const failedDraft = draft;
+    const generation = ++edits.current;
     setDraft(null);
     if (!mixed && args.join("\n") === saved.join("\n")) return;
-    updateSettings({ customEditorCommand: args });
+    updateSettings(
+      { customEditorCommand: args },
+      {
+        onFailed: () => {
+          if (edits.current === generation) setDraft(failedDraft);
+        },
+      },
+    );
   };
 
   return (
@@ -84,6 +95,7 @@ export function CustomEditorCommandSettingsRow() {
           <SettingResetButton
             ariaLabel={gt`Reset custom editor command to default`}
             onClick={() => {
+              edits.current++;
               setDraft(null);
               updateSettings({ customEditorCommand: [] });
             }}
@@ -102,7 +114,10 @@ export function CustomEditorCommandSettingsRow() {
           disabled={!writable}
           value={value}
           placeholder={mixed ? gt({ context: "values differ across targets" })`Mixed` : undefined}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            edits.current++;
+            setDraft(event.target.value);
+          }}
           onBlur={commit}
         />
       </div>

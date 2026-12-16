@@ -1149,6 +1149,11 @@ const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(fu
   }
 
   const spawnCommand = yield* resolveSpawnCommand(launch.command, launch.args, { env });
+  const custom = launch.editor === "custom";
+  // Custom templates promise no shell, so `.cmd`/`.bat` programs are refused outright.
+  if (custom && spawnCommand.shell) {
+    return yield* new ExternalLauncherUnsupportedEditorError({ editor: launch.editor });
+  }
   if (spawnCommand.shell && launch.args.some((arg) => WINDOWS_SHIM_UNSAFE_ARG_PATTERN.test(arg))) {
     return yield* new ExternalLauncherUnsupportedTargetError({ editor: launch.editor });
   }
@@ -1170,8 +1175,9 @@ const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(fu
       new ExternalLauncherEditorSpawnError({
         editor: launch.editor,
         target: launch.target,
-        command: spawnCommand.command,
-        args: spawnCommand.args,
+        // Template arguments can carry user secrets; only the program reaches the client.
+        command: custom ? launch.command : spawnCommand.command,
+        args: custom ? [] : spawnCommand.args,
         cause,
       }),
   );

@@ -6,7 +6,7 @@
 
 1. Open **Settings → Projects**, with no project selected, and find **Custom editor command** under **Open in editor**.
 2. Enter the command with **one argument per line**. The first line is the program to run. Arguments with spaces need no quoting. Blank lines are ignored and each line is trimmed.
-3. **Custom command** now appears in the open-in picker on every client. Choose it there to make it your favorite, so `Ctrl+O` uses it.
+3. **Custom command** now appears in the open-in picker on web and desktop. Choose it there to make it your favorite, so `Ctrl+O` uses it.
 
 Clear the setting to remove **Custom command** from the picker.
 
@@ -16,7 +16,7 @@ The setting is stored as `customEditorCommand` in the server's `settings.json`, 
 { "customEditorCommand": ["ghostty", "-e", "nvim", "{path}"] }
 ```
 
-The command runs on the machine that runs the T3 Code server, including when you connect from another computer or your phone. It runs without a shell, so paths with spaces, quotes, or `$` are passed as-is. To open a terminal editor, put your terminal emulator (ghostty, kitty, alacritty, wezterm…) in the command yourself.
+The command runs on the machine that runs the T3 Code server, including when you connect from another computer. It isn't offered when the web app opens files on your own computer through remote editor links (for example, over SSH), and the mobile apps have no open-in picker. It runs without a shell, so paths with spaces, quotes, or `$` are passed as-is. To open a terminal editor, put your terminal emulator (ghostty, kitty, alacritty, wezterm…) in the command yourself.
 
 ## Placeholders
 
@@ -38,19 +38,19 @@ Dropping an argument shifts every later argument one position. That's safe for o
 
 ## Example: Neovim in tmux
 
-This opens Ghostty and runs a script (`tmux-nvim-open`, which you write) that attaches to or creates a tmux session for the project and opens the file in Neovim at the line and column:
+This opens Ghostty and runs a script (`tmux-nvim-open`, which you write) that attaches to or creates a tmux session for the project and opens the file in Neovim at the line and column. The project root is passed as `--root=…` so it keeps its position even when there's no root:
 
 ```
 ghostty
 -e
 tmux-nvim-open
-{projectRoot}
+--root={projectRoot}
 {path}
 {line}
 {column}
 ```
 
-When there's no line, `{line}` and `{column}` are dropped, so the script receives just the project root and path.
+Without a project root, the script receives `--root=` with an empty value. When there's no line, `{line}` and `{column}` are dropped, so the script receives just the root and path.
 
 ## Windows
 
