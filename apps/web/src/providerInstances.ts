@@ -119,8 +119,9 @@ export const projectProviderEntriesKey = (environmentId: string, projectId: stri
   `${environmentId}:${projectId}`;
 
 /**
- * Instance ids repeat across environments; lookups must stay scoped. A project that enables or
- * disables instances for itself also gets its own entries, under projectProviderEntriesKey.
+ * Instance ids repeat across environments; lookups must stay scoped. Environment entries follow
+ * machine settings, since the snapshot also enables instances that only some project uses. A
+ * project that enables or disables instances for itself gets its own entries too.
  */
 export function deriveProviderEntriesByEnvironment(
   providersByEnvironment: Iterable<
@@ -134,7 +135,7 @@ export function deriveProviderEntriesByEnvironment(
   const byEnvironment = new Map<string, ReadonlyMap<string, ProviderInstanceEntry>>();
   for (const [environmentId, providers, settings] of providersByEnvironment) {
     const derived = deriveProviderInstanceEntries(providers);
-    const entries = settings ? brandProviderInstanceEntries(derived, settings) : derived;
+    const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
     byEnvironment.set(
       environmentId,
       new Map(entries.map((entry) => [entry.instanceId as string, entry] as const)),
