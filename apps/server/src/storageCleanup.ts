@@ -81,7 +81,6 @@ import {
   removeWorktreeRebuildableFolders,
   undoStoppedRemoval,
   WORKTREE_REMOVE_TIMEOUT_MS,
-  worktreesBeingRemoved,
 } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
@@ -133,8 +132,7 @@ const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} 
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
 const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
-// A removal run by another process, such as a worker left running by a server that crashed,
-// is not in `worktreesBeingRemoved` and may still move files back out of its folder.
+// A removal worker may still be deleting its folder, including one a crashed server left running.
 const REMOVAL_LEFTOVER_GRACE_MS = 60 * 60 * 1_000;
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -1744,9 +1742,10 @@ const make = Effect.gen(function* () {
         if (isLeftover(folder)) leftovers.push(folder);
         else leftovers.push(...(yield* folders(folder)).filter(isLeftover));
     for (const leftover of leftovers) {
+      // While the worktree is still there, its move or rollback was cut off and the leftover can
+      // hold the only copy of some of its files.
       const worktreePath = leftover.slice(0, leftover.lastIndexOf(".removing-"));
-      if (worktreesBeingRemoved().some((removing) => pathKey(removing) === pathKey(worktreePath)))
-        continue;
+      if (yield* fs.exists(worktreePath).pipe(Effect.orElseSucceed(() => true))) continue;
       const modified = yield* fs.stat(leftover).pipe(
         Effect.map((info) => Option.getOrNull(info.mtime)?.getTime() ?? 0),
         Effect.orElseSucceed(() => now),

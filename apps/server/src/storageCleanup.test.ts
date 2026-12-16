@@ -46,7 +46,6 @@ import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
-import { whileRemoving } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -2793,22 +2792,22 @@ describe("worktree removal leftovers", () => {
     ),
   );
 
-  it.live("skips a leftover while its removal is still running", () =>
+  it.live("keeps a leftover while its worktree is still there", () =>
     runCleanupTest(
       Effect.gen(function* () {
         const fixture = yield* cleanupFixture();
         const path = yield* Path.Path;
         fixture.setThreads([]);
+        // A removal killed partway, or a failed rollback, leaves files in both folders.
         const worktree = path.join(fixture.config.worktreesDir, "repository", "feature");
         const leftover = `${worktree}.removing-AbC123`;
-        yield* fixture.fs.makeDirectory(leftover, { recursive: true });
+        yield* fixture.fs.makeDirectory(worktree, { recursive: true });
+        yield* fixture.fs.makeDirectory(leftover);
+        yield* fixture.fs.writeFileString(path.join(leftover, "only-copy"), "x\n");
         yield* fixture.fs.utimes(leftover, 1, 1);
 
-        expect(notKept(yield* whileRemoving(worktree, fixture.service.runNow))).toEqual([]);
-        expect(yield* fixture.fs.exists(leftover)).toBe(true);
-        expect(notKept(yield* fixture.service.runNow)).toEqual([
-          expect.objectContaining({ path: leftover, outcome: "removed" }),
-        ]);
+        expect(notKept(yield* fixture.service.runNow)).toEqual([]);
+        expect(yield* fixture.fs.exists(path.join(leftover, "only-copy"))).toBe(true);
       }),
     ),
   );
@@ -2832,10 +2831,13 @@ describe("worktree removal leftovers", () => {
           yield* fs.makeDirectory(stuck, { recursive: true });
           yield* fs.writeFileString(path.join(stuck, "file"), "x\n");
           yield* fs.chmod(stuck, 0o555);
-          yield* Effect.addFinalizer(() => fs.chmod(stuck, 0o755).pipe(Effect.ignore));
           yield* fs.utimes(leftover, 1, 1);
 
-          expect(notKept(yield* fixture.service.runNow)).toEqual([
+          // The fixture's folder is deleted before test finalizers run, so restore the mode first.
+          const report = yield* fixture.service.runNow.pipe(
+            Effect.ensuring(fs.chmod(stuck, 0o755).pipe(Effect.ignore)),
+          );
+          expect(notKept(report)).toEqual([
             expect.objectContaining({
               path: leftover,
               outcome: "failed",

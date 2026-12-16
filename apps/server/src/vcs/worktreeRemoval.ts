@@ -137,16 +137,6 @@ export const undoStoppedRemoval = Effect.fn("WorktreeRemoval.undoStoppedRemoval"
 /** `removeWorktreeContents` names its aside `<worktree>.removing-` plus `mkdtemp`'s 6 characters. */
 export const REMOVAL_LEFTOVER_NAME = /^.+\.removing-[A-Za-z0-9]{6}$/;
 
-// Worktrees whose removal worker runs in this process; their `.removing-*` folder is in use.
-const removing: string[] = [];
-export const worktreesBeingRemoved = (): ReadonlyArray<string> => removing;
-export const whileRemoving = <A, E, R>(worktreePath: string, effect: Effect.Effect<A, E, R>) =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => removing.push(worktreePath)),
-    () => effect,
-    () => Effect.sync(() => removing.splice(removing.indexOf(worktreePath), 1)),
-  );
-
 /**
  * Removing a worktree with `node_modules` in the server process would stall its other file I/O
  * for minutes. A child process removes the folders instead, or leaves them as they were and
@@ -189,15 +179,7 @@ const runRemovalWorker = Effect.fn("WorktreeRemoval.runRemovalWorker")(function*
 }, Effect.scoped);
 
 const removeFolder = (worktreePath: string, mark: string) =>
-  whileRemoving(
-    worktreePath,
-    runRemovalWorker([
-      "__remove-worktree-contents",
-      worktreePath,
-      mark,
-      String(process.pid),
-    ]),
-  );
+  runRemovalWorker(["__remove-worktree-contents", worktreePath, mark, String(process.pid)]);
 
 /** Deletes a `.removing-*` folder a removal left behind; returns why it could not. */
 export const removeLeftoverFolder = (folder: string) =>
