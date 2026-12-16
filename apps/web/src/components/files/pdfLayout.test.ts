@@ -79,8 +79,8 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes("Cafe\u0301 au lait", "caf\u00e9")).toBe(true);
     expect(pdfFindMatchRuns(["Cafe", "\u0301 au lait"], "caf\u00e9")).toEqual([true, true]);
     expect(pdfFindMatchRuns(["Cafe", "\u0301"], "cafe")).toEqual([false, false]);
-    // A vowel sign that stays a character of its own leaves its run out of a match on the letter.
-    expect(pdfFindMatchRuns(["भारत", "ीय संविधान"], "भारत")).toEqual([true, false]);
+    // NFC swaps the shadda and the fatha; neither joins the letter the match ends on.
+    expect(pdfFindMatchRuns(["مد\u0651", "\u064e النص"], "مد")).toEqual([true, false]);
     // Capital iota takes only the diaeresis; lowercase iota takes the acute too.
     expect(pdfFindIncludes("ΜΑΙ\u0308\u0301ΟΥ", "μα\u0390ου")).toBe(true);
     expect(pdfFindMatchRuns(["ΜΑΙ", "\u0308", "\u0301ΟΥ"], "μαι\u0308\u0301ου")).toEqual([

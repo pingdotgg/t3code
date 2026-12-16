@@ -156,27 +156,46 @@ function pdfFindPieces(runs: readonly string[]) {
 }
 
 /**
+ * A letter and its accents from several runs, folded together, with the runs each folded character
+ * came from. NFC can also reorder accents it does not join, so a character is traced by its
+ * decomposition: every part of it is the next unclaimed equal part of the source.
+ */
+function foldPdfFindGroup(parts: readonly { text: string; run: number }[]) {
+  const sources = new Map<string, { runs: number[]; next: number }>();
+  for (const part of parts)
+    for (const char of part.text)
+      for (const unit of foldPdfFindCharacters(char).normalize("NFD")) {
+        const source = sources.get(unit) ?? { runs: [], next: 0 };
+        source.runs.push(part.run);
+        sources.set(unit, source);
+      }
+  const joined = foldPdfFindCharacters(parts.map((part) => part.text).join(""));
+  return Array.from(joined, (char) => {
+    const runs: number[] = [];
+    for (const unit of char.normalize("NFD")) {
+      const source = sources.get(unit);
+      const run = source?.runs[source.next++];
+      if (run !== undefined && !runs.includes(run)) runs.push(run);
+    }
+    return { char, runs: runs.length > 0 ? runs : [parts[0]!.run] };
+  });
+}
+
+/**
  * Lowercased search text with each whitespace run, line ends included, read as one space, except a
  * line end between ideographs or kana, which is dropped, as is a hyphen that ends a line between
  * letters, as pdf.js's own find does. `owner` maps each UTF-16 code unit back to the runs it came
  * from.
  */
 function pdfFindText(runs: readonly string[]) {
-  const chars = pdfFindPieces(runs).flatMap((parts) => {
-    const folded = parts.map((part) => foldPdfFindCharacters(part.text));
-    const joined =
-      parts.length > 1
-        ? foldPdfFindCharacters(parts.map((part) => part.text).join(""))
-        : folded[0]!;
-    // Parts that fold to the same text apart as together formed no character across runs, so each
-    // keeps its own run: a match on the letter must not mark the run that only starts with a mark.
-    if (folded.join("") === joined)
-      return parts.flatMap((part, index) =>
-        Array.from(folded[index]!, (char) => ({ char, runs: [part.run] })),
-      );
-    const owners = parts.map((part) => part.run);
-    return Array.from(joined, (char) => ({ char, runs: owners }));
-  });
+  const chars = pdfFindPieces(runs).flatMap((parts) =>
+    parts.length > 1
+      ? foldPdfFindGroup(parts)
+      : Array.from(foldPdfFindCharacters(parts[0]!.text), (char) => ({
+          char,
+          runs: [parts[0]!.run],
+        })),
+  );
   let text = "";
   let last = "";
   const owner: (readonly number[])[] = [];
