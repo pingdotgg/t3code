@@ -26,12 +26,14 @@ vi.mock(import("../../state/environments"), async (original) => ({
 }));
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
-  useServerConfigs: (() =>
-    new Map(
-      [...state.policies].map(([environmentId, managedPolicy]) => [
-        environmentId,
-        { managedPolicy },
-      ]),
+  useServerConfigValue: ((
+    environmentId: string,
+    select: (config: { managedPolicy: unknown } | undefined) => unknown,
+  ) =>
+    select(
+      state.policies.has(environmentId)
+        ? { managedPolicy: state.policies.get(environmentId) }
+        : undefined,
     )) as never,
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({

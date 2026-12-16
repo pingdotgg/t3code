@@ -40,6 +40,8 @@ interface ChatCanvasStoreState {
   };
   readonly detailsCardMeasurement: DetailsCardMeasurement | null;
   readonly setMeasurements: (next: ChatCanvasMeasurements, rightPanelOpen: boolean) => void;
+  /** The composer grows as the user types; nothing else measured here depends on its height. */
+  readonly setComposerHeight: (composerHeight: number, rightPanelOpen: boolean) => void;
   readonly measureDetailsCard: (next: DetailsCardMeasurement) => void;
 }
 
@@ -89,6 +91,17 @@ export const createChatCanvasStore = () =>
         const known = state.measurementsByRightPanel[key];
         const measurements = known && sameMeasurements(known, next) ? known : next;
         if (measurements === known && measurements === state.measurements) return state;
+        return {
+          measurements,
+          measurementsByRightPanel: { ...state.measurementsByRightPanel, [key]: measurements },
+        };
+      }),
+    setComposerHeight: (composerHeight, rightPanelOpen) =>
+      set((state) => {
+        const key = rightPanelOpen ? "open" : "closed";
+        const known = state.measurementsByRightPanel[key];
+        if (!known || known.composerHeight === composerHeight) return state;
+        const measurements = { ...known, composerHeight };
         return {
           measurements,
           measurementsByRightPanel: { ...state.measurementsByRightPanel, [key]: measurements },

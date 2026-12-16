@@ -553,7 +553,9 @@ function blockFileLinkSources(
 
 // Links and code spans never cross blocks: a streamed reply rescans only its open last block.
 const MAX_CACHED_BLOCK_CHARS = 2_000_000;
-const finishedBlockFileLinkSources = new Map<string, BlockFileLinkSources>();
+// Keyed by folders, then block: one key joining both was rebuilt and rehashed for every finished
+// block on every streamed chunk.
+const finishedBlockFileLinkSources = new Map<string, Map<string, BlockFileLinkSources>>();
 let cachedBlockChars = 0;
 
 function fileLinkSourcesKey(
@@ -567,23 +569,28 @@ function fileLinkSourcesKey(
     const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir, homeDirectory);
     return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
   }
-  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000`;
+  const folders = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}`;
+  let finished = finishedBlockFileLinkSources.get(folders);
   const hrefs = new Set<string>();
   const spans = new Set<string>();
   const last = streamingBlocks.length - 1;
   for (const [index, block] of streamingBlocks.entries()) {
     // The last block still grows; caching each of its prefixes would only fill the cache.
-    const key = config + block;
-    let sources = index === last ? undefined : finishedBlockFileLinkSources.get(key);
+    let sources = index === last ? undefined : finished?.get(block);
     if (!sources) {
       sources = blockFileLinkSources(block, cwd, imageBaseDir, homeDirectory);
       if (index !== last) {
-        if (cachedBlockChars + key.length > MAX_CACHED_BLOCK_CHARS) {
+        if (cachedBlockChars + block.length > MAX_CACHED_BLOCK_CHARS) {
           finishedBlockFileLinkSources.clear();
+          finished = undefined;
           cachedBlockChars = 0;
         }
-        finishedBlockFileLinkSources.set(key, sources);
-        cachedBlockChars += key.length;
+        if (!finished) {
+          finished = new Map();
+          finishedBlockFileLinkSources.set(folders, finished);
+        }
+        finished.set(block, sources);
+        cachedBlockChars += block.length;
       }
     }
     for (const href of sources.hrefs) hrefs.add(href);

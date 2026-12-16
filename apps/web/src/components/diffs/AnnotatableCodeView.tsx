@@ -10,7 +10,8 @@ import type { CodeViewHandle, CodeViewProps } from "@pierre/diffs/react";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { QuoteIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useState, type ComponentProps, type ReactNode, type Ref } from "react";
+import { createStore, useStore, type StoreApi } from "zustand";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
@@ -43,6 +44,35 @@ interface DiffCommentAnnotationGroup {
 type DiffCommentLineAnnotation = DiffLineAnnotation<DiffCommentAnnotationGroup>;
 export type AnnotatableCodeViewHandle = CodeViewHandle<DiffCommentAnnotationGroup, undefined>;
 const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
+
+interface DraftCommentText {
+  /** The draft the text belongs to, so a new draft starts empty without a reset. */
+  commentId: string | null;
+  text: string;
+}
+
+/**
+ * The draft's editor. It alone reads the text: as state of the view, each keystroke gave the
+ * code view a new annotation renderer and re-rendered every queued comment.
+ */
+function DraftCommentAnnotation({
+  textStore,
+  commentId,
+  ...props
+}: Omit<ComponentProps<typeof DiffCommentAnnotation>, "kind" | "text" | "onTextChange"> & {
+  textStore: StoreApi<DraftCommentText>;
+  commentId: string;
+}) {
+  const text = useStore(textStore, (state) => (state.commentId === commentId ? state.text : ""));
+  return (
+    <DiffCommentAnnotation
+      {...props}
+      kind="draft"
+      text={text}
+      onTextChange={(next) => textStore.setState({ commentId, text: next })}
+    />
+  );
+}
 
 function annotationSide(range: SelectedLineRange): AnnotationSide {
   return (range.endSide ?? range.side) === "deletions" ? "deletions" : "additions";
@@ -167,7 +197,10 @@ export function AnnotatableCodeView({
     fileVersion: number;
     comment: ReviewCommentContext;
   } | null>(null);
-  const [draftText, setDraftText] = useState("");
+  // Held here, above the virtualized list, so the text survives its editor scrolling out of view.
+  const [draftTextStore] = useState(() =>
+    createStore<DraftCommentText>()(() => ({ commentId: null, text: "" })),
+  );
 
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
   const selectedFileDiff = selectedLines ? filesByKey.get(selectedLines.id)?.fileDiff : undefined;
@@ -193,7 +226,6 @@ export function AnnotatableCodeView({
     )
   ) {
     setDraft(null);
-    setDraftText("");
     setSelectedLines(null);
   }
   const draftFile = draft ? filesByKey.get(draft.fileKey) : undefined;
@@ -209,14 +241,11 @@ export function AnnotatableCodeView({
   useEffect(() => {
     let moved = false;
     const next = reviewComments.map((comment) => {
-      const file = files.find((candidate) => candidate.filePath === comment.filePath);
-      if (
-        !file ||
-        comment.sectionId !== sectionId ||
-        (comment.fenceLanguage ?? "diff") !== "diff"
-      ) {
+      if (comment.sectionId !== sectionId || (comment.fenceLanguage ?? "diff") !== "diff") {
         return comment;
       }
+      const file = files.find((candidate) => candidate.filePath === comment.filePath);
+      if (!file) return comment;
       const relocated = relocateDiffReviewComment(file.fileDiff, comment);
       if (!relocated || relocated.diff === comment.diff) return comment;
       moved = true;
@@ -226,27 +255,35 @@ export function AnnotatableCodeView({
   }, [composerDraftTarget, files, reviewComments, sectionId, setReviewComments]);
 
   const draftEntry = draft ? draftAnnotation(draft.comment) : null;
+  // Grouped once: filtering every comment for every file made a large diff's render quadratic.
+  const commentsByFilePath = new Map<string, Array<(typeof reviewComments)[number]>>();
+  for (const comment of reviewComments) {
+    if (
+      comment.sectionId !== sectionId ||
+      (comment.fenceLanguage ?? "diff") !== "diff" ||
+      comment.text.trim().length === 0
+    ) {
+      continue;
+    }
+    const comments = commentsByFilePath.get(comment.filePath);
+    if (comments) comments.push(comment);
+    else commentsByFilePath.set(comment.filePath, [comment]);
+  }
   const items: CodeViewDiffItem<DiffCommentAnnotationGroup>[] = files.map(
     ({ fileDiff, filePath, fileKey, fileVersion, collapsed }) => {
-      const persisted = reviewComments
-        .filter(
-          (comment) =>
-            comment.sectionId === sectionId &&
-            comment.filePath === filePath &&
-            (comment.fenceLanguage ?? "diff") === "diff" &&
-            comment.text.trim().length > 0,
-        )
-        .reduce<DiffCommentLineAnnotation[]>((annotations, comment) => {
-          const range = restoreDiffReviewCommentRange(fileDiff, comment);
-          if (!range) return annotations;
-          return appendAnnotationEntry(annotations, range, {
-            id: comment.id,
-            kind: "comment",
-            range,
-            rangeLabel: comment.rangeLabel,
-            text: comment.text,
-          });
-        }, []);
+      const persisted = (commentsByFilePath.get(filePath) ?? []).reduce<
+        DiffCommentLineAnnotation[]
+      >((annotations, comment) => {
+        const range = restoreDiffReviewCommentRange(fileDiff, comment);
+        if (!range) return annotations;
+        return appendAnnotationEntry(annotations, range, {
+          id: comment.id,
+          kind: "comment",
+          range,
+          rangeLabel: comment.rangeLabel,
+          text: comment.text,
+        });
+      }, []);
       const imagePath = imagePreviewPath?.(fileDiff) ?? null;
       const annotations = [
         ...persisted,
@@ -278,7 +315,6 @@ export function AnnotatableCodeView({
     setSelectedLines(null);
     if (draft?.comment.id === entryId) {
       setDraft(null);
-      setDraftText("");
     } else {
       removeReviewComment(composerDraftTarget, entryId);
     }
@@ -289,7 +325,6 @@ export function AnnotatableCodeView({
     addReviewComment(composerDraftTarget, { ...draft.comment, text: text.trim() });
     setSelectedLines(null);
     setDraft(null);
-    setDraftText("");
   };
 
   const beginComment = (range: SelectedLineRange | null, context: DiffSelectionContext) => {
@@ -309,7 +344,6 @@ export function AnnotatableCodeView({
       text: "",
     });
     if (!comment) return;
-    setDraftText("");
     setDraft({
       fileKey: item.id,
       filePath,
@@ -361,38 +395,45 @@ export function AnnotatableCodeView({
           <div
             className={hasDraft ? "py-1" : "divide-y divide-border/30 border-y border-border/30"}
           >
-            {annotation.metadata.entries.map((entry) => (
-              <DiffCommentAnnotation
-                key={entry.id}
-                environmentId={environmentId}
-                projectId={projectId}
-                ownerKey={JSON.stringify([
+            {annotation.metadata.entries.map((entry) => {
+              const shared = {
+                environmentId,
+                projectId,
+                ownerKey: JSON.stringify([
                   environmentId,
                   composerDraftTarget,
                   codeViewKey,
                   entry.id,
-                ])}
-                kind={entry.kind}
-                rangeLabel={entry.rangeLabel}
-                text={entry.kind === "draft" ? draftText : entry.text}
-                onTextChange={setDraftText}
-                onCancel={() => removeEntry(entry.id)}
-                onComment={(text) => submitEntry(entry.id, text)}
-                onDelete={() => removeEntry(entry.id)}
-                {...(entry.kind === "draft"
-                  ? {
-                      secondaryAction: {
-                        label: gt({
-                          context: "verb, quotes selected code into the prompt",
-                        })`Quote`,
-                        icon: <QuoteIcon className="size-3" aria-hidden="true" />,
-                        allowEmpty: true,
-                        onAction: (text: string) => submitEntry(entry.id, text),
-                      },
-                    }
-                  : {})}
-              />
-            ))}
+                ]),
+                rangeLabel: entry.rangeLabel,
+                onCancel: () => removeEntry(entry.id),
+                onComment: (text: string) => submitEntry(entry.id, text),
+                onDelete: () => removeEntry(entry.id),
+              };
+              return entry.kind === "draft" ? (
+                <DraftCommentAnnotation
+                  key={entry.id}
+                  {...shared}
+                  textStore={draftTextStore}
+                  commentId={entry.id}
+                  secondaryAction={{
+                    label: gt({
+                      context: "verb, quotes selected code into the prompt",
+                    })`Quote`,
+                    icon: <QuoteIcon className="size-3" aria-hidden="true" />,
+                    allowEmpty: true,
+                    onAction: (text: string) => submitEntry(entry.id, text),
+                  }}
+                />
+              ) : (
+                <DiffCommentAnnotation
+                  key={entry.id}
+                  {...shared}
+                  kind="comment"
+                  text={entry.text}
+                />
+              );
+            })}
           </div>
         );
       }}

@@ -85,6 +85,20 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
           pullRequests: state.pullRequests,
           issues: state.issues,
         };
+  const serverConfigs = () =>
+    new Map(
+      state.configLoaded
+        ? [
+            [
+              EnvironmentId.make("environment"),
+              {
+                scratchWorkspaceRoot: SCRATCH_ROOT,
+                environment: { capabilities: { pullRequests: true } },
+              },
+            ],
+          ]
+        : [],
+    );
   return {
     ...(await importOriginal()),
     useProject: ((ref: unknown) =>
@@ -100,20 +114,9 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
     useProjects: (() => []) as never,
     useQuietThreadShell: threadShell as never,
     readThreadShell: threadShell as never,
-    useServerConfigs: (() =>
-      new Map(
-        state.configLoaded
-          ? [
-              [
-                EnvironmentId.make("environment"),
-                {
-                  scratchWorkspaceRoot: SCRATCH_ROOT,
-                  environment: { capabilities: { pullRequests: true } },
-                },
-              ],
-            ]
-          : [],
-      )) as never,
+    useServerConfigs: serverConfigs as never,
+    useServerConfigValue: ((environmentId: EnvironmentId, select: (config: unknown) => unknown) =>
+      select(serverConfigs().get(environmentId))) as never,
   };
 });
 vi.mock(import("~/state/session"), async (importOriginal) => {

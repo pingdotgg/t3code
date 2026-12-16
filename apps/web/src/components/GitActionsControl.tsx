@@ -2174,7 +2174,7 @@ export default function ThreadGitActionsControl({
         : null,
   );
   const activeServerThreadProjection = useQuietThreadProjection(
-    activeDraftThread !== null && activeServerThreadShell === null ? null : activeThreadRef,
+    activeServerThreadShell !== null || activeDraftThread !== null ? null : activeThreadRef,
   );
   const activeServerThread =
     activeServerThreadShell ?? activeServerThreadProjection?.projection.thread ?? null;

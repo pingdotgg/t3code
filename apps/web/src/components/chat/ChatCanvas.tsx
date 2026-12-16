@@ -148,12 +148,23 @@ export function ChatCanvas({
     measure();
     const observed: Element[] = [element, probe, htmlPreviewProbe, detailsCardProbe];
     if (findBar) observed.push(findBar);
-    if (composerOverlayElement) observed.push(composerOverlayElement);
     if (timelineElement) observed.push(timelineElement);
     const stopObserving = observeResize(observed, measure);
+    // Apart from the other elements: a new line in the composer would re-measure all of them.
+    const stopObservingComposer = composerOverlayElement
+      ? observeResize([composerOverlayElement], () =>
+          store
+            .getState()
+            .setComposerHeight(
+              composerOverlayElement.getBoundingClientRect().height,
+              rightPanelOpen,
+            ),
+        )
+      : undefined;
     return () => {
       disposed = true;
       stopObserving();
+      stopObservingComposer?.();
     };
   }, [store, composerOverlayElement, timelineElement, detailsCardTopInset, rightPanelOpen]);
   const detailsCardInlineOpen = useRightPanelStore((state) =>

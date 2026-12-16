@@ -8,7 +8,7 @@ import { useViewportSize } from "../../hooks/useViewportSize";
 import { cn } from "../../lib/utils";
 import { observeResize } from "../../lib/observeResize";
 import { useTheme } from "../../hooks/useTheme";
-import { useServerConfigs } from "../../state/entities";
+import { useServerConfigValue } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import type { TurnItemSource } from "./timelineRowContext";
@@ -16,8 +16,9 @@ import type { TurnItemSource } from "./timelineRowContext";
 const FOLLOW_SLACK_PX = 8;
 
 export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean {
-  return (
-    useServerConfigs().get(environmentId)?.environment.capabilities.commandOutputStreaming === true
+  return useServerConfigValue(
+    environmentId,
+    (config) => config?.environment.capabilities.commandOutputStreaming === true,
   );
 }
 

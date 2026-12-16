@@ -80,6 +80,7 @@ import {
   hydrateImagesFromPersisted,
   partializeComposerDraftStoreState,
   queuedRunEditDraftId,
+  resolveComposerDraftKey,
   useComposerDraftStore,
   DraftId,
 } from "./composerDraftStore";
@@ -891,6 +892,26 @@ describe("composerDraftStore project draft thread mapping", () => {
 
   beforeEach(() => {
     resetComposerDraftStore();
+  });
+
+  it("resolves a thread to its draft session, including one added after a lookup", () => {
+    const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+    const otherThreadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, otherThreadId);
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+
+    expect(resolveComposerDraftKey(useComposerDraftStore.getState(), threadRef)).toBe(draftId);
+    expect(resolveComposerDraftKey(useComposerDraftStore.getState(), otherThreadRef)).toBe(
+      scopedThreadKey(otherThreadRef),
+    );
+
+    store.setPrompt(draftId, "typing");
+    store.setProjectDraftThreadId(otherProjectRef, otherDraftId, { threadId: otherThreadId });
+
+    expect(resolveComposerDraftKey(useComposerDraftStore.getState(), threadRef)).toBe(draftId);
+    expect(resolveComposerDraftKey(useComposerDraftStore.getState(), otherThreadRef)).toBe(
+      otherDraftId,
+    );
   });
 
   it("clears composer data for one environment without touching another", () => {

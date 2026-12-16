@@ -14,7 +14,7 @@ vi.mock("../rightPanelStore", () => ({
   useRightPanelStore: { getState: () => ({ openIssue: state.openIssue }) },
 }));
 vi.mock("../state/entities", () => ({
-  useProjects: () => [
+  readProjects: () => [
     {
       id: ProjectId.make("project"),
       environmentId,
@@ -27,8 +27,7 @@ vi.mock("../state/entities", () => ({
       },
     },
   ],
-  useServerConfigs: () =>
-    new Map([[environmentId, { environment: { capabilities: { issues: true } } }]]),
+  readEnvironmentSupportsIssues: (id: string) => id === environmentId,
 }));
 
 const { useOpenIssueLink } = await import("./openIssueLink");

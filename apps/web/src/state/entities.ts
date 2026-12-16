@@ -2,6 +2,7 @@ import type * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
 import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type {
   EnvironmentProject,
   EnvironmentThread,
@@ -31,6 +32,7 @@ import type {
   TurnItemId,
 } from "@t3tools/contracts";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
@@ -115,6 +117,19 @@ export function useProjects(): ReadonlyArray<EnvironmentProject> {
  */
 export function useServerConfigs() {
   return useAtomValue(environmentPresentations.serverConfigsAtom);
+}
+
+/**
+ * One value from an enabled environment's config, so another environment's config push does not
+ * re-render the caller. A switched-off environment reads as `undefined`, as in `useServerConfigs`.
+ */
+export function useServerConfigValue<A>(
+  environmentId: EnvironmentId | null | undefined,
+  select: (config: EnvironmentServerConfig | undefined) => A,
+): A {
+  return useAtomValue(environmentPresentations.serverConfigsAtom, (configs) =>
+    select(environmentId == null ? undefined : configs.get(environmentId)),
+  );
 }
 
 /** Whether any connected environment is hiding tagged threads right now. */
@@ -410,10 +425,9 @@ export function waitForThreadShellRemoval(
 }
 
 export function useEnvironmentSupportsServerBrowser(environmentId: EnvironmentId | null): boolean {
-  const configs = useServerConfigs();
-  return (
-    environmentId !== null &&
-    configs.get(environmentId)?.environment.capabilities.serverBrowser === true
+  return useServerConfigValue(
+    environmentId,
+    (config) => config?.environment.capabilities.serverBrowser === true,
   );
 }
 
@@ -421,6 +435,13 @@ export function readEnvironmentSupportsServerBrowser(environmentId: EnvironmentI
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
       .serverBrowser === true
+  );
+}
+
+export function readEnvironmentSupportsIssues(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .issues === true
   );
 }
 
@@ -541,7 +562,7 @@ const EMPTY_NODE_ID_SET_ATOM = Atom.make(EMPTY_NODE_ID_SET);
 
 const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
-  return Atom.make((get) => {
+  return Atom.make((get): ReadonlySet<NodeId> => {
     const reopened = new Set<NodeId>();
     const seen = new Set<string>();
     const tasks = get(environmentThreadDetails.quietThreadAtom(ref))?.projection.subagents ?? [];
@@ -559,7 +580,14 @@ const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
         reopened.add(task.id);
       }
     }
-    return reopened.size === 0 ? EMPTY_NODE_ID_SET : reopened;
+    if (reopened.size === 0) return EMPTY_NODE_ID_SET;
+    // The thread's quiet projection changes with every finished item; the rows read this set.
+    const previous = Option.getOrNull(get.self<ReadonlySet<NodeId>>());
+    return previous !== null &&
+      previous.size === reopened.size &&
+      [...reopened].every((id) => previous.has(id))
+      ? previous
+      : reopened;
   }).pipe(Atom.withLabel(`web-reopened-remote-tasks:${key}`));
 });
 

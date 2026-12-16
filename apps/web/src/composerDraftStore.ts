@@ -546,14 +546,13 @@ export interface ComposerThreadDraftState {
   interactionMode: ProviderInteractionMode | null;
 }
 
-export function composerDraftHasUserContent(
+export function composerDraftHasNonPromptContent(
   draft: ComposerThreadDraftState | null | undefined,
 ): boolean {
   if (!draft) {
     return false;
   }
   return (
-    draft.prompt.trim().length > 0 ||
     draft.images.length > 0 ||
     draft.files.length > 0 ||
     draft.persistedAttachments.length > 0 ||
@@ -564,6 +563,15 @@ export function composerDraftHasUserContent(
     draft.environmentContexts.length > 0 ||
     draft.replyTo !== null
   );
+}
+
+export function composerDraftHasUserContent(
+  draft: ComposerThreadDraftState | null | undefined,
+): boolean {
+  if (!draft) {
+    return false;
+  }
+  return draft.prompt.trim().length > 0 || composerDraftHasNonPromptContent(draft);
 }
 
 export interface DraftSessionState {
@@ -1018,7 +1026,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
   };
 }
 
-/** Keep these content fields aligned with composerDraftHasUserContent. */
+/** Keep these content fields aligned with composerDraftHasNonPromptContent. */
 function composerDraftContent({
   modelSelectionByProvider: _modelSelectionByProvider,
   activeProvider: _activeProvider,
@@ -1681,6 +1689,30 @@ function normalizeComposerTarget(
   return target;
 }
 
+// Every sidebar row resolves its draft on each prompt write. Scanning the sessions there cost
+// rows × drafts per keystroke; a prompt write keeps the sessions object, so the index holds.
+const draftIdsByThreadKeyCache = new WeakMap<
+  ComposerDraftStoreState["draftThreadsByThreadKey"],
+  ReadonlyMap<string, string>
+>();
+
+/** The first draft session of each thread, by scoped thread key. */
+function draftIdsByThreadKey(
+  sessions: ComposerDraftStoreState["draftThreadsByThreadKey"],
+): ReadonlyMap<string, string> {
+  let index = draftIdsByThreadKeyCache.get(sessions);
+  if (index === undefined) {
+    const next = new Map<string, string>();
+    for (const [draftId, session] of Object.entries(sessions)) {
+      const key = scopedThreadKey(scopeThreadRef(session.environmentId, session.threadId));
+      if (!next.has(key)) next.set(key, draftId);
+    }
+    index = next;
+    draftIdsByThreadKeyCache.set(sessions, index);
+  }
+  return index;
+}
+
 export function resolveComposerDraftKey(
   state: ComposerThreadLookupState,
   target: ComposerThreadTarget,
@@ -1694,15 +1726,7 @@ export function resolveComposerDraftKey(
     if (state.draftsByThreadKey[scopedKey]) {
       return scopedKey;
     }
-    for (const [draftId, draftSession] of Object.entries(state.draftThreadsByThreadKey)) {
-      if (
-        draftSession.environmentId === normalizedTarget.environmentId &&
-        draftSession.threadId === normalizedTarget.threadId
-      ) {
-        return draftId;
-      }
-    }
-    return scopedKey;
+    return draftIdsByThreadKey(state.draftThreadsByThreadKey).get(scopedKey) ?? scopedKey;
   }
   const threadKey = composerTargetKey(normalizedTarget);
   return threadKey.length > 0 ? threadKey : null;
