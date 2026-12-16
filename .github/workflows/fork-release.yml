@@ -47,10 +47,10 @@ jobs:
         run: |
           set -euo pipefail
           head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
-          runs=$(gh run list --workflow fork-release.yml --branch main --event workflow_dispatch \
-            --limit 100 --json createdAt,headSha,displayTitle \
-            --jq '.[] | select(.displayTitle != "Fork APK only") | [.headSha, .createdAt] | @tsv')
-          if ! grep -Fq "$head" <<< "$runs" && ! grep -Fq "$(date -u +%F)T" <<< "$runs"; then
+          built=$(gh run list --workflow fork-release.yml --branch main --event workflow_dispatch \
+            --limit 100 --json headSha,displayTitle \
+            --jq '.[] | select(.displayTitle != "Fork APK only") | .headSha')
+          if ! grep -Fxq "$head" <<< "$built"; then
             gh workflow run fork-release.yml --ref main -f apk_only=false
           fi
 

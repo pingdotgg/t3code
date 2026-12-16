@@ -44,8 +44,8 @@ can lift that, from the banner on https://github.com/tebiggs/t3code/actions.
 Report it, leave the PR open and carry on.
 
 Wait for this sync's checks before starting the release. At 11:30 UTC the
-workflow starts a fallback build of main if no full run started today and
-that commit has no full run. Do not start another release if it did.
+workflow starts a fallback build of main if main's current commit has no full
+run.
 
 While checks are still running, call `watch_pull_request` and end the turn. When
 it wakes you, merge, call `unwatch_pull_request`, and carry on from the step you
@@ -136,13 +136,14 @@ partial, don't open a PR; mention it in the report instead.
 ## 4. Start the release build
 
 After the sync PR merges or is blocked, check for a full dispatch on this
-commit or today (UTC). APK-only runs never publish and do not count.
+commit. A full build of an earlier commit does not count, even on the same day,
+so the day's merge ships that day. APK-only runs never publish and do not count.
 
 ```sh
 git fetch --quiet origin main
 gh run list --repo tebiggs/t3code --workflow fork-release.yml --branch main \
-  --event workflow_dispatch --limit 100 --json headSha,createdAt,displayTitle \
-  --jq "[.[] | select(.displayTitle != \"Fork APK only\" and (.headSha == \"$(git rev-parse origin/main)\" or (.createdAt | startswith(\"$(date -u +%F)T\"))))]"
+  --event workflow_dispatch --limit 100 --json headSha,displayTitle \
+  --jq "[.[] | select(.displayTitle != \"Fork APK only\" and .headSha == \"$(git rev-parse origin/main)\")]"
 ```
 
 If that prints `[]`, start one:
