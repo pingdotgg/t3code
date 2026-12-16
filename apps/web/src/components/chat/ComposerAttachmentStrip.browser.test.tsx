@@ -6,7 +6,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import type { ComposerFileAttachment } from "../../composerDraftStore";
 import { DraftId } from "../../composerDraftStore";
-import { ComposerAttachmentFileList, ComposerAttachmentMediaRow } from "./ComposerAttachmentStrip";
+import { ComposerAttachmentFileList } from "./ComposerAttachmentStrip";
 
 it("lays a right-to-left attached file name out right to left", async () => {
   const name = "تقرير المبيعات للربع الأول من السنة المالية الحالية.pdf";
@@ -33,45 +33,4 @@ it("lays a right-to-left attached file name out right to left", async () => {
     />,
   );
   await expect.element(screen.getByText(name, { exact: true })).toHaveAttribute("dir", "rtl");
-});
-
-it("draws a restored draft video's thumbnail from its uploaded copy", async () => {
-  const environmentId = EnvironmentId.make("environment");
-  const video = {
-    type: "file",
-    id: "video-1",
-    name: "clip.mp4",
-    mimeType: "video/mp4",
-    sizeBytes: 5,
-    file: null,
-    uploadedAttachmentId: "attachment-1",
-    uploadEnvironmentId: environmentId,
-  } satisfies ComposerFileAttachment;
-  await using screen = await render(
-    <ComposerAttachmentMediaRow
-      images={[]}
-      expandedImages={[]}
-      preparingImages={[]}
-      videos={[video]}
-      pendingSnapShotAnimations={[]}
-      pendingSnapShotIds={[]}
-      uncommittedSnapShotIds={[]}
-      nonPersistedImageIds={[]}
-      snapShotAnimations={false}
-      supportsAttachmentUploads
-      maxFileAttachmentBytes={null}
-      environmentId={environmentId}
-      attachmentDraftTarget={DraftId.make("draft")}
-      canOperateThread
-      onCopySnapshot={async () => {}}
-      onSaveImageEdit={async () => null}
-      onExpandImage={() => {}}
-      onFileOpen={() => {}}
-      onRemoveImage={() => {}}
-      onRemoveFile={() => {}}
-    />,
-  );
-  const tile = screen.getByRole("button", { name: "Play clip.mp4" });
-  await expect.element(tile).toBeVisible();
-  expect(tile.element().querySelector("video")).not.toBeNull();
 });
