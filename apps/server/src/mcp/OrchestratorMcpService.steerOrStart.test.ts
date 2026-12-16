@@ -538,6 +538,7 @@ describe("OrchestratorMcpService mode:'steer_or_start' and executedOptions", () 
             activeRunId: null,
             latestRunId: null,
           });
+          assert.isFalse(unauthErr.message.includes("full-access"));
           assert.equal(yield* orchestrator.getThreadEventSequence(threadId), seqBeforeUnauth);
 
           // Start a turn on the non-steerable provider.

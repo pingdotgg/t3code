@@ -4186,11 +4186,14 @@ const make = Effect.gen(function* () {
             ...(input.expectedRunId === undefined ? {} : { expectedRunId: input.expectedRunId }),
           },
         });
+      const unauthorizedSteerOrStartMessage =
+        "Caller is not authorized to send to this thread; nothing was sent.";
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target).pipe(
         Effect.mapError((error) =>
-          mode === "steer_or_start" && error.code === "capability_denied"
-            ? steerOrStartConflict("unauthorized", error.message)
+          mode === "steer_or_start" &&
+          (error.code === "capability_denied" || error.code === "parent_not_active")
+            ? steerOrStartConflict("unauthorized", unauthorizedSteerOrStartMessage)
             : error,
         ),
       );
@@ -4199,7 +4202,7 @@ const make = Effect.gen(function* () {
           mode === "steer_or_start" &&
           (error.code === "runtime_mode_escalation_denied" ||
             error.code === "interaction_mode_escalation_denied")
-            ? steerOrStartConflict("unauthorized", error.message)
+            ? steerOrStartConflict("unauthorized", unauthorizedSteerOrStartMessage)
             : error,
         ),
       );
@@ -4291,7 +4294,7 @@ const make = Effect.gen(function* () {
               (error._tag === "OrchestratorThreadAboveModeLimitError" ||
                 error._tag === "OrchestratorRuntimeModeAboveCeilingError")
             ) {
-              return steerOrStartConflict("unauthorized", error.message);
+              return steerOrStartConflict("unauthorized", unauthorizedSteerOrStartMessage);
             }
             if (
               mode === "steer_or_start" &&

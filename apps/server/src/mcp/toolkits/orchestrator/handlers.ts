@@ -233,10 +233,11 @@ const handlers = {
         input.mode === "steer_or_start" &&
         (error.code === "runtime_mode_escalation_denied" ||
           error.code === "interaction_mode_escalation_denied" ||
-          error.code === "capability_denied")
+          error.code === "capability_denied" ||
+          error.code === "parent_not_active")
           ? new OrchestratorMcpFailure({
               code: "send_conflict",
-              message: error.message,
+              message: "Caller is not authorized to send to this thread; nothing was sent.",
               conflict: {
                 reason: "unauthorized",
                 activeRunId: null,

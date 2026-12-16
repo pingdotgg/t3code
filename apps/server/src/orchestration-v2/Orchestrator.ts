@@ -20571,14 +20571,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               candidate.type === "user_message" && candidate.id === itemId,
           );
           if (item === undefined || item.status === "cancelled") return;
-          if (
-            item.status === "completed" &&
-            item.startedAt !== null &&
-            item.completedAt !== null &&
-            DateTime.toEpochMillis(item.completedAt) > DateTime.toEpochMillis(item.startedAt)
-          ) {
-            return;
-          }
           const message = projection.messages.find((candidate) => candidate.id === input.messageId);
           const run = projection.runs.find((candidate) => candidate.id === item.runId);
           if (message === undefined || run === undefined) return;
