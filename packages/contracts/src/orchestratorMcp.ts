@@ -8,6 +8,7 @@ import {
   EnvironmentId,
   GitRefName,
   IsoDateTime,
+  isNonBlank,
   MessageId,
   NodeId,
   NonNegativeInt,
@@ -193,6 +194,12 @@ export type OrchestratorMcpTerminalDelegatedTaskStatus =
 
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   task: OrchestratorMcpPrompt,
+  userRequest: Schema.optional(
+    Schema.String.check(isNonBlank, Schema.isMaxLength(120_000)).annotate({
+      description:
+        "After a short confirmation, quote the original request and include relevant attachment paths.",
+    }),
+  ),
   // Some providers send the whole target object as JSON text.
   target: Schema.optional(
     Schema.Union([OrchestratorMcpTarget, Schema.fromJsonString(OrchestratorMcpTarget)]),

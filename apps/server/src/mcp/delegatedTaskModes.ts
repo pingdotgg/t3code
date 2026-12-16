@@ -4,6 +4,7 @@ import {
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpInteractionMode,
   type OrchestratorMcpRuntimeMode,
+  type OrchestratorMcpTaskRole,
   type ProviderInteractionMode,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
@@ -148,9 +149,29 @@ export const providerOptionDescriptors = (
 ): ReadonlyArray<ProviderOptionDescriptor> =>
   provider?.models.flatMap((model) => model.capabilities?.optionDescriptors ?? []) ?? [];
 
-/** The task as its child receives it, with the role the caller asked for. */
-export function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
-  return input.role === undefined || input.role === "general"
-    ? input.task
-    : `Act as the ${input.role} sub-agent for this task.\n\n${input.task}`;
+const workerProtocol = [
+  "只做分配给你的部分。拆解与用户原意冲突时以原意为准，有歧义先澄清。",
+  "需用户拍板时用 ask_question 或 request_user_input，让选项卡回到 Coordinator。",
+  "默认首行用一句中文纯文本概括用户能看到的结果，供看板展示。随后依次写「用户可见变化」（前后差异）、「偏差与未测盲区」、「技术附录」（文件、提交、验证结果）。",
+].join("\n");
+
+const roleInstructions = {
+  implementation: "按项目惯例做最小完整改动，验证受影响的行为。",
+  review: "只读审查。按严重度列出可复现的问题、位置和影响，无发现也明确说明。",
+  test: "先复现再验证，记录步骤、预期和实际结果，默认不改产品代码。",
+  research: "查证一手来源，区分事实与推断，标明依据和不确定性。",
+  design: "围绕用户流程给出方案，覆盖关键状态、可访问性和取舍。",
+  general: "按目标交付，核实关键结论，说明必要假设。",
+} satisfies Record<OrchestratorMcpTaskRole, string>;
+
+// Keep all task-specific text after the shared and per-role cache prefixes.
+export function taskPrompt(input: OrchestratorMcpDelegateTaskInput, context = ""): string {
+  const role = input.role ?? "general";
+  const brief =
+    input.userRequest === undefined
+      ? input.task
+      : `## Verbatim User Request\n${input.userRequest}\n\n## Coordinator Brief\n${input.task}`;
+  return [workerProtocol, `${role}: ${roleInstructions[role]}`, context, brief]
+    .filter(Boolean)
+    .join("\n\n");
 }

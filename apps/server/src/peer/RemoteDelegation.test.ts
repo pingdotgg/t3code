@@ -42,6 +42,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as ServerConfig from "../config.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { taskPrompt } from "../mcp/delegatedTaskModes.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -1586,18 +1587,26 @@ it.effect("a task's result is its own run's whole last reply, not a later run's"
       yield* linkTo(a.links, b, "full-access");
       yield* seedParent(a);
 
-      const result = yield* a.call("delegate_task", {
+      const brief = {
         task: "Review the diff.",
+        userRequest: "  只看导出功能。\n不要改文件。  ",
         role: "review",
+      } as const;
+      const tooLong = yield* a.call("delegate_task", {
+        ...brief,
+        userRequest: "x".repeat(120_000),
+        target: { environmentId: box.environmentId },
+      });
+      expect(tooLong.isError).toBe(true);
+      expect(JSON.stringify(tooLong.content)).toContain("Remote launch exceeds");
+      const result = yield* a.call("delegate_task", {
+        ...brief,
         target: { environmentId: box.environmentId },
         clientRequestId: "review-on-box",
       });
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
       const { taskId } = result.structuredContent as { taskId: NodeId };
-      // The role reaches the thread there, as it does a child here.
-      expect(yield* Ref.get(thread.message)).toBe(
-        "Act as the review sub-agent for this task.\n\nReview the diff.",
-      );
+      expect(yield* Ref.get(thread.message)).toBe(taskPrompt(brief));
 
       // A reply longer than one read, then a later run's reply on the same thread.
       const long = "x".repeat(45_000);
@@ -2870,9 +2879,12 @@ it.effect(
           model: "claude-sonnet-4-6",
         });
         const launchedMessage = yield* Ref.get(thread.message);
-        expect(launchedMessage).toContain("<project_instructions>");
-        expect(launchedMessage).toContain(`[home=${laptop.environmentId}/`);
-        expect(launchedMessage).toContain("Implement feature.");
+        expect(launchedMessage).toBe(
+          taskPrompt(
+            { task: "Implement feature." },
+            `<project_instructions>\nAlways run checks.\n</project_instructions>\n[home=${laptop.environmentId}/project:laptop]`,
+          ),
+        );
         yield* Ref.set(thread.status, "completed");
         yield* Deferred.succeed(thread.finished, undefined);
         expect(yield* taskResult(a, payload.taskId)).toMatchObject({ status: "completed" });
