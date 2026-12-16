@@ -20,7 +20,7 @@ const isLocalNetworkProbeTarget = (rawUrl: string): boolean => {
   return (
     url !== null &&
     (url.protocol === "http:" || url.protocol === "https:") &&
-    isPrivateNetworkHost(url.hostname) &&
+    (isPrivateNetworkHost(url.hostname) || url.hostname.endsWith(".lan")) &&
     !isLocalLoopbackHost(url.hostname)
   );
 };
