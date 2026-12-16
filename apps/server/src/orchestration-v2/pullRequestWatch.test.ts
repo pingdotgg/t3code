@@ -727,29 +727,40 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, botAuthored, comments).changes, []);
   });
 
-  it("skips the verdict the agent submitted, not a person's from the same account", () => {
-    const verdict = (id: string, reviewState: string, createdAt: string): PullRequestComment => ({
-      ...remark("agent-user", createdAt, ""),
-      id,
+  it("recognizes agent reviews on any watch, even across a lost response and later edits", () => {
+    const person: PullRequestComment = {
+      ...remark("agent-user", "2026-10-02T12:05:00Z", "Please fix."),
+      id: "person",
       kind: "review",
       path: null,
-      reviewState,
-    });
-    const persons = verdict("persons", "APPROVED", "2026-10-02T12:05:00Z");
-    const agents = verdict("agents", "CHANGES_REQUESTED", "2026-10-02T12:06:00Z");
-    const botAuthored = detail({ author: { login: "bot-user", name: null, avatarUrl: null } });
-    const pending = watch({ agentVerdicts: [{ id: "review-1", verdict: "request-changes" }] });
-    // Recorded before the host has the review, so a read can come before it shows up.
-    const early = evaluatePullRequestWatch(pending, botAuthored, [persons]);
-    assert.deepEqual(early.changes, [{ kind: "remarks", remarks: [persons] }]);
-    const report = evaluatePullRequestWatch(pending, botAuthored, [persons, agents]);
-    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [persons] }]);
-    assert.deepEqual(report.next.agentVerdictsSeen, ["review-1"]);
-    const later = verdict("later", "CHANGES_REQUESTED", "2026-10-02T12:07:00Z");
-    assert.deepEqual(
-      evaluatePullRequestWatch(report.next, botAuthored, [persons, agents, later]).changes,
-      [{ kind: "remarks", remarks: [later] }],
-    );
+      reviewState: "CHANGES_REQUESTED",
+    };
+    const agent = {
+      ...person,
+      id: "host-review-42",
+      body: "Please fix.\n\n<!-- t3code:agent-review -->",
+    };
+    // A read started before submission and a second thread have no local submission state.
+    const before = watch();
+    const early = evaluatePullRequestWatch(before, detail(), [person]);
+    assert.deepEqual(early.changes, [{ kind: "remarks", remarks: [person] }]);
+    const report = evaluatePullRequestWatch(before, detail(), [person, agent]);
+    assert.deepEqual(report.changes, early.changes);
+    assert.deepEqual(report.next.agentReviewIds, [agent.id]);
+    const other = evaluatePullRequestWatch(early.next, detail(), [agent, person]);
+    assert.deepEqual(other.changes, []);
+    assert.deepEqual(other.next.agentReviewIds, [agent.id]);
+
+    const edited = { ...agent, body: "Updated", editedAt: "2026-10-02T12:06:00Z" };
+    const later = { ...person, id: "later", createdAt: "2026-10-02T12:07:00Z" };
+    const restored = ThreadPullRequestWatch.make(report.next);
+    assert.deepEqual(evaluatePullRequestWatch(restored, detail(), [edited, later]).changes, [
+      { kind: "remarks", remarks: [later] },
+    ]);
+    const foreign = { ...agent, id: "foreign", author: { ...person.author!, login: "reviewer" } };
+    assert.deepEqual(evaluatePullRequestWatch(before, detail(), [foreign]).changes, [
+      { kind: "remarks", remarks: [foreign] },
+    ]);
   });
 
   it("keeps other replies and outcomes actionable beside CodeRabbit review progress", () => {

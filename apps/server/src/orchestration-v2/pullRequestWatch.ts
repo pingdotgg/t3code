@@ -1,5 +1,5 @@
 import {
-  pullRequestVerdictOf,
+  isPullRequestVerdict,
   type OrchestrationV2Notification,
   type PullRequestCheck,
   type PullRequestComment,
@@ -7,6 +7,7 @@ import {
   type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { AGENT_REVIEW_MARKER } from "../pullRequest/agentReview.ts";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
 export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
@@ -240,33 +241,21 @@ export function evaluatePullRequestWatch(
     const at = Date.parse(activeAt(remark));
     return at > through || (at === through && !watch.remarkIds.includes(remark.id));
   });
-  // The account's remarks are the agent's own, except a verdict someone gave from the same
-  // account. Each verdict the agent submitted claims the oldest one of its kind.
-  const ownVerdicts = unseen
-    .filter(
-      (remark) =>
-        remark.author?.login.toLowerCase() === own &&
-        pullRequestVerdictOf(remark.reviewState) !== null,
-    )
-    .toSorted((left, right) => Date.parse(activeAt(left)) - Date.parse(activeAt(right)));
-  const seenBefore = watch.agentVerdictsSeen ?? [];
-  const claimed = new Map<PullRequestComment, string>();
-  for (const pending of watch.agentVerdicts ?? []) {
-    if (seenBefore.includes(pending.id)) continue;
-    const match = ownVerdicts.find(
-      (remark) =>
-        !claimed.has(remark) && pullRequestVerdictOf(remark.reviewState) === pending.verdict,
-    );
-    if (match !== undefined) claimed.set(match, pending.id);
-  }
-  const fresh = unseen.filter(
+  // Only trust the marker on the signed-in account's reviews. Remember the host ID
+  // so editing away the marker cannot turn that same review into new feedback.
+  const agentReviewIds = new Set(watch.agentReviewIds);
+  const read = unseen.filter(
     (remark) =>
-      remark.author?.login.toLowerCase() !== own ||
-      (ownVerdicts.includes(remark) && !claimed.has(remark)),
+      remark.author?.login.toLowerCase() !== own || isPullRequestVerdict(remark.reviewState),
   );
-  const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));
+  const actionable = read.filter((remark) => {
+    if (remark.kind === "review" && remark.author?.login.toLowerCase() === own) {
+      if (remark.body.trimEnd().endsWith(AGENT_REVIEW_MARKER)) agentReviewIds.add(remark.id);
+      if (agentReviewIds.has(remark.id)) return false;
+    }
+    return !isReviewAcknowledgement(remark);
+  });
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
-  const read = [...fresh, ...claimed.keys()];
   const latest = Math.max(through, ...read.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = read.filter((remark) => Date.parse(activeAt(remark)) === latest);
   const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
@@ -334,10 +323,7 @@ export function evaluatePullRequestWatch(
       checksAwaitedSince,
       checksPending,
       ...(watch.until !== undefined && { until: watch.until }),
-      ...(watch.agentVerdicts !== undefined && {
-        agentVerdicts: watch.agentVerdicts,
-        agentVerdictsSeen: [...seenBefore, ...claimed.values()],
-      }),
+      ...(agentReviewIds.size > 0 && { agentReviewIds: [...agentReviewIds] }),
     },
     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
   };
