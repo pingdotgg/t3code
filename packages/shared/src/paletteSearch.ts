@@ -785,13 +785,18 @@ const WITHIN_PARAGRAPH_GAP = String.raw`(?=\s)[^\S\n]*(?:\n[^\S\n]*)?`;
 const NO_BLANK_LINE = String.raw`(?![^\S\n]*\n[^\S\n]*\n)`;
 
 // An exact pattern leaves word boundaries to `findPhrase`.
-function wordsTogether(words: ReadonlyArray<string>, exact: boolean): RegExp | null {
+function wordsTogether(
+  words: ReadonlyArray<string>,
+  exact: boolean,
+  voiced = false,
+): RegExp | null {
   // A word that folds to nothing would match anywhere.
   if (words.length < 2 || words.some((word) => word.length === 0)) return null;
-  const escaped = words.map((word) => accentedWordPattern(word));
+  const escaped = words.map((word) => accentedWordPattern(word, voiced));
+  const mark = voiced ? `(?:(?<=[\\p{L}\\p{N}])[\u3099\u309a])?` : "";
   return exact
     ? new RegExp(
-        `${escaped.join(`${between}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}`,
+        `${escaped.join(`${between}${mark}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}${mark}`,
         "giu",
       )
     : new RegExp(
@@ -1169,9 +1174,10 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
     const folded = words.map((word) => foldInPlace(word));
     const bare = folded.map(stripCombiningAccents);
     const searched = foldInPlace(text);
+    const voiced = KANA_VOICING_MARK.test(text);
     const ranges: SearchRange[] = [];
     for (const phraseWords of bare.join(" ") === folded.join(" ") ? [folded] : [folded, bare]) {
-      const phrase = wordsTogether(phraseWords, true);
+      const phrase = wordsTogether(phraseWords, true, voiced);
       if (phrase === null) continue;
       for (
         let found = findPhrase(text, searched, phrase);
@@ -1209,15 +1215,15 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
     const searched = decomposed ? new RegExp(accentedWordPattern(token, voiced), "gu") : token;
     for (const { start, end } of tokenHits(field.text, searched)) {
       if (start < lit) continue;
-      // An exact single word lights up only as a whole word, as it matches.
-      const skipped = exact
-        ? !startsWordAt(text, start) || !endsWordAt(end)
-        : needsWordStart && !ownBoundary && !field.wordStarts[start];
-      if (skipped || isInteriorHexHit(start, end)) continue;
       // Keep trailing decomposed accents inside the highlight so splitSearchText never detaches them.
       let matchEnd =
         end > start && ALPHANUMERIC.test(text[end - 1] ?? "") ? skipAccents(text, end) : end;
       if (voiced && matchEnd > start && KANA_VOICING_MARK.test(text[matchEnd] ?? "")) matchEnd++;
+      // An exact single word lights up only as a whole word, as it matches.
+      const skipped = exact
+        ? !startsWordAt(text, start) || !endsWordAt(matchEnd)
+        : needsWordStart && !ownBoundary && !field.wordStarts[start];
+      if (skipped || isInteriorHexHit(start, end)) continue;
       ranges.push({ start, end: matchEnd });
       lit = matchEnd;
     }
