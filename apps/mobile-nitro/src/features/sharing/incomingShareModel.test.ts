@@ -3,6 +3,7 @@ import {
   mergeSharedText,
   parseIncomingSharePayloads,
   sharedTextFromPayloads,
+  shouldOpenFreshShareDraft,
 } from "./incomingShareModel.ts";
 
 describe("incomingShareModel", () => {
@@ -91,5 +92,29 @@ describe("incomingShareModel", () => {
       "Fix this bug:\n\nhttps://t3.codes",
     );
     expect(mergeSharedText("Existing", "   ")).toBe("Existing");
+  });
+
+  it("opens a fresh draft when a share arrives while the active new chat is submitting", () => {
+    expect(
+      shouldOpenFreshShareDraft({
+        activeRouteName: "NewChat",
+        activeDraftThreadId: "thread-1",
+        isSubmitting: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldOpenFreshShareDraft({
+        activeRouteName: "NewChat",
+        activeDraftThreadId: "thread-1",
+        isSubmitting: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldOpenFreshShareDraft({
+        activeRouteName: "Home",
+        activeDraftThreadId: "thread-1",
+        isSubmitting: false,
+      }),
+    ).toBe(true);
   });
 });
