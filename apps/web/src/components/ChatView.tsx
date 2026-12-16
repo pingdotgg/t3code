@@ -1,6 +1,7 @@
 import { m } from "../i18n/messages";
 import { hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useGT, useMessages } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
@@ -291,6 +292,7 @@ import {
   usePrimaryEnvironment,
 } from "../state/environments";
 import {
+  readThreadShell,
   resolveThreadDetailRef,
   useChildThreadInputs,
   useEnvironmentSupportsServerBrowser,
@@ -303,6 +305,7 @@ import {
   useThreadStatus,
   useThreadHistory,
   useQuietThreadShell,
+  useQuietThreadShellSelector,
   useThreadCheckpointSummaries,
 } from "../state/entities";
 import { subagentRequest } from "@t3tools/client-runtime/state/thread-shell";
@@ -478,6 +481,9 @@ type ChatViewProps =
 
 const ignoreComposerFocus = () => {};
 
+const selectShellTitle = (shell: EnvironmentThreadShell | null) => shell?.title ?? null;
+const selectShellWorktreePath = (shell: EnvironmentThreadShell | null) =>
+  shell?.worktreePath ?? null;
 export default function ChatView(props: ChatViewProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -491,7 +497,10 @@ export default function ChatView(props: ChatViewProps) {
     embedded: parentPanel,
   } = props;
   const embedded = parentPanel !== undefined;
-  const panelHostShell = useQuietThreadShell(parentPanel?.hostRef ?? null);
+  const panelHostWorktreePath = useQuietThreadShellSelector(
+    parentPanel?.hostRef ?? null,
+    selectShellWorktreePath,
+  );
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
@@ -944,7 +953,10 @@ export default function ChatView(props: ChatViewProps) {
     }
     return scopeThreadRef(parentSubagentEnvironmentId, parentSubagentThreadId);
   })();
-  const parentSubagentThread = useQuietThreadShell(parentSubagentThreadRef);
+  const parentSubagentTitle = useQuietThreadShellSelector(
+    parentSubagentThreadRef,
+    selectShellTitle,
+  );
   // Workflow threads open with a script; their replacement plan lives on the parent's coordinator row.
   const workflowOpeningParentId =
     serverProjection === null
@@ -977,15 +989,15 @@ export default function ChatView(props: ChatViewProps) {
       ? null
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
-  const delegatedFromThread = useQuietThreadShell(delegatedFromRef);
+  const delegatedFromTitle = useQuietThreadShellSelector(delegatedFromRef, selectShellTitle);
   const sideChatParentRef =
     activeThread?.lineage.sideChat === true && activeThread.lineage.parentThreadId !== null
       ? scopeThreadRef(activeThread.environmentId, activeThread.lineage.parentThreadId)
       : null;
-  const sideChatParent = useQuietThreadShell(sideChatParentRef);
+  const sideChatParentTitle = useQuietThreadShellSelector(sideChatParentRef, selectShellTitle);
   const parentThreadLink = (() => {
     if (sideChatParentRef !== null) {
-      const title = sideChatParent?.title ?? gt("Parent thread");
+      const title = sideChatParentTitle ?? gt("Parent thread");
       // Embedded, the parent is the view around it.
       if (embedded) return { title, sideChat: true };
       return {
@@ -1000,7 +1012,7 @@ export default function ChatView(props: ChatViewProps) {
       };
     }
     if (parentSubagentThreadRef !== null) {
-      const title = parentSubagentThread?.title ?? gt("Parent thread");
+      const title = parentSubagentTitle ?? gt("Parent thread");
       // Embedded in its parent's panel, the parent is the view around it.
       if (
         parentPanel !== undefined &&
@@ -1014,7 +1026,10 @@ export default function ChatView(props: ChatViewProps) {
           void navigate({
             to: "/$environmentId/$threadId",
             params: buildThreadRouteParams(
-              resolveThreadOpenRoute(parentSubagentThreadRef, parentSubagentThread),
+              resolveThreadOpenRoute(
+                parentSubagentThreadRef,
+                readThreadShell(parentSubagentThreadRef),
+              ),
             ),
           });
         },
@@ -1037,7 +1052,7 @@ export default function ChatView(props: ChatViewProps) {
     if (delegatedFrom === null || delegatedFromRef === null) return null;
     const parentRef = delegatedFromRef;
     return {
-      title: delegatedFromThread?.title ?? delegatedFrom.title,
+      title: delegatedFromTitle ?? delegatedFrom.title,
       environmentLabel: delegatedFromEnvironment?.label ?? activeThread?.linkOrigin?.label ?? "",
       // Only an environment this client is connected to can open the parent.
       ...(delegatedFromEnvironment === null
@@ -1058,7 +1073,7 @@ export default function ChatView(props: ChatViewProps) {
       ? null
       : {
           threadId: parentSubagentThreadRef.threadId,
-          title: parentSubagentThread?.title ?? gt("Parent thread"),
+          title: parentSubagentTitle ?? gt("Parent thread"),
         };
   const { threadError, sessionDismissal: threadErrorSessionDismissal } = resolveThreadErrorBanner({
     isServerThread,
@@ -3023,7 +3038,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   // An embedded thread's commands run in its host's terminal, which is the host's checkout.
   const runsOutsideHostCheckout =
-    embedded && (activeThread?.worktreePath ?? null) !== (panelHostShell?.worktreePath ?? null);
+    embedded && (activeThread?.worktreePath ?? null) !== panelHostWorktreePath;
   // A maximized panel covers the terminal drawer the command runs in.
   const runSideChatShellCommandStable = useStableCallback((command: string) => {
     if (activeThreadRef) useRightPanelStore.getState().setMaximized(activeThreadRef, false);
