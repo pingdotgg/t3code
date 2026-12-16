@@ -88,12 +88,20 @@ function createSafeAreaStore(
     getSnapshot,
     subscribe: (onChange: () => void) => {
       let lastNotified = getSnapshot();
-      return viewController.addOnSafeAreaInsetsChangedListener(() => {
+      const notify = () => {
         const next = getSnapshot();
         if (next === lastNotified) return;
         lastNotified = next;
         onChange();
-      }).remove;
+      };
+      const insets = viewController.addOnSafeAreaInsetsChangedListener(notify);
+      // A detached iOS screen reads the cached side inset; attaching gives it a frame without
+      // necessarily changing its raw insets, so re-read on size changes too.
+      const size = viewController.addOnSizeChangedListener(notify);
+      return () => {
+        insets.remove();
+        size.remove();
+      };
     },
   };
 }
