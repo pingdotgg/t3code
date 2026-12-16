@@ -20,6 +20,7 @@ import { isElectron } from "../env";
 import { updateClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import type { SideChatParentPanel } from "../lib/sideChatPane";
+import { cn } from "../lib/utils";
 import { requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { botEnvironmentIdsAtom, botTargetAtom } from "../state/bot";
 import { useQuietThreadShell } from "../state/entities";
@@ -30,15 +31,17 @@ import ChatView from "./ChatView";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
+import { useBotPaneJoined } from "./sidebar/SidebarBotBand";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
 import { Spinner } from "./ui/spinner";
 
 /**
- * The bot's conversation in the main pane, over the page, which waits behind it as it was. The
- * sidebar stays live beside it: its bot button closes the pane, and choosing a thread or a page
- * there leaves it. Mounted in the main column, which it fills.
+ * The bot's conversation as a sheet over the main pane, below the title bar. The page waits
+ * behind it as it was, its top showing above the sheet. The sidebar stays live beside it: its bot
+ * button closes the pane, and choosing a thread or a page there leaves it. Mounted in the main
+ * column.
  */
 export function BotPane() {
   const target = useAtomValue(botTargetAtom);
@@ -47,11 +50,16 @@ export function BotPane() {
 
 export function BotPaneView({ target }: { readonly target: BotTarget }) {
   const open = useBotPaneStore((state) => state.open);
+  const joined = useBotPaneJoined();
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   return (
     <>
-      <div ref={setContainer} className="absolute inset-0 z-(--z-sheet) empty:hidden" />
+      {/* Clips the sheet's shadow at the sidebar, which draws its own shade under the bot button. */}
+      <div
+        ref={setContainer}
+        className="absolute inset-0 z-(--z-sheet) overflow-clip bg-black/5 empty:hidden dark:bg-black/40"
+      />
       {container === null ? null : (
         <DialogPrimitive.Root
           open={open}
@@ -80,12 +88,21 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
           }}
         >
           <DialogPrimitive.Portal container={container}>
+            {/* The edge of the page cut behind the sheet (behind-bot-pane), which has the same
+                colour as what shows around it. */}
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-x-4 top-2 bottom-0 hidden rounded-t-xl ring-1 ring-border md:block"
+            />
             <DialogPrimitive.Popup
               ref={popupRef}
               initialFocus={popupRef}
               // Composer shortcuts and type-to-focus treat a sheet as a layer the chat may live in.
               data-slot="sheet-popup"
-              className="absolute inset-0 flex min-h-0 min-w-0 flex-col bg-background surface-grain text-foreground outline-none"
+              className={cn(
+                "absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-clip bg-background surface-grain text-foreground outline-none md:top-(--workspace-topbar-height) md:rounded-t-xl md:shadow-bot-pane md:ring-1 md:ring-border",
+                joined && "md:rounded-tl-none",
+              )}
             >
               <BotPaneBody target={target} />
             </DialogPrimitive.Popup>
@@ -124,7 +141,11 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
     identities.find((identity) => identity.environmentId === id)?.label ?? id;
   const title = gt`Bot · ${{ machine: labelOf(environmentId) }}`;
   return (
-    <WorkspacePageHeader electron={isElectron} className="gap-2">
+    <WorkspacePageHeader
+      electron={isElectron}
+      // Wider than a phone the sheet starts below the title bar and its window buttons.
+      className="gap-2 md:pl-(--workspace-gutter-start)!"
+    >
       <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
       <BotIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       {botEnvironmentIds.length > 1 ? (

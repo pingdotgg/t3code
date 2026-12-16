@@ -21,10 +21,17 @@ import {
   useShownThreadRouteTarget,
 } from "../hooks/useShownThreadRouteTarget";
 import { useThreadRouteTargetTab } from "../hooks/useThreadRouteTargetTab";
+import { cn } from "../lib/utils";
 import { useUiStateStore } from "../uiStateStore";
 import type { ThreadRouteTarget } from "../threadRoutes";
 
 const THREAD_LIST_TABS = ["projects", "no-project"] as const satisfies readonly ThreadListTab[];
+
+// The page's fixed z-50 layers would draw over the bot pane's z-46 sheet on a phone, where the
+// sheet covers it all. Wider, its top shows above the sheet, without titlebar controls that look
+// usable while the page is inert.
+const BEHIND_BOT_PANE_CLASS_NAME =
+  "max-md:invisible md:*:behind-bot-pane md:**:data-workspace-titlebar-controls:invisible";
 
 function tabShowing(views: ThreadTabViews, target: ThreadRouteTarget): ThreadListTab | undefined {
   const key = threadRouteTargetKey(target);
@@ -79,7 +86,7 @@ function ChatRouteLayout() {
         }
         return (
           <Activity key={tab} mode={shown ? "visible" : "hidden"}>
-            <div className={botPaneOpen ? "invisible contents" : "contents"}>
+            <div className={cn("contents", botPaneOpen && BEHIND_BOT_PANE_CLASS_NAME)}>
               <ThreadRouteView
                 target={target}
                 background={shown ? modalOpen || botPaneOpen : true}
@@ -91,7 +98,10 @@ function ChatRouteLayout() {
       {shownTarget ? null : modalOpen ? (
         <SidebarInset className="h-dvh" />
       ) : (
-        <div className={botPaneOpen ? "invisible contents" : "contents"} inert={botPaneOpen}>
+        <div
+          className={cn("contents", botPaneOpen && BEHIND_BOT_PANE_CLASS_NAME)}
+          inert={botPaneOpen}
+        >
           <Outlet />
         </div>
       )}

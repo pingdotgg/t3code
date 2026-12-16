@@ -23,7 +23,7 @@ Threads don't require a project. Pick **No project** (or press `mod+alt+n` on we
 
 The bot is one conversation with your agent that never ends, for quick questions and errands outside your projects.
 
-- **Open it**: On web and desktop, click **Bot** at the top of the sidebar or press `` ctrl+` ``, and the bot fills the main pane. Click **Bot** again, press `Esc` or the same shortcut, or pick another thread, and the page you were on is still there. On Android, tap the bot button above **New thread**: the conversation slides up from the bottom, and you close it by dragging it down or pressing Back.
+- **Open it**: On web and desktop, click **Bot** at the top of the sidebar or press `` ctrl+` ``, and the bot opens as a sheet over the main pane, with the page you were on set back behind it. Click **Bot** again, press `Esc` or the same shortcut, or pick another thread, and the page you were on is still there. On Android, tap the bot button above **New thread**: the conversation slides up from the bottom, and you close it by dragging it down or pressing Back.
 - While the bot works, the **Bot** button in the sidebar shows its current step, how long it has been working, and how many messages wait in its queue. On Android, the bot button shows a spinner, or the number of waiting messages.
 - **One per machine**: Each machine keeps its own bot. When more than one machine has a bot, choose which one this device shows from the header of the conversation.
 - **Folder**: The bot works in `~/.t3/bot`. To change it, use **Settings → Worktrees → Bot location** on web and desktop or **Settings → Threads → Bot** on mobile. The folder can't be inside the scratch folder.
