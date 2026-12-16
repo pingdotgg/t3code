@@ -2519,8 +2519,9 @@ describe("deleted thread worktrees", () => {
 });
 
 describe("worktree removal leftovers", () => {
-  const notKept = (report: { readonly entries: ReadonlyArray<{ readonly outcome: string }> }) =>
-    report.entries.filter((entry) => entry.outcome !== "kept");
+  const notKept = <A extends { readonly outcome: string }>(report: {
+    readonly entries: ReadonlyArray<A>;
+  }) => report.entries.filter((entry) => entry.outcome !== "kept");
   const recordsDir = (config: ServerConfig.ServerConfig["Service"]) =>
     `${config.stateDir}/worktree-removals`;
   // Aged by default, so that no removal can still be deleting the aside.
@@ -2596,6 +2597,14 @@ describe("worktree removal leftovers", () => {
         yield* fs.makeDirectory(interrupted, { recursive: true });
         yield* fs.writeFileString(path.join(interrupted, "only-copy"), "x\n");
         yield* fs.utimes(interrupted, 1, 1);
+        const leftover = {
+          kind: "worktree",
+          projectPath: null,
+          threadId: null,
+          threadTitle: null,
+          bytes: null,
+          files: null,
+        };
         // Its removal may still be deleting it.
         const young = path.join(project, "young.removing-YnG123");
         yield* fs.makeDirectory(young);
@@ -2615,19 +2624,23 @@ describe("worktree removal leftovers", () => {
         yield* record(fs, records, "missing", path.join(project, "missing.removing-MsG123"));
         yield* record(fs, records, "not-an-aside", kept);
 
-        expect(notKept(yield* fixture.service.runNow)).toEqual([
+        const report = yield* fixture.service.runNow;
+        expect(notKept(report)).toEqual([
           {
-            kind: "worktree",
+            ...leftover,
+            outcome: "failed",
+            reason:
+              "Could not delete a worktree folder an earlier removal left behind: it is not known to hold a whole worktree",
+            path: interrupted,
+          },
+          {
+            ...leftover,
             outcome: "removed",
             reason: "Deleted a worktree folder an earlier removal left behind",
             path: stale,
-            projectPath: null,
-            threadId: null,
-            threadTitle: null,
-            bytes: null,
-            files: null,
           },
         ]);
+        expect(report.entries.filter((entry) => entry.path === interrupted)).toHaveLength(1);
         expect(yield* fs.exists(stale)).toBe(false);
         expect(yield* fs.exists(path.join(interrupted, "only-copy"))).toBe(true);
         expect(yield* fs.exists(young)).toBe(true);
@@ -2635,6 +2648,57 @@ describe("worktree removal leftovers", () => {
         expect(yield* fs.exists(path.join(replaced, "nested", "file"))).toBe(true);
         // Only the young one is left to retry.
         expect(yield* fs.readDirectory(records)).toEqual(["young.aside"]);
+      }),
+    ),
+  );
+
+  it.live("deletes unrecorded asides that hold a whole worktree Git no longer uses", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture();
+        const { fs } = fixture;
+        const path = yield* Path.Path;
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        fixture.setThreads([]);
+        const project = path.join(fixture.config.worktreesDir, "repository");
+        yield* fs.makeDirectory(project);
+        const command = (cwd: string, args: string[]) =>
+          git.execute({ operation: "cleanup-test", cwd, args });
+        // What a removal by an earlier version left: every file moved, `.git` last.
+        const aside = Effect.fnUntraced(function* (name: string, suffix: string) {
+          const worktree = path.join(project, name);
+          yield* command(fixture.repo, ["worktree", "add", "-b", name, worktree]);
+          yield* fs.writeFileString(path.join(worktree, "untracked"), "x\n");
+          yield* fs.rename(worktree, `${worktree}.removing-${suffix}`);
+          return `${worktree}.removing-${suffix}`;
+        });
+        // Its delete did nothing, and Git then dropped the worktree.
+        const pruned = yield* aside("pruned", "AbC121");
+        yield* command(fixture.repo, ["worktree", "prune"]);
+        // Its delete failed, so Git still has the metadata, naming the folder that is gone.
+        const listed = yield* aside("listed", "AbC122");
+        // Made a checkout again, which Git now lists at the aside's path.
+        const repaired = yield* aside("repaired", "AbC123");
+        yield* command(repaired, ["worktree", "repair"]);
+        // A move back that was cut off before `.git`: the other files are in the worktree again.
+        const restoring = yield* aside("restoring", "AbC124");
+        yield* fs.makeDirectory(path.join(project, "restoring"));
+        for (const folder of [pruned, listed, repaired, restoring]) yield* fs.utimes(folder, 1, 1);
+
+        const report = notKept(yield* fixture.service.runNow);
+        expect(report.map((entry) => [entry.outcome, entry.path]).toSorted()).toEqual([
+          ["failed", restoring],
+          ["removed", listed],
+          ["removed", pruned],
+        ]);
+        expect(report.find((entry) => entry.path === restoring)?.reason).toBe(
+          "Could not delete a worktree folder an earlier removal left behind: its worktree's folder is still there",
+        );
+        expect(yield* fs.exists(pruned)).toBe(false);
+        expect(yield* fs.exists(listed)).toBe(false);
+        expect(yield* fs.exists(path.join(repaired, "untracked"))).toBe(true);
+        expect(yield* fs.exists(path.join(restoring, ".git"))).toBe(true);
+        expect(yield* fs.readDirectory(recordsDir(fixture.config))).toEqual([]);
       }),
     ),
   );

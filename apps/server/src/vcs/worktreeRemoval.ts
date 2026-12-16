@@ -105,7 +105,7 @@ export const removeLeftoverFolder = (aside: string) =>
         ? { outcome: "removed" as const }
         : exitCode === 3
           ? { outcome: "kept" as const }
-          : { outcome: "failed" as const, failure },
+          : { outcome: "failed" as const, exitCode, failure },
     ),
   );
 

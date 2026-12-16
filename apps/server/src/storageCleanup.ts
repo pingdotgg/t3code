@@ -116,6 +116,17 @@ class WorktreeDirectoryReadError extends Schema.TaggedError<WorktreeDirectoryRea
   }
 }
 
+class RemovalLeftoverError extends Schema.TaggedError<RemovalLeftoverError>()(
+  "RemovalLeftoverError",
+  { exitCode: Schema.NullOr(Schema.Number), cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return this.exitCode === null
+      ? "Could not start the worker that deletes a worktree folder."
+      : `The worker that deletes a worktree folder exited with code ${this.exitCode}.`;
+  }
+}
+
 const DAY_MS = 86_400_000;
 const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} days`);
 // Give settle scripts time to open terminals that protect the worktree.
@@ -684,6 +695,11 @@ const make = Effect.gen(function* () {
         const key = pathKey(worktreePath);
         if (
           reported.has(key) ||
+          // A removal's leftover that could not be deleted is already in the report.
+          entries.some(
+            (entry) =>
+              entry.outcome === "failed" && entry.path !== null && pathKey(entry.path) === key,
+          ) ||
           referenced.has(key) ||
           referencedAncestors.has(key) ||
           projectRoots.some((root) => pathKey(root) === key || inside(worktreePath, root))
@@ -1338,65 +1354,207 @@ const make = Effect.gen(function* () {
     yield* fs.remove(adminDir, { recursive: true });
     return true;
   });
+  const managedWorktreeRoots = Effect.fn("StorageCleanup.managedWorktreeRoots")(function* (
+    serverSettings: ServerSettings,
+  ) {
+    const roots: Array<string> = [];
+    // A git worktree's dev home is seeded from real data, so its threads and any
+    // copied settings can point at the developer's real worktrees.
+    const isWorktreeDevHome =
+      (yield* resolveWorktreeT3Home(config.baseDir)) === path.resolve(config.baseDir);
+    for (const directory of isWorktreeDevHome
+      ? [config.worktreesDir]
+      : managedWorktreesDirectories(
+          serverSettings,
+          config.worktreesDir,
+          path,
+          yield* HostProcess.HomeDirectory,
+        )) {
+      const root = yield* fs.exists(directory).pipe(
+        Effect.flatMap((exists) => (exists ? fs.realPath(directory) : Effect.succeed(null))),
+        Effect.orElseSucceed(() => null),
+      );
+      if (root !== null && !isFilesystemRoot(root, path)) roots.push(root);
+    }
+    return roots;
+  });
   // A removal deletes its aside once, and a delete that fails or is killed leaves a whole
   // worktree on disk that Git no longer lists. The removal records the aside before deleting it
   // and drops the record after, so each record still here names a folder to delete.
   const removalRecords = path.join(config.stateDir, REMOVAL_RECORDS_FOLDER);
+  const removalLeftover = {
+    kind: "worktree",
+    projectPath: null,
+    threadId: null,
+    threadTitle: null,
+    bytes: null,
+    files: null,
+  } satisfies Partial<StorageCleanupReportEntry>;
+  const notDeleted = (reason: string) =>
+    `Could not delete a worktree folder an earlier removal left behind: ${reason}`;
+  /** Deletes a recorded aside and drops its record, or reports why the aside is still there. */
+  const deleteRecordedAside = Effect.fn("StorageCleanup.deleteRecordedAside")(function* (
+    record: string,
+    aside: string,
+    entries: StorageCleanupReportEntry[],
+  ) {
+    const result = yield* removeLeftoverFolder(aside).pipe(
+      // Synchronous spawn throws (such as E2BIG) arrive as defects.
+      Effect.catchDefect((cause) =>
+        Effect.succeed({ outcome: "failed" as const, exitCode: null, failure: String(cause) }),
+      ),
+    );
+    if (result.outcome === "failed") {
+      entries.push({
+        ...removalLeftover,
+        outcome: "failed",
+        reason: notDeleted(result.failure),
+        path: aside,
+      });
+      // The worker's output names files inside the folder, so it stays out of the log's fields.
+      yield* Effect.logWarning("storage cleanup failed for a worktree removal leftover", {
+        error: new RemovalLeftoverError({ exitCode: result.exitCode, cause: result.failure }),
+      });
+      return;
+    }
+    if (result.outcome === "removed")
+      entries.push({
+        ...removalLeftover,
+        outcome: "removed",
+        reason: "Deleted a worktree folder an earlier removal left behind",
+        path: aside,
+      });
+    yield* fs.remove(record);
+  });
   const retryRemovals = Effect.fn("StorageCleanup.retryRemovals")(function* (
     now: number,
     entries: StorageCleanupReportEntry[],
   ) {
+    const recorded = new Set<string>();
     const names = yield* fs
       .readDirectory(removalRecords)
       .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])));
     for (const name of names) {
       if (!name.endsWith(REMOVAL_RECORD_EXTENSION)) continue;
       const record = path.join(removalRecords, name);
-      const leftover = {
-        kind: "worktree",
-        path: record,
-        projectPath: null,
-        threadId: null,
-        threadTitle: null,
-        bytes: null,
-        files: null,
-      } satisfies Partial<StorageCleanupReportEntry>;
-      const failure = yield* Effect.gen(function* () {
-        const modified = Option.getOrNull((yield* fs.stat(record)).mtime)?.getTime();
-        if (modified === undefined || modified > now - REMOVAL_RECORD_GRACE_MS) return null;
+      yield* Effect.gen(function* () {
         const aside = (yield* fs.readFileString(record)).trim();
-        if (path.isAbsolute(aside) && REMOVAL_ASIDE_NAME.test(path.basename(aside))) {
-          const result = yield* removeLeftoverFolder(aside).pipe(
-            // Synchronous spawn throws (such as E2BIG) arrive as defects.
-            Effect.catchDefect((cause) =>
-              Effect.succeed({ outcome: "failed" as const, failure: String(cause) }),
-            ),
-          );
-          if (result.outcome === "failed") return { path: aside, reason: result.failure };
-          if (result.outcome === "removed")
-            entries.push({
-              ...leftover,
-              outcome: "removed",
-              reason: "Deleted a worktree folder an earlier removal left behind",
-              path: aside,
-            });
-        }
-        yield* fs.remove(record);
-        return null;
+        recorded.add(pathKey(aside));
+        const modified = Option.getOrNull((yield* fs.stat(record)).mtime)?.getTime();
+        if (modified === undefined || modified > now - REMOVAL_RECORD_GRACE_MS) return;
+        if (path.isAbsolute(aside) && REMOVAL_ASIDE_NAME.test(path.basename(aside)))
+          yield* deleteRecordedAside(record, aside, entries);
+        else yield* fs.remove(record);
       }).pipe(
         Effect.catch((error) =>
-          Effect.succeed({ path: record, reason: cleanupFailureReason(error) }),
+          Effect.gen(function* () {
+            entries.push({
+              ...removalLeftover,
+              outcome: "failed",
+              reason: notDeleted(cleanupFailureReason(error)),
+              path: record,
+            });
+            yield* Effect.logWarning("storage cleanup failed for a worktree removal record", {
+              error,
+            });
+          }),
         ),
       );
-      if (failure === null) continue;
-      entries.push({
-        ...leftover,
-        outcome: "failed",
-        reason: `Could not delete a worktree folder an earlier removal left behind: ${failure.reason}`,
-        path: failure.path,
-      });
-      yield* Effect.logWarning("storage cleanup failed for a worktree removal leftover", failure);
     }
+    return recorded;
+  });
+
+  // Removals by earlier versions recorded nothing. `.git` moves into an aside last and the
+  // emptied worktree is removed after it, so an aside holds a whole worktree, and no file's only
+  // copy that a cut-off move left, when it has a `.git` file and its worktree's folder is gone.
+  const unrecordedAside = Effect.fn("StorageCleanup.unrecordedAside")(
+    function* (aside: string, now: number) {
+      const modified = Option.getOrNull((yield* fs.lstat(aside)).mtime)?.getTime();
+      if (modified === undefined || modified > now - REMOVAL_RECORD_GRACE_MS) return "skip";
+      const missing = (target: string) =>
+        fs.lstat(target).pipe(
+          Effect.as(false),
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(true)),
+        );
+      const worktree = aside.slice(0, aside.lastIndexOf(".removing-"));
+      if (!(yield* missing(worktree))) return "its worktree's folder is still there";
+      const unknown = "it is not known to hold a whole worktree";
+      const gitFile = path.join(aside, ".git");
+      if (yield* missing(gitFile)) return unknown;
+      if ((yield* fs.lstat(gitFile)).type !== "File") return unknown;
+      const contents = (yield* fs.readFileString(gitFile)).replace(/[\r\n]+$/u, "");
+      if (!contents.startsWith("gitdir: ") || contents.length === 8) return unknown;
+      // Statting a network path makes Windows sign in to its host with the user's credentials.
+      if (isNetworkPath(contents.slice(8))) return unknown;
+      const adminDir = path.resolve(aside, contents.slice(8));
+      if (yield* missing(adminDir)) return "delete";
+      // Git kept the metadata of a removal whose delete failed, and it still names the worktree.
+      // Naming the aside instead, someone repaired it into a checkout Git uses.
+      const names = path.resolve(
+        adminDir,
+        (yield* fs.readFileString(path.join(adminDir, "gitdir"))).trim(),
+      );
+      if (pathKey(names) === pathKey(path.join(worktree, ".git"))) return "delete";
+      return pathKey(names) === pathKey(gitFile) ? "skip" : unknown;
+    },
+    Effect.catch((error) => Effect.succeed(cleanupFailureReason(error))),
+  );
+  const adoptUnrecordedRemovals = Effect.fn("StorageCleanup.adoptUnrecordedRemovals")(function* (
+    serverSettings: ServerSettings,
+    now: number,
+    recorded: ReadonlySet<string>,
+    entries: StorageCleanupReportEntry[],
+  ) {
+    const directories = (parent: string) =>
+      fs.readDirectoryEntries(parent).pipe(
+        Effect.map((children) =>
+          children
+            .filter((child) => child.type === "Directory")
+            .map((child) => path.join(parent, child.name)),
+        ),
+        Effect.orElseSucceed(() => []),
+      );
+    let adopted = 0;
+    // Managed worktrees are `<root>/<name>` and `<root>/<repository>/<name>`.
+    for (const root of yield* managedWorktreeRoots(serverSettings))
+      for (const parent of [root, ...(yield* directories(root))])
+        for (const aside of yield* directories(parent)) {
+          if (!REMOVAL_ASIDE_NAME.test(path.basename(aside)) || recorded.has(pathKey(aside)))
+            continue;
+          const verdict = yield* unrecordedAside(aside, now);
+          if (verdict === "skip") continue;
+          if (verdict !== "delete") {
+            entries.push({
+              ...removalLeftover,
+              outcome: "failed",
+              reason: notDeleted(verdict),
+              path: aside,
+            });
+            continue;
+          }
+          // Recorded before its `.git` goes, so a delete that fails again is retried.
+          const record = path.join(
+            removalRecords,
+            `adopted-${now}-${adopted++}${REMOVAL_RECORD_EXTENSION}`,
+          );
+          yield* writeFileStringAtomically({ filePath: record, contents: aside }).pipe(
+            Effect.andThen(fs.remove(path.join(aside, ".git"))),
+            Effect.andThen(deleteRecordedAside(record, aside, entries)),
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                entries.push({
+                  ...removalLeftover,
+                  outcome: "failed",
+                  reason: notDeleted(cleanupFailureReason(error)),
+                  path: aside,
+                });
+                yield* Effect.logWarning("storage cleanup failed for a worktree removal leftover", {
+                  error,
+                });
+              }),
+            ),
+          );
+        }
   });
 
   const retryLeftovers = Effect.fn("StorageCleanup.retryLeftovers")(function* (
@@ -1449,25 +1607,7 @@ const make = Effect.gen(function* () {
       return { waiting: false, kept: [] };
     let waiting = false;
     const kept: string[] = [];
-    const roots: Array<string> = [];
-    // A git worktree's dev home is seeded from real data, so its threads and any
-    // copied settings can point at the developer's real worktrees.
-    const isWorktreeDevHome =
-      (yield* resolveWorktreeT3Home(config.baseDir)) === path.resolve(config.baseDir);
-    for (const directory of isWorktreeDevHome
-      ? [config.worktreesDir]
-      : managedWorktreesDirectories(
-          serverSettings,
-          config.worktreesDir,
-          path,
-          yield* HostProcess.HomeDirectory,
-        )) {
-      const root = yield* fs.exists(directory).pipe(
-        Effect.flatMap((exists) => (exists ? fs.realPath(directory) : Effect.succeed(null))),
-        Effect.orElseSucceed(() => null),
-      );
-      if (root !== null && !isFilesystemRoot(root, path)) roots.push(root);
-    }
+    const roots = yield* managedWorktreeRoots(serverSettings);
     const scratchRoot = yield* fs
       .realPath(scratchFolderRoot(config.baseDir, path))
       .pipe(Effect.orElseSucceed(() => null));
@@ -2774,6 +2914,7 @@ const make = Effect.gen(function* () {
       ),
     );
     yield* retryRemovals(now, entries).pipe(
+      Effect.flatMap((recorded) => adoptUnrecordedRemovals(serverSettings, now, recorded, entries)),
       Effect.catch((error) =>
         Effect.gen(function* () {
           entries.push({
