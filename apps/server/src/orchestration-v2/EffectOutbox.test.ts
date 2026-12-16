@@ -1048,11 +1048,11 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       }),
   );
 
-  it.effect("runs a batch of 16 turn starts concurrently without 4-slot wave serialization", () =>
+  it.effect("runs 36 simultaneous turn starts concurrently without wave serialization", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const key = "outbox-swarm-batch";
-      const batchSize = 16;
+      const batchSize = 36;
       const threadIds = Array.from({ length: batchSize }, (_, index) =>
         ThreadId.make(`thread:${key}:${index}`),
       );
