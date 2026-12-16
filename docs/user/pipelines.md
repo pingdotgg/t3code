@@ -23,6 +23,15 @@ from a template:
   with your default permission mode, so for pull requests from people you don't trust, set its steps
   to **Supervised**. Because it checks out the pull request's head commit, choose **New worktree**
   when you start it so your own branch isn't switched.
+- **Backlog triage**: for going through your backlog with an agent. It works with whatever issue
+  tracker tools your agent has, such as Linear, GitHub, GitLab or Jira. Start it with a team or
+  project, optionally with the milestone, cycle or label you are focusing on, or with "all" for
+  everything you can see. It collects the open triage, backlog and todo tickets that are unassigned
+  or assigned to you, skips what is out of scope for this pass, checks each one against the latest
+  code, and ranks the ten most valuable. Then it asks you about them one ticket at a time, assigns
+  each to you as it asks, and records your decisions on the tickets. Its last step waits until you
+  start it, then starts the delivery pipeline you pick in a new worktree for each group of tickets
+  you choose, in the project where the tickets' code lives.
 
 T3 Code adds each template once. If you delete one, it stays deleted, and you can recreate it from
 the template. While you have not edited a pipeline made from a template, it is updated to the

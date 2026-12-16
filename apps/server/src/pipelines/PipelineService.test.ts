@@ -327,6 +327,7 @@ it("every shipped starter's previous step lists are recorded before its steps ch
   const pinned: Record<string, string> = {
     "feature-delivery": "yn9bcqmgiu",
     "pr-visual-review": "14rxnqloi0r",
+    "backlog-triage": "onzzg0lnbq",
   };
   assert.deepStrictEqual(
     PIPELINE_STARTERS.map((starter) => starter.key).toSorted(),
