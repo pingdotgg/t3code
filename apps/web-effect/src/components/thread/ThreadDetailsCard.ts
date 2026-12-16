@@ -3,7 +3,6 @@ import { textDirection } from "@t3tools/shared/textDirection";
 import { bidiTitle, withIsolatedName } from "../../lib/bidi.ts";
 import { StoredLastInvokedScripts } from "./lastInvokedScripts.ts";
 import { Html, HtmlSubscription } from "effect/ui/html";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { branchChangesStatusRevision } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
   EDITORS,
@@ -85,7 +84,7 @@ import {
   ThreadDetailsPullRequestsExpanded,
   threadDetailsExpandedKey,
 } from "./threadDetailsExpanded.ts";
-import { messagesFor } from "../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import { diffCountsLabel } from "../../lib/diffStats.ts";
 import { ProjectScriptItem } from "../../model.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
@@ -2426,13 +2425,13 @@ function changesRow(h: H, m: M, changes: VcsChanges) {
                 .class(
                   changes.insertions ? "text-diff-addition-foreground" : "text-muted-foreground",
                 )
-                .children(`+${formatDiffCount(changes.insertions)}`),
+                .children(`+${changes.insertions.toLocaleString(localeOf(m))}`),
               h.span
                 .attr("aria-hidden", "true")
                 .class(
                   changes.deletions ? "text-diff-deletion-foreground" : "text-muted-foreground",
                 )
-                .children(`-${formatDiffCount(changes.deletions)}`),
+                .children(`-${changes.deletions.toLocaleString(localeOf(m))}`),
             ),
         ),
       );

@@ -2657,8 +2657,8 @@ function renderEntry(
     h.span
       .class("flex shrink-0 items-center gap-1 font-mono text-[11px]")
       .children(
-        h.span.class("text-success").children(`+${entry.additions}`),
-        h.span.class("text-error").children(`-${entry.deletions}`),
+        h.span.class("text-success").children(`+${entry.additions.toLocaleString(localeOf(m))}`),
+        h.span.class("text-error").children(`-${entry.deletions.toLocaleString(localeOf(m))}`),
       );
   // apps/web: an answered question reads "question  answer", the answer in full colour.
   const answer =

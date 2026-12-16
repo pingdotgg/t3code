@@ -2,7 +2,6 @@ import { textDirection } from "@t3tools/shared/textDirection";
 import { diffCountsLabel } from "../../../lib/diffStats.ts";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { repositorySectionSummary } from "@t3tools/client-runtime/state/thread-repositories";
 import {
   EditorId,
@@ -20,7 +19,7 @@ import { msg } from "gt-i18n";
 import { ChevronDown, ChevronRight, PinOff } from "lucide";
 
 import { I18n } from "../../../i18n/I18n.ts";
-import { messagesFor } from "../../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../../i18n/messages.ts";
 import { LiveServerConfig } from "../../../queries/LiveServerConfig.ts";
 import { commitDialogStatus, LiveVcsStatus } from "../../../queries/LiveVcsStatus.ts";
 import * as ThreadApi from "../../../services/ThreadApi.ts";
@@ -365,11 +364,11 @@ export const RepositoryRow = Html.component({
                             h.span
                               .attr("aria-hidden", "true")
                               .class("text-diff-addition-foreground")
-                              .children(`+${formatDiffCount(summary.insertions)}`),
+                              .children(`+${summary.insertions.toLocaleString(localeOf(m))}`),
                             h.span
                               .attr("aria-hidden", "true")
                               .class("text-diff-deletion-foreground")
-                              .children(`-${formatDiffCount(summary.deletions)}`),
+                              .children(`-${summary.deletions.toLocaleString(localeOf(m))}`),
                           ),
                     ),
               ),
