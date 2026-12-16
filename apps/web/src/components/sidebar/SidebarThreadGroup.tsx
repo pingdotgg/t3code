@@ -24,12 +24,7 @@ import { useNowAfter } from "../../hooks/useDeadline";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { observeResize } from "~/lib/observeResize";
 import { useUiStateStore } from "../../uiStateStore";
-import {
-  pickSnoozePreset,
-  resolveSnoozePresets,
-  snoozeWakeLabel,
-  type SnoozePreset,
-} from "../Sidebar.snooze";
+import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import type { ProjectIconColor, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
@@ -60,6 +55,7 @@ import {
   SIDEBAR_GROUP_DRAG_OFFSET,
   SIDEBAR_SORTABLE_DRAG_DISABLED,
   SIDEBAR_SORTABLE_DRAG_ENABLED,
+  SnoozeWakeLabel,
   TopStatusIcon,
   resolveThreadStatusPresentation,
 } from "./SidebarThreadRow";
@@ -259,7 +255,6 @@ export function SidebarThreadGroup(props: {
   onToggle: () => void;
   onSettle: () => void;
   timestampFormat: TimestampFormat;
-  snoozeNow: string;
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
   onWake: () => void;
   onEdit: (action: "rename" | "dissolve") => void;
@@ -314,9 +309,7 @@ export function SidebarThreadGroup(props: {
     setDestinations(props.newThreadDestinations());
     if (!snoozed) setPresets(resolveSnoozePresets(now, props.timestampFormat, environmentId, m));
   };
-  const sharedWake = props.outline.sharedWakeAt
-    ? snoozeWakeLabel(props.outline.sharedWakeAt, { now: props.snoozeNow }, m)
-    : null;
+  const sharedWake = props.outline.sharedWakeAt;
   const localLastVisitedAtById = useUiStateStore((state) =>
     collapsed ? state.threadLastVisitedAtById : null,
   );
@@ -429,7 +422,7 @@ export function SidebarThreadGroup(props: {
         {sharedWake ? (
           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
             <ClockIcon className="size-3" />
-            {sharedWake}
+            <SnoozeWakeLabel snoozedUntil={sharedWake} />
           </span>
         ) : null}
         {pullRequestCount > 0 ? (

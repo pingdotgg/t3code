@@ -34,7 +34,6 @@ import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-
 import {
   canSnooze,
   effectiveSnoozed,
-  isIndefiniteSnooze,
   threadWokeAt,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -155,7 +154,6 @@ import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { useNowMinute } from "../hooks/useNowMinute";
 import {
   useEnvironmentIdentities,
   useConnectedEnvironmentIds,
@@ -248,12 +246,7 @@ import {
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
-import {
-  pickSnoozePreset,
-  resolveSnoozePresets,
-  snoozeWakeLabel,
-  type SnoozePreset,
-} from "./Sidebar.snooze";
+import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "./Sidebar.snooze";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
 import { useStableCallback } from "../hooks/useStableCallback";
 import {
@@ -398,9 +391,14 @@ function SidebarSortableContext({
   settledVisibleCount,
   routeThreadKey,
   snoozedThreadCount,
+  unmountedHeight,
 }: Required<
-  Omit<Parameters<typeof createSidebarSortingStrategy>[0], "cardHeight" | "slimHeight">
+  Omit<
+    Parameters<typeof createSidebarSortingStrategy>[0],
+    "cardHeight" | "slimHeight" | "unmountedHeight"
+  >
 > & {
+  unmountedHeight: (id: string) => number | undefined;
   dragging: boolean;
   children: ReactNode;
 }) {
@@ -413,6 +411,7 @@ function SidebarSortableContext({
         settledVisibleCount,
         routeThreadKey,
         snoozedThreadCount,
+        unmountedHeight,
       })
     : IDLE_SORTING_STRATEGY;
   return (
@@ -536,8 +535,10 @@ interface SidebarProjectFolder {
   readonly canShowLess: boolean;
 }
 
-type SidebarVirtualEntry = SidebarVirtualItemDescriptor &
-  (
+type SidebarVirtualEntry = SidebarVirtualItemDescriptor & {
+  /** The sortable id of the `sidebarListItems` row this entry renders, if any. */
+  readonly listItemId?: string | undefined;
+} & (
     | { readonly kind: "group"; readonly item: Extract<SidebarListItem, { kind: "group" }> }
     | {
         readonly kind: "thread";
@@ -560,6 +561,8 @@ interface SidebarVirtualNavBridge {
   ) => void;
   setFocusedRowId: (rowId: string | null) => void;
   virtualized: boolean;
+  /** Height the spacers give an unmounted row, so drag projection matches the virtual layout. */
+  heightOf?: ((listItemId: string) => number | undefined) | undefined;
 }
 
 const NOOP_REVEAL_ROW = () => {};
@@ -614,6 +617,7 @@ function SidebarVirtualList({
     onWindowCommit,
   });
 
+  const { strideAt } = virtualizer;
   const revealRow = useStableCallback(
     (rowId: string, onMounted: (row: HTMLElement) => void, options?: SidebarTreeRevealOptions) => {
       if (!options?.preventScroll) {
@@ -653,11 +657,16 @@ function SidebarVirtualList({
       revealRow,
       setFocusedRowId: (rowId) =>
         setFocusedRowId((current) => (current === rowId ? current : rowId)),
+      heightOf: (listItemId) => {
+        const index = entries.findIndex((entry) => entry.listItemId === listItemId);
+        const stride = index < 0 ? undefined : strideAt(index);
+        return stride === undefined ? undefined : stride - SIDEBAR_LIST_GAP_PX;
+      },
     });
     return () => {
       onSyncNavBridge(null);
     };
-  }, [entries, listedDraftIds, onSyncNavBridge, revealRow]);
+  }, [entries, listedDraftIds, onSyncNavBridge, revealRow, strideAt]);
 
   const rendered =
     virtualizer.segments !== null
@@ -828,13 +837,6 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
   } = shelves;
-  const hasVisibleFiniteSnooze = visibleSnoozedThreads.some(
-    (thread) => thread.snoozedUntil != null && !isIndefiniteSnooze(thread.snoozedUntil),
-  );
-  // Subscribe to wall-clock minutes only while a visible snoozed row displays a countdown.
-  const snoozeLabelMinute = useNowMinute(hasVisibleFiniteSnooze);
-  const snoozeLabelNow =
-    snoozeLabelMinute.length > 0 ? `${snoozeLabelMinute}:00.000Z` : partition.snoozeNow;
   const projectFolders =
     folderGroups === null
       ? null
@@ -884,7 +886,6 @@ function useSidebarThreads(input: {
   return {
     ...partition,
     workingShelfEnabled,
-    snoozeLabelNow,
     threads,
     searchableThreads:
       optimisticDrop === null
@@ -1650,7 +1651,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     inboxReturnAt,
     workingShelfEnabled,
     snoozeNow,
-    snoozeLabelNow,
     searchableThreads,
     settledVisibleCount,
     settledCount,
@@ -2213,7 +2213,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const suspendListMotion = () => listMotionRef.current?.suspend();
-  const resetShiftGuard = () => shiftGuardRef.current?.reset();
+  // A window shift suspends motion; record the new window so the next real change still animates.
+  const commitVirtualWindow = () => {
+    shiftGuardRef.current?.reset();
+    listMotionRef.current?.update(false);
+  };
   const syncVirtualNavBridge = (next: SidebarVirtualNavBridge | null) => {
     virtualNavBridgeRef.current = next ?? {
       rows: null,
@@ -2223,6 +2227,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
   };
 
+  const unmountedRowHeight = useStableCallback((id: string) =>
+    virtualNavBridgeRef.current.heightOf?.(id),
+  );
   const attachTreeRef = (node: HTMLUListElement) => {
     const detachMotion = attachListMotionRef(node);
     const detachTree = attachSidebarTree(node, {
@@ -3931,6 +3938,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (!outline) continue;
         entries.push({
           kind: "group",
+          listItemId: sidebarListItemId(item),
           key: outline.id,
           rowId: outline.id,
           parentRowId:
@@ -3953,6 +3961,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           item.section === "active" || item.section === "pinned" || item.section === "working";
         entries.push({
           kind: "thread",
+          listItemId: sidebarListItemId(item),
           key: item.key,
           rowId: item.key,
           parentRowId:
@@ -4017,6 +4026,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const isDragBoundary = item.marker === "pinned-header" || item.marker === "pinned-divider";
       entries.push({
         kind: "marker",
+        listItemId: sidebarListItemId(item),
         key:
           item.marker === "working-header"
             ? "working-shelf-header"
@@ -4302,6 +4312,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 settledVisibleCount={settledVisibleCount}
                 routeThreadKey={routeRowThreadKey}
                 snoozedThreadCount={snoozedThreads.length}
+                unmountedHeight={unmountedRowHeight}
               >
                 <ul
                   ref={attachTreeRef}
@@ -4418,15 +4429,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             dragState?.activeKey === threadKey && dragTargetSection === "pinned"
                           }
                           sweepAction={actionSweep?.keys.has(threadKey) ? actionSweep.action : null}
-                          snoozeWakeLabelText={
-                            section === "snoozed" &&
-                            !outline?.sharedWakeAt &&
-                            thread.snoozedUntil != null
-                              ? snoozeWakeLabel(
-                                  thread.snoozedUntil,
-                                  { now: snoozeLabelNow },
-                                  messages,
-                                )
+                          snoozedUntil={
+                            section === "snoozed" && !outline?.sharedWakeAt
+                              ? (thread.snoozedUntil ?? null)
                               : null
                           }
                           wokeAt={threadWokeAt(thread, { now: snoozeNow })}
@@ -4505,9 +4510,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 optimisticDrop === null
                               }
                               timestampFormat={timestampFormat}
-                              snoozeNow={
-                                entry.item.section === "snoozed" ? snoozeLabelNow : snoozeNow
-                              }
                               onSnooze={(choice) => void snoozeThreads(outline.members, choice)}
                               onWake={() => {
                                 if (!checkThreadOperations(outline.members, true, messages)) return;
@@ -4771,7 +4773,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           listedDraftIds={listedDraftIds}
                           renderEntry={renderVirtualEntry}
                           onWindowShift={suspendListMotion}
-                          onWindowCommit={resetShiftGuard}
+                          onWindowCommit={commitVirtualWindow}
                           onSyncNavBridge={syncVirtualNavBridge}
                         />
                       );

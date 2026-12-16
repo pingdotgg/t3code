@@ -533,9 +533,16 @@ export function useSidebarVirtualizer<TItem extends SidebarVirtualItemDescriptor
     if (mounted) onMounted(mounted);
   });
 
+  const strideAt = useStableCallback((index: number) => {
+    const current = offsetsRef.current;
+    if (current === null || index < 0 || index >= current.length - 1) return undefined;
+    return current[index + 1]! - current[index]!;
+  });
+
   return {
     virtualized: enabled,
     segments,
     revealRow,
+    strideAt,
   };
 }
