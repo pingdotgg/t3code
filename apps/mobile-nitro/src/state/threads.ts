@@ -423,10 +423,10 @@ export function sendMessage(
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
   // A turn on an existing thread runs with the thread's saved mode, not the turn's.
-  const saveRuntimeMode = () =>
+  const saveRuntimeMode = (picked: RuntimeMode) =>
     runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, {
       environmentId: input.environmentId,
-      input: { threadId: input.threadId, runtimeMode, createdAt: new Date().toISOString() },
+      input: { threadId: input.threadId, runtimeMode: picked, createdAt: new Date().toISOString() },
     });
   const compact = () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
@@ -468,15 +468,18 @@ export function sendMessage(
         ...(input.freshContext ? { freshContext: true } : {}),
       },
     });
-  const pickCount = runtimeModePickCounts.get(`${input.environmentId}:${input.threadId}`);
   const deliver = async () => {
+    // Read when the send runs, so a queued send never re-saves a pick an earlier one applied.
+    const pickKey = `${input.environmentId}:${input.threadId}`;
+    const picked = appAtomRegistry.get(composerSettingsAtom(input)).runtimeMode;
     // Every explicit pick is saved: the projection can lag an earlier save, so it cannot say
     // whether this one is needed.
-    if (settings.runtimeMode !== undefined) {
-      const saved = await saveRuntimeMode();
+    if (picked !== undefined) {
+      const pickCount = runtimeModePickCounts.get(pickKey);
+      const saved = await saveRuntimeMode(picked);
       if (saved._tag !== "Success") return saved;
       // The thread holds the pick now; drop it so later changes from other clients show.
-      if (runtimeModePickCounts.get(`${input.environmentId}:${input.threadId}`) === pickCount) {
+      if (runtimeModePickCounts.get(pickKey) === pickCount) {
         updateComposerSettings(input, ({ runtimeMode: _released, ...rest }) => rest);
       }
     }
