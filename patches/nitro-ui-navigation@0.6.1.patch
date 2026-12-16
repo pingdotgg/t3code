@@ -821,16 +821,15 @@ index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d8
      tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..5f5e9536897ed3b8d868ac317b7b7ff1c6d27674
+index 0000000000000000000000000000000000000000..6a037b178ad1bbc9184dc9492682c223d501afdd
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,356 @@
 +package com.margelo.nitro.navigation
 +
 +import android.content.Context
 +import android.content.res.Configuration
 +import android.graphics.Color
-+import android.os.Build
 +import android.os.Handler
 +import android.os.Looper
 +import android.view.View
@@ -851,7 +850,7 @@ index 0000000000000000000000000000000000000000..5f5e9536897ed3b8d868ac317b7b7ff1
 +
 +/**
 + * Shared Android chrome state bridging T3UIKit theme/navigation preferences and nitro-ui-navigation
-+ * native containers (tabs, floating One UI pill, Material rail, split columns, and screen cards).
++ * native containers (tabs, Material rail, split columns, and screen cards).
 + */
 +object AndroidNavigationChrome {
 +  data class Palette(
@@ -862,10 +861,6 @@ index 0000000000000000000000000000000000000000..5f5e9536897ed3b8d868ac317b7b7ff1
 +    val screenBg: Int,
 +    val subtleBg: Int,
 +    val borderColor: Int,
-+    val floatingContainer: Int,
-+    val floatingIndicator: Int,
-+    val floatingSelected: Int,
-+    val floatingUnselected: Int,
 +    val dockedContainer: Int,
 +    val dockedIndicator: Int,
 +    val dockedSelected: Int,
@@ -881,11 +876,6 @@ index 0000000000000000000000000000000000000000..5f5e9536897ed3b8d868ac317b7b7ff1
 +  private val mainHandler = Handler(Looper.getMainLooper())
 +  private val listeners = CopyOnWriteArraySet<() -> Unit>()
 +  private val splitListeners = CopyOnWriteArraySet<() -> Unit>()
-+
-+  @Volatile
-+  var navStyle: String =
-+    if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) "one-ui" else "material"
-+    private set
 +
 +  @Volatile
 +  var tabBarHidden: Boolean = false
@@ -911,10 +901,6 @@ index 0000000000000000000000000000000000000000..5f5e9536897ed3b8d868ac317b7b7ff1
 +
 +  @Volatile
 +  var composeCallback: (() -> Unit)? = null
-+    private set
-+
-+  @Volatile
-+  var tabCount: Int = 4
 +    private set
 +
 +  private var explicitPalette: Palette? = null
@@ -952,8 +938,6 @@ index 0000000000000000000000000000000000000000..5f5e9536897ed3b8d868ac317b7b7ff1
 +    return fallback
 +  }
 +
-+  fun isOneUi(): Boolean = navStyle == "one-ui"
-+
 +  fun defaultPalette(dark: Boolean): Palette =
 +    if (dark) {
 +      Palette(
@@ -964,10 +948,6 @@ index 0000000000000000000000000000000000000000..5f5e9536897ed3b8d868ac317b7b7ff1
 +        screenBg = 0xFF0A0A0A.toInt(),
 +        subtleBg = 0xFF1F1F1F.toInt(),
 +        borderColor = 0xFF27272A.toInt(),
-+        floatingContainer = 0xFF2B2C2C.toInt(),
-+        floatingIndicator = 0xFF474848.toInt(),
-+        floatingSelected = 0xFFF5F5F5.toInt(),
-+        floatingUnselected = 0xFFD4D4D8.toInt(),
 +        dockedContainer = 0xFF1E1E1E.toInt(),
 +        dockedIndicator = 0xFF3A3A3D.toInt(),
 +        dockedSelected = 0xFFF5F5F5.toInt(),
@@ -988,10 +968,6 @@ index 0000000000000000000000000000000000000000..5f5e9536897ed3b8d868ac317b7b7ff1
 +        screenBg = 0xFFFCFCFC.toInt(),
 +        subtleBg = 0xFFE8E8EC.toInt(),
 +        borderColor = 0xFFE4E4E7.toInt(),
-+        floatingContainer = 0xFFFAFAFA.toInt(),
-+        floatingIndicator = 0xFFE4E4E7.toInt(),
-+        floatingSelected = 0xFF18181B.toInt(),
-+        floatingUnselected = 0xFF52525B.toInt(),
 +        dockedContainer = 0xFFECECEE.toInt(),
 +        dockedIndicator = 0xFFDCDCE0.toInt(),
 +        dockedSelected = 0xFF18181B.toInt(),
@@ -1110,13 +1086,6 @@ index 0000000000000000000000000000000000000000..5f5e9536897ed3b8d868ac317b7b7ff1
 +    notifyAllListeners()
 +  }
 +
-+  internal fun reportTabCount(count: Int) {
-+    val normalized = count.coerceAtLeast(1)
-+    if (tabCount == normalized) return
-+    tabCount = normalized
-+    notifyAllListeners()
-+  }
-+
 +  internal fun reportSplitLayout(
 +    owner: Any,
 +    view: android.view.View,
@@ -1136,24 +1105,15 @@ index 0000000000000000000000000000000000000000..5f5e9536897ed3b8d868ac317b7b7ff1
 +    notifySplitListeners()
 +  }
 +
-+  /**
-+   * Accepts either `"one-ui"` / `"material"` or a JSON payload carrying nav style, theme colors,
-+   * and connection state.
-+   */
++  /** Applies a JSON payload carrying theme colors and connection state. */
 +  fun applyNavigationConfig(raw: String, activity: FragmentActivity?) {
 +    val trimmed = raw.trim()
 +    if (!trimmed.startsWith("{")) {
-+      val nextStyle = if (trimmed == "one-ui") "one-ui" else "material"
-+      val changed = navStyle != nextStyle
-+      navStyle = nextStyle
-+      if (changed) notifyAllListeners()
 +      activity?.let { applyWindowChrome(it) }
 +      return
 +    }
 +    runCatching {
 +      val json = JSONObject(trimmed)
-+      val style = json.optString("style", navStyle)
-+      navStyle = if (style == "one-ui") "one-ui" else "material"
 +      val dark = json.optBoolean("dark", false)
 +      val fallback = defaultPalette(dark)
 +      val nextPalette = Palette(
@@ -1164,10 +1124,6 @@ index 0000000000000000000000000000000000000000..5f5e9536897ed3b8d868ac317b7b7ff1
 +        screenBg = parseColorOr(json.optString("screenBg"), fallback.screenBg),
 +        subtleBg = parseColorOr(json.optString("subtleBg"), fallback.subtleBg),
 +        borderColor = parseColorOr(json.optString("borderColor"), fallback.borderColor),
-+        floatingContainer = parseColorOr(json.optString("floatingContainer"), fallback.floatingContainer),
-+        floatingIndicator = parseColorOr(json.optString("floatingIndicator"), fallback.floatingIndicator),
-+        floatingSelected = parseColorOr(json.optString("floatingSelected"), fallback.floatingSelected),
-+        floatingUnselected = parseColorOr(json.optString("floatingUnselected"), fallback.floatingUnselected),
 +        dockedContainer = parseColorOr(json.optString("dockedContainer"), fallback.dockedContainer),
 +        dockedIndicator = parseColorOr(json.optString("dockedIndicator"), fallback.dockedIndicator),
 +        dockedSelected = parseColorOr(json.optString("dockedSelected"), fallback.dockedSelected),
@@ -1911,7 +1867,7 @@ index 2a0023b4dd77ffa14bec59ab2cd2d76bc5f9a027..784e7767567bf969d171838ca2e565e5
    }
  
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt
-index 966099e5009c7ce54400ac0f9667ba36beb393a3..e284e6fe7473bf0f6086284b7df79c1cafda55aa 100644
+index 966099e5009c7ce54400ac0f9667ba36beb393a3..daec63f5bdf0e4e05daa92b4f0020d3917bbf03a 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt
 @@ -1,9 +1,12 @@
@@ -2149,20 +2105,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..e284e6fe7473bf0f6086284b7df79c1c
    }
  
    // The stacks can't change while the Activity is stopped, and each catches up on its own as it starts.
-@@ -275,14 +417,40 @@ private constructor(
-     val minimum = minimumSidebarWidth ?: 0.0
-     val maximum = minOf(maximumSidebarWidth ?: Double.MAX_VALUE, width.toDouble())
-     val preferred = preferredSidebarWidth ?: DEFAULT_SIDEBAR_WIDTH
--    val sidebarWidth = preferred.coerceAtMost(maximum).coerceAtLeast(minimum)
-+    var sidebarWidth = preferred.coerceAtMost(maximum).coerceAtLeast(minimum)
-+    if (!collapsed && AndroidNavigationChrome.isOneUi()) {
-+      // Reserve room in the sidebar column for the floating pill + 12dp gap + 56dp Compose FAB (matching RN).
-+      val floatingRowMin = 100.0 + AndroidNavigationChrome.tabCount * 60.0
-+      if (sidebarWidth < floatingRowMin && width - floatingRowMin >= 320.0) {
-+        sidebarWidth = floatingRowMin
-+      }
-+    }
-     val inspectorWidth = preferredInspectorWidth ?: DEFAULT_INSPECTOR_WIDTH
+@@ -280,9 +422,28 @@ private constructor(
      val detailWidth = minimumDetailWidth ?: DEFAULT_MINIMUM_DETAIL_WIDTH
      val changed = collapsed != isCollapsed
      isCollapsed = collapsed
@@ -2193,7 +2136,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..e284e6fe7473bf0f6086284b7df79c1c
      // A new arrangement shows at once.
      updateScreens(!changed)
      val hasDetails = screens.size > 3
-@@ -291,16 +459,56 @@ private constructor(
+@@ -291,16 +452,56 @@ private constructor(
      // A sidebar that would leave the detail less than its least width beside the inspector steps aside for it.
      val hidesSidebar = !wantsSidebar || (showsInspector && !sidebarFits)
      val showsSidebar = if (collapsed) !hasDetails else !hidesSidebar
@@ -2257,7 +2200,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..e284e6fe7473bf0f6086284b7df79c1c
      if (changed) {
        val current = collapsedListeners.toList()
        for (listener in current) listener.callOnUI(collapsed)
-@@ -348,25 +556,16 @@ private constructor(
+@@ -348,25 +549,16 @@ private constructor(
      column.stack.setScreens(next, animated)
    }
  
@@ -2290,7 +2233,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..e284e6fe7473bf0f6086284b7df79c1c
    }
  
    override fun addOnPopListener(listener: Callback<(Double) -> Unit>): ListenerSubscription {
-@@ -379,8 +578,18 @@ private constructor(
+@@ -379,8 +571,18 @@ private constructor(
      return ListenerSubscription(remove)
    }
  
@@ -2311,7 +2254,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..e284e6fe7473bf0f6086284b7df79c1c
  
    override fun addOnCollapsedChangedListener(listener: Callback<(Boolean) -> Unit>): ListenerSubscription {
      collapsedListeners.add(listener)
-@@ -402,6 +611,16 @@ private constructor(
+@@ -402,6 +604,16 @@ private constructor(
      return ListenerSubscription(remove)
    }
  
@@ -2328,7 +2271,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..e284e6fe7473bf0f6086284b7df79c1c
    override fun addOnInspectorHiddenListener(listener: Callback<() -> Unit>): ListenerSubscription {
      inspectorHiddenListeners.add(listener)
      val remove: Callback<() -> Unit> =
-@@ -415,16 +634,13 @@ private constructor(
+@@ -415,16 +627,13 @@ private constructor(
    companion object : HybridNavigationSplitSpec.Companion {
      override fun constructor(): HybridNavigationSplit {
        val context = AndroidHost.context
@@ -2814,10 +2757,10 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..3ac869eb8d40cbfea26c2a74d92fa571
        val content = FragmentContainerView(AndroidHost.context)
        content.id = View.generateViewId()
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
-index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2447a0a23 100644
+index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..9f986fed41342e8d28e833624b5f61271fe01225 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
-@@ -1,27 +1,72 @@
+@@ -1,27 +1,69 @@
  package com.margelo.nitro.navigation
  
 +import android.animation.ValueAnimator
@@ -2868,9 +2811,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
 +private const val RAIL_INSET_DP = 12
 +private const val RAIL_ITEM_HEIGHT_DP = 48
 +private const val RAIL_FAB_SIZE_DP = 48
-+private const val FLOATING_EDGE_DP = 16
-+private const val FLOATING_BOTTOM_DP = 6
-+private const val FLOATING_GAP_DP = 12
++private const val FAB_EDGE_DP = 16
 +private const val FAB_SIZE_DP = 56
 +private const val BAR_FADE_MS = 150L
 +private const val TOOLTIP_VISIBLE_MS = 1500L
@@ -2886,7 +2827,6 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
 +  private val preview: FrameLayout,
 +  private val previewIcon: ImageView,
 +  private val bar: DockedTabBar,
-+  private val floatingPill: LinearLayout,
 +  private val composeFab: FrameLayout,
 +  private val composeFabIcon: ImageView,
 +  private val railOverlay: FrameLayout,
@@ -2895,7 +2835,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
    override val nativeState: ViewState,
  ) : HybridNavigationTabsSpec(), NativeView, ViewOperations by nativeState, ActivityAttachment {
    private var boundFragment: NitroFragment? = null
-@@ -31,10 +76,39 @@ private constructor(
+@@ -31,10 +73,39 @@ private constructor(
    private val screens = mutableListOf<HybridNavigationScreen>()
    private val listeners = mutableSetOf<Callback<(Double) -> Unit>>()
    private var selected = 0
@@ -2938,7 +2878,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
    }
  
    override var selectedIndex: Double
-@@ -45,35 +119,186 @@ private constructor(
+@@ -45,35 +116,186 @@ private constructor(
        selected = index
        updateBarSelection()
        updateScreens()
@@ -3136,7 +3076,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
    }
  
    override fun attachTo(parent: HybridViewControllerSpec) {
-@@ -93,23 +318,22 @@ private constructor(
+@@ -93,23 +315,22 @@ private constructor(
      boundLifecycle = parent.fragment.lifecycle
      parent.fragment.lifecycle.addObserver(lifecycle)
      updateScreens()
@@ -3164,7 +3104,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
    }
  
    override fun removeFromParent() {
-@@ -127,6 +351,7 @@ private constructor(
+@@ -127,6 +348,7 @@ private constructor(
      boundLifecycle?.removeObserver(lifecycle)
      boundLifecycle = null
      parentController = null
@@ -3172,31 +3112,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
    }
  
    override fun appendChild(child: HybridViewSpec) {
-@@ -138,6 +363,7 @@ private constructor(
-     child.nativeState.parentReference = this
-     child.onOptionsChanged = ::updateMenu
-     child.onTabBarItemChanged = ::updateMenu
-+    AndroidNavigationChrome.reportTabCount(screens.size)
-     updateMenu()
-     updateScreens()
-   }
-@@ -154,6 +380,7 @@ private constructor(
-     child.nativeState.parentReference = this
-     child.onOptionsChanged = ::updateMenu
-     child.onTabBarItemChanged = ::updateMenu
-+    AndroidNavigationChrome.reportTabCount(screens.size)
-     updateMenu()
-     updateScreens()
-   }
-@@ -166,6 +393,7 @@ private constructor(
-     child.nativeState.parentReference = null
-     child.onOptionsChanged = null
-     child.onTabBarItemChanged = null
-+    AndroidNavigationChrome.reportTabCount(screens.size)
-     updateMenu()
-     updateScreens()
-   }
-@@ -181,29 +409,490 @@ private constructor(
+@@ -181,29 +403,374 @@ private constructor(
    }
  
    private fun updateMenu() {
@@ -3265,22 +3181,15 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
 +    val context = container.context
 +    val palette = AndroidNavigationChrome.paletteFor(context)
 +    val density = context.resources.displayMetrics.density
-+    val oneUi = AndroidNavigationChrome.isOneUi()
 +    val wide = isWideWindow()
 +    val hidden = AndroidNavigationChrome.tabBarHidden
-+    val count = screens.size.coerceAtLeast(1)
-+    val widthPx = if (container.width > 0) container.width else context.resources.displayMetrics.widthPixels
-+    val widthDp = widthPx / density
 +    val hasCompose = AndroidNavigationChrome.composeCallback != null
 +
 +    container.setBackgroundColor(palette.headerBg)
 +
-+    val showRail = !oneUi && wide && !hidden
++    val showRail = wide && !hidden
 +    val searching = AndroidNavigationChrome.searchActive
-+    val showDockedBar = !oneUi && !wide && !hidden && !imeVisible && !searching
-+    val hideFloatingForCollapsedSidebar =
-+      wide && AndroidNavigationChrome.activeSplitExpanded && !AndroidNavigationChrome.activeSplitSidebarVisible
-+    val showFloatingPill = oneUi && !hidden && !imeVisible && !hideFloatingForCollapsedSidebar
++    val showDockedBar = !wide && !hidden && !imeVisible && !searching
 +
 +    // 1. Leading rail spacer & overlay (Material expanded).
 +    val spacerWidth = if (showRail) dp(RAIL_WIDTH_DP) else 0
@@ -3313,54 +3222,18 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
 +      styleDockedBar(palette)
 +    }
 +
-+    // 3. One UI floating icon-only pill (One UI compact & expanded).
-+    floatingPill.visibility = if (showFloatingPill) View.VISIBLE else View.GONE
-+    var pillLeftPx = max(insetLeft, dp(FLOATING_EDGE_DP))
-+    var pillWidthPx = 0
-+    var fabSizePx = dp(FAB_SIZE_DP)
-+    var paneWidthPx = widthPx
-+    if (showFloatingPill) {
-+      val sidebarPx = AndroidNavigationChrome.activeSplitSidebarWidthPx
-+      val paneWidthDp = if (wide) {
-+        if (sidebarPx > 0) {
-+          sidebarPx / density
-+        } else {
-+          max(100f + count * 60f, (widthDp * 0.32f).coerceIn(280f, 380f))
-+        }
-+      } else {
-+        widthDp
-+      }
-+      paneWidthPx = (paneWidthDp * density).roundToInt()
-+      val edgeLeftDp = max(insetLeft / density, FLOATING_EDGE_DP.toFloat())
-+      val barWidthDp = paneWidthDp - (edgeLeftDp - FLOATING_EDGE_DP)
-+      val spacingDp = 2 * FLOATING_EDGE_DP + FLOATING_GAP_DP
-+      val pillHeightDp = max(48f, min(FAB_SIZE_DP.toFloat(), (barWidthDp - spacingDp) / (count + 1)))
-+      val roomDp = (barWidthDp - (spacingDp + pillHeightDp)).coerceAtLeast(0f)
-+      val targetPillDp = if (wide) min(count * 72f, roomDp) else roomDp
-+      fabSizePx = dp(pillHeightDp)
-+      pillWidthPx = dp(targetPillDp)
-+      pillLeftPx = max(insetLeft, dp(FLOATING_EDGE_DP))
-+
-+      val pillLp = floatingPill.layoutParams as FrameLayout.LayoutParams
-+      pillLp.width = pillWidthPx
-+      pillLp.height = fabSizePx
-+      pillLp.gravity = Gravity.START or Gravity.BOTTOM
-+      pillLp.setMargins(pillLeftPx, 0, 0, insetBottom + dp(FLOATING_BOTTOM_DP))
-+      floatingPill.layoutParams = pillLp
-+      renderFloatingPill(palette, fabSizePx)
-+    }
-+
-+    // 4. Floating Compose FAB: beside the One UI pill, or above the docked bar on tabs that compose.
++    // 3. Floating Compose FAB above the docked bar on tabs that compose.
 +    // Matches RN AndroidHomeFab: only shown when a connection exists (rail shows dimmed FAB instead).
 +    val showComposeFab =
 +      hasCompose &&
 +        AndroidNavigationChrome.hasConnections &&
 +        !hidden &&
 +        !imeVisible &&
-+        (showFloatingPill || (showDockedBar && AndroidNavigationChrome.composeFabShown))
++        showDockedBar &&
++        AndroidNavigationChrome.composeFabShown
 +    showComposeFab(showComposeFab)
 +    if (showComposeFab) {
-+      val sizePx = if (showFloatingPill) fabSizePx else dp(FAB_SIZE_DP)
++      val sizePx = dp(FAB_SIZE_DP)
 +      if (composeFabActionBg != palette.actionBg || composeFabActionFg != palette.actionFg) {
 +        composeFabActionBg = palette.actionBg
 +        composeFabActionFg = palette.actionFg
@@ -3383,37 +3256,22 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
 +      composeFab.isEnabled = AndroidNavigationChrome.hasConnections
 +      composeFab.contentDescription = AndroidNavigationChrome.composeTitle
 +      val fabLp = composeFab.layoutParams as FrameLayout.LayoutParams
-+      val nextGravity: Int
-+      val nextLeft: Int
-+      val nextRight: Int
-+      val nextBottom: Int
-+      if (showFloatingPill && wide) {
-+        nextGravity = Gravity.START or Gravity.BOTTOM
-+        val alignedRightOfSidebar = paneWidthPx - dp(FLOATING_EDGE_DP) - sizePx
-+        val afterPill = pillLeftPx + pillWidthPx + dp(FLOATING_GAP_DP)
-+        nextLeft = max(afterPill, alignedRightOfSidebar)
-+        nextRight = 0
-+        nextBottom = insetBottom + dp(FLOATING_BOTTOM_DP)
-+      } else {
-+        nextGravity = Gravity.END or Gravity.BOTTOM
-+        val above = if (showDockedBar) bar.height.takeIf { it > 0 } ?: (insetBottom + dp(DockedTabBar.BAR_HEIGHT_DP)) else insetBottom
-+        val gap = if (showDockedBar) dp(FLOATING_EDGE_DP) else dp(FLOATING_BOTTOM_DP)
-+        nextLeft = 0
-+        nextRight = max(insetRight, dp(FLOATING_EDGE_DP))
-+        nextBottom = above + gap
-+      }
++      val nextGravity = Gravity.END or Gravity.BOTTOM
++      val above = bar.height.takeIf { it > 0 } ?: (insetBottom + dp(DockedTabBar.BAR_HEIGHT_DP))
++      val nextRight = max(insetRight, dp(FAB_EDGE_DP))
++      val nextBottom = above + dp(FAB_EDGE_DP)
 +      if (
 +        fabLp.width != sizePx ||
 +        fabLp.height != sizePx ||
 +        fabLp.gravity != nextGravity ||
-+        fabLp.leftMargin != nextLeft ||
++        fabLp.leftMargin != 0 ||
 +        fabLp.rightMargin != nextRight ||
 +        fabLp.bottomMargin != nextBottom
 +      ) {
 +        fabLp.width = sizePx
 +        fabLp.height = sizePx
 +        fabLp.gravity = nextGravity
-+        fabLp.setMargins(nextLeft, 0, nextRight, nextBottom)
++        fabLp.setMargins(0, 0, nextRight, nextBottom)
 +        composeFab.layoutParams = fabLp
 +      }
 +    }
@@ -3470,64 +3328,6 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
 +      ),
 +    )
 +    bar.setPadding(insetLeft, 0, insetRight, insetBottom)
-+  }
-+
-+  private fun renderFloatingPill(palette: AndroidNavigationChrome.Palette, heightPx: Int) {
-+    val context = container.context
-+    floatingPill.background = GradientDrawable().apply {
-+      shape = GradientDrawable.RECTANGLE
-+      cornerRadius = heightPx / 2f
-+      setColor(palette.floatingContainer)
-+    }
-+    floatingPill.elevation = dp(6).toFloat()
-+    floatingPill.clipToOutline = true
-+
-+    floatingPill.removeAllViews()
-+    val pad = dp(4)
-+    val iconSize = dp(24)
-+    screens.forEachIndexed { index, screen ->
-+      val tabSelected = index == selected
-+      val tint = if (tabSelected) palette.floatingSelected else palette.floatingUnselected
-+      val slot = FrameLayout(context).apply {
-+        setPadding(pad, pad, pad, pad)
-+        contentDescription = screen.title ?: ""
-+        isSelected = tabSelected
-+        setOnClickListener { selectTab(index) }
-+      }
-+      val indicator = FrameLayout(context).apply {
-+        background = if (tabSelected) {
-+          GradientDrawable().apply {
-+            shape = GradientDrawable.RECTANGLE
-+            cornerRadius = heightPx / 2f
-+            setColor(palette.floatingIndicator)
-+          }
-+        } else {
-+          null
-+        }
-+      }
-+      val iconView = ImageView(context).apply {
-+        scaleType = ImageView.ScaleType.FIT_CENTER
-+        val drawable = screen.tabBarIconDrawable?.constantState?.newDrawable()?.mutate()
-+          ?: screen.tabBarIconDrawable?.mutate()
-+        drawable?.setTint(tint)
-+        setImageDrawable(drawable)
-+      }
-+      indicator.addView(
-+        iconView,
-+        FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER),
-+      )
-+      slot.addView(
-+        indicator,
-+        FrameLayout.LayoutParams(
-+          ViewGroup.LayoutParams.MATCH_PARENT,
-+          ViewGroup.LayoutParams.MATCH_PARENT,
-+        ),
-+      )
-+      floatingPill.addView(
-+        slot,
-+        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f),
-+      )
-+    }
 +  }
 +
 +  private fun renderRail(palette: AndroidNavigationChrome.Palette) {
@@ -3705,7 +3505,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
    }
  
    private fun updateScreens() {
-@@ -216,6 +905,12 @@ private constructor(
+@@ -216,6 +783,12 @@ private constructor(
      val active = screens.getOrNull(selected)?.fragment
      val transaction = manager.beginTransaction()
      transaction.setReorderingAllowed(true)
@@ -3718,7 +3518,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
      for (fragment in manager.fragments) {
        if (fragment.id == content.id && fragment !in expected) transaction.remove(fragment)
      }
-@@ -231,45 +926,394 @@ private constructor(
+@@ -231,45 +804,383 @@ private constructor(
      }
      transaction.setPrimaryNavigationFragment(active)
      transaction.commitNow()
@@ -4063,29 +3863,6 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
 +        mainRow,
 +        FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
 +      )
-+
-+      val floatingPill = LinearLayout(context).apply {
-+        orientation = LinearLayout.HORIZONTAL
-+        gravity = Gravity.CENTER_VERTICAL
-+        visibility = View.GONE
-+      }
-+      root.addView(
-+        floatingPill,
-+        FrameLayout.LayoutParams(0, 0, Gravity.START or Gravity.BOTTOM),
-+      )
-+
-+      val composeFabIcon = ImageView(context).apply {
-+        scaleType = ImageView.ScaleType.FIT_CENTER
-+      }
-+      val iconPx = (24 * context.resources.displayMetrics.density).roundToInt()
-+      val composeFab = FrameLayout(context).apply {
-+        visibility = View.GONE
-+        addView(composeFabIcon, FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER))
-+      }
-+      root.addView(
-+        composeFab,
-+        FrameLayout.LayoutParams(0, 0, Gravity.START or Gravity.BOTTOM),
-+      )
  
 -    // Material pads the bar with the system window insets. They include the keyboard while the window
 -    // resizes for it, which lifts the bar above the keyboard. The bar stays at the bottom instead, under the keyboard.
@@ -4099,6 +3876,19 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
 -        val bars = insets.getInsets(types)
 -        view.setPadding(left + bars.left, top, right + bars.right, bottom + bars.bottom)
 -        insets
++      val composeFabIcon = ImageView(context).apply {
++        scaleType = ImageView.ScaleType.FIT_CENTER
++      }
++      val iconPx = (24 * context.resources.displayMetrics.density).roundToInt()
++      val composeFab = FrameLayout(context).apply {
++        visibility = View.GONE
++        addView(composeFabIcon, FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER))
+       }
++      root.addView(
++        composeFab,
++        FrameLayout.LayoutParams(0, 0, Gravity.START or Gravity.BOTTOM),
++      )
++
 +      val railOverlay = FrameLayout(context).apply {
 +        visibility = View.GONE
 +        clipChildren = false
@@ -4107,7 +3897,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
 +        setBackgroundColor(Color.BLACK)
 +        alpha = 0f
 +        visibility = View.GONE
-       }
++      }
 +      railOverlay.addView(
 +        railScrim,
 +        FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
@@ -4133,7 +3923,6 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2
 +        preview = preview,
 +        previewIcon = previewIcon,
 +        bar = bar,
-+        floatingPill = floatingPill,
 +        composeFab = composeFab,
 +        composeFabIcon = composeFabIcon,
 +        railOverlay = railOverlay,
