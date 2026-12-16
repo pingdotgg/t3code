@@ -109,6 +109,17 @@ gh workflow run t3code-desktop-release.yml -R Truly-Free-Inc/trusphere -f ref=<f
 - Signed builds set `T3CODE_MACOS_PASSKEYS=off`. Upstream's Clerk passkeys need their domains and an Associated Domains provisioning profile, which TruHub doesn't use.
 - Signed builds also set `TRUCODE_TEAM_RELAY_URL` and `TRUCODE_TEAM_RELAY_TRUSPHERE_URL`, so Messaging (the Team Relay) is built in: always on, pointed at the org's relay and TruSphere sign-in, with no switch to turn it off. Builds without them, including dev, ask for the relay URL in Settings → Messaging.
 
+## Work updates
+
+A Work build (built with the private Work package through `TRUCODE_EXTENSION_DIR`) must never update from the public GitHub feed: the next public release would replace it with a build without Work. So any build with an extension is a Work build for updates, decided when the app is built, not at run time:
+
+- The packager writes `app-update.yml` with a generic feed on a host that never resolves (`WORK_BUILD_FEED_PLACEHOLDER` in `scripts/build-desktop-artifact.ts`), whatever `T3CODE_DESKTOP_UPDATE_REPOSITORY` says. The desktop bundle gets `__TRUCODE_WORK_UPDATES__` from the same variable (`apps/desktop/vite.config.ts`).
+- Before every check, the desktop asks its own server (`POST /api/trucode/work-updates/token`) for a feed token. The server gets it from TruSphere (`POST /api/v1/trucode/updates/token`) through the TruSphere binding, then the desktop sets the feed and an `Authorization` header. A download starting within two minutes of the token's expiry gets a new one. Administrator mirrors (`feedUrl` in the managed policy) are ignored, and the Nightly track is closed: both serve public builds.
+- With no TruSphere connection, with the `trucode.work.updates` flag off (TruSphere re-checks it on every request, so a 403 can also come from the feed), or when the channel fails, the check fails and Settings → Updates says why. A channel with nothing published yet (404 on the manifest) reads as up to date with a note. Nothing falls back to another feed.
+- TruSphere answers file requests with a 302 to a signed GCS URL. electron-updater's own executor drops `Authorization` on a cross-origin redirect, but its differential downloader follows the redirect with the header still attached, so Work builds always download the whole update, even though TruSphere serves the running version's blockmap. Turn differential downloads on only after checking on stage that the token never reaches the storage host. `apps/desktop/src/updates/workFeedRedirect.test.ts` pins the executor's behavior; recheck it when electron-updater changes.
+
+Installs from before this change (0.3.2 and earlier Work builds) still have the GitHub feed baked in. Install the first Work build that has this change by hand, from the TruSphere release run's artifacts; after that, updates come from the Work channel.
+
 ## Daily upstream sync
 
 The Upstream Sync workflow (`.github/workflows/fork-upstream-sync.yml`) merges `pingdotgg/t3code` `main` every morning and opens or updates a PR from `sync/upstream`, so CI checks each sync. You can also run it by hand from the Actions tab.

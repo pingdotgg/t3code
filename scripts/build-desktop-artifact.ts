@@ -41,6 +41,7 @@ import {
   findInlinedExternalPackages,
   selectCliRuntimeExternalDependencies,
 } from "./lib/cli-external-packages.ts";
+import { EXTENSION_DIR_ENV } from "./lib/extension-slot.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
@@ -2765,6 +2766,26 @@ export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig"
   };
 });
 
+/**
+ * A build with an extension (TRUCODE_EXTENSION_DIR, the Work package) carries private code, so it
+ * must never update from the public GitHub feed: a public release would replace it with a build
+ * without Work. Its app-update.yml names a generic feed on a reserved host that never resolves;
+ * the app sets the real Work feed and its token before every check (DesktopWorkUpdateFeed).
+ */
+export const WORK_BUILD_FEED_PLACEHOLDER = "https://work-update-channel.invalid/";
+
+export const resolveWorkPublishConfig = Effect.fn("resolveWorkPublishConfig")(function* (
+  updateChannel: "latest" | "nightly",
+) {
+  const extensionDir = yield* Config.String(EXTENSION_DIR_ENV).pipe(Config.option);
+  if (!Option.getOrUndefined(extensionDir)?.trim()) return undefined;
+  return {
+    provider: "generic" as const,
+    url: WORK_BUILD_FEED_PLACEHOLDER,
+    ...(updateChannel === "nightly" ? { channel: "nightly" as const } : {}),
+  };
+});
+
 export function resolveDesktopUpdateChannel(version: string): "latest" | "nightly" {
   return /-nightly\.\d{8}\.\d+$/.test(version) ? "nightly" : "latest";
 }
@@ -2879,7 +2900,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
   if (!isDesktopPreviewVersion(version)) {
-    const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
+    const publishConfig =
+      (yield* resolveWorkPublishConfig(updateChannel)) ??
+      (yield* resolveGitHubPublishConfig(updateChannel));
     if (publishConfig) {
       buildConfig.publish = [publishConfig];
     } else if (mockUpdates) {

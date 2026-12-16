@@ -363,6 +363,49 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  // A Work build on the GitHub feed would be replaced by the next public release, without Work.
+  it.effect("gives a build with an extension a generic feed instead of GitHub", () =>
+    Effect.gen(function* () {
+      for (const platform of ["mac", "linux"] as const) {
+        const config = yield* createBuildConfig(
+          platform,
+          platform === "mac" ? "dmg" : "AppImage",
+          "0.3.3",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        assert.deepStrictEqual(config.publish, [
+          { provider: "generic", url: "https://work-update-channel.invalid/" },
+        ]);
+      }
+      const linux = yield* createBuildConfig(
+        "linux",
+        "AppImage",
+        "0.3.3",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      // The AppImage keeps a versionless name, so electron-updater replaces it in place.
+      assert.isDefined(linux.appImage);
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              GITHUB_REPOSITORY: "Truly-Free-Inc/trusphere",
+              T3CODE_DESKTOP_UPDATE_REPOSITORY: "Truly-Free-Inc/t3code",
+              TRUCODE_EXTENSION_DIR: "/tmp/trucode-work",
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+
   // Installs named TruCode update in place: only the shown name and file names say TruHub.
   it.effect("names the app TruHub and keeps the bundle id installs update from", () =>
     Effect.gen(function* () {

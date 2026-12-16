@@ -5,6 +5,7 @@ import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 import { SnapShotSource } from "./chatAttachment.ts";
 import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
+import { WorkUpdateFeedProblem } from "./workUpdates.ts";
 import type {
   BrowserImportResult,
   BrowserImportSource,
@@ -299,6 +300,8 @@ export interface DesktopUpdateState {
   channelBlockedByPolicy?: true;
   /** The check failed only because this build's track differs from the saved `channel`. */
   trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
+  /** A Work build's last check or download could not reach the Work channel, and why. */
+  workFeedProblem?: WorkUpdateFeedProblem;
 }
 
 export interface DesktopUpdateReleaseNote {
@@ -344,6 +347,7 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   notAppliedVersion: Schema.optionalKey(Schema.String),
   channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
   trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
+  workFeedProblem: Schema.optionalKey(WorkUpdateFeedProblem),
 });
 
 export const DesktopCliCommandStateSchema = Schema.Struct({

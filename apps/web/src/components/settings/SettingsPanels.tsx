@@ -47,6 +47,7 @@ import {
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { ForkAttributionRow } from "./ForkAttributionRow";
+import { useWorkUpdatesDescription } from "./WorkUpdatesNotice";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
 import {
   canCheckForUpdate,
@@ -336,6 +337,7 @@ function AboutVersionSection() {
 
   const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
   const disabledReason = getDesktopUpdateDisabledReason(updateState, updatesDenial, messages);
+  const workUpdatesDescription = useWorkUpdatesDescription(updateState);
   const buttonTooltip =
     action === "none" && disabledReason !== null
       ? null
@@ -359,7 +361,7 @@ function AboutVersionSection() {
   const description =
     action === "download" || action === "install"
       ? gt`Update available.`
-      : (disabledReason ?? gt`Current version of the application.`);
+      : (disabledReason ?? workUpdatesDescription ?? gt`Current version of the application.`);
 
   return (
     <>

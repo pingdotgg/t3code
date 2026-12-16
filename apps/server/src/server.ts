@@ -18,6 +18,8 @@ import * as BotThreads from "./bots/BotThreads.ts";
 import * as BotWorkspace from "./bots/BotWorkspace.ts";
 import * as BotWriteWindows from "./bots/BotWriteWindows.ts";
 import * as KevBinding from "./bots/KevBinding.ts";
+import * as SignedHttpClient from "./signedHttp/SignedHttpClient.ts";
+import * as WorkUpdateToken from "./workUpdates/WorkUpdateToken.ts";
 import * as ServerExtensionHost from "./extensions/ServerExtensionHost.ts";
 import * as TruSphereGateway from "./bots/TruSphereGateway.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
@@ -706,9 +708,20 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 // Turn identity and sign-in share the relay that holds this environment's account binding.
 const layerTeamRelay = TeamRelay.layer.pipe(Layer.provide(KevBinding.layerLive));
 
+const layerTruSphereCredential = KevBinding.layerSignedHttpCredential.pipe(
+  Layer.provide(KevBinding.layerLive),
+);
+
 // The build's extension, signing its remote calls with the same binding.
-const layerServerExtensionHost = ServerExtensionHost.layerLive(
-  KevBinding.layerSignedHttpCredential.pipe(Layer.provide(KevBinding.layerLive)),
+const layerServerExtensionHost = ServerExtensionHost.layerLive(layerTruSphereCredential);
+
+// Work builds' update feed tokens, fetched from TruSphere with the same binding.
+const layerWorkUpdateTokenRoute = WorkUpdateToken.routeLayer.pipe(
+  Layer.provide(
+    WorkUpdateToken.layer.pipe(
+      Layer.provide(SignedHttpClient.layerLive.pipe(Layer.provide(layerTruSphereCredential))),
+    ),
+  ),
 );
 
 // One instance: orchestration reads bot policies and answer grants from it, BotService writes them.
@@ -1022,6 +1035,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
+    layerWorkUpdateTokenRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,

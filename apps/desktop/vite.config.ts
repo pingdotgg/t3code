@@ -6,6 +6,7 @@ import { defaultInclude, defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
 
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
+import { resolveExtensionSlot } from "../../scripts/lib/extension-slot.ts";
 import { withInstallIdentityBranding } from "../../scripts/lib/install-identity-branding.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
@@ -33,6 +34,8 @@ const connectConfig: DesktopBridge["connectConfig"] =
 const publicConfigDefine = {
   __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(clerkPublishableKey ?? ""),
   __T3CODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
+  // A build with an extension carries private code: it updates only from the Work channel.
+  __TRUCODE_WORK_UPDATES__: JSON.stringify(resolveExtensionSlot() !== null),
 };
 
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;

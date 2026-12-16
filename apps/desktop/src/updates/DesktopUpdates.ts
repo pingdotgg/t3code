@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -41,6 +42,7 @@ import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
+import * as DesktopWorkUpdateFeed from "./DesktopWorkUpdateFeed.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
@@ -71,6 +73,8 @@ const UPDATE_CHECK_WAIT = Duration.seconds(90);
 // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
 // an old-version launch in that window is not a failed install.
 const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
+// A Work feed token lasts minutes; a download starting closer than this to its expiry gets a new one.
+const WORK_GRANT_REFRESH_MARGIN_MS = 2 * 60_000;
 
 type UpdateAction = "check" | "download" | "install" | "install-recovery" | "channel";
 
@@ -407,8 +411,14 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+  const workFeed = yield* DesktopWorkUpdateFeed.DesktopWorkUpdateFeed;
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
+  // A Work build never reads app-update.yml's feed or an administrator's mirror: both serve
+  // public builds, which would replace it with a build without Work.
+  const usesWorkFeed = workFeed.enabled && !mockUpdates;
+  const workGrantExpiryRef = yield* Ref.make(Option.none<number>());
+  const workFeedUrlRef = yield* Ref.make(Option.none<string>());
 
   const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
@@ -492,7 +502,10 @@ export const make = Effect.gen(function* () {
   const hasUpdateFeedConfig = Ref.get(appUpdateYmlConfigRef).pipe(
     Effect.map(
       (appUpdateYmlConfig) =>
-        Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
+        Option.isSome(appUpdateYmlConfig) ||
+        mockUpdates ||
+        usesWorkFeed ||
+        policy.feedUrl !== undefined,
     ),
   );
 
@@ -515,11 +528,15 @@ export const make = Effect.gen(function* () {
   // Without nightly, an install on that channel stays put until its user picks stable: moving it
   // silently would be a downgrade nobody asked for, and checking nightly would break the policy.
   const channelBlockedReason = (channel: DesktopUpdateChannel): Option.Option<string> =>
-    channel === "nightly" && !policy.allowNightly
+    channel === "nightly" && usesWorkFeed
       ? Option.some(
-          `${policy.message ?? "Nightly updates are turned off on this machine."} Switch to the stable channel to keep getting updates.`,
+          "The Work channel has Stable builds only. Switch to the stable channel to keep getting updates.",
         )
-      : Option.none();
+      : channel === "nightly" && !policy.allowNightly
+        ? Option.some(
+            `${policy.message ?? "Nightly updates are turned off on this machine."} Switch to the stable channel to keep getting updates.`,
+          )
+        : Option.none();
 
   // Without a release floor, a build on another track than its saved one never offers anything.
   // A track the policy blocks is never named as the one to switch to.
@@ -602,13 +619,62 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  // The feed and its token are set before every check, so a check never runs on app-update.yml.
+  const authorizeWorkFeed = Effect.gen(function* () {
+    if (!usesWorkFeed) return;
+    const grant = yield* workFeed.fetchGrant;
+    yield* electronUpdater.setFeedURL({
+      provider: "generic",
+      url: grant.feedUrl,
+    } as ElectronUpdater.ElectronUpdaterFeedUrl);
+    yield* electronUpdater.setRequestHeaders({ Authorization: `Bearer ${grant.token}` });
+    yield* Ref.set(workGrantExpiryRef, Option.some(grant.expiresAtMillis));
+    yield* Ref.set(workFeedUrlRef, Option.some(grant.feedUrl));
+  }).pipe(Effect.withSpan("desktop.updates.authorizeWorkFeed"));
+
+  // The Work channel's own refusals reach electron-updater as HTTP errors; name them.
+  const reclassifyWorkFeedFailure = <E extends { readonly cause: unknown }>(
+    during: "check" | "download",
+    error: E,
+  ): Effect.Effect<never, E | DesktopWorkUpdateFeed.DesktopWorkUpdateFeedError> =>
+    Ref.get(workFeedUrlRef).pipe(
+      Effect.flatMap((feedUrl) => {
+        const named = usesWorkFeed
+          ? DesktopWorkUpdateFeed.workFeedErrorOf(
+              error.cause,
+              during,
+              Option.getOrUndefined(feedUrl),
+            )
+          : undefined;
+        return Effect.fail(named ?? error);
+      }),
+    );
+
+  // Downloads send the token the last check set; one close to expiry is replaced first.
+  const refreshExpiringWorkGrant = Effect.gen(function* () {
+    if (!usesWorkFeed) return;
+    const expiry = yield* Ref.get(workGrantExpiryRef);
+    const now = yield* Clock.currentTimeMillis;
+    if (Option.isSome(expiry) && expiry.value - now > WORK_GRANT_REFRESH_MARGIN_MS) return;
+    yield* authorizeWorkFeed;
+  });
+
+  // electron-updater's differential download follows the feed's redirect with the token still
+  // attached (DifferentialDownloader calls followRedirect), so a Work build always downloads whole.
+  const disableDifferentialDownload =
+    usesWorkFeed || isArm64HostRunningIntelBuild(environment.runtimeInfo);
+
   // The flag is shared updater state, so callers flip it only while holding a reservation.
   const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
     allowDowngrade: boolean,
   ) {
+    yield* authorizeWorkFeed;
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
     if (allowDowngrade) yield* electronUpdater.setAllowDowngrade(true);
     return yield* electronUpdater.checkForUpdates.pipe(
+      Effect.catchTags({
+        ElectronUpdaterCheckForUpdatesError: (error) => reclassifyWorkFeedFailure("check", error),
+      }),
       Effect.ensuring(electronUpdater.setAllowDowngrade(restoreDowngrade).pipe(Effect.ignore)),
     );
   });
@@ -667,6 +733,36 @@ export const make = Effect.gen(function* () {
             });
             return true;
           }),
+          DesktopWorkUpdateFeedError: Effect.fn("desktop.updates.handleWorkFeedFailure")(
+            function* (error) {
+              // Not connected and not enabled change only when the person acts; retrying is noise.
+              yield* Ref.set(lastCheckFailedRef, error.problem === "error");
+              const failedAt = yield* currentIsoTimestamp;
+              yield* updateState((current) => {
+                if (current.status === "available") return { ...current, checkedAt: failedAt };
+                // An empty channel is not a failure: there is nothing to update to yet.
+                if (error.problem === "not-published") {
+                  const none = reduceDesktopUpdateStateOnNoUpdate(current, failedAt);
+                  return none.status === "up-to-date"
+                    ? { ...none, workFeedProblem: error.problem }
+                    : none;
+                }
+                const failed = reduceDesktopUpdateStateOnCheckFailure(
+                  current,
+                  error.message,
+                  failedAt,
+                );
+                return failed.status === "error"
+                  ? { ...failed, workFeedProblem: error.problem }
+                  : failed;
+              });
+              yield* logUpdaterWarning(error.message, {
+                errorTag: error._tag,
+                problem: error.problem,
+              });
+              return true;
+            },
+          ),
         }),
       );
     });
@@ -729,6 +825,11 @@ export const make = Effect.gen(function* () {
                 errorTag: error._tag,
                 cause: describeUpdateErrorCause(error.cause),
               }).pipe(Effect.as(false)),
+            DesktopWorkUpdateFeedError: (error) =>
+              logUpdaterWarning(error.message, {
+                errorTag: error._tag,
+                problem: error.problem,
+              }).pipe(Effect.as(false)),
           }),
         );
         // That earlier result can be older than the version a recovery must restore.
@@ -751,11 +852,15 @@ export const make = Effect.gen(function* () {
         return { accepted: true, completed: false };
       }
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
-      yield* electronUpdater.setDisableDifferentialDownload(
-        isArm64HostRunningIntelBuild(environment.runtimeInfo),
-      );
+      yield* electronUpdater.setDisableDifferentialDownload(disableDifferentialDownload);
+      yield* refreshExpiringWorkGrant;
       yield* logUpdaterInfo("downloading update");
-      yield* electronUpdater.downloadUpdate;
+      yield* electronUpdater.downloadUpdate.pipe(
+        Effect.catchTags({
+          ElectronUpdaterDownloadUpdateError: (error) =>
+            reclassifyWorkFeedFailure("download", error),
+        }),
+      );
       return { accepted: true, completed: true };
     }).pipe(
       Effect.catchTags({
@@ -769,6 +874,19 @@ export const make = Effect.gen(function* () {
               errorTag: error._tag,
               cause,
               channel: error.channel,
+            });
+            return { accepted: true, completed: false };
+          },
+        ),
+        DesktopWorkUpdateFeedError: Effect.fn("desktop.updates.handleWorkFeedDownloadFailure")(
+          function* (error) {
+            yield* updateState((current) => ({
+              ...reduceDesktopUpdateStateOnDownloadFailure(current, error.message),
+              workFeedProblem: error.problem,
+            }));
+            yield* logUpdaterWarning(error.message, {
+              errorTag: error._tag,
+              problem: error.problem,
             });
             return { accepted: true, completed: false };
           },
@@ -1439,6 +1557,8 @@ export const make = Effect.gen(function* () {
           provider: "generic",
           url: `http://localhost:${config.mockUpdateServerPort}`,
         } as ElectronUpdater.ElectronUpdaterFeedUrl);
+      } else if (usesWorkFeed) {
+        yield* logUpdaterInfo("updating from the Work channel; its feed is set before each check");
       } else if (policy.feedUrl !== undefined) {
         // The administrator's mirror replaces the GitHub feed baked into app-update.yml.
         yield* electronUpdater.setFeedURL({
@@ -1465,9 +1585,7 @@ export const make = Effect.gen(function* () {
       yield* electronUpdater.setAutoDownload(false);
       yield* electronUpdater.setAutoInstallOnAppQuit(false);
       yield* applyAutoUpdaterChannel(settings.updateChannel);
-      yield* electronUpdater.setDisableDifferentialDownload(
-        isArm64HostRunningIntelBuild(environment.runtimeInfo),
-      );
+      yield* electronUpdater.setDisableDifferentialDownload(disableDifferentialDownload);
 
       if (isArm64HostRunningIntelBuild(environment.runtimeInfo)) {
         yield* logUpdaterInfo(
@@ -1508,7 +1626,9 @@ export const make = Effect.gen(function* () {
       if (Option.isSome(channelBlockedReason(nextChannel))) {
         return yield* new DesktopUpdateChannelManagedError({
           channel: nextChannel,
-          policyMessage: policy.message ?? "Your administrator manages T3 Code updates.",
+          policyMessage: usesWorkFeed
+            ? "The Work channel has Stable builds only."
+            : (policy.message ?? "Your administrator manages T3 Code updates."),
         });
       }
       // A background check holds the updater only briefly, so wait it out instead of refusing.

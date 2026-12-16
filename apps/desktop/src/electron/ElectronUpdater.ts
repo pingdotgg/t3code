@@ -184,6 +184,8 @@ export class ElectronUpdater extends Context.Service<
   ElectronUpdater,
   {
     readonly setFeedURL: (options: ElectronUpdaterFeedUrl) => Effect.Effect<void>;
+    /** Sent with every feed and download request; electron-updater drops them on a cross-origin redirect. */
+    readonly setRequestHeaders: (headers: Record<string, string> | null) => Effect.Effect<void>;
     readonly setAutoDownload: (value: boolean) => Effect.Effect<void>;
     readonly setAutoInstallOnAppQuit: (value: boolean) => Effect.Effect<void>;
     readonly setChannel: (channel: string) => Effect.Effect<void>;
@@ -210,6 +212,12 @@ export const make = ElectronUpdater.of({
   setFeedURL: Effect.fn("ElectronUpdater.setFeedURL")(function (options) {
     return Effect.suspend(() => {
       autoUpdater.setFeedURL(options);
+      return Effect.void;
+    });
+  }),
+  setRequestHeaders: Effect.fn("ElectronUpdater.setRequestHeaders")(function (headers) {
+    return Effect.suspend(() => {
+      autoUpdater.requestHeaders = headers;
       return Effect.void;
     });
   }),
