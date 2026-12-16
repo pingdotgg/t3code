@@ -14,6 +14,7 @@ import {
   type RunId,
   type ServerProvider,
   T3_PROJECT_FILE_NAME,
+  type ThreadGroup,
 } from "@t3tools/contracts";
 import type { Tool } from "effect/ai";
 import * as Effect from "effect/Effect";
@@ -415,15 +416,6 @@ const launchesThread = McpToolAccess.startsThreads(
           code: "invalid_request",
           message: "A launch retry must use the original project.",
         });
-      // An already grouped parent gives the child its group on its own create command, so no
-      // second group dispatch is needed. An ungrouped parent still claims and joins after.
-      const inlineGroup =
-        caller === undefined || replaying
-          ? undefined
-          : SpawnGroup.existingSpawnGroup(scope, caller);
-      const inlineGroupApplied = (thread: {
-        readonly group?: { readonly id: string } | null | undefined;
-      }) => inlineGroup !== undefined && thread.group?.id === inlineGroup.id;
       const project =
         replaying && input.workspaceStrategy?.type !== "existing_worktree"
           ? undefined
@@ -667,92 +659,90 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
-      const launch = ThreadMessageIntake.launchThread({
-        commandId,
-        threadId,
-        projectId,
-        ...(reviewPullRequest === undefined ? {} : { reviewPullRequest }),
-        title: firstLineTitle(input.title) ?? input.title,
-        ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
-        ...(input.generateTitle === true ? {} : { titleRenamed: true }),
-        modelSelection,
-        runtimeMode: startedRuntimeMode,
-        interactionMode,
-        // A worker gets its caller's tools as they are now; later changes stay with the caller.
-        ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
-        ...(inlineGroup === undefined ? {} : { group: inlineGroup }),
-        workspaceStrategy: strategy ?? { type: "root" },
-        // A blank message is no message: clients that fill every optional field send "".
-        ...(!input.message?.trim() && attachments.length === 0
-          ? {}
-          : {
-              initialMessage: {
-                messageId,
-                ...(caller === undefined ? {} : { senderThreadId: caller.id }),
-                // A linked environment's agent has no thread here; the link names it.
-                ...(caller === undefined && scope.client?.senderThread !== undefined
-                  ? { linkedSender: scope.client.senderThread }
-                  : {}),
-                text: input.message ?? "",
-                attachments,
-                ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
-              },
-            }),
-        createdBy: "agent",
-        creationSource: "mcp",
-        ...(linkOrigin === undefined ? {} : { linkOrigin }),
-        // Kept only alongside linkOrigin: thread.create drops it otherwise.
-        ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
-        // A link's word for it, like `delegatedFrom`: nothing else may name a run.
-        ...(linkOrigin === undefined || input.workflowRun === undefined
-          ? {}
-          : { workflowRun: input.workflowRun }),
-      }).pipe(
-        Effect.mapError((error) => {
-          if (error._tag === "AttachmentClaimError") {
-            return new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: error.message,
-            });
-          }
-          if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
-            return new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: error.message,
-            });
-          }
-          // The administrator's ceiling refuses the mode; say so rather than "unavailable".
-          if (error._tag === "ThreadLaunchError" && isAboveCeilingError(error.cause)) {
-            return new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: error.cause.message,
-            });
-          }
-          return unavailable();
-        }),
-      );
-      const result =
-        inlineGroup === undefined || caller === undefined
-          ? yield* launch
+      const launchWithGroup = (inlineGroup: ThreadGroup | undefined) =>
+        ThreadMessageIntake.launchThread({
+          commandId,
+          threadId,
+          projectId,
+          ...(reviewPullRequest === undefined ? {} : { reviewPullRequest }),
+          title: firstLineTitle(input.title) ?? input.title,
+          ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
+          ...(input.generateTitle === true ? {} : { titleRenamed: true }),
+          modelSelection,
+          runtimeMode: startedRuntimeMode,
+          interactionMode,
+          // A worker gets its caller's tools as they are now; later changes stay with the caller.
+          ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
+          ...(inlineGroup === undefined ? {} : { group: inlineGroup }),
+          workspaceStrategy: strategy ?? { type: "root" },
+          // A blank message is no message: clients that fill every optional field send "".
+          ...(!input.message?.trim() && attachments.length === 0
+            ? {}
+            : {
+                initialMessage: {
+                  messageId,
+                  ...(caller === undefined ? {} : { senderThreadId: caller.id }),
+                  // A linked environment's agent has no thread here; the link names it.
+                  ...(caller === undefined && scope.client?.senderThread !== undefined
+                    ? { linkedSender: scope.client.senderThread }
+                    : {}),
+                  text: input.message ?? "",
+                  attachments,
+                  ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
+                },
+              }),
+          createdBy: "agent",
+          creationSource: "mcp",
+          ...(linkOrigin === undefined ? {} : { linkOrigin }),
+          // Kept only alongside linkOrigin: thread.create drops it otherwise.
+          ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+          // A link's word for it, like `delegatedFrom`: nothing else may name a run.
+          ...(linkOrigin === undefined || input.workflowRun === undefined
+            ? {}
+            : { workflowRun: input.workflowRun }),
+        }).pipe(
+          Effect.mapError((error) => {
+            if (error._tag === "AttachmentClaimError") {
+              return new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: error.message,
+              });
+            }
+            if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
+              return new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: error.message,
+              });
+            }
+            // The administrator's ceiling refuses the mode; say so rather than "unavailable".
+            if (error._tag === "ThreadLaunchError" && isAboveCeilingError(error.cause)) {
+              return new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: error.cause.message,
+              });
+            }
+            return unavailable();
+          }),
+        );
+      // An already grouped awake parent gives the child its group on its own create command, so no
+      // second group dispatch is needed. An ungrouped, snoozed, or changing parent falls back below.
+      const { result, inlineGroup } =
+        caller === undefined || replaying
+          ? { result: yield* launchWithGroup(undefined), inlineGroup: undefined }
           : yield* SpawnGroup.withInlineSpawnGroup(
               scope,
               context.threads,
-              caller.id,
-              inlineGroup,
-              launch,
-              (launched) => inlineGroupApplied(launched.projection.thread),
+              caller,
+              launchWithGroup,
+              (launched, group) => launched.projection.thread.group?.id === group.id,
             );
       const thread = result.projection.thread;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
+      const inlineGroupApplied = inlineGroup !== undefined && thread.group?.id === inlineGroup.id;
       // A retry leaves the thread's group to the user. One that raced the first call only
-      // shows as resumed. A create that did not apply the inline group (an older server, or a
-      // mock that drops it) falls back to the group command.
-      if (
-        caller !== undefined &&
-        !replaying &&
-        !result.resumed &&
-        (inlineGroup === undefined || !inlineGroupApplied(thread))
-      )
+      // shows as resumed. A create that did not apply the inline group (an older server, a
+      // snoozed/settled parent, an undone batch, or a mock that drops it) falls back here.
+      if (caller !== undefined && !replaying && !result.resumed && !inlineGroupApplied)
         yield* SpawnGroup.groupSpawnedThread(scope, context.threads, caller.id, (group) =>
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );

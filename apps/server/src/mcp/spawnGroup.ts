@@ -31,21 +31,39 @@ export const joinSpawnGroup = (threads: Threads, threadId: ThreadId, group: Thre
     expectedGroup: null,
   });
 
+type InlineSpawnGroupParent = Pick<
+  OrchestrationV2ThreadShell,
+  | "id"
+  | "group"
+  | "lineage"
+  | "delegatedFrom"
+  | "workflowRun"
+  | "archivedAt"
+  | "settledAt"
+  | "settledOverride"
+  | "snoozedUntil"
+>;
+
 /**
  * The group a new thread can carry on its own create command, when its parent already has one.
- * Undefined when the parent must still claim a new group after the child is created.
+ * Undefined when the parent must still claim a new group after the child is created, or when
+ * snooze inheritance or a pending undo requires the full `thread.group.set` path.
  */
 export const existingSpawnGroup = (
   scope: Pick<McpInvocationScope, "threadGroups">,
-  parent:
-    | Pick<OrchestrationV2ThreadShell, "id" | "group" | "lineage" | "delegatedFrom" | "workflowRun">
-    | undefined,
+  parent: InlineSpawnGroupParent | undefined,
 ): ThreadGroup | undefined =>
   scope.threadGroups === true &&
   parent !== undefined &&
+  parent.group != null &&
   canShareGroup(parent) &&
-  batches.get(parent.id)?.undoing === undefined
-    ? (parent.group ?? undefined)
+  parent.archivedAt === null &&
+  parent.settledAt === null &&
+  parent.settledOverride !== "settled" &&
+  parent.snoozedUntil == null &&
+  batches.get(parent.id)?.undoing === undefined &&
+  !undoneGroupIds.has(parent.group.id)
+    ? parent.group
     : undefined;
 
 /**
@@ -62,6 +80,17 @@ type Batch = {
   undoing: Deferred.Deferred<void> | undefined;
 };
 const batches = new Map<ThreadId, Batch>();
+const UNDONE_GROUP_IDS_LIMIT = 256;
+const undoneGroupIds = new Set<string>();
+
+const recordUndoneGroup = (groupId: string) => {
+  undoneGroupIds.delete(groupId);
+  undoneGroupIds.add(groupId);
+  if (undoneGroupIds.size > UNDONE_GROUP_IDS_LIMIT) {
+    const oldest = undoneGroupIds.values().next().value;
+    if (oldest !== undefined) undoneGroupIds.delete(oldest);
+  }
+};
 
 const enterBatch = (parentId: ThreadId) =>
   Effect.sync(() => {
@@ -87,6 +116,7 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
       batches.delete(parentId);
       return Effect.void;
     }
+    for (const group of empty) recordUndoneGroup(group.id);
     const undoing = Deferred.makeUnsafe<void>();
     batch.undoing = undoing;
     // `expectedGroup` refuses the undo when the user or a later launch moved the parent.
@@ -115,33 +145,47 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
   });
 
 /**
- * Runs a launch whose child starts in `group` inside the parent's pending batch, when one exists.
- * The batch waits for this launch, and counts the child as joined when its thread reports that
- * group, so an unfruitful launch beside it still undoes a parent group no child uses.
+ * Revalidates the parent's group right before thread creation and tracks it inside any pending
+ * batch for `parent`, so an undo started or finished during preflight cannot strand a child in a
+ * removed group, and an interrupted launch conservatively keeps the parent's group.
  */
 export const withInlineSpawnGroup = <A, E, R>(
   scope: Pick<McpInvocationScope, "threadGroups">,
   threads: Threads,
-  parentId: ThreadId,
-  group: ThreadGroup,
-  launch: Effect.Effect<A, E, R>,
-  applied: (result: A) => boolean,
-): Effect.Effect<A, E, R> =>
-  Effect.suspend(() => {
-    if (scope.threadGroups !== true || !batches.has(parentId)) return launch;
+  parent: InlineSpawnGroupParent | undefined,
+  run: (group: ThreadGroup | undefined) => Effect.Effect<A, E, R>,
+  applied: (result: A, group: ThreadGroup) => boolean,
+): Effect.Effect<{ readonly result: A; readonly inlineGroup: ThreadGroup | undefined }, E, R> => {
+  const runWith = (inlineGroup: ThreadGroup | undefined) =>
+    run(inlineGroup).pipe(Effect.map((result) => ({ result, inlineGroup })));
+  return Effect.suspend(() => {
+    const candidate = existingSpawnGroup(scope, parent);
+    if (candidate === undefined || parent === undefined) return runWith(undefined);
+    if (!batches.has(parent.id)) return runWith(candidate);
     return Effect.acquireUseRelease(
-      enterBatch(parentId),
+      enterBatch(parent.id),
       (batch) =>
-        launch.pipe(
-          Effect.tap((result) =>
-            Effect.sync(() => {
-              if (applied(result)) batch.joined.add(group.id);
-            }),
-          ),
-        ),
-      (batch) => leaveBatch(threads, parentId, batch),
+        Effect.suspend(() => {
+          if (batch.undoing !== undefined || undoneGroupIds.has(candidate.id)) {
+            return runWith(undefined);
+          }
+          return runWith(candidate).pipe(
+            Effect.onExit((exit) =>
+              Effect.sync(() => {
+                if (
+                  (Exit.isSuccess(exit) && applied(exit.value.result, candidate)) ||
+                  Exit.hasInterrupts(exit)
+                ) {
+                  batch.joined.add(candidate.id);
+                }
+              }),
+            ),
+          );
+        }),
+      (batch) => leaveBatch(threads, parent.id, batch),
     );
   });
+};
 
 /**
  * Groups a thread that `parentId` just launched, while Thread groups is on. An ungrouped parent

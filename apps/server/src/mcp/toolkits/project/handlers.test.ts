@@ -15,6 +15,7 @@ import {
   type RuntimeMode,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -587,6 +588,26 @@ it.effect("a launch from a grouped parent carries its group on thread.create", (
 
       expect(launched[0]?.group).toEqual(group);
       expect(threadDispatches).toEqual([]);
+
+      // A snoozed parent falls back to `thread.group.set` so snooze inheritance runs.
+      const snoozedHarness = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        callerThread: {
+          ...callerThread,
+          snoozedUntil: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
+        },
+        threadGroups: true,
+        threadDispatches,
+      });
+      yield* snoozedHarness.call("t3_thread_launch", {
+        projectId: snoozedHarness.projectId,
+        title: "Snoozed Worker",
+        message: "Work",
+      });
+
+      expect(launched[1]?.group).toBeUndefined();
+      expect(threadDispatches).toEqual(["thread.group.set"]);
     }),
   ),
 );
