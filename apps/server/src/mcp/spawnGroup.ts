@@ -3,7 +3,6 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   CommandId,
-  isListedThreadLineage,
   sameThreadGroup,
   type ThreadGroup,
   type ThreadId,
@@ -12,7 +11,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
-import { newGroupFor } from "../orchestration-v2/threadGroups.ts";
+import { canShareGroup, newGroupFor } from "../orchestration-v2/threadGroups.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 
@@ -131,8 +130,8 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
     Effect.orElseSucceed(() => undefined),
   );
   const parent = yield* threads.getThreadShell(parentId).pipe(Effect.orElseSucceed(() => null));
-  // A subagent made before subagents stopped inheriting groups still carries its parent's.
-  if (parent === null || !isListedThreadLineage(parent.lineage)) return;
+  // A subagent or delegated thread made before they stopped inheriting groups can still carry one.
+  if (parent === null || !canShareGroup(parent)) return;
   const made = parent.group ? undefined : newGroupFor(parent);
   let group = parent.group ?? made;
   if (group === undefined) return;
