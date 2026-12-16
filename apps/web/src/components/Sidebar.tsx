@@ -1771,7 +1771,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       disarm();
       const thread = threadByKeyRef.current.get(threadKey);
       if (keyEvent.key !== "F2" || keyEvent.defaultPrevented || !thread) return;
+      // Focus may be back in a terminal, which must not also send F2 to its program.
       keyEvent.preventDefault();
+      keyEvent.stopPropagation();
       startThreadRename(threadRef, thread.title);
     };
     doc.addEventListener("keydown", onNextKey, true);

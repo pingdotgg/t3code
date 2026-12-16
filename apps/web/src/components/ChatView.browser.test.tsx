@@ -1187,8 +1187,16 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
 
   await userEvent.click(betaRow);
   await expect.element(editor).toHaveFocus();
+  const focusedKeys: string[] = [];
+  const recordKey = (event: Event) => {
+    if (event instanceof KeyboardEvent) focusedKeys.push(event.key);
+  };
+  editor.element().addEventListener("keydown", recordKey);
   await userEvent.keyboard("{F2}");
+  editor.element().removeEventListener("keydown", recordKey);
   await vi.waitFor(() =>
     expect(document.querySelector(`[data-sidebar-row="${betaKey}"] input`)).toHaveFocus(),
   );
+  // The focused surface (a terminal, when one has focus) must not also receive the F2.
+  expect(focusedKeys).toEqual([]);
 });
