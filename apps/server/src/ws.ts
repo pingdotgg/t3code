@@ -279,6 +279,7 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as CloudProjectEnvService from "./project/CloudProjectEnvService.ts";
 import * as ProjectContextService from "./project/ProjectContextService.ts";
 import * as CoordinatorRolloverService from "./orchestration-v2/CoordinatorRolloverService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
@@ -2078,6 +2079,7 @@ export const layerWsRpc = (
         new WorkflowRequestError({ message: error.message });
       const secretRequests = yield* SecretRequests.SecretRequests;
       const feedbackStore = yield* FeedbackStore.FeedbackStore;
+      const cloudEnv = yield* CloudProjectEnvService.CloudProjectEnvService;
       const projectContext = yield* ProjectContextService.ProjectContextService;
       const coordinatorRollover = yield* CoordinatorRolloverService.CoordinatorRolloverService;
       const guestShares = yield* GuestShareService.GuestShareService;
@@ -3947,6 +3949,8 @@ export const layerWsRpc = (
                 (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
               ),
             ),
+        [WS_METHODS.cloudEnvStatus]: (input) => cloudEnv.status(input.projectId),
+        [WS_METHODS.cloudEnvApply]: (input) => cloudEnv.apply(input),
         [WS_METHODS.projectContextGet]: (input) =>
           projectContext.get(input.projectId).pipe(
             Effect.mapError(

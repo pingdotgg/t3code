@@ -18382,6 +18382,20 @@
   "df4cf566c6d08a4b": "Import scripts",
   "2aaeffe4fe3d29d7": "Import from t3.json",
   "84f1752d64c3152e": "Add actions declared by this checkout without editing them first.",
+  "e8e47aa47f3ed89f": "Not configured",
+  "3a593a7ef4120424": "Docker unavailable",
+  "7e87717f410f5206": "Not created",
+  "ff75a9ef63750d88": "Name conflict",
+  "45fe5dd7ce756811": "Rebuild required",
+  "1814c36a990b4fa5": "Replace the container and run setup? Only /workspace is preserved.",
+  "db254835fb8c2887": "Save this manifest and run its image, packages and setup commands?",
+  "ab1e64682df161ac": "Commit cloud-env.json to Git. Use environment variable names only.",
+  "740c08d4a9adfbcd": "Check the manifest, GitHub URLs and project slug.",
+  "473562d8ae44c37c": "Reconcile",
+  "3cb3a55034cb4bb8": "Rebuild",
+  "3f9d11c226deb3e7": "Export",
+  "86a99c2fdac34df7": "Manage",
+  "74e71146f16bc6b4": "Cloud environment",
   "2e075d240bffba8b": "This environment is not currently linked. Delegation will fall back to this environment.",
   "7802c1a28d81ded4": "This provider is not available on this environment.",
   "ac497701853768ee": [["provider"], " is turned off."],
@@ -23552,7 +23566,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " active agent"], "other": [["count"], " active agents"] }
+      {
+        "one": [["count"], " active agent"],
+        "other": [["count"], " active agents"]
+      }
     ]
   ],
   "291741e84bb0c0fd": "Resize image attachments",

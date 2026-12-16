@@ -1,0 +1,17 @@
+{
+  "projectSlug": "web-tools",
+  "displayName": "Web tools",
+  "repositories": [
+    { "url": "https://github.com/SHKinsem/t3code", "branch": "main", "shallow": true },
+    { "url": "https://github.com/vitejs/vite", "path": "vite", "shallow": true }
+  ],
+  "runtime": {
+    "baseImage": "node:24-bookworm",
+    "aptPackages": ["jq"],
+    "npmPackages": [],
+    "pythonPackages": ["pytest"],
+    "setupCommands": [],
+    "envVarNames": []
+  },
+  "persistence": { "workspace": "named-volume" }
+}

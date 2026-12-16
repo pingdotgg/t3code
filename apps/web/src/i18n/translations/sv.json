@@ -18491,6 +18491,20 @@
   "df4cf566c6d08a4b": "Importera skript",
   "2aaeffe4fe3d29d7": "Importera från t3.json",
   "84f1752d64c3152e": "Lägg till åtgärder som den här utcheckningen deklarerar utan att redigera dem först.",
+  "e8e47aa47f3ed89f": "Inte konfigurerad",
+  "3a593a7ef4120424": "Docker är inte tillgängligt",
+  "7e87717f410f5206": "Inte skapad",
+  "ff75a9ef63750d88": "Namnkonflikt",
+  "45fe5dd7ce756811": "Ombyggnad krävs",
+  "1814c36a990b4fa5": "Ersätt containern och kör installationen? Endast /workspace bevaras.",
+  "db254835fb8c2887": "Spara manifestet, starta avbildningen, installera paketen och köra installationskommandona?",
+  "ab1e64682df161ac": "Checka in cloud-env.json i Git. Ange bara namnen på miljövariablerna.",
+  "740c08d4a9adfbcd": "Kontrollera manifestet, GitHub-adresserna och projektets identifierare.",
+  "473562d8ae44c37c": "Synkronisera",
+  "3cb3a55034cb4bb8": "Bygg om",
+  "3f9d11c226deb3e7": "Exportera",
+  "86a99c2fdac34df7": "Hantera",
+  "74e71146f16bc6b4": "Molnmiljö",
   "2e075d240bffba8b": "This environment is not currently linked. Delegation will fall back to this environment.",
   "7802c1a28d81ded4": "Leverantören är inte tillgänglig i den här miljön.",
   "ac497701853768ee": [["provider"], " är avstängd."],
@@ -23693,7 +23707,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " aktiv agent"], "other": [["count"], " aktiva agenter"] }
+      {
+        "one": [["count"], " aktiv agent"],
+        "other": [["count"], " aktiva agenter"]
+      }
     ]
   ],
   "291741e84bb0c0fd": "Ändra storlek på bifogade bilder",

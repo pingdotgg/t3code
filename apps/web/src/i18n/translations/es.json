@@ -18599,6 +18599,20 @@
   "df4cf566c6d08a4b": "Importar scripts",
   "2aaeffe4fe3d29d7": "Importar de t3.json",
   "84f1752d64c3152e": "Añade las acciones que declara este checkout sin editarlas antes.",
+  "e8e47aa47f3ed89f": "Sin configurar",
+  "3a593a7ef4120424": "Docker no disponible",
+  "7e87717f410f5206": "Sin crear",
+  "ff75a9ef63750d88": "Conflicto de nombres",
+  "45fe5dd7ce756811": "Se requiere reconstruir",
+  "1814c36a990b4fa5": "¿Reemplazar el contenedor y ejecutar la configuración? Solo se conserva /workspace.",
+  "db254835fb8c2887": "¿Guardar el manifiesto, iniciar la imagen, instalar paquetes y ejecutar la configuración?",
+  "ab1e64682df161ac": "Guarda cloud-env.json en Git. Usa solo los nombres de las variables de entorno.",
+  "740c08d4a9adfbcd": "Revisa el manifiesto, las URL de GitHub y el identificador del proyecto.",
+  "473562d8ae44c37c": "Sincronizar",
+  "3cb3a55034cb4bb8": "Reconstruir",
+  "3f9d11c226deb3e7": "Exportar",
+  "86a99c2fdac34df7": "Gestionar",
+  "74e71146f16bc6b4": "Entorno en la nube",
   "2e075d240bffba8b": "This environment is not currently linked. Delegation will fall back to this environment.",
   "7802c1a28d81ded4": "Este proveedor no está disponible en este entorno.",
   "ac497701853768ee": [["provider"], " está desactivado."],
@@ -23852,7 +23866,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " agente activo"], "other": [["count"], " agentes activos"] }
+      {
+        "one": [["count"], " agente activo"],
+        "other": [["count"], " agentes activos"]
+      }
     ]
   ],
   "291741e84bb0c0fd": "Redimensionar imágenes adjuntas",
