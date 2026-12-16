@@ -624,6 +624,10 @@
       "types": "./src/work-log/itemDetail.ts",
       "default": "./src/work-log/itemDetail.ts"
     },
+    "./work-log/desktop-call": {
+      "types": "./src/work-log/desktopCall.ts",
+      "default": "./src/work-log/desktopCall.ts"
+    },
     "./work-log/thread-feed": {
       "types": "./src/work-log/threadFeed.ts",
       "default": "./src/work-log/threadFeed.ts"

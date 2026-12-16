@@ -1240,6 +1240,9 @@ function groupAdjacentActivities(
 
     const isStandaloneActivity =
       entry.activity.workEntry.questionAnswer !== undefined ||
+      (entry.activity.projectedItem.item.type === "dynamic_tool" &&
+        resolveT3McpToolDefinition(entry.activity.projectedItem.item.toolName)?.summaryAction ===
+          "desktop") ||
       entry.activity.projectedItem.item.type === "compaction" ||
       entry.activity.projectedItem.item.type === "handoff" ||
       entry.activity.projectedItem.item.type === "notification";

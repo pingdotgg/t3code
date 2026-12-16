@@ -11,7 +11,9 @@ import {
 
 import { cn } from "~/lib/utils";
 
-import type { DesktopCallLine, MessagesTimelineRow } from "./MessagesTimeline.logic";
+import type { DesktopCallLine } from "@t3tools/client-runtime/work-log/desktop-call";
+
+import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
 const formatSeconds = (seconds: number) => `${seconds.toFixed(1)} s`;
 

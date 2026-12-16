@@ -1,3 +1,8 @@
+import {
+  type DesktopCall,
+  desktopToolOf,
+  parseDesktopCall,
+} from "@t3tools/client-runtime/work-log/desktop-call";
 import * as DateTime from "effect/DateTime";
 import { msg, plural, part } from "gt-react";
 import {
@@ -734,7 +739,7 @@ type MessagesTimelineRowContent =
       id: string;
       createdAt: string;
       status: "running" | "completed" | "failed";
-    } & DesktopCall)
+    } & Omit<DesktopCall, "failed">)
   | {
       kind: "mcp-app";
       id: string;
@@ -1732,110 +1737,14 @@ function standaloneToolCall(entry: WorkLogEntry): boolean {
   return botMessageCallOf(entry) !== null || desktopCallOf(entry) !== null;
 }
 
-export interface DesktopCallLine {
-  readonly line: string;
-  readonly status: "done" | "failed" | "skipped" | "pending";
-  readonly detail: string | null;
-  readonly seconds: number | null;
-  readonly found: { readonly x: number; readonly y: number } | null;
-}
-
-interface DesktopCall {
-  readonly tool: "observe" | "act";
-  readonly display: number;
-  /** `desktop_act`'s lines, with results once they arrive. */
-  readonly lines: ReadonlyArray<DesktopCallLine>;
-  readonly observed: {
-    readonly frontApp: string | null;
-    readonly width: number;
-    readonly height: number;
-    readonly marks: number;
-  } | null;
-  readonly stopped: string | null;
-  readonly error: string | null;
-  /** Changes whenever anything shown changes. */
-  readonly key: string;
-}
-
-type ParsedDesktopCall = DesktopCall & { readonly failed: boolean };
+type ParsedDesktopCall = DesktopCall;
 
 const parsedDesktopCalls = new WeakMap<object, ParsedDesktopCall | null>();
-const DESKTOP_LINE_STATUSES = new Set(["done", "failed", "skipped"]);
-
-function desktopNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function parseDesktopCall(
-  tool: "observe" | "act",
-  input: unknown,
-  output: unknown,
-): ParsedDesktopCall {
-  const args = readBotMessageResult(input).data;
-  const result = readBotMessageResult(output);
-  const data = result.failed ? null : result.data;
-  const display = desktopNumber(args?.display) ?? desktopNumber(data?.display) ?? 0;
-  const commands =
-    typeof args?.commands === "string"
-      ? args.commands
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter((line) => line !== "")
-      : [];
-  const reported = Array.isArray(data?.results) ? data.results : [];
-  const lines: Array<DesktopCallLine> = commands.map((line, index) => {
-    const entry = botMessageRecord(reported[index]);
-    const status = entry?.status;
-    const found = botMessageRecord(entry?.found);
-    const fx = desktopNumber(found?.x);
-    const fy = desktopNumber(found?.y);
-    return {
-      line,
-      status:
-        typeof status === "string" && DESKTOP_LINE_STATUSES.has(status)
-          ? (status as DesktopCallLine["status"])
-          : "pending",
-      detail: botMessageString(entry?.detail),
-      seconds: desktopNumber(entry?.seconds),
-      found: fx === null || fy === null ? null : { x: fx, y: fy },
-    };
-  });
-  const screenshot = botMessageRecord(data?.screenshot);
-  const observed =
-    tool === "observe" && data !== null
-      ? {
-          frontApp: botMessageString(data.frontApp),
-          width: desktopNumber(screenshot?.width) ?? 0,
-          height: desktopNumber(screenshot?.height) ?? 0,
-          marks: Array.isArray(data.ink) ? data.ink.length : 0,
-        }
-      : null;
-  const stopped = botMessageString(data?.stopped);
-  const error = result.failed
-    ? (botMessageString(result.data?.message) ??
-      botMessageString(result.data?.error) ??
-      botMessageString(result.data?.reason))
-    : null;
-  return {
-    tool,
-    display,
-    lines,
-    observed,
-    stopped,
-    error,
-    failed: result.failed,
-    key: JSON.stringify([lines, observed, stopped, error]),
-  };
-}
 
 function desktopCallOf(entry: WorkLogEntry): ParsedDesktopCall | null {
   const item = entry.projectedItem?.item ?? entry.structuredPayload;
-  if (item?.type !== "dynamic_tool" || item.toolName == null) return null;
-  const tool = item.toolName.endsWith("desktop_act")
-    ? "act"
-    : item.toolName.endsWith("desktop_observe")
-      ? "observe"
-      : null;
+  if (item?.type !== "dynamic_tool") return null;
+  const tool = desktopToolOf(item.toolName);
   if (tool === null) return null;
   let parsed = parsedDesktopCalls.get(item);
   if (parsed === undefined) {
