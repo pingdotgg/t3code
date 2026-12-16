@@ -153,11 +153,66 @@ it.effect.each([false, true])("batches worker results without losing rows (reade
         assert.equal(narrowRows.length, 10_000);
         assert.deepEqual(narrowRows.at(-1), reader ? [10_000] : { n: 10_000 });
         assert.equal(batches.length, 1);
+        if (!reader) {
+          const [first, empty, last] = yield* sql.batch([narrow, sql`SELECT 1 WHERE 0`, narrow]);
+          assert.deepEqual(first, narrowRows);
+          assert.deepEqual(empty, []);
+          assert.deepEqual(last, narrowRows);
+          const large = "x".repeat(70_000);
+          const lengths = yield* sql.batch([
+            sql`SELECT length(${large}) AS size`,
+            sql`SELECT 1 WHERE 0`,
+            sql`SELECT length(${large + "!"}) AS size`,
+          ]);
+          assert.deepEqual(lengths, [[{ size: 70_000 }], [], [{ size: 70_001 }]]);
+        }
       }).pipe(Effect.ensuring(Effect.sync(() => worker.off("message", record))));
     }).pipe(
       Effect.provide(SqliteClient.layer({ filename, writerWorker: true, readerWorker: true })),
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("stops an interrupted scan and skips a canceled read queued behind it", () =>
+  withReaderClient((sql) =>
+    Effect.gen(function* () {
+      const query = (limit: number) => sql`
+        WITH RECURSIVE sequence(n) AS (
+          SELECT 1 FROM entries WHERE name = 'first'
+          UNION ALL SELECT n + 1 FROM sequence WHERE n < ${limit}
+        ) SELECT n FROM sequence
+      `;
+      const reads = Effect.gen(function* () {
+        const worker = startedWorkers.at(-1)!;
+        const scan = yield* Effect.forkChild(query(65_536), { startImmediately: true });
+        // SQLite raises integer overflow if it takes even the first step of this read.
+        const queued = yield* Effect.forkChild(sql`SELECT abs(-9223372036854775808)`, {
+          startImmediately: true,
+        });
+        const batches: Array<number | "error"> = [];
+        const interrupt = (reply: { rows?: ReadonlyArray<unknown>; more?: boolean }) => {
+          batches.push(reply.rows?.length ?? "error");
+          if (reply.more) {
+            scan.interruptUnsafe();
+            queued.interruptUnsafe();
+          }
+        };
+        // One transaction keeps all three reads on this worker. Cancel before the first acknowledgment.
+        worker.prependListener("message", interrupt);
+        const count = yield* countEntries(sql).pipe(
+          Effect.ensuring(Effect.sync(() => worker.off("message", interrupt))),
+        );
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(scan)));
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(queued)));
+        assert.deepEqual(batches.slice(1), [0, 0, 1]);
+        assert.equal(count, 1);
+      });
+      yield* sql.withTransaction(reads).pipe(SqliteClient.readOnly);
+      yield* sql`INSERT INTO entries VALUES ('second')`;
+      assert.equal(yield* sql.withTransaction(countEntries(sql)).pipe(SqliteClient.readOnly), 2);
+      assert.deepEqual(yield* query(2).pipe(SqliteClient.readOnly), [{ n: 1 }, { n: 2 }]);
+    }),
+  ),
 );
 
 it.effect("coalesces savepoints with queries and preserves nested rollback", () =>
@@ -227,6 +282,43 @@ it.effect("reuses a worker query after an iterator constraint failure", () =>
       const error = yield* insert("first").pipe(Effect.flip);
       assert.equal(error.reason._tag, "UniqueViolation");
       assert.deepEqual(yield* insert("second"), [{ name: "second" }]);
+      const worker = startedWorkers.filter((entry) => !checkpointWorkers.includes(entry)).at(-1)!;
+      using messages = vi.spyOn(worker, "postMessage");
+      const failed = yield* SqliteClient.withAtomicBatches(sql, (batch) =>
+        batch([insert("third"), insert("first")]),
+      ).pipe(Effect.flip);
+      assert.equal(failed.reason._tag, "UniqueViolation");
+      assert.equal(messages.mock.calls.length, 1);
+      assert.deepEqual(
+        yield* SqliteClient.withAtomicBatches(sql, (batch) =>
+          batch([
+            insert("rolled back"),
+            sql`DELETE FROM unique_entries WHERE name = 'rolled back'`,
+          ]),
+        ),
+        [[{ name: "rolled back" }], []],
+      );
+      assert.equal(messages.mock.calls.length, 2);
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const rejected = yield* sql
+            .withTransaction(sql.batch([insert("third"), insert("first")]))
+            .pipe(Effect.flip);
+          assert.equal(rejected.reason._tag, "UniqueViolation");
+          const before = messages.mock.calls.length;
+          const rows = yield* sql.batch([
+            insert("third"),
+            sql`UPDATE unique_entries SET name = 'fourth' WHERE name = 'third'`,
+            sql`SELECT name FROM unique_entries ORDER BY rowid`,
+          ]);
+          assert.equal(messages.mock.calls.length - before, 1);
+          assert.deepEqual(rows, [
+            [{ name: "third" }],
+            [],
+            [{ name: "first" }, { name: "second" }, { name: "fourth" }],
+          ]);
+        }),
+      );
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
