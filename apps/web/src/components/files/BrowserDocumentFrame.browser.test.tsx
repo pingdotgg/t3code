@@ -10,7 +10,6 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { createRef } from "react";
-import { createPortal } from "react-dom";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";

@@ -20,6 +20,7 @@ import {
 } from "react";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
+import { postMessageFrom } from "../files/postMessageFrom";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 type Segments = readonly string[];
@@ -96,36 +97,17 @@ function matchesFor(segments: Segments, query: string, active: number) {
   return { matches, active: selected };
 }
 
-const bridges = new WeakMap<Document, HTMLScriptElement>();
-
-// React portals still execute in the main window. The sandbox accepts a port only
-// from its parent, so run the port transfer in the pop-out's own document.
-function sendPort(frame: HTMLIFrameElement, port: MessagePort) {
-  const doc = frame.ownerDocument;
-  if (doc === document) {
-    frame.contentWindow?.postMessage("t3-thread-find", "*", [port]);
-    return;
-  }
-  let bridge = bridges.get(doc);
-  if (!bridge) {
-    bridge = doc.createElement("script");
-    bridge.textContent = `document.currentScript.addEventListener("connect", ({detail}) => {
-      detail.frame.contentWindow?.postMessage("t3-thread-find", "*", [detail.port]);
-    });`;
-    doc.head.append(bridge);
-    bridge.remove();
-    bridges.set(doc, bridge);
-  }
-  bridge.dispatchEvent(new CustomEvent("connect", { detail: { frame, port } }));
-}
-
 // Only the window we give the port can reply. Its text and geometry are still untrusted.
 function connect(frame: HTMLIFrameElement, receive: (data: Record<string, unknown>) => void) {
   const { port1, port2 } = new MessageChannel();
   port1.onmessage = ({ data }: MessageEvent<unknown>) => {
     if (data && typeof data === "object") receive(data as Record<string, unknown>);
   };
-  sendPort(frame, port2);
+  const page = frame.contentWindow;
+  if (page)
+    postMessageFrom(frame.ownerDocument.defaultView ?? window, page, HTML_RENDER_FIND_PARAM, [
+      port2,
+    ]);
   return port1;
 }
 
