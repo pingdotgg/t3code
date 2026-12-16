@@ -2,38 +2,56 @@ import {
   resolveBotSupervisionLaneState,
   type BotSupervisionLaneState,
 } from "@t3tools/client-runtime/bot-inbox";
-import { scopedProjectKey } from "@t3tools/client-runtime/environment";
-import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+import {
+  buildBotSupervisionPatch,
+  collectBotProjectKeys,
+  filterNonBotProjects,
+  isBotStandaloneProject,
+  isBotSupervisionEligible,
+  isBotThread,
+  isThreadSupervisedByBot,
+  summarizeBotStatus,
+  type BotIndicatorState,
+  type BotStatusSummary,
+  type BotSupervisionThread,
+  type BotSupervisionUpdateDeps,
+  type BotSupervisionUpdateResult,
+  type BotSupervisionUpdates,
+  type LaneContractSummary,
+  type WatchdogTone,
+} from "@t3tools/client-runtime/bot";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import {
-  isListedThreadLineage,
   type BotSupervisionLaneSummary,
   type EnvironmentId,
   type ServerSettings,
-  type ThreadId,
 } from "@t3tools/contracts";
+
+export {
+  buildBotSupervisionPatch,
+  collectBotProjectKeys,
+  filterNonBotProjects,
+  isBotStandaloneProject,
+  isBotSupervisionEligible,
+  isBotThread,
+  isThreadSupervisedByBot,
+  summarizeBotStatus,
+  type BotIndicatorState,
+  type BotStatusSummary,
+  type BotSupervisionThread,
+  type BotSupervisionUpdateDeps,
+  type BotSupervisionUpdateResult,
+  type BotSupervisionUpdates,
+  type LaneContractSummary,
+  type WatchdogTone,
+};
 
 export interface BotEnvironmentTarget {
   readonly environmentId: EnvironmentId;
   readonly settings: ServerSettings;
 }
-
-export interface BotStatusSummary {
-  readonly botThread: EnvironmentThreadShell | null;
-  readonly botNeedsInput: boolean;
-  readonly botWorking: boolean;
-  readonly pendingSupervisedCount: number;
-  readonly workingSupervisedCount: number;
-}
-
-export type BotIndicatorState = "idle" | "working" | "attention";
-
-const LEGACY_BOT_WORKSPACE_ROOT_PATTERN = /(?:^|[/\\])bot[/\\]?$/i;
 
 export function listBotTargets(input: {
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
@@ -75,206 +93,6 @@ export function resolveBotTarget(input: {
     if (candidate !== null) return candidate;
   }
   return null;
-}
-
-export function isBotThread(
-  thread: Pick<EnvironmentThreadShell, "environmentId" | "id" | "archivedAt">,
-  serverConfigs: ReadonlyMap<EnvironmentId, { readonly settings: ServerSettings }>,
-): boolean {
-  if (thread.archivedAt !== null) return false;
-  const settings = serverConfigs.get(thread.environmentId)?.settings;
-  // A stored Bot thread or the internal `bot:` namespace stays hidden after Bot is turned off,
-  // so leftover sessions cannot leak into the ordinary thread list.
-  return settings?.botThreadId === thread.id || thread.id.startsWith("bot:");
-}
-
-export function collectBotProjectKeys(
-  threads: readonly Pick<
-    EnvironmentThreadShell,
-    "environmentId" | "id" | "projectId" | "archivedAt"
-  >[],
-  serverConfigs: ReadonlyMap<EnvironmentId, { readonly settings: ServerSettings }>,
-): ReadonlySet<string> {
-  const keys = new Set<string>();
-  for (const thread of threads) {
-    if (isBotThread(thread, serverConfigs)) {
-      keys.add(
-        scopedProjectKey({ environmentId: thread.environmentId, projectId: thread.projectId }),
-      );
-    }
-  }
-  return keys;
-}
-
-export function isBotStandaloneProject(
-  project: Pick<EnvironmentProject, "environmentId" | "id" | "title" | "workspaceRoot"> & {
-    readonly isScratch?: boolean;
-  },
-  botProjectKeys: ReadonlySet<string>,
-  nonBotProjectKeys?: ReadonlySet<string>,
-): boolean {
-  const key = scopedProjectKey({ environmentId: project.environmentId, projectId: project.id });
-  // Bot shares the "No project" scratch container; it only disappears when Bot is the sole
-  // resident and no ordinary thread keeps it alive.
-  if (project.isScratch === true) {
-    return botProjectKeys.has(key) && !(nonBotProjectKeys?.has(key) ?? false);
-  }
-  if (botProjectKeys.has(key) && !(nonBotProjectKeys?.has(key) ?? false)) {
-    return true;
-  }
-  // A renamed fallback keeps its `.t3/bot` workspace root; the title no longer names it.
-  return (
-    LEGACY_BOT_WORKSPACE_ROOT_PATTERN.test(project.workspaceRoot) &&
-    !(nonBotProjectKeys?.has(key) ?? false)
-  );
-}
-
-export function filterNonBotProjects<
-  P extends Pick<EnvironmentProject, "environmentId" | "id" | "title" | "workspaceRoot"> & {
-    readonly isScratch?: boolean;
-  },
->(
-  projects: readonly P[],
-  threads: readonly Pick<
-    EnvironmentThreadShell,
-    "environmentId" | "id" | "projectId" | "archivedAt"
-  >[],
-  serverConfigs: ReadonlyMap<EnvironmentId, { readonly settings: ServerSettings }>,
-): P[] {
-  const botProjectKeys = collectBotProjectKeys(threads, serverConfigs);
-  const nonBotProjectKeys = new Set<string>();
-  for (const thread of threads) {
-    if (thread.archivedAt === null && !isBotThread(thread, serverConfigs)) {
-      nonBotProjectKeys.add(
-        scopedProjectKey({ environmentId: thread.environmentId, projectId: thread.projectId }),
-      );
-    }
-  }
-  return projects.filter((project) => {
-    const key = scopedProjectKey({ environmentId: project.environmentId, projectId: project.id });
-    if (nonBotProjectKeys.has(key)) return true;
-    return !isBotStandaloneProject(project, botProjectKeys, nonBotProjectKeys);
-  });
-}
-
-/**
- * The fields that decide whether a thread can be handed to the Bot at all. Draft threads are not
- * `EnvironmentThreadShell`s, so callers must also require a server-backed thread.
- */
-export type BotSupervisionThread = Pick<
-  EnvironmentThreadShell,
-  "id" | "archivedAt" | "lineage" | "handoff" | "settledOverride" | "settledAt"
->;
-
-/** A settled thread has ended its work; supervision would never observe anything again. */
-function isSettledThread(
-  thread: Pick<EnvironmentThreadShell, "settledOverride" | "settledAt">,
-): boolean {
-  return (
-    thread.settledOverride === "settled" ||
-    (thread.settledOverride !== "active" && thread.settledAt !== null)
-  );
-}
-
-/**
- * Structural Bot supervision eligibility, independent of the target environment's Bot switch.
- * Used by the drop target so a Bot dragged in from another environment still shows its mismatch
- * or read-only state instead of silently disappearing, and by the action menus.
- */
-function isBotSupervisionThreadEligible(thread: BotSupervisionThread): boolean {
-  // Leftover `bot:` sessions do not belong to the ordinary thread list.
-  if (thread.id.startsWith("bot:")) return false;
-  return (
-    thread.archivedAt === null &&
-    isListedThreadLineage(thread.lineage) &&
-    !threadHandoffClosesComposer(thread.handoff) &&
-    !isSettledThread(thread)
-  );
-}
-
-export function isBotSupervisionEligible(
-  thread: BotSupervisionThread,
-  settings: Pick<ServerSettings, "botEnabled" | "botThreadId">,
-): boolean {
-  return (
-    settings.botEnabled === true &&
-    settings.botThreadId !== thread.id &&
-    isBotSupervisionThreadEligible(thread)
-  );
-}
-
-export function isThreadSupervisedByBot(
-  threadId: ThreadId,
-  settings: Pick<
-    ServerSettings,
-    "botGlobalSupervision" | "botExcludedThreadIds" | "botWatchedThreadIds"
-  >,
-): boolean {
-  if (settings.botExcludedThreadIds.includes(threadId)) return false;
-  return settings.botGlobalSupervision || settings.botWatchedThreadIds.includes(threadId);
-}
-
-export function buildBotSupervisionPatch(
-  settings: Pick<
-    ServerSettings,
-    "botGlobalSupervision" | "botExcludedThreadIds" | "botWatchedThreadIds"
-  >,
-  threadId: ThreadId,
-  action: "pause" | "resume",
-): Pick<ServerSettings, "botExcludedThreadIds" | "botWatchedThreadIds"> {
-  if (action === "pause") {
-    const botWatchedThreadIds = settings.botWatchedThreadIds.filter((id) => id !== threadId);
-    const botExcludedThreadIds = settings.botExcludedThreadIds.includes(threadId)
-      ? [...settings.botExcludedThreadIds]
-      : [...settings.botExcludedThreadIds, threadId];
-    return { botExcludedThreadIds, botWatchedThreadIds };
-  }
-  const botExcludedThreadIds = settings.botExcludedThreadIds.filter((id) => id !== threadId);
-  const botWatchedThreadIds =
-    !settings.botGlobalSupervision && !settings.botWatchedThreadIds.includes(threadId)
-      ? [...settings.botWatchedThreadIds, threadId]
-      : [...settings.botWatchedThreadIds];
-  return { botExcludedThreadIds, botWatchedThreadIds };
-}
-
-export function summarizeBotStatus(input: {
-  readonly environmentId: EnvironmentId;
-  readonly settings: ServerSettings;
-  readonly threads: readonly EnvironmentThreadShell[];
-}): BotStatusSummary {
-  const { environmentId, settings, threads } = input;
-  let botThread: EnvironmentThreadShell | null = null;
-  let pendingSupervisedCount = 0;
-  let workingSupervisedCount = 0;
-
-  for (const thread of threads) {
-    if (thread.environmentId !== environmentId || thread.archivedAt !== null) continue;
-    if (settings.botThreadId !== null && thread.id === settings.botThreadId) {
-      botThread = thread;
-      continue;
-    }
-    if (
-      !isBotSupervisionEligible(thread, settings) ||
-      !isThreadSupervisedByBot(thread.id, settings)
-    ) {
-      continue;
-    }
-    if (thread.hasPendingApprovals || thread.hasPendingUserInput) {
-      pendingSupervisedCount += 1;
-    } else if (isThreadWorking(thread)) {
-      workingSupervisedCount += 1;
-    }
-  }
-
-  return {
-    botThread,
-    botNeedsInput: Boolean(
-      botThread && (botThread.hasPendingApprovals || botThread.hasPendingUserInput),
-    ),
-    botWorking: Boolean(botThread && isThreadWorking(botThread)),
-    pendingSupervisedCount,
-    workingSupervisedCount,
-  };
 }
 
 export interface BotSupervisedThreadsView {
@@ -342,7 +160,7 @@ export function resolveBotIndicatorState(status: BotStatusSummary): BotIndicator
   return "idle";
 }
 
-export const BOT_LANE_DOT_CLASS: Readonly<Record<BotSupervisionLaneState, string>> = {
+const BOT_LANE_DOT_CLASS: Readonly<Record<BotSupervisionLaneState, string>> = {
   failed: "bg-destructive",
   attention: "bg-warning",
   running: "bg-success",

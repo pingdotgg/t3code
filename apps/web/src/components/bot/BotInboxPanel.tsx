@@ -415,7 +415,7 @@ function CompactDecisionCard({
         ) : null}
         {showOpenLane && !showOpenThread ? (
           <Button size="xs" variant="outline" onClick={() => onOpenLane(laneThreadId)}>
-            {gt`Open lane`}
+            {gt`Open supervision`}
           </Button>
         ) : null}
         {canDismissItem ? (
@@ -453,7 +453,7 @@ function CompactDecisionCard({
                         void inbox.runTriageAction(item, "start_lane", projectOverride)
                       }
                     >
-                      {gt`Start new lane`}
+                      {gt`Start new thread`}
                     </MenuItem>
                   ) : null}
                   <MenuItem
@@ -466,7 +466,7 @@ function CompactDecisionCard({
                     disabled={anyBusy}
                     onClick={() => void inbox.runTriageAction(item, "add_todo", projectOverride)}
                   >
-                    {gt`Add to Todo`}
+                    {gt`Save to To do`}
                   </MenuItem>
                   <MenuItem
                     disabled={anyBusy}
@@ -482,7 +482,7 @@ function CompactDecisionCard({
                 </MenuItem>
               ) : null}
               {showOpenThread && showOpenLane ? (
-                <MenuItem onClick={() => onOpenLane(laneThreadId)}>{gt`Open lane`}</MenuItem>
+                <MenuItem onClick={() => onOpenLane(laneThreadId)}>{gt`Open supervision`}</MenuItem>
               ) : null}
             </MenuPopup>
           </Menu>
@@ -712,7 +712,7 @@ export function BotInboxPanel({
               <div className="flex flex-col gap-1.5">
                 <BucketHeader
                   dot={<span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />}
-                  label={gt`Needs you`}
+                  label={gt`Needs your call`}
                   count={needsYou.length}
                   expanded={needsYouExpanded}
                   onToggle={() => setNeedsYouExpanded((value) => !value)}
@@ -828,7 +828,7 @@ export function BotInboxPanel({
                           >
                             {todo.title}
                           </span>
-                          <span className="truncate text-2xs text-muted-foreground">{gt`Todo`}</span>
+                          <span className="truncate text-2xs text-muted-foreground">{gt`To do`}</span>
                         </button>
                       ))}
                     {activeWorkCount > MAX_ACTIVE_WORK_ROWS ? (

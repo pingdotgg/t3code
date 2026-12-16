@@ -345,6 +345,46 @@ it("shows Done for closed deliveries and Archived for archived items in the clos
   }
 });
 
+it("reopens an archived todo from the Closed & archived section", async () => {
+  const now = "2099-01-01T00:00:00.000Z";
+  resetLedgerState([
+    {
+      id: WorkItemId.make("archived-todo"),
+      projectId: PROJECT,
+      title: "Archived todo",
+      description: "",
+      specRevision: 1,
+      version: 3,
+      status: "todo",
+      priority: "P2",
+      archived: true,
+      createdAt: now,
+      updatedAt: now,
+      executionCount: 0,
+      activeExecutionCount: 0,
+    },
+  ]);
+  queryState.permissions.canCreate = true;
+  queryState.commands.mutateWorkItem = vi.fn(async () => ({
+    _tag: "Success" as const,
+    value: { item: {} },
+  }));
+  await using _screen = await renderLedger({});
+
+  await userEvent.click(page.getByRole("button", { name: /Closed & archived/ }));
+  await userEvent.click(page.getByRole("button", { name: "Reopen" }));
+  expect(queryState.commands.mutateWorkItem).toHaveBeenCalledWith({
+    environmentId: ENV,
+    input: expect.objectContaining({
+      type: "archive",
+      id: "archived-todo",
+      expectedVersion: 3,
+      archived: false,
+    }),
+  });
+  expect(queryState.refresh).toHaveBeenCalledTimes(1);
+});
+
 function deliveryItem(input: {
   readonly id: string;
   readonly provider: "meituan" | "github";

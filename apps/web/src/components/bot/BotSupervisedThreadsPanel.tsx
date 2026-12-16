@@ -96,7 +96,7 @@ const HEALTH_LABELS: Readonly<Record<BotWatchdogHealthStatus, string | Msg>> = {
   degraded: msg`Degraded`,
   stalled: msg`Stalled`,
   awaiting_confirmation: msg`Needs confirmation`,
-  circuit_open: msg`Circuit open`,
+  circuit_open: msg`Auto-retry paused`,
   muted: msg({ context: "watchdog target muted state" })`Muted`,
 };
 
@@ -536,7 +536,9 @@ export function BotSupervisedThreadsPanel({
             <span data-privacy="title" className="block font-medium">
               {botName}
             </span>
-            <span className="block text-muted-foreground">{gt`Bot self-check`}</span>
+            <span className="block text-muted-foreground">
+              {gt`${{ name: botName }} self-check`}
+            </span>
             <span className="block text-muted-foreground">{gt`Watchdog`}</span>
           </TooltipPopup>
         </Tooltip>

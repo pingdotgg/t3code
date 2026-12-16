@@ -14,6 +14,7 @@ import {
 import {
   CommandId,
   IssueTrackerKind,
+  effectiveBotName,
   isMeituanServiceEnabled,
   type EnvironmentId,
   type IssueProvider,
@@ -140,6 +141,7 @@ export function BotLedgerView({
   const projects = useProjects();
   const threadShells = useQuietThreadShells();
   const serverConfigs = useServerConfigs();
+  const botName = effectiveBotName(serverConfigs.get(environmentId)?.settings.botName);
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const { environments: allEnvironments } = useEnvironments();
   const narrow = useMediaQuery("max-sm");
@@ -599,6 +601,29 @@ export function BotLedgerView({
       });
   };
 
+  const reopenTodo = async (item: WorkItemSummary) => {
+    if (!canCreate || busyId !== null) return;
+    setBusyId(`${item.id}:reopen`);
+    const result = await mutateWorkItem({
+      environmentId,
+      input: {
+        type: "archive",
+        commandId: CommandId.make(randomUUID()),
+        id: item.id as WorkItemId,
+        expectedVersion: item.version,
+        archived: false,
+      },
+    });
+    setBusyId(null);
+    if (result._tag === "Success") workItemsQuery.refresh();
+    else if (!isAtomCommandInterrupted(result))
+      toastManager.add({
+        type: "error",
+        title: gt`Could not reopen the todo`,
+        description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+      });
+  };
+
   const handOffWorkItem = (item: WorkItemSummary) => {
     const projectTitle = projects.find(
       (project) => project.environmentId === environmentId && project.id === item.projectId,
@@ -739,6 +764,8 @@ export function BotLedgerView({
               onTodoTitle={setTodoTitle}
               onCreateTodo={() => void createTodo()}
               onArchiveTodo={(item) => void archiveTodo(item)}
+              onReopenTodo={(item) => void reopenTodo(item)}
+              botName={botName}
               onHandOff={(item) => handOffWorkItem(item)}
               onOpen={openWorkItem}
               onOpenIssue={openDeliveryIssue}
@@ -1040,7 +1067,7 @@ function DeliveryRow({
         <button
           type="button"
           onClick={onOpen}
-          className="flex min-w-0 flex-1 items-center gap-x-2 text-left"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-x-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span className="shrink-0 rounded-full bg-secondary px-1.5 text-2xs text-muted-foreground">
             {track === "meituan" ? gt`ONES` : gt`GitHub`}
@@ -1136,6 +1163,7 @@ function TodoRow({
   busy,
   archiving,
   canArchive,
+  botName,
   onOpen,
   onHandOff,
   onArchive,
@@ -1145,6 +1173,7 @@ function TodoRow({
   readonly busy: boolean;
   readonly archiving: boolean;
   readonly canArchive: boolean;
+  readonly botName: string;
   readonly onOpen: () => void;
   readonly onHandOff: () => void;
   readonly onArchive: () => void;
@@ -1156,7 +1185,7 @@ function TodoRow({
       <button
         type="button"
         onClick={onOpen}
-        className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-left"
+        className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <span data-privacy="title" className="min-w-0 flex-1 truncate text-xs font-medium">
           {item.title}
@@ -1169,7 +1198,7 @@ function TodoRow({
       <div className="flex shrink-0 items-center gap-1">
         <Button size="xs" variant="ghost" disabled={busy} onClick={onHandOff}>
           <BotIcon aria-hidden strokeWidth={1.5} />
-          {gt`Hand to Bot`}
+          {gt`Hand to ${{ name: botName }}`}
         </Button>
         {canArchive ? (
           <Button
@@ -1197,6 +1226,7 @@ function LedgerBody({
   canCreate,
   busyId,
   showClosed,
+  botName,
   projects,
   canConfirmScope,
   canRefreshDelivery,
@@ -1207,6 +1237,7 @@ function LedgerBody({
   onTodoTitle,
   onCreateTodo,
   onArchiveTodo,
+  onReopenTodo,
   onHandOff,
   onOpen,
   onOpenIssue,
@@ -1226,6 +1257,7 @@ function LedgerBody({
   readonly canCreate: boolean;
   readonly busyId: string | null;
   readonly showClosed: boolean;
+  readonly botName: string;
   readonly projects: ReadonlyArray<{
     readonly environmentId: string;
     readonly id: string;
@@ -1240,6 +1272,7 @@ function LedgerBody({
   readonly onTodoTitle: (title: string) => void;
   readonly onCreateTodo: () => void;
   readonly onArchiveTodo: (item: WorkItemSummary) => void;
+  readonly onReopenTodo: (item: WorkItemSummary) => void;
   readonly onHandOff: (item: WorkItemSummary) => void;
   readonly onOpen: (item: WorkItemSummary) => void;
   readonly onOpenIssue: (delivery: BotLedgerDelivery) => void;
@@ -1308,7 +1341,7 @@ function LedgerBody({
               event.preventDefault();
               onCreateTodo();
             }}
-            className="min-w-48 flex-1"
+            className="min-w-32 flex-1"
           />
           {environmentProjects.length > 1 ? (
             <div className="w-36 shrink-0 sm:w-40">
@@ -1362,6 +1395,7 @@ function LedgerBody({
                 busy={busyId !== null}
                 archiving={busyId === `${item.id}:archive`}
                 canArchive={canCreate}
+                botName={botName}
                 onOpen={() => onOpen(item)}
                 onHandOff={() => onHandOff(item)}
                 onArchive={() => onArchiveTodo(item)}
@@ -1390,28 +1424,42 @@ function LedgerBody({
             <p className="py-1 text-2xs text-muted-foreground">{gt`Nothing closed yet.`}</p>
           ) : (
             <div className="flex flex-col">
-              {closedItems.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center gap-2 border-b border-border/60 py-1.5 last:border-b-0"
-                >
-                  <button
-                    type="button"
-                    onClick={() => onOpen(item)}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              {closedItems.map((item) => {
+                const isTodo = item.issue === undefined && item.deliverySummary === undefined;
+                return (
+                  <div
+                    key={item.id}
+                    className="flex min-w-0 items-center gap-2 border-b border-border/60 py-1.5 last:border-b-0"
                   >
-                    <span data-privacy="title" className="min-w-0 flex-1 truncate text-xs">
-                      {item.title}
-                    </span>
-                    <span className="shrink-0 text-2xs text-muted-foreground">
-                      {item.issue ? `#${item.issue.id}` : projectTitle(item.projectId)}
-                    </span>
-                    <span className="shrink-0 rounded-full border border-border/60 px-1.5 text-2xs text-muted-foreground">
-                      {m(LEDGER_STATUS_LABELS[botLedgerItemDisplayStatus(item)])}
-                    </span>
-                  </button>
-                </div>
-              ))}
+                    <button
+                      type="button"
+                      onClick={() => onOpen(item)}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    >
+                      <span data-privacy="title" className="min-w-0 flex-1 truncate text-xs">
+                        {item.title}
+                      </span>
+                      <span className="shrink-0 text-2xs text-muted-foreground">
+                        {item.issue ? `#${item.issue.id}` : projectTitle(item.projectId)}
+                      </span>
+                      <span className="shrink-0 rounded-full border border-border/60 px-1.5 text-2xs text-muted-foreground">
+                        {m(LEDGER_STATUS_LABELS[botLedgerItemDisplayStatus(item)])}
+                      </span>
+                    </button>
+                    {isTodo ? (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={busyId !== null || !canCreate}
+                        onClick={() => onReopenTodo(item)}
+                      >
+                        {busyId === `${item.id}:reopen` ? <Spinner size="xs" /> : null}
+                        {gt`Reopen`}
+                      </Button>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
           )
         ) : null}

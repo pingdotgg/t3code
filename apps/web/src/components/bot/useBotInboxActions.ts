@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  formatBotInboxPrimaryActionLabel,
+  formatBotInboxSettledActionLabel,
   formatBotInboxSubject,
   partitionBotRouterInboxItems,
   resolveBotHeaderBadgeState,
@@ -17,12 +19,15 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthOrchestrationOperateScope,
   CommandId,
   type BotRouterInboxItem,
   type BotRouterOverviewSnapshot,
   type BotRouterTriageAction,
   type EnvironmentId,
   type ProjectId,
+  type ProviderApprovalDecision,
+  type ProviderUserInputAnswers,
   type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -32,6 +37,8 @@ import { useRef, useState } from "react";
 import { queueBotHandoff } from "../../lib/botHandoff";
 import { randomUUID } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
+import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -61,70 +68,6 @@ const MAX_SETTLED_RECEIPTS = 20;
 interface ReceiptState {
   readonly environmentId: EnvironmentId;
   readonly receipts: ReadonlyArray<BotSettledReceipt>;
-}
-
-function primaryActionLabel(
-  kind: BotInboxPrimaryActionKind,
-  item: BotRouterInboxItem,
-  gt: ReturnType<typeof useGT>,
-): string {
-  switch (kind) {
-    case "reset_circuit":
-      return gt`Reset circuit`;
-    case "recover_now":
-      return gt`Confirm recovery`;
-    case "confirm_scope":
-      return gt`Confirm scope`;
-    case "create_mcm":
-      return item.delivery?.activeMcmThreadId !== undefined ? gt`Open MCM session` : gt`Create MCM`;
-    case "refresh_delivery":
-      return gt`Refresh delivery`;
-    case "confirm_create":
-      return gt`Confirm create`;
-    case "continue_thread":
-      return gt({
-        context: "continue a triaged issue in an existing active coding thread",
-      })`Continue thread`;
-    case "start_lane":
-      return gt({ context: "start a coding thread for a triaged issue" })`Start lane`;
-    case "clarify":
-      return gt`Clarify`;
-    case "add_todo":
-      return gt`Add to Todo`;
-    case "ignore":
-      return gt`Ignore`;
-  }
-}
-
-function settledActionLabel(kind: BotInboxActionKind, gt: ReturnType<typeof useGT>): string {
-  switch (kind) {
-    case "reset_circuit":
-      return gt`Reset circuit`;
-    case "recover_now":
-      return gt`Confirmed recovery`;
-    case "confirm_scope":
-      return gt`Confirmed scope`;
-    case "create_mcm":
-      return gt`Started MCM plan`;
-    case "skip_release":
-      return gt`Skipped release`;
-    case "refresh_delivery":
-      return gt`Refreshed delivery`;
-    case "confirm_create":
-      return gt`Created issue`;
-    case "continue_thread":
-      return gt`Continued in thread`;
-    case "start_lane":
-      return gt`Started lane`;
-    case "clarify":
-      return gt`Clarification queued`;
-    case "add_todo":
-      return gt`Added to the Todo list`;
-    case "ignore":
-      return gt`Ignored`;
-    case "dismiss":
-      return gt`Dismissed`;
-  }
 }
 
 /**
@@ -166,6 +109,10 @@ export function useBotInboxActions({
   const canActOnTriage = useAtomValue(
     serverEnvironment.botRouterActOnTriage.permissionAtom(environmentId),
   );
+  const canRespondToRuntimeRequest = useEnvironmentScope(
+    environmentId,
+    AuthOrchestrationOperateScope,
+  );
 
   const runAction = useAtomCommand(serverEnvironment.botWatchdogAction, { reportFailure: false });
   const dismissItem = useAtomCommand(serverEnvironment.botRouterDismissInboxItem, {
@@ -187,6 +134,12 @@ export function useBotInboxActions({
     reportFailure: false,
   });
   const actOnTriage = useAtomCommand(serverEnvironment.botRouterActOnTriage, {
+    reportFailure: false,
+  });
+  const respondToApproval = useAtomCommand(threadEnvironment.respondToApproval, {
+    reportFailure: false,
+  });
+  const respondToUserInput = useAtomCommand(threadEnvironment.respondToUserInput, {
     reportFailure: false,
   });
 
@@ -233,7 +186,7 @@ export function useBotInboxActions({
     const receipt: BotSettledReceipt = {
       id: randomUUID(),
       itemId: item.id,
-      actionLabel: settledActionLabel(kind, gt),
+      actionLabel: formatBotInboxSettledActionLabel(kind, m),
       subject: formatBotInboxSubject(item),
       settledAt: Date.now(),
     };
@@ -280,6 +233,115 @@ export function useBotInboxActions({
         stackedThreadToast({
           type: "error",
           title: gt`Watchdog action failed`,
+          description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+        }),
+      );
+    }
+  };
+
+  const respondApprovalDecision = async (
+    item: BotRouterInboxItem,
+    decision: ProviderApprovalDecision,
+    actionKind: "approve" | "decline",
+  ) => {
+    const approval = item.approval;
+    const requestThreadId = item.requestThreadId ?? item.targetThreadId;
+    if (
+      !canRespondToRuntimeRequest ||
+      approval === undefined ||
+      requestThreadId === null ||
+      !begin(item.id, actionKind)
+    ) {
+      return;
+    }
+    const result = await respondToApproval({
+      environmentId,
+      input: {
+        threadId: requestThreadId,
+        requestId: approval.requestId,
+        decision,
+      },
+    });
+    end(item.id);
+    if (result._tag === "Success") {
+      recordReceipt(item, actionKind);
+      onRefresh();
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not respond to the approval`,
+          description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+        }),
+      );
+    }
+  };
+
+  const approve = async (item: BotRouterInboxItem, decision: ProviderApprovalDecision = "accept") =>
+    respondApprovalDecision(item, decision, "approve");
+
+  const decline = async (item: BotRouterInboxItem) =>
+    respondApprovalDecision(item, "decline", "decline");
+
+  const answerUserInput = async (item: BotRouterInboxItem, answers: ProviderUserInputAnswers) => {
+    const userInput = item.userInput;
+    const requestThreadId = item.requestThreadId ?? item.targetThreadId;
+    if (
+      !canRespondToRuntimeRequest ||
+      userInput === undefined ||
+      requestThreadId === null ||
+      !begin(item.id, "answer_user_input")
+    ) {
+      return;
+    }
+    const result = await respondToUserInput({
+      environmentId,
+      input: {
+        threadId: requestThreadId,
+        requestId: userInput.requestId,
+        answers,
+      },
+    });
+    end(item.id);
+    if (result._tag === "Success") {
+      recordReceipt(item, "answer_user_input");
+      onRefresh();
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not answer the question`,
+          description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+        }),
+      );
+    }
+  };
+
+  const muteThread = async (item: BotRouterInboxItem, minutes = 60) => {
+    if (!canAct || item.targetThreadId === null || !begin(item.id, "mute_1h")) return;
+    const result = await runAction({
+      environmentId,
+      input: {
+        threadId: item.targetThreadId,
+        action: "mute",
+        durationMinutes: minutes,
+      },
+    });
+    end(item.id);
+    if (result._tag === "Success") {
+      recordReceipt(item, "mute_1h");
+      onRefresh();
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not mute supervision`,
           description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
         }),
       );
@@ -720,6 +782,7 @@ export function useBotInboxActions({
     canSkipRelease,
     canConfirmIssueCreate,
     canActOnTriage,
+    canRespondToRuntimeRequest,
   };
 
   /** The one primary decision a card offers; `null` when the reader can only open or dismiss. */
@@ -738,6 +801,9 @@ export function useBotInboxActions({
     const activeKind = busyByItemId[item.id];
     const run = () => {
       switch (kind) {
+        case "approve":
+          void approve(item);
+          return;
         case "reset_circuit":
           void performWatchdogAction(item, "reset_circuit");
           return;
@@ -781,7 +847,7 @@ export function useBotInboxActions({
     };
     return {
       kind,
-      label: primaryActionLabel(kind, item, gt),
+      label: formatBotInboxPrimaryActionLabel(kind, item, m),
       busy: activeKind === kind,
       disabled: activeKind !== undefined,
       run,
@@ -805,6 +871,10 @@ export function useBotInboxActions({
     clearingAllUpdates,
     permissions,
     performWatchdogAction,
+    approve,
+    decline,
+    answerUserInput,
+    muteThread,
     dismiss,
     dismissGroup,
     dismissAllUpdates,

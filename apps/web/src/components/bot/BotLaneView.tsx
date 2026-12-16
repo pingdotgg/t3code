@@ -120,7 +120,7 @@ export function BotLaneView({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Could not start supervision lane`,
+          title: gt`Could not start supervision`,
           description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
         }),
       );
@@ -208,6 +208,7 @@ export function BotLaneView({
         threadId={activeLaneThreadId}
         routeKind="server"
         botPage
+        hideLegacyBotDetails
         botHeaderAddon={headerAddon}
         botSubHeader={contractBar}
       />
@@ -224,13 +225,13 @@ export function BotLaneView({
           {gt`Open thread`}
         </Button>
         <span className="min-w-0 truncate text-xs text-muted-foreground">
-          {gt`This supervision lane has not started yet.`}
+          {gt`This supervision session has not started yet.`}
         </span>
       </div>
       <div className="flex flex-1 items-center justify-center px-6">
         <div className="w-full max-w-lg">
           <p className="text-sm text-foreground">
-            {gt`Give the lane its first instruction to open a clean single-thread timeline bound to this task.`}
+            {gt`Give supervision its first instruction to open a clean single-thread timeline bound to this task.`}
           </p>
           {errorMessage !== null ? (
             <p className="mt-2 text-sm text-destructive-foreground">{errorMessage}</p>
@@ -238,7 +239,7 @@ export function BotLaneView({
           <div className="mt-4 flex items-center gap-2">
             <Input
               value={draft}
-              placeholder={gt`First instruction for the lane…`}
+              placeholder={gt`First instruction for supervision…`}
               aria-label={gt`First instruction`}
               disabled={busy || !canEnsure}
               onChange={(event) => setDraft(event.target.value)}
@@ -251,12 +252,12 @@ export function BotLaneView({
             />
             <Button size="sm" disabled={busy || !canEnsure} onClick={() => void startLane()}>
               {busy ? <Spinner size="xs" /> : null}
-              {gt`Start lane`}
+              {gt`Start supervision`}
             </Button>
           </div>
           {!canEnsure ? (
             <p className="mt-2 text-2xs text-muted-foreground">
-              {gt`This connection cannot start a supervision lane.`}
+              {gt`This connection cannot start supervision.`}
             </p>
           ) : null}
         </div>

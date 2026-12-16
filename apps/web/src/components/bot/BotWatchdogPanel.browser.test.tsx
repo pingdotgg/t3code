@@ -74,8 +74,8 @@ it("resets the circuit, mutes, and force-recovers a stuck target", async () => {
   setupTarget({});
   await using _screen = await render(<BotWatchdogPanel environmentId={ENV} />);
 
-  await page.getByRole("button", { name: "Reset circuit" }).click();
-  await page.getByRole("button", { name: "Mute" }).click();
+  await page.getByRole("button", { name: "Resume & retry" }).click();
+  await page.getByRole("button", { name: "Mute 1h" }).click();
   await page.getByRole("button", { name: "Confirm recovery" }).click();
   await page.getByRole("button", { name: /Force recovery/ }).click();
 
@@ -132,7 +132,7 @@ it("counts the Bot self-check target toward attention and circuits", async () =>
   await using _screen = await render(<BotWatchdogPanel environmentId={ENV} />);
 
   await expect.element(page.getByText("2 need attention")).toBeVisible();
-  await expect.element(page.getByText("1 circuit open")).toBeVisible();
+  await expect.element(page.getByText("1 auto-retry paused")).toBeVisible();
 });
 
 it("uses singular wording for one attention target and one open circuit", async () => {
@@ -140,7 +140,7 @@ it("uses singular wording for one attention target and one open circuit", async 
   await using _screen = await render(<BotWatchdogPanel environmentId={ENV} />);
 
   await expect.element(page.getByText("1 needs attention")).toBeVisible();
-  await expect.element(page.getByText("1 circuit open")).toBeVisible();
+  await expect.element(page.getByText("1 auto-retry paused")).toBeVisible();
 });
 
 it("pluralizes attention and circuit counts above one", async () => {
@@ -156,7 +156,7 @@ it("pluralizes attention and circuit counts above one", async () => {
   await using _screen = await render(<BotWatchdogPanel environmentId={ENV} />);
 
   await expect.element(page.getByText("2 need attention")).toBeVisible();
-  await expect.element(page.getByText("2 circuits open")).toBeVisible();
+  await expect.element(page.getByText("2 auto-retry paused")).toBeVisible();
 });
 
 it("shows the newest watchdog actions first", async () => {
@@ -223,6 +223,36 @@ it("localizes raw watchdog enums instead of printing them", async () => {
   expect(page.getByText("silent_stall").query()).toBeNull();
 });
 
+it("tucks probe intervals and fingerprints behind Diagnostics", async () => {
+  setupTarget({
+    lastErrorFingerprint: "fp:123",
+  });
+  state.snapshot = {
+    ...(state.snapshot as Record<string, unknown>),
+    logs: [
+      {
+        id: "log",
+        at: "2026-01-02T00:00:00Z",
+        threadId: TARGET,
+        targetKind: "supervised_thread",
+        action: "probe",
+        faultKind: null,
+        fingerprint: "fp:123",
+        message: "probe failed",
+      },
+    ],
+  };
+  await using _screen = await render(<BotWatchdogPanel environmentId={ENV} />);
+  await page.getByRole("button", { name: /Recent watchdog actions/ }).click();
+
+  expect(page.getByText(/Tier-1 probes every/).query()).toBeNull();
+  expect(page.getByText("fp:123").query()).toBeNull();
+
+  await page.getByRole("button", { name: "Diagnostics" }).click();
+  await expect.element(page.getByText(/Tier-1 probes every 45s/)).toBeVisible();
+  await expect.element(page.getByText("fp:123")).toBeVisible();
+});
+
 it("notifies the parent after a successful action so the Router inbox refreshes", async () => {
   setupTarget({ circuitState: "closed", healthStatus: "healthy" });
   const onMutated = vi.fn();
@@ -230,7 +260,7 @@ it("notifies the parent after a successful action so the Router inbox refreshes"
     <BotWatchdogPanel environmentId={ENV} onMutated={onMutated} />,
   );
 
-  await page.getByRole("button", { name: "Mute" }).click();
+  await page.getByRole("button", { name: "Mute 1h" }).click();
 
   expect(onMutated).toHaveBeenCalledTimes(1);
 });
