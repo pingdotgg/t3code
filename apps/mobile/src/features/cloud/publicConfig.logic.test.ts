@@ -1,14 +1,6 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
-import { resolveCloudPublicConfig } from "./publicConfig";
-
-vi.mock("expo-constants", () => ({
-  default: {
-    expoConfig: {
-      extra: {},
-    },
-  },
-}));
+import { resolveCloudPublicConfigFromExtra as resolveCloudPublicConfig } from "./publicConfig.logic";
 
 describe("resolveCloudPublicConfig", () => {
   it("normalizes an independent background relay without changing T3 Connect", () => {
