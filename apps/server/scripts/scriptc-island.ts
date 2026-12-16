@@ -23,10 +23,22 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export class ScriptcIslandError extends Schema.TaggedError<ScriptcIslandError>()(
   "ScriptcIslandError",
-  { message: Schema.String },
-) {}
+  {
+    stage: Schema.String,
+    path: Schema.optional(Schema.String),
+    exitCode: Schema.optional(Schema.Int),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return `scriptc-island ${this.stage} failed${this.path === undefined ? "" : ` at ${this.path}`}${
+      this.exitCode === undefined ? "" : ` with exit code ${this.exitCode}`
+    }.`;
+  }
+}
 
-const fail = (message: string) => Effect.fail(new ScriptcIslandError({ message }));
+const fail = (stage: string, path?: string) =>
+  Effect.fail(new ScriptcIslandError({ stage, ...(path === undefined ? {} : { path }) }));
 
 const serverDir = Effect.gen(function* () {
   const path = yield* Path.Path;
@@ -34,6 +46,7 @@ const serverDir = Effect.gen(function* () {
 });
 
 const run = Effect.fn("scriptcIsland.run")(function* (
+  stage: string,
   command: string,
   args: ReadonlyArray<string>,
   options: { readonly cwd: string; readonly env?: Record<string, string | undefined> },
@@ -52,7 +65,7 @@ const run = Effect.fn("scriptcIsland.run")(function* (
       return Number(yield* child.exitCode);
     }),
   );
-  if (exitCode !== 0) return yield* fail(`${command} ${args.join(" ")} exited with ${exitCode}`);
+  if (exitCode !== 0) return yield* new ScriptcIslandError({ stage, exitCode });
 });
 
 const megabytes = Effect.fn("scriptcIsland.megabytes")(function* (file: string) {
@@ -146,9 +159,13 @@ export const compileWorker = Effect.fn("scriptcIsland.compileWorker")(function* 
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const server = yield* serverDir;
+  // Children run in other directories, so caller-relative paths are fixed here once.
   const outDir = path.resolve(input.outDir);
+  const entry = path.resolve(input.entry);
+  const scriptcCli = path.resolve(input.scriptcCli);
+  const scriptcLibnode = path.resolve(input.scriptcLibnode);
   if (!outDir.startsWith(server)) {
-    return yield* fail("the worker out dir must be inside apps/server");
+    return yield* fail("worker out dir outside apps/server", outDir);
   }
   yield* fs.makeDirectory(outDir, { recursive: true });
 
@@ -171,7 +188,7 @@ export const compileWorker = Effect.fn("scriptcIsland.compileWorker")(function* 
   yield* Effect.tryPromise({
     try: () =>
       esbuild.build({
-        entryPoints: [input.entry],
+        entryPoints: [entry],
         bundle: true,
         outfile: bundle,
         platform: "node",
@@ -179,7 +196,7 @@ export const compileWorker = Effect.fn("scriptcIsland.compileWorker")(function* 
         minifyWhitespace: true,
         external: ["@anthropic-ai/claude-agent-sdk", "effect", "@effect/*", "node:*"],
       }),
-    catch: (cause) => new ScriptcIslandError({ message: `esbuild failed: ${String(cause)}` }),
+    catch: (cause) => new ScriptcIslandError({ stage: "worker bundle", path: entry, cause }),
   });
   let source = yield* fs.readFileString(bundle);
   for (const [pattern, replacement] of WORKER_BUNDLE_PATCHES) {
@@ -188,11 +205,12 @@ export const compileWorker = Effect.fn("scriptcIsland.compileWorker")(function* 
   yield* fs.writeFileString(bundle, source);
   yield* fs.writeFileString(path.join(outDir, "tsconfig.json"), islandTsconfig("bundle.cjs"));
 
-  const output = path.join(outDir, `${path.basename(input.entry).replace(/\.[^.]*$/, "")}-native`);
+  const output = path.join(outDir, `${path.basename(entry).replace(/\.[^.]*$/, "")}-native`);
   yield* run(
+    "worker compile",
     yield* HostProcess.ExecutablePath,
-    [input.scriptcCli, "build", "bundle.cjs", "--optimization=dev", "-o", output],
-    { cwd: outDir, env: { SCRIPTC_LIBNODE: input.scriptcLibnode } },
+    [scriptcCli, "build", "bundle.cjs", "--optimization=dev", "-o", output],
+    { cwd: outDir, env: { SCRIPTC_LIBNODE: scriptcLibnode } },
   );
   yield* Effect.log(`native worker: ${output} (${yield* megabytes(output)})`);
   return output;
@@ -286,10 +304,12 @@ const build = Effect.fn("scriptcIsland.build")(function* (input: {
   const repoRoot = path.resolve(server, "../..");
   const distDir = path.join(server, "dist");
   const stageDir = path.join(server, ".scriptc-island");
-  const out = Option.getOrElse(input.output, () => path.join(distDir, "t3-island"));
+  // Children run in other directories, so caller-relative paths are fixed here once.
+  const out = path.resolve(Option.getOrElse(input.output, () => path.join(distDir, "t3-island")));
   const node = yield* HostProcess.ExecutablePath;
+  const scriptcCli = path.resolve(input.scriptcCli);
   const scriptcLibnode = Option.isSome(input.scriptcLibnode)
-    ? input.scriptcLibnode.value
+    ? path.resolve(input.scriptcLibnode.value)
     : yield* defaultLibnode;
   const libnodeRecord = Option.getOrElse(
     input.libnodeRecord,
@@ -304,7 +324,7 @@ const build = Effect.fn("scriptcIsland.build")(function* (input: {
       yield* fs.remove(path.join(distDir, entry), { force: true });
     }
   }
-  yield* run("vp", ["pack"], {
+  yield* run("server pack", "vp", ["pack"], {
     cwd: server,
     env: { T3_PACK_INLINE_UNDICI: "1", T3_PACK_CLEAN: "0" },
   });
@@ -347,7 +367,7 @@ try {
   // The island imports bin.mjs as a library, so its main-module gate never passes.
   const binPath = path.join(pkgDir, "bin.mjs");
   const bin = yield* fs.readFileString(binPath);
-  if (!bin.includes(ENTRY_GATE)) return yield* fail("bin.mjs entrypoint gate shape changed");
+  if (!bin.includes(ENTRY_GATE)) return yield* fail("entrypoint gate patch", binPath);
   yield* fs.writeFileString(binPath, bin.replace(ENTRY_GATE, "true/*island:always-run*/"));
 
   // 3. Embedded native externals and lazily unpacked runtime packages.
@@ -500,7 +520,7 @@ import("t3-server").catch((error) => {
   // Ship the web client and undici beside the binary. Without a client the binary still serves the API.
   const defaultClient = path.join(repoRoot, "apps", "web", "dist");
   const clientDist = Option.isSome(input.clientDist)
-    ? input.clientDist
+    ? Option.some(path.resolve(input.clientDist.value))
     : (yield* fs.exists(path.join(defaultClient, "index.html")))
       ? Option.some(defaultClient)
       : Option.none<string>();
@@ -522,9 +542,10 @@ import("t3-server").catch((error) => {
   // 5. Compile. The libnode pack is recorded relative to the executable; modules stay embedded
   // and extract once per content hash.
   yield* run(
+    "island compile",
     node,
     [
-      input.scriptcCli,
+      scriptcCli,
       "build",
       path.join(stageDir, "entry.cjs"),
       `--optimization=${input.optimization}`,
@@ -552,7 +573,7 @@ import("t3-server").catch((error) => {
     const worker = yield* compileWorker({
       entry: path.join(server, "src/claude-history-worker.ts"),
       outDir: workerStage,
-      scriptcCli: input.scriptcCli,
+      scriptcCli,
       scriptcLibnode,
     });
     yield* fs.copyFile(worker, path.join(distDir, "claude-history-worker-native"));
@@ -562,9 +583,10 @@ import("t3-server").catch((error) => {
     if (input.skipWorkers.includes(name)) continue;
     const workerOut = path.join(distDir, `${name}-worker-native`);
     yield* run(
+      `${name} worker compile`,
       node,
       [
-        input.scriptcCli,
+        scriptcCli,
         "build",
         path.join(server, entry),
         `--optimization=${input.workerOptimization}`,
@@ -660,7 +682,7 @@ const seedCompileCache = Effect.fn("scriptcIsland.seedCompileCache")(function* (
     }
   }
   yield* fs.remove(seedOut, { recursive: true, force: true });
-  return yield* fail("compile-cache seed generation failed");
+  return yield* fail("compile-cache seed");
 });
 
 const REQUIRED_DIST = [
@@ -677,12 +699,16 @@ const packageIsland = Effect.fn("scriptcIsland.package")(function* (input: {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const distDir = path.join(yield* serverDir, "dist");
-  const outDir = Option.getOrElse(input.outDir, () => path.join(distDir, "release-island"));
+  const outDir = path.resolve(
+    Option.getOrElse(input.outDir, () => path.join(distDir, "release-island")),
+  );
+  // Archives are made in a private stage; the out dir only gains or replaces these three.
+  const workDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scriptc-package-" });
   const platform = `${yield* HostProcess.Platform}-${yield* HostProcess.Architecture}`;
   const xzOptions = yield* Config.String("XZ_OPT").pipe(Config.withDefault("-6 -T0"));
   for (const file of REQUIRED_DIST) {
     if (!(yield* fs.exists(path.join(distDir, file)))) {
-      return yield* fail(`missing dist/${file}; run the build command first`);
+      return yield* fail("package input (run the build command first)", path.join(distDir, file));
     }
   }
   // The ptylib sidecar is built outside this repository; without it the launcher keeps node-pty.
@@ -690,16 +716,19 @@ const packageIsland = Effect.fn("scriptcIsland.package")(function* (input: {
   // cp -a keeps the libnode pack's relative symlinks; this lane is Linux-only.
   const copy = Effect.fn("scriptcIsland.copy")(function* (from: string, to: string) {
     yield* fs.makeDirectory(path.dirname(to), { recursive: true });
-    yield* run("cp", ["-a", from, to], { cwd: distDir });
+    yield* run("package copy", "cp", ["-a", from, to], { cwd: distDir });
   });
   const archive = (stage: string, file: string) =>
-    run("tar", ["-C", stage, "-cJf", file, "."], { cwd: distDir, env: { XZ_OPT: xzOptions } });
+    run("package archive", "tar", ["-C", stage, "-cJf", file, "."], {
+      cwd: distDir,
+      env: { XZ_OPT: xzOptions },
+    });
 
   const stageServer = Effect.fn("scriptcIsland.stageServer")(function* (
     name: string,
     slim: boolean,
   ) {
-    const stage = path.join(outDir, name);
+    const stage = path.join(workDir, name);
     yield* fs.makeDirectory(stage, { recursive: true });
     for (const relative of [
       "t3-island",
@@ -732,26 +761,21 @@ const packageIsland = Effect.fn("scriptcIsland.package")(function* (input: {
     return stage;
   });
 
-  yield* fs.remove(outDir, { recursive: true, force: true });
-  yield* fs.makeDirectory(outDir, { recursive: true });
-  yield* archive(
-    yield* stageServer("full", false),
-    path.join(outDir, `t3code-scriptc-server-${platform}.tar.xz`),
-  );
-  yield* archive(
-    yield* stageServer("slim", true),
-    path.join(outDir, `t3code-scriptc-server-slim-${platform}.tar.xz`),
-  );
-  const libnodeStage = path.join(outDir, "libnode-stage");
+  const archives = {
+    [`t3code-scriptc-server-${platform}.tar.xz`]: yield* stageServer("full", false),
+    [`t3code-scriptc-server-slim-${platform}.tar.xz`]: yield* stageServer("slim", true),
+    [`scriptc-libnode-${platform}-gnu.tar.xz`]: path.join(workDir, "libnode-stage"),
+  };
   yield* copy(
     path.join(distDir, "t3-island.libnode"),
-    path.join(libnodeStage, "scriptc-libnode-linux-x64-gnu"),
+    path.join(workDir, "libnode-stage", "scriptc-libnode-linux-x64-gnu"),
   );
-  yield* archive(libnodeStage, path.join(outDir, `scriptc-libnode-${platform}-gnu.tar.xz`));
-  for (const file of yield* fs.readDirectory(outDir)) {
-    if (file.endsWith(".tar.xz")) {
-      yield* Effect.log(`${file} ${yield* megabytes(path.join(outDir, file))}`);
-    }
+  yield* fs.makeDirectory(outDir, { recursive: true });
+  for (const [file, stage] of Object.entries(archives)) {
+    yield* archive(stage, path.join(workDir, file));
+    yield* fs.remove(path.join(outDir, file), { force: true });
+    yield* fs.copyFile(path.join(workDir, file), path.join(outDir, file));
+    yield* Effect.log(`${file} ${yield* megabytes(path.join(outDir, file))}`);
   }
 });
 
@@ -793,7 +817,7 @@ const command = Command.make("scriptc-island").pipe(
           Flag.optional,
         ),
       },
-      packageIsland,
+      (input) => packageIsland(input).pipe(Effect.scoped),
     ).pipe(Command.withDescription("Archive a built island as full, slim and libnode tarballs.")),
     Command.make(
       "compile-worker",

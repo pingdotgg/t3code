@@ -77,6 +77,24 @@ class FrameDecoder {
   }
 }
 
+interface Spawned {
+  pid: number;
+  device: string | undefined;
+}
+
+/**
+ * The terminal manager waits on the device's line discipline before long writes. When a sidecar
+ * does not report the device, the shell's stdin is it on Linux.
+ */
+const ptyDeviceOf = (pid: number): string | undefined => {
+  try {
+    const device = NodeFS.readlinkSync(`/proc/${pid}/fd/0`);
+    return device.startsWith("/dev/pts/") ? device : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 interface LiveSession {
   // Per session and streaming: a frame can end inside a multi-byte character.
   decode: (bytes: Uint8Array) => string;
@@ -97,7 +115,7 @@ class SidecarConnection {
   private spawnWaiters = new Map<
     number,
     {
-      resolve: (value: { pid: number }) => void;
+      resolve: (value: Spawned) => void;
       reject: (error: Error) => void;
     }
   >();
@@ -144,11 +162,15 @@ class SidecarConnection {
         const message = JSON.parse(this.textDecoder.decode(frame.payload)) as {
           id: number;
           pid: number;
+          device?: string;
         };
         const waiter = this.spawnWaiters.get(message.id);
         if (waiter) {
           this.spawnWaiters.delete(message.id);
-          waiter.resolve({ pid: message.pid });
+          waiter.resolve({
+            pid: message.pid,
+            device: typeof message.device === "string" ? message.device : ptyDeviceOf(message.pid),
+          });
         }
       } else if (frame.type === FrameType.SpawnError) {
         const message = JSON.parse(this.textDecoder.decode(frame.payload)) as {
@@ -189,7 +211,7 @@ class SidecarConnection {
   spawnProcess(
     input: PtyAdapter.PtySpawnInput,
     callbacks: { session: LiveSession },
-  ): Promise<{ id: number; pid: number }> {
+  ): Promise<Spawned & { id: number }> {
     const id = this.nextId++;
     this.sessions.set(id, callbacks.session);
     const env: Record<string, string> = {};
@@ -197,7 +219,7 @@ class SidecarConnection {
       const value = input.env[key];
       if (value !== undefined) env[key] = value;
     }
-    const spawned = new Promise<{ pid: number }>((resolve, reject) => {
+    const spawned = new Promise<Spawned>((resolve, reject) => {
       this.spawnWaiters.set(id, { resolve, reject });
     });
     this.send(
@@ -211,7 +233,7 @@ class SidecarConnection {
         env,
       }),
     );
-    return spawned.then(({ pid }) => ({ id, pid }));
+    return spawned.then((result) => ({ ...result, id }));
   }
 
   write(id: number, data: string | Buffer): void {
@@ -307,9 +329,10 @@ const make = Effect.sync(() => {
             exitCallbacks: [],
             exitEvent: null,
           };
-          const { id, pid } = await connection.spawnProcess(input, { session });
+          const { id, pid, device } = await connection.spawnProcess(input, { session });
           const process: PtyAdapter.PtyProcess = {
             pid,
+            device,
             write: (data) => connection.write(id, data),
             resize: (cols, rows) => connection.resize(id, cols, rows),
             kill: (signal) => connection.kill(id, signal),
