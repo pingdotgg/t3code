@@ -283,3 +283,51 @@ it("preserves inline image alt text in DOCX attachments", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("preserves fractions in Word and PowerPoint attachments", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-office-math-"));
+  try {
+    const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
+    const fraction = (numerator: string, denominator: string, properties = "") =>
+      `<eq:f>${properties}<eq:num>${numerator}</eq:num><eq:den>${denominator}</eq:den></eq:f>`;
+    const half = fraction(mathRun("1"), mathRun("2"));
+    const compound = fraction(mathRun("a+b"), mathRun("2c"));
+    const docxPath = NodePath.join(folder, "math.docx");
+    await NodeFSP.writeFile(
+      docxPath,
+      storedZip({
+        "word/document.xml":
+          '<w:document xmlns:w="urn:w" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
+          `<w:p><w:r><w:t>Yield </w:t></w:r><eq:oMath>${half}${mathRun("; scale by ")}${compound}</eq:oMath></w:p>` +
+          `<w:p><w:r><w:t>Add 2</w:t></w:r><eq:oMath>${half}</eq:oMath><w:r><w:t> cups</w:t></w:r></w:p>` +
+          `<w:p><eq:oMath>${fraction(half, mathRun("3"))}${mathRun("; stack ")}${fraction(mathRun("n"), mathRun("k"), '<eq:fPr><eq:type eq:val="noBar"/></eq:fPr>')}</eq:oMath></w:p>` +
+          `<w:p><eq:oMath>${fraction(mathRun("1"), mathRun("x"))}${mathRun("y vs ")}${fraction(mathRun("1"), mathRun("xy"))}</eq:oMath></w:p>` +
+          `<w:p><eq:oMath xmlns:eq="urn:other">${half}</eq:oMath></w:p>` +
+          "</w:body></w:document>",
+      }),
+    );
+    expect(await extractDocumentText(docxPath, ".docx")).toContain(
+      "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12",
+    );
+
+    const pptxPath = NodePath.join(folder, "math.pptx");
+    await NodeFSP.writeFile(
+      pptxPath,
+      storedZip({
+        "ppt/presentation.xml":
+          '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+        "ppt/_rels/presentation.xml.rels":
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+        "ppt/slides/slide1.xml":
+          '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody>' +
+          `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
+          `<a:p><eq:oMath>${fraction(mathRun("1"), mathRun("𝑥"))}${mathRun("𝑦 vs ")}${fraction(mathRun("1"), mathRun("𝑥𝑦"))}</eq:oMath></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+      }),
+    );
+    expect(await extractDocumentText(pptxPath, ".pptx")).toContain(
+      "Scale by (a+b)/(2c)\n1/𝑥 𝑦 vs 1/𝑥𝑦",
+    );
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
