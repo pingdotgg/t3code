@@ -115,8 +115,9 @@ const CJK_WRAP = new RegExp(`(${CJK.source})\n(?=${CJK.source})`, "gu");
  * from.
  */
 function pdfFindText(runs: readonly string[]) {
+  // A PDF can split some accents from their letters and keep others together in the same word.
   const chars = runs.flatMap((run, index) =>
-    Array.from(foldPdfFindCharacters(run), (char) => ({ char, run: index })),
+    Array.from(foldPdfFindCharacters(run).normalize("NFD"), (char) => ({ char, run: index })),
   );
   let text = "";
   let last = "";
@@ -144,7 +145,8 @@ function pdfFindText(runs: readonly string[]) {
       continue;
     } else {
       text += char;
-      last = char;
+      // Line joining needs the base letter even when a mark follows it.
+      if (!/\p{M}/u.test(char)) last = char;
       for (let unit = 0; unit < char.length; unit++) owner.push(run);
     }
   }
@@ -170,7 +172,6 @@ export function pdfFindMatchRuns(runs: readonly string[], query: string) {
   const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
   const hits = runs.map(() => false);
   if (!needle.trim()) return hits;
-  // A letter and its accent can land in separate runs, so a match can be longer than the query.
   const lengths: number[] = [];
   const offsets = findThreadSearchOccurrences(text, needle, lengths);
   for (const [i, start] of offsets.entries()) {
