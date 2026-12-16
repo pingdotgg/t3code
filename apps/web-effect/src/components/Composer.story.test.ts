@@ -3037,6 +3037,27 @@ describe("Composer standalone command", () => {
     assert.deepInclude(send("and again"), { nextTurn: { interactionMode: "default" } });
   });
 
+  it("says the previous message is still sending when a draft is sent meanwhile, as apps/web (#56952)", () => {
+    const s = started({ isSending: true });
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(ComposerMessage.PressedSend({ alternate: false }));
+    s.send(ComposerMessage.UpdatedDraft({ value: "Carry on" }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(ComposerMessage.PressedSend({ alternate: false })).sent(
+      Toast.Owner,
+      Toast.add({
+        id: "composer-still-sending",
+        variant: "info",
+        title: "Still sending your previous message.",
+        description: "Send again once it goes through or fails.",
+      }),
+    );
+    assert.strictEqual(s.current.model.draft, "Carry on");
+    assert.isUndefined(
+      s.current.pending.find((pending) => pending.command.name === "t3/ComposerSendPrompt"),
+    );
+  });
+
   it("sends nothing while another send is on its way or the provider is gone", () => {
     for (const s of [
       started({ isSending: true }),

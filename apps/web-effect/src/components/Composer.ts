@@ -7167,6 +7167,15 @@ const previewFilesPendingNotice = ($: ComposerStep, retry: "send" | "stash") => 
   );
 };
 
+/** apps/web's busy-send notice: a send while the previous one is still on its way. */
+const stillSending = (m: Messages) =>
+  Toast.add({
+    id: "composer-still-sending",
+    variant: "info",
+    title: m(msg("Still sending your previous message.")),
+    description: m(msg("Send again once it goes through or fails.")),
+  });
+
 const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   const replacing = $.model.replacing;
   if (replacing !== null) return submitReplacement($, replacing);
@@ -7179,12 +7188,10 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
     const annotation = $.model.screenshots[attachment.id];
     return annotation === undefined || linked.has(annotation);
   });
-  if (
-    (text.length === 0 && attachments.length === 0 && $.model.pending.length === 0) ||
-    $.props.isSending
-  ) {
+  if (text.length === 0 && attachments.length === 0 && $.model.pending.length === 0) {
     return $.model;
   }
+  if ($.props.isSending) return $.send(Toast.Owner, stillSending(messagesFor($.reads.i18n.locale)));
   // apps/web holds every send while a `/feedback` upload is on its way.
   if ($.reads.feedback.some((submission) => submission.status === "uploading")) return $.model;
   const feedback = attachments.length === 0 ? codexFeedbackCommand($, text) : null;
