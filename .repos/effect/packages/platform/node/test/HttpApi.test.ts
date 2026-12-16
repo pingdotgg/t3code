@@ -580,6 +580,78 @@ describe("HttpApi", () => {
       }).pipe(Effect.provide(ApiLayer))
     })
 
+    it.effect("layerClientSecurity sends credentials where the scheme declares them", () => {
+      class CurrentCredential extends Context.Service<CurrentCredential, string>()("CurrentCredential") {}
+
+      class M extends HttpApiMiddleware.Service<M, {
+        provides: CurrentCredential
+      }>()("Client/Security/Declared", {
+        error: HttpApiError.UnauthorizedNoContent,
+        security: {
+          header: HttpApiSecurity.apiKey({ key: "x-api-key" }),
+          query: HttpApiSecurity.apiKey({ key: "api_key", in: "query" }),
+          cookie: HttpApiSecurity.apiKey({ key: "session", in: "cookie" }),
+          token: HttpApiSecurity.http({ scheme: "Token" }),
+          basic: HttpApiSecurity.basic
+        }
+      }) {}
+
+      const Api = HttpApi.make("api").add(
+        HttpApiGroup.make("group")
+          .add(HttpApiEndpoint.get("a", "/a", {
+            success: Schema.String
+          }))
+          .middleware(M)
+      )
+      const GroupLayer = HttpApiBuilder.group(
+        Api,
+        "group",
+        (handlers) => handlers.handle("a", () => CurrentCredential)
+      )
+      // Reject missing credentials so the server tries the next scheme.
+      const accept = (scheme: string) => <A, E, R>(effect: Effect.Effect<A, E, R>, credential: string) =>
+        credential === ""
+          ? Effect.fail(new HttpApiError.Unauthorized({}))
+          : Effect.provideService(effect, CurrentCredential, `${scheme}=${credential}`)
+      const MLayer = Layer.succeed(M)({
+        header: (effect, { credential }) => accept("header")(effect, Redacted.value(credential)),
+        query: (effect, { credential }) => accept("query")(effect, Redacted.value(credential)),
+        cookie: (effect, { credential }) => accept("cookie")(effect, Redacted.value(credential)),
+        token: (effect, { credential }) => accept("token")(effect, Redacted.value(credential)),
+        basic: (effect, { credential }) =>
+          accept("basic")(effect, `${credential.username}:${Redacted.value(credential.password)}`)
+      })
+
+      const ApiLayer = HttpRouter.serve(
+        HttpApiBuilder.layer(Api).pipe(Layer.provide(GroupLayer), Layer.provide(MLayer)),
+        { disableListenLog: true, disableLogger: true }
+      ).pipe(Layer.provideMerge(NodeHttpServer.layerTest))
+
+      const call = (layer: Layer.Layer<HttpApiMiddleware.ForClient<M>>) =>
+        HttpApiClient.make(Api).pipe(
+          Effect.flatMap((client) => client.group.a()),
+          Effect.provide(layer)
+        )
+      const secret = Effect.succeed(Redacted.make("a b;c"))
+
+      return Effect.gen(function*() {
+        assert.deepStrictEqual(
+          yield* Effect.all([
+            call(HttpApiMiddleware.layerClientSecurity(M, "header", secret)),
+            call(HttpApiMiddleware.layerClientSecurity(M, "query", secret)),
+            call(HttpApiMiddleware.layerClientSecurity(M, "cookie", secret)),
+            call(HttpApiMiddleware.layerClientSecurity(M, "token", secret)),
+            call(HttpApiMiddleware.layerClientSecurity(
+              M,
+              "basic",
+              Effect.succeed({ username: "user", password: Redacted.make("pass") })
+            ))
+          ]),
+          ["header=a b;c", "query=a b;c", "cookie=a b;c", "token=a b;c", "basic=user:pass"]
+        )
+      }).pipe(Effect.provide(ApiLayer))
+    })
+
     it("security middleware cache does not reuse the first service impl", async () => {
       class CurrentMarker extends Context.Service<CurrentMarker, string>()("CurrentMarker") {}
 
@@ -756,9 +828,8 @@ describe("HttpApi", () => {
         Effect.flatMap((cause) =>
           Effect.sync(() => {
             const defect = Cause.squash(cause)
-            assert.instanceOf(defect, Error)
-            assert.include(defect.message, "Service not found: Server/MissingMiddleware")
-            assert.isFalse(defect.message.includes("is not a function"))
+            assert(Context.isServiceNotFoundError(defect))
+            assert.strictEqual(defect.key, "Server/MissingMiddleware")
           })
         )
       ) as Effect.Effect<void, HttpClientResponse.HttpClientResponse>
@@ -1033,6 +1104,35 @@ describe("HttpApi", () => {
         })
       })
     })
+  })
+
+  it.effect("declared error status with a non-JSON body fails with a StatusCodeError", () => {
+    const Api = HttpApi.make("api").add(
+      HttpApiGroup.make("group").add(HttpApiEndpoint.get("get", "/get", { error: HttpApiError.NotFound }))
+    )
+    const GroupLayer = HttpApiBuilder.group(
+      Api,
+      "group",
+      (handlers) =>
+        handlers.handleRaw(
+          "get",
+          () => Effect.succeed(HttpServerResponse.text("<html>404</html>", { status: 404, contentType: "text/html" }))
+        )
+    )
+    const ApiLayer = HttpRouter.serve(
+      HttpApiBuilder.layer(Api).pipe(Layer.provide(GroupLayer)),
+      { disableListenLog: true, disableLogger: true }
+    ).pipe(
+      Layer.provideMerge(HttpServer.layerTestClient),
+      Layer.provide(NodeHttpClient.layerNodeHttp),
+      Layer.provideMerge(NodeHttpServer.layer(Http.createServer, { port: 0 }))
+    )
+    return Effect.gen(function*() {
+      const client = yield* HttpApiClient.make(Api)
+      const error = yield* Effect.flip(client.group.get())
+      assert(error._tag === "HttpClientError")
+      assert.strictEqual(error.reason._tag, "StatusCodeError")
+    }).pipe(Effect.provide(ApiLayer))
   })
 
   describe("params option", () => {

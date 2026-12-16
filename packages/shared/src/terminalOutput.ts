@@ -262,7 +262,14 @@ function trimLineStart(runs: Array<Run>, count: number): number {
   return removedWidth;
 }
 
-function writeLine(line: Line, col: number, text: string, pen: string, width: number): Line {
+function writeLine(
+  line: Line,
+  col: number,
+  text: string,
+  pen: string,
+  width: number,
+  insert: boolean,
+): Line {
   const length = lineWidth(line);
   if (col === length) {
     const runs = line.slice();
@@ -275,8 +282,8 @@ function writeLine(line: Line, col: number, text: string, pen: string, width: nu
   for (const run of sliceLine(line, 0, Math.min(col, length), true)) pushRun(runs, run);
   if (col > length) pushRun(runs, { pen: "", text: " ".repeat(col - length) });
   pushRun(runs, { pen, text });
-  for (const run of sliceLine(line, col + width, length, false)) pushRun(runs, run);
-  lineWidths.set(runs, Math.max(length, col + width));
+  for (const run of sliceLine(line, insert ? col : col + width, length, false)) pushRun(runs, run);
+  lineWidths.set(runs, insert ? length + width : Math.max(length, col + width));
   return runs;
 }
 
@@ -552,7 +559,7 @@ class Terminal {
     this.saved = screen.saved;
   }
 
-  write(text: string): void {
+  write(text: string, insert = false): void {
     let line = this.lines[this.row]!;
     const length = lineWidth(line);
     const width = textWidth(text);
@@ -562,10 +569,10 @@ class Terminal {
       lineWidths.set(line, length + width);
       lineLengths.set(line, units + text.length);
     } else {
-      line = writeLine(line, this.col, text, this.pen, width);
+      line = writeLine(line, this.col, text, this.pen, width, insert);
       this.owned.add(line);
     }
-    this.col += width;
+    if (!insert) this.col += width;
     if (line.length > MAX_LINE_RUNS) {
       // Flatten old runs so later trimming stays cheap.
       const keep = line.length - MAX_LINE_RUNS / 8;
@@ -643,6 +650,10 @@ class Terminal {
     const numbers = params === "" ? [] : csiParams(params);
     const count = Math.max(1, numbers[0] || 1);
     switch (final) {
+      case "@":
+        if (this.col < lineWidth(this.lines[this.row]!))
+          this.write(" ".repeat(Math.min(count, this.maxChars)), true);
+        return;
       case "A":
         return this.moveTo(this.row - count, this.col);
       case "B":
@@ -657,6 +668,12 @@ class Terminal {
         return this.moveTo(this.row - count, 0);
       case "G":
         return this.moveTo(this.row, count - 1);
+      case "Z":
+        // Backtab from an exact stop moves to the preceding stop.
+        return this.moveTo(
+          this.row,
+          (Math.ceil(this.col / SAVED_TAB_WIDTH) - count) * SAVED_TAB_WIDTH,
+        );
       case "d":
         return this.moveTo(count - 1, this.col);
       case "H":
@@ -667,7 +684,7 @@ class Terminal {
         const line = this.lines[this.row]!;
         const width = Math.min(count, lineWidth(line) - this.col);
         if (width > 0)
-          this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "", width);
+          this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "", width, false);
         return;
       }
       case "K":
@@ -1243,9 +1260,9 @@ export function terminalOutputPlainText(text: string): string {
 // tqdm redraws a progress bar after a carriage return; JupyterLab shows only what the last
 // redraws leave on the line. Walking the frames from the last keeps this linear.
 function lastFrame(line: string): string {
+  if (!line.includes("\r")) return line;
   const frames = line.split("\r");
   let row = frames.pop()!;
-  if (frames.length === 0) return row;
   // A tab can skip over cells left by an earlier frame.
   if (line.includes("\t")) return replaySavedLine(line, "redraw") ?? row;
   let width = textWidth(row);
@@ -1400,7 +1417,14 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         } else if (command === "s") savedCol = col;
         else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);
-        else if ("CDGHf".includes(command!)) {
+        else if (command === "Z") {
+          // Backtab from an exact stop moves to the preceding stop.
+          const next = Math.max(0, (Math.ceil(col / SAVED_TAB_WIDTH) - distance) * SAVED_TAB_WIDTH);
+          if (next !== col) {
+            plainParts = undefined;
+            moveTo(next);
+          }
+        } else if ("CDGHf".includes(command!)) {
           if ("CDG".includes(command!)) plainParts = undefined;
           const next =
             command === "C"
