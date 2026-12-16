@@ -18,12 +18,12 @@ const SIDEBAR_VIRTUAL_MIN_BUFFER_PX = 60;
 const DEFAULT_VIEWPORT_HEIGHT_PX = 720;
 const DEFAULT_INITIAL_END_INDEX = 20;
 
-export interface SidebarVirtualRange {
+interface SidebarVirtualRange {
   readonly startIndex: number;
   readonly endIndex: number;
 }
 
-export type SidebarVirtualSegment =
+type SidebarVirtualSegment =
   | { readonly kind: "item"; readonly index: number }
   | { readonly kind: "spacer"; readonly key: string; readonly height: number };
 
@@ -115,7 +115,7 @@ function lowerBoundOffset(offsets: readonly number[], targetPx: number): number 
   return lo;
 }
 
-export function findVisibleVirtualRange(
+function findVisibleVirtualRange(
   offsets: readonly number[],
   scrollOffset: number,
   viewportHeight: number,
@@ -131,7 +131,7 @@ export function findVisibleVirtualRange(
 }
 
 /** True when scrolling pushed the viewport within `minBufferPx` of the currently mounted window. */
-export function shouldUpdateVirtualRange(
+function shouldUpdateVirtualRange(
   offsets: readonly number[],
   range: SidebarVirtualRange,
   scrollOffset: number,

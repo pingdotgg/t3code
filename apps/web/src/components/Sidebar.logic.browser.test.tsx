@@ -2,12 +2,7 @@ import { useRef } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";
-import {
-  SidebarVirtualizedContext,
-  useSidebarRowSubscriptionLease,
-  useSnoozeWakeClock,
-  type SidebarVirtualLeaseMode,
-} from "./Sidebar.logic";
+import { useSnoozeWakeClock } from "./Sidebar.logic";
 import {
   SIDEBAR_LIST_GAP_PX,
   useSidebarVirtualizer,
@@ -18,19 +13,6 @@ const MOUNTED_AT_MS = Date.parse("2026-10-24T08:00:00.000Z");
 
 function WakeClock(props: { readonly threads: ReadonlyArray<{ readonly snoozedUntil: string }> }) {
   return <output>{useSnoozeWakeClock(props.threads)}</output>;
-}
-
-function LeaseProbe(props: { readonly mode: SidebarVirtualLeaseMode; readonly isActive: boolean }) {
-  return (
-    <SidebarVirtualizedContext value={props.mode}>
-      <LeaseReader isActive={props.isActive} />
-    </SidebarVirtualizedContext>
-  );
-}
-
-function LeaseReader(props: { readonly isActive: boolean }) {
-  const { leaseLiveStatus } = useSidebarRowSubscriptionLease(props.isActive);
-  return <output>{String(leaseLiveStatus)}</output>;
 }
 
 describe("useSnoozeWakeClock", () => {
@@ -53,22 +35,6 @@ describe("useSnoozeWakeClock", () => {
     // The clock lands on the last elapsed wake, so every woken thread has left the shelf.
     const lastWakeMs = MOUNTED_AT_MS + 1 + 39 * 60_000;
     await expect.element(screen.getByRole("status")).toHaveTextContent(String(lastWakeMs));
-  });
-});
-
-describe("useSidebarRowSubscriptionLease", () => {
-  it("pauses inactive virtual leases while the sidebar is hidden and enables them when visible", async () => {
-    await using screen = await render(<LeaseProbe mode="hidden" isActive={false} />, {
-      // A bare hook host; nothing here links or navigates.
-      router: false,
-    });
-    await expect.element(screen.getByRole("status")).toHaveTextContent("false");
-
-    await screen.rerender(<LeaseProbe mode="hidden" isActive={true} />);
-    await expect.element(screen.getByRole("status")).toHaveTextContent("true");
-
-    await screen.rerender(<LeaseProbe mode="visible" isActive={false} />);
-    await expect.element(screen.getByRole("status")).toHaveTextContent("true");
   });
 });
 

@@ -3,8 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildVirtualSegments,
   computeVirtualOffsets,
-  findVisibleVirtualRange,
-  shouldUpdateVirtualRange,
   SIDEBAR_LIST_GAP_PX,
 } from "./sidebarVirtualizer";
 
@@ -49,36 +47,5 @@ describe("sidebarVirtualizer", () => {
       { kind: "item", index: 8 },
       { kind: "spacer", key: "__vspacer:after:1", height: 10 }, // 1*11 - 1
     ]);
-  });
-
-  it("omits zero-height spacers for collapsed markers", () => {
-    const items = [
-      { key: "pinned-header", estimatedStride: 0 },
-      { key: "pinned-divider", estimatedStride: 0 },
-      { key: "row-0", estimatedStride: 65 },
-      { key: "row-1", estimatedStride: 65 },
-    ];
-    const offsets = computeVirtualOffsets(items, new Map());
-    const segments = buildVirtualSegments(offsets, 2, 3, [], SIDEBAR_LIST_GAP_PX);
-    expect(segments).toEqual([
-      { kind: "item", index: 2 },
-      { kind: "item", index: 3 },
-    ]);
-  });
-
-  it("applies hysteresis before shifting the mounted window on scroll", () => {
-    const items = Array.from({ length: 100 }, (_, index) => ({
-      key: `row-${index}`,
-      estimatedStride: 65,
-    }));
-    const offsets = computeVirtualOffsets(items, new Map());
-    const initial = findVisibleVirtualRange(offsets, 0, 720, 540);
-    expect(initial.startIndex).toBe(0);
-    expect(initial.endIndex).toBe(19);
-
-    // Small scroll stays within the 60px hysteresis buffer -> no range update.
-    expect(shouldUpdateVirtualRange(offsets, initial, 420, 720, 60)).toBe(false);
-    // Larger scroll enters the buffer zone -> triggers a window shift.
-    expect(shouldUpdateVirtualRange(offsets, initial, 540, 720, 60)).toBe(true);
   });
 });

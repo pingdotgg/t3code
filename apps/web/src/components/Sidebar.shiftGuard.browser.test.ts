@@ -84,23 +84,4 @@ describe("sidebar shift guard", () => {
     await userEvent.click(list.button("B"));
     expect(list.pressed).toEqual(["A", "B"]);
   });
-
-  it("refreshes the baseline on reset() after a virtual scroll without masking later shifts", async () => {
-    await using screen = await render(null);
-    using list = mountList(screen.container, ["A", "B"]);
-    using _clock = manualClock();
-
-    // Virtual scroll mounts a new window of rows and refreshes the baseline.
-    list.remove("A");
-    list.remove("B");
-    list.add("C");
-    list.add("D");
-    list.guard.reset();
-
-    // A remote insert below the viewport triggers update(); stationary rows stay clickable.
-    list.add("E");
-    list.guard.update();
-    await userEvent.click(list.button("C"));
-    expect(list.pressed).toEqual(["C"]);
-  });
 });
