@@ -34,7 +34,7 @@ import * as Stream from "effect/Stream";
 
 import { isBareGitConfig, parseOriginUrlFromGitConfig } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { isAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 import * as ServerConfig from "../config.ts";
@@ -550,9 +550,15 @@ const CLAUDE_TITLE_PREAMBLE =
 const PI_SKILL_BLOCK =
   /^<skill name="([^"]+)" location="[^"]+">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]+))?$/;
 
+// Pi prepends @files with absolute paths. File contents are unescaped, so match through
+// the last closing tag. Text ends in a newline; images have an empty body or a [hint].
+const PI_FILE_PREAMBLE = /^<file name="([^"\r\n]+)">[\s\S]*(?<=\n|">|\])<\/file>(?:\n|$)/;
+
 function piRequestText(text: string): string {
-  const skill = PI_SKILL_BLOCK.exec(text);
-  return skill ? skill[2]?.trim() || `/skill:${skill[1]}` : text;
+  const files = PI_FILE_PREAMBLE.exec(text);
+  const request = files?.[1] && isAbsolutePath(files[1]) ? text.slice(files[0].length) : text;
+  const skill = PI_SKILL_BLOCK.exec(request);
+  return skill ? skill[2]?.trim() || `/skill:${skill[1]}` : request;
 }
 
 // Codex records each `!` shell run as a whole user message in this envelope, and
