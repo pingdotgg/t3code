@@ -3701,6 +3701,7 @@ const layerWsRpc = (
                   }),
               ),
             ),
+          [ORCHESTRATION_V2_WS_METHODS.getThreadUsageCost]: (input) => usage.readThreadCost(input),
           [ORCHESTRATION_V2_WS_METHODS.getThreadTitles]: (input) =>
             threadManagement.getThreadTitles(input.threadIds).pipe(
               Effect.mapError(

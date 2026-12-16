@@ -9,6 +9,8 @@ import {
   type UsageAccessRequest,
   USAGE_CONTRACT_VERSION,
   type ServerSettings as ServerSettingsValue,
+  type ThreadUsageCost,
+  type ThreadUsageCostInput,
   type UsageProviderKind,
   type UsageSource,
   type UsagePricing,
@@ -48,6 +50,8 @@ import type {
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { priceThreadTurns } from "./threadCost.ts";
 import {
   canonicalModelFilter,
   makeUsageDayFormatter,
@@ -114,9 +118,18 @@ const scanReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
   driver.usage?.kind === "scan" ? [{ driver, reader: driver.usage }] : [],
 );
 
-const providerRateModels = new Map(
+const providerRateModels = new Map<string, (model: string) => string>(
   BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
     usage?.rateModel === undefined ? [] : [[usage.provider, usage.rateModel] as const],
+  ),
+);
+
+const rateModelResolver = (provider: string, model: string) =>
+  providerRateModels.get(provider)?.(model);
+
+const usageByDriver = new Map(
+  BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
+    driver.usage === undefined ? [] : [[String(driver.driverKind), driver.usage] as const],
   ),
 );
 
@@ -321,6 +334,10 @@ export class UsageService extends Context.Service<
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    /** Prices one thread's own turns; the thread's family is not included. */
+    readonly readThreadCost: (
+      input: ThreadUsageCostInput,
+    ) => Effect.Effect<ThreadUsageCost, UsageReadError>;
   }
 >()("t3/usage/UsageService") {}
 
@@ -330,6 +347,7 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* ServerSettings.ServerSettingsService;
+  const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
   const httpClient = yield* HttpClient.HttpClient;
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
@@ -674,7 +692,7 @@ export const make = Effect.gen(function* () {
   // a fresh table, with loadRates keeping RATES_REFRESH_FLOOR_MS between attempts.
   const checkedUnlistedModels = new Set<string>();
   const refreshForUnlistedModels = Effect.fn("UsageService.refreshForUnlistedModels")(function* (
-    models: ReadonlySet<string>,
+    models: Iterable<string>,
   ) {
     const unlisted = [...models].filter(
       (model) => !checkedUnlistedModels.has(model) && isUnlistedModel(rates, model),
@@ -2041,8 +2059,6 @@ export const make = Effect.gen(function* () {
     const scanRates = rates;
     const scanRatesVersion = ratesVersion;
     const summaryPricing = pricing();
-    const rateModelResolver = (provider: UsageProviderKind, model: string) =>
-      providerRateModels.get(provider)?.(model);
 
     const aggregator = new UsageAggregator({
       timeZone: input.timeZone,
@@ -2495,7 +2511,44 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  const readThreadCost = Effect.fn("UsageService.readThreadCost")(function* (
+    input: ThreadUsageCostInput,
+  ) {
+    const turns = yield* projectionStore.getThreadTurnUsage(input.threadId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new UsageReadError({
+            reason: "scanFailed",
+            detail:
+              cause._tag === "ProjectionStoreThreadNotFoundError"
+                ? "Thread not found."
+                : "Thread usage could not be read.",
+            cause,
+          }),
+      ),
+    );
+    const needsRates = turns.some(
+      ({ turnTokenUsage: usage }) =>
+        usage && !usage.localCommand && usage.usageStatus !== "unavailable",
+    );
+    if (needsRates) yield* ensureRates(false);
+    const settings = yield* readSettings;
+    const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
+    const modelAliases = resolveModelAliases(settings.usageModelAliases);
+    const price = () =>
+      priceThreadTurns(
+        { rates, priceOverrides, modelAliases, usageByDriver, rateModel: rateModelResolver },
+        turns,
+      );
+    const currentRates = rates;
+    const result = price();
+    if (result.unpricedModels.length > 0) {
+      yield* refreshForUnlistedModels(result.unpricedModels);
+    }
+    return currentRates === rates ? result : price();
+  });
+
+  return { readSummary, refreshRates, readThreadCost, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

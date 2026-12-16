@@ -49,6 +49,11 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       { readonly ignoreWhitespace?: boolean },
       OrchestrationGetTurnDiffResult
     >;
+    /** Re-reads `threadUsageCost` whenever the signal changes, such as when a turn's usage lands. */
+    readonly threadUsageRefresh?: (
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+    ) => Atom.Atom<unknown>;
   } = {},
 ) {
   const onCheckpointDiffAnswer =
@@ -121,6 +126,13 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
           ]),
         );
       }),
+    }),
+    threadUsageCost: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:thread-usage-cost",
+      tag: ORCHESTRATION_V2_WS_METHODS.getThreadUsageCost,
+      idleTtlMs: 0,
+      refreshTrigger: ({ environmentId, input }) =>
+        options.threadUsageRefresh?.(environmentId, input.threadId),
     }),
     threadTranscript: createEnvironmentCommand(runtime, {
       label: "environment-data:orchestration:thread-transcript",
