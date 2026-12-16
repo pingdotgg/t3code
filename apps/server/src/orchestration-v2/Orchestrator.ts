@@ -5124,7 +5124,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         message.notification !== undefined ||
         message.scheduledTaskId !== undefined ||
         isNativeMaintenanceCommand(message) ||
-        DateTime.toEpochMillis(run.requestedAt) <= Date.parse(watch.startedAt)
+        // A queued task can be requested before its predecessor takes on the merge.
+        // Only watches without a recorded owner need a time comparison.
+        (watch.mergeWaitRunId === undefined &&
+          DateTime.toEpochMillis(run.startedAt ?? run.requestedAt) <= Date.parse(watch.startedAt))
       )
         return;
     }

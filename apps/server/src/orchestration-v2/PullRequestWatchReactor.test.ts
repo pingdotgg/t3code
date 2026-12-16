@@ -1467,6 +1467,23 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       }
       yield* read("aaaaaaaaaa", "wake");
       yield* send("later");
+      // The next task is already queued when the current one takes on another merge.
+      yield* TestClock.adjust("1 second");
+      const other = { ...key, number: 8 };
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}-own`),
+        threadId,
+        ...other,
+        watching: true,
+        until: "merged",
+        link: { url: "https://github.com/pingdotgg/t3code/pull/8", source: "agent" },
+      });
+      const otherWatch = Effect.map(
+        orchestrator.getThreadShell(threadId),
+        (s) => s?.pullRequests?.find((link) => link.number === 8)?.watch,
+      );
+      assert.equal((yield* otherWatch)?.mergeWaitRunId, (yield* runOf("work"))!.id);
       assert.equal((yield* runOf("wake"))?.status, "queued");
       // The agent pushes and ends its turn before the watch reads the new head.
       yield* orchestrator.dispatch({
@@ -1492,6 +1509,17 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.equal((yield* runOf("wake"))?.status, "queued");
       assert.equal((yield* runOf("later"))?.status, "starting");
 
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}-relink`),
+        threadId,
+        ...other,
+        watching: true,
+        until: "checks",
+        relinkRunId: laterId,
+      });
+      assert.isDefined(yield* otherWatch);
+      assert.isUndefined((yield* otherWatch)?.until);
       yield* end("later");
       // A read that started before the push reports the old head, so its wake never starts.
       yield* Effect.flip(read("aaaaaaaaaa", "raced", false));
