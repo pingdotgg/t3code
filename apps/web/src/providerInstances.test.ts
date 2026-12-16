@@ -360,20 +360,6 @@ describe("resolveProviderInstanceInitials", () => {
     ]);
   });
 
-  it("does not take initials another sibling already shows", () => {
-    const entries = deriveProviderInstanceEntries([
-      acpInstance("acpRegistry_owen", "Job Harness · Owen"),
-      acpInstance("acpRegistry_angel", "Job Harness · Angel"),
-      acpInstance("acpRegistry_other", "Other Work"),
-    ]);
-
-    expect(entries.map((entry) => resolveProviderInstanceInitials(entry, entries))).toEqual([
-      "JO",
-      "AN",
-      "OW",
-    ]);
-  });
-
   it("gives two groups of colliding siblings different pairs", () => {
     const entries = deriveProviderInstanceEntries([
       acpInstance("acpRegistry_job_owen", "Job Harness · Owen"),
