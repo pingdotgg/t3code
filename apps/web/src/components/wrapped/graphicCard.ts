@@ -466,16 +466,30 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
   block(k, R, GOLDEN, light ? espresso(0.1) : undefined);
 
   const leftColW = bx - x - pad - 34;
+  const eyeS = port ? 18 : 14;
   const heroS = fit(timing.full, port ? 84 : 96, 700, false, -0.055, leftColW);
-  const heroY = y + pad + Math.round(heroS * 0.74);
+  const fullSub = `${medianStr} · ${peakStr} peak`;
+  const subS = fit(fullSub, port ? 31 : 28, 600, false, -0.024, leftColW);
+  const eyeCap = Math.round(eyeS * 0.76);
+  const heroCap = Math.round(heroS * 0.72);
+  const subCap = Math.round(subS * 0.74);
+  const gap1 = port ? 18 : 16;
+  const gap2 = port ? 22 : 20;
+  const stackH = eyeCap + gap1 + heroCap + gap2 + subCap;
+  const eyeY = y + Math.round((h - stackH) / 2) + eyeCap;
+  const heroY = eyeY + gap1 + heroCap;
+  const subY = heroY + gap2 + subCap;
+  o.push(
+    text(x + pad, eyeY, "CODING RHYTHM", eyeS, 600, espresso(0.55), {
+      mono: true,
+      track: 0.14,
+    }),
+  );
   o.push(
     text(x + pad - heroS * 0.04, heroY, timing.full, heroS, 700, ESPRESSO, {
       track: -0.055,
     }),
   );
-  const fullSub = `${medianStr} · ${peakStr} peak`;
-  const subS = fit(fullSub, port ? 31 : 27, 600, false, -0.024, leftColW);
-  const subY = y + h - pad;
   o.push(text(x + pad, subY, medianStr, subS, 600, SUNSET, { track: -0.024 }));
   const lead = measure(medianStr, subS, 600, false, -0.024);
   o.push(
@@ -526,8 +540,8 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel) {
 
   const promptsStr = model.prompts.toLocaleString("en-US");
   const threadsStr = model.threads.toLocaleString("en-US");
-  const baseNs = port ? 82 : 84;
-  const baseLs = port ? 30 : 26;
+  const baseNs = port ? 82 : 92;
+  const baseLs = port ? 30 : 28;
   const maxPairW = port ? w * 0.46 - pad - 12 : w - pad * 2;
   const pairWidth = (val: string, unit: string, ns: number, ls: number) =>
     measure(val, ns, 700, false, -0.055) + ns * 0.14 + measure(unit, ls, 600, false, -0.02);
@@ -548,10 +562,11 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel) {
     stat(x + pad, y + h * 0.62, promptsStr, "prompts");
     stat(x + w * 0.54, y + h * 0.62, threadsStr, "threads");
   } else {
-    const firstBase = y + pad + Math.round(ns * 0.74);
-    const secondBase = y + h - pad;
+    const capH = Math.round(ns * 0.72);
+    const rowGap = Math.round(ns * 1.06);
+    const firstBase = y + Math.round((h - (capH + rowGap)) / 2) + capH;
     stat(x + pad, firstBase, promptsStr, "prompts");
-    stat(x + pad, secondBase, threadsStr, "threads");
+    stat(x + pad, firstBase + rowGap, threadsStr, "threads");
   }
 }
 
