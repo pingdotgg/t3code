@@ -1124,7 +1124,8 @@ const layerBase: Layer.Layer<
                   event.payload.awaitedRetries?.length === 0,
               ))
           ) {
-            yield* sql`UPDATE scheduled_tasks SET enabled = 0, next_run_at = NULL
+            yield* sql`UPDATE scheduled_tasks SET enabled = 0, next_run_at = NULL,
+              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
               WHERE thread_id = ${input.threadId} AND awaited_retry = 1 AND enabled = 1`;
           }
 

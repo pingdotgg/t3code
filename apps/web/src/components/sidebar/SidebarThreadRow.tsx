@@ -1921,13 +1921,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     // sizes the content box, so the surface's hint leaves out its own block padding.
     const skipOffscreenClassName = cn(
       "[content-visibility:auto]",
-      metaLine !== null && multiline
-        ? outline
-          ? "[contain-intrinsic-size:auto_--spacing(10.5)]"
-          : "[contain-intrinsic-size:auto_--spacing(13.5)]"
-        : outline
-          ? "[contain-intrinsic-size:auto_--spacing(6)]"
-          : "[contain-intrinsic-size:auto_--spacing(9)]",
+      activity
+        ? metaLine !== null && multiline
+          ? outline
+            ? "[contain-intrinsic-size:auto_--spacing(15.5)]"
+            : "[contain-intrinsic-size:auto_--spacing(18.5)]"
+          : outline
+            ? "[contain-intrinsic-size:auto_--spacing(11)]"
+            : "[contain-intrinsic-size:auto_--spacing(14)]"
+        : metaLine !== null && multiline
+          ? outline
+            ? "[contain-intrinsic-size:auto_--spacing(10.5)]"
+            : "[contain-intrinsic-size:auto_--spacing(13.5)]"
+          : outline
+            ? "[contain-intrinsic-size:auto_--spacing(6)]"
+            : "[contain-intrinsic-size:auto_--spacing(9)]",
     );
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.

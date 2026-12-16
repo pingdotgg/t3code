@@ -657,11 +657,9 @@ export const layer = Layer.effect(
     );
 
     // Stop disables retries in the orchestration transaction, outside scheduler writes.
-    yield* threadManagement.streamStoredEventsFrom({ eventType: "thread.metadata-updated" }).pipe(
-      Stream.runForEach(({ event, commandId }) =>
-        event.type === "thread.metadata-updated" &&
-        event.payload.awaitedRetries?.length === 0 &&
-        !commandId?.startsWith("scheduled-retries:")
+    yield* threadManagement.streamDomainEvents.pipe(
+      Stream.runForEach((event) =>
+        event.type === "thread.metadata-updated" && event.payload.awaitedRetries?.length === 0
           ? PubSub.publish(changesPubSub, undefined).pipe(Effect.asVoid)
           : Effect.void,
       ),
@@ -952,7 +950,12 @@ export const layer = Layer.effect(
           ),
         );
 
-    const markRunning = (id: ScheduledTaskId, startedAtIso: string, webhookDeliveryId?: string) =>
+    const markRunning = (
+      id: ScheduledTaskId,
+      startedAtIso: string,
+      webhookDeliveryId?: string,
+      requireEnabled = false,
+    ) =>
       sql<{ task_id: string }>`
         UPDATE scheduled_tasks
         SET updated_at = ${startedAtIso},
@@ -964,13 +967,16 @@ export const layer = Layer.effect(
             pending_outcome_thread_id = NULL,
             pending_outcome_message_id = NULL
         WHERE task_id = ${id}
+          ${requireEnabled ? sql`AND enabled = 1` : sql``}
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
           taskError("Could not mark schedule task as running.", { taskId: id, cause }),
         ),
         Effect.flatMap((rows) =>
-          rows.length > 0 ? Effect.void : taskError("Schedule task not found.", { taskId: id }),
+          rows.length > 0 || requireEnabled
+            ? Effect.succeed(rows.length > 0)
+            : taskError("Schedule task not found.", { taskId: id }),
         ),
       );
 
@@ -1560,8 +1566,15 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
-        if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
-        else
+        if (webhook === undefined) {
+          const claimed = yield* markRunning(
+            active.id,
+            startedAtIso,
+            undefined,
+            trigger === "scheduled" && active.awaitedRetry === true,
+          );
+          if (!claimed) return { task: active, threadId: null, dispatchFailed: false };
+        } else
           yield* sql
             .withTransaction(
               Effect.gen(function* () {
