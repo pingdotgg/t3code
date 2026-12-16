@@ -2771,6 +2771,25 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  // OpenCode automations start turns in an unloaded thread's session without prepareTurn.
+  it.effect("keeps T3 MCP registered when an idle thread unloads", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      yield* setMcpSession(mcp);
+      // No mcp.remove is scripted: the replay rejects one the unload sends.
+      const { thread, session } = yield* openResumed([
+        ...req("mcp.add", "<any>"),
+        ...promptSeq(),
+        execOk(),
+      ]);
+      const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("250 millis");
+      assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+      yield* session.unloadThread!({ providerThread: thread.currentProviderThread() });
+    }),
+  );
+
   it.effect("keeps a thread's own MCP servers and skill switches in step with settings", () =>
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
