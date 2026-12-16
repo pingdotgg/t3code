@@ -94,63 +94,6 @@ const serviceLauncherCommand = Command.make("__service-launcher").pipe(
   ),
 );
 
-// Root and global flag names (without leading dashes) that consume the next argv token.
-const ROOT_VALUE_FLAG_NAMES = new Set([
-  "mode",
-  "port",
-  "host",
-  "base-dir",
-  "dev-url",
-  "bootstrap-fd",
-  "tailscale-serve-port",
-  "log-level",
-  "completions",
-]);
-
-// Root and global boolean flag names (including aliases and `--no-*` forms) that optionally
-// consume a following boolean literal token in Effect CLI's parser.
-const ROOT_BOOLEAN_FLAG_NAMES = new Set([
-  "help",
-  "h",
-  "no-help",
-  "version",
-  "v",
-  "no-version",
-  "wizard",
-  "no-wizard",
-  "no-browser",
-  "no-no-browser",
-  "auto-bootstrap-project-from-cwd",
-  "no-auto-bootstrap-project-from-cwd",
-  "log-websocket-events",
-  "no-log-websocket-events",
-  "log-ws-events",
-  "tailscale-serve",
-  "no-tailscale-serve",
-  "lan",
-  "no-lan",
-]);
-
-const BOOLEAN_LITERALS = new Set(["true", "1", "yes", "y", "on", "false", "0", "no", "n", "off"]);
-
-function isBooleanLiteral(value: string): boolean {
-  return BOOLEAN_LITERALS.has(value.toLowerCase());
-}
-
-function extractOptionName(arg: string): string | undefined {
-  if (arg.startsWith("--")) {
-    const eq = arg.indexOf("=");
-    const name = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
-    return name.length > 0 ? name : undefined;
-  }
-  if (arg.startsWith("-") && arg.length > 1) {
-    const eq = arg.indexOf("=");
-    const cluster = eq === -1 ? arg.slice(1) : arg.slice(1, eq);
-    return cluster.length > 0 ? cluster.at(-1) : undefined;
-  }
-  return undefined;
-}
-
 function makeSubcommandStub(
   name: string,
   description?: string,
@@ -270,7 +213,7 @@ function makeSubcommandEntries(
     },
     {
       name: "browser",
-      description: "Manage T3's headless browser on this host.",
+      description: "Open pages in T3's browser and set it up on this host.",
       load: () => import("./cli/browser.ts").then((m) => m.browserCommand),
     },
     {
@@ -393,34 +336,12 @@ function isLazyDescriptor(
   return "load" in entry;
 }
 
-export function inspectCliArgs(args: ReadonlyArray<string>): {
-  readonly loadAll: boolean;
-  readonly targetSubcommand: string | undefined;
-} {
-  let targetSubcommand: string | undefined;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (arg === "--") break;
-    const optionName = extractOptionName(arg);
-    if (optionName !== undefined) {
-      if (optionName === "completions" || optionName === "wizard" || optionName === "no-wizard") {
-        return { loadAll: true, targetSubcommand: undefined };
-      }
-      if (!arg.includes("=")) {
-        if (ROOT_VALUE_FLAG_NAMES.has(optionName)) {
-          i++;
-        } else if (ROOT_BOOLEAN_FLAG_NAMES.has(optionName)) {
-          const next = args[i + 1];
-          if (next !== undefined && isBooleanLiteral(next)) {
-            i++;
-          }
-        }
-      }
-      continue;
-    }
-    targetSubcommand ??= arg;
-  }
-  return { loadAll: false, targetSubcommand };
+// Loading a subcommand whose name only appears as a flag value costs one module; missing one breaks it.
+function subcommandsToLoad(args: ReadonlyArray<string>): "all" | ReadonlySet<string> {
+  // The wizard and shell completions walk the whole command tree.
+  return args.some((arg) => /^--(?:completions|wizard|no-wizard)(?:=|$)/.test(arg))
+    ? "all"
+    : new Set(args);
 }
 
 async function buildCli({
@@ -431,13 +352,12 @@ async function buildCli({
   readonly args?: ReadonlyArray<string>;
 } = {}) {
   const entries = makeSubcommandEntries(cloudEnabled);
-  const selection =
-    args === undefined ? { loadAll: true, targetSubcommand: undefined } : inspectCliArgs(args);
+  const selection = args === undefined ? "all" : subcommandsToLoad(args);
 
   const subcommands: ReadonlyArray<CliSubcommand> = await Promise.all(
     entries.map((entry) => {
       if (!isLazyDescriptor(entry)) return entry;
-      if (selection.loadAll || entry.name === selection.targetSubcommand) {
+      if (selection === "all" || selection.has(entry.name)) {
         return entry.load();
       }
       return makeSubcommandStub(

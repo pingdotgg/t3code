@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the index swap holds Git's lock, so it runs synchronously
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import * as NodeFS from "node:fs";
 
 import * as Cache from "effect/Cache";
@@ -145,14 +146,11 @@ const ZERO_GIT_OID_PATTERN = /^0+$/;
 const GIT_IDENT_KEYWORD = /\$Id:[^$\n]*\$/g;
 const REVIEW_BRANCH_COMMIT_LIMIT = 100;
 const REVIEW_BRANCH_SUBJECT_LIMIT = 300;
-let reviewSubjectGraphemes: Intl.Segmenter | undefined;
 // Cut between grapheme clusters so a flag, joined emoji, or accented letter stays whole.
 const truncateReviewSubject = (subject: string) => {
   if (subject.length <= REVIEW_BRANCH_SUBJECT_LIMIT) return subject;
   let end = 0;
-  for (const { segment } of (reviewSubjectGraphemes ??= new Intl.Segmenter(undefined, {
-    granularity: "grapheme",
-  })).segment(subject)) {
+  for (const { segment } of graphemeSegmenter().segment(subject)) {
     if (end + segment.length > REVIEW_BRANCH_SUBJECT_LIMIT) break;
     end += segment.length;
   }

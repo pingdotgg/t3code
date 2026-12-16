@@ -1788,9 +1788,7 @@ export type ServerSettingsWirePatch = typeof ServerSettingsWirePatch.Type;
 
 const ServerSettingsJsonCodec = Schema.toCodecJson(ServerSettings);
 const encodeServerSettingsJson = Schema.encodeSync(ServerSettingsJsonCodec);
-let cachedDecodeServerSettingsJson: ((input: unknown) => ServerSettings) | undefined;
-const decodeServerSettingsJson = (input: unknown) =>
-  (cachedDecodeServerSettingsJson ??= Schema.decodeUnknownSync(ServerSettingsJsonCodec))(input);
+const decodeServerSettingsJson = Schema.decodeUnknownSync(ServerSettingsJsonCodec);
 const ENCODED_DEFAULT_SERVER_SETTINGS = encodeServerSettingsJson(
   DEFAULT_SERVER_SETTINGS,
 ) as Readonly<Record<string, unknown>>;
@@ -2097,11 +2095,7 @@ export const resolveTextGenerationSelectionEnabled = (
   textGeneratorForSelection(settings, instanceId)?.enabled ??
   resolveProjectProviderInstanceEnabled(settings, projectId, instanceId);
 
-let cachedDecodeClaudeSettings:
-  | ReturnType<typeof Schema.decodeUnknownOption<typeof ClaudeSettings>>
-  | undefined;
-const decodeClaudeSettings = (input: unknown) =>
-  (cachedDecodeClaudeSettings ??= Schema.decodeUnknownOption(ClaudeSettings))(input);
+const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 
 type IdleCompactionSettings = Pick<ServerSettings, "compactIdleThreads" | "idleCompaction">;
 
