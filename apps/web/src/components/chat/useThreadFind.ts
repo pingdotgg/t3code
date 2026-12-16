@@ -20,7 +20,7 @@ import {
 } from "./threadFind";
 import {
   CLOSED_THREAD_FIND,
-  closeThreadFind,
+  closeThreadFindIn,
   setThreadFindQuery,
   useThreadFindOpen,
   useThreadFindStore,
@@ -277,9 +277,10 @@ export function useThreadFind({
       onQueryChange: (query: string) => {
         if (threadKey !== null) setThreadFindQuery(threadKey, query);
       },
-      onNext: () => step(1),
-      onPrevious: () => step(-1),
-      onClose: closeThreadFind,
+      onStep: step,
+      onClose: () => {
+        if (threadKey !== null) closeThreadFindIn(threadKey);
+      },
     },
     timelineProps: timeline,
   };

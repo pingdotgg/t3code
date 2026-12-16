@@ -8,11 +8,13 @@ import { hostRightPanel } from "../../rightPanelStore";
 import {
   attachThreadFindTimeline,
   closeThreadFind,
+  closeThreadFindIn,
   findForMessageMatch,
   openThreadFind,
   openThreadFindOnQuery,
   retainThreadFindForRoute,
   setThreadFindQuery,
+  setThreadFindSelection,
   useThreadFindStore,
 } from "./threadFindStore";
 
@@ -79,10 +81,15 @@ describe("thread find store", () => {
     openThreadFind(threadKey);
     expect(navigate).toHaveBeenCalledTimes(1);
     setThreadFindQuery(threadKey, "needle");
+    setThreadFindSelection(sideChat.threadKey, "side");
     openThreadFind(threadKey);
     expect(readPosition).toHaveBeenLastCalledWith("needle");
     expect(useThreadFindStore.getState().start).toEqual({ entryId: "entry-9", occurrence: 1 });
     expect(sideChat.readPosition).not.toHaveBeenCalled();
+    openThreadFindOnQuery(threadKey, { query: "other" });
+    closeThreadFindIn(threadKey);
+    openThreadFind(sideChat.threadKey);
+    expect(useThreadFindStore.getState()).toMatchObject({ query: "side", seed: null });
     detachSideChat();
     detachMain();
   });
@@ -97,7 +104,10 @@ describe("thread find store", () => {
     retainThreadFindForRoute({ modalPage: false, threadRef: otherRef });
     expect(useThreadFindStore.getState()).toMatchObject({ threadKey: null, query: "" });
 
+    setThreadFindSelection("env-1:thread-2", "unrelated");
     openThreadFindOnQuery(threadKey, { query: "x" });
+    retainThreadFindForRoute({ modalPage: false, threadRef });
+    expect(useThreadFindStore.getState()).toMatchObject({ threadKey, seed: null });
     retainThreadFindForRoute({ modalPage: false, threadRef: null });
     expect(useThreadFindStore.getState().threadKey).toBeNull();
   });

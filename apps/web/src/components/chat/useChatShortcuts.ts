@@ -1,12 +1,15 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import {
   findStepFromShortcut,
+  isUseSelectionForFindShortcut,
   resolveChatShortcutCommand,
   resolveShortcutCommand,
   type ShortcutMatchContext,
 } from "../../keybindings";
+import { isEditableFocused } from "../../lib/editableFocus";
 import { isTerminalCloseConfirmPending } from "../../lib/terminalCloseConfirm";
 import {
   preventRepeatedTerminalCloseShortcut,
@@ -16,6 +19,7 @@ import { isInSideChatPane } from "../../lib/sideChatPane";
 import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/terminalFocus";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { BranchToolbarHandle } from "../BranchToolbar";
+import { setThreadFindSelection } from "./threadFindStore";
 import {
   ESCAPE_LAYER_SELECTOR,
   shouldTypeToFocusComposer,
@@ -43,6 +47,17 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "thread.copyReference",
 ]);
 
+function selectedThreadFindQuery(doc: Document, threadKey: string): string {
+  const selection = doc.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return "";
+  // Both ends must be in this chat's timeline, even when the window also shows a side chat.
+  const node = selection.getRangeAt(0).commonAncestorContainer;
+  const element = node instanceof Element ? node : node.parentElement;
+  const viewport = element?.closest<HTMLElement>("[data-thread-find-key]");
+  if (viewport?.dataset.threadFindKey !== threadKey || isEditableFocused(element)) return "";
+  return normalizeThreadSearchQuery(selection.toString().replace(/[\r\n]+/g, " "));
+}
+
 interface ChatShortcutsInput {
   readonly enabled: boolean;
   /**
@@ -58,6 +73,7 @@ interface ChatShortcutsInput {
     readonly modelPickerOpen: boolean;
   };
   readonly threadFindActive: boolean;
+  readonly threadFindKey?: string | null;
   /** Takes type-to-focus keys and the composer and branch toolbar chords. */
   readonly composerRef: ComposerHandleRef;
   readonly branchToolbarRef: { readonly current: BranchToolbarHandle | null };
@@ -91,16 +107,45 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     pendingStops.current.add(event);
     return true;
   };
+  const findStepRef = useRef<((delta: 1 | -1) => void) | null>(null);
+  const handleFindShortcut = (event: KeyboardEvent) => {
+    if (!event.metaKey && !event.ctrlKey) return false;
+    const step = input.threadFindActive ? findStepFromShortcut(event) : null;
+    if (step === null && !isUseSelectionForFindShortcut(event)) return false;
+
+    const target = event.target instanceof Element ? event.target : null;
+    const doc = document;
+    const context = input.getShortcutContext(event.target);
+    const inBar = target?.closest("[data-thread-find-bar]");
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      context.terminalFocus ||
+      context.previewFocus ||
+      context.modelPickerOpen ||
+      doc.querySelector(ESCAPE_LAYER_SELECTOR) ||
+      (!inBar && target?.closest('[role="search"], [role="searchbox"], input[type="search"]')) ||
+      (context.editableFocus && (step === null || (!inBar && !context.composerFocus)))
+    ) {
+      // Only step shortcuts must bypass the branch picker. Cmd+E can have a custom binding.
+      return step !== null;
+    }
+
+    if (step !== null) {
+      findStepRef.current?.(step);
+    } else {
+      if (!input.threadFindKey) return false;
+      const query = selectedThreadFindQuery(doc, input.threadFindKey);
+      if (!query) return false;
+      setThreadFindSelection(input.threadFindKey, query);
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  };
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.target instanceof Element && event.target.closest("[data-keybinding-capture]")) {
-      return;
-    }
-    // The find input steps matches on Mod+(Shift+)G, which can collide with chat bindings.
-    if (
-      event.target instanceof Element &&
-      event.target.matches("[data-thread-find-bar] input") &&
-      findStepFromShortcut(event) !== null
-    ) {
       return;
     }
     const { keybindings } = input;
@@ -115,6 +160,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     }
     if (!input.enabled || isCommandPaletteOpen()) return;
     const inSideChatPane = isInSideChatPane(event.target);
+    if (!inSideChatPane && handleFindShortcut(event)) return;
     const terminalFocusOwner = getTerminalFocusOwner();
     if (event.defaultPrevented && terminalFocusOwner === null) return;
     let cachedShortcutContext: ReturnType<ChatShortcutsInput["getShortcutContext"]> | undefined;
@@ -200,6 +246,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   });
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || isCommandPaletteOpen()) return;
+    if (handleFindShortcut(event)) return;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       matchCommand: (candidate) =>
         SIDE_CHAT_OWN_COMMANDS.has(candidate) || COMPOSER_SHORTCUT_COMMANDS.has(candidate),
@@ -230,4 +277,5 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       target.removeEventListener("keydown", onKeyDown);
     };
   }, [composerElement, embedded]);
+  return findStepRef;
 }
