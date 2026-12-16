@@ -1125,201 +1125,271 @@ const scrollerOf = (node: HTMLElement, selector: string | null): HTMLElement | n
  */
 export const TrackTimelineNavigation = Mount.makeStream(
   "TrackTimelineNavigation",
-  { args: { scrollContainer: Schema.NullOr(Schema.String) } },
-  (node: HTMLElement, initial) =>
+  {
+    args: {
+      scrollContainer: Schema.NullOr(Schema.String),
+      /** History above the loaded rows, which the composer's Home key loads before scrolling. */
+      hasEarlier: Schema.Boolean,
+      /** Each new value eases the timeline to its start, as apps/web's `scrollToStart`. */
+      startRequest: Schema.Number,
+      /** The thread's own scroll request; a new one stops easing to the start. */
+      scrollRequest: Schema.Number,
+    },
+  },
+  (node: HTMLElement, initial, changes) =>
     // "home": the composer's Home key, which goes to the conversation's start, history included.
-    Stream.callback<"navigated" | "home">((queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          const scroller =
-            typeof window === "undefined" || !("closest" in node)
-              ? null
-              : scrollerOf(node, initial.scrollContainer);
-          if (scroller === null) return () => {};
-          const overflows = () => scroller.scrollHeight > scroller.clientHeight + 1;
-          const navigated = () => {
-            if (overflows()) Queue.offerUnsafe(queue, "navigated");
-          };
-          const wheel = (event: WheelEvent) => {
-            if (!event.ctrlKey && event.deltaY < 0) navigated();
-          };
-          const touch = () => navigated();
-          // A selection dragged past the top scrolls with no wheel, key or touch event, so that
-          // scroll counts while the mouse button that started the selection is held.
-          let mouseHeld = false;
-          let lastTop = 0;
-          const release = () => {
-            mouseHeld = false;
-          };
-          const selectingText = () => {
-            const selection = scroller.ownerDocument.getSelection();
-            return (
-              mouseHeld &&
-              selection !== null &&
-              !selection.isCollapsed &&
-              scroller.contains(selection.anchorNode)
-            );
-          };
-          const scrolled = () => {
-            if (!mouseHeld) return;
-            const top = scroller.scrollTop;
-            if (top < lastTop && selectingText()) navigated();
-            lastTop = top;
-          };
-          const pointer = (event: PointerEvent) => {
-            mouseHeld = event.button === 0 && event.pointerType === "mouse";
-            if (mouseHeld) lastTop = scroller.scrollTop;
-            const onScrollbar =
-              event.target === scroller &&
-              scroller.getBoundingClientRect().right - event.clientX <=
-                Math.max(SCROLLBAR_HIT_PX, scroller.offsetWidth - scroller.clientWidth);
-            if (onScrollbar) navigated();
-          };
-          // Clicking message text can leave focus on body, so scroll keys count from there too.
-          const key = (event: KeyboardEvent) => {
-            if (!scrollsUp(event) || event.defaultPrevented) return;
-            const target = event.target;
-            if (
-              target !== scroller.ownerDocument.body &&
-              !(target instanceof Node && scroller.contains(target))
-            ) {
-              return;
-            }
-            if (target instanceof Element && target.closest("input, textarea, [contenteditable]"))
-              return;
-            navigated();
-          };
-          // apps/web's composer page keys: PageUp/PageDown in this view's composer page the
-          // timeline once the prompt itself can't scroll that way.
-          const viewRoot = (element: Element) =>
-            element.closest("[data-side-chat-pane], [data-thread-view]");
-          const ownRoot = viewRoot(scroller);
-          const composerTarget = (target: EventTarget | null) =>
-            ownRoot !== null &&
-            target instanceof Element &&
-            target.closest("[data-chat-composer-surface]") !== null &&
-            viewRoot(target) === ownRoot
-              ? target
-              : null;
-          const composerOverlap = () => {
-            const surface = ownRoot?.querySelector("[data-chat-composer-surface]");
-            if (!surface) return 0;
-            const overlap =
-              scroller.getBoundingClientRect().bottom - surface.getBoundingClientRect().top;
-            return Math.max(0, overlap);
-          };
-          const pages = createPageScrollController({
-            getContainer: () => scroller,
-            getScrollPaddingBottomPx: composerOverlap,
-            onScrollStart: (pageKey) => {
-              const atEnd = scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1;
-              if (pageKey === "PageUp" || !atEnd) navigated();
-            },
-          });
-          const promptScroller = (element: Element) => {
-            for (
-              let current: Element | null = element;
-              current !== null && current.closest("[data-chat-composer-surface]") !== null;
-              current = current.parentElement
-            ) {
-              if (
-                current instanceof HTMLElement &&
-                current.scrollHeight > current.clientHeight + 1 &&
-                /(auto|scroll)/.test(getComputedStyle(current).overflowY)
-              ) {
-                return current;
+    Stream.callback<"navigated" | "home">(
+      Effect.fnUntraced(function* (queue) {
+        const scroller =
+          typeof window === "undefined" || !("closest" in node)
+            ? null
+            : scrollerOf(node, initial.scrollContainer);
+        if (scroller === null) return;
+        let args = initial;
+        let onChange = (_next: typeof initial) => {};
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const overflows = () => scroller.scrollHeight > scroller.clientHeight + 1;
+            const smoothBehavior = () =>
+              scroller.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)")
+                .matches === true
+                ? "instant"
+                : "smooth";
+            // Rows measured on the way up change the height above, which can stop a smooth scroll
+            // short of the top, so it goes again once the scroller rests, as apps/web settles it.
+            let toStart: { frame: number; last: number; still: number; tries: number } | null =
+              null;
+            const cancelToStart = () => {
+              if (toStart !== null) cancelAnimationFrame(toStart.frame);
+              toStart = null;
+            };
+            const settleToStart = () => {
+              if (toStart === null) return;
+              const top = scroller.scrollTop;
+              if (top <= 1) return cancelToStart();
+              toStart.still = Math.abs(top - toStart.last) < 0.5 ? toStart.still + 1 : 0;
+              toStart.last = top;
+              if (toStart.still >= 3) {
+                if (toStart.tries >= START_SCROLL_TRIES) return cancelToStart();
+                toStart.tries++;
+                toStart.still = 0;
+                scroller.scrollTo({ top: 0, behavior: smoothBehavior() });
               }
-            }
-            return null;
-          };
-          const pageKeyDown = (event: KeyboardEvent) => {
-            const target = composerTarget(event.target);
-            if (target === null) return;
-            if (["Control", "Meta", "Alt", "Shift"].includes(event.key)) pages.releaseActiveKey();
-            // apps/web: Home and End in the composer go to the conversation's start or end.
-            if (
-              (event.key === "Home" || event.key === "End") &&
-              !event.defaultPrevented &&
-              !event.isComposing &&
-              event.keyCode !== 229 &&
-              !event.altKey &&
-              !event.ctrlKey &&
-              !event.metaKey &&
-              !event.shiftKey
-            ) {
-              pages.releaseActiveKey();
-              // A timeline with nothing to scroll leaves the keys to the prompt's caret.
-              if (!overflows()) return;
-              event.preventDefault();
-              if (event.key === "Home") {
-                if (!event.repeat) Queue.offerUnsafe(queue, "home");
+              toStart.frame = requestAnimationFrame(settleToStart);
+            };
+            const easeToStart = () => {
+              cancelToStart();
+              // A frame later, once rows the history load added are laid out.
+              toStart = {
+                frame: requestAnimationFrame(() => {
+                  if (toStart === null) return;
+                  toStart.last = scroller.scrollTop;
+                  scroller.scrollTo({ top: 0, behavior: smoothBehavior() });
+                  toStart.frame = requestAnimationFrame(settleToStart);
+                }),
+                last: scroller.scrollTop,
+                still: 0,
+                tries: 0,
+              };
+            };
+            onChange = (next) => {
+              const previous = args;
+              args = next;
+              if (next.scrollRequest !== previous.scrollRequest) cancelToStart();
+              if (next.startRequest !== previous.startRequest) easeToStart();
+            };
+            const navigated = () => {
+              if (overflows()) Queue.offerUnsafe(queue, "navigated");
+            };
+            const wheel = (event: WheelEvent) => {
+              cancelToStart();
+              if (!event.ctrlKey && event.deltaY < 0) navigated();
+            };
+            const touch = () => {
+              cancelToStart();
+              navigated();
+            };
+            // A selection dragged past the top scrolls with no wheel, key or touch event, so that
+            // scroll counts while the mouse button that started the selection is held.
+            let mouseHeld = false;
+            let lastTop = 0;
+            const release = () => {
+              mouseHeld = false;
+            };
+            const selectingText = () => {
+              const selection = scroller.ownerDocument.getSelection();
+              return (
+                mouseHeld &&
+                selection !== null &&
+                !selection.isCollapsed &&
+                scroller.contains(selection.anchorNode)
+              );
+            };
+            const scrolled = () => {
+              if (!mouseHeld) return;
+              const top = scroller.scrollTop;
+              if (top < lastTop && selectingText()) navigated();
+              lastTop = top;
+            };
+            const pointer = (event: PointerEvent) => {
+              cancelToStart();
+              mouseHeld = event.button === 0 && event.pointerType === "mouse";
+              if (mouseHeld) lastTop = scroller.scrollTop;
+              const onScrollbar =
+                event.target === scroller &&
+                scroller.getBoundingClientRect().right - event.clientX <=
+                  Math.max(SCROLLBAR_HIT_PX, scroller.offsetWidth - scroller.clientWidth);
+              if (onScrollbar) navigated();
+            };
+            // Clicking message text can leave focus on body, so scroll keys count from there too.
+            const key = (event: KeyboardEvent) => {
+              if (!scrollsUp(event) || event.defaultPrevented) return;
+              const target = event.target;
+              if (
+                target !== scroller.ownerDocument.body &&
+                !(target instanceof Node && scroller.contains(target))
+              ) {
                 return;
               }
-              if (event.repeat) return;
-              const reduced =
-                scroller.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)")
-                  .matches === true;
-              scroller.scrollTo({
-                top: scroller.scrollHeight,
-                behavior: reduced ? "instant" : "smooth",
-              });
-              return;
-            }
-            if (event.key !== "PageUp" && event.key !== "PageDown") return;
-            const prompt = promptScroller(target);
-            const pageKey = getTimelinePageScrollKey({
-              altKey: event.altKey,
-              clientHeight: prompt?.clientHeight ?? 0,
-              ctrlKey: event.ctrlKey,
-              defaultPrevented: event.defaultPrevented,
-              isComposing: event.isComposing,
-              key: event.key,
-              keyCode: event.keyCode,
-              metaKey: event.metaKey,
-              scrollHeight: prompt?.scrollHeight ?? 0,
-              scrollTop: prompt?.scrollTop ?? 0,
-              shiftKey: event.shiftKey,
+              if (target instanceof Element && target.closest("input, textarea, [contenteditable]"))
+                return;
+              navigated();
+            };
+            // apps/web's composer page keys: PageUp/PageDown in this view's composer page the
+            // timeline once the prompt itself can't scroll that way.
+            const viewRoot = (element: Element) =>
+              element.closest("[data-side-chat-pane], [data-thread-view]");
+            const ownRoot = viewRoot(scroller);
+            const composerTarget = (target: EventTarget | null) =>
+              ownRoot !== null &&
+              target instanceof Element &&
+              target.closest("[data-chat-composer-surface]") !== null &&
+              viewRoot(target) === ownRoot
+                ? target
+                : null;
+            const composerOverlap = () => {
+              const surface = ownRoot?.querySelector("[data-chat-composer-surface]");
+              if (!surface) return 0;
+              const overlap =
+                scroller.getBoundingClientRect().bottom - surface.getBoundingClientRect().top;
+              return Math.max(0, overlap);
+            };
+            const pages = createPageScrollController({
+              getContainer: () => scroller,
+              getScrollPaddingBottomPx: composerOverlap,
+              onScrollStart: (pageKey) => {
+                const atEnd =
+                  scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1;
+                if (pageKey === "PageUp" || !atEnd) navigated();
+              },
             });
-            if (pageKey === null) {
-              pages.releaseActiveKey();
-              return;
-            }
-            event.preventDefault();
-            pages.handleKeyDown(pageKey);
-          };
-          const pageKeyUp = (event: KeyboardEvent) => pages.handleKeyUp(event.key);
-          const pageBlur = (event: FocusEvent) => {
-            if (composerTarget(event.target) !== null) pages.releaseActiveKey();
-          };
-          scroller.ownerDocument.addEventListener("keydown", pageKeyDown);
-          scroller.ownerDocument.addEventListener("keyup", pageKeyUp);
-          scroller.ownerDocument.addEventListener("focusout", pageBlur);
-          scroller.addEventListener("wheel", wheel, { passive: true });
-          scroller.addEventListener("touchmove", touch, { passive: true });
-          scroller.addEventListener("pointerdown", pointer, { passive: true });
-          scroller.addEventListener("scroll", scrolled, { passive: true });
-          const view = scroller.ownerDocument.defaultView;
-          view?.addEventListener("pointerup", release, true);
-          view?.addEventListener("pointercancel", release, true);
-          scroller.ownerDocument.addEventListener("keydown", key);
-          return () => {
-            scroller.removeEventListener("wheel", wheel);
-            scroller.removeEventListener("touchmove", touch);
-            scroller.removeEventListener("pointerdown", pointer);
-            scroller.removeEventListener("scroll", scrolled);
-            view?.removeEventListener("pointerup", release, true);
-            view?.removeEventListener("pointercancel", release, true);
-            scroller.ownerDocument.removeEventListener("keydown", key);
-            scroller.ownerDocument.removeEventListener("keydown", pageKeyDown);
-            scroller.ownerDocument.removeEventListener("keyup", pageKeyUp);
-            scroller.ownerDocument.removeEventListener("focusout", pageBlur);
-            pages.dispose();
-          };
-        }),
-        (release) => Effect.sync(release),
-      ),
+            const promptScroller = (element: Element) => {
+              for (
+                let current: Element | null = element;
+                current !== null && current.closest("[data-chat-composer-surface]") !== null;
+                current = current.parentElement
+              ) {
+                if (
+                  current instanceof HTMLElement &&
+                  current.scrollHeight > current.clientHeight + 1 &&
+                  /(auto|scroll)/.test(getComputedStyle(current).overflowY)
+                ) {
+                  return current;
+                }
+              }
+              return null;
+            };
+            const pageKeyDown = (event: KeyboardEvent) => {
+              const target = composerTarget(event.target);
+              if (target === null) return;
+              if (["Control", "Meta", "Alt", "Shift"].includes(event.key)) pages.releaseActiveKey();
+              // apps/web: Home and End in the composer go to the conversation's start or end.
+              if (
+                (event.key === "Home" || event.key === "End") &&
+                !event.defaultPrevented &&
+                !event.isComposing &&
+                event.keyCode !== 229 &&
+                !event.altKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.shiftKey
+              ) {
+                pages.releaseActiveKey();
+                // A timeline with nothing to scroll or load leaves the keys to the prompt's caret.
+                if (!overflows() && !args.hasEarlier) return;
+                event.preventDefault();
+                if (event.repeat) return;
+                if (event.key === "Home") {
+                  Queue.offerUnsafe(queue, "home");
+                  return;
+                }
+                cancelToStart();
+                scroller.scrollTo({ top: scroller.scrollHeight, behavior: smoothBehavior() });
+                return;
+              }
+              if (event.key !== "PageUp" && event.key !== "PageDown") return;
+              cancelToStart();
+              const prompt = promptScroller(target);
+              const pageKey = getTimelinePageScrollKey({
+                altKey: event.altKey,
+                clientHeight: prompt?.clientHeight ?? 0,
+                ctrlKey: event.ctrlKey,
+                defaultPrevented: event.defaultPrevented,
+                isComposing: event.isComposing,
+                key: event.key,
+                keyCode: event.keyCode,
+                metaKey: event.metaKey,
+                scrollHeight: prompt?.scrollHeight ?? 0,
+                scrollTop: prompt?.scrollTop ?? 0,
+                shiftKey: event.shiftKey,
+              });
+              if (pageKey === null) {
+                pages.releaseActiveKey();
+                return;
+              }
+              event.preventDefault();
+              pages.handleKeyDown(pageKey);
+            };
+            const pageKeyUp = (event: KeyboardEvent) => pages.handleKeyUp(event.key);
+            const pageBlur = (event: FocusEvent) => {
+              if (composerTarget(event.target) !== null) pages.releaseActiveKey();
+            };
+            scroller.ownerDocument.addEventListener("keydown", pageKeyDown);
+            scroller.ownerDocument.addEventListener("keyup", pageKeyUp);
+            scroller.ownerDocument.addEventListener("focusout", pageBlur);
+            scroller.addEventListener("wheel", wheel, { passive: true });
+            scroller.addEventListener("touchmove", touch, { passive: true });
+            scroller.addEventListener("pointerdown", pointer, { passive: true });
+            scroller.addEventListener("scroll", scrolled, { passive: true });
+            const view = scroller.ownerDocument.defaultView;
+            view?.addEventListener("pointerup", release, true);
+            view?.addEventListener("pointercancel", release, true);
+            scroller.ownerDocument.addEventListener("keydown", key);
+            return () => {
+              cancelToStart();
+              scroller.removeEventListener("wheel", wheel);
+              scroller.removeEventListener("touchmove", touch);
+              scroller.removeEventListener("pointerdown", pointer);
+              scroller.removeEventListener("scroll", scrolled);
+              view?.removeEventListener("pointerup", release, true);
+              view?.removeEventListener("pointercancel", release, true);
+              scroller.ownerDocument.removeEventListener("keydown", key);
+              scroller.ownerDocument.removeEventListener("keydown", pageKeyDown);
+              scroller.ownerDocument.removeEventListener("keyup", pageKeyUp);
+              scroller.ownerDocument.removeEventListener("focusout", pageBlur);
+              pages.dispose();
+            };
+          }),
+          (release) => Effect.sync(release),
+        );
+        yield* Stream.runForEach(changes, (next) => Effect.sync(() => onChange(next))).pipe(
+          Effect.forkScoped,
+        );
+      }),
     ),
 );
+
+const START_SCROLL_TRIES = 6;
 
 /** Where the timeline's history ends: what `PrefetchEarlierHistory` loads toward. */
 export const HistoryEdge = Schema.Struct({

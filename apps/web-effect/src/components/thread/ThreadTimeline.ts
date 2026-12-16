@@ -53,6 +53,8 @@ export const ThreadTimelineProps = Schema.Struct({
     Schema.Array(Schema.Struct({ seamItemId: Schema.String, rowId: Schema.NullOr(Schema.String) })),
   ),
   scrollRequest: ScrollRequest,
+  /** Each new value eases the list to the conversation's start: apps/web's composer Home. */
+  scrollToStart: Schema.optional(Schema.Number),
   /** Where the thread opens isn't decided yet: the rows stay unpainted until it is. */
   holdOpening: Schema.optional(Schema.Boolean),
   /**
@@ -856,7 +858,12 @@ export const ThreadTimeline = Html.component({
             : "invisible flex flex-col gap-4",
         )
         .onMount(
-          TrackTimelineNavigation({ scrollContainer }).pipe(
+          TrackTimelineNavigation({
+            scrollContainer,
+            hasEarlier: props.hasEarlier,
+            startRequest: props.scrollToStart ?? 0,
+            scrollRequest: props.scrollRequest.nonce,
+          }).pipe(
             Mount.map((navigation) =>
               navigation === "home"
                 ? ThreadTimelineMessage.PressedHome()

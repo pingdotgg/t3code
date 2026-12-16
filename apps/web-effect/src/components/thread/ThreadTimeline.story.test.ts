@@ -174,7 +174,14 @@ describe("ThreadTimeline", () => {
             Effect.map((s) =>
               s
                 .shared(I18n, { locale: "en" })
-                .expectMount(TrackTimelineNavigation({ scrollContainer: null }))
+                .expectMount(
+                  TrackTimelineNavigation({
+                    scrollContainer: null,
+                    hasEarlier: false,
+                    startRequest: 0,
+                    scrollRequest: 4,
+                  }),
+                )
                 .expectMount(FollowReadAloudTimeline({ threadKey: ":thread-1" }))
                 .expectMount(
                   PrefetchEarlierHistory({
@@ -216,7 +223,14 @@ describe("ThreadTimeline", () => {
         leadingRowId: "m-1",
         gaps: [{ seamItemId: "seam-1", atEnd: false }],
       };
-      s.expectMount(TrackTimelineNavigation({ scrollContainer: null }));
+      s.expectMount(
+        TrackTimelineNavigation({
+          scrollContainer: null,
+          hasEarlier: true,
+          startRequest: 0,
+          scrollRequest: 4,
+        }),
+      );
       s.expectMount(FollowReadAloudTimeline({ threadKey: ":thread-1" }));
       // Held while the list places itself, so opening a thread loads nothing of its own.
       s.expectMount(

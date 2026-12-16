@@ -609,6 +609,8 @@ export const ThreadViewModel = Schema.Struct({
   /** The newest user message the snapshot had, once one arrived; a newer one starts a turn. */
   seenUserRow: Schema.NullOr(Schema.Struct({ rowId: Schema.NullOr(Schema.String) })),
   scrollRequest: ScrollRequest,
+  /** Counts the composer's Home presses that ease the timeline to the conversation's start. */
+  startRequest: Schema.Number,
   /**
    * The `scrollRequest` nonce the timeline has reported scrolling after. Once it has, a timeline
    * shown again opens where the reader was instead of replaying the request.
@@ -2312,6 +2314,7 @@ const ThreadViewBase = Html.component({
         anchor: null,
         seenUserRow: null,
         scrollRequest: { rowId: null, nonce: 0 },
+        startRequest: 0,
         settledNonce: -1,
         citationReveal: null,
         workspaceAccess: null,
@@ -3082,8 +3085,8 @@ const ThreadViewBase = Html.component({
       PressedScrollToStart: ($, { loadHistory }) =>
         loadHistory
           ? $.run(LoadEarlier.make({ threadId: $.props.threadId, throughStart: true }))
-          : scrollToFirstRow($, snapshotOf($.queries.thread)?.rows ?? []),
-      LoadedThroughStart: ($) => scrollToFirstRow($, snapshotOf($.queries.thread)?.rows ?? []),
+          : $.evolve({ startRequest: (count) => count + 1 }),
+      LoadedThroughStart: ($) => $.evolve({ startRequest: (count) => count + 1 }),
       PressedLoadGap: ($, { seamItemId }) =>
         $.run(LoadEarlier.make({ threadId: $.props.threadId, gapSeamItemId: seamItemId })),
       OpenedDeferredFold: ($, { anchorIds }) =>
@@ -4595,6 +4598,7 @@ const ThreadViewBase = Html.component({
                                               earlierError: snapshot.meta.earlierError,
                                               historyGaps: snapshot.meta.historyGaps,
                                               scrollRequest: model.scrollRequest,
+                                              scrollToStart: model.startRequest,
                                               ...(model.seenUserRow === null &&
                                               openAtLastUserMessageOf(h.queries.settings) === null
                                                 ? { holdOpening: true }
@@ -5545,19 +5549,6 @@ function askSideChat<R, L>(
   return props.inPopout === true
     ? step.emit(ThreadViewEvents.RequestedOpenThread({ threadId }))
     : askPanel(step, PanelAsk.OpenSideChat({ threadId }), props.diffPanelOpen);
-}
-
-/** apps/web's scrollToStart: the conversation's first row, once its history has loaded. */
-function scrollToFirstRow<R, L>(
-  step: ThreadViewStep<R, L>,
-  rows: ReadonlyArray<{ readonly id: string }>,
-) {
-  const first = rows[0]?.id;
-  return first === undefined
-    ? step
-    : step.evolve({
-        scrollRequest: ({ nonce }) => ({ rowId: first, nonce: nonce + 1, align: "start" as const }),
-      });
 }
 
 function askPanel<R, L>(
