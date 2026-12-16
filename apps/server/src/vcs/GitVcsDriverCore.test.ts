@@ -9854,7 +9854,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
         assert.throws(
-          () => removeWorktreeContents(worktreePath, mark, process.pid),
+          () => removeWorktreeContents(worktreePath, mark, process.pid, pathService.dirname(mark)),
           /older copies are in/,
         );
 
@@ -9899,7 +9899,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }),
         );
 
-        removeWorktreeContents(worktreePath, mark, process.pid);
+        removeWorktreeContents(worktreePath, mark, process.pid, pathService.dirname(mark));
 
         assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), []);
       }),
@@ -9925,7 +9925,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           });
           yield* Effect.addFinalizer(() => Effect.sync(() => mkdir.mockRestore()));
 
-          assert.throws(() => removeWorktreeContents(worktreePath, mark, process.pid), /EACCES/);
+          assert.throws(
+            () =>
+              removeWorktreeContents(worktreePath, mark, process.pid, pathService.dirname(mark)),
+            /EACCES/,
+          );
           fs.chmodSync(blocked, 0o755);
 
           for (const file of files)

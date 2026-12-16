@@ -71,11 +71,13 @@ import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirect
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
+import { REMOVAL_RECORD_EXTENSION } from "./vcs/worktreeContentsWorker.ts";
 import {
   isLinkedWorktree,
   linkedAdminDir,
-  REMOVAL_LEFTOVER_SUFFIX,
+  REMOVAL_ASIDE_NAME,
   REMOVAL_MARK,
+  REMOVAL_RECORDS_FOLDER,
   removeLeftoverFolder,
   removeLinkedWorktree,
   removeWorktreeRebuildableFolders,
@@ -132,8 +134,8 @@ const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} 
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
 const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
-// A removal worker may still be deleting its folder, including one a crashed server left running.
-const REMOVAL_LEFTOVER_GRACE_MS = 60 * 60 * 1_000;
+// A removal worker may still be deleting its aside, including one a crashed server left running.
+const REMOVAL_RECORD_GRACE_MS = 60 * 60 * 1_000;
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const REPORT_ENTRY_LIMIT = 200;
@@ -721,17 +723,6 @@ const make = Effect.gen(function* () {
     return false;
   });
 
-  // Deleted threads too. Matches orchestration_v2_projection_threads_worktree_path_idx (migration 089).
-  const recordedWorktreePaths = () =>
-    sql<{ worktreePath: string }>`
-      SELECT DISTINCT
-        CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END
-          AS "worktreePath"
-      FROM orchestration_v2_projection_threads
-      WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END
-        IS NOT NULL
-    `.pipe(NodeSqliteClient.readOnly);
-
   const reportOrphanWorktrees = Effect.fn("StorageCleanup.reportOrphanWorktrees")(function* (
     roots: ReadonlyArray<string>,
     projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
@@ -739,7 +730,15 @@ const make = Effect.gen(function* () {
     scratchRoot: string | null,
     trigger: StorageCleanupReport["trigger"],
   ) {
-    const rows = yield* recordedWorktreePaths();
+    // Matches orchestration_v2_projection_threads_worktree_path_idx (migration 089).
+    const rows = yield* sql<{ worktreePath: string }>`
+      SELECT DISTINCT
+        CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END
+          AS "worktreePath"
+      FROM orchestration_v2_projection_threads
+      WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END
+        IS NOT NULL
+    `.pipe(NodeSqliteClient.readOnly);
     const referenced = new Set<string>();
     yield* Effect.forEach(
       rows,
@@ -1638,6 +1637,67 @@ const make = Effect.gen(function* () {
     yield* fs.remove(adminDir, { recursive: true });
     return true;
   });
+  // A removal records its aside once every file has moved into it and drops the record once the
+  // aside is deleted, so a recorded aside is garbage whatever became of its thread or task folder.
+  const removalRecords = path.join(config.stateDir, REMOVAL_RECORDS_FOLDER);
+  const retryRemovals = Effect.fn("StorageCleanup.retryRemovals")(function* (
+    now: number,
+    entries: StorageCleanupReportEntry[],
+  ) {
+    const names = yield* fs
+      .readDirectory(removalRecords)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])));
+    for (const name of names) {
+      if (!name.endsWith(REMOVAL_RECORD_EXTENSION)) continue;
+      const record = path.join(removalRecords, name);
+      const failure = yield* Effect.gen(function* () {
+        const modified = Option.getOrNull((yield* fs.stat(record)).mtime)?.getTime() ?? 0;
+        if (modified > now - REMOVAL_RECORD_GRACE_MS) return null;
+        const aside = (yield* fs.readFileString(record)).trim();
+        if (
+          path.isAbsolute(aside) &&
+          REMOVAL_ASIDE_NAME.test(path.basename(aside)) &&
+          (yield* fs.exists(aside))
+        ) {
+          const failure = yield* removeLeftoverFolder(aside).pipe(
+            Effect.catchDefect((cause) => Effect.succeed(String(cause))),
+          );
+          if (failure !== undefined) return { path: aside, reason: failure };
+          entries.push({
+            kind: "worktree",
+            outcome: "removed",
+            reason: "Deleted a worktree folder an earlier removal left behind",
+            path: aside,
+            projectPath: null,
+            threadId: null,
+            threadTitle: null,
+            bytes: null,
+            files: null,
+          });
+        }
+        yield* fs.remove(record);
+        return null;
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.succeed({ path: record, reason: cleanupFailureReason(error) }),
+        ),
+      );
+      if (failure === null) continue;
+      entries.push({
+        kind: "worktree",
+        outcome: "failed",
+        reason: `Could not delete a worktree folder an earlier removal left behind: ${failure.reason}`,
+        path: failure.path,
+        projectPath: null,
+        threadId: null,
+        threadTitle: null,
+        bytes: null,
+        files: null,
+      });
+      yield* Effect.logWarning("storage cleanup failed for a worktree removal leftover", failure);
+    }
+  });
+
   const retryLeftovers = Effect.fn("StorageCleanup.retryLeftovers")(function* (
     entries: StorageCleanupReportEntry[],
   ) {
@@ -1678,9 +1738,16 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const managedWorktreeRoots = Effect.fn("StorageCleanup.managedWorktreeRoots")(function* (
+  const cleanWorktrees = Effect.fn("StorageCleanup.cleanWorktrees")(function* (
     serverSettings: ServerSettings,
+    now: number,
+    entries: StorageCleanupReportEntry[],
+    trigger: StorageCleanupReport["trigger"],
   ) {
+    if (!anyWorktreePolicy(serverSettings, worktreeCleanupEnabled))
+      return { waiting: false, kept: [] };
+    let waiting = false;
+    const kept: string[] = [];
     const roots: Array<string> = [];
     // A git worktree's dev home is seeded from real data, so its threads and any
     // copied settings can point at the developer's real worktrees.
@@ -1700,154 +1767,6 @@ const make = Effect.gen(function* () {
       );
       if (root !== null && !isFilesystemRoot(root, path)) roots.push(root);
     }
-    return roots;
-  });
-
-  // A folder named like a leftover can still be a repository, a folder of worktrees, or a
-  // worktree Git lists. Only a confirmed absence of each counts as unused; any doubt keeps it.
-  const mayBeInUse = Effect.fn("StorageCleanup.mayBeInUse")(
-    function* (folder: string) {
-      const entry = (target: string) =>
-        fs.lstat(target).pipe(
-          Effect.map((info) => info.type),
-          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
-        );
-      // A bare repository keeps HEAD at its top.
-      if ((yield* entry(path.join(folder, "HEAD"))) !== null) return true;
-      for (const child of yield* fs.readDirectoryEntries(folder))
-        if (
-          child.type === "Directory" &&
-          (yield* entry(path.join(folder, child.name, ".git"))) !== null
-        )
-          return true;
-      const gitPath = path.join(folder, ".git");
-      const gitType = yield* entry(gitPath);
-      if (gitType === null) return false;
-      if (gitType !== "File") return true;
-      const adminDir = path.resolve(
-        folder,
-        (yield* fs.readFileString(gitPath)).replace(/^gitdir:/, "").trim(),
-      );
-      // Reading a network path makes Windows sign in to its host with the user's credentials.
-      if (isNetworkPath(adminDir)) return true;
-      const backlink = path.join(adminDir, "gitdir");
-      const backlinkType = yield* entry(backlink);
-      if (backlinkType === null) return false;
-      if (backlinkType !== "File") return true;
-      const gitdir = yield* fs.readFileString(backlink);
-      return pathKey(path.dirname(path.resolve(adminDir, gitdir.trim()))) === pathKey(folder);
-    },
-    Effect.orElseSucceed(() => true),
-  );
-  // A removal moves its worktree into `<worktree>.removing-*` before deleting it. When that
-  // delete fails or is cut off, no repository lists the folder any more, so it is retried here.
-  const removeRemovalLeftovers = Effect.fn("StorageCleanup.removeRemovalLeftovers")(function* (
-    roots: ReadonlyArray<string>,
-    now: number,
-    entries: StorageCleanupReportEntry[],
-  ) {
-    // Only beside a checkout T3 recorded: a folder elsewhere with the same name is someone's data.
-    const checkouts = yield* Effect.all([recordedWorktreePaths(), taskFolders.list]).pipe(
-      Effect.map(([threads, tasks]) => [
-        ...threads.map((row) => row.worktreePath),
-        ...tasks.flatMap((taskFolder) => [
-          taskFolder.projectPath,
-          ...taskFolder.repositories.map((repository) => repository.worktreePath),
-        ]),
-      ]),
-      Effect.tapError((error) =>
-        Effect.logWarning("storage cleanup could not read the recorded worktrees", { error }),
-      ),
-      Effect.orElseSucceed((): string[] => []),
-    );
-    const namesByParent = new Map<string, { parent: string; names: Set<string> }>();
-    for (const checkout of checkouts) {
-      // Touching a WSL share from Windows goes through WSL, and opens its install prompt once WSL is removed.
-      if (isWslSharePath(checkout)) continue;
-      const worktreePath = path.resolve(checkout);
-      const parent = path.dirname(worktreePath);
-      const group = namesByParent.get(pathKey(parent)) ?? { parent, names: new Set<string>() };
-      group.names.add(path.basename(worktreePath));
-      namesByParent.set(pathKey(parent), group);
-    }
-    const leftovers: Array<{ leftover: string; worktreePath: string }> = [];
-    for (const { parent: recordedParent, names } of namesByParent.values()) {
-      const parent = yield* fs.realPath(recordedParent).pipe(Effect.orElseSucceed(() => null));
-      if (
-        parent === null ||
-        !roots.some((root) => pathKey(root) === pathKey(parent) || inside(root, parent))
-      )
-        continue;
-      for (const child of yield* fs
-        .readDirectoryEntries(parent)
-        .pipe(Effect.orElseSucceed(() => []))) {
-        if (child.type !== "Directory") continue;
-        const name = [...names].find(
-          (name) =>
-            child.name.startsWith(name) &&
-            REMOVAL_LEFTOVER_SUFFIX.test(child.name.slice(name.length)),
-        );
-        if (name !== undefined)
-          leftovers.push({
-            leftover: path.join(parent, child.name),
-            worktreePath: path.join(parent, name),
-          });
-      }
-    }
-    for (const { leftover, worktreePath } of leftovers) {
-      // While the worktree is still there, its move or rollback was cut off and the leftover can
-      // hold the only copy of some of its files.
-      if (yield* fs.exists(worktreePath).pipe(Effect.orElseSucceed(() => true))) continue;
-      const modified = yield* fs.stat(leftover).pipe(
-        Effect.map((info) => Option.getOrNull(info.mtime)?.getTime() ?? 0),
-        Effect.orElseSucceed(() => now),
-      );
-      if (modified > now - REMOVAL_LEFTOVER_GRACE_MS) continue;
-      if (yield* mayBeInUse(leftover)) continue;
-      const failure = yield* removeLeftoverFolder(leftover).pipe(
-        Effect.catch((error) => Effect.succeed(cleanupFailureReason(error))),
-        Effect.catchDefect((cause) => Effect.succeed(String(cause))),
-      );
-      const entry = {
-        kind: "worktree",
-        path: leftover,
-        projectPath: null,
-        threadId: null,
-        threadTitle: null,
-        bytes: null,
-        files: null,
-      } as const;
-      if (failure === undefined) {
-        entries.push({
-          ...entry,
-          outcome: "removed",
-          reason: "Deleted a worktree folder an earlier removal left behind",
-        });
-        continue;
-      }
-      entries.push({
-        ...entry,
-        outcome: "failed",
-        reason: `Could not delete a worktree folder an earlier removal left behind: ${failure}`,
-      });
-      yield* Effect.logWarning("storage cleanup failed for a worktree removal leftover", {
-        path: leftover,
-        error: failure,
-      });
-    }
-  });
-
-  const cleanWorktrees = Effect.fn("StorageCleanup.cleanWorktrees")(function* (
-    serverSettings: ServerSettings,
-    now: number,
-    entries: StorageCleanupReportEntry[],
-    trigger: StorageCleanupReport["trigger"],
-  ) {
-    if (!anyWorktreePolicy(serverSettings, worktreeCleanupEnabled))
-      return { waiting: false, kept: [] };
-    let waiting = false;
-    const kept: string[] = [];
-    const roots = yield* managedWorktreeRoots(serverSettings);
     const scratchRoot = yield* fs
       .realPath(scratchFolderRoot(config.baseDir, path))
       .pipe(Effect.orElseSucceed(() => null));
@@ -2970,6 +2889,7 @@ const make = Effect.gen(function* () {
               // Git requires force for submodules; recursive checks above cannot make removal atomic.
               force: submodules.force,
               allowUntracked: settings.worktreeKeepWhen === "tracked-changes",
+              removalRecords,
               execute: git.execute,
               run: cleanupGit,
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
@@ -3423,7 +3343,26 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-    yield* removeRemovalLeftovers(yield* managedWorktreeRoots(serverSettings), now, entries);
+    yield* retryRemovals(now, entries).pipe(
+      Effect.catch((error) =>
+        Effect.gen(function* () {
+          entries.push({
+            kind: "worktree",
+            outcome: "failed",
+            reason: `Could not read the records of unfinished worktree removals: ${cleanupFailureReason(error)}`,
+            path: removalRecords,
+            projectPath: null,
+            threadId: null,
+            threadTitle: null,
+            bytes: null,
+            files: null,
+          });
+          yield* Effect.logWarning("storage cleanup could not read worktree removal records", {
+            error,
+          });
+        }),
+      ),
+    );
     const deletedWorktrees = yield* cleanWorktrees(serverSettings, now, entries, trigger).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {

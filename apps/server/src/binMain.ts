@@ -19,7 +19,12 @@ export async function runCliCommand() {
   extendConnectionAttemptTimeout();
   if (command === "__remove-worktree-contents") {
     const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
-    removeWorktreeContents(process.argv[3]!, process.argv[4]!, Number(process.argv[5]));
+    removeWorktreeContents(
+      process.argv[3]!,
+      process.argv[4]!,
+      Number(process.argv[5]),
+      process.argv[6]!,
+    );
   } else if (command === "__remove-rebuildable-folders") {
     const { removeRebuildableFolders } = await import("./vcs/worktreeContentsWorker.ts");
     const { text } = await import("node:stream/consumers");
