@@ -51,7 +51,8 @@ function observeMinimapWave(wave: HTMLSpanElement | null, sync = false) {
     wave.toggleAttribute("data-in-view", entries.at(-1)?.isIntersecting ?? false);
     update();
   });
-  observer.observe(wave);
+  // Observe the rail rather than the wave, because blur hides `wave` and would clear `data-in-view`.
+  observer.observe(rail);
   return () => {
     motion?.removeEventListener("change", update);
     if (motion) setMinimapAudioActive(rail, false);
