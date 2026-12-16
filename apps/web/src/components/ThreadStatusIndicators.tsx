@@ -24,6 +24,7 @@ import {
   type ProjectId,
   type PullRequestSummary,
   type ScopedThreadRef,
+  type ThreadId,
   type ThreadLinkedPullRequest,
   type ThreadPullRequestLink,
   type VcsStatusResult,
@@ -36,9 +37,11 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
 import {
   isThreadPullRequestDismissed,
+  normalizeThreadPullRequestKey,
   openFirstPullRequestListLines,
   type PullRequestListLine,
   resolveThreadCurrentPullRequestLink,
+  threadPullRequestKeysEqual,
   type ThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useRender } from "@base-ui/react/use-render";
@@ -62,6 +65,7 @@ import { preloadThreadTerminalDrawer } from "./PersistentThreadTerminals";
 import { useEnvironmentQuery } from "../state/query";
 import {
   linkedPullRequestDetailAtom,
+  pullRequestEnvironment,
   useLinkedThreadPullRequestSummary,
   useSharedPullRequestSummary,
   useSharedThreadPullRequestBadge,
@@ -1071,6 +1075,46 @@ export function resolveDisplayedThreadPr(input: {
   return null;
 }
 
+/**
+ * Threads in the project root share its branch, so the open PR git finds there belongs to the
+ * thread that linked it, when one did. The others on that branch leave it to that thread.
+ */
+export function useBranchPullRequestLinkedElsewhere(
+  environmentId: EnvironmentId | null,
+  thread: {
+    readonly id: ThreadId;
+    readonly projectId: ProjectId;
+    readonly worktreePath: string | null;
+    readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
+  } | null,
+  branchPr: ThreadPr,
+  enabled = true,
+): boolean {
+  const supportsLinks = useSupportsMultiplePullRequests(environmentId);
+  const parsed =
+    branchPr?.state === "open"
+      ? sourceControlClients.parseChangeRequestUrl(branchPr.url)?.link
+      : undefined;
+  const linkedHere =
+    parsed !== undefined &&
+    (thread?.pullRequests ?? []).some((link) => threadPullRequestKeysEqual(link, parsed));
+  const relations = useEnvironmentQuery(
+    enabled &&
+      supportsLinks &&
+      environmentId !== null &&
+      thread !== null &&
+      thread.worktreePath === null &&
+      parsed !== undefined &&
+      !linkedHere
+      ? pullRequestEnvironment.linkedThreads({
+          environmentId,
+          input: { projectId: thread.projectId, ...normalizeThreadPullRequestKey(parsed) },
+        })
+      : null,
+  );
+  return relations.data?.threads.some((linked) => linked.id !== thread?.id) ?? false;
+}
+
 export function resolveDisplayedThreadPrProvider(input: {
   threadBranch: string | null;
   gitStatus: VcsStatusResult | null;
@@ -1297,7 +1341,14 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     linkedPullRequestStatus: linkedPullRequest,
     pullRequests: thread.pullRequests,
   };
-  const pr = linkedPullRequest?.pr ?? resolveDisplayedThreadPr(displayedPrInput);
+  const branchPr = linkedPullRequest === null ? resolveDisplayedThreadPr(displayedPrInput) : null;
+  const branchPrLinkedElsewhere = useBranchPullRequestLinkedElsewhere(
+    thread.environmentId,
+    thread,
+    branchPr,
+    leaseLiveStatus,
+  );
+  const pr = linkedPullRequest?.pr ?? (branchPrLinkedElsewhere ? null : branchPr);
   const prStatus = prStatusIndicator(
     pr,
     linkedPullRequest?.sourceControlProvider ?? resolveDisplayedThreadPrProvider(displayedPrInput),

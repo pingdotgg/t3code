@@ -802,6 +802,8 @@ export interface ProjectionStoreV2Shape {
       | { readonly recent: number }
       | { readonly threadIds: ReadonlyArray<ThreadId> };
     readonly excludeSubagents?: boolean;
+    /** Only threads that link a pull request of these numbers or saved one as their branch PR. */
+    readonly pullRequestNumbers?: ReadonlyArray<number>;
   }) => Effect.Effect<
     {
       readonly snapshotSequence: number;
@@ -1689,6 +1691,7 @@ const shellIndexLineage = (row: {
 });
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+const encodeNumberList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.Number)));
 
 // Empty filters still scan SQLite rows; short-circuit them, including turnItemTypes: [].
 const matchesNothing = (...filters: ReadonlyArray<ReadonlyArray<unknown> | undefined>) =>
@@ -12504,13 +12507,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getPullRequestSnapshot: ProjectionStoreV2Shape["getPullRequestSnapshot"] = Effect.fn(
       "ProjectionStore.getPullRequestSnapshot",
-    )(function* ({ threadId, settled, excludeSubagents = false }) {
+    )(function* ({ threadId, settled, excludeSubagents = false, pullRequestNumbers }) {
+      const numbers = sql`SELECT value FROM json_each(${encodeNumberList(pullRequestNumbers ?? [])})`;
       const visible = sql`t.deleted_at IS NULL AND ${
         threadId === undefined ? sql`t.archived_at IS NULL` : sql`t.thread_id = ${threadId}`
       }${
         threadId === undefined && excludeSubagents
           ? sql` AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'`
           : sql``
+      }${
+        pullRequestNumbers === undefined
+          ? sql``
+          : sql` AND (json_extract(t.payload_json, '$.branchPullRequest.number') IN (${numbers})
+            OR json_extract(t.payload_json, '$.linkedPullRequest.number') IN (${numbers})
+            OR EXISTS (
+              SELECT 1 FROM json_each(t.payload_json, '$.pullRequests') link
+              WHERE json_extract(link.value, '$.number') IN (${numbers})
+            ))`
       }`;
       const unsettled = sql`(${indexedField("$.settledAt")} IS NULL
         AND ${indexedField("$.settledOverride")} IS NOT 'settled')`;

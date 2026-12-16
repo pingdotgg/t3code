@@ -2,6 +2,7 @@ import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
+  CommandId,
   EventId,
   MessageId,
   NodeId,
@@ -627,7 +628,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           makeThread("new"),
           makeThread("saved", { branchPullRequest: reference }),
           makeThread("explicit", { linkedPullRequest: reference }),
-        ].map((thread) => ({ ...thread, branch: "staging" }));
+          // One worktree, so the explicit link does not keep the PR from the others.
+        ].map((thread) => ({ ...thread, branch: "staging", worktreePath: "/workspace/worktree" }));
         const project = defaultProject({ id: reference.projectId });
         const activation = yield* Deferred.make<void>();
         const sweepStarted = yield* Deferred.make<void>();
@@ -860,5 +862,198 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           : [],
       );
     }),
+  );
+  it.effect.each([
+    { claimed: true, worktree: false },
+    { claimed: false, worktree: false },
+    { claimed: true, worktree: true },
+  ] as const)(
+    "a branch PR another thread linked is not given to the rest of the branch (claimed=$claimed, worktree=$worktree)",
+    ({ claimed, worktree }) =>
+      Effect.gen(function* () {
+        const reference = {
+          projectId: ProjectId.make("project-1"),
+          repository: "acme/project",
+          number: 41,
+          url: "https://github.com/acme/project/pull/41",
+        };
+        const link = {
+          host: "github.com",
+          repository: "acme/project",
+          number: 41,
+          url: reference.url,
+          source: "created" as const,
+          linkedAt: "2026-09-20T00:00:00.000Z",
+          snapshot: null,
+          stack: null,
+        };
+        const worktreePath = worktree ? "/workspace/worktree" : null;
+        // The thread that opened the PR from the shared checkout, and two others on its branch.
+        const owner = makeThread("owner-thread", {
+          branch: "staging",
+          pullRequests: claimed ? [link] : [],
+        });
+        const bystander = makeThread("bystander-thread", {
+          branch: "staging",
+          worktreePath,
+          branchPullRequest: reference,
+        });
+        const fresh = makeThread("fresh-thread", { branch: "staging", worktreePath });
+        const detected: GitManager.GitBranchPullRequest = {
+          number: 41,
+          title: "Promote staging to main",
+          url: reference.url,
+          baseRef: "main",
+          headRef: "staging",
+          state: "open",
+          repositoryKey: "github.com/acme/project",
+          updatedAt: "2026-09-20T00:00:00.000Z",
+        };
+        const activation = yield* Deferred.make<void>();
+        const sweepStarted = yield* Deferred.make<void>();
+        const commands: Array<OrchestrationV2ServerCommand> = [];
+        const dependencies = makeHarnessLayer({
+          projects: [defaultProject({ id: owner.projectId })],
+          threads: [owner, bystander, fresh],
+          onPullRequestSnapshot: () =>
+            Deferred.succeed(sweepStarted, undefined).pipe(Effect.asVoid),
+          onDispatch: (command) => {
+            commands.push(command);
+          },
+          gitManager: { branchPullRequest: () => Effect.succeed(detected) },
+          resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+          activation: Deferred.await(activation),
+          fileSystem: { exists: () => Effect.succeed(true) },
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Deferred.await(sweepStarted);
+          yield* service.drain;
+        }).pipe(Effect.provide(dependencies));
+
+        const saved = Object.fromEntries(
+          commands.flatMap((command) =>
+            command.type === "thread.pull-request.sync"
+              ? [[command.threadId, command.branchPullRequest]]
+              : [],
+          ),
+        );
+        // A worktree is its thread's own branch, so its PR is still found there.
+        const othersKeepIt = !claimed || worktree;
+        expect(saved).toEqual({
+          "owner-thread": reference,
+          ...(othersKeepIt ? { "fresh-thread": reference } : { "bystander-thread": null }),
+        });
+      }),
+  );
+
+  it.effect.each([
+    { trigger: "startup", bystanderState: "settled" },
+    { trigger: "link", bystanderState: "settled" },
+    { trigger: "startup", bystanderState: "lookup-failed" },
+  ] as const)(
+    "a shared-checkout thread drops a branch PR another thread linked (on $trigger, $bystanderState)",
+    ({ trigger, bystanderState }) =>
+      Effect.gen(function* () {
+        const reference = {
+          projectId: ProjectId.make("project-1"),
+          repository: "acme/project",
+          number: 41,
+          url: "https://github.com/acme/project/pull/41",
+        };
+        const link = {
+          host: "github.com",
+          repository: "acme/project",
+          number: 41,
+          url: reference.url,
+          source: "created" as const,
+          linkedAt: "2026-09-20T00:00:00.000Z",
+          snapshot: null,
+          stack: null,
+        };
+        const settled = { settledAt: NOW, branchPullRequest: reference };
+        const owner = makeThread("owner-thread", {
+          branch: "staging",
+          pullRequests: trigger === "link" ? [] : [link],
+        });
+        // Discovery never reads settled threads or corrects one whose lookup fails.
+        const bystander = makeThread("bystander-thread", {
+          branch: "staging",
+          ...settled,
+          ...(bystanderState === "lookup-failed" ? { settledAt: null } : {}),
+        });
+        const worktree = makeThread("worktree-thread", {
+          branch: "staging",
+          worktreePath: "/workspace/worktree",
+          ...settled,
+        });
+        const activation = yield* Deferred.make<void>();
+        const sweepStarted = yield* Deferred.make<void>();
+        const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const released = yield* Deferred.make<void>();
+        const commands: Array<OrchestrationV2ServerCommand> = [];
+        const dependencies = makeHarnessLayer({
+          projects: [defaultProject({ id: owner.projectId })],
+          threads: [owner, bystander, worktree],
+          domainEvents: Stream.fromQueue(domainEvents),
+          onPullRequestSnapshot: () =>
+            Deferred.succeed(sweepStarted, undefined).pipe(Effect.asVoid),
+          onDispatch: (command) => {
+            commands.push(command);
+            if (command.type === "thread.pull-request.sync" && command.threadId === bystander.id) {
+              Deferred.doneUnsafe(released, Effect.void);
+            }
+          },
+          gitManager: {
+            branchPullRequest: () =>
+              bystanderState === "lookup-failed"
+                ? Effect.die(new Error("git is unavailable"))
+                : Effect.succeed(null),
+          },
+          resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+          activation: Deferred.await(activation),
+          fileSystem: { exists: () => Effect.succeed(true) },
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Deferred.await(sweepStarted);
+          yield* service.drain;
+          if (trigger === "link") {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            yield* orchestrator.dispatch({
+              type: "thread.pull-request.link",
+              commandId: CommandId.make("link-owner"),
+              threadId: owner.id,
+              host: link.host,
+              repository: link.repository,
+              number: link.number,
+              url: link.url,
+              source: "created",
+            });
+            yield* Queue.offer(domainEvents, {
+              type: "thread.pull-request-synced",
+              id: EventId.make("event:owner-linked"),
+              threadId: owner.id,
+              providerInstanceId: owner.providerInstanceId,
+              occurredAt: NOW,
+              payload: { ...owner, pullRequests: [link] },
+            });
+          }
+          yield* Deferred.await(released);
+          yield* service.drain;
+        }).pipe(Effect.provide(dependencies));
+
+        expect(
+          commands.flatMap((command) =>
+            command.type === "thread.pull-request.sync"
+              ? [{ threadId: command.threadId, branchPullRequest: command.branchPullRequest }]
+              : [],
+          ),
+        ).toEqual([{ threadId: bystander.id, branchPullRequest: null }]);
+      }),
   );
 });
