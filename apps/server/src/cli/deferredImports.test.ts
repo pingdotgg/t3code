@@ -28,22 +28,25 @@ NodeModule.registerHooks({
   },
 });
 
-const [NodeServices, NetService, Effect, Layer, FetchHttpClient, { Command }, { cli }] =
+const [NodeCrypto, NodeServices, NetService, Effect, Layer, FetchHttpClient, { runCliWith }] =
   await Promise.all([
+    import("@effect/platform-node/NodeCrypto"),
     import("@effect/platform-node/NodeServices"),
     import("@t3tools/shared/Net"),
     import("effect/Effect"),
     import("effect/Layer"),
     import("effect/http/FetchHttpClient"),
-    import("effect/cli"),
     import("./src/binCli.ts"),
   ]);
 
-const layer = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
+const layer = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  NetService.layer,
+  FetchHttpClient.layer,
+);
 for (const args of [["--version"], ["--help"], ["project", "--help"], ["thread", "--help"]]) {
-  await Effect.runPromise(
-    Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layer)),
-  );
+  await Effect.runPromise(runCliWith(args, { version: "0.0.0" }).pipe(Effect.provide(layer)));
 }
 
 process.stdout.write("\\nRESULT:" + JSON.stringify({ binCliLoaded, deferredLoaded }) + "\\n");

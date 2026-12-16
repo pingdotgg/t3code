@@ -460,7 +460,6 @@ interface SidebarThreadPartitionInput {
   // Snooze wakes and the Working shelf's exit grace depend on the clock, so the
   // precise snooze-wake tick and the inbox tracker's expiry version are inputs:
   // a new key repartitions without waking the root on every wall-clock minute.
-  readonly snoozeWakeClock: number;
   readonly clockKey: string;
 }
 
@@ -821,7 +820,6 @@ function useSidebarThreads(input: {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend: folderGroups !== null,
-    snoozeWakeClock,
     clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
@@ -969,9 +967,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend,
-    snoozeWakeClock,
   } = input;
-  const preciseNow = new Date(Math.max(Date.now(), snoozeWakeClock)).toISOString();
+  const preciseNow = new Date().toISOString();
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   // Availability gates dragging only; sorting stays consistent across clients.
   const partition = partitionThreadList({
@@ -979,8 +976,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     now: preciseNow,
     scopedProjectKeys,
     delegatedUnderParent,
-    snoozeEnvironmentIds: serverConfigs,
-    settlementEnvironmentIds: serverConfigs,
     workingShelfEnabled,
     sortActiveBySend,
     isWorking: inboxObservation.isWorking,
@@ -3234,7 +3229,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (threadKeys.length === 0) return;
       const count = threadKeys.length;
       const selectionNow = new Date();
-      const selectionNowIso = selectionNow.toISOString();
       const selectedThreads = threadKeys.flatMap((threadKey) => {
         const thread = threadByKeyRef.current.get(threadKey);
         return thread ? [thread] : [];
@@ -3244,7 +3238,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
       const canSnoozeSelection = selectedThreads.every(
         (thread) =>
-          serverConfigs.has(thread.environmentId) && canSnooze(thread, { now: selectionNowIso }),
+          serverConfigs.has(thread.environmentId) &&
+          canSnooze(thread, { now: selectionNow.toISOString() }),
       );
       const titleRegenerationThreads = selectedThreads.filter((thread) =>
         serverConfigs.has(thread.environmentId),
@@ -3274,8 +3269,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           canMarkLatestRunUnread(thread.latestRun) && threadRuntimeCanArchive(thread.runtime),
       );
       // Presets sync across environments, so the first selected thread's stand for all.
+      const menuOpenedAt = new Date();
       const snoozePresets = resolveSnoozePresets(
-        selectionNow,
+        menuOpenedAt,
         timestampFormat,
         selectedThreads[0]!.environmentId,
         messages,
@@ -3598,9 +3594,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const isSettled = settledThreadKeysRef.current.has(threadKey);
         const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
         const isPinned = thread.pinnedAt != null;
-        const menuOpenedAt = new Date();
         const snoozePresets = resolveSnoozePresets(
-          menuOpenedAt,
+          new Date(),
           timestampFormat,
           thread.environmentId,
           messages,
@@ -3623,7 +3618,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 isPinned,
                 isSettled,
                 isSnoozed,
-                canSnoozeNow: canSnooze(thread, { now: menuOpenedAt.toISOString() }),
+                canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
                 isRegeneratingTitle,
                 isRunning: !threadRuntimeCanArchive(thread.runtime),
                 hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),

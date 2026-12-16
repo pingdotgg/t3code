@@ -582,10 +582,20 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
     case "PRE":
       return escapeTablePipes(serializeCodeBlock(element), inTableCell);
     case "CODE": {
-      const content = escapeTablePipes(element.textContent ?? "", inTableCell);
+      const content = element.textContent ?? "";
       if (!content) return "";
-      const code = isBlockCodeElement(element, content) ? content : wrapInlineCode(content);
-      return protectVerbatim(code);
+      if (isBlockCodeElement(element, content)) {
+        return protectVerbatim(escapeTablePipes(content, inTableCell));
+      }
+      if (inTableCell && content.includes("|")) {
+        // GFM consumes one backslash before a pipe in code. An odd literal run would
+        // make the escaped pipe a column break, so put just that pipe between spans.
+        const spans = content.split(/(?<=(?:^|[^\\])(?:\\\\)*\\)\|/);
+        return protectVerbatim(
+          spans.map((span) => span && wrapInlineCode(escapeTablePipes(span, true))).join("\\|"),
+        );
+      }
+      return protectVerbatim(wrapInlineCode(content));
     }
     case "STRONG":
     case "B":

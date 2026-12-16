@@ -1414,6 +1414,38 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
           clearBoundary(col);
           clearBoundary(end);
           if (!clearRange(col, end)) return undefined;
+        } else if (command === "@" && col < length) {
+          plainParts = undefined;
+          eraseBudget -= length - col + distance + prefixes.size + suffixes.size;
+          if (eraseBudget < 0) return undefined;
+          clearBoundary(col);
+          const end = length + distance;
+          if (end > columns.length) {
+            const grown = new Uint32Array(Math.max(end, columns.length * 2));
+            grown.set(columns);
+            columns = grown;
+          }
+          columns.copyWithin(col + distance, col, length);
+          columns.fill(0, col, col + distance);
+          // Marks written at the cursor stay with the glyph before it.
+          const shift = (marks: Map<number, string>, from: number) => {
+            const moved = [...marks].filter(([at]) => at >= from);
+            for (const [at] of moved) marks.delete(at);
+            for (const [at, text] of moved) marks.set(at + distance, text);
+          };
+          shift(prefixes, col + 1);
+          shift(suffixes, col);
+          length = end;
+          base = undefined;
+          wrotePrefix = false;
+          if (col < clearedPrefix) {
+            clearedPrefix = col;
+            dirtyEnd = Math.min(dirtyEnd, col);
+            if (dirtyStart >= dirtyEnd) {
+              dirtyStart = Infinity;
+              dirtyEnd = 0;
+            }
+          }
         } else if (command === "s") savedCol = col;
         else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);

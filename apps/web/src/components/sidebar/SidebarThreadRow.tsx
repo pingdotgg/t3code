@@ -18,7 +18,6 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   canSnooze,
   hasQueuedTurnStart,
-  isIndefiniteSnooze,
   QUEUED_TURN_START_GRACE_MS,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -144,7 +143,6 @@ import {
   snoozeWakeLabel,
   type SnoozePreset,
 } from "../Sidebar.snooze";
-import { useSidebarVisibility } from "../ui/sidebar";
 import { useThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
@@ -220,12 +218,9 @@ export function RelativeTimeLabel(props: { timestamp: string | null }) {
     : compactSidebarTimeLabel(props.timestamp, Date.parse(`${nowMinute}:00.000Z`), m);
 }
 
-// Ticks only while mounted, timed and the sidebar is open, so off-window rows cost nothing.
 export function SnoozeWakeLabel(props: { snoozedUntil: string }) {
-  const indefinite = isIndefiniteSnooze(props.snoozedUntil);
-  const nowMinute = useNowMinute(useSidebarVisibility() && !indefinite);
+  const nowMinute = useNowMinute();
   const m = useMessages();
-  if (!indefinite && nowMinute === "") return null;
   return snoozeWakeLabel(props.snoozedUntil, { now: `${nowMinute}:00.000Z` }, m);
 }
 
@@ -2320,7 +2315,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           {middleFolds ? null : (
             <div
               className={cn(
-                "mt-1 flex min-w-0 gap-1.5 overflow-hidden",
+                "mt-1 flex min-w-0 gap-1.5 overflow-x-clip",
                 LINE_BADGE_ROOM_CLASS_NAME,
                 titleWraps && titleLine === "middle"
                   ? titleGrows
