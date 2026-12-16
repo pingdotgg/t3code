@@ -1445,8 +1445,14 @@ describe("MessagesTimeline citations", () => {
     entries,
     routeThreadKey,
     citationRequest,
+    historyControls,
+    syncing = false,
+    reportEnd,
   }: {
     entries: Entry[];
+    historyControls?: TimelineProps["historyControls"];
+    syncing?: boolean;
+    reportEnd?: (atEnd: boolean, top: number) => void;
     routeThreadKey: string;
     citationRequest: NonNullable<TimelineProps["citationRequest"]> | null;
   }) {
@@ -1474,6 +1480,8 @@ describe("MessagesTimeline citations", () => {
       <div className="relative flex h-80 w-[640px] flex-col">
         <MessagesTimeline
           {...staticProps}
+          historyControls={historyControls}
+          syncing={syncing}
           listRef={listRef}
           routeThreadKey={routeThreadKey}
           displayThreadKey={routeThreadKey}
@@ -1481,7 +1489,10 @@ describe("MessagesTimeline citations", () => {
           citationRequest={citationRequest}
           citationHistory={{ _tag: "found" }}
           liveFollowEnabled={follow.timelineLiveFollowEnabled}
-          onIsAtEndChange={follow.onIsAtEndChangeStable}
+          onIsAtEndChange={(atEnd) => {
+            reportEnd?.(atEnd, listRef.current?.getState().scroll ?? 0);
+            follow.onIsAtEndChangeStable(atEnd);
+          }}
           onViewportAttach={follow.attachTimelineViewport}
         />
         {follow.showScrollToBottom ? (
@@ -1494,6 +1505,100 @@ describe("MessagesTimeline citations", () => {
       </div>
     );
   }
+
+  it("loads the older page before positioning a restored desktop thread", async () => {
+    setup();
+    const routeThreadKey = baseProps().routeThreadKey;
+    const entries = Array.from({ length: 24 }, (_, index) =>
+      message("Question " + index, {}, "page-" + index),
+    );
+    const onLoadEarlier = vi.fn();
+    const timeline = (start: number, syncing = false) => (
+      <CitationFollowTimeline
+        routeThreadKey={routeThreadKey}
+        entries={entries.slice(start)}
+        syncing={syncing}
+        historyControls={{ hasMoreHistory: true, loading: false, error: null, onLoadEarlier }}
+        citationRequest={null}
+      />
+    );
+    rememberTimelinePosition(
+      routeThreadKey,
+      {
+        restoredAfterUpdate: true,
+        rowId: "entry-page-4",
+        entryId: "page-4",
+        offsetWithinRow: 8,
+        scrollOffset: 200,
+        atEnd: false,
+      },
+      false,
+    );
+    await using screen = await renderElement(timeline(12, true));
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+    await screen.rerender(timeline(12));
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledWith("page-4", undefined));
+    await screen.rerender(timeline(0));
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await vi.waitFor(() => {
+      const row = viewport.querySelector('[data-timeline-row-id="entry-page-4"]')!;
+      const offset = viewport.getBoundingClientRect().top - row.getBoundingClientRect().top;
+      expect(Math.abs(offset - 8)).toBeLessThanOrEqual(1);
+    });
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps follow released when a restored row moves past its saved offset", async () => {
+    setup();
+    const routeThreadKey = baseProps().routeThreadKey;
+    const entries = Array.from({ length: 8 }, (_, i) =>
+      message("Question " + i, {}, "resize-" + i),
+    );
+    const reportEnd = vi.fn();
+    const timeline = () => (
+      <CitationFollowTimeline
+        reportEnd={reportEnd}
+        entries={[...entries]}
+        routeThreadKey={routeThreadKey}
+        citationRequest={null}
+      />
+    );
+    rememberTimelinePosition(
+      routeThreadKey,
+      {
+        rowId: "entry-resize-6",
+        offsetWithinRow: 0,
+        scrollOffset: 350,
+        atEnd: false,
+        restoredAfterUpdate: true,
+      },
+      false,
+    );
+    await using screen = await renderElement(timeline());
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const button = screen.getByRole("button", { name: "Scroll to end" });
+    await expect.element(button).toBeVisible();
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(viewport.classList.contains("invisible")).toBe(false));
+    await vi.waitFor(() => {
+      viewport.dispatchEvent(new Event("scroll"));
+      expect(reportEnd).toHaveBeenCalled();
+    });
+    entries[5] = message("Content loaded above the saved row. ".repeat(24), {}, "resize-5");
+    await screen.rerender(timeline());
+    await vi.waitFor(() => expect(reportEnd.mock.calls.some(([, top]) => top > 350)).toBe(true));
+    expect(reportEnd.mock.calls.filter(([atEnd]) => atEnd)).toHaveLength(0);
+    entries.push(message("New reply. ".repeat(180), { role: "assistant" }, "next"));
+    await screen.rerender(timeline());
+    await vi.waitFor(() =>
+      expect(viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight).toBeGreaterThan(
+        80,
+      ),
+    );
+    await expect.element(button).toBeVisible();
+    await button.click();
+    await expect.element(button).not.toBeInTheDocument();
+  });
 
   it("shows Scroll to end when opening a remembered scrolled-up thread", async () => {
     setup();

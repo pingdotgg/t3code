@@ -13,6 +13,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { UPDATE_VIEW_CHANNEL } from "../ipc/channels.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
@@ -94,7 +95,21 @@ function terminalReports(reports: DesktopUpdateStatusReport[]): DesktopUpdateSta
 
 describe("DesktopRemoteUpdates", () => {
   it.effect("drives check, download, and install with no local confirmation", () => {
-    const harness = makeHarness();
+    let saved: (() => void) | undefined;
+    const requestsToWindow: unknown[] = [];
+    const harness = makeHarness({
+      mainWindow: {
+        webContents: {
+          ipc: {
+            once: (_channel: string, ack: () => void) => {
+              saved = ack;
+            },
+            removeListener: () => {},
+          },
+          send: (channel: string, version: string) => requestsToWindow.push([channel, version]),
+        },
+      } as unknown as Electron.BrowserWindow,
+    });
 
     return runRemoteUpdatesTest(harness, ({ reports, requests, commits }) =>
       Effect.gen(function* () {
@@ -141,6 +156,10 @@ describe("DesktopRemoteUpdates", () => {
           type: "commitDesktopUpdate",
           requestId: "req-1",
         });
+        yield* settle;
+        assert.deepEqual(requestsToWindow, [[UPDATE_VIEW_CHANNEL, "1.2.4"]]);
+        assert.equal(harness.quitAndInstalls(), 0);
+        saved?.();
         yield* settle;
         assert.equal(harness.quitAndInstalls(), 1);
 

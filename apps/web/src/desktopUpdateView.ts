@@ -1,3 +1,4 @@
+import { RunId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import {
@@ -28,6 +29,8 @@ const UpdateView = Schema.Struct({
       position: Schema.optional(
         Schema.Struct({
           rowId: Schema.String,
+          entryId: Schema.optional(Schema.String),
+          runId: Schema.optional(RunId),
           offsetWithinRow: Schema.Finite,
           scrollOffset: Schema.Finite,
           atEnd: Schema.Boolean,
@@ -37,11 +40,18 @@ const UpdateView = Schema.Struct({
   ),
 });
 
-let mainThread: { key: string; composer: ComposerHandleRef } | undefined;
+type HistoryTarget = (ordinal: number) => { entryId: string; runId: RunId | null } | undefined;
+let mainThread:
+  | { key: string; composer: ComposerHandleRef; historyTarget: HistoryTarget }
+  | undefined;
 let restoredThread: (typeof UpdateView.Type)["thread"];
 
-export function trackUpdateThread(key: string, composer: ComposerHandleRef) {
-  mainThread = { key, composer };
+export function trackUpdateThread(
+  key: string,
+  composer: ComposerHandleRef,
+  historyTarget: HistoryTarget,
+) {
+  mainThread = { key, composer, historyTarget };
   return () => {
     if (mainThread?.composer === composer) mainThread = undefined;
   };
@@ -67,16 +77,25 @@ function canRestore(path: string) {
   );
 }
 
-export function saveDesktopUpdateView(version: string) {
+export function saveDesktopUpdateView(version: string | null) {
+  if (version === null) return clearDesktopUpdateView();
   try {
     const current = window.location.hash.slice(1).split(/[?#]/u)[0];
     const path =
       current && isAppModalPage(current) ? getAppModalReturnHref()?.split(/[?#]/u)[0] : current;
     if (!path || !canRestore(path)) return;
+    const position = mainThread && readTimelinePosition(mainThread.key);
+    const target =
+      position && !position.atEnd && position.historyOrdinal !== undefined
+        ? mainThread?.historyTarget(position.historyOrdinal)
+        : undefined;
     const thread = mainThread && {
       key: mainThread.key,
       cursor: mainThread.composer.current?.readSnapshot().cursor,
-      position: readTimelinePosition(mainThread.key),
+      position:
+        position && target
+          ? { ...position, entryId: target.entryId, runId: target.runId ?? undefined }
+          : position,
     };
     setLocalStorageItem(storageKey, { version, savedAt: Date.now(), path, thread }, UpdateView);
   } catch {
@@ -84,7 +103,7 @@ export function saveDesktopUpdateView(version: string) {
   }
 }
 
-export function clearDesktopUpdateView() {
+function clearDesktopUpdateView() {
   try {
     removeLocalStorageItem(storageKey);
   } catch {

@@ -901,7 +901,48 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // release follow where nothing listens.
   const [attachedViewport, setAttachedViewport] = useState<TimelineViewport | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
-  const restoreReady = restoringThreadPosition && rows.length > 0;
+  const missingUpdateRow =
+    restoringThreadPosition &&
+    rememberedPosition?.restoredAfterUpdate &&
+    !rememberedPosition.atEnd &&
+    restoreRowIndex < 0;
+  const [expiredRestore, setExpiredRestore] = useState<RememberedTimelinePosition>();
+  const waitingForPage =
+    missingUpdateRow &&
+    !citationRequest &&
+    !findActive &&
+    (syncing || historyControls !== undefined) &&
+    !historyControls?.error &&
+    rememberedPosition !== expiredRestore;
+  const requestedPosition = useRef<RememberedTimelinePosition | undefined>(undefined);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetch the missing history page before LegendList positions the saved row
+  useEffect(() => {
+    if (
+      !waitingForPage ||
+      // A cached page has a cursor before the connection can service a jump.
+      syncing ||
+      !historyControls ||
+      historyControls.loading ||
+      requestedPosition.current === rememberedPosition
+    )
+      return;
+    requestedPosition.current = rememberedPosition;
+    historyControls.onLoadEarlier(
+      rememberedPosition.entryId ?? rememberedPosition.rowId,
+      rememberedPosition.runId,
+    );
+  }, [waitingForPage, syncing, historyControls, rememberedPosition]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release an offline or deleted target and cancel on reader navigation
+  useLayoutEffect(() => {
+    if (!waitingForPage) return;
+    const timeout = setTimeout(() => setExpiredRestore(rememberedPosition), 2_000);
+    const unsubscribe = attachedViewport?.subscribe(() => setPositionedThreadKey(listIdentityKey));
+    return () => {
+      clearTimeout(timeout);
+      unsubscribe?.();
+    };
+  }, [waitingForPage, attachedViewport, listIdentityKey, rememberedPosition]);
+  const restoreReady = restoringThreadPosition && rows.length > 0 && !waitingForPage;
   const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
   const [heldOpeningTarget, setHeldOpeningTarget] = useState<{
     readonly identity: string;
@@ -930,8 +971,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       list,
       viewport,
       listIdentityKey,
-      listOpenedOn,
-      rememberedPosition,
+      // The old pixel offset belongs to a different page. Fall back to the live end.
+      listOpenedOn: missingUpdateRow ? null : listOpenedOn,
+      rememberedPosition: missingUpdateRow ? undefined : rememberedPosition,
       anchorLastUserMessage,
       citationPending: citationRequest !== null,
       releaseForFind: findOpenAtOpening,
@@ -950,6 +992,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     listRef,
     rememberedPosition,
     reportLeftEnd,
+    missingUpdateRow,
     restoreReady,
   ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the opening user message in place as LegendList's rows resize after the restore
@@ -1142,6 +1185,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const rememberPosition = (followingEnd: boolean) => {
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
+    // The hold may move past the old pixel offset as rows resize. Only navigation releases it.
+    if (rememberedPosition?.restoredAfterUpdate && heldOpeningTarget) return false;
     const isAtEnd = resolveTimelineIsAtEnd(state);
     const position = state.data.length ? resolveWorkGroupScrollAnchor(state) : undefined;
     if (position && isAtEnd !== undefined) {
@@ -1151,6 +1196,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       if (row && element) {
         const measured = {
           ...position,
+          historyOrdinal:
+            index === undefined ? undefined : timelineRowHistoryEndOrdinal(rows[index]!),
           offsetWithinRow: element.getBoundingClientRect().top - row.getBoundingClientRect().top,
           scrollOffset: element.scrollTop,
           atEnd: isAtEnd,
@@ -1266,14 +1313,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
     const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
     if (isAtEnd !== undefined && !citationPositioning) {
-      // A short initial layout can put a restored row at the end until the composer mounts.
-      // Scrolling past the saved offset is a real return to the end.
-      const holdingPosition =
-        rememberedPosition?.restoredAfterUpdate &&
-        heldOpeningTarget &&
-        !rememberedPosition.atEnd &&
-        (listRef.current?.getState().scroll ?? 0) <= rememberedPosition.scrollOffset;
-      onIsAtEndChange(isAtEnd && !holdingPosition);
+      onIsAtEndChange(isAtEnd);
     }
     scheduleMinimapRefresh();
     if (historyControls !== undefined || historyAutoLoadRef.current.phase !== "idle") {
@@ -1930,7 +1970,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
               renderItem={renderItem}
               estimatedItemSize={90}
               // Start close to the saved row while Legend measures the new window.
-              {...(rememberedPosition?.restoredAfterUpdate && !rememberedPosition.atEnd
+              {...(rememberedPosition?.restoredAfterUpdate &&
+              !rememberedPosition.atEnd &&
+              restoreRowIndex >= 0
                 ? { initialScrollOffset: rememberedPosition.scrollOffset }
                 : {})}
               initialScrollAtEnd={!findActive && citationRequest === null && !opensAwayFromEnd}
@@ -1964,7 +2006,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 // Scrolling to an unmeasured row lands a frame late; don't paint the rows it passes.
                 restoringThreadPosition &&
                   (anchorLastUserMessage || rememberedPosition?.restoredAfterUpdate) &&
-                  restoreRowIndex >= 0 &&
+                  (restoreRowIndex >= 0 || waitingForPage) &&
                   alignedThreadKey !== listIdentityKey &&
                   "invisible",
               )}
