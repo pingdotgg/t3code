@@ -43,7 +43,7 @@ export function PluginSettingsValues({
         >
           <Text className="text-sm text-foreground-muted">{row.field.label}</Text>
           <Text selectable className="text-base text-foreground">
-            {describePluginSettingValue(row)}
+            {describePluginSettingValue(row, gt)}
           </Text>
         </View>
       ))}

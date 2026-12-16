@@ -1,4 +1,3 @@
-// @effect-diagnostics globalTimers:off - Widget sync intentionally debounces outside Effect.
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -30,6 +29,11 @@ import {
   createWidgetPresenceTracker,
   installGatedSubscriptionUsageRefresh,
 } from "./subscriptionUsageWidgetGate.ts";
+import {
+  homeWidgetSourcesAtom,
+  publishHomeWidgets,
+  syncHomeWidgetEdits,
+} from "./homeWidgetsRuntime.ts";
 import { createWidgetTheme } from "./widgetTheme.ts";
 
 // Defer initial widget IPC/disk work past cold launch (<500ms) and coalesce bursts during hydration.
@@ -111,6 +115,12 @@ function installSubscriptionUsageRefresh(): () => void {
   };
 }
 
+function widgetTheme(preferences: typeof preferencesAtom extends Atom.Atom<infer A> ? A : never) {
+  const light = themeFor(preferences.lightThemeId, "light").variables;
+  const dark = themeFor(preferences.darkThemeId, "dark").variables;
+  return createWidgetTheme(preferences.theme, { light, dark });
+}
+
 /**
  * Publishes throttled, deferred subscription usage and agent activity snapshots to native
  * Home Screen widgets (iOS WidgetKit & Android AppWidgetProvider).
@@ -122,6 +132,7 @@ export function WidgetSyncCoordinator() {
   const resolve = useMessages();
   const locale = useLocale();
   const snapshot = useAtomValue(snapshotAtom(locale, resolve));
+  const homeWidgetSources = useAtomValue(homeWidgetSourcesAtom);
   const hasPublishedOnceRef = useRef(false);
 
   // Quota refresher for the usage widget: only while one is installed, after thread shells settle.
@@ -135,27 +146,41 @@ export function WidgetSyncCoordinator() {
     const timer = setTimeout(() => {
       hasPublishedOnceRef.current = true;
       try {
-        const light = themeFor(preferences.lightThemeId, "light").variables;
-        const dark = themeFor(preferences.darkThemeId, "dark").variables;
-        const payload = {
-          ...snapshot,
-          theme: createWidgetTheme(preferences.theme, { light, dark }),
-        };
+        const theme = widgetTheme(preferences);
         const deadlines = subscriptionUsageDeadlines(snapshot, Date.now());
-        t3Platform().setWidgetSnapshot("SubscriptionUsage", JSON.stringify(payload), deadlines);
+        t3Platform().setWidgetSnapshot(
+          "SubscriptionUsage",
+          JSON.stringify({ ...snapshot, theme }),
+          deadlines,
+        );
       } catch {
         // Non-fatal if widget host is unavailable.
       }
     }, delay);
     return () => clearTimeout(timer);
-  }, [
-    catalog.isReady,
-    preferencesLoaded,
-    snapshot,
-    preferences.theme,
-    preferences.lightThemeId,
-    preferences.darkThemeId,
-  ]);
+  }, [catalog.isReady, preferencesLoaded, snapshot, preferences]);
+
+  // Always published, even with no widget placed: the widget picker reads this list.
+  useEffect(() => {
+    if (!catalog.isReady || !preferencesLoaded) return;
+    const timer = setTimeout(() => {
+      try {
+        publishHomeWidgets(homeWidgetSources, widgetTheme(preferences), resolve);
+      } catch {
+        // Non-fatal if widget host is unavailable.
+      }
+    }, INITIAL_WIDGET_PUBLISH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [catalog.isReady, preferencesLoaded, homeWidgetSources, preferences, resolve]);
+
+  // Taps on interactive widgets wait on the phone until the app is back in front.
+  useEffect(
+    () =>
+      onAppStateChange((state) => {
+        if (state === "active") void syncHomeWidgetEdits();
+      }),
+    [],
+  );
 
   useEffect(() => {
     republishAgentActivityWidget(resolve);

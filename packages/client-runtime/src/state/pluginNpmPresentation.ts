@@ -10,7 +10,7 @@ import {
   PluginNpmVersionRequest,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 /** Whether an environment's server installs plugins from npm; older servers omit the flag. */
 export const supportsPluginNpm = (
@@ -59,7 +59,7 @@ export function pluginNpmInstallRequest(
     readonly version: string;
     readonly registry: string;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): PluginNpmRequest<PluginNpmAddInput> {
   if (!input.canManage || input.busy) return { _tag: "blocked" };
   const name = input.name.trim();
@@ -182,7 +182,7 @@ export const PLUGIN_NPM_PROVENANCE_PENDING =
 export function pluginRemoveDescription(
   provenance: PluginNpmProvenance,
   label: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const forgets = resolve(
     msg(
@@ -245,7 +245,7 @@ export function presentPluginNpmUpdate(
 }
 
 /** A short line for a plugin list row: where it came from and any update waiting. */
-export function pluginNpmRowLabel(pkg: PluginNpmPackage, resolve: M = mFallback): string {
+export function pluginNpmRowLabel(pkg: PluginNpmPackage, resolve: M = mSource): string {
   const source = `npm · ${describePluginNpmSource(pkg)}`;
   // A download of the installed version still waits to be applied or discarded.
   if (pkg.stagedUpdate === null) return source;

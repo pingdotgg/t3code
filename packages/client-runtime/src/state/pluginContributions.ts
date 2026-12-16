@@ -11,7 +11,7 @@ import {
   type PluginViewProblem,
   pluginInstallationStatus,
 } from "@t3tools/contracts";
-import { mFallback, msg, part, plural, type M } from "gt-i18n";
+import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 /** One declared contribution as a details screen lists it. */
 interface PluginContributionItem {
@@ -145,7 +145,7 @@ export function describePluginContributions(
     readonly actions: PluginActionsSnapshot | null;
     readonly views: PluginOfferedViews | null;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<PluginContributionGroup> {
   const { manifest, installation } = input;
   const groups: Array<PluginContributionGroup> = [];

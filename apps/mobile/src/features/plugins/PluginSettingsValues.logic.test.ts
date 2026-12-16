@@ -27,7 +27,7 @@ const shown = (saved: PluginSettingsValues["values"], secrets: ReadonlyArray<str
     installationId: PluginInstallationId.make("installation-1"),
     values: saved,
     secrets,
-  }).map(describePluginSettingValue);
+  }).map((row) => describePluginSettingValue(row));
 
 describe("describePluginSettingValue", () => {
   it("marks defaults when nothing is saved", () => {

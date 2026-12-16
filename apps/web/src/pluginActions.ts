@@ -12,10 +12,9 @@ import {
   type ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { toastManager } from "./components/ui/toast";
-import { m } from "./i18n/messages";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { pluginActionEnvironment, readPluginActions } from "./state/pluginActions";
 import { readEnvironmentScope } from "./state/session";
@@ -46,6 +45,7 @@ export async function runPluginAction(input: {
   readonly action: PluginAction;
   readonly target: PluginActionTarget;
 }): Promise<boolean> {
+  const m = await getMessages();
   const { action } = input;
   if (!canRunPluginActionsNow(input.environmentId)) {
     toastManager.add({

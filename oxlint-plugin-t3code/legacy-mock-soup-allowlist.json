@@ -2,6 +2,8 @@
   "apps/desktop/gnome-extension/captureFeedback.test.js",
   "apps/desktop/src/app/DesktopApp.test.ts",
   "apps/desktop/src/app/DesktopClerk.test.ts",
+  "apps/desktop/src/app/DesktopCustomFrontend.test.ts",
+  "apps/desktop/src/app/DesktopLifecycle.test.ts",
   "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
   "apps/desktop/src/backend/DesktopBackendManager.test.ts",
   "apps/desktop/src/backend/DesktopBackendPool.test.ts",
@@ -116,6 +118,7 @@
   "apps/mobile/src/features/threads/use-composer-command-menu.select.test.tsx",
   "apps/mobile/src/features/threads/use-composer-command-menu.test.ts",
   "apps/mobile/src/features/threads/useHandoffProject.test.tsx",
+  "apps/mobile/src/features/threads/useThreadList.test.tsx",
   "apps/mobile/src/features/threads/useThreadListV2.test.tsx",
   "apps/mobile/src/features/updates/app-updates.test.ts",
   "apps/mobile/src/features/usage/usageLimitsRefresh.test.ts",
@@ -643,6 +646,7 @@
   "packages/source-control-gitlab/src/server/GitLabPullRequestProvider.test.ts",
   "packages/source-control-gitlab/src/server/GitLabSourceControlProvider.git.test.ts",
   "packages/source-control-gitlab/src/server/GitLabSourceControlProvider.test.ts",
+  "packages/source-control-tanstack-source/src/server/TanStackSourcePullRequestProvider.test.ts",
   "packages/source-control-tanstack-source/src/server/tanStackSourceMediaFetch.test.ts",
   "packages/tailscale/src/tailscale.test.ts"
 ]

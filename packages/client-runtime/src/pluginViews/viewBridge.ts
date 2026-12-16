@@ -19,7 +19,7 @@ import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 
 /** The host's end of the view's MessagePort. */
 interface PluginViewPort {
@@ -71,7 +71,7 @@ const failureOf = (error: unknown) =>
     ? { code: error.reason, message: error.message }
     : {
         code: "unavailable",
-        message: mFallback(msg("The view's environment could not take the call.")),
+        message: mSource(msg("The view's environment could not take the call.")),
       };
 
 export const makePluginViewBridge = Effect.fnUntraced(function* <E, R>(options: {
@@ -120,20 +120,20 @@ export const makePluginViewBridge = Effect.fnUntraced(function* <E, R>(options: 
               _tag: "error",
               id: message.id,
               code: "too-deep",
-              message: mFallback(msg("The answer is nested too deeply.")),
+              message: mSource(msg("The answer is nested too deeply.")),
             }
           : Exit.isFailure(text)
             ? {
                 _tag: "error",
                 id: message.id,
                 code: "invalid",
-                message: mFallback(msg("The answer is not JSON.")),
+                message: mSource(msg("The answer is not JSON.")),
               }
             : {
                 _tag: "error",
                 id: message.id,
                 code: "too-large",
-                message: mFallback(msg("The answer is too large.")),
+                message: mSource(msg("The answer is too large.")),
               },
       );
     else if (message._tag === "error")
@@ -141,7 +141,7 @@ export const makePluginViewBridge = Effect.fnUntraced(function* <E, R>(options: 
         _tag: "error",
         id: message.id,
         code: "too-large",
-        message: mFallback(msg("The error is too large.")),
+        message: mSource(msg("The error is too large.")),
       });
   };
 
@@ -180,7 +180,7 @@ export const makePluginViewBridge = Effect.fnUntraced(function* <E, R>(options: 
         _tag: "error",
         id,
         code: "busy",
-        message: mFallback(msg("Too many calls are in flight.")),
+        message: mSource(msg("Too many calls are in flight.")),
       });
     inFlight.add(id);
     run(
@@ -221,7 +221,7 @@ export const makePluginViewBridge = Effect.fnUntraced(function* <E, R>(options: 
           _tag: "error",
           id: refused.id,
           code: "rate",
-          message: mFallback(msg("Too many messages; try again shortly.")),
+          message: mSource(msg("Too many messages; try again shortly.")),
         });
       return violation("rate");
     }
@@ -236,7 +236,7 @@ export const makePluginViewBridge = Effect.fnUntraced(function* <E, R>(options: 
           _tag: "error",
           id,
           code: "cancelled",
-          message: mFallback(msg("The call was cancelled.")),
+          message: mSource(msg("The call was cancelled.")),
         });
       }
       case "pong":
