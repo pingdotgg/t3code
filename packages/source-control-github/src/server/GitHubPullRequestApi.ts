@@ -35,7 +35,6 @@ import {
   type PullRequestAction,
   type PullRequestStackHead,
   type PullRequestActor,
-  type PullRequestArtifacts,
   type PullRequestReferenceCandidate,
   type PullRequestComment,
   type PullRequestCommit,
@@ -155,6 +154,7 @@ import {
   type ProviderRemarkCursor,
   type ProviderChangeRequestSummary,
   type ProviderCheckLog,
+  type ProviderArtifacts,
   type ProviderArtifactsInput,
   type ProviderCheckReference,
   type ProviderCheckRerun,
@@ -707,7 +707,7 @@ export class GitHubPullRequestApi extends Context.Service<
 
     readonly getPullRequestArtifacts: (
       input: ProviderArtifactsInput,
-    ) => Effect.Effect<PullRequestArtifacts, GitHubPullRequestApiError>;
+    ) => Effect.Effect<ProviderArtifacts, GitHubPullRequestApiError>;
 
     readonly getPullRequestConversation: (
       input: {
@@ -1015,6 +1015,7 @@ interface LocatedCheckJob {
   readonly detail: string | null;
 }
 
+const ARTIFACT_BODY_CHARS = 32_000;
 const decodeArtifacts = decodeJsonResult(
   Schema.Array(
     Schema.Struct({
@@ -1023,6 +1024,7 @@ const decodeArtifacts = decodeJsonResult(
       type: Schema.String,
       body: Schema.String,
       commit_oid: Schema.NullOr(Schema.String),
+      updated_at: Schema.String,
       updated_by_actor: Schema.NullOr(Schema.Struct({ login: Schema.String })),
     }),
   ),
@@ -2516,6 +2518,13 @@ export const make = Effect.gen(function* () {
             name: row.name,
             author: row.updated_by_actor?.login ?? null,
             commitSha: row.commit_oid,
+            type: row.type,
+            updatedAt: row.updated_at,
+            body:
+              row.body.length > ARTIFACT_BODY_CHARS
+                ? Buffer.from(row.body.slice(0, ARTIFACT_BODY_CHARS)).toString()
+                : row.body,
+            truncated: row.body.length > ARTIFACT_BODY_CHARS,
             markdown: row.type === "generic" && row.body.length <= 65_536 ? row.body : null,
           })),
           hasNextPage: response.headers.link?.includes('rel="next"') ?? false,

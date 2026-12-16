@@ -362,6 +362,18 @@ export interface ProviderRepositoryRef {
 export type ProviderArtifactsInput = ProviderRepositoryRef &
   Pick<PullRequestArtifactsInput, "number" | "page" | "headSha">;
 
+export interface ProviderArtifacts {
+  readonly items: ReadonlyArray<
+    PullRequestArtifacts["items"][number] & {
+      readonly type: string;
+      readonly updatedAt: string;
+      readonly body: string;
+      readonly truncated: boolean;
+    }
+  >;
+  readonly hasNextPage: boolean;
+}
+
 export interface PullRequestProviderApi {
   readonly withVerifiedCredential?: <A, E, R>(
     /** `repository` lets a host pick the credential that can reach it. */
@@ -515,7 +527,7 @@ export interface PullRequestProviderApi {
 
   readonly getChangeRequestArtifacts?: (
     input: ProviderArtifactsInput,
-  ) => Effect.Effect<PullRequestArtifacts, PullRequestProviderError>;
+  ) => Effect.Effect<ProviderArtifacts, PullRequestProviderError>;
 
   readonly getReviewThreadComments?: (
     input: ProviderRepositoryRef & {

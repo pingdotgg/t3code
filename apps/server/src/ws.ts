@@ -4404,7 +4404,18 @@ const layerWsRpc = (
           [WS_METHODS.pullRequestsActivity]: (input) =>
             withPullRequestViewer(input, openedPullRequestRead(pullRequests.activity(input))),
           [WS_METHODS.pullRequestsArtifacts]: (input) =>
-            withPullRequestViewer(input, pullRequests.artifacts(input)),
+            withPullRequestViewer(input, pullRequests.artifacts(input)).pipe(
+              Effect.map(({ items, hasNextPage }) => ({
+                items: items.map(({ number, name, author, commitSha, markdown }) => ({
+                  number,
+                  name,
+                  author,
+                  commitSha,
+                  markdown,
+                })),
+                hasNextPage,
+              })),
+            ),
           [WS_METHODS.pullRequestsReviewGuide]: (input) =>
             withPullRequestViewer(input, reviewGuides.get(input)),
           [WS_METHODS.pullRequestsGenerateReviewGuide]: (input) =>

@@ -25,7 +25,6 @@ import {
   type PullRequestAction,
   type PullRequestActionInput,
   type PullRequestActivity,
-  type PullRequestArtifacts,
   type PullRequestArtifactsInput,
   type PullRequestCommentInput,
   type PullRequestCommentUpdateInput,
@@ -95,6 +94,7 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
+  type ProviderArtifacts,
   type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
   type ProviderChangeRequestActivity,
@@ -281,7 +281,7 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestError>;
     readonly artifacts: (
       input: PullRequestArtifactsInput,
-    ) => Effect.Effect<PullRequestArtifacts, PullRequestError>;
+    ) => Effect.Effect<ProviderArtifacts, PullRequestError>;
     /** Emits when the host reports a change; empty where the host has no event feed. */
     readonly changes: (input: PullRequestRef) => Stream.Stream<void>;
     /** Whether the project's checkout is on a forge T3 reads change requests from. */

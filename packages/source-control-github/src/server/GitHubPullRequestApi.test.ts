@@ -1272,7 +1272,12 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect("keeps PR artifact previews bounded and leaves interactive reports on GitHub", () =>
     Effect.gen(function* () {
-      const base = { name: "Report", updated_by_actor: { login: "octocat" }, commit_oid: null };
+      const base = {
+        name: "Report",
+        updated_by_actor: { login: "octocat" },
+        commit_oid: null,
+        updated_at: "2026-12-15T12:00:00Z",
+      };
       const rows = [
         { ...base, number: 1, type: "generic", body: "**Passed**" },
         { ...base, number: 2, type: "embedded_html", body: "<script>demo()</script>" },
@@ -1289,6 +1294,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
       );
       expect(result.hasNextPage).toBe(true);
       expect(result.items.map((item) => item.markdown)).toEqual(["**Passed**", null, null]);
+      expect(result.items[1]).toMatchObject({
+        type: "embedded_html",
+        updatedAt: base.updated_at,
+        body: rows[1]!.body,
+      });
+      expect(result.items[2]?.truncated).toBe(true);
+      expect(result.items[2]?.body).toHaveLength(32_000);
     }),
   );
 
