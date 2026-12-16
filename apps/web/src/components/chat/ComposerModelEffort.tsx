@@ -314,7 +314,9 @@ function EffortSegments(props: {
             "[data-effort-level]:not(:disabled)",
           ),
         );
-        const index = levels.findIndex((level) => level === document.activeElement);
+        const index = levels.findIndex(
+          (level) => level === event.currentTarget.ownerDocument.activeElement,
+        );
         if (index === -1) return;
         // Left off the first level falls through to the picker, which returns to its search.
         const target = {

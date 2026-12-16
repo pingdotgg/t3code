@@ -320,6 +320,12 @@ it("moves between effort and option rows with arrow keys in a thread pop-out", a
       );
     });
 
+  await press("ArrowRight");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("High");
+
+  await press("ArrowLeft");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("Medium");
+
   await press("ArrowDown");
   expect(popoutWindow.document.activeElement?.textContent).toContain("Session Mode");
 

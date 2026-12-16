@@ -313,5 +313,6 @@ describe("side chat tab", () => {
     await expect.element(tooltipTitle).toBeVisible();
     expect(tooltipTitle.element().closest("button")).toBeNull();
     expect(tooltipTitle.element().getAttribute("dir")).toBe("rtl");
+    expect(tooltipTitle.element().getAttribute("data-privacy")).toBe("title");
   });
 });
