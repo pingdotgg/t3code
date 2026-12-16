@@ -2756,6 +2756,108 @@ describe("merged local branch cleanup", () => {
         }),
       ),
   );
+
+  it.effect(
+    "reuses default remote tracking ref refreshes across merged-branch and worktree cleanup within one sweep",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture(
+            { ...disabledCleanup, worktreeOnMerge: true, worktreeUnchanged: true },
+            { autoDeleteMergedBranches: true },
+          );
+          const remote = yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+          yield* fixture.command(remote, ["init", "--bare", "-b", "main"]);
+          yield* fixture.command(fixture.repo, ["remote", "add", "origin", remote]);
+          yield* fixture.command(fixture.repo, ["push", "-u", "origin", "main"]);
+
+          const projectTwo = yield* fixture.fs.realPath(
+            yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-project-two-" }),
+          );
+          yield* fixture.command(fixture.repo, [
+            "worktree",
+            "add",
+            "-b",
+            "project-two-root",
+            projectTwo,
+          ]);
+          const worktreeTwo = `${fixture.config.worktreesDir}/feature-two`;
+          yield* fixture.command(fixture.repo, [
+            "worktree",
+            "add",
+            "-b",
+            "feature-two",
+            worktreeTwo,
+          ]);
+
+          for (const [index, worktreePath] of [fixture.worktree, worktreeTwo].entries()) {
+            yield* fixture.fs.writeFileString(
+              `${worktreePath}/unmerged-${index}.txt`,
+              "unmerged\n",
+            );
+            yield* fixture.command(worktreePath, ["add", "."]);
+            yield* fixture.command(worktreePath, ["commit", "-m", `unmerged ${index}`]);
+          }
+
+          fixture.setProjectRoots([fixture.repo, projectTwo]);
+          fixture.setThreads([
+            shell({
+              id: ThreadId.make("thread-1"),
+              projectId: ProjectId.make("project-1"),
+              branch: "feature",
+              worktreePath: fixture.worktree,
+              settledAt: at(-2 * DAY_MS),
+            }),
+            shell({
+              id: ThreadId.make("thread-2"),
+              projectId: ProjectId.make("project-2"),
+              branch: "feature-two",
+              worktreePath: worktreeTwo,
+              settledAt: at(-2 * DAY_MS),
+            }),
+          ]);
+
+          const first = yield* fixture.service.runNow;
+          expect(first.counts.failed).toBe(0);
+          expect(fixture.integratedBranchChecks()).toBe(2);
+          expect(fixture.fetchCalls()).toBe(0);
+
+          const advanceRemoteMain = (message: string) =>
+            Effect.gen(function* () {
+              const commit = (yield* fixture.command(fixture.repo, [
+                "--git-dir",
+                remote,
+                "commit-tree",
+                "refs/heads/main^{tree}",
+                "-p",
+                "refs/heads/main",
+                "-m",
+                message,
+              ])).stdout.trim();
+              yield* fixture.command(fixture.repo, [
+                "--git-dir",
+                remote,
+                "update-ref",
+                "refs/heads/main",
+                commit,
+              ]);
+            });
+
+          yield* advanceRemoteMain("remote advance 1");
+          const second = yield* fixture.service.runNow;
+          expect(second.counts.failed).toBe(0);
+          expect(fixture.integratedBranchChecks()).toBe(4);
+          expect(fixture.fetchCalls()).toBe(1);
+
+          yield* advanceRemoteMain("remote advance 2");
+          const third = yield* fixture.service.runNow;
+          expect(third.counts.failed).toBe(0);
+          expect(fixture.integratedBranchChecks()).toBe(6);
+          expect(fixture.fetchCalls()).toBe(2);
+        }),
+      ),
+  );
 });
 
 it.live("removes a worktree whose ignored folder holds a gitfile pointing nowhere", () =>
