@@ -3,8 +3,10 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   classifyConflicts,
   newFailures,
+  overlap,
   parseFailures,
   parseMergeTreePaths,
+  parseUpstreamLog,
   planTests,
   restoreTranslations,
 } from "./sync-upstream.ts";
@@ -94,5 +96,14 @@ describe("parseFailures", () => {
 describe("newFailures", () => {
   it("keeps only failures that were not failing before", () => {
     expect(newFailures(new Set(["a", "b"]), new Set(["b", "c"]))).toEqual(["c"]);
+  });
+});
+
+describe("overlap", () => {
+  it("lists upstream commits per fork-changed file", () => {
+    const log = parseUpstreamLog("aaa\tfirst\nsrc/a.ts\nsrc/b.ts\n\nbbb\tsecond\nsrc/a.ts\n");
+    expect(overlap(["src/a.ts", "src/z.ts"], log)).toEqual([
+      { file: "src/a.ts", commits: ["aaa first", "bbb second"] },
+    ]);
   });
 });

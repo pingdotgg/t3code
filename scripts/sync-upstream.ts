@@ -2,7 +2,7 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot maintenance command; synchronous Node APIs keep it small.
 // Merges upstream T3 Code into this fork inside a sibling git worktree, so the checkout you are
 // working in is never touched. Only generated i18n catalog conflicts are resolved automatically.
-// Usage: node scripts/sync-upstream.ts [--dry-run] [--push] [--release]
+// Usage: node scripts/sync-upstream.ts [--dry-run (also previews fork files upstream touches)] [--push] [--release]
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -23,6 +23,33 @@ export function classifyConflicts(paths: ReadonlyArray<string>) {
 }
 
 // `git merge-tree --write-tree --name-only`: the tree id, then the conflicted paths up to a blank line.
+// Fork-changed files that incoming upstream commits also touch, with the commits that touch them.
+export function overlap(
+  forkFiles: ReadonlyArray<string>,
+  upstreamCommits: ReadonlyArray<{ commit: string; files: ReadonlyArray<string> }>,
+) {
+  const forked = new Set(forkFiles);
+  const byFile = new Map<string, string[]>();
+  for (const { commit, files } of upstreamCommits) {
+    for (const file of files) {
+      if (forked.has(file)) byFile.set(file, [...(byFile.get(file) ?? []), commit]);
+    }
+  }
+  return [...byFile]
+    .map(([file, commits]) => ({ file, commits }))
+    .sort((a, b) => a.file.localeCompare(b.file));
+}
+
+// `git log --name-only --format=%h%x09%s`: a "<hash>\t<subject>" line, then that commit's files.
+export function parseUpstreamLog(stdout: string) {
+  const commits: { commit: string; files: string[] }[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    if (line.includes("\t")) commits.push({ commit: line.replace("\t", " "), files: [] });
+    else if (line && commits.length > 0) commits.at(-1)!.files.push(line);
+  }
+  return commits;
+}
+
 export function parseMergeTreePaths(stdout: string): string[] {
   const [, ...rest] = stdout.split(/\r?\n/);
   const end = rest.indexOf("");
@@ -162,6 +189,30 @@ function dryRun(startCommit: string, count: number) {
   if (auto.length > 0) console.log(`Auto-resolvable catalog conflicts:\n  ${auto.join("\n  ")}`);
   if (manual.length > 0) console.log(`Conflicts needing a human:\n  ${manual.join("\n  ")}`);
   if (manual.length === 0) console.log("No manual conflicts.");
+  const mergeBase = git(["merge-base", startCommit, UPSTREAM]);
+  const forkFiles = git(["diff", "--name-only", mergeBase, startCommit])
+    .split("\n")
+    .filter(Boolean);
+  const upstreamLog = git([
+    "log",
+    "--name-only",
+    "--format=%h%x09%s",
+    `${startCommit}..${UPSTREAM}`,
+  ]);
+  const hard = new Set(manual);
+  const touched = overlap(forkFiles, parseUpstreamLog(upstreamLog)).filter(
+    ({ file }) => !CATALOG.test(file),
+  );
+  if (touched.length > 0) {
+    console.log(
+      "\nFork-changed files upstream also touches (CONFLICT = needs a human, review = merges cleanly):",
+    );
+    for (const { file, commits } of touched) {
+      console.log(
+        `  ${hard.has(file) ? "CONFLICT" : "review  "} ${file}\n      ${commits.join("\n      ")}`,
+      );
+    }
+  }
   process.exitCode = manual.length > 0 ? 1 : 0;
 }
 
