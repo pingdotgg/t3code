@@ -58,6 +58,7 @@ import {
   parseGoalCommand,
   ProviderMcpSignInError,
   ProviderSetupError,
+  type ServerProviderAuth,
   type ServerProviderCompatibilityAdvisory,
   type ServerProviderModel,
   isDelegatedAppThread,
@@ -126,6 +127,7 @@ import * as Option from "effect/Option";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -257,7 +259,11 @@ function codexFileChangePatch(
       }
       const before = kind.type === "add" ? "/dev/null" : quotedPatchPath(`a/${oldPath}`);
       const after = kind.type === "delete" ? "/dev/null" : quotedPatchPath(`b/${newPath}`);
-      return `${git}--- ${before}\n+++ ${after}\n${hunks}`;
+      const mode =
+        kind.type === "update"
+          ? ""
+          : `${kind.type === "add" ? "new" : "deleted"} file mode 100644\n`;
+      return `${git}${mode}--- ${before}\n+++ ${after}\n${hunks}`;
     })
     .map((section) => (section.endsWith("\n") ? section : `${section}\n`))
     .join("");
@@ -2275,7 +2281,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     Pick<CodexAdapterOptions, "viewedIdlePolicy">,
   hooks: Pick<
     CodexAdapterOptions,
-    "onUsageLimits" | "resolveRuntime" | "compatibility" | "models"
+    "onUsageLimits" | "usageLogin" | "resolveRuntime" | "compatibility" | "models"
   > = {},
 ) {
   const clientFactory = yield* CodexAppServerClientFactory;
@@ -2338,6 +2344,7 @@ export interface CodexAdapterOptions {
   readonly environment: NodeJS.ProcessEnv;
   readonly clientFactory: CodexAppServerClientFactoryShape;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
+  readonly usageLogin?: () => { readonly account: string };
   /** The provider's published models, read per turn for catalog defaults. */
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
@@ -2393,6 +2400,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     }),
     openSession: Effect.fn("CodexAdapter.openSession")(
       function* (input) {
+        const usageLogin = adapterOptions.usageLogin?.();
+        const isUsageLoginCurrent = (retryLogin?: ServerProviderAuth) => {
+          const current = adapterOptions.usageLogin?.();
+          // A sibling can confirm a new login before this alias finishes probing.
+          const confirmed =
+            retryLogin?.email && retryLogin.workspaceId
+              ? `${retryLogin.email}\0${retryLogin.workspaceId}`
+              : undefined;
+          if (confirmed && usageLogin?.account && usageLogin.account !== confirmed) return false;
+          if (usageLogin === current) return true;
+          if (!usageLogin?.account) return false;
+          // During credential renewal a timed retry still belongs to the last
+          // confirmed login. Never use that fallback for terminal or usage data.
+          if (current?.account) return usageLogin.account === current.account;
+          return usageLogin.account === confirmed;
+        };
         const scope = yield* Scope.Scope;
         const resolvedRuntime =
           adapterOptions.resolveRuntime === undefined
@@ -5947,7 +5970,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
             }
             const update = codexRateLimitsToUpdate(payload.rateLimits, previous);
-            if (update && adapterOptions.onUsageLimits) {
+            // A running app-server can still report the previous login's allowance.
+            if (update && adapterOptions.onUsageLimits && isUsageLoginCurrent()) {
               const checkedAt = DateTime.formatIso(yield* DateTime.now);
               yield* adapterOptions.onUsageLimits({ ...update, checkedAt });
             }
@@ -6323,6 +6347,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               type: "turn_item.updated",
               driver: CODEX_PROVIDER,
               turnItem: codexRetryTurnItem(context, state, "running", updatedAt),
+              ...(codexErrorHttpStatus(state.errorInfo) === 429 ? { rateLimited: true } : {}),
             });
           }).pipe(Effect.orDie),
         );
@@ -7637,6 +7662,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 failure = { ...failure, class: "transport_error" };
               }
               const failureItemId = codexFailureItemId(input.context);
+              const matchesNotification =
+                previousFailure &&
+                (failure === previousFailure.failure ||
+                  (!completionHasClass &&
+                    (input.failureMessage === previousFailure.nativeMessage ||
+                      input.failureMessage === previousFailure.failure.message)));
+              const httpStatus =
+                codexErrorHttpStatus(input.failureErrorInfo) ??
+                (matchesNotification ? codexErrorHttpStatus(previousFailure.errorInfo) : null);
               return {
                 type: "turn.terminal",
                 driver: CODEX_PROVIDER,
@@ -7649,6 +7683,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
                 ...(failureItemId === undefined ? {} : { failureItemId }),
                 status: terminalStatus,
+                ...(httpStatus === 429 ? { rateLimited: true } : {}),
                 failure:
                   failure.class === "usage_limit"
                     ? {
@@ -8447,6 +8482,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 failure: {
                   nativeMessage: state.nativeMessage,
                   nativeCode: state.nativeCode,
+                  ...(state.errorInfo === undefined ? {} : { errorInfo: state.errorInfo }),
                   needsQuotaCheck: generic429 && !quotaMessage,
                   failure: {
                     ...state.failure,
@@ -8499,7 +8535,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if ((yield* Ref.get(activeTurns)).get(terminal.nativeTurnId) !== context) return true;
               if (context.turnRetryPending !== undefined) return true;
               const attempt = (context.turnRetryAttempts?.[reason] ?? 0) + 1;
-              const retryDelayMs = Math.min(2_000 * 2 ** (attempt - 1), 30_000);
+              const backoff = Math.min(2_000 * 2 ** (attempt - 1), 30_000);
+              const retryDelayMs =
+                reason === "capacity" &&
+                context.input.message.createdBy === "agent" &&
+                isDelegatedAppThread(context.input.appThread)
+                  ? Math.min(30_000, backoff + (yield* Random.nextIntBetween(0, 1_000)))
+                  : backoff;
               const now = yield* DateTime.now;
               const previous = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
               if (
@@ -9588,6 +9630,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             return withStartupPhase(session);
           },
           events: Stream.fromEffectRepeat(Queue.take(events)),
+          isUsageLoginCurrent,
           onTurnItemDelivered: (item) => {
             undeliveredResults.delete(item);
           },
