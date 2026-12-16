@@ -8,6 +8,7 @@ import {
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
+  MessageId,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
   type ThreadId,
@@ -92,6 +93,7 @@ import {
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";
 import { inspectorHasDetail, inspectorRepeatsLabel } from "./V2ItemInspector.logic";
+import { AssistantCitationSource } from "./AssistantCitationSource";
 
 const NO_TARGET_ENVIRONMENT = Atom.make(null);
 const readThreadTitles = (result: AsyncResult.AsyncResult<Record<ThreadId, string>, unknown>) =>
@@ -524,9 +526,18 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         }
       >
         {!warning ? (
-          <p className="ms-7 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
-            {item.failure.message}
-          </p>
+          <AssistantCitationSource
+            messageId={MessageId.make(item.id)}
+            sourceKind="error"
+            {...(threadRef ? { threadRef } : {})}
+            itemKey={workEntry.id}
+            request={ctx.citationRequest}
+            listRef={ctx.listRef}
+          >
+            <p className="ms-7 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
+              {item.failure.message}
+            </p>
+          </AssistantCitationSource>
         ) : null}
         {verificationUrl !== undefined ? (
           <div className="ms-7 pb-1">

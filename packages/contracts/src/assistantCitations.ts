@@ -7,9 +7,14 @@ export const ASSISTANT_CITATION_CONTEXT_LENGTH = 32;
 // Provider message IDs nest and re-encode their thread and turn IDs, so they outgrow a few hundred characters.
 export const ASSISTANT_CITATION_MAX_ID_LENGTH = 4_096;
 
+/** Who produced the cited text. Absent means assistant, so v1 links written before this field stay valid. */
+export const AssistantCitationSourceKind = Schema.Literals(["assistant", "user", "error"]);
+export type AssistantCitationSourceKind = typeof AssistantCitationSourceKind.Type;
+
 /** Positions are UTF-16 offsets, not Markdown offsets. */
 export const AssistantCitation = Schema.Struct({
   version: Schema.Literal(1),
+  sourceKind: Schema.optional(AssistantCitationSourceKind),
   environmentId: EnvironmentId.check(Schema.isMaxLength(ASSISTANT_CITATION_MAX_ID_LENGTH)),
   threadId: ThreadId.check(Schema.isMaxLength(ASSISTANT_CITATION_MAX_ID_LENGTH)),
   messageId: MessageId.check(Schema.isMaxLength(ASSISTANT_CITATION_MAX_ID_LENGTH)),

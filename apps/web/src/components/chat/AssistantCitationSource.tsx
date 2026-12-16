@@ -354,6 +354,7 @@ export function AssistantCitationSource({
   itemKey,
   request,
   listRef,
+  sourceKind,
   children,
 }: {
   messageId: MessageId;
@@ -361,6 +362,8 @@ export function AssistantCitationSource({
   itemKey: string;
   request: AssistantCitationTarget | null;
   listRef: RefObject<LegendListRef | null>;
+  /** Absent marks assistant text, matching citations written before source kinds existed. */
+  sourceKind?: "user" | "error";
   children: ReactNode;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -378,6 +381,7 @@ export function AssistantCitationSource({
       tabIndex={-1}
       className="outline-none"
       data-assistant-citation-source={messageId}
+      data-assistant-citation-source-kind={sourceKind}
       data-assistant-citation-environment={threadRef?.environmentId}
       data-assistant-citation-thread={threadRef?.threadId}
     >
