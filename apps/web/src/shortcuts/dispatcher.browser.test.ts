@@ -108,6 +108,37 @@ describe("command dispatcher", () => {
     },
   );
 
+  it("dispatches modified macOS dead-key chords such as Option+` even with keyCode 229", () => {
+    const command = vi.fn();
+    const botKeybindings = (): ResolvedKeybindingsConfig => [
+      {
+        command: "bot.toggle",
+        shortcut: {
+          key: "`",
+          metaKey: false,
+          ctrlKey: false,
+          shiftKey: false,
+          altKey: true,
+          modKey: false,
+        },
+      },
+    ];
+    using stack = new DisposableStack();
+    stack.defer(registerCommands({ "bot.toggle": command }, { keybindings: botKeybindings }));
+
+    const event = new KeyboardEvent("keydown", {
+      key: "Dead",
+      code: "Backquote",
+      altKey: true,
+      keyCode: 229,
+      cancelable: true,
+      bubbles: true,
+    });
+    window.dispatchEvent(event);
+
+    expect(command).toHaveBeenCalledOnce();
+  });
+
   it("consumes a command chord pressed inside a confirmation without running its handler", () => {
     const command = vi.fn();
     const dialog = document.createElement("div");

@@ -45,7 +45,12 @@ import {
 
 import { isElectron } from "../../env";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
-import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
+import {
+  formatShortcutKeyParts,
+  formatShortcutLabel,
+  keybindingMutationTargets,
+  resolveScopedServerKeybindings,
+} from "../../keybindings";
 import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -1506,8 +1511,12 @@ function keybindingAnchorIds(rows: ReturnType<typeof buildKeybindingRows>) {
 // Cache rows in a separate hook so the compiler does not rebuild them per search keystroke.
 function useKeybindingCatalog() {
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
-  const serverKeybindings = useSettingsScope().environment?.serverConfig?.keybindings;
-  const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
+  const { environment, connectedEnvironments } = useSettingsScope();
+  const serverKeybindings = resolveScopedServerKeybindings(
+    environment?.serverConfig?.keybindings,
+    connectedEnvironments,
+  );
+  const merged = mergeWithDefaultKeybindings(serverKeybindings);
   const m = useMessages();
   return {
     commandOptions: buildKeybindingCommandOptions(merged, m),
@@ -1586,9 +1595,10 @@ export function KeybindingsSettingsPanel() {
 
   // Only the new keybinding row's own save closes it; saving another row keeps its draft.
   const saveKeybinding = (input: ServerUpsertKeybindingInput, closesNewRow = false) => {
+    const writeTargets = keybindingMutationTargets(connectedEnvironments, input.command);
     if (
       !primaryEnvironment ||
-      !connectedEnvironments.every((target) =>
+      !writeTargets.every((target) =>
         readEnvironmentScope(target.environmentId, AuthSettingsWriteScope),
       )
     )
@@ -1602,7 +1612,7 @@ export function KeybindingsSettingsPanel() {
     };
     void (async () => {
       const results = await Promise.all(
-        connectedEnvironments.map((target) =>
+        writeTargets.map((target) =>
           upsertKeybinding({ environmentId: target.environmentId, input: payload }),
         ),
       );
@@ -1627,9 +1637,10 @@ export function KeybindingsSettingsPanel() {
   };
 
   const removeKeybinding = (row: KeybindingRow) => {
+    const writeTargets = keybindingMutationTargets(connectedEnvironments, row.command);
     if (
       !primaryEnvironment ||
-      !connectedEnvironments.every((target) =>
+      !writeTargets.every((target) =>
         readEnvironmentScope(target.environmentId, AuthSettingsWriteScope),
       )
     )
@@ -1637,7 +1648,7 @@ export function KeybindingsSettingsPanel() {
     setSavingCommand(row.command);
     void (async () => {
       const results = await Promise.all(
-        connectedEnvironments.map((target) =>
+        writeTargets.map((target) =>
           removeKeybindingMutation({
             environmentId: target.environmentId,
             input: rowKeybindingTarget(row),

@@ -22,6 +22,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { isConnectedWithConfig } from "../components/settings/scopedSettings";
+import { resolveScopedServerKeybindings } from "../keybindings";
 import { environmentCatalog } from "../connection/catalog";
 import {
   connectionAtomRuntime,
@@ -134,13 +135,24 @@ export function createShortcutKeybindingsAtom(input: {
 }) {
   // Selected before merging, so unrelated config updates keep the merged array.
   const customAtom = Atom.make((get) => {
-    if (get(input.primaryEnvironmentIdAtom) !== null) {
-      // A primary stays authoritative while its config loads.
-      return get(input.primaryConfigAtom)?.keybindings ?? null;
-    }
+    const primaryEnvironmentId = get(input.primaryEnvironmentIdAtom);
     const environments = get(input.environmentsAtom);
     const localEnvironmentId = get(input.localEnvironmentIdAtom);
     const local = localEnvironmentId === null ? undefined : environments.get(localEnvironmentId);
+    if (primaryEnvironmentId !== null) {
+      // A primary stays authoritative while its config loads.
+      const primary = get(input.primaryConfigAtom)?.keybindings ?? null;
+      if (primary === null) return null;
+      if (
+        localEnvironmentId !== null &&
+        localEnvironmentId !== primaryEnvironmentId &&
+        local !== undefined &&
+        isConnectedWithConfig(local)
+      ) {
+        return resolveScopedServerKeybindings(primary, [local]);
+      }
+      return primary;
+    }
     const source =
       local !== undefined && isConnectedWithConfig(local)
         ? local
