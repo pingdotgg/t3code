@@ -115,20 +115,29 @@ const decodeThreadChipTargets = Schema.decodeUnknownSync(
   ),
 );
 
-// The thread list's per-checkout fallbacks, shared so chips match its rows.
-const projectIconFallbacksByKeyAtom = Atom.make((get) => {
+// The thread list's per-checkout fallbacks for one environment filter, shared so chips match its rows.
+const projectIconFallbacksByKeyAtom = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make((get) => {
+    const preferences = get(mobilePreferencesAtom);
+    const { sidebarProjectGroupingMode } = AsyncResult.isSuccess(preferences)
+      ? resolveMobileProjectGroupingSettings(preferences.value)
+      : DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS;
+    return homeProjectIconFallbacksByKey(
+      buildHomeProjectScopes({
+        projects: get(environmentProjects.projectsAtom),
+        environmentId,
+        projectGroupingMode: sidebarProjectGroupingMode,
+      }),
+    );
+  }).pipe(Atom.withLabel(`mobile-project-icon-fallbacks:${environmentId ?? "all"}`)),
+);
+
+const threadListEnvironmentFilterAtom = Atom.make((get) => {
   const preferences = get(mobilePreferencesAtom);
-  const { sidebarProjectGroupingMode } = AsyncResult.isSuccess(preferences)
-    ? resolveMobileProjectGroupingSettings(preferences.value)
-    : DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS;
-  return homeProjectIconFallbacksByKey(
-    buildHomeProjectScopes({
-      projects: get(environmentProjects.projectsAtom),
-      environmentId: null,
-      projectGroupingMode: sidebarProjectGroupingMode,
-    }),
-  );
-}).pipe(Atom.withLabel("mobile-project-icon-fallbacks"));
+  return AsyncResult.isSuccess(preferences)
+    ? (preferences.value.threadListFilters?.environmentId ?? null)
+    : null;
+}).pipe(Atom.withLabel("mobile-thread-list-environment-filter"));
 
 const threadProjectChipIconAtom = Atom.family((key: string) => {
   const ref = scopeThreadRef(...decodeThreadKey(JSON.parse(key)));
@@ -161,8 +170,13 @@ const threadProjectChipIconAtom = Atom.family((key: string) => {
           faviconPath: source.faviconPath,
         }),
       );
+    const listEnvironmentId = get(threadListEnvironmentFilterAtom);
     const fallbacks = project
-      ? (get(projectIconFallbacksByKeyAtom).get(`${project.environmentId}:${project.id}`) ?? [])
+      ? (get(
+          projectIconFallbacksByKeyAtom(
+            listEnvironmentId === project.environmentId ? project.environmentId : null,
+          ),
+        ).get(`${project.environmentId}:${project.id}`) ?? [])
       : [];
     const icon = resolveProjectChipIcon(
       project,
