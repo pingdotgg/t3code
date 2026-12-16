@@ -47,7 +47,11 @@ import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { runtimeModeChangeWaits, sendWithRuntimeMode } from "./sendRuntimeMode.logic.ts";
+import {
+  runtimeModeChangeWaits,
+  sendWithRuntimeMode,
+  withoutSavedRuntimeMode,
+} from "./sendRuntimeMode.logic.ts";
 import { serverEnvironment } from "./server.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
@@ -354,6 +358,11 @@ export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode)
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
 }
 
+/** Drops the composer's permissions pick once the thread saved it, as `releaseSavedModelPick`. */
+export function releaseSavedRuntimeModePick(ref: ThreadRef, saved: RuntimeMode) {
+  updateComposerSettings(ref, (current) => withoutSavedRuntimeMode(current, saved));
+}
+
 const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
   "preparing",
   "queued",
@@ -472,6 +481,7 @@ export function sendMessage(
         ...(input.freshContext ? { freshContext: true } : {}),
       },
     });
+  let sentRuntimeMode: RuntimeMode | undefined;
   return sendWithRuntimeMode({
     pressed: input.runtimeMode,
     picked: settings.runtimeMode,
@@ -487,11 +497,15 @@ export function sendMessage(
         input: { threadId: input.threadId, runtimeMode, createdAt: new Date().toISOString() },
       }),
     send: async (runtimeMode) => {
+      sentRuntimeMode = runtimeMode;
       if (!input.compactFirst) return send(runtimeMode);
       const compacted = await compact(runtimeMode);
       return compacted._tag === "Success" ? send(runtimeMode) : compacted;
     },
   }).then((result) => {
+    if (result._tag === "Success" && sentRuntimeMode !== undefined) {
+      releaseSavedRuntimeModePick(input, sentRuntimeMode);
+    }
     if (result._tag === "Success" && pick !== undefined) {
       updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
         current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },

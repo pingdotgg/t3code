@@ -1,7 +1,7 @@
 import type { RuntimeMode } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { sendWithRuntimeMode } from "./sendRuntimeMode.logic.ts";
+import { sendWithRuntimeMode, withoutSavedRuntimeMode } from "./sendRuntimeMode.logic.ts";
 
 async function deliver(
   modes: {
@@ -60,4 +60,14 @@ it.each<[RuntimeMode | null, ReadonlyArray<string>]>([
   [null, ["send full-access"]],
 ])("leaves a running thread's mode alone (%s)", async (pressed, steps) => {
   expect((await deliver({ pressed, picked: undefined }, "Success", true)).steps).toEqual(steps);
+});
+
+it("uses up the pick the thread saved and keeps one made since", () => {
+  const modelSelection = { instanceId: "codex", model: "gpt-5" };
+  expect(
+    withoutSavedRuntimeMode({ modelSelection, runtimeMode: "full-access" }, "full-access"),
+  ).toEqual({ modelSelection });
+  expect(withoutSavedRuntimeMode({ runtimeMode: "approval-required" }, "full-access")).toEqual({
+    runtimeMode: "approval-required",
+  });
 });

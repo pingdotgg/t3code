@@ -22,6 +22,19 @@ export const runtimeModeChangeWaits = (modes: SendRuntimeModes) =>
   modes.busy && sendRuntimeMode(modes) !== modes.saved;
 
 /**
+ * The composer's settings once the thread holds `saved`: a pick of that mode is used up, so it
+ * stops overriding later changes made elsewhere; a different pick, made since, stays.
+ */
+export function withoutSavedRuntimeMode<S extends { readonly runtimeMode?: RuntimeMode }>(
+  settings: S,
+  saved: RuntimeMode,
+): Omit<S, "runtimeMode"> | S {
+  if (settings.runtimeMode !== saved) return settings;
+  const { runtimeMode: _, ...rest } = settings;
+  return rest;
+}
+
+/**
  * Sends a message to an existing thread under the composer's permissions. The message carries
  * none, so a mode the thread does not hold is saved on it first, and the message waits for that.
  */

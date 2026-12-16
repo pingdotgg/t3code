@@ -1108,8 +1108,12 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     // Refused before the upload and before an approval is declined for a message that stays here.
+    // Text that is an approval's decline feedback sends no message, so it saves no mode.
     const refusal =
-      props.onSend === undefined && queuedEdit === null && !sideChat
+      props.onSend === undefined &&
+      queuedEdit === null &&
+      !sideChat &&
+      approvals[0]?.supportsFeedback !== true
         ? runtimeModeChangeRefusal(props.threadRef, runtimeMode)
         : null;
     if (refusal !== null) {

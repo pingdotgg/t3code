@@ -38,6 +38,7 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  releaseSavedRuntimeModePick,
   threadEnvironment,
 } from "./threads.ts";
 
@@ -142,6 +143,7 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
       runAtomCommand(appAtomRegistry, atom, request);
   const runtimeMode =
     appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode ?? projection.thread.runtimeMode;
+  const resumableRunId = deriveResumableRunId(projection, runtime);
   const result = await resumeThread({
     thread: {
       environmentId: ref.environmentId,
@@ -149,7 +151,7 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
       runtimeMode: projection.thread.runtimeMode,
       interactionMode: projection.thread.interactionMode,
     },
-    resumableRunId: deriveResumableRunId(projection, runtime),
+    resumableRunId,
     queueHeld: workflow?.isHeld === true,
     runtimeMode,
     interactionMode: projection.thread.interactionMode,
@@ -162,6 +164,10 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     resumeQueue: command(threadEnvironment.resumeThreadQueue),
   });
   if (result._tag === "Success") armLiveActivityForThread(ref);
+  // Releasing a held queue alone saves no mode, so the pick waits for the next message.
+  if (result._tag === "Success" && resumableRunId !== null) {
+    releaseSavedRuntimeModePick(ref, runtimeMode);
+  }
   return result;
 }
 
