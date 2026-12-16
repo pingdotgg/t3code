@@ -6,7 +6,7 @@ import {
   type NodeId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { formatHostedThreadLink, threadLinkRefs } from "@t3tools/shared/threadLinks";
+import { formatHostedThreadLink } from "@t3tools/shared/threadLinks";
 import { useGT, useMessages } from "gt-react";
 import { MessagesSquareIcon, SquareIcon } from "lucide-react";
 import { createContext, useState } from "react";
@@ -23,6 +23,7 @@ import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip
 import { resolveShellAttention, type DelegatedThread } from "../coordinator/coordinatorHub.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { AgentElapsed } from "./AgentElapsed";
+import { chatThreadLinkKeys } from "./chatThreadLinks";
 import type { TimelineRow, TimelineRowSharedState } from "./timelineRowContext";
 import { toSubagentElapsedInput } from "./threadSubagentsPanel.logic";
 import { subagentStatusVisual } from "./V2LifecycleRow.logic";
@@ -164,9 +165,7 @@ export function DelegatedThreadFallback({
   streaming: Extract<TimelineRow, { kind: "message" }> | undefined;
 }) {
   const text = useAssistantMessageText(delegation.parent, streaming?.projectedItem?.item.id);
-  const linked = new Set(
-    threadLinkRefs(text ?? "", delegation.parent.environmentId).map(scopedThreadKey),
-  );
+  const linked = new Set(text ? chatThreadLinkKeys(text, delegation.parent.environmentId) : []);
   const remaining = childrenWithoutLinks.filter((child) => !linked.has(scopedThreadKey(child.ref)));
   if (!remaining.length) return null;
   return (

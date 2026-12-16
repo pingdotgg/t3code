@@ -34,6 +34,7 @@ import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import "~/index.css";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "../../state/threads";
+import { readPreparedConnection } from "../../state/session";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { confirmDialogsFor } from "../../confirmDialog";
@@ -141,6 +142,7 @@ vi.mock(import("~/state/session"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    readPreparedConnection: vi.fn(actual.readPreparedConnection),
     readEnvironmentScope: ((...args) =>
       previewAccess.granted ||
       actual.readEnvironmentScope(...args)) as typeof actual.readEnvironmentScope,
@@ -520,10 +522,22 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
-  it.each([false, true])(
-    "keeps one stoppable entry as a delegated link streams in (linked=%s)",
-    async (remote) => {
+  it.each([
+    { remote: false, href: "t3-thread://v1/child" },
+    { remote: true, href: "t3-thread://v2/paired-machine/child" },
+    { remote: false, href: `${window.location.origin}/environment-local/child` },
+    { remote: true, href: `${window.location.origin}/threads/paired-machine/child` },
+    { remote: false, href: "https://app.t3.codes/threads/environment-local/child" },
+    { remote: false, href: "https://server.example/threads/environment-local/child" },
+  ])(
+    "keeps one stoppable entry as a delegated link streams in ($href)",
+    async ({ remote, href }) => {
       setup();
+      const connection = vi.mocked(readPreparedConnection, { partial: true });
+      connection.mockReturnValue({ httpBaseUrl: "https://server.example" });
+      onTestFinished(() => {
+        connection.mockReset();
+      });
       const parent = { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") };
       const child = {
         environmentId: remote ? EnvironmentId.make("paired-machine") : ENVIRONMENT_ID,
@@ -544,8 +558,11 @@ describe("MessagesTimeline work rows", () => {
       const open = vi.fn();
       const title = "长标题测试 Long worker title ".repeat(6).trim();
       const taskId = NodeId.make("delegate-1");
-      const href = remote ? "t3-thread://v2/paired-machine/child" : "t3-thread://v1/child";
-      const timeline = (text: string, status: OrchestrationV2Subagent["status"]) => {
+      const timeline = (
+        text: string,
+        status: OrchestrationV2Subagent["status"],
+        streaming = false,
+      ) => {
         const task = {
           id: taskId,
           threadId: parent.threadId,
@@ -566,6 +583,10 @@ describe("MessagesTimeline work rows", () => {
           createdAt: CREATED_AT,
           projectedItem: v2Item("subagent", { ...task, subagentId: taskId }),
         };
+        const assistant = message(text, { role: "assistant", runId: task.runId, streaming });
+        const row = streaming
+          ? { ...assistant, projectedItem: v2Item("assistant_message", { text, streaming }) }
+          : assistant;
         return (
           <MessagesTimeline
             {...props}
@@ -573,11 +594,12 @@ describe("MessagesTimeline work rows", () => {
             footerStatus={
               backgroundTasksForBanner(tasks, byChild).length ? "Waiting for worker" : null
             }
-            timelineEntries={[entry, message(text, { role: "assistant", runId: task.runId })]}
+            timelineEntries={[entry, row]}
           />
         );
       };
-      await using screen = await renderElement(timeline("Working on it", "running"));
+      const unlinked = `\`[example](${href})\` [unrelated](https://example.org/${child.environmentId}/child)`;
+      await using screen = await renderElement(timeline(unlinked, "running"));
       screen.container.style.width = "300px";
       const stopButton = screen.getByRole("button", { name: /Stop (subagent|all)/ });
       await expect.element(stopButton).toBeVisible();
@@ -593,6 +615,14 @@ describe("MessagesTimeline work rows", () => {
       }
       const reply = "See [" + title + "](" + href + ")";
       screen.container.classList.add("dark");
+      // The row still holds the old text while only the live assistant atom has the link.
+      using _live = vi
+        .spyOn(environmentThreadDetails, "assistantMessageTextAtom")
+        .mockReturnValue(Atom.make(reply));
+      await screen.rerender(timeline(unlinked, "running", true));
+      await vi.waitFor(() =>
+        expect(stopButton.element().closest("[data-thread-find-text]")).not.toBeNull(),
+      );
       await screen.rerender(timeline(reply, "running"));
       await vi.waitFor(() =>
         expect(stopButton.element().closest("[data-thread-find-text]")).not.toBeNull(),

@@ -1,4 +1,4 @@
-import { threadLinkRefs, hasThreadLinks } from "@t3tools/shared/threadLinks";
+import { chatThreadLinkKeys, chatThreadLinkOrigins } from "./chatThreadLinks";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { Delegation } from "./DelegatedThreadPill";
 import * as DateTime from "effect/DateTime";
@@ -1665,7 +1665,7 @@ function attachTrailingToolGroupsToAssistant(
 type AssistantEntry = Extract<TimelineEntry | MessagesTimelineRow, { kind: "message" }>;
 const cachedThreadLinks = new WeakMap<
   AssistantEntry["message"],
-  { environmentId: string; keys: string[] }
+  { scope: string; keys: string[] }
 >();
 
 function linkedChildren(
@@ -1673,20 +1673,17 @@ function linkedChildren(
   delegation: Delegation,
 ) {
   const environmentId = delegation.parent.environmentId;
+  const origins = chatThreadLinkOrigins(environmentId);
+  const scope = JSON.stringify([environmentId, ...origins]);
   const keys = new Set<string>();
   for (const entry of entries) {
-    if (
-      entry.kind !== "message" ||
-      entry.message.role !== "assistant" ||
-      !hasThreadLinks(entry.message.text)
-    )
-      continue;
+    if (entry.kind !== "message" || entry.message.role !== "assistant") continue;
     const message = entry.message;
     let cached = cachedThreadLinks.get(message);
-    if (cached?.environmentId !== environmentId) {
+    if (cached?.scope !== scope) {
       cached = {
-        environmentId,
-        keys: threadLinkRefs(message.text, environmentId).map(scopedThreadKey),
+        scope,
+        keys: chatThreadLinkKeys(message.text, environmentId, origins),
       };
       cachedThreadLinks.set(message, cached);
     }
