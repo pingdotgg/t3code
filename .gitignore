@@ -51,3 +51,9 @@ node_modules/
 .pnpm-store/
 
 /packages/ssh/.ssh-launcher-test-*/
+
+# Local OpenSpec scaffold/skills and one-off chat import script.
+/openspec/
+/.agents/skills/.openspec-target
+/.agents/skills/openspec-*/
+/scripts/import-antigravity-chats.ts
