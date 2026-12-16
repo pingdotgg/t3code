@@ -48,8 +48,8 @@ export function WizardPublicUrlStep({
         </T>
       </p>
       <Field label={gt`Public URL`}>
-        <div className="flex items-center gap-2">
-          <code className="min-w-0 flex-1 truncate font-mono text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <code className="min-w-0 flex-1 basis-full truncate font-mono text-xs sm:basis-0">
             {status.publicUrl ?? gt`Not set`}
           </code>
           <Button

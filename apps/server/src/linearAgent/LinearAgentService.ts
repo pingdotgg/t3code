@@ -398,6 +398,11 @@ const make = Effect.gen(function* () {
   const watchStatus: LinearAgentService["Service"]["watchStatus"] = Stream.unwrap(
     Effect.gen(function* () {
       const subscription = yield* store.subscribeChanges;
+      // The address and tunnel belong to PublicAccess, so a change there is not a store write.
+      yield* publicAccess.changes.pipe(
+        Stream.runForEach(() => notifyChanged),
+        Effect.forkScoped,
+      );
       let wakeAt: number | null = null;
       let first = true;
       const next = Effect.gen(function* () {
