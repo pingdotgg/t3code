@@ -1547,7 +1547,8 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
               flexDirection: portrait ? "column" : "row",
               justifyContent: "space-between",
               alignItems: portrait ? "flex-start" : "baseline",
-              gap: portrait ? 4 : 24,
+              /* Stacked, the gap has to clear a descender in the model's name. */
+              gap: portrait ? Math.round(leadSize * 0.2) : 24,
             }}
           >
             <div

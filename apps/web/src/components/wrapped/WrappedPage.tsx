@@ -178,12 +178,12 @@ function WrappedLaunchScreen({
 
       {/* Reflection zone below the 66.5% horizon: reflected T3 + mobile devices + Start Wrapped CTA */}
       <div
-        className="absolute inset-x-0 bottom-0 flex flex-col justify-between px-[clamp(24px,4.4vw,88px)] pb-[clamp(24px,4vh,44px)]"
+        className="absolute inset-x-0 bottom-0 flex flex-col justify-between gap-4 px-[clamp(24px,4.4vw,88px)] pb-[clamp(24px,4vh,44px)]"
         style={{ top: "66.5%" }}
       >
         <div
           aria-hidden="true"
-          className="pointer-events-none overflow-hidden"
+          className="pointer-events-none min-h-0 shrink overflow-hidden"
           style={{
             height: "clamp(72px, 16vh, 190px)",
             WebkitMaskImage:
@@ -224,8 +224,10 @@ function WrappedLaunchScreen({
         </div>
 
         {/* Action bar */}
-        <div className="flex items-center justify-between gap-4 sm:justify-end">
-          <div className="flex items-center gap-2">
+        {/* Three buttons do not fit one phone-width row, so there the main action takes its own row. */}
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-4">
+          {/* Pulled out by the buttons' own padding so their labels line up with the main action's edges. */}
+          <div className="flex items-center justify-between gap-2 max-sm:-mx-3.5 sm:justify-start">
             <Button size="lg" variant="ghost" onClick={onClose}>
               <T>Back</T>
             </Button>
@@ -234,11 +236,11 @@ function WrappedLaunchScreen({
             </Button>
           </div>
           {allFailedOrDenied || (offlineCount > 0 && readyCount === 0 && !isPulling) ? (
-            <Button size="lg" variant="outline" onClick={onRetry}>
+            <Button size="lg" variant="outline" className="w-full sm:w-auto" onClick={onRetry}>
               <T>Retry</T>
             </Button>
           ) : (
-            <Button size="lg" disabled={!canStart} onClick={onStart}>
+            <Button size="lg" className="w-full sm:w-auto" disabled={!canStart} onClick={onStart}>
               {isPulling && !canStart ? <T>Pulling data…</T> : <T>Start Wrapped</T>}
             </Button>
           )}
