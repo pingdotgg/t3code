@@ -145,6 +145,43 @@ describe("queued run delivery order", () => {
       "run:requeued",
       "run:waiting",
     ]);
+  });
+
+  it("numbers user-queued runs behind a message inserted at the front", () => {
+    const projection = {
+      messages: [
+        { id: "message:wake", notification },
+        { id: "message:moved" },
+        { id: "message:old" },
+      ],
+      runs: [
+        {
+          id: "run:wake",
+          ordinal: 1,
+          queuePosition: 1,
+          requestedAt: at("10:00:00"),
+          status: "queued",
+          userMessageId: "message:wake",
+        },
+        {
+          id: "run:moved",
+          ordinal: 2,
+          queuePosition: 2,
+          requestedAt: at("10:01:00"),
+          status: "queued",
+          userMessageId: "message:moved",
+        },
+        {
+          id: "run:old",
+          ordinal: 3,
+          queuePosition: 3,
+          requestedAt: at("10:02:00"),
+          status: "queued",
+          userMessageId: "message:old",
+        },
+      ],
+    } as never;
+
     expect(userQueuePositionsBehindFirst(projection)).toEqual([
       expect.objectContaining({
         queuePosition: 2,
