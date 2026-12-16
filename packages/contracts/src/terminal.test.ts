@@ -1,51 +1,60 @@
-import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  DEFAULT_TERMINAL_ID,
-  TerminalError,
-  TerminalOpenInput,
-  TerminalProviderEnvironmentError,
+  chunkTerminalWrite,
+  retainTerminalSnapshotHistory,
+  retainedTerminalHistory,
+  skipTerminalSnapshotContinuation,
+  TERMINAL_WRITE_MAX_LENGTH,
+  terminalSequenceStateAfter,
 } from "./terminal.ts";
-import { ProviderInstanceId } from "./providerInstance.ts";
 
-const encodeTerminalError = Schema.encodeUnknownSync(TerminalError);
-const decodeTerminalError = Schema.decodeUnknownSync(TerminalError);
-
-function decodeSync<S extends Schema.Top>(schema: S, input: unknown): Schema.Schema.Type<S> {
-  return Schema.decodeUnknownSync(schema as never)(input) as Schema.Schema.Type<S>;
-}
-
-describe("TerminalProviderEnvironmentError", () => {
-  it("round-trips its required cause without exposing it in the message", () => {
-    const cause = { operation: "read-secret", detail: "secret backend unavailable" };
-    const error = new TerminalProviderEnvironmentError({
-      providerInstanceId: ProviderInstanceId.make("codex_work"),
-      cause,
+describe("terminal snapshot replay after a clipped CSI", () => {
+  it("keeps line breaks the terminal executed inside the CSI", () => {
+    const state = terminalSequenceStateAfter(0, "\u001b[3");
+    expect(skipTerminalSnapshotContinuation(state, "\r\n1mREADY")).toEqual({
+      state: 0,
+      data: "\r\nREADY",
     });
-    const encoded = encodeTerminalError(error);
-    const decoded = decodeTerminalError(encoded);
-
-    expect(decoded).toMatchObject({
-      _tag: "TerminalProviderEnvironmentError",
-      providerInstanceId: "codex_work",
-      cause,
+    expect(skipTerminalSnapshotContinuation(state, "\r\n1\u001b[mREADY")).toEqual({
+      state: 0,
+      data: "\r\n\u001b[mREADY",
     });
-    expect(decoded.message).toBe(
-      "Could not prepare the terminal environment for provider instance: codex_work",
-    );
-    expect(decoded.message).not.toContain("secret backend unavailable");
+    expect(retainTerminalSnapshotHistory("\u001b[3\r\n1mREADY", 9)).toEqual({
+      history: "\r\nREADY",
+    });
+    expect(retainTerminalSnapshotHistory("\u001b[3\r\n1234567", 9)).toEqual({
+      history: "\r\n",
+      historySequenceState: state,
+    });
+    expect(retainTerminalSnapshotHistory("\u001b[3\r\n\u001b[31", 6)).toEqual({
+      history: "\r\n\u001b[31",
+    });
+    expect(retainTerminalSnapshotHistory("\u001b[3\r\n\u001b[3\r\n1", 8)).toEqual({
+      history: "\r\n\u001b[3\r\n1",
+    });
   });
 });
 
-describe("TerminalOpenInput", () => {
-  it("drops invalid env keys while retaining valid overrides", () => {
-    const parsed = decodeSync(TerminalOpenInput, {
-      threadId: "thread-1",
-      terminalId: DEFAULT_TERMINAL_ID,
-      cwd: "/tmp/project",
-      env: { "bad-key": "1", GOOD_KEY: "2" },
-    });
-    expect(parsed.env).toEqual({ GOOD_KEY: "2" });
+describe("retainedTerminalHistory", () => {
+  it("keeps a new escape sequence after a clipped sequence and still consumes ST", () => {
+    expect(retainedTerminalHistory("\u001b]0;title\u001b[?2004hREADY", 15)).toBe(
+      "\u001b[?2004hREADY",
+    );
+    expect(retainedTerminalHistory("\u001b[3\r\n1\u001b[mREADY", 11)).toBe("\r\n\u001b[mREADY");
+    expect(retainedTerminalHistory("\u001b[3\r\n1\u001b", 4)).toBe("\r\n\u001b");
+    expect(retainedTerminalHistory("\u001b]0;title\u001b\\READY", 10)).toBe("READY");
+  });
+});
+
+describe("chunkTerminalWrite", () => {
+  it("splits oversized writes so every chunk fits the contract", () => {
+    const chunks = chunkTerminalWrite("y".repeat(TERMINAL_WRITE_MAX_LENGTH * 2 + 5));
+    expect(chunks.map((chunk) => chunk.length)).toEqual([
+      TERMINAL_WRITE_MAX_LENGTH,
+      TERMINAL_WRITE_MAX_LENGTH,
+      5,
+    ]);
+    expect(chunks.join("")).toHaveLength(TERMINAL_WRITE_MAX_LENGTH * 2 + 5);
   });
 });

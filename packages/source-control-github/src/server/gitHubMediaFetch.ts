@@ -13,6 +13,7 @@ import {
 
 import {
   GITHUB_CREDENTIALED_MEDIA_HOSTS,
+  gitHubLfsMediaUrl,
   gitHubReleaseAsset,
   type GitHubReleaseAsset,
 } from "../shared/gitHubMedia.ts";
@@ -129,7 +130,9 @@ export const make = Effect.gen(function* () {
           Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
         );
       const location = response.headers.location;
-      if (response.status < 300 || response.status >= 400) return response;
+      if (response.status === 304 || response.status < 300 || response.status >= 400) {
+        return response;
+      }
       if (!location || hop >= MAX_REDIRECTS) return null;
       const next = URL.parse(location, target);
       if (next === null || next.protocol !== "https:" || next.username || next.password) {
@@ -240,6 +243,21 @@ export const make = Effect.gen(function* () {
         request.headers,
         signedIn?.token ?? null,
       );
+      const lfsUrl = gitHubLfsMediaUrl(request.url);
+      if (lfsUrl !== null && response !== null && contentTypeOf(response) === "text/plain") {
+        const lfs = yield* fetchFollowingRedirects(
+          lfsUrl,
+          request.headers,
+          signedIn?.token ?? null,
+        );
+        if (
+          lfs?.status === 304 ||
+          ((lfs?.status === 200 || lfs?.status === 206) &&
+            MEDIA_CONTENT_TYPE_PATTERN.test(contentTypeOf(lfs)))
+        ) {
+          return lfs;
+        }
+      }
       if (response === null || contentTypeOf(response) !== "text/html") return response;
     }
     if (cacheKey === null || repository === undefined || signedIn === null) return response;

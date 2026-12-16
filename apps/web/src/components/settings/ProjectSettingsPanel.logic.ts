@@ -1,3 +1,4 @@
+import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
 import type { ProjectIconOverride } from "@t3tools/contracts";
 
 import type {
@@ -6,7 +7,6 @@ import type {
 } from "../../sidebarProjectGrouping";
 import type { Project } from "../../types";
 
-export const SCRATCH_PROJECT_TITLE = "No project";
 const SCRATCH_PROJECT_ICON = {
   kind: "lucide",
   name: "message-square-dashed",
@@ -21,15 +21,22 @@ export function scopeProjectSettingsGroup(
     members.find(
       (member) => member.environmentId === group.environmentId && member.id === group.id,
     ) ?? members[0]!;
-  return { ...group, ...representative, memberProjects: members };
+  const displayName =
+    members.length === group.memberProjects.length
+      ? group.displayName
+      : deriveProjectGroupLabel({ groupKey: group.projectKey, representative, members });
+  return { ...group, ...representative, displayName, memberProjects: members };
 }
 
 export function projectGroupTitleNeedsUpdate(
-  memberTitles: ReadonlyArray<string>,
+  members: ReadonlyArray<Pick<Project, "title" | "hasCustomTitle">>,
   nextTitle: string,
   wasEdited: boolean,
 ): boolean {
-  return wasEdited && memberTitles.some((title) => title !== nextTitle);
+  return (
+    wasEdited &&
+    members.some((member) => member.title !== nextTitle || member.hasCustomTitle !== true)
+  );
 }
 
 export function defaultProjectIcon(project: Pick<Project, "isScratch">) {
