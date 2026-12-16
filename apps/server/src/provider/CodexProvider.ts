@@ -108,7 +108,7 @@ function codexRouteBaseUrl(config: unknown): string | null | undefined {
   return provider ? (provider.base_url ?? null) : undefined;
 }
 
-function routesToNativeOpenai(config: unknown): boolean {
+export function codexRoutesToNativeOpenai(config: unknown): boolean {
   const baseUrl = codexRouteBaseUrl(config);
   if (baseUrl === undefined) return false;
   if (baseUrl === null) return true;
@@ -124,7 +124,7 @@ function routesToNativeOpenai(config: unknown): boolean {
 export function codexCustomEndpoint(config: unknown): string | undefined {
   const baseUrl = codexRouteBaseUrl(config);
   const url = baseUrl ? URL.parse(baseUrl) : null;
-  return url && /^https?:$/.test(url.protocol) && !routesToNativeOpenai(config)
+  return url && /^https?:$/.test(url.protocol) && !codexRoutesToNativeOpenai(config)
     ? url.origin
     : undefined;
 }
@@ -134,7 +134,9 @@ export const codexRoutesSpendNativeQuota = (
   account: CodexSchema.V2GetAccountResponse,
   config: unknown,
 ): boolean =>
-  account.requiresOpenaiAuth && account.account?.type !== "apiKey" && routesToNativeOpenai(config);
+  account.requiresOpenaiAuth &&
+  account.account?.type !== "apiKey" &&
+  codexRoutesToNativeOpenai(config);
 
 const CODEX_APP_SERVER_PROBE_FORCE_KILL_AFTER = "2 seconds" as const;
 const CODEX_CATALOG_REFRESH_TIMEOUT_MS = 3_000;

@@ -818,6 +818,7 @@ function codexReplayPreamble(input: {
 function withConfigReadBeforeTurnStart(
   entries: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>,
   threadName = CODEX_TEST_THREAD_TITLE,
+  config: Record<string, unknown> = {},
 ): Array<CodexReplay.CodexAppServerReplayEntry> {
   const result: Array<CodexReplay.CodexAppServerReplayEntry> = [];
   let offset = 0;
@@ -855,7 +856,7 @@ function withConfigReadBeforeTurnStart(
         exchanges.push([
           "config/read",
           { ...(params.cwd === undefined ? {} : { cwd: params.cwd }), includeLayers: false },
-          { config: {}, origins: {} },
+          { config, origins: {} },
         ]);
       }
       if (frame.method === "turn/start") {
@@ -903,8 +904,12 @@ function withConfigReadBeforeTurnStart(
 function withConfigReads(
   transcript: CodexReplay.CodexAppServerReplayTranscript,
   threadName?: string,
+  config?: Record<string, unknown>,
 ): CodexReplay.CodexAppServerReplayTranscript {
-  return { ...transcript, entries: withConfigReadBeforeTurnStart(transcript.entries, threadName) };
+  return {
+    ...transcript,
+    entries: withConfigReadBeforeTurnStart(transcript.entries, threadName, config),
+  };
 }
 
 function makeCodexReplayTranscript(input: {
@@ -1510,6 +1515,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+    config?: Record<string, unknown>,
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1522,7 +1528,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         [];
       const commandStopWatchers: Array<PortScanner.AgentCommandStopWatcher> = [];
       const driver = yield* CodexReplay.makeReplayDriver(
-        withConfigReads(transcript),
+        withConfigReads(transcript, undefined, config),
         beforeEmitInbound === undefined ? {} : { beforeEmitInbound },
       );
       const clientFactory: CodexAdapterV2.CodexAppServerClientFactoryShape = {
@@ -8755,6 +8761,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       expectedClass: "usage_limit",
     },
     {
+      name: "gateway-exhausted-429",
+      code: "responseTooManyFailedAttempts",
+      errorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
+      notification: false,
+      gateway: true,
+      expectedClass: "usage_limit",
+    },
+    {
       name: "exhausted-500",
       code: "responseTooManyFailedAttempts",
       errorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 500 } },
@@ -8951,7 +8965,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const readsAccount =
         scenario.expectedClass === "usage_limit" &&
         !("expectedCode" in scenario) &&
-        scenario.name !== "deferred-reset";
+        scenario.name !== "deferred-reset" &&
+        scenario.name !== "gateway-exhausted-429";
       const premium = {
         ...snapshot,
         frame: {
@@ -9208,6 +9223,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ? Deferred.await(terminalReceipt)
             : Effect.void,
         () => Deferred.succeed(snapshotReceipt, undefined),
+        undefined,
+        undefined,
+        undefined,
+        scenario.name === "gateway-exhausted-429"
+          ? {
+              model_provider: "ai-gateway",
+              model_providers: { "ai-gateway": { base_url: "http://gateway.example/v1" } },
+            }
+          : undefined,
       );
       yield* harness.runtime.startTurn(
         makeCodexTestTurnInput({

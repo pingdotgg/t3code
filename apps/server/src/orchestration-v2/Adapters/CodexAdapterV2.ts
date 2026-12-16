@@ -27,6 +27,7 @@ import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
   codexDefaultReasoningEffortOverride,
+  codexRoutesToNativeOpenai,
   resolveCodexAppServerArgs,
 } from "../../provider/CodexProvider.ts";
 import {
@@ -2471,6 +2472,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 },
               }),
             );
+        const usesNativeCodexQuota = yield* Ref.make(true);
+
         // Read per thread: a workspace's project config can add its own servers.
         const readStdioMcpServers = (cwd: string | null | undefined) =>
           ensureInitialized.pipe(
@@ -2479,6 +2482,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ...(cwd == null ? {} : { cwd }),
                 includeLayers: false,
               }),
+            ),
+            Effect.tap((response) =>
+              Ref.set(usesNativeCodexQuota, codexRoutesToNativeOpenai(response.config)),
             ),
             Effect.map((response) => codexStdioMcpServerNames(response.config.mcp_servers)),
             Effect.catch(() =>
@@ -5628,6 +5634,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerNotification("account/rateLimits/updated", (payload) =>
           Effect.gen(function* () {
+            if (!(yield* Ref.get(usesNativeCodexQuota))) return;
             const previous = yield* Ref.getAndUpdate(rateLimitSnapshot, (previous) =>
               mergeCodexRateLimits(previous, payload.rateLimits),
             );
@@ -5659,6 +5666,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         // A run's first request can 429 before Codex pushes a codex snapshot.
         const readUsageLimitReset = Effect.gen(function* () {
+          if (!(yield* Ref.get(usesNativeCodexQuota))) return;
           const sent = yield* Ref.get(rateLimitSnapshot);
           const response = yield* client
             .request("account/rateLimits/read", null)
@@ -8435,6 +8443,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
               .pipe(
                 Effect.map((response) => response.config),
+                Effect.tap((config) =>
+                  config === undefined
+                    ? Effect.void
+                    : Ref.set(usesNativeCodexQuota, codexRoutesToNativeOpenai(config)),
+                ),
                 Effect.catch(() =>
                   Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
                 ),

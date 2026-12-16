@@ -14,6 +14,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   applyPreferredCodexDefaultModel,
   codexCustomEndpoint,
+  codexRoutesToNativeOpenai,
   codexRoutesSpendNativeQuota,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
@@ -314,4 +315,7 @@ it("reports native quota only for an OpenAI login on a native route", () => {
   );
   assert.strictEqual(codexCustomEndpoint({ openai_base_url: "https://chatgpt.com/x" }), undefined);
   assert.strictEqual(codexCustomEndpoint({}), undefined);
+  assert.isTrue(codexRoutesToNativeOpenai({}));
+  assert.isFalse(codexRoutesToNativeOpenai(hub));
+  assert.isFalse(codexRoutesToNativeOpenai({ model_provider: "missing" }));
 });
