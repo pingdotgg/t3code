@@ -65,30 +65,14 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
   return { run, pending, error, setError };
 }
 
-export function ClaudeAccount({
-  environment,
-  provider,
-  divider,
-}: {
-  readonly environment: SettingsTarget;
-  readonly provider: ServerProvider;
-  readonly divider: boolean;
-}) {
+/** Edit and Remove for a Claude instance, shared by both Claude account rows. */
+export function useClaudeAccountActions(environment: SettingsTarget, provider: ServerProvider) {
   const gt = useGT();
   const [editing, setEditing] = useState(false);
   const { run, pending, error } = useProviderInstanceMutation(environment);
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
-  const status = !provider.enabled
-    ? gt`Turned off`
-    : provider.auth.status === "authenticated"
-      ? gt`Signed in`
-      : provider.auth.status === "unauthenticated"
-        ? gt`Not signed in`
-        : !provider.installed
-          ? gt`Not installed`
-          : null;
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(
@@ -96,11 +80,11 @@ export function ClaudeAccount({
       `providerInstances.${provider.instanceId}`,
     );
   const actions: MenuAction[] = [
-    { id: "edit", title: gt`Edit`, image: "pencil" },
+    { id: "claude:edit", title: gt`Edit`, image: "pencil" },
     ...(removable
       ? [
           {
-            id: "remove",
+            id: "claude:remove",
             title: gt`Remove`,
             image: "trash",
             attributes: { destructive: true },
@@ -124,6 +108,51 @@ export function ClaudeAccount({
       ],
     );
   }
+  function onAction(id: string) {
+    if (pending) return;
+    if (id === "claude:edit") setEditing(true);
+    else if (id === "claude:remove") remove();
+  }
+  const form = editing ? (
+    <ClaudeAccountForm
+      environment={environment}
+      instanceId={provider.instanceId}
+      initial={{ name: instance?.displayName ?? "", configDir }}
+      onDone={() => setEditing(false)}
+    />
+  ) : null;
+  return {
+    configDescription: configDir || gt`Default config folder`,
+    actions,
+    onAction,
+    pending,
+    error,
+    editing,
+    form,
+  };
+}
+
+export function ClaudeAccount({
+  environment,
+  provider,
+  divider,
+}: {
+  readonly environment: SettingsTarget;
+  readonly provider: ServerProvider;
+  readonly divider: boolean;
+}) {
+  const gt = useGT();
+  const account = useClaudeAccountActions(environment, provider);
+  const name = provider.displayName ?? "Claude";
+  const status = !provider.enabled
+    ? gt`Turned off`
+    : provider.auth.status === "authenticated"
+      ? gt`Signed in`
+      : provider.auth.status === "unauthenticated"
+        ? gt`Not signed in`
+        : !provider.installed
+          ? gt`Not installed`
+          : null;
   return (
     <View className={divider ? "border-t border-border-subtle" : undefined}>
       <View className="min-h-16 flex-row items-center gap-3 px-4 py-3">
@@ -133,44 +162,34 @@ export function ClaudeAccount({
             {name}
           </Text>
           <Text textRole="footnote" className="text-foreground-muted" numberOfLines={2}>
-            {[name === "Claude" ? null : "Claude", status, configDir || gt`Default config folder`]
+            {[name === "Claude" ? null : "Claude", status, account.configDescription]
               .filter(Boolean)
               .join(" · ")}
           </Text>
         </View>
-        {editing ? null : (
+        {account.editing ? null : (
           <Menu
             accessible
             accessibilityRole="button"
             accessibilityLabel={gt`${{ account: name }} options`}
             title={name}
-            actions={actions}
-            onPressAction={({ nativeEvent }) => {
-              if (pending) return;
-              if (nativeEvent.event === "edit") setEditing(true);
-              else if (nativeEvent.event === "remove") remove();
-            }}
+            actions={account.actions}
+            onPressAction={({ nativeEvent }) => account.onAction(nativeEvent.event)}
           >
             <ControlPill
               icon="ellipsis"
               accessibilityLabel={gt`${{ account: name }} options`}
-              disabled={pending}
+              disabled={account.pending}
             />
           </Menu>
         )}
       </View>
-      {editing ? (
-        <ClaudeAccountForm
-          environment={environment}
-          instanceId={provider.instanceId}
-          initial={{ name: instance?.displayName ?? "", configDir }}
-          onDone={() => setEditing(false)}
-        />
-      ) : error ? (
-        <Text accessibilityRole="alert" className="px-4 pb-3 text-danger-foreground">
-          {error}
-        </Text>
-      ) : null}
+      {account.form ??
+        (account.error ? (
+          <Text accessibilityRole="alert" className="px-4 pb-3 text-danger-foreground">
+            {account.error}
+          </Text>
+        ) : null)}
     </View>
   );
 }
