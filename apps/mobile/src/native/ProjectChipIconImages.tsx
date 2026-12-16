@@ -1,7 +1,13 @@
 import type { ProjectIconColor } from "@t3tools/contracts";
+import {
+  resolveSvgColorScheme,
+  type FaviconColorScheme,
+} from "@t3tools/shared/projectFaviconColorScheme";
+import * as Base64 from "effect/encoding/Base64";
+import * as Result from "effect/Result";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useRef, useSyncExternalStore } from "react";
 import { Platform, View } from "react-native";
 import Svg, { parse, Rect, SvgAst, Text, type JsxAST } from "react-native-svg";
@@ -9,59 +15,52 @@ import { inlineStyles } from "react-native-svg/css";
 import { useResolveClassNames } from "uniwind";
 
 import { resolveSvgImageSize } from "../features/threads/markdownImageSize";
-import { countGlyphs, projectIconColorClassNames, type ProjectIconGlyph } from "../lib/projectIcon";
+import {
+  countGlyphs,
+  projectIconColorClassNames,
+  type ProjectChipIcon,
+  type ProjectIconGlyph,
+} from "../lib/projectIcon";
 
 const TILE_SIZE = 48;
 
+type TileSource =
+  | ProjectIconGlyph
+  | { readonly kind: "svg"; readonly uri: string; readonly scheme: FaviconColorScheme };
 type TileContent = ProjectIconGlyph | { readonly kind: "svg"; readonly ast: JsxAST };
 
 interface PendingTile {
-  readonly key: string;
+  readonly key: number;
   readonly content: TileContent;
-  readonly resolve: (uri: string) => void;
-  readonly reject: () => void;
+  readonly finish: (base64?: string) => void;
 }
 
-const tiles = new Map<string, Promise<string>>();
+let nextTileKey = 0;
 let pendingTiles: ReadonlyArray<PendingTile> = [];
 const listeners = new Set<() => void>();
 
-export function projectGlyphKey(glyph: ProjectIconGlyph): string {
-  return JSON.stringify(
-    glyph.kind === "emoji" ? ["emoji", glyph.emoji] : ["monogram", glyph.text, glyph.color],
-  );
-}
-
-function decodeGlyphKey(key: string): ProjectIconGlyph {
-  const [kind, text, color] = JSON.parse(key) as [string, string, ProjectIconColor];
-  return kind === "emoji" ? { kind: "emoji", emoji: text } : { kind: "monogram", text, color };
-}
-
-function rasterize(key: string, content: () => TileContent): Promise<string> {
-  const existing = tiles.get(key);
-  if (existing) return existing;
-  let resolve!: (uri: string) => void;
-  let reject!: () => void;
-  const promise = new Promise<string>((done, fail) => {
-    resolve = done;
-    reject = fail;
+function rasterize(content: TileContent) {
+  return Effect.callback<string, ProjectIconRasterizeError>((resume) => {
+    const remove = () => {
+      pendingTiles = pendingTiles.filter((pending) => pending !== tile);
+      notify();
+    };
+    const tile: PendingTile = {
+      key: nextTileKey++,
+      content,
+      finish(base64) {
+        remove();
+        resume(
+          base64
+            ? Effect.succeed(`data:image/png;base64,${base64.replace(/\s/g, "")}`)
+            : Effect.fail(new ProjectIconRasterizeError({ cause: new Error("No image data") })),
+        );
+      },
+    };
+    pendingTiles = [...pendingTiles, tile];
+    queueMicrotask(notify);
+    return Effect.sync(remove);
   });
-  const tile = { key, content: content(), resolve, reject };
-  tiles.set(key, promise);
-  pendingTiles = [...pendingTiles, tile];
-  queueMicrotask(notify);
-  return promise;
-}
-
-function finish(tile: PendingTile, base64: string | undefined) {
-  if (base64) {
-    tile.resolve(`data:image/png;base64,${base64.replace(/\s/g, "")}`);
-  } else {
-    tiles.delete(tile.key);
-    tile.reject();
-  }
-  pendingTiles = pendingTiles.filter((pending) => pending !== tile);
-  notify();
 }
 
 function notify() {
@@ -73,35 +72,16 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-class ProjectGlyphRasterizeError extends Schema.TaggedError<ProjectGlyphRasterizeError>()(
-  "ProjectGlyphRasterizeError",
-  { key: Schema.String, cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return `Could not rasterize the project glyph ${this.key}.`;
-  }
-}
-
-export const projectGlyphImageAtom = Atom.family((key: string) =>
-  Atom.make(
-    Effect.tryPromise({
-      try: () => rasterize(key, () => decodeGlyphKey(key)),
-      catch: (cause) => new ProjectGlyphRasterizeError({ key, cause }),
-    }),
-  ).pipe(Atom.keepAlive, Atom.withLabel(`mobile-project-glyph-image:${key}`)),
-);
+class ProjectIconRasterizeError extends Schema.TaggedError<ProjectIconRasterizeError>()(
+  "ProjectIconRasterizeError",
+  { cause: Schema.Defect() },
+) {}
 
 const SVG_DATA_URL_PREFIX = "data:image/svg+xml;base64,";
 
-export const isSvgDataUrl = (uri: string) => uri.startsWith(SVG_DATA_URL_PREFIX);
-
-function svgTile(uri: string): TileContent {
-  const xml = new TextDecoder().decode(
-    Uint8Array.from(atob(uri.slice(SVG_DATA_URL_PREFIX.length)), (character) =>
-      character.charCodeAt(0),
-    ),
-  );
-  const ast = parse(xml, inlineStyles);
+function svgTile(uri: string, scheme: FaviconColorScheme): TileContent {
+  const xml = Result.getOrThrow(Base64.decodeString(uri.slice(SVG_DATA_URL_PREFIX.length)));
+  const ast = parse(resolveSvgColorScheme(xml, scheme), inlineStyles);
   if (!ast) throw new Error("SVG has no root element");
   // The tile overrides width and height. Keep the drawing's coordinate system when it has no viewBox.
   if (!ast.props.viewBox) {
@@ -111,15 +91,27 @@ function svgTile(uri: string): TileContent {
   return { kind: "svg", ast };
 }
 
-// Native chip renderers decode only bitmaps, so SVG favicons are drawn to PNG first.
-export const projectSvgImageAtom = Atom.family((uri: string) =>
+// Keep a bitmap across short scrolls, without retaining every project's SVG and PNG for the session.
+const tileImageAtom = Atom.family((source: TileSource) =>
   Atom.make(
-    Effect.tryPromise({
-      try: () => rasterize(`svg:${uri}`, () => svgTile(uri)),
-      catch: (cause) => new ProjectGlyphRasterizeError({ key: uri, cause }),
-    }),
-  ).pipe(Atom.keepAlive, Atom.withLabel("mobile-project-svg-image")),
+    Effect.try({
+      try: () => (source.kind === "svg" ? svgTile(source.uri, source.scheme) : source),
+      catch: (cause) => new ProjectIconRasterizeError({ cause }),
+    }).pipe(Effect.flatMap(rasterize)),
+  ).pipe(Atom.setIdleTTL(60_000), Atom.withLabel("mobile-project-chip-image")),
 );
+
+export function readProjectChipImage(
+  read: <A>(atom: Atom.Atom<A>) => A,
+  icon: ProjectChipIcon,
+  scheme: FaviconColorScheme,
+): string | null {
+  if (icon.kind === "favicon" && !icon.uri.startsWith(SVG_DATA_URL_PREFIX)) return icon.uri;
+  const image = tileImageAtom(
+    icon.kind === "favicon" ? { kind: "svg", uri: icon.uri, scheme } : icon,
+  );
+  return AsyncResult.getOrElse(read(image), () => null);
+}
 
 export function ProjectChipIconRasterizer() {
   const pending = useSyncExternalStore(subscribe, () => pendingTiles);
@@ -129,11 +121,11 @@ export function ProjectChipIconRasterizer() {
 function captureTile(svg: Svg, tile: PendingTile) {
   try {
     svg.toDataURL(
-      (base64?: string) => finish(tile, base64),
+      tile.finish,
       Platform.OS === "ios" ? { width: TILE_SIZE, height: TILE_SIZE } : undefined,
     );
   } catch {
-    finish(tile, undefined);
+    tile.finish();
   }
 }
 
