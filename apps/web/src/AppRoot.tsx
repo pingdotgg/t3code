@@ -33,6 +33,17 @@ function AppNotifications({ router }: { readonly router: AppRouter }) {
       startPermissionUpdateNotices(router, m),
       startGuideRunNotifications(appAtomRegistry, router, m),
     ];
+    if (import.meta.env.DEV) {
+      let cancelled = false;
+      let stopPerf = () => {};
+      void import("./components/DevPerfAlarm").then((module) => {
+        if (!cancelled) stopPerf = module.startDevPerfAlarm(m);
+      });
+      stop.push(() => {
+        cancelled = true;
+        stopPerf();
+      });
+    }
     if (isElectron) stop.push(startDesktopUpdateLaunchNotice(m));
     return () => {
       for (const unsubscribe of stop) unsubscribe();
