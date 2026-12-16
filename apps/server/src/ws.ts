@@ -3179,20 +3179,28 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
   }),
 );
 
+const buildIntakeContext = Effect.gen(function* () {
+  const botWatchReactor = yield* Effect.serviceOption(BotWatchReactor.BotWatchReactor);
+  const baseIntakeContext = yield* Effect.context<
+    | ThreadManagementService.ThreadManagementService
+    | ThreadLaunchService.ThreadLaunchService
+    | FileSystem.FileSystem
+    | ServerConfig.ServerConfig
+    | ServerSettings.ServerSettingsService
+    | DocumentText.DocumentText
+  >();
+  return Option.isSome(botWatchReactor)
+    ? Context.add(baseIntakeContext, BotWatchReactor.BotWatchReactor, botWatchReactor.value)
+    : baseIntakeContext;
+});
+
 export const layerOrchestrationDispatchWsRpc = (options: {
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
 }) =>
   OrchestrationDispatchWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const { currentSession } = options;
-      const intakeContext = yield* Effect.context<
-        | ThreadManagementService.ThreadManagementService
-        | ThreadLaunchService.ThreadLaunchService
-        | FileSystem.FileSystem
-        | ServerConfig.ServerConfig
-        | ServerSettings.ServerSettingsService
-        | DocumentText.DocumentText
-      >();
+      const intakeContext = yield* buildIntakeContext;
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       return OrchestrationDispatchWsRpcGroup.of({
@@ -3381,18 +3389,7 @@ const layerWsRpc = (
         );
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-        const botWatchReactor = yield* Effect.serviceOption(BotWatchReactor.BotWatchReactor);
-        const baseIntakeContext = yield* Effect.context<
-          | ThreadManagementService.ThreadManagementService
-          | ThreadLaunchService.ThreadLaunchService
-          | FileSystem.FileSystem
-          | ServerConfig.ServerConfig
-          | ServerSettings.ServerSettingsService
-          | DocumentText.DocumentText
-        >();
-        const intakeContext = Option.isSome(botWatchReactor)
-          ? Context.add(baseIntakeContext, BotWatchReactor.BotWatchReactor, botWatchReactor.value)
-          : baseIntakeContext;
+        const intakeContext = yield* buildIntakeContext;
         const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
         const projectStore = yield* ProjectStore.ProjectStoreV2;
         const projectService = yield* ProjectService.ProjectService;
