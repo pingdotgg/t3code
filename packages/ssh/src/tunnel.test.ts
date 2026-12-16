@@ -9,6 +9,7 @@ import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { DATABASE_MIGRATION_PROGRESS_MESSAGE } from "@t3tools/shared/databaseMigrationLog";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as Clock from "effect/Clock";
@@ -1361,6 +1362,14 @@ const canBind = (port) =>
       if (await canBind(port)) return process.stdout.write(String(port));
     }
   } else if (helper === "wait-ready") {
+    const timeout = path.join(process.env.HOME, "startup-timeout");
+    if (fs.existsSync(timeout)) {
+      const log = path.join(process.env.HOME, ".t3/ssh-launch/test-state/server.log");
+      fs.appendFileSync(log, fs.readFileSync(timeout));
+      fs.unlinkSync(timeout);
+      process.exitCode = 2;
+      return;
+    }
     const deadline = Date.now() + Number(b);
     while (Date.now() < deadline) {
       if (await probe(Number(a))) return;
@@ -1468,7 +1477,11 @@ const canBind = (port) =>
           launchedPids.add(pid);
           return pid;
         });
-      return { connect, readManagedPid, readServerVersion };
+      const timeoutDuringMigration = fs.writeFileString(
+        `${home}/startup-timeout`,
+        `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (4 of 14, long step)\n`,
+      );
+      return { connect, readManagedPid, readServerVersion, timeoutDuringMigration };
     });
 
   it.live.skipIf(windowsHost)(
@@ -1489,15 +1502,16 @@ const canBind = (port) =>
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.live.skipIf(windowsHost)("a newer client still replaces an older managed server", () =>
+  it.live.skipIf(windowsHost)("a newer client waits for the replacement server to migrate", () =>
     Effect.gen(function* () {
-      const { connect, readServerVersion } = yield* prepareLaunch(["0.1.5", "0.1.6"]);
-      const olderPid = yield* connect("0.1.5");
+      const launch = yield* prepareLaunch(["0.1.5", "0.1.6"]);
+      const olderPid = yield* launch.connect("0.1.5");
 
-      const newerPid = yield* connect("0.1.6");
+      yield* launch.timeoutDuringMigration;
+      const newerPid = yield* launch.connect("0.1.6");
       assert.notEqual(newerPid, olderPid);
       assert.isFalse(isAlive(olderPid));
-      assert.equal(yield* readServerVersion, "0.1.6");
+      assert.equal(yield* launch.readServerVersion, "0.1.6");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
