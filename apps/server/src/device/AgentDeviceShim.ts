@@ -1,4 +1,5 @@
 // @effect-diagnostics globalJsonInEffect:off - JSON string literals embed paths safely into generated JavaScript.
+import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable } from "@t3tools/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
@@ -240,6 +241,7 @@ child.on("exit", code => { process.exitCode = code ?? 1; });
 
 /** Writes a launcher into `dir` and returns the executable agents run. */
 const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (input: {
+  readonly stateDir: string;
   readonly dir: string;
   readonly entryPath: string;
   readonly boundArgs: ReadonlyArray<string>;
@@ -248,7 +250,7 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const node = yield* resolveNodeExecutable("Device automation");
-  yield* fs.makeDirectory(input.dir, { recursive: true });
+  yield* ensureDeviceDirectory(input.stateDir, input.dir);
   const launcherPath = path.join(input.dir, "agent-device-launcher.mjs");
   yield* fs.writeFileString(launcherPath, launcherSource(node, input.entryPath, input.boundArgs));
   if (platform === "win32") {
@@ -271,7 +273,12 @@ export const ensureAgentDeviceShim = Effect.fn("AgentDeviceShim.ensure")(functio
 }) {
   const path = yield* Path.Path;
   const shimDir = path.join(input.stateDir, SHIM_DIR);
-  yield* writeLauncher({ dir: shimDir, entryPath: input.entryPath, boundArgs: [] });
+  yield* writeLauncher({
+    stateDir: input.stateDir,
+    dir: shimDir,
+    entryPath: input.entryPath,
+    boundArgs: [],
+  });
   return shimDir;
 });
 
@@ -287,6 +294,7 @@ export const bindAgentDeviceLauncher = Effect.fn("AgentDeviceShim.bind")(functio
 }) {
   const path = yield* Path.Path;
   return yield* writeLauncher({
+    stateDir: input.stateDir,
     dir: path.join(input.stateDir, TARGETS_DIR, input.session),
     entryPath: input.entryPath,
     boundArgs: input.targetArgs,

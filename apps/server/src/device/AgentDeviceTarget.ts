@@ -1,3 +1,4 @@
+import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
 import { DeviceOperationError } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
@@ -48,10 +49,13 @@ export const agentDeviceSession = (threadId: string, hostId: string, deviceId: s
 export const writeAgentDeviceConfig = Effect.fn("AgentDeviceTarget.writeConfig")(function* (
   file: string,
   endpoint: AgentDaemonEndpoint & { readonly stateDir?: string | undefined },
+  stateDir?: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+  yield* stateDir !== undefined
+    ? ensureDeviceDirectory(stateDir, path.dirname(file))
+    : fs.makeDirectory(path.dirname(file), { recursive: true });
   const content = yield* encodeEndpoint({
     daemonBaseUrl: endpoint.baseUrl,
     daemonAuthToken: endpoint.token,

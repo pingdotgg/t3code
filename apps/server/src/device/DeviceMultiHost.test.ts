@@ -103,9 +103,12 @@ it.effect("keeps hosts independent when serials collide and another host fails",
         return "/host-config.json";
       }),
     ).pipe(Effect.provide(NodeCrypto.layer));
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* settings.updateSettings({ enableDeviceSupport: true });
     expect(yield* service.agentReadinessIfSupported("b")).not.toBeNull();
     const listed = yield* service.list;
     expect(listed.devices.map((device) => device.hostId).sort()).toEqual(["a", "b"]);
+    expect(listed.hostStatus).toBe("idle");
     expect(listed.hostStatuses.offline?.status).toBe("failed");
     const threadId = ThreadId.make("thread");
     for (const hostId of ["a", "b"])
@@ -150,7 +153,7 @@ it.effect("keeps hosts independent when serials collide and another host fails",
   }).pipe(
     Effect.provide(
       ServerSettings.layerTest({
-        enableDeviceSupport: true,
+        enableDeviceSupport: false,
         enableAgentDeviceAccess: true,
       }),
     ),

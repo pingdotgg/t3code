@@ -425,10 +425,14 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
       );
       const ports = [yield* listeningPort, yield* listeningPort, yield* listeningPort];
       for (const [index, file] of files.entries())
-        yield* writeAgentDeviceConfig(file, {
-          baseUrl: `http://127.0.0.1:${ports[index]}`,
-          token: `token-${index}`,
-        });
+        yield* writeAgentDeviceConfig(
+          file,
+          {
+            baseUrl: `http://127.0.0.1:${ports[index]}`,
+            token: `token-${index}`,
+          },
+          dir,
+        );
       const invoke = (file: string) =>
         exec(
           platform === "win32" ? process.execPath : path.join(shim, "agent-device"),
@@ -447,10 +451,14 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
         { daemonBaseUrl: `http://127.0.0.1:${ports[1]}`, daemonAuthToken: "token-1" },
       ]);
       const second = yield* fs.readFileString(files[1]!);
-      yield* writeAgentDeviceConfig(files[0]!, {
-        baseUrl: `http://127.0.0.1:${ports[2]}`,
-        token: "new",
-      });
+      yield* writeAgentDeviceConfig(
+        files[0]!,
+        {
+          baseUrl: `http://127.0.0.1:${ports[2]}`,
+          token: "new",
+        },
+        dir,
+      );
       expect((yield* Effect.promise(() => invoke(files[0]!))).daemonAuthToken).toBe("new");
       expect(yield* fs.readFileString(files[1]!)).toBe(second);
       // Hosts with a daemon per device get a file per device, apart from the host's own.
