@@ -241,7 +241,7 @@ function codexFileChangePatch(
       const rename =
         newPath === oldPath
           ? ""
-          : `similarity index ${diff ? 0 : 100}%\nrename from ${quoteGitPatchPath(oldPath)}\nrename to ${quoteGitPatchPath(newPath)}\n`;
+          : `similarity index ${/^@@/m.test(diff) ? 0 : 100}%\nrename from ${quoteGitPatchPath(oldPath)}\nrename to ${quoteGitPatchPath(newPath)}\n`;
       const git = `diff --git ${quotedPatchPath(`a/${oldPath}`)} ${quotedPatchPath(`b/${newPath}`)}\n${rename}`;
       if (kind.type === "update" && diff.startsWith("diff --git ")) return diff;
       if (kind.type === "update" && diff.startsWith("--- ")) return `${git}${diff}`;
