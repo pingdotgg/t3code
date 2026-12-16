@@ -767,6 +767,52 @@ describe("HostResources pressure on Linux", () => {
     }).pipe(Effect.provide(pressured({}, makeHostProbes({ busy: 0.98 })))),
   );
 
+  it.effect("omits idle warm agents with negligible CPU use while work waits for a CPU", () => {
+    const idleScope = "/agents/owned/t3code-acp-deadbeef.scope";
+    return Effect.gen(function* () {
+      const hostResources = yield* HostResources.HostResources;
+      const samples = yield* Stream.take(hostResources.pressure, 2).pipe(
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* TestClock.adjust("6 seconds");
+      const [, second] = yield* Fiber.join(samples);
+      expect(second?.heaviestAgents).toEqual([
+        { threadId: "thread-1", agent: "claude", memoryBytes: 960 * MiB, cpuCores: 3 },
+      ]);
+    }).pipe(
+      Effect.provide(
+        linuxHost(
+          {
+            "/proc/pressure/memory": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+            "/proc/pressure/cpu": ["some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n"],
+            "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+            "/sys/fs/cgroup/agents/memory.pressure": ["some avg10=0.00\nfull avg10=0.00\n"],
+            [`/sys/fs/cgroup${scope}/memory.current`]: [`${900 * MiB}\n`],
+            [`/sys/fs/cgroup${scope}/cpu.stat`]: ["usage_usec 0\n", "usage_usec 15000000\n"],
+            [`/sys/fs/cgroup${idleScope}/memory.current`]: [`${200 * MiB}\n`],
+            // 1.5 ms over 5 s (~0.0003 cores): idle daemon wakeups, not CPU overload.
+            [`/sys/fs/cgroup${idleScope}/cpu.stat`]: ["usage_usec 0\n", "usage_usec 1500\n"],
+          },
+          makeHostProbes({ busy: 0.98 }),
+        ).pipe(
+          Layer.provide(
+            Layer.succeed(AgentScope.AgentScope, {
+              ...AgentScope.AgentScope.defaultValue(),
+              controlGroups: Effect.succeed({
+                slice: "/agents",
+                scopes: [
+                  { path: scope, threadId: "thread-1", agent: "claude" },
+                  { path: idleScope, threadId: "thread-idle", agent: "antigravity" },
+                ],
+              }),
+            }),
+          ),
+        ),
+      ),
+    );
+  });
+
   it.effect("stamps when each severe episode began, so a new one is told apart", () =>
     Effect.gen(function* () {
       const starts: Array<number | undefined> = [];
