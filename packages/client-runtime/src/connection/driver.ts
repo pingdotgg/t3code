@@ -21,6 +21,7 @@ import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts"
 import * as ConnectionResolver from "./resolver.ts";
 import {
   connectionRouteId,
+  connectionRouteKind,
   connectionRoutes,
   routeEntry,
   routeHttpBaseUrl,
@@ -143,19 +144,59 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       : undefined;
   const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
   const stillSilent: typeof silent = [];
-  for (const [index, route] of routes.entries()) {
-    const checked = Fiber.join(checks[index]!);
-    const check = yield* headStart === undefined
-      ? checked
-      : Effect.raceFirst(checked, Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")));
-    if (check === "silent") {
-      (headStart === undefined ? stillSilent : silent).push({ route, index });
-      continue;
+  for (let start = 0; start < routes.length;) {
+    const kind = connectionRouteKind(routes[start]!);
+    let end = start + 1;
+    if (headStart !== undefined) {
+      while (end < routes.length && connectionRouteKind(routes[end]!) === kind) {
+        end += 1;
+      }
     }
-    const result = yield* attempt(route);
-    if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-    // An incompatible server is the same server on every route.
-    if (result.failure.reason === "unsupported") return yield* result.failure;
+    if (end - start === 1) {
+      const route = routes[start]!;
+      const checked = Fiber.join(checks[start]!);
+      const check = yield* headStart === undefined
+        ? checked
+        : Effect.raceFirst(checked, Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")));
+      if (check === "silent") {
+        (headStart === undefined ? stillSilent : silent).push({ route, index: start });
+      } else {
+        const result = yield* attempt(route);
+        if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+        // An incompatible server is the same server on every route.
+        if (result.failure.reason === "unsupported") return yield* result.failure;
+      }
+    } else {
+      // Multiple routes share the same tier (e.g. work LAN and home LAN): race their checks so a
+      // reachable peer connects immediately instead of waiting out a silent peer's head start.
+      const pending = Array.from({ length: end - start }, (_, offset) => ({
+        route: routes[start + offset]!,
+        index: start + offset,
+      }));
+      while (pending.length > 0) {
+        const raced = yield* Effect.raceAllFirst([
+          ...pending.map((candidate, position) =>
+            Fiber.join(checks[candidate.index]!).pipe(
+              Effect.map((check) => ({ _tag: "Checked" as const, candidate, position, check })),
+            ),
+          ),
+          Fiber.join(headStart!).pipe(Effect.as({ _tag: "HeadStartExpired" as const })),
+        ]);
+        if (raced._tag === "HeadStartExpired") {
+          silent.push(...pending);
+          break;
+        }
+        pending.splice(raced.position, 1);
+        if (raced.check === "silent") {
+          silent.push(raced.candidate);
+          continue;
+        }
+        const result = yield* attempt(raced.candidate.route);
+        if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+        if (result.failure.reason === "unsupported") return yield* result.failure;
+      }
+    }
+    start = end;
   }
   while (silent.length > 0) {
     const { candidate, position, check } = yield* Effect.raceAllFirst(

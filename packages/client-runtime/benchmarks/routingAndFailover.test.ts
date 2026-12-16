@@ -28,6 +28,8 @@ const ROUTING_CEILINGS = {
   "relay-refused-dead-direct-http-probes": 4,
   "mobile-long-resume-dead-socket-ms": 1_500,
   "mobile-long-resume-open-sockets": 1,
+  "cold-start-remembered-route-ms": 150,
+  "cold-start-dual-lan-same-tier-ms": 150,
   "disposal-open-sockets-after-disable": 0,
   "disposal-idle-requests-in-5m": 0,
 } as const;
@@ -507,6 +509,126 @@ const measureDisposalHygiene = Effect.fn("routingBenchmark.disposalHygiene")(fun
   return { openSocketsAfterDisable, idleRequestsIn5m };
 });
 
+const measureColdStartRouteMemory = Effect.fn("routingBenchmark.coldStartRouteMemory")(
+  function* () {
+    const officeWorkLan = "http://192.168.10.50:3773";
+    const officeRelayOrigin = "https://tunnel-coldstart-office.example.test";
+    const dualWorkLan = "http://192.168.10.51:3773";
+    const dualHomeLan = "http://192.168.1.51:3773";
+    const dualRelayOrigin = "https://tunnel-coldstart-dual.example.test";
+    const officeBox = Story.Host.define("bench-coldstart-office", {
+      label: "Office Box",
+      httpBaseUrl: officeWorkLan,
+      aliasOrigins: [officeRelayOrigin],
+    });
+    const dualLanBox = Story.Host.define("bench-coldstart-duallan", {
+      label: "Dual LAN Box",
+      httpBaseUrl: dualWorkLan,
+      aliasOrigins: [dualHomeLan, dualRelayOrigin],
+    });
+
+    let rememberedReloadMs = 0;
+    let dualLanColdStartMs = 0;
+
+    yield* Story.make({
+      name: "bench-cold-start-route-memory",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [officeBox, dualLanBox],
+    })(
+      Story.Relay.linkHost(officeBox, { httpBaseUrl: officeRelayOrigin }),
+      Story.Relay.linkHost(dualLanBox, { httpBaseUrl: dualRelayOrigin }),
+      Story.do("connect at home over Relay, reload app, and verify 0ms cold-start skip", (state) =>
+        Effect.gen(function* () {
+          const officeHost = state.host(officeBox);
+          officeHost.endpointBehavior(officeWorkLan).httpSilent = true;
+          officeHost.endpointBehavior(officeWorkLan).socketSilent = true;
+
+          // First session at home: pays the 500ms work-LAN head start once, lands on Relay.
+          yield* Story.Client.registerBearer(officeBox, {
+            httpBaseUrl: officeWorkLan,
+            connectionId: "bearer:work-lan",
+          }).run(state);
+          yield* Story.Client.registerRelay(officeBox).run(state);
+          yield* TestClock.adjust("600 millis");
+          yield* state.awaitState(officeBox.environmentId, (s) => s.phase === "connected");
+          expect((yield* state.currentPrepared(officeBox.environmentId))?.target._tag).toBe(
+            "RelayConnectionTarget",
+          );
+          yield* Effect.yieldNow;
+          expect(state.storage.lastConnectedRoutes.get(officeBox.environmentId)).toBe("relay");
+
+          // Simulate reopening the phone app at home: must skip the 500ms dead work-LAN wait.
+          yield* state.restart();
+          rememberedReloadMs = yield* measureTimeUntil(
+            state
+              .awaitState(officeBox.environmentId, (s) => s.phase === "connected")
+              .pipe(Effect.asVoid),
+            25,
+            80,
+          );
+          expect((yield* state.currentPrepared(officeBox.environmentId))?.target._tag).toBe(
+            "RelayConnectionTarget",
+          );
+
+          // Arrive back at the office: background check after cold-start upgrades back to work-LAN
+          // and remembers it for subsequent office opens.
+          officeHost.endpointBehavior(officeWorkLan).httpSilent = false;
+          officeHost.endpointBehavior(officeWorkLan).socketSilent = false;
+          yield* state.restart();
+          yield* state.awaitState(officeBox.environmentId, (s) => s.phase === "connected");
+          yield* TestClock.adjust("200 millis");
+          yield* state.awaitState(
+            officeBox.environmentId,
+            (s) => s.phase === "connected" && s.generation >= 2,
+          );
+          expect((yield* state.currentPrepared(officeBox.environmentId))?.httpBaseUrl).toContain(
+            officeWorkLan,
+          );
+          yield* Effect.yieldNow;
+          expect(state.storage.lastConnectedRoutes.get(officeBox.environmentId)).toBe(
+            "bearer:work-lan",
+          );
+        }),
+      ),
+      Story.do(
+        "cold-start dual-LAN box ([work-LAN silent, home-LAN fast]) races same tier in <100ms",
+        (state) =>
+          Effect.gen(function* () {
+            const dualHost = state.host(dualLanBox);
+            dualHost.endpointBehavior(dualWorkLan).httpSilent = true;
+            dualHost.endpointBehavior(dualWorkLan).socketSilent = true;
+
+            yield* Story.Client.registerBearer(dualLanBox, {
+              httpBaseUrl: dualWorkLan,
+              connectionId: "bearer:dual-work-lan",
+            }).run(state);
+            yield* Story.Client.registerBearer(dualLanBox, {
+              httpBaseUrl: dualHomeLan,
+              connectionId: "bearer:dual-home-lan",
+            }).run(state);
+            yield* Story.Client.registerRelay(dualLanBox).run(state);
+            // Clear any remembered route so this measures a true first-time dual-LAN cold start.
+            state.storage.lastConnectedRoutes.delete(dualLanBox.environmentId);
+            yield* state.restart();
+
+            dualLanColdStartMs = yield* measureTimeUntil(
+              state
+                .awaitState(dualLanBox.environmentId, (s) => s.phase === "connected")
+                .pipe(Effect.asVoid),
+              25,
+              80,
+            );
+            expect((yield* state.currentPrepared(dualLanBox.environmentId))?.httpBaseUrl).toContain(
+              dualHomeLan,
+            );
+          }),
+      ),
+    );
+
+    return { rememberedReloadMs, dualLanColdStartMs };
+  },
+);
+
 describe("client multi-route failover, anti-flapping & connection hygiene benchmark", () => {
   it.effect("measures routing failover, anti-flapping, resume, and disposal ceilings", () =>
     Effect.gen(function* () {
@@ -516,6 +638,7 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
       const silentDirectProbes = yield* measureSilentDirectProbesIn30m();
       const relayRefused = yield* measureRelayRefusedDeadDirectAttempt();
       const mobileResume = yield* measureMobileLongResumeDeadSocket();
+      const coldStart = yield* measureColdStartRouteMemory();
       const disposal = yield* measureDisposalHygiene();
 
       const metrics: ReadonlyArray<RoutingBenchmarkMetric> = [
@@ -588,6 +711,20 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           unit: "count",
           observed: mobileResume.openSocketsAfter,
           ceiling: ROUTING_CEILINGS["mobile-long-resume-open-sockets"],
+        },
+        {
+          id: "cold-start-remembered-route-ms",
+          label: "Cold-start connect latency at home with remembered Relay (dead work LAN)",
+          unit: "ms",
+          observed: coldStart.rememberedReloadMs,
+          ceiling: ROUTING_CEILINGS["cold-start-remembered-route-ms"],
+        },
+        {
+          id: "cold-start-dual-lan-same-tier-ms",
+          label: "First cold-start connect latency with [silent work LAN, fast home LAN]",
+          unit: "ms",
+          observed: coldStart.dualLanColdStartMs,
+          ceiling: ROUTING_CEILINGS["cold-start-dual-lan-same-tier-ms"],
         },
         {
           id: "disposal-open-sockets-after-disable",
