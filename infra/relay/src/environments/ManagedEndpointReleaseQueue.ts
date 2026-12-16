@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as RelayConfiguration from "../Config.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 
 /** One expired tunnel the reaper found; the consumer re-checks it with Cloudflare before deleting. */
@@ -38,10 +39,12 @@ export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_bat
   stream: Stream.Stream<Cloudflare.Queues.Message<unknown>>,
 ) {
   const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+  const config = yield* RelayConfiguration.RelayConfiguration;
   const messages = yield* Stream.runCollect(stream);
   let deleted = 0;
   let deletedLegacy = 0;
   let skipped = 0;
+  let disabled = 0;
   let failed = 0;
   let rateLimited = false;
 
@@ -58,6 +61,15 @@ export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_bat
         return;
       }
       const { userId, environmentId, tunnelId, status, inactiveBefore, legacy } = job.value;
+      // Turning cleanup off must also stop deletions already queued; the next sweep requeues them.
+      const mode = legacy
+        ? config.legacyManagedEndpointCleanupMode
+        : config.managedEndpointCleanupMode;
+      if (mode !== "enabled") {
+        message.ack();
+        disabled += 1;
+        return;
+      }
       // One 429 pauses every Cloudflare call, so the rest of the batch would only fail too.
       if (rateLimited) {
         message.retry({ delaySeconds: RATE_LIMITED_RETRY_DELAY_SECONDS });
@@ -103,6 +115,7 @@ export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_bat
     deleted,
     deletedLegacy,
     skipped,
+    disabled,
     failed,
     rateLimited,
   };

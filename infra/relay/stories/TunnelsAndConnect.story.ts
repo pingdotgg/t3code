@@ -524,6 +524,36 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
     );
   });
 
+  it.effect("drops queued tunnel releases once cleanup is turned off", () =>
+    story(
+      Story.Cloudflare.seedManagedTunnel({
+        id: "queued-expired",
+        suffix: "5555555555555555",
+        status: "down",
+        timestamp: "2026-08-25T10:00:00.000Z",
+        recoveryEnabled: true,
+      }),
+      Story.do("sweep queues the expired tunnel", ({ ctx }) =>
+        ctx
+          .run(
+            Effect.flatMap(ManagedEndpointReaper.ManagedEndpointReaper, (reaper) => reaper.sweep),
+          )
+          .pipe(Effect.map((result) => expect(result.enqueued).toBe(1))),
+      ),
+      Story.do("an incident turns cleanup off", ({ ctx }) => {
+        Object.assign(ctx.config, { managedEndpointCleanupMode: "off" });
+      }),
+      Story.do("the consumer drops the queued job", ({ ctx }) =>
+        ctx.drainTunnelReleaseQueue().pipe(
+          Effect.map((result) => {
+            expect(result).toMatchObject({ disabled: 1, deleted: 0, retried: 0 });
+            expect(ctx.cloudflare.tunnels.get("queued-expired")?.deletedAt).toBeNull();
+          }),
+        ),
+      ),
+    ),
+  );
+
   it.effect(
     "backs off queued tunnel releases on a Cloudflare 429 instead of trying every job",
     () =>
