@@ -221,6 +221,7 @@ describe("detectComposerTrigger", () => {
       ["@src", "path", "src"],
       ["#123", "pull-request", "123"],
       ["$review", "skill", "review"],
+      [":review", "skill", "review"],
       ["/model", "slash-command", "model"],
     ]) {
       const prefix = `日本語${space}`;

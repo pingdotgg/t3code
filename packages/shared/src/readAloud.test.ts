@@ -459,6 +459,8 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
   expect(readAloudSentenceStart(text, text.indexOf("manifest"))).toBe(text.indexOf("Reads"));
   expect(readAloudSentenceStart(text, 2)).toBe(0);
   for (const [spoken, word, sentence] of [
+    ['It says "Done." Restart the server.', "server", "Restart"],
+    ['It asks (“Ready?”) "Run the tests."', "tests", '"Run'],
     ["测试通过了。现在可以合并。", "合并", "现在"],
     ["「成功！」次に進みます。", "進み", "次に"],
     ["هل فشل الاختبار؟ نعم، كان المنفذ مشغولا.", "المنفذ", "نعم"],
