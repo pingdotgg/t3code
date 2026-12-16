@@ -5449,6 +5449,249 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #53480 Claude Code re-emits kept messages after an auto mid-turn compaction
+  // with new outer uuids, original message ids, and no live usage; the adapter must drop the
+  // replayed tail instead of showing it twice.
+  it.effect("drops the assistant messages Claude re-emits after a mid-turn auto compaction", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const firstUuid = "00000000-0000-4000-8000-000000000281";
+      const turn = yield* h.startTurn("Continue working.");
+      yield* h.claude.emitAndWait(F.assistantText("Before compaction.", { uuid: firstUuid }));
+      yield* h.claude.emitAndWait(
+        F.compactBoundary(
+          { trigger: "auto", pre_tokens: 1500, post_tokens: 400 },
+          { uuid: "00000000-0000-4000-8000-000000000282" },
+        ),
+      );
+      yield* h.claude.emitAndWait(
+        F.raw({
+          type: "user",
+          message: {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: "toolu_earlier_run_1", content: "ok" }],
+          },
+          parent_tool_use_id: null,
+          uuid: "00000000-0000-4000-8000-000000000283",
+        }),
+      );
+      yield* h.claude.emitAndWait(
+        F.raw({
+          type: "assistant",
+          message: {
+            model: "claude-sonnet-4-6",
+            id: `msg_${firstUuid}`,
+            type: "message",
+            role: "assistant",
+            content: [{ type: "text", text: "Before compaction." }],
+            stop_reason: null,
+            stop_sequence: null,
+          },
+          parent_tool_use_id: null,
+          uuid: "00000000-0000-4000-8000-000000000284",
+        }),
+      );
+      yield* h.claude.emitAll([F.result({ result: "Before compaction." })]);
+      const terminal = yield* h.awaitTerminal(1);
+      assert.equal(terminal.status, "completed");
+
+      const assistantMessages = h.harness
+        .eventsOf("message.updated")
+        .filter((e) => e.message.role === "assistant");
+      assert.lengthOf(assistantMessages, 1);
+      assert.equal(assistantMessages[0]?.message.text, "Before compaction.");
+
+      const turnItems = h.harness.eventsOf("turn_item.updated").map((e) => e.turnItem);
+      assert.deepEqual(
+        turnItems.map((item) => item.type),
+        ["assistant_message", "compaction"],
+      );
+      assert.equal(turnItems[0]?.nativeItemRef?.nativeId, firstUuid);
+      assert.equal(turnItems[0]?.runId, turn.runId);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "keeps an errored assistant frame that follows a mid-turn auto compaction so the sign-out guidance survives",
+    () =>
+      Effect.gen(function* () {
+        const configDir = "/synthetic/Claude config";
+        const cwd = NodePath.resolve("/synthetic/project");
+        const h = yield* makeClaudeHarness({
+          environment: { CLAUDE_CONFIG_DIR: configDir },
+          runtimePolicy: { cwd },
+        });
+        yield* h.startTurn("Continue working.");
+        yield* h.claude.emitAndWait(F.assistantText("Before compaction."));
+        yield* h.claude.emitAndWait(
+          F.compactBoundary({ trigger: "auto", pre_tokens: 1500, post_tokens: 400 }),
+        );
+        yield* h.claude.emitAndWait(
+          F.raw({
+            type: "assistant",
+            message: {
+              model: "claude-sonnet-4-6",
+              id: "msg_00000000-0000-4000-8000-0000000002c3",
+              type: "message",
+              role: "assistant",
+              content: [{ type: "text", text: "Claude could not complete this request." }],
+              stop_reason: null,
+              stop_sequence: null,
+              usage: {
+                input_tokens: 1,
+                output_tokens: 0,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
+              },
+            },
+            parent_tool_use_id: null,
+            error: "authentication_failed",
+            uuid: "00000000-0000-4000-8000-0000000002c3",
+          }),
+        );
+        yield* h.claude.emitAll([
+          F.result({
+            result: "API Error: 401 Credentials expired.",
+            terminalReason: "api_error",
+            isError: true,
+          }),
+        ]);
+        const terminal = yield* h.awaitTerminal(1);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.include(terminal.failure.message, "run `claude auth login`");
+        assert.include(terminal.failure.message, configDir);
+        assert.include(terminal.failure.message, encodeJsonString(cwd));
+        assert.notInclude(terminal.failure.message, "repeated API errors");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps live assistant frames that follow the re-emitted ones", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const firstUuid = "00000000-0000-4000-8000-000000000291";
+      yield* h.startTurn("Continue working.");
+      yield* h.claude.emitAndWait(F.assistantText("Initial reply.", { uuid: firstUuid }));
+      yield* h.claude.emitAndWait(
+        F.compactBoundary(
+          { trigger: "auto", pre_tokens: 1500, post_tokens: 400 },
+          { uuid: "00000000-0000-4000-8000-000000000292" },
+        ),
+      );
+      yield* h.claude.emitAndWait(
+        F.raw({
+          type: "assistant",
+          message: {
+            model: "claude-sonnet-4-6",
+            id: `msg_${firstUuid}`,
+            type: "message",
+            role: "assistant",
+            content: [{ type: "text", text: "Initial reply." }],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: {
+              input_tokens: 0,
+              output_tokens: 0,
+              cache_creation_input_tokens: 0,
+              cache_read_input_tokens: 0,
+            },
+          },
+          parent_tool_use_id: null,
+          uuid: "00000000-0000-4000-8000-000000000293",
+        }),
+      );
+      yield* h.claude.emitAndWait(
+        F.assistantText("Fresh live reply.", { uuid: "00000000-0000-4000-8000-000000000294" }),
+      );
+      yield* h.claude.emitAll([F.result({ result: "Fresh live reply." })]);
+      const terminal = yield* h.awaitTerminal(1);
+      assert.equal(terminal.status, "completed");
+
+      const assistantMessages = h.harness
+        .eventsOf("message.updated")
+        .filter((e) => e.message.role === "assistant");
+      assert.deepEqual(
+        assistantMessages.map((event) => event.message.text),
+        ["Initial reply.", "Fresh live reply."],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps an assistant frame with usage that arrives inside the replay window", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Continue working.");
+      yield* h.claude.emitAndWait(
+        F.compactBoundary(
+          { trigger: "auto", pre_tokens: 1500, post_tokens: 400 },
+          { uuid: "00000000-0000-4000-8000-0000000002a1" },
+        ),
+      );
+      yield* h.claude.emitAndWait(
+        F.assistantText("Live reply with usage.", {
+          uuid: "00000000-0000-4000-8000-0000000002a2",
+        }),
+      );
+      yield* h.claude.emitAll([F.result({ result: "Live reply with usage." })]);
+      const terminal = yield* h.awaitTerminal(1);
+      assert.equal(terminal.status, "completed");
+
+      const assistantMessages = h.harness
+        .eventsOf("message.updated")
+        .filter((e) => e.message.role === "assistant");
+      assert.deepEqual(
+        assistantMessages.map((event) => event.message.text),
+        ["Live reply with usage."],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("does not drop frames after a manual compaction boundary", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Continue working.");
+      yield* h.claude.emitAndWait(
+        F.compactBoundary(
+          { trigger: "manual", pre_tokens: 1500, post_tokens: 400 },
+          { uuid: "00000000-0000-4000-8000-0000000002b1" },
+        ),
+      );
+      yield* h.claude.emitAndWait(
+        F.raw({
+          type: "assistant",
+          message: {
+            model: "claude-sonnet-4-6",
+            id: "msg_00000000-0000-4000-8000-0000000002b2",
+            type: "message",
+            role: "assistant",
+            content: [{ type: "text", text: "After manual compaction." }],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: {
+              input_tokens: 0,
+              output_tokens: 0,
+              cache_creation_input_tokens: 0,
+              cache_read_input_tokens: 0,
+            },
+          },
+          parent_tool_use_id: null,
+          uuid: "00000000-0000-4000-8000-0000000002b2",
+        }),
+      );
+      yield* h.claude.emitAll([F.result({ result: "After manual compaction." })]);
+      const terminal = yield* h.awaitTerminal(1);
+      assert.equal(terminal.status, "completed");
+
+      const assistantMessages = h.harness
+        .eventsOf("message.updated")
+        .filter((e) => e.message.role === "assistant");
+      assert.deepEqual(
+        assistantMessages.map((event) => event.message.text),
+        ["After manual compaction."],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     {
       name: "fails a /compact the usage limit stopped",
