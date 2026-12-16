@@ -31,12 +31,14 @@ export function SplitPane({
   pane,
   active,
   hidden,
+  zoomed,
   background,
   reserveTitleBarControlInset,
 }: {
   pane: SplitPaneModel;
   active: boolean;
   hidden: boolean;
+  zoomed: boolean;
   background: boolean;
   reserveTitleBarControlInset: boolean;
 }) {
@@ -67,7 +69,7 @@ export function SplitPane({
         "relative flex min-h-0 min-w-0 flex-col overflow-hidden [contain:layout] data-[active=true]:ring-1 data-[active=true]:ring-primary/25 data-[active=true]:ring-inset",
         hidden && "hidden",
       )}
-      style={{ flex: `${pane.size} 1 0%` }}
+      style={{ flex: zoomed ? "1 1 0%" : `${pane.size} 1 0%` }}
       onPointerDownCapture={activate}
       onFocusCapture={activate}
     >

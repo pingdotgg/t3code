@@ -143,7 +143,7 @@ export function SplitLayout({
                 "flex min-h-0 min-w-0 flex-col",
                 zoomedPaneId && !column.panes.some((pane) => pane.id === zoomedPaneId) && "hidden",
               )}
-              style={{ flex: `${column.size} 1 0%` }}
+              style={{ flex: zoomedPaneId ? "1 1 0%" : `${column.size} 1 0%` }}
             >
               {column.panes.map((pane, rowIndex) => (
                 <Fragment key={pane.id}>
@@ -166,6 +166,7 @@ export function SplitLayout({
                     pane={pane}
                     active={pane.id === layout.activePaneId}
                     hidden={zoomedPaneId !== null && pane.id !== zoomedPaneId}
+                    zoomed={pane.id === zoomedPaneId}
                     background={background}
                     reserveTitleBarControlInset={
                       columnIndex === layout.columns.length - 1 && rowIndex === 0
