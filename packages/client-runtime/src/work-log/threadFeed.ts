@@ -2169,50 +2169,65 @@ function zenAnswerMessageIds(
 }
 
 function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
-  readonly line: string;
+  readonly line: string | null;
   readonly streamingSource?: ThreadFeedStreamingTextSource;
 } | null {
+  let pendingStreamingSource: ThreadFeedStreamingTextSource | undefined;
   for (let index = feed.length - 1; index >= 0; index -= 1) {
     const entry = feed[index]!;
-    if (startsResponse(feed, index)) return null;
+    if (startsResponse(feed, index)) {
+      return pendingStreamingSource === undefined
+        ? null
+        : { line: null, streamingSource: pendingStreamingSource };
+    }
     if (entry.type === "message") {
       if (entry.message.role !== "assistant") continue;
-      const line = formatLiveThoughtPreview(entry.message.text);
-      if (line === "") continue;
       const projected = entry.message.projectedItem;
+      const streamingSource =
+        entry.message.streaming && projected?.item.type === "assistant_message"
+          ? {
+              type: "assistant_message" as const,
+              itemId: projected.item.id,
+            }
+          : undefined;
+      const line = formatLiveThoughtPreview(entry.message.text);
+      if (line === "") {
+        pendingStreamingSource ??= streamingSource;
+        continue;
+      }
+      const effectiveSource = pendingStreamingSource ?? streamingSource;
       return {
         line,
-        ...(entry.message.streaming && projected?.item.type === "assistant_message"
-          ? {
-              streamingSource: {
-                type: "assistant_message" as const,
-                itemId: projected.item.id,
-              },
-            }
-          : {}),
+        ...(effectiveSource === undefined ? {} : { streamingSource: effectiveSource }),
       };
     }
     if (entry.type !== "activity-group") continue;
     for (let activityIndex = entry.activities.length - 1; activityIndex >= 0; activityIndex -= 1) {
       const activity = entry.activities[activityIndex]!;
       if (activity.workEntry.itemType !== "reasoning") continue;
-      const line = formatLiveThoughtPreview(activity.workEntry.detail ?? "");
-      if (line === "") continue;
       const item = activity.projectedItem.item;
+      const streamingSource =
+        activity.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
+          ? {
+              type: "reasoning" as const,
+              itemId: item.id,
+            }
+          : undefined;
+      const line = formatLiveThoughtPreview(activity.workEntry.detail ?? "");
+      if (line === "") {
+        pendingStreamingSource ??= streamingSource;
+        continue;
+      }
+      const effectiveSource = pendingStreamingSource ?? streamingSource;
       return {
         line,
-        ...(activity.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
-          ? {
-              streamingSource: {
-                type: "reasoning" as const,
-                itemId: item.id,
-              },
-            }
-          : {}),
+        ...(effectiveSource === undefined ? {} : { streamingSource: effectiveSource }),
       };
     }
   }
-  return null;
+  return pendingStreamingSource === undefined
+    ? null
+    : { line: null, streamingSource: pendingStreamingSource };
 }
 
 export interface ThreadFeedDisplay {
