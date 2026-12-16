@@ -281,7 +281,7 @@ export function SidebarThreadGroup(props: {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuOpenedAtMs, setMenuOpenedAtMs] = useState<number | null>(null);
   const openMenuMinuteIso = useNowMinute(menuOpen && !snoozed);
-  const openMenuMinuteMs = openMenuMinuteIso ? Date.parse(openMenuMinuteIso) : Number.NaN;
+  const openMenuMinuteMs = openMenuMinuteIso ? Date.parse(`${openMenuMinuteIso}:00Z`) : Number.NaN;
   const openMenuNowMs =
     menuOpenedAtMs === null
       ? null
