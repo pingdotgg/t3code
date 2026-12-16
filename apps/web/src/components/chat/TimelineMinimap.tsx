@@ -25,7 +25,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { getDocumentActivity, subscribeDocumentActivity } from "~/lib/documentActivity";
 import { observeResize } from "~/lib/observeResize";
-import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
 function observeSyncedWave(wave: HTMLSpanElement | null) {
   return observeMinimapWave(wave, true);
@@ -210,14 +209,7 @@ export function TimelineMinimap({
           hasNavigationRoom && "grid-cols-[minmax(0,max-content)_minmax(1rem,1fr)]",
         )}
       >
-        {hasNavigationRoom ? (
-          <span
-            className={cn(
-              "pl-(--workspace-gutter-start) [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-            )}
-          />
-        ) : null}
+        {hasNavigationRoom ? <span className="pl-(--workspace-gutter-start)" /> : null}
         <div
           className={cn(
             "relative w-full",
