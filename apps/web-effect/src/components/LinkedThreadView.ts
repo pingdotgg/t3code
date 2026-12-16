@@ -404,7 +404,10 @@ const LinkedThreadViewBase = Html.component({
           .children(
             h.span.class("truncate text-muted-foreground").children(label),
             h.span.class("text-muted-foreground").children("/"),
-            h.h1.class("min-w-0 truncate font-medium").children(title),
+            h.h1
+              .class("min-w-0 truncate font-medium")
+              .attr("dir", textDirection(title))
+              .children(title),
           ),
       h.div.class("min-h-0 flex-1 overflow-y-auto").children(
         h.div.class("mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-5 py-6").children(
