@@ -33,8 +33,9 @@ import {
 } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import {
   checkCodexProviderStatus,
+  makeCodexAppServerHelper,
+  makeCodexSkillsProbe,
   makePendingCodexProvider,
-  probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -325,10 +326,22 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         }),
     ),
   );
+  // The skills helper outlives one probe, so it retires with each sign-in change and update.
+  const codexHelper = yield* makeCodexAppServerHelper().pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+  );
+  const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+  );
   yield* runtime.auth.controller.subscribe("managed-codex-snapshot").pipe(
     Stream.filter((state) => ["idle", "succeeded", "failed", "cancelled"].includes(state.phase)),
     // Sign-out interrupts in-flight probes; keep listening for its subsequent idle refresh.
-    Stream.runForEach(() => snapshot.refresh.pipe(Effect.ignoreCause({ log: true }))),
+    Stream.runForEach(() =>
+      codexHelper.invalidateAll.pipe(
+        Effect.andThen(snapshot.refresh),
+        Effect.ignoreCause({ log: true }),
+      ),
+    ),
     Effect.forkScoped,
   );
   // An update lookup or a finished update changes what is offered or installed.
@@ -338,7 +351,12 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         previous.version === next.version && previous.installedVersion === next.installedVersion,
     ),
     Stream.drop(1),
-    Stream.runForEach(() => snapshot.refresh.pipe(Effect.ignoreCause({ log: true }))),
+    Stream.runForEach(() =>
+      codexHelper.invalidateAll.pipe(
+        Effect.andThen(snapshot.refresh),
+        Effect.ignoreCause({ log: true }),
+      ),
+    ),
     Effect.forkScoped,
   );
   const resolveRuntime = runtime.auth.controller.withAccess!(runtime.resolve);
@@ -407,7 +425,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     textGeneration,
     investigatesCheckout: true,
     auth: runtime.auth.controller,
-    snapshotForCwd: (cwd: string) =>
+    snapshotForCwd: (cwd, workspace) =>
       enabled
         ? resolveRuntime.pipe(
             Effect.matchEffect({
@@ -420,12 +438,13 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
                   ),
                 ),
               onSuccess: (effective) =>
-                probeCodexSkillsForCwd({
+                probeSkills({
                   binaryPath: effective.config.binaryPath,
                   homePath: effective.config.homePath,
                   launchArgs: effective.config.launchArgs,
                   cwd,
                   environment: effective.environment,
+                  workspace,
                 }).pipe(
                   Effect.zipWith(snapshot.getSnapshot, (skills, draft) => ({ ...draft, skills })),
                 ),
