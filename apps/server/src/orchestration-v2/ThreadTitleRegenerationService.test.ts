@@ -13,6 +13,7 @@ import {
   TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -597,6 +598,83 @@ describe("ThreadTitleRegenerationService", () => {
         yield* Fiber.join(fiber);
 
         assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect.each([
+    { name: "the first reply", replies: true, title: "Login timeout fix" },
+    { name: "the recording when no reply comes", replies: false, title: "Login timeout repro" },
+  ])("titles an audio-only opener from $name", ({ replies, title }) =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        generateTitle: (request) =>
+          Effect.sleep("20 seconds").pipe(
+            Effect.as({
+              title: request.message.includes("ASSISTANT:")
+                ? "Login timeout fix"
+                : "Login timeout repro",
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:audio:create",
+          thread: "thread:title:audio",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:audio:message",
+          threadId,
+          text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+          attachments: [
+            {
+              type: "file",
+              id: "clip",
+              name: "login-timeout-repro.wav",
+              mimeType: "audio/wav",
+              sizeBytes: 42,
+            },
+          ],
+        });
+        const requestId = yield* armRegeneration({ command: "command:title:audio", threadId });
+        const messageId = MessageId.make("command:title:audio:message:message");
+
+        const fiber = yield* Effect.forkChild(
+          service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
+        );
+        yield* TestClock.adjust("30 seconds");
+        if (replies) {
+          const { messages } = yield* threads.getThreadRecords(threadId, ["messages"]);
+          const opener = messages.find((message) => message.id === messageId);
+          assert.isDefined(opener);
+          const eventSink = yield* EventSink.EventSinkV2;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("event:title:audio:reply"),
+                type: "message.updated",
+                threadId,
+                runId: opener.runId ?? undefined,
+                occurredAt: yield* DateTime.now,
+                payload: {
+                  ...opener,
+                  id: MessageId.make("message:title:audio:reply"),
+                  role: "assistant",
+                  text: "I'll fix the login timeout.",
+                  attachments: [],
+                },
+              },
+            ],
+          });
+        }
+        yield* TestClock.adjust("30 seconds");
+        yield* Fiber.join(fiber);
+
+        const projection = yield* threads.getThreadProjection(threadId);
+        assert.equal(projection.thread.title, title);
+        assert.isNotOk(projection.thread.titleRegeneration);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

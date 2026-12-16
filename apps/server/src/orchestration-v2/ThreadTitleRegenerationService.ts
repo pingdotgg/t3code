@@ -15,11 +15,13 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as DateTime from "effect/DateTime";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -58,6 +60,12 @@ type Outcome =
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
 // Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
 const INITIAL_TITLE_TIMEOUT = "45 seconds";
+// A recording alone gives the title generator a filename; the agent's first reply says what it
+// held. Past this wait the title generated from the attachment stands.
+const AUDIO_REPLY_WAIT = "45 seconds";
+// Bounds the reply wait plus the title generated from it, so the shimmer clears within a minute.
+const AUDIO_REPLY_TITLE_DEADLINE = "60 seconds";
+const isAudio = (attachment: ChatAttachment) => /^audio\//i.test(attachment.mimeType);
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
@@ -158,10 +166,54 @@ const make = Effect.gen(function* () {
       : { title, history: context.message };
   });
 
+  const isCompletedReply = (message: OrchestrationV2ConversationMessage) =>
+    message.role === "assistant" && !message.streaming && message.text.trim() !== "";
+
+  const audioOnlyOpener = Effect.fn("ThreadTitleRegenerationService.audioOnlyOpener")(function* (
+    threadId: ThreadId,
+    messageId: MessageId,
+  ) {
+    const { messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
+      messageIds: [messageId],
+    });
+    const opener = messages.find((candidate) => candidate.id === messageId && !candidate.streaming);
+    return opener !== undefined &&
+      (isAttachmentOnlyBootstrapPrompt(opener.text) || opener.text.trim() === "") &&
+      opener.attachments.length > 0 &&
+      opener.attachments.every(isAudio)
+      ? opener
+      : undefined;
+  });
+
+  const firstReplyAfter = Effect.fn("ThreadTitleRegenerationService.firstReplyAfter")(function* (
+    opener: OrchestrationV2ConversationMessage,
+  ) {
+    // The event log is pruned, so a reply to an opener that old is only in the projection.
+    const { messages } = yield* threads.getThreadRecords(opener.threadId, ["messages"], {
+      messageRoles: ["user", "assistant"],
+    });
+    const saved = messages
+      .slice(messages.findIndex((message) => message.id === opener.id) + 1)
+      .find(isCompletedReply);
+    if (saved !== undefined) return Option.some(saved);
+    // The stream replays first, so a reply committed since that read still counts.
+    return yield* threads
+      .streamStoredEventsFrom({ threadId: opener.threadId, eventType: "message.updated" })
+      .pipe(
+        Stream.flatMap(({ event }) =>
+          event.type === "message.updated" ? Stream.succeed(event.payload) : Stream.empty,
+        ),
+        Stream.dropWhile((message) => message.id !== opener.id),
+        Stream.filter(isCompletedReply),
+        Stream.runHead,
+      );
+  });
+
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
-    const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
+    // Untraced: both titles of an audio-only opener belong to this operation's span.
+    const attempt = Effect.fnUntraced(function* (reply?: OrchestrationV2ConversationMessage) {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
         ["messages"],
@@ -194,6 +246,9 @@ const make = Effect.gen(function* () {
                 message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
                 attachments: message.attachments,
               };
+        if (message !== undefined && reply !== undefined) {
+          context = formatThreadTitleContext([message, reply]);
+        }
       } else {
         context = formatThreadTitleContext(
           projection.messages.filter((message) => !message.streaming),
@@ -243,16 +298,58 @@ const make = Effect.gen(function* () {
         (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
         ? { status: "unchanged" as const }
         : { status: "renamed" as const, title: result.title };
+    });
+    const generate = (reply?: OrchestrationV2ConversationMessage) =>
+      attempt(reply).pipe(
+        Effect.retry({
+          times: input.kind.type === "initial" ? 2 : 0,
+          schedule: Schedule.exponential("2 seconds"),
+          while: isRetryableFailure,
+        }),
+        timeoutResponse({
+          operation: "generateThreadTitle",
+          responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
+        }),
+      );
+
+    const outcome = yield* Effect.gen(function* () {
+      const opener =
+        input.kind.type === "initial"
+          ? yield* audioOnlyOpener(input.threadId, input.kind.messageId)
+          : undefined;
+      if (opener === undefined) return yield* generate();
+      // Starts now and keeps its full budget, so a missing reply costs the thread no title.
+      const fromAttachment = yield* Effect.forkChild(generate());
+      const fromReply = yield* firstReplyAfter(opener).pipe(
+        Effect.timeoutOption(AUDIO_REPLY_WAIT),
+        Effect.map(Option.flatten),
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.succeedNone,
+            onSome: (reply) => Effect.asSome(generate(reply)),
+          }),
+        ),
+        Effect.timeoutOption(AUDIO_REPLY_TITLE_DEADLINE),
+        Effect.map(Option.flatten),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Thread title generation from the first reply failed", {
+                threadId: input.threadId,
+                requestId: input.requestId,
+                cause,
+              }).pipe(Effect.as(Option.none())),
+        ),
+      );
+      if (
+        Option.isSome(fromReply) &&
+        (fromReply.value.status === "renamed" || fromReply.value.status === "stale")
+      ) {
+        yield* Fiber.interrupt(fromAttachment);
+        return fromReply.value;
+      }
+      return yield* Fiber.join(fromAttachment);
     }).pipe(
-      Effect.retry({
-        times: input.kind.type === "initial" ? 2 : 0,
-        schedule: Schedule.exponential("2 seconds"),
-        while: isRetryableFailure,
-      }),
-      timeoutResponse({
-        operation: "generateThreadTitle",
-        responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
-      }),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.interrupt
