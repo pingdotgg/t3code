@@ -145,6 +145,7 @@ describe("derivePendingBackgroundWork", () => {
     expect(tasks).toEqual([
       {
         taskId: "cmd-new",
+        runId: "run-2",
         description: "still pending",
         kind: "command",
       },

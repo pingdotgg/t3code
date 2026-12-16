@@ -2,7 +2,7 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
-  type OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadReadResult,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -21,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "vite-plus/test";
@@ -127,15 +128,19 @@ function makeRun(input: {
 }
 
 it("readThread preserves caller access errors and prefers activity-run status over a newer cancelled queued run", async () => {
+  const encodeThreadRead = Schema.encodeEffect(OrchestratorMcpThreadReadResult);
   let callerUnavailable = false;
+  const earlierRunId = RunId.make("run-mcp-earlier");
   let pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"] = [
     {
       taskId: "task-subagent",
+      runId: earlierRunId,
       kind: "subagent",
       parentTaskId: "task-parent",
       providerInstanceId: parentInstanceId,
       childThreadId,
     },
+    { taskId: "legacy", kind: "command" },
   ];
   const pullRequestLink = (number: number, state: "open" | "merged", watched: boolean) => ({
     host: "github.com",
@@ -252,8 +257,10 @@ it("readThread preserves caller access errors and prefers activity-run status ov
     expect(result.recentRuns.map((run) => run.ordinal)).toEqual([2]);
     expect(result.thread.pinned).toBe(true);
     expect(result.thread.blockedOnThreadWait).toBe(true);
-    expect(result.thread.pendingBackgroundTasks).toEqual([
-      { taskId: "task-subagent", kind: "subagent", childThreadId },
+    const encoded = yield* encodeThreadRead(result);
+    expect(encoded.thread.pendingBackgroundTasks).toEqual([
+      { taskId: "task-subagent", runId: earlierRunId, kind: "subagent", childThreadId },
+      { taskId: "legacy", kind: "command" },
     ]);
     // Every page read must not repeat each linked PR, and an open PR shows whether it is watched.
     // A thread with many open PRs previews a few, watched first, then newest.
