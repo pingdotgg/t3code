@@ -86,4 +86,14 @@ const launch = (): void => {
     Effect.runFork,
   );
 };
-launch();
+// Development only: `?fixture=pull-requests` shows the pull request page over in-memory data.
+if (
+  import.meta.env.DEV &&
+  new URLSearchParams(location.search).get("fixture") === "pull-requests"
+) {
+  void import("./dev/pullRequestFixture.ts").then(({ mountPullRequestFixture }) =>
+    Effect.runFork(Layer.launch(mountPullRequestFixture(root))),
+  );
+} else {
+  launch();
+}
