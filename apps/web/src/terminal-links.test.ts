@@ -285,6 +285,25 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ['psql:bad.sql:2: ERROR:  syntax error at or near "selec"', "bad.sql:2", 5],
+    ['psql:sql/bad.sql:2: ERROR:  syntax error at or near "selec"', "sql/bad.sql:2", 5],
+  ])("opens the script of the psql error %j at its line", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("leaves a psql location unlinked on a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("psql:bad.sql:2: ERROR:", undefined, true)).toEqual([]);
+  });
+
+  it("links nothing in a psql error about standard input", () => {
+    expect(extractTerminalLinks('psql:<stdin>:2: ERROR:  syntax error at or near "selec"')).toEqual(
+      [],
+    );
+  });
+
+  it.each([
     ["test_app.py:12: AssertionError", "test_app.py:12"],
     ['app.py:12: error: Name "x" is not defined  [name-defined]', "app.py:12"],
     ["app.py:12: DeprecationWarning: datetime.utcnow() is deprecated", "app.py:12"],
