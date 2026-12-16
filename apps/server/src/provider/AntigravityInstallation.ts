@@ -361,14 +361,16 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   });
 
   // install creates versions/ before downloading, so a failed install can leave it empty with nothing to remove.
+  // A directory that exists but cannot be listed still counts: remove() restores access before deleting it.
   const holdsManagedRuntime = Effect.gen(function* () {
     if (yield* hasSymlinkedManagedRoot) return true;
-    const entries = yield* fs.readDirectory(managedDirectory).pipe(Effect.orElseSucceed(() => []));
-    if (entries.some((entry) => entry !== "versions")) return true;
-    const versions = yield* fs
-      .readDirectory(versionsDirectory)
-      .pipe(Effect.orElseSucceed(() => []));
-    return versions.length > 0;
+    if (!(yield* fs.exists(managedDirectory))) return false;
+    const entries = yield* fs.readDirectory(managedDirectory).pipe(Effect.option);
+    if (Option.isNone(entries)) return true;
+    if (entries.value.some((entry) => entry !== "versions")) return true;
+    if (!(yield* fs.exists(versionsDirectory))) return false;
+    const versions = yield* fs.readDirectory(versionsDirectory).pipe(Effect.option);
+    return Option.isNone(versions) || versions.value.length > 0;
   });
 
   const ensureRealManagedRoot = Effect.fn("AntigravityInstallation.ensureRealManagedRoot")(
