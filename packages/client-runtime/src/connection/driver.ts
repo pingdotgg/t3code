@@ -179,7 +179,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     // A route still silent after its whole check can hold the attempt open far
     // longer than the check did. Once another route failed in a way that
     // retries, the retry reaches it sooner than waiting here would.
-    if (transient !== undefined) break;
+    if ((transient ?? firstTransient) !== undefined) break;
     const result = yield* attempt(route);
     if (result._tag === "Success") return { ...result.success, refusedRouteIds };
     if (result.failure.reason === "unsupported") return yield* result.failure;
@@ -233,6 +233,8 @@ export const make = Effect.gen(function* () {
     fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
       timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
+      // Probe timeout is 2.5s while hedging waits 2s; a second request would only run for 500ms.
+      hedge: false,
     }).pipe(
       Effect.option,
       // The connect this check leads to skips its own read. Every answer, even a
