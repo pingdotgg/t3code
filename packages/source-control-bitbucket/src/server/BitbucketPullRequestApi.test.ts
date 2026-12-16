@@ -347,11 +347,17 @@ layer("BitbucketPullRequestApi.layer", (it) => {
 
   const permissionFailure = (status: number) =>
     Effect.fail(
-      new BitbucketApi.BitbucketResponseError({
-        operation: "request",
-        status,
-        responseBodyLength: 0,
-      }),
+      status === 401 || status === 403
+        ? new BitbucketApi.BitbucketAuthenticationError({
+            operation: "request",
+            status,
+            credentialed: true,
+          })
+        : new BitbucketApi.BitbucketResponseError({
+            operation: "request",
+            status,
+            responseBodyLength: 0,
+          }),
     );
 
   it.effect.each([403])(

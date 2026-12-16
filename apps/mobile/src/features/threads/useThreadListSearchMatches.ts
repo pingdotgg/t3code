@@ -23,7 +23,7 @@ const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
 /**
  * Shared thread-list search state: scopes multi-environment server search,
  * matches non-scratch project titles and environment labels, and returns a
- * stable map of settled message matches for list rows and `useThreadListV2`.
+ * stable map of settled message matches for list rows and `useThreadList`.
  */
 export function useThreadListSearchMatches(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
