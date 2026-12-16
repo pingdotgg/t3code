@@ -14,9 +14,15 @@ setCustomExtension("luau", "lua");
 setCustomExtension("xsl", "xml");
 setCustomExtension("xslt", "xml");
 
-// Pierre maps Mojo sources to "mojo", which Highlights has no lexer for. Mojo's syntax extends Python's.
+// Highlights has no Mojo lexer, and Mojo's syntax extends Python's.
 setCustomExtension("mojo", "python");
 setCustomExtension("🔥", "python");
+
+/** The Highlights language for a code fence's language, aliasing ones it has no lexer for. */
+export function highlightFenceLanguage(language: string): string {
+  const name = language.toLowerCase();
+  return name === "mojo" || name === "🔥" ? "python" : language;
+}
 
 // Pierre has no mapping for CUDA sources, but Highlights bundles a cuda lexer.
 setCustomExtension("cu", "cuda");
