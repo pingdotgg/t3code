@@ -106,8 +106,6 @@ function BotBand(props: {
   const awaitingUser = status === "approval" || status === "input" || status === "request";
   const working = shell !== null && (status === "working" || status === "preparing");
   const statusLabel = threadRowStatusLabel(status, { goalActive: false, unread: false });
-  const latest = shell?.source.latestVisibleMessage ?? null;
-  const reply = latest?.role === "assistant" ? latest.text.replace(/\s+/g, " ").trim() : "";
   const toggle = () => {
     if (props.routesFromShade === null) openBotShade(props.target);
     else closeBotShade(props.routesFromShade);
@@ -167,7 +165,7 @@ function BotBand(props: {
                 statusLabel?.className ?? "text-foreground-muted",
               )}
             >
-              {statusLabel?.label ? m(statusLabel.label) : reply || gt`Message the bot`}
+              {statusLabel?.label ? m(statusLabel.label) : gt`Message the bot`}
             </Text>
           )}
           <SymbolView

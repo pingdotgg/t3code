@@ -99,21 +99,11 @@ function BotBandState({
       </span>
     );
   }
-  const latest = shell?.source.latestVisibleMessage;
-  const reply = latest?.role === "assistant" ? replyPreview(latest.text) : "";
   return (
     <span className="min-w-0 flex-1 truncate text-xs font-normal text-sidebar-muted-foreground">
-      {reply === "" ? gt`Message the bot` : reply}
+      {gt`Message the bot`}
     </span>
   );
-}
-
-function replyPreview(text: string): string {
-  return text
-    .replace(/\[([^\]]+)\]\([^)\s]*\)/g, "$1")
-    .replace(/[*`#>]+/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 /** Mounted only while the bot works, so an idle band never opens the thread's detail stream. */
