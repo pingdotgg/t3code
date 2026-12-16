@@ -54,3 +54,18 @@ describe("guest upload names", () => {
     expect(classified.ok && classified.attachments[0]?.name).toBe("a".repeat(254));
   });
 });
+
+describe("classifyGuestUploads", () => {
+  it.each(["image/jpeg", "image/jpg"])(
+    "records a JPEG labelled %s as image/jpeg",
+    (contentType) => {
+      const header = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+      expect(
+        classifyGuestUploads([{ name: "photo.jpg", contentType, sizeBytes: 4, header }]),
+      ).toEqual({
+        ok: true,
+        attachments: [{ type: "image", name: "photo.jpg", mimeType: "image/jpeg", sizeBytes: 4 }],
+      });
+    },
+  );
+});
