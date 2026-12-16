@@ -108,6 +108,50 @@ describe("HtmlRenderDocument", () => {
     expect(onContentHeight).toHaveBeenCalledTimes(1);
   });
 
+  it("settles the height of a page that resizes itself to fit the frame", async () => {
+    // Each fit makes the page taller than the frame, as viewport-fitting viewers do.
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0">
+      <div id="box" style="height:620px"></div>
+      <script>
+        const box = document.getElementById("box");
+        const fit = () => {
+          const overflow = document.documentElement.scrollHeight - window.innerHeight;
+          box.style.height = (overflow > 0 ? Math.max(400, innerHeight - 20) : innerHeight + 20) + "px";
+        };
+        new ResizeObserver(() => requestAnimationFrame(fit)).observe(document.documentElement);
+        fit();
+        setTimeout(() => parent.postMessage("checked", "*"), 1000);
+      </script></body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const host = document.createElement("div");
+    host.style.cssText = "width: 728px; height: 600px;";
+    const checked = vi.fn();
+    const messages = new AbortController();
+    using _messages = { [Symbol.dispose]: () => messages.abort() };
+    window.addEventListener("message", (event) => event.data === "checked" && checked(), {
+      signal: messages.signal,
+    });
+    const contentHeight = vi.fn((height: number) => {
+      host.style.height = `${Math.min(20_000, Math.max(80, Math.ceil(height)))}px`;
+    });
+    await using _screen = await render(
+      <HtmlRenderDocument
+        src={src}
+        title="Viewer"
+        className="block size-full"
+        containScroll
+        onContentHeight={contentHeight}
+      />,
+      { container: host },
+    );
+
+    await vi.waitFor(() => expect(checked).toHaveBeenCalled(), { timeout: 3000 });
+
+    // A second of a fit loop is about 60 reports; a settled frame stops after a few.
+    expect(contentHeight.mock.calls.length).toBeLessThanOrEqual(5);
+  });
+
   it("opens a clicked issue link beside the thread, as chat Markdown does", async () => {
     const issueUrl = "https://github.com/pingdotgg/t3code/issues/41939";
     const html = injectHtmlRenderBootstrap(
