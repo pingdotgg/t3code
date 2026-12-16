@@ -190,7 +190,7 @@ interface ClaudeHarnessOptions {
   readonly title?: string;
   readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
-  readonly promptSuggestions?: boolean;
+  readonly promptSuggestions?: boolean | Effect.Effect<boolean>;
   readonly backgroundCompaction?: boolean;
 }
 
@@ -266,7 +266,9 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     providerSessionId: ProviderSessionId.make("provider-session-claude-test"),
     modelSelection: baseModelSelection,
     runtimePolicy: baseRuntimePolicy,
-    promptSuggestions: Effect.succeed(options.promptSuggestions === true),
+    promptSuggestions: Effect.isEffect(options.promptSuggestions)
+      ? options.promptSuggestions
+      : Effect.succeed(options.promptSuggestions === true),
     backgroundCompaction: Effect.succeed(options.backgroundCompaction === true),
   });
   const thread = yield* harness.ensureThread({
@@ -5831,6 +5833,19 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           text: "add tests for subtract",
         });
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("drops suggestions from a live process after the user turns them off", () =>
+    Effect.gen(function* () {
+      const enabled = yield* Ref.make(true);
+      const h = yield* makeClaudeHarness({ promptSuggestions: Ref.get(enabled) });
+      yield* h.startTurn("Add a subtract function.");
+      yield* h.finishTurn();
+      assert.isTrue(h.claude.latestOptions()?.promptSuggestions);
+      yield* Ref.set(enabled, false);
+      yield* h.claude.emitAndWait(F.promptSuggestion("add tests for subtract"));
+      assert.lengthOf(h.harness.eventsOf("prompt_suggestion.updated"), 0);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
   it.effect.each([
     {

@@ -12803,9 +12803,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (message.type === "prompt_suggestion") {
             // Arrives after `result`; offer it only while the completed turn is still the latest.
             // A continuation can settle from buffered frames first, so its suggestion may be a user turn's.
+            // A live process keeps the suggestion setting it opened with, so an opt-out applies here.
             const settled = settledTurnByNativeThread.get(liveQuery.nativeThreadId);
             const text = message.suggestion.trim();
             if (
+              (yield* promptSuggestionsEnabled) &&
               settled !== undefined &&
               !isClaudeProviderContinuationTurn(settled.input) &&
               text.length > 0 &&
