@@ -1017,9 +1017,29 @@ export const clickedThread = (input: {
     }
     const renaming = $.model.renaming;
     if (renaming?.target === "thread" && sameThreadRef(renaming.thread, thread)) return $.model;
+    const ctx = ctxFor($);
+    // apps/web: the open thread's row gives focus back to the thread, as entering it would.
+    const reentered =
+      !ctx.derived.searching &&
+      $.props.selectedThread !== null &&
+      sameThreadRef($.props.selectedThread, thread);
+    const event = selectedThreadEvent(ctx, thread);
     return $.combine(rememberSearch)
-      .evolve({ selection: [], selectionAnchor: thread, menu: null })
-      .emit(selectedThreadEvent(ctxFor($), thread));
+      .evolve({
+        selection: [],
+        selectionAnchor: thread,
+        menu: null,
+        reentryRename: reentered ? thread : null,
+      })
+      .emit(
+        reentered
+          ? SidebarEvents.SelectedThread({
+              thread,
+              ...(event.find === undefined ? {} : { find: event.find }),
+              reentered: true,
+            })
+          : event,
+      );
   });
 
 /** The menu a right click on `thread` opens: the selection's, when the row is part of it. */

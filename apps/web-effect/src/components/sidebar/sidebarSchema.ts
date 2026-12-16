@@ -246,6 +246,11 @@ export const SidebarModel = Schema.Struct({
   /** Open folders listing every row, past the first six ("Show more"). */
   foldersShowingAll: Schema.Array(ScopedProjectRef),
   menu: Schema.NullOr(SidebarMenu),
+  /**
+   * The open thread whose row was just clicked: focus went back to the thread, so the next key
+   * being F2 still renames it, as apps/web.
+   */
+  reentryRename: Schema.NullOr(ScopedThreadRef),
   renaming: Schema.NullOr(
     Schema.Struct({
       target: Schema.Literal("thread"),
@@ -493,6 +498,9 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   LeftThreadRow: { row: Schema.String },
   MovedFocusedThread: { shelf: Schema.String },
   DoubleClickedThread: { thread: ScopedThreadRef },
+  /** F2 after a click on the open thread's row, which gave focus back to the thread. */
+  PressedReentryRename: {},
+  DisarmedReentryRename: {},
   RestedOnThread: { thread: ScopedThreadRef },
   RightClickedThread: { thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number },
   RightClickedProject: { project: ScopedProjectRef, x: Schema.Number, y: Schema.Number },
@@ -703,6 +711,8 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   SelectedThread: {
     thread: ScopedThreadRef,
     find: Schema.optional(MessageFind),
+    /** A click on the open thread's row: the route stays, so its focus is restored as on entry. */
+    reentered: Schema.optional(Schema.Boolean),
   },
   /** `group`: a group heading's New thread in group; the draft joins the group when sent. */
   RequestedCreateThread: { project: ScopedProjectRef, group: Schema.optional(ThreadGroup) },

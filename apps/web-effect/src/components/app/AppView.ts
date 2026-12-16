@@ -833,6 +833,7 @@ export function AppView(
                     return AppMessage.SelectedThread({
                       thread: event.thread,
                       ...(event.find === undefined ? {} : { find: event.find }),
+                      ...(event.reentered === true ? { reentered: true } : {}),
                     });
                   case "RequestedCreateThread":
                     return AppMessage.RequestedCreateThread({

@@ -952,7 +952,14 @@ export const MarkLinesCutOff = Mount.make("MarkLinesCutOff", { args: {} }, (node
  */
 export const FocusOnEnter = Mount.make(
   "FocusOnEnter",
-  { args: { onScreen: Schema.Boolean, terminalOpen: Schema.Boolean } },
+  {
+    args: {
+      onScreen: Schema.Boolean,
+      terminalOpen: Schema.Boolean,
+      /** A new count enters again: the route stayed, as on a click on the open thread's row. */
+      reentries: Schema.Number,
+    },
+  },
   (node: HTMLElement, initial, changes) =>
     Effect.gen(function* () {
       if (typeof window === "undefined" || !("addEventListener" in node)) return Component.noop;
@@ -1008,7 +1015,7 @@ export const FocusOnEnter = Mount.make(
       );
       yield* Stream.runForEach(changes, (next) =>
         Effect.sync(() => {
-          const entered = next.onScreen && !args.onScreen;
+          const entered = next.onScreen && (!args.onScreen || next.reentries !== args.reentries);
           args = next;
           if (entered) enter();
         }),

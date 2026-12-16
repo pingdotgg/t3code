@@ -70,6 +70,8 @@ export const ThreadAsk = UiSchema.TaggedEnum({
   RevealTerminal: { terminalId: Schema.String },
   /** A `script.<id>.run` shortcut: run the project's script, as apps/web's chat route does. */
   RunProjectScript: { scriptId: Schema.String },
+  /** Its open sidebar row was clicked: focus goes back into the thread, as on entry. */
+  Reentered: {},
 });
 export type ThreadAsk = typeof ThreadAsk.Type;
 

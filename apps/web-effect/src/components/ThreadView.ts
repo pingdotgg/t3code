@@ -586,6 +586,8 @@ export const ThreadViewModel = Schema.Struct({
   panelRequest: Schema.NullOr(PanelRequest),
   /** The last `seq` given to a composer or panel ask. */
   requestSeq: Schema.Number,
+  /** Clicks on the open thread's sidebar row, each giving focus back to the thread. */
+  reentries: Schema.Number,
   /** A followed commit link waiting on its workspace lookup. */
   pendingCommitLink: Schema.optional(Schema.NullOr(PendingCommitLink)),
   editingQueuedRunId: Schema.NullOr(RunId),
@@ -2376,6 +2378,7 @@ const ThreadViewBase = Html.component({
         statusRead: null,
         panelRequest: null,
         requestSeq: 0,
+        reentries: 0,
         pendingRewind: null,
         editingQueuedRunId: null,
         showAllQueued: false,
@@ -2620,6 +2623,7 @@ const ThreadViewBase = Html.component({
           LinkedPromptFailed: ({ message }) =>
             askComposer($, ComposerAsk.LinkedPromptFailed({ message })),
           RevealTerminal: ({ terminalId }) => revealTerminal($, terminalId, $.props.terminalOpen),
+          Reentered: () => $.evolve({ reentries: $.model.reentries + 1 }),
           // apps/web's runProjectScript from a shortcut, which the scripts row then leads with.
           RunProjectScript: ({ scriptId }) => {
             const script = ($.props.scripts ?? []).find((entry) => entry.id === scriptId);
@@ -4335,9 +4339,13 @@ const ThreadViewBase = Html.component({
           }),
       ];
 
-      const root = h.div
-        .class("flex min-h-0 min-w-0 flex-1 overflow-hidden")
-        .onMount(FocusOnEnter({ onScreen: !hidden, terminalOpen: h.props.terminalOpen }));
+      const root = h.div.class("flex min-h-0 min-w-0 flex-1 overflow-hidden").onMount(
+        FocusOnEnter({
+          onScreen: !hidden,
+          terminalOpen: h.props.terminalOpen,
+          reentries: model.reentries,
+        }),
+      );
       const content = root.children(
         h.section
           .attr("data-thread-view", "")

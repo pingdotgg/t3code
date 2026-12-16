@@ -941,7 +941,7 @@ export const AppNoDeps = Html.component({
           ? $.model
           : $.run(leaveThreadRoute(state));
       },
-      SelectedThread: ($, { thread, find, fromPopout }) => {
+      SelectedThread: ($, { thread, find, fromPopout, reentered }) => {
         const popout = fromPopout === true ? threadPopoutOf($.model, thread) : undefined;
         if (popout !== undefined) {
           return popout.name === null
@@ -953,7 +953,15 @@ export const AppNoDeps = Html.component({
           lastActiveThread: thread,
           ...($.model.narrow === true ? { overlayOpen: false } : {}),
           ...(find === undefined
-            ? {}
+            ? reentered === true
+              ? ask(
+                  $.model,
+                  PageAsk.Thread({
+                    threadKey: scopedThreadKey(thread),
+                    ask: ThreadAsk.Reentered(),
+                  }),
+                )
+              : {}
             : ask(
                 $.model,
                 PageAsk.Thread({

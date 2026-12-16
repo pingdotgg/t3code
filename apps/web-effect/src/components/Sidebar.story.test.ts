@@ -1034,6 +1034,33 @@ describe("Sidebar", () => {
       );
   });
 
+  it("a click on the open thread's row gives focus back to it, and F2 next still renames, as apps/web", () => {
+    const click = SidebarMessage.ClickedThread({
+      thread: first!.ref,
+      meta: false,
+      ctrl: false,
+      shift: false,
+    });
+    const s = story()
+      .send(click)
+      .emitted(SidebarEvents.SelectedThread({ thread: first!.ref, reentered: true }));
+    assert.deepStrictEqual(s.model.reentryRename, first!.ref);
+    s.send(SidebarMessage.PressedReentryRename());
+    assert.strictEqual(s.model.reentryRename, null);
+    assert.deepStrictEqual(
+      s.model.renaming?.target === "thread" ? s.model.renaming.thread : null,
+      first!.ref,
+    );
+
+    // Any other key or press disarms it.
+    const other = story()
+      .send(click)
+      .emitted(SidebarEvents.SelectedThread({ thread: first!.ref, reentered: true }))
+      .send(SidebarMessage.DisarmedReentryRename());
+    assert.strictEqual(other.model.reentryRename, null);
+    assert.isNull(other.model.renaming);
+  });
+
   it("pages older settled threads from every environment, in settled order, as apps/web", () => {
     const remote = EnvironmentId.make("remote");
     const settledRow = (id: string, environmentId: EnvironmentId, settledAt: string) =>

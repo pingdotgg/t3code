@@ -982,6 +982,7 @@ export const SidebarNoDeps = SidebarDef.make({
       addProjectPath: null,
       foldersShowingAll: [],
       menu: null,
+      reentryRename: null,
       renaming: null,
       selection: [],
       selectionAnchor: null,
@@ -1163,7 +1164,15 @@ export const SidebarNoDeps = SidebarDef.make({
     LeftThreadRow: ($, { row }) => $.combine(leftThreadRow(row)),
     MovedFocusedThread: ($, { shelf }) => $.combine(movedFocusedThread(shelf)),
     RestedOnThread: ($, { thread }) => $.evolve({ intentThread: thread }),
-    DoubleClickedThread: ($, { thread }) => $.combine(startRename(thread)),
+    DoubleClickedThread: ($, { thread }) =>
+      $.combine(startRename(thread)).evolve({ reentryRename: null }),
+    PressedReentryRename: ($) => {
+      const thread = $.model.reentryRename;
+      return thread === null
+        ? $.evolve({ reentryRename: null })
+        : $.combine(startRename(thread)).evolve({ reentryRename: null });
+    },
+    DisarmedReentryRename: ($) => $.evolve({ reentryRename: null }),
     RightClickedThread: ($, { thread, x, y }) => $.combine(openedThreadMenu(thread, x, y)),
     RightClickedProject: ($, { project, x, y }) => {
       const menu = { target: "project" as const, project, x, y, submenu: null };
@@ -1720,6 +1729,25 @@ export const SidebarNoDeps = SidebarDef.make({
         ],
         () => scanUnsentDrafts(draftKeys),
       ),
+      model.reentryRename !== null &&
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) =>
+            press.key === "F2" && !press.defaultPrevented
+              ? SidebarMessage.PressedReentryRename()
+              : undefined,
+          { capture: true, preventDefault: true },
+        ),
+      model.reentryRename !== null &&
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) => (press.key === "F2" ? undefined : SidebarMessage.DisarmedReentryRename()),
+          { capture: true },
+        ),
+      model.reentryRename !== null &&
+        HtmlSubscription.onDocument("mousedown", () => SidebarMessage.DisarmedReentryRename(), {
+          capture: true,
+        }),
       // apps/web: thread traversal runs before a focused editor can consume its key. Jumps and
       // the rest wait for the bubble phase, because focused widgets claim them.
       props.shortcutsDisabled !== true &&
