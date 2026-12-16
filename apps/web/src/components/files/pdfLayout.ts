@@ -87,9 +87,14 @@ export function pdfPageText(
 // Lowercasing İ adds a combining dot; dropping it lets a typed "i" find Turkish İ, as Find in
 // thread does.
 function foldPdfFindCharacters(text: string) {
+  // NFC makes a letter and its separate accent the one character a query types. It follows the
+  // lowercasing, which lets more compose (capital iota takes a diaeresis, lowercase an acute too),
+  // and the dropped dot, which lets the marks behind it join the i.
   return text
     .toLowerCase()
+    .normalize("NFC")
     .replace(/i\u0307/g, "i")
+    .normalize("NFC")
     .replace(/ς/g, "σ")
     .replace(/\u2010/g, "-")
     .replace(/[\u2018-\u201b]/g, "'")
@@ -105,21 +110,52 @@ function foldPdfFindCharacters(text: string) {
 const CJK = /[\p{Ideographic}\u3005\u303b\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f]/u;
 const CJK_WRAP = new RegExp(`(${CJK.source})\n(?=${CJK.source})`, "gu");
 
+// Marks, Hangul vowel and final jamo, and Kirat Rai vowel sign E are all that NFC can join to the
+// character before them.
+const JOINS_BACKWARD = "[\\p{M}\\u1160-\\u11ff\\u{16d67}]";
+const LEADING_JOINERS = new RegExp(`^${JOINS_BACKWARD}+`, "u");
+const LAST_CLUSTER = new RegExp(`(?:(?!${JOINS_BACKWARD}).)?${JOINS_BACKWARD}*$`, "su");
+
+/**
+ * Runs cut into pieces that fold on their own to what the whole page folds to. A PDF can store an
+ * accent in another run than its letter, so a run's leading accents move to a piece shared with
+ * the character before them, owned by every run it came from.
+ */
+function pdfFindPieces(runs: readonly string[]) {
+  const pieces: { text: string; runs: number[] }[] = [];
+  runs.forEach((run, index) => {
+    const previous = pieces.at(-1);
+    const lead = previous ? (LEADING_JOINERS.exec(run)?.[0] ?? "") : "";
+    if (previous && lead) {
+      if (previous.runs.length > 1) {
+        previous.text += lead;
+        previous.runs.push(index);
+      } else {
+        const cluster = LAST_CLUSTER.exec(previous.text)![0];
+        previous.text = previous.text.slice(0, previous.text.length - cluster.length);
+        pieces.push({ text: cluster + lead, runs: [...previous.runs, index] });
+      }
+    }
+    if (lead.length < run.length) pieces.push({ text: run.slice(lead.length), runs: [index] });
+  });
+  return pieces;
+}
+
 /**
  * Lowercased search text with each whitespace run, line ends included, read as one space, except a
  * line end between ideographs or kana, which is dropped, as is a hyphen that ends a line between
- * letters, as pdf.js's own find does. `owner` maps each UTF-16 code unit back to the run it came
+ * letters, as pdf.js's own find does. `owner` maps each UTF-16 code unit back to the runs it came
  * from.
  */
 function pdfFindText(runs: readonly string[]) {
-  const chars = runs.flatMap((run, index) =>
-    Array.from(foldPdfFindCharacters(run), (char) => ({ char, run: index })),
+  const chars = pdfFindPieces(runs).flatMap((piece) =>
+    Array.from(foldPdfFindCharacters(piece.text), (char) => ({ char, runs: piece.runs })),
   );
   let text = "";
   let last = "";
-  const owner: number[] = [];
+  const owner: (readonly number[])[] = [];
   for (let index = 0; index < chars.length; index++) {
-    const { char, run } = chars[index]!;
+    const { char, runs: owners } = chars[index]!;
     if (char === "\n" && CJK.test(last) && CJK.test(chars[index + 1]?.char ?? "")) continue;
     // Any other line-end hyphen after a non-space keeps its hyphen and drops the line end.
     if (char === "\n" && chars[index - 1]?.char === "-" && /\S/.test(text.at(-2) ?? " ")) continue;
@@ -127,7 +163,7 @@ function pdfFindText(runs: readonly string[]) {
       if (!text.endsWith(" ")) {
         text += " ";
         last = " ";
-        owner.push(run);
+        owner.push(owners);
       }
     } else if (
       char === "-" &&
@@ -136,13 +172,10 @@ function pdfFindText(runs: readonly string[]) {
       /\p{L}/u.test(chars[index + 2]?.char ?? "")
     ) {
       index++;
-    } else if (char === "\u0307" && last === "i") {
-      // A PDF can put İ's base letter and its dot in separate runs, so the fold misses the pair.
-      continue;
     } else {
       text += char;
       last = char;
-      for (let unit = 0; unit < char.length; unit++) owner.push(run);
+      for (let unit = 0; unit < char.length; unit++) owner.push(owners);
     }
   }
   return { text, owner };
@@ -175,6 +208,7 @@ export function pdfFindMatchRuns(runs: readonly string[], query: string) {
     match !== -1;
     match = text.indexOf(needle, match + needle.length)
   )
-    for (let index = match; index < match + needle.length; index++) hits[owner[index]!] = true;
+    for (let index = match; index < match + needle.length; index++)
+      for (const run of owner[index]!) hits[run] = true;
   return hits;
 }
