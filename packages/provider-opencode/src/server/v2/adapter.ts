@@ -252,7 +252,10 @@ interface ActiveTurn {
   answer: string | undefined;
   /** The completed text no tool has followed yet, which ends the turn unless a steer lands. */
   closingText: OpenBlock | undefined;
-  readonly tools: Map<string, { readonly name: string; input: Record<string, unknown> }>;
+  readonly tools: Map<
+    string,
+    { readonly name: string; input: Record<string, unknown>; canBackground?: boolean }
+  >;
   readonly startedAt: Map<string, DateTime.Utc>;
   readonly ordinals: Map<string, number>;
   nextOrdinal: number;
@@ -3166,10 +3169,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             return yield* emitSubagent(call);
           }
           const tool = turn.tools.get(event.data.id);
-          if (tool !== undefined) tool.input = event.data.input;
+          if (tool !== undefined) {
+            tool.input = event.data.input;
+            tool.canBackground = tool.name === "shell" && tool.input["background"] !== true;
+          }
           return yield* emitTool(state, turn, event.data.id, "running");
         }
         case "session.tool.progress": {
+          const tool = turn.tools.get(event.data.id);
+          // Only Code Mode scripts running as jobs can move to the background.
+          if (tool?.name === "execute")
+            tool.canBackground = event.data.metadata["background"] === true;
           const call = state.calls.get(event.data.id);
           const childId = stringField(event.data.metadata, "sessionID");
           if (call !== undefined && childId !== undefined) yield* attachChild(call, childId);
@@ -3190,6 +3200,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           const shellId = stringField(event.data.metadata, "shellID");
           const tool = turn.tools.get(event.data.id);
+          if (tool !== undefined) tool.canBackground = false;
           if (
             shellId !== undefined &&
             tool?.name === "shell" &&
@@ -4013,6 +4024,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               if (typeof part.state.input === "object" && part.state.input !== null) {
                 tool.input = part.state.input as Record<string, unknown>;
               }
+              tool.canBackground =
+                part.state.status === "running" &&
+                ((tool.name === "shell" && tool.input["background"] !== true) ||
+                  (tool.name === "execute" && part.state.metadata["background"] === true));
               if (part.state.status === "completed") {
                 yield* emitTool(state, turn, part.id, "completed", {
                   output: textOf(part.state.content),
@@ -5760,6 +5775,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 ),
               ),
             );
+          // Admit the steer first so the step released by backgrounding can read it.
+          // A failed move must never cause a retry of the accepted prompt.
+          if (
+            state.active === turn &&
+            !turn.interrupted &&
+            turn.steers.has(inboxID) &&
+            [...turn.tools.values()].some((tool) => tool.canBackground)
+          ) {
+            yield* client.session
+              .background({ sessionID: Session.ID.make(sessionId) })
+              .pipe(
+                Effect.ignore({ log: true }),
+                Effect.forkIn(sessionScope, { startImmediately: true }),
+              );
+          }
         },
         (effect, steerInput) =>
           effect.pipe(

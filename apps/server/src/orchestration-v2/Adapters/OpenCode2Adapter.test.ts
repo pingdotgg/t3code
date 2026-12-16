@@ -1884,6 +1884,47 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("keeps a steer accepted when moving a Code Mode script fails", () =>
+    Effect.gen(function* () {
+      const script = toolOk("call-script", "execute", { code: "work()" }, [
+        { type: "text", text: "Done" },
+      ]);
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...script.slice(0, 2),
+        ev("session.tool.progress", {
+          ...toolOf(SESSION, "call-script"),
+          metadata: { background: true },
+        }),
+        textEnded(ASSISTANT, "Working"),
+        ...steerSeq(STEER_ID, "follow up"),
+        ...req(
+          "session.background",
+          { sessionID: SESSION },
+          {
+            status: 500,
+            body: { _tag: "UnknownError", message: "Move failed" },
+          },
+        ),
+        ...script.slice(2),
+        delivered(STEER_ID),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Working",
+      );
+      yield* turn.steer("follow up");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((e) => e.status),
+        ["pending", "completed"],
+      );
+    }),
+  );
+
   it.effect("keeps a rejected steer unconfirmed through Stop", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
