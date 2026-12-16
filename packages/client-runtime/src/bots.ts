@@ -108,6 +108,8 @@ export interface BotFormDraft {
   readonly taskUsd: string;
   readonly dayUsd: string;
   readonly listen: boolean;
+  /** Whether a posted answer pushes to the owner's phone (OwnPush, FORK.md "Push"). */
+  readonly notify: boolean;
   /** Preserves agent.options across edits while the agent and model selection stay unchanged. */
   readonly originalAgent?:
     | {
@@ -138,6 +140,7 @@ export function emptyBotDraft(initial: {
     taskUsd: "1",
     dayUsd: "5",
     listen: true,
+    notify: false,
   };
 }
 
@@ -153,6 +156,7 @@ export function draftFromBotRecord(record: BotRecord): BotFormDraft {
     taskUsd: record.budget.taskUsd === "none" ? "1" : String(record.budget.taskUsd),
     dayUsd: String(record.budget.dayUsd),
     listen: record.listen,
+    notify: record.notify === true,
     originalAgent: {
       instanceId: record.agent.instanceId,
       model: record.agent.model,
@@ -276,6 +280,7 @@ export function botDraftToRecordInput(
       deliver: draft.deliver,
       budget: { taskUsd, dayUsd },
       listen: draft.listen,
+      ...(draft.notify ? { notify: true } : {}),
       ...(draft.tools !== undefined ? { tools: draft.tools } : {}),
       ...draft.placement,
     },
@@ -510,6 +515,7 @@ export function morningBriefDraft(input: {
       name: "brief",
       instructions: MORNING_BRIEF_INSTRUCTIONS,
       listen: false,
+      notify: true,
       tools: { mcp },
     },
     wallNote:

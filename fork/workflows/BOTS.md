@@ -51,6 +51,7 @@ A bot is its record in the workflow store, `bots/<name>`:
 - `budget`: `taskUsd` and `dayUsd`, $1 and $5 when left out, each $0.01 or more. `taskUsd` may be `"none"`: the bot's
   tasks then run with no cap of their own (see "Spend").
 - `listen`: whether the bot hears messages that name no bot. `true` when left out.
+- `notify`: whether a posted answer pushes to the owner's phone through `OwnPush` (`push/reports/<name>` holds the run id alone, FORK.md "Push"). `false` when left out.
 - `machine`: the machine its runs go to, a linked machine's environment id or `"here"`. Left out, Invincible picks one
   (see "Placement").
 - `runsOn`: `"macos"` or `"linux"`, the platform its runs need, such as macOS for an Apple build. Any when left out.
@@ -442,7 +443,7 @@ never archive it: a scheduled run fails on an archived thread.
 The Bots panel's **Morning brief** button fills in a bot and its schedule for you to check; it creates nothing itself.
 
 1. It opens the add-bot form as `@brief`: the project's Claude Code or Invincible-Agent instance with its ceiling, the
-   default caps, deliver "answer", not listening, and a brief that covers pull requests opened, merged or waiting on
+   default caps, deliver "answer", not listening, `notify: true` (pushing posted answers to the phone), and a brief that covers pull requests opened, merged or waiting on
    your review, failed checks on main or on your pull requests, benchmark results that moved, and mail starred or
    marked important since yesterday morning. It never replies, merges, labels or comments.
 2. Its wall is the project's own MCP servers whose names say GitHub or mail (Settings → the project → MCP servers),

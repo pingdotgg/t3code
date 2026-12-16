@@ -288,6 +288,9 @@ describe("a bot card's summary", () => {
     expect(botCardSummary({ ...record, listen: true, deliver: "pr" })).toBe(
       "claude-opus-5-5 · Opens a pull request · Listening",
     );
+    expect(botCardSummary({ ...record, notify: true })).toBe(
+      "claude-opus-5-5 · Answers in the room · @mention\u00a0only · Notifies",
+    );
   });
 });
 

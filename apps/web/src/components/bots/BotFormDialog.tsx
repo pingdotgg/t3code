@@ -609,6 +609,20 @@ export function BotFormDialog({
               />
             </div>
 
+            <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+              <div className="min-w-0">
+                <Label htmlFor="bot-notify">Push reports to phone</Label>
+                <p className="text-xs text-muted-foreground">
+                  Send a notification when this bot posts an answer (on servers set up for push).
+                </p>
+              </div>
+              <Switch
+                id="bot-notify"
+                checked={draft.notify}
+                onCheckedChange={(checked) => update({ notify: Boolean(checked) })}
+              />
+            </div>
+
             <FormField
               id="bot-instructions"
               label="Instructions"

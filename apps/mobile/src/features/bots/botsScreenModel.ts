@@ -83,7 +83,13 @@ const DELIVER_LABELS = {
  * keeps "@mention only" on one line when the summary wraps.
  */
 export function botCardSummary(record: BotRecordOf): string {
-  return `${record.agent.model} · ${DELIVER_LABELS[record.deliver]} · ${record.listen ? "Listening" : "@mention\u00a0only"}`;
+  const parts = [
+    record.agent.model,
+    DELIVER_LABELS[record.deliver],
+    record.listen ? "Listening" : "@mention\u00a0only",
+    ...(record.notify === true ? ["Notifies"] : []),
+  ];
+  return parts.join(" · ");
 }
 
 /** The line the Bots screen shows after a room send, beside View run: the web Bots panel's words. */

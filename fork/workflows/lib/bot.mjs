@@ -22,6 +22,7 @@ const FIELDS = new Set([
   "deliver",
   "budget",
   "listen",
+  "notify",
   "tools",
   "machine",
   "runsOn",
@@ -54,6 +55,8 @@ const APPLIED_RUNS = 50;
 const ANSWER_CHARS = 4000;
 /** The source of what an unwalled bot's task saw (apps/server/src/fork/botMemory.ts): any server, so no walled bot recalls it. */
 export const ANY_SERVER = "*";
+/** Where a bot leaves its newest posted run id for OwnPush (`apps/server/src/ownPush/OwnPush.ts`). */
+export const pushReportKey = (name) => `push/reports/${name}`;
 export const MAX_QUESTIONS = 2;
 export const MAX_HOPS = 2;
 export const HANDOFF_CHARS = 4000;
@@ -181,6 +184,9 @@ export function readBot(name, raw) {
   if (raw.listen !== undefined && typeof raw.listen !== "boolean") {
     problems.push("listen is true or false");
   }
+  if (raw.notify !== undefined && typeof raw.notify !== "boolean") {
+    problems.push("notify is true or false");
+  }
   // The MCP servers its tasks get, by name, and no other of the project's; absent, the project's own.
   const tools = raw.tools;
   if (
@@ -232,6 +238,7 @@ export function readBot(name, raw) {
       deliver: raw.deliver ?? "answer",
       budget: { ...DEFAULT_BUDGET, ...budget },
       listen: raw.listen ?? true,
+      ...(raw.notify === true ? { notify: true } : {}),
       ...(tools === undefined ? {} : { tools: { mcp: [...tools.mcp] } }),
       ...(raw.machine === undefined ? {} : { machine: raw.machine.trim() }),
       ...(raw.runsOn === undefined ? {} : { runsOn: raw.runsOn }),

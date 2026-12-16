@@ -31,6 +31,7 @@ import { threads as threadsApi } from "./threadsApi.ts";
 import { normalizeProjectPath } from "../../../../fork/workflows/lib/bot.mjs";
 import * as BotMemory from "../fork/botMemory.ts";
 import * as BotSeen from "../fork/botSeen.ts";
+import { verifiedReport } from "../ownPush/OwnPush.ts";
 import type * as PlacementMachines from "../fork/placementMachines.ts";
 import {
   type ThreadUsage,
@@ -1663,6 +1664,137 @@ describe("bot owner's memory", () => {
           harness.threadPosts[0]!.text,
           "What it saw through MCP servers wasn't remembered: What the task saw can't be read: no link.",
         );
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.live(
+    "a bot with notify: true leaves its run id under push/reports/<bot> once posted, vouched by OwnPush, and silent bots or unposted reports leave nothing",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* setup(
+          new Map(),
+          new Map([["ia", { driver: "acpRegistry", acpAgentId: "invincible-agent" }]]),
+        );
+        harness.setWorkHandler(() => ({
+          answer: "All checks green.\nSecond line ignored by push.",
+          remember: [],
+          forget: [],
+          question: null,
+          handoff: null,
+        }));
+        yield* Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.storeSet("bots/brief", {
+            project: harness.project,
+            agent: { instanceId: "ia", model: "m1", ceiling: true },
+            instructions: "Write the morning brief.",
+            budget: { taskUsd: 1, dayUsd: 50 },
+            notify: true,
+          });
+          yield* workflows.storeSet("bots/quiet", {
+            project: harness.project,
+            agent: { instanceId: "ia", model: "m1", ceiling: true },
+            instructions: "Quiet bot.",
+            budget: { taskUsd: 1, dayUsd: 50 },
+          });
+          yield* workflows.storeSet(`rooms/${harness.project}`, {
+            threadId: "room-brief",
+            keeper: false,
+          });
+
+          const briefed = yield* workflows.start(
+            "bot",
+            { name: "brief", project: harness.project, text: "Morning brief?" },
+            { idempotencyKey: "notify-brief" },
+          );
+          const briefEnd = yield* workflows.waitFor(briefed.runId, (run) => run.endedAt !== null);
+          assert.equal((briefEnd.result as { readonly status: string }).status, "answered");
+
+          const notices = yield* workflows.stored("push/reports/brief");
+          assert.deepStrictEqual(
+            notices.map((entry) => ({ key: entry.key, value: entry.value })),
+            [{ key: "push/reports/brief", value: { run: briefed.runId } }],
+          );
+
+          const vouched = yield* verifiedReport(workflows)("brief", briefed.runId);
+          assert.isObject(vouched);
+          if (vouched !== null && vouched !== "not yet") {
+            assert.equal(vouched.thread, "room-brief");
+            assert.equal(vouched.line, "All checks green.\nSecond line ignored by push.");
+          }
+
+          // A bot without notify leaves nothing under push/reports/.
+          const quiet = yield* workflows.start(
+            "bot",
+            { name: "quiet", project: harness.project, text: "Quiet check?" },
+            { idempotencyKey: "notify-quiet" },
+          );
+          yield* workflows.waitFor(quiet.runId, (run) => run.endedAt !== null);
+          assert.deepStrictEqual(yield* workflows.stored("push/reports/quiet"), []);
+
+          // With no room to post to, reported is false and nothing is left for push.
+          yield* workflows.storeDelete(`rooms/${harness.project}`);
+          yield* workflows.storeDelete("push/reports/brief");
+          const unposted = yield* workflows.start(
+            "bot",
+            { name: "brief", project: harness.project, text: "Without room?" },
+            { idempotencyKey: "notify-unposted" },
+          );
+          const unpostedEnd = yield* workflows.waitFor(
+            unposted.runId,
+            (run) => run.endedAt !== null,
+          );
+          assert.equal((unpostedEnd.result as { readonly reported: boolean }).reported, false);
+          assert.deepStrictEqual(yield* workflows.stored("push/reports/brief"), []);
+
+          // If the bot is deleted and recreated (new generation) mid-run, the old run cannot notify the replacement.
+          yield* workflows.storeSet(`rooms/${harness.project}`, {
+            threadId: "room-brief",
+            keeper: false,
+          });
+          yield* workflows.storeSet("bots/brief/generation", "gen-old");
+          harness.setWorkHandler(({ step }) =>
+            step === "work/0"
+              ? {
+                  answer: "",
+                  remember: [],
+                  forget: [],
+                  question: {
+                    text: "Should I post the brief?",
+                    choices: ["Yes", "No"],
+                  },
+                  handoff: null,
+                }
+              : {
+                  answer: "Stale generation brief.",
+                  remember: [],
+                  forget: [],
+                  question: null,
+                  handoff: null,
+                },
+          );
+          const staleRun = yield* workflows.start(
+            "bot",
+            { name: "brief", project: harness.project, text: "Stale generation?" },
+            { idempotencyKey: "notify-stale-gen" },
+          );
+          const staleWaiting = yield* workflows.waitFor(
+            staleRun.runId,
+            (run) =>
+              (run.status === "waiting" &&
+                run.detail !== null &&
+                !run.detail.startsWith("queue ") &&
+                !run.detail.startsWith("agent ")) ||
+              run.endedAt !== null,
+          );
+          assert.equal(staleWaiting.status, "waiting");
+          // Recreate @brief with a new generation while the run is paused.
+          yield* workflows.storeSet("bots/brief/generation", "gen-new");
+          yield* workflows.answer(staleRun.runId, "ask/0", { choice: "Yes" });
+          const staleEnd = yield* workflows.waitFor(staleRun.runId, (run) => run.endedAt !== null);
+          assert.equal((staleEnd.result as { readonly status: string }).status, "answered");
+          assert.deepStrictEqual(yield* workflows.stored("push/reports/brief"), []);
+        }).pipe(Effect.provide(harness.runtime));
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });

@@ -534,6 +534,12 @@ export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
                 value={current.listen}
                 onValueChange={(value) => update({ listen: value })}
               />
+              <ListToggleRow
+                label="Push reports to phone"
+                description="Notify when this bot posts an answer (on servers set up for push)."
+                value={current.notify}
+                onValueChange={(value) => update({ notify: value })}
+              />
             </ListSection>
             {name === undefined ? null : (
               <ListSection>

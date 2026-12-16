@@ -149,6 +149,15 @@ describe("Bots RPC contracts", () => {
     };
 
     expect(Exit.isSuccess(decode(valid))).toBe(true);
+    expect(Exit.isSuccess(decode({ ...valid, record: { ...valid.record, notify: true } }))).toBe(
+      true,
+    );
+    expect(Exit.isSuccess(decode({ ...valid, record: { ...valid.record, notify: false } }))).toBe(
+      true,
+    );
+    expect(Exit.isFailure(decode({ ...valid, record: { ...valid.record, notify: "yes" } }))).toBe(
+      true,
+    );
     expect(
       Exit.isSuccess(
         decode({

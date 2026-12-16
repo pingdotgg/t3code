@@ -512,6 +512,7 @@ describe("the morning brief's template", () => {
       taskUsd: "1",
       dayUsd: "5",
       listen: false,
+      notify: true,
       tools: { mcp: ["github", "gmail"] },
     });
     expect(draft.instructions).toMatch(/starred or marked important/);
@@ -526,5 +527,28 @@ describe("the morning brief's template", () => {
     });
     expect(draft.tools).toEqual({ mcp: [] });
     expect(wallNote).toMatch(/no GitHub or mail server/);
+  });
+
+  it("round-trips notify through draftFromBotRecord and botDraftToRecordInput, omitting it when off", () => {
+    const provider = { driver: "claudeAgent", instanceId: ProviderInstanceId.make("claudeAgent") };
+    const saved = {
+      name: "brief",
+      project: "/repos/web",
+      agent: { instanceId: "claudeAgent", model: "claude-sonnet-4-5", ceiling: true as const },
+      instructions: "Write the brief.",
+      base: "main",
+      deliver: "answer" as const,
+      budget: { taskUsd: 1, dayUsd: 5 },
+      listen: false,
+      notify: true,
+    };
+    const on = botDraftToRecordInput(draftFromBotRecord(saved), "/repos/web", provider);
+    expect(on.ok && on.record.notify).toBe(true);
+    const off = botDraftToRecordInput(
+      { ...draftFromBotRecord(saved), notify: false },
+      "/repos/web",
+      provider,
+    );
+    expect(off.ok && "notify" in off.record).toBe(false);
   });
 });

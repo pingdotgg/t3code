@@ -53,6 +53,7 @@ import {
   dayReached,
   parseStop,
   projectTag,
+  pushReportKey,
   readBot,
   releaseClaim,
   roomThread,
@@ -127,6 +128,7 @@ function toContractBotRecord(bot: NonNullable<ReturnType<typeof readBot>["bot"]>
       dayUsd: bot.budget.dayUsd,
     },
     listen: bot.listen,
+    ...(bot.notify === true ? { notify: true } : {}),
     ...(bot.tools === undefined ? {} : { tools: { mcp: [...bot.tools.mcp] } }),
     ...(bot.machine === undefined ? {} : { machine: bot.machine }),
     ...(bot.runsOn === undefined ? {} : { runsOn: bot.runsOn }),
@@ -151,6 +153,7 @@ function toStoredRecord(bot: BotRecord): Record<string, unknown> {
       dayUsd: bot.budget.dayUsd,
     },
     listen: bot.listen,
+    ...(bot.notify === true ? { notify: true } : {}),
     ...(bot.tools === undefined ? {} : { tools: { mcp: [...bot.tools.mcp] } }),
     ...(bot.machine === undefined ? {} : { machine: bot.machine }),
     ...(bot.runsOn === undefined ? {} : { runsOn: bot.runsOn }),
@@ -696,6 +699,7 @@ const make = Effect.gen(function* () {
           // Clear learned memory on delete so a recreated bot starts clean, while preserving spent/* daily caps.
           yield* kvDelete(botMemoryKey(input.name));
           yield* kvDelete(botGenerationKey(input.name));
+          yield* kvDelete(pushReportKey(input.name));
           return { deleted: true, conflict: null as string | null };
         }),
       );
