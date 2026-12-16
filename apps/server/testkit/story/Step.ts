@@ -121,8 +121,8 @@ export const succeed = <Name extends ProviderOpName>(
 export const fail = <Name extends ProviderOpName>(
   op: ProviderOp<Name>,
   error:
-    | ProviderAdapter.ProviderAdapterV2Error
-    | ((call: CallView<Name>) => ProviderAdapter.ProviderAdapterV2Error),
+    | ProviderAdapter.ProviderAdapterError
+    | ((call: CallView<Name>) => ProviderAdapter.ProviderAdapterError),
 ): Step =>
   answer(op, "fail", (view) => Exit.fail(typeof error === "function" ? error(view) : error));
 

@@ -1,5 +1,5 @@
 import type { UsageProviderKind, UsageSummary } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 interface UsageProgressEnvironment {
@@ -32,7 +32,7 @@ export function usageEnvironmentProgress(
 export function updatingProvidersLabel(
   providers: readonly UsageProviderKind[],
   providerLabel: (provider: UsageProviderKind) => string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   return providers.length === 1
     ? resolve(msg`Updating ${{ provider: providerLabel(providers[0]!) }}…`)
@@ -48,7 +48,7 @@ export function usageProgress(
     readonly refreshing?: boolean;
     readonly providerLabel: (provider: UsageProviderKind) => string;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const progress = environments.map((environment) => ({
     label: environment.label,

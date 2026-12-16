@@ -274,8 +274,10 @@ export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) => {
     (inner, accent) => `replace(${inner}, '${accent}', '')`,
     text,
   );
+  // Each dropped accent is U+0300-U+0331, whose UTF-8 starts with byte 0xCC: a byte search
+  // skips the slow character-class scan for messages that cannot hold one.
   return sql.literal(
-    `CASE WHEN ${text} GLOB '*[${INDEX_DROPPED_ACCENTS}]*' THEN ${stripped} ELSE ${text} END`,
+    `CASE WHEN instr(CAST(${text} AS BLOB), x'cc') > 0 AND ${text} GLOB '*[${INDEX_DROPPED_ACCENTS}]*' THEN ${stripped} ELSE ${text} END`,
   );
 };
 

@@ -280,8 +280,10 @@ function navLabelText(node: XmlNode): string {
   if (node.name === "epub:switch")
     return switchBranch(node)?.children.map(navLabelText).join("") ?? "";
   if (node.name === "ruby") return rubyText(node, navLabelText);
-  // A MathML annotation holds the formula's source (TeX), which the page never shows.
-  if (/^annotation(?:-xml)?$/.test(tagName(node))) return "";
+  // Leave out what the page never shows, such as a MathML annotation (the formula's TeX source), a
+  // script, or an SVG's metadata and description.
+  const tag = tagName(node);
+  if (omitted.has(tag) || tag === "metadata" || tag === "desc") return "";
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
@@ -412,7 +414,8 @@ function svgViewport(node: XmlNode) {
   );
 }
 
-function toBase64(bytes: Uint8Array) {
+function toBase64(bytes: Uint8Array & { toBase64?: () => string }) {
+  if (bytes.toBase64) return bytes.toBase64();
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += 8192)
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
