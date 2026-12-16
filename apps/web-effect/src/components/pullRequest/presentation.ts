@@ -1,5 +1,5 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Command } from "effect/ui";
+import { Command, type View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import type {
   PullRequestAction,
@@ -669,7 +669,7 @@ export function ReviewDecisionGlyph<M>(
  * first, then conflicts, requested changes, a draft, your review, running checks, a missing
  * review, and last ready or passing. Null when there is nothing to say.
  */
-export function PullRequestRowStatus<M>(
+export function PullRequestRowStatus<M, R = never>(
   h: Html.H<M>,
   entry: {
     readonly state: PullRequestState;
@@ -681,6 +681,8 @@ export function PullRequestRowStatus<M>(
     readonly viewerReviewRequested?: boolean | undefined;
   },
   m: Messages = mSource,
+  /** apps/web's checks popover around the checks' words, which list rows open. */
+  checksPopover?: (state: PullRequestChecksState, label: string) => View.Content<M, R>,
 ) {
   if (entry.state !== "open") return null;
   const word = (icon: LucideIconNode, tone: string, label: string) =>
@@ -695,7 +697,9 @@ export function PullRequestRowStatus<M>(
   const checks = (label: string) =>
     entry.checksState == null
       ? null
-      : word(CHECKS_GLYPH[entry.checksState].Icon, CHECKS_GLYPH[entry.checksState].tone, label);
+      : checksPopover !== undefined
+        ? checksPopover(entry.checksState, label)
+        : word(CHECKS_GLYPH[entry.checksState].Icon, CHECKS_GLYPH[entry.checksState].tone, label);
   if (entry.checksState === "failing") return checks(m(msg("Checks failing")));
   // A draft's conflict outranks the draft here.
   if (entry.mergeability === "conflicting") {

@@ -93,6 +93,7 @@ import {
 } from "./pullRequest/pullRequestListPreferences.ts";
 import { savedViewNameError } from "@t3tools/client-runtime/saved-views";
 import { SORT_OPTIONS } from "./pullRequest/listSort.ts";
+import { ChecksPopover } from "./pullRequest/PullRequestChecksPopover.ts";
 import { PullRequestDetailPanel } from "./pullRequest/PullRequestDetailPanel.ts";
 import { ObservedMergeability } from "./pullRequest/pullRequestDetailSchema.ts";
 import {
@@ -2093,7 +2094,19 @@ export const PullRequestsView = Html.component({
         const time = h.span
           .class("shrink-0 whitespace-nowrap tabular-nums")
           .children(formatRelativeTimeLabel(entry.updatedAt, nowMs, m));
-        const status = PullRequestRowStatus(h, entry, m);
+        const status = PullRequestRowStatus(h, entry, m, (checksState, label) =>
+          h.span
+            .attr("data-pull-request-row-status", "")
+            .class("flex min-w-0")
+            .children(
+              ChecksPopover(h, {
+                key: `checks:${pullRequestRefKey(entry)}`,
+                checksState,
+                reference: entryRef(entry),
+                label,
+              }),
+            ),
+        );
         return status === null
           ? time.class("ml-auto")
           : h.span

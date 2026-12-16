@@ -214,6 +214,37 @@ it.effect(
     }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect(
+  "pull requests: a row's status words open its checks, read only once opened, as apps/web (#53307)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
+      const status = (number: number) =>
+        Locator.inside(
+          HtmlLocator.role("button", { name: new RegExp(`^#${number} `) }),
+          Locator.attr("data-pull-request-row-status"),
+        );
+      yield* play.expect(status(142)).toHaveText(/^Ready to merge/);
+      yield* play.expect(status(138)).toHaveText(/^Checks failing/);
+      yield* play.expect(Locator.text("1 of 1 failing")).toBeAbsent();
+
+      yield* play.click(
+        HtmlLocator.role("button", {
+          name: /^Checks failing ?Checks: Some checks were not successful$/,
+        }),
+      );
+      yield* play.expect(Locator.text("Some checks were not successful")).toExist();
+      yield* play.expect(Locator.text("1 of 1 failing")).toBeAbsent();
+      yield* play
+        .expect(Locator.attr("data-check-status", "failure"))
+        .toHaveText(/^unit-testsFailed$/);
+      // Opening a row's checks leaves the row unpicked.
+      yield* play
+        .expect(Locator.text("Retries the provider handshake twice before failing the session."))
+        .toBeAbsent();
+    }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("pull requests: approve from the header in two presses, as apps/web (#53235)", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });

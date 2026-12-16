@@ -88,10 +88,10 @@ it.effect(
         )
         .expect(Locator.inside(list, Locator.attr("data-slot", "separator")))
         .toExist();
-      // Each open row says what it waits on, in words.
+      // Each open row says what it waits on, in words, inside its checks popover's trigger.
       s.expect(Locator.inside(row(138), Locator.attr("data-pull-request-row-status")))
-        .toHaveText("Checks failing")
+        .toExist()
         .expect(Locator.inside(row(142), Locator.attr("data-pull-request-row-status")))
-        .toHaveText("Ready to merge");
+        .toExist();
     }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
 );
