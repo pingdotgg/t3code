@@ -23,9 +23,13 @@ describe("composer list continuation", () => {
     );
   });
 
-  it("preserves checkbox-like code indented by two tabs after a bullet", () => {
-    const line = "*\t\t[ ] ";
-    expect(applyEdit(line, listContinuationForEnter(line, line.length)!)).toBe("*\t\t[ ] \n* ");
+  it.each([
+    ["-  [x] done", "-  [x] done\n- [ ] "],
+    ["-  [ ] ", ""],
+    // Padding past four columns makes the checkbox indented code, not a task.
+    ["*\t\t[ ] ", "*\t\t[ ] \n* "],
+  ])("reads a checkbox after padded bullet %j", (line, expected) => {
+    expect(applyEdit(line, listContinuationForEnter(line, line.length)!)).toBe(expected);
   });
 
   it("splits mid-line items", () => {
