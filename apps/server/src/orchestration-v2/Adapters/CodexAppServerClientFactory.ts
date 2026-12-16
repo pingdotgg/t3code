@@ -5,4 +5,4 @@ import type { CodexAppServerClientFactoryShape } from "./CodexAdapter.ts";
 export class CodexAppServerClientFactory extends Context.Service<
   CodexAppServerClientFactory,
   CodexAppServerClientFactoryShape
->()("t3/orchestration-v2/Adapters/CodexAdapter/CodexAppServerClientFactory") {}
+>()("t3/orchestration-v2/Adapters/CodexAppServerClientFactory") {}

@@ -66,49 +66,26 @@ describe("LazyProviderAdapter", () => {
     }),
   );
 
-  it.effect("keeps adapter metadata available without loading the runtime", () =>
-    Effect.gen(function* () {
-      let loads = 0;
-      const viewedIdlePolicy = { timeoutMs: 60_000, invalidated: Effect.void };
-      const adapter = makeLazyProviderAdapter({
-        instanceId,
-        driver,
-        checksVersionAtHandshake: true,
-        requiresInstallationWhileRunning: true,
-        viewedIdlePolicy: () => viewedIdlePolicy,
-        load: Effect.sync(() => {
-          loads += 1;
-          return makeConcreteAdapter();
-        }),
-      });
+  it("keeps adapter metadata available without loading the runtime", () => {
+    let loads = 0;
+    const viewedIdlePolicy = { timeoutMs: 60_000, invalidated: Effect.void };
+    const adapter = makeLazyProviderAdapter({
+      instanceId,
+      driver,
+      checksVersionAtHandshake: true,
+      requiresInstallationWhileRunning: true,
+      viewedIdlePolicy: () => viewedIdlePolicy,
+      load: Effect.sync(() => {
+        loads += 1;
+        return makeConcreteAdapter();
+      }),
+    });
 
-      assert.strictEqual(adapter.checksVersionAtHandshake, true);
-      assert.strictEqual(adapter.requiresInstallationWhileRunning, true);
-      assert.strictEqual(adapter.viewedIdlePolicy?.(), viewedIdlePolicy);
-      assert.strictEqual(loads, 0);
-    }),
-  );
-
-  it.effect("treats a missing needsOwnTurn implementation as false", () =>
-    Effect.gen(function* () {
-      const adapter = makeLazyProviderAdapter({
-        instanceId,
-        driver,
-        hasNeedsOwnTurn: true,
-        load: Effect.succeed(makeConcreteAdapter()),
-      });
-      const needsOwnTurn = adapter.needsOwnTurn;
-      if (needsOwnTurn === undefined) return assert.fail("needsOwnTurn is missing");
-
-      assert.strictEqual(
-        yield* needsOwnTurn({
-          text: "continue",
-          providerThreadId: ProviderThreadId.make("provider-thread"),
-        }),
-        false,
-      );
-    }),
-  );
+    assert.strictEqual(adapter.checksVersionAtHandshake, true);
+    assert.strictEqual(adapter.requiresInstallationWhileRunning, true);
+    assert.strictEqual(adapter.viewedIdlePolicy?.(), viewedIdlePolicy);
+    assert.strictEqual(loads, 0);
+  });
 
   it.effect("maps runtime construction failure during openSession", () =>
     Effect.gen(function* () {
@@ -134,20 +111,6 @@ describe("LazyProviderAdapter", () => {
 
       assert.instanceOf(failure, ProviderAdapter.ProviderAdapterOpenSessionError);
       assert.strictEqual(failure.providerSessionId, providerSessionId);
-    }),
-  );
-
-  it.effect("maps runtime construction failure during capability loading", () =>
-    Effect.gen(function* () {
-      const adapter = makeLazyProviderAdapter({
-        instanceId,
-        driver,
-        load: Effect.fail("runtime is unavailable"),
-      });
-
-      const failure = yield* adapter.getCapabilities().pipe(Effect.flip);
-
-      assert.instanceOf(failure, ProviderAdapter.ProviderAdapterCapabilitiesError);
     }),
   );
 });

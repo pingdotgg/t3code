@@ -77,27 +77,30 @@ const layerClaudeQueryRunner = Layer.effect(
       | ProviderEventLoggers.ProviderEventLoggers
       | Scope.Scope
     >();
-    const loadContext = yield* Effect.cached(
+    const loadRunner = yield* Effect.cached(
       Effect.promise(() => import("../orchestration-v2/Adapters/ClaudeAdapter.ts")).pipe(
         Effect.flatMap((adapterModule) => Layer.build(adapterModule.layerQueryRunner)),
+        Effect.map((context) => Context.get(context, ClaudeAgentSdkQueryRunner)),
         Effect.provide(runnerServices),
       ),
     );
-    const runner = (context: Context.Context<ClaudeAgentSdkQueryRunner>) =>
-      Context.get(context, ClaudeAgentSdkQueryRunner);
     return ClaudeAgentSdkQueryRunner.of({
-      allocateSessionId: Effect.flatMap(
-        loadContext,
-        (context) => runner(context).allocateSessionId,
+      allocateSessionId: Effect.flatMap(loadRunner, (runner) => runner.allocateSessionId),
+      open: Effect.fn("ClaudeAgentSdkQueryRunner.open")(function* (input) {
+        return yield* (yield* loadRunner).open(input);
+      }),
+      forkSession: Effect.fn("ClaudeAgentSdkQueryRunner.forkSession")(function* (input) {
+        return yield* (yield* loadRunner).forkSession(input);
+      }),
+      subagentLaunchToolUseId: Effect.fn("ClaudeAgentSdkQueryRunner.subagentLaunchToolUseId")(
+        function* (input) {
+          return yield* (yield* loadRunner).subagentLaunchToolUseId(input);
+        },
       ),
-      open: (input) => Effect.flatMap(loadContext, (context) => runner(context).open(input)),
-      forkSession: (input) =>
-        Effect.flatMap(loadContext, (context) => runner(context).forkSession(input)),
-      subagentLaunchToolUseId: (input) =>
-        Effect.flatMap(loadContext, (context) => runner(context).subagentLaunchToolUseId(input)),
-      subagentModel: (input) =>
-        Effect.flatMap(loadContext, (context) => runner(context).subagentModel(input)),
-      assertComplete: Effect.flatMap(loadContext, (context) => runner(context).assertComplete),
+      subagentModel: Effect.fn("ClaudeAgentSdkQueryRunner.subagentModel")(function* (input) {
+        return yield* (yield* loadRunner).subagentModel(input);
+      }),
+      assertComplete: Effect.flatMap(loadRunner, (runner) => runner.assertComplete),
     });
   }),
 );
@@ -111,17 +114,17 @@ const layerCodexAppServerClientFactory = Layer.effect(
       | ProviderEventLoggers.ProviderEventLoggers
       | Scope.Scope
     >();
-    const loadContext = yield* Effect.cached(
+    const loadFactory = yield* Effect.cached(
       Effect.promise(() => import("../orchestration-v2/Adapters/CodexAdapter.ts")).pipe(
         Effect.flatMap((adapterModule) => Layer.build(adapterModule.layerAppServerClientFactory)),
+        Effect.map((context) => Context.get(context, CodexAppServerClientFactory)),
         Effect.provide(factoryServices),
       ),
     );
     return CodexAppServerClientFactory.of({
-      open: (input) =>
-        Effect.flatMap(loadContext, (context) =>
-          Context.get(context, CodexAppServerClientFactory).open(input),
-        ),
+      open: Effect.fn("CodexAppServerClientFactory.open")(function* (input) {
+        return yield* (yield* loadFactory).open(input);
+      }),
     });
   }),
 );
