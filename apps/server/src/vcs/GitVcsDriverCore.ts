@@ -10772,7 +10772,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     readStatusRefreshRefs: Effect.fnUntraced(function* (cwd) {
       const refs = yield* readBranchPickerRefs(cwd);
       // A full refresh skips readRefSnapshot on failure, but the client still reloads the list.
-      if (refs === null) yield* invalidateListRefsSnapshot(cwd).pipe(Effect.ignore);
+      if (refs === null) {
+        if (lastRefSnapshotDigestByCwd.get(cwd)?.digest !== null) {
+          lastRefSnapshotDigestByCwd.delete(cwd);
+        }
+        yield* invalidateListRefsSnapshot(cwd).pipe(Effect.ignore);
+      }
       return refs;
     }),
     readRefSnapshot,
