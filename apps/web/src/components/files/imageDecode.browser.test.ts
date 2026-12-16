@@ -118,12 +118,12 @@ it("reports a decode failure in the language on screen when the worker replies",
   using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
   const read = window.fetch.bind(window);
   using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
-    await setLocale("de");
+    await setLocale("zh");
     return read(input, init);
   });
 
   await expect(decodeImagePreview(src, false, new AbortController().signal)).rejects.toThrow(
-    "Nicht unterstütztes TIFF-Streifenlayout.",
+    "不支持的 TIFF 条带布局。",
   );
 });
 

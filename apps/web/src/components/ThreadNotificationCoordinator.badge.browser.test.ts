@@ -456,6 +456,7 @@ it.each([
         },
       }),
     );
+    await Promise.resolve();
     expect(TestNotification.sent).toEqual([]);
     expect(state.toast).not.toHaveBeenCalled();
     expect(state.sound).not.toHaveBeenCalled();
@@ -480,10 +481,12 @@ it.each([
       }),
     );
     if (inApp) {
-      expect(state.toast).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
       expect(TestNotification.sent).toEqual([]);
     } else {
-      expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+      await vi.waitFor(() =>
+        expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]),
+      );
       expect(state.badge).toHaveBeenLastCalledWith(1);
     }
     expect(state.sound).toHaveBeenCalledTimes(inApp ? 1 : 0);
