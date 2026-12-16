@@ -1,10 +1,134 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Exercise real Unix sockets in a disposable directory.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import { TestClock } from "effect/testing";
-import { makeExchange } from "./MusePersonal.ts";
+import * as HostedSite from "./HostedSite.ts";
+import { connect, makeExchange } from "./MusePersonal.ts";
+
+const makeDirectory = () =>
+  Effect.acquireRelease(
+    Effect.promise(() =>
+      NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t4-muse-personal-socket-")),
+    ),
+    (directory) => Effect.promise(() => NodeFSP.rm(directory, { recursive: true, force: true })),
+  );
+
+const writeConfig = (directory: string, socketDirectory = directory) =>
+  Effect.promise(async () => {
+    const file = NodePath.join(directory, "connection.json");
+    await NodeFSP.writeFile(
+      file,
+      JSON.stringify({
+        projectId: "personal",
+        host: "example.ts.net:10000",
+        keyHash: "a".repeat(64),
+        connector: "T4 Personal 12345678",
+        setupChat: "https://muse.ai/thread/setup",
+        socketDirectory,
+      }),
+    );
+    return file;
+  });
+
+const museServices = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, HostedSite.layer);
+
+const canConnect = (socketPath: string) =>
+  new Promise<boolean>((resolve, reject) => {
+    const socket = NodeNet.createConnection({ path: socketPath });
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", reject);
+  });
+
+it.effect("reclaims a stale pilot socket before binding", () =>
+  Effect.gen(function* () {
+    const directory = yield* makeDirectory();
+    const socketPath = NodePath.join(directory, "pilot.sock");
+    yield* Effect.promise(() =>
+      NodeUtil.promisify(NodeChildProcess.execFile)(process.execPath, [
+        "-e",
+        'require("node:net").createServer().listen(process.argv[1], () => process.exit(0));',
+        socketPath,
+      ]),
+    );
+    assert.isTrue((yield* Effect.promise(() => NodeFSP.lstat(socketPath))).isSocket());
+    const configFile = yield* writeConfig(directory);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* connect(configFile, NodePath.join(directory, "attachments")).pipe(
+          Effect.provide(museServices),
+        );
+        assert.isTrue(yield* Effect.promise(() => canConnect(socketPath)));
+      }),
+    );
+    assert.isFalse(
+      yield* Effect.promise(() =>
+        NodeFSP.lstat(socketPath).then(
+          () => true,
+          () => false,
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("keeps a pilot socket with a live listener instead of deleting it", () =>
+  Effect.gen(function* () {
+    const directory = yield* makeDirectory();
+    const socketPath = NodePath.join(directory, "pilot.sock");
+    const server = NodeNet.createServer((socket) => socket.destroy());
+    yield* Effect.acquireRelease(
+      Effect.promise(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            server.once("error", reject);
+            server.listen(socketPath, resolve);
+          }),
+      ),
+      () => Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
+    );
+    const configFile = yield* writeConfig(directory);
+    const result = yield* Effect.scoped(
+      connect(configFile, NodePath.join(directory, "attachments")).pipe(
+        Effect.provide(museServices),
+        Effect.result,
+      ),
+    );
+    assert.equal(result._tag, "Failure");
+    assert.isTrue(yield* Effect.promise(() => canConnect(socketPath)));
+  }),
+);
+
+it.effect("refuses to replace a socket path that is not a socket", () =>
+  Effect.gen(function* () {
+    const directory = yield* makeDirectory();
+    const socketPath = NodePath.join(directory, "pilot.sock");
+    yield* Effect.promise(() => NodeFSP.writeFile(socketPath, "keep me"));
+    const configFile = yield* writeConfig(directory);
+    const result = yield* Effect.scoped(
+      connect(configFile, NodePath.join(directory, "attachments")).pipe(
+        Effect.provide(museServices),
+        Effect.result,
+      ),
+    );
+    assert.equal(result._tag, "Failure");
+    assert.equal(yield* Effect.promise(() => NodeFSP.readFile(socketPath, "utf8")), "keep me");
+  }),
+);
 
 const answer = (threadId: string) => ({ agent: "museBot", threadId, done: true, text: "42" });
 it.effect("isolates concurrent replies and rejects incorrect, incomplete and replayed calls", () =>

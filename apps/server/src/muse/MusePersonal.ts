@@ -1,5 +1,7 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- NodeHttpServer needs a Node server factory for Unix sockets.
 import * as NodeHttp from "node:http";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Probe whether an existing Unix socket still has a listener.
+import * as NodeNet from "node:net";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Compare fixed-length digests in constant time.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -45,6 +47,48 @@ const decodeConfig = Schema.decodeEffect(ConfigJson);
 const instanceId = ProviderInstanceId.make("museBot");
 const reply = AgentBridgeToolkit.tools.t3_bridge_reply;
 const decode = Schema.decodeUnknownOption(reply.parametersSchema, { onExcessProperty: "error" });
+/** A listener accepts the probe; a dead one refuses it. A timeout or any other error proves nothing, so stay live. */
+const probeUnixSocket = (socketPath: string) =>
+  Effect.callback<"live" | "stale">((resume) => {
+    const socket = NodeNet.createConnection({ path: socketPath });
+    const settle = (result: "live" | "stale") => {
+      socket.destroy();
+      resume(Effect.succeed(result));
+    };
+    socket.once("connect", () => settle("live"));
+    socket.once("error", (error: NodeJS.ErrnoException) =>
+      settle(error.code === "ENOENT" || error.code === "ECONNREFUSED" ? "stale" : "live"),
+    );
+    return Effect.sync(() => socket.destroy());
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: "1 second",
+      orElse: () => Effect.succeed("live" as const),
+    }),
+  );
+
+/** A server killed hard leaves its socket file behind; only a socket with no listener may be removed. */
+const prepareSocket = Effect.fn("MusePersonal.prepareSocket")(function* (socketPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const existing = yield* fs.lstat(socketPath).pipe(
+    Effect.catchTags({
+      PlatformError: (error) =>
+        error.reason._tag === "NotFound" ? Effect.succeed(undefined) : Effect.fail(error),
+    }),
+  );
+  if (existing === undefined) return;
+  if (existing.type !== "Socket")
+    return yield* Effect.fail(
+      new Error(`Refusing to replace ${socketPath}: it exists and is not a Unix socket.`),
+    );
+  if ((yield* probeUnixSocket(socketPath)) === "live") return;
+  yield* fs.remove(socketPath).pipe(
+    Effect.catchTags({
+      PlatformError: (error) =>
+        error.reason._tag === "NotFound" ? Effect.void : Effect.fail(error),
+    }),
+  );
+});
 
 export const makeExchange = (
   send: (
@@ -206,8 +250,10 @@ export const connect = Effect.fn("MusePersonal.connect")(function* (
     Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 400 })),
   );
   yield* fs.makeDirectory(config.socketDirectory, { recursive: true, mode: 0o700 });
+  const socketPath = path.join(config.socketDirectory, "pilot.sock");
+  yield* prepareSocket(socketPath);
   const socket = NodeHttpServer.layer(NodeHttp.createServer, {
-    path: path.join(config.socketDirectory, "pilot.sock"),
+    path: socketPath,
   });
   yield* HttpRouter.serve(HttpRouter.add("*", "/personal/mcp", handle), {
     disableListenLog: true,
