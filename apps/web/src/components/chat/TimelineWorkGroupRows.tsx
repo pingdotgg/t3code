@@ -22,6 +22,7 @@ import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
 import { ChevronDownIcon, ChevronRightIcon, Minimize2Icon, PlayIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
   liveWorkEntryLabel,
@@ -502,15 +503,17 @@ function CompactingLabel({ createdAt }: { createdAt: string | null }) {
 export function TimelineStopGenerationButton({
   disabled = false,
   pending = false,
+  shortcutLabel = null,
   onInterrupt,
 }: {
   disabled?: boolean;
   pending?: boolean;
+  shortcutLabel?: string | null;
   onInterrupt: () => void;
 }) {
   const gt = useGT();
   const inactive = disabled || pending;
-  return (
+  const button = (
     <Button
       variant="destructive"
       size="sm-pill"
@@ -532,6 +535,15 @@ export function TimelineStopGenerationButton({
       </svg>
       <span>{pending ? gt`Stopping` : gt`Stop`}</span>
     </Button>
+  );
+  if (shortcutLabel === null || pending) return button;
+  return (
+    <SharedTooltipTrigger
+      render={<span className="inline-flex" />}
+      label={gt`Interrupt (${{ shortcut: shortcutLabel }})`}
+    >
+      {button}
+    </SharedTooltipTrigger>
   );
 }
 
@@ -580,6 +592,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     inlineStopRowId,
     onInterrupt,
     stopPending,
+    stopShortcutLabel,
   } = use(TimelineRowActivityCtx);
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
@@ -628,6 +641,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
       <TimelineStopGenerationButton
         disabled={!ctx.canOperateThread}
         pending={stopPending}
+        shortcutLabel={stopShortcutLabel}
         onInterrupt={onInterrupt}
       />
     </div>
@@ -764,7 +778,8 @@ export function LiveWorkEntryTimelineRow({
   const serverIcon = useMcpServerIcon(row.entry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
-  const { inlineStopRowId, onInterrupt, stopPending } = use(TimelineRowActivityCtx);
+  const { inlineStopRowId, onInterrupt, stopPending, stopShortcutLabel } =
+    use(TimelineRowActivityCtx);
   const threadTarget = useThreadReadTarget(
     row.entry,
     ctx.activeThreadEnvironmentId,
@@ -868,6 +883,7 @@ export function LiveWorkEntryTimelineRow({
       <TimelineStopGenerationButton
         disabled={!ctx.canOperateThread}
         pending={stopPending}
+        shortcutLabel={stopShortcutLabel}
         onInterrupt={onInterrupt}
       />
     </div>

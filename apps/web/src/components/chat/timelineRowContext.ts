@@ -125,6 +125,7 @@ export interface TimelineRowActivityState {
   inlineStopRowId: string | null;
   onInterrupt: (() => void) | null;
   stopPending: boolean;
+  stopShortcutLabel: string | null;
   /** Stop or Resume when no timeline row carries it; the footer places it via a slot. */
   footerThreadAction: ReactNode;
 }

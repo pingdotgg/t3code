@@ -2195,6 +2195,11 @@ export default function ChatView(props: ChatViewProps) {
       terminalOpen: Boolean(terminalUiState.terminalOpen),
     },
   };
+  const threadStopShortcutLabel = backgroundThread
+    ? null
+    : shortcutLabelForCommand(keybindings, "thread.stop", {
+        context: { composerEmpty: true, turnRunning: true },
+      });
   const splitTerminalShortcutLabel = shortcutLabelForCommand(
     keybindings,
     "terminal.split",
@@ -4188,6 +4193,7 @@ export default function ChatView(props: ChatViewProps) {
                   isCompacting={isCompacting}
                   canInterrupt={canInterruptRunningThread}
                   onInterrupt={onInterruptStable}
+                  stopShortcutLabel={threadStopShortcutLabel}
                   canResume={canResumeOrContinue && missingWorkspace === null}
                   resumeAction={canResume ? "resume" : "continue"}
                   resumeDisabled={

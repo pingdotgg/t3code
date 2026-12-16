@@ -297,6 +297,8 @@ interface MessagesTimelineProps {
   isCompacting?: boolean;
   canInterrupt?: boolean;
   onInterrupt?: () => void;
+  /** The keybinding that stops a turn, shown in the Stop button's tooltip. */
+  stopShortcutLabel?: string | null;
   canResume?: boolean;
   resumeAction?: "resume" | "continue";
   resumeDisabled?: boolean;
@@ -446,6 +448,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   isCompacting = false,
   canInterrupt = false,
   onInterrupt,
+  stopShortcutLabel = null,
   canResume = false,
   resumeAction = "resume",
   resumeDisabled = false,
@@ -1594,6 +1597,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           <TimelineStopGenerationButton
             disabled={!canOperateThread}
             pending={stopPending}
+            shortcutLabel={stopShortcutLabel}
             onInterrupt={requestInterrupt}
           />
         </div>
@@ -1633,6 +1637,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     inlineStopRowId,
     onInterrupt: showStop ? (requestInterrupt ?? null) : null,
     stopPending,
+    stopShortcutLabel,
     footerThreadAction,
   };
   // Mounted in both the empty and filled timeline so a thread's first turn
