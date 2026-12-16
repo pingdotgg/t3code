@@ -122,12 +122,7 @@ export function htmlRenderFrameHeight(
   width: number,
   contentHeight?: number,
 ) {
-  if (contentHeight !== undefined) {
-    return Math.min(
-      HTML_RENDER_MAX_FIT_HEIGHT,
-      Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(contentHeight)),
-    );
-  }
+  if (contentHeight !== undefined) return fitHtmlRenderHeight(contentHeight);
   const heights = reference.heights;
   if (heights === undefined || heights.length === 0) {
     return clampHtmlRenderHeight(reference.height);
@@ -138,6 +133,9 @@ export function htmlRenderFrameHeight(
       : HTML_RENDER_MAX_HEIGHT;
   return clampHtmlRenderHeight(Math.min(cap, measuredHeight(heights, width)));
 }
+
+const fitHtmlRenderHeight = (contentHeight: number) =>
+  Math.min(HTML_RENDER_MAX_FIT_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(contentHeight)));
 
 export function htmlRenderFileName(title: string) {
   const name = title
@@ -321,8 +319,10 @@ export function htmlRenderHeightFollower() {
   let direction = 0;
   let flips: number[] = [];
   let held: number | undefined;
-  return (height: number, now: number): number => {
+  return (reported: number, now: number): number => {
     if (held !== undefined) return held;
+    // Flips count as the frame shows them, so a page past the fit cap is never held.
+    const height = fitHtmlRenderHeight(reported);
     const next = previous === undefined ? 0 : Math.sign(height - previous);
     if (next !== 0 && next === -direction) {
       flips = [...flips.filter((at) => now - at < 1000), now];
