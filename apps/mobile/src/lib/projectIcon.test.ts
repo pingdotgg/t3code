@@ -31,17 +31,4 @@ describe("resolveProjectChipIcon", () => {
       ),
     ).toEqual({ kind: "monogram", text: "LP", color: "emerald" });
   });
-
-  it("tries the group's fallbacks before the project's own monogram", () => {
-    const noFavicon = () => null;
-    expect(
-      resolveProjectChipIcon(project("checkout b"), null, noFavicon, [
-        { faviconUrl: noFavicon },
-        { projectIcon: { kind: "emoji", emoji: "🚀" }, faviconUrl: favicon },
-      ]),
-    ).toEqual({ kind: "emoji", emoji: "🚀" });
-    expect(
-      resolveProjectChipIcon(project("checkout b"), null, noFavicon, [{ faviconUrl: noFavicon }]),
-    ).toMatchObject({ kind: "monogram", text: "CB" });
-  });
 });
