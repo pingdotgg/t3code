@@ -715,6 +715,27 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
+  // regression: #57783 a gpg-agent a signed commit started was killed with the CLI's jobs
+  it.effect("spares a per-user gpg-agent that a marked macOS job started", () =>
+    Effect.gen(function* () {
+      const marker = "T3CODE_CLAUDE_CLI=cli-test-id";
+      const rows = [processRow(8100, 1, 10), processRow(8200, 1, 10)];
+      const psEnvOutput = [
+        ` 8100 gpg-agent --homedir /Users/me/.gnupg --use-standard-socket --daemon ${marker}`,
+        ` 8200 /usr/local/bin/node server.js ${marker}`,
+      ].join("\n");
+      const selected = yield* selectMarkedMacOsDescendants(rows, psEnvOutput, marker, () =>
+        Effect.succeed(
+          [" 8100 /opt/homebrew/bin/gpg-agent", " 8200 /usr/local/bin/node"].join("\n"),
+        ),
+      );
+      assert.deepStrictEqual(
+        selected.map((row) => row.pid),
+        [8200],
+      );
+    }),
+  );
+
   const rootRefusal =
     "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 
