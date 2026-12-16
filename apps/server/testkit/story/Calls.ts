@@ -28,7 +28,7 @@ export type CallMatcher<Name extends ProviderOpName> = Matcher<
 
 export type CallOutcome<Name extends ProviderOpName> = (
   view: CallView<Name>,
-) => Exit.Exit<CallReply<Name> | undefined, ProviderAdapter.ProviderAdapterV2Error>;
+) => Exit.Exit<CallReply<Name> | undefined, ProviderAdapter.ProviderAdapterError>;
 
 export interface PendingCallOf<Name extends ProviderOpName> {
   readonly seq: number;
@@ -36,7 +36,7 @@ export interface PendingCallOf<Name extends ProviderOpName> {
   readonly view: CallView<Name>;
   readonly deferred: Deferred.Deferred<
     CallReply<Name> | undefined,
-    ProviderAdapter.ProviderAdapterV2Error
+    ProviderAdapter.ProviderAdapterError
   >;
   checked: boolean;
   tag: string | undefined;
@@ -60,6 +60,7 @@ export const make = (quiescence: QuiescenceTracker) => {
   let seq = 0;
   const buckets: Buckets = {
     openSession: [],
+    ensureThread: [],
     resumeThread: [],
     resumeTurn: [],
     startTurn: [],
@@ -92,7 +93,7 @@ export const make = (quiescence: QuiescenceTracker) => {
       view,
       deferred: yield* Deferred.make<
         CallReply<Name> | undefined,
-        ProviderAdapter.ProviderAdapterV2Error
+        ProviderAdapter.ProviderAdapterError
       >(),
       checked: false,
       tag: undefined,

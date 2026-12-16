@@ -238,6 +238,22 @@ describe("handoff budget", () => {
       candidates
         .filter((m) => m.kind === "user_message" || m.kind === "assistant_message")
         .map((m) => m.itemId);
+    it("reserves the latest user slot for an instruction before a usage-limit resume", () => {
+      const instruction = user(2, "Keep the public API unchanged.\n" + "x".repeat(1_000));
+      const resume = { ...user(203, "Continue where you left off."), usageLimitResume: true };
+      const candidates = [
+        user(1, "Review the export"),
+        instruction,
+        ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(400))),
+        resume,
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-203", budget });
+      assert.isAbove(selected.omittedItems, 0);
+      assert.include(selected.messages, instruction);
+      assert.include(selected.messages, resume);
+      assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+    });
+
     it("keeps the last file change when a later command and conversation fill the budget", () => {
       const paths = Array.from({ length: 24 }, (_, i) => `src/file${i}.ts`);
       const edit: OrchestrationV2HistoricalMessage = {
@@ -523,7 +539,7 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 16_000,
         alreadyDeliveredItemIds: new Set<string>(),
-        inject: (value: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
+        inject: (value: ProviderAdapter.ProviderAdapterHistoricalContext) =>
           Effect.sync(() => {
             history.push(...historyResponseItems(value.messages, value.context));
             return true;
