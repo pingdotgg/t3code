@@ -1,12 +1,13 @@
 import * as Schema from "effect/Schema";
 import { getMessages, msg } from "gt-react";
+import { isElectron } from "~/env";
 import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import { toastManager } from "../ui/toast";
 
 // System output can include private calls. Permission belongs to this device only.
 const key = "t3code.minimapSystemAudio";
 export function useMinimapAudioSync() {
-  return useLocalStorage(key, false, Schema.Boolean);
+  return useLocalStorage(key, isElectron, Schema.Boolean);
 }
 
 // The main window, linked threads and pop-outs share one renderer and one audio stream.
@@ -108,7 +109,7 @@ export function setMinimapAudioActive(rail: HTMLElement, active: boolean) {
     if (signal.aborted) return;
     // Don't keep requesting a denied permission every time the window gains focus.
     controller.abort();
-    writeLocalStorageValue(key, false, false, Schema.Boolean);
+    writeLocalStorageValue(key, false, isElectron, Schema.Boolean);
     toastManager.add({
       type: "error",
       title: (await getMessages())(
@@ -116,7 +117,8 @@ export function setMinimapAudioActive(rail: HTMLElement, active: boolean) {
       ),
     });
   };
-  const timeout = setTimeout(() => void fail(), 30000);
+  // macOS can wait nearly a minute for the first system audio permission.
+  const timeout = setTimeout(() => void fail(), 65_000);
   signal.addEventListener(
     "abort",
     () => {
