@@ -10,6 +10,7 @@ import {
   TERMINAL_PALETTES,
   terminalOutputCollapseRedraws,
   terminalOutputPlainText,
+  terminalOutputReplayLineEdits,
   terminalOutputResumeText,
   terminalOutputSpans,
   type TerminalOutputState,
@@ -46,10 +47,34 @@ describe("appendTerminalOutput", () => {
     expect(feed(frames).text).toBe("layer a: done\nlayer b: done\n");
   });
 
+  it("inserts cells without overwriting the rest of command output", () => {
+    expect(feed(["task: ready\r\u001b[6C\u001b[2@✓ "]).text).toBe("task: ✓ ready");
+    expect(feed(["abcd\r\u001b[2C\u001b[@X"]).text).toBe("abXcd");
+  });
+
+  it("erases only the requested columns without moving the cursor", () => {
+    expect(feed(["22 errors | done\rOK\u001b[7", "X!"]).text).toBe("OK!       | done");
+  });
+
+  it("moves to an absolute row without changing the column", () => {
+    expect(feed(["first\nabcd\nXY\u001b[2d!"]).text).toBe("first\nab!d\nXY");
+  });
+
   it("treats CRLF as one newline even when the pair is split across chunks", () => {
     const state = feed(["one\r", "\ntwo\r\n"]);
     expect(state.text).toBe("one\ntwo\n");
     expect(state.pending).toBe("");
+  });
+
+  it("places the cursor by display width after Unicode and CRLF output", () => {
+    const state = feed(["进度\r\n完成", "\u001b[2Dx"]);
+    expect(state.text).toBe("进度\n完x ");
+    expect(state.text).toBe(feed([..."进度\r\n完成", "\u001b[2Dx"]).text);
+  });
+
+  it("moves to the next line on vertical tab and form feed, also inside a CSI", () => {
+    expect(feed(["one\u000btwo\u000cthree"]).text).toBe("one\ntwo\nthree");
+    expect(feed(["a\u001b[3\u000c1mb"]).text).toBe("a\n\u001b[0;31mb\u001b[0m");
   });
 
   it("holds an escape sequence split across chunks until it finishes", () => {
@@ -145,6 +170,16 @@ describe("appendTerminalOutput under adversarial output", () => {
     }
     expect(feed(["abcdef", "\rX"], 3).text).toBe(feed(["abcdef\rX"], 3).text);
     expect(feed(["a\r\u0301", "a"]).text).toBe("\u0301a");
+  });
+
+  it("keeps a combining mark that ends exactly where an overwrite starts", () => {
+    expect(feed(["ab\u0301cd\u001b[3GX"]).text).toBe("ab\u0301Xd");
+  });
+
+  it("moves back one tab stop per backtab count, as saved output does", () => {
+    const line = "0123456789abcdefghij\u001b[ZX\u001b[2ZY\u001b[9ZZ";
+    expect(feed([line]).text).toBe("Z1234567Y9abcdefXhij");
+    expect(feed([line]).text).toBe(terminalOutputReplayLineEdits(line));
   });
 });
 
