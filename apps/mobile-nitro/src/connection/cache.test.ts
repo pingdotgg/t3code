@@ -3,6 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { createNitroHtmlRenderCacheStore, htmlRenderDocumentPath } from "./htmlRenderCache.ts";
 import { createEnvironmentQueryStore, hashQueryKey } from "./queryCache.ts";
 
 describe("createEnvironmentQueryStore", () => {
@@ -69,4 +70,79 @@ describe("createEnvironmentQueryStore", () => {
       expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
     }),
   );
+});
+
+describe("createNitroHtmlRenderCacheStore", () => {
+  const envA = EnvironmentId.make("env-a");
+  const envB = EnvironmentId.make("env-b");
+  const validHtml =
+    '<!doctype html><html><head><style id="t3-theme"></style></head><body>ok</body></html>';
+
+  it("persists across reopen, evicts LRU files on cap, and clears per environment", async () => {
+    const files = new Map<string, string>();
+    let now = 1_000;
+    const makeBackend = () => ({
+      readFile: async (path: string) => files.get(path),
+      writeFile: async (path: string, contents: string) => {
+        files.set(path, contents);
+      },
+      removeFiles: async (path: string) => {
+        for (const key of files.keys()) {
+          if (key === path || key.startsWith(`${path}/`)) {
+            files.delete(key);
+          }
+        }
+      },
+      load: async (url: string) => ({
+        html: `${validHtml}<!--${url}-->`,
+        bytes: validHtml.length + url.length + 7,
+      }),
+      now: () => now,
+      maxEntriesPerEnvironment: 2,
+      maxBytesPerEnvironment: 300,
+    });
+
+    const first = createNitroHtmlRenderCacheStore(makeBackend());
+    const firstHtml = await first.cache.cacheFromUrl(
+      { environmentId: envA, attachmentId: "att-1" },
+      "https://a.test/1",
+    );
+    await first.cache.flush();
+    expect(firstHtml).toBe(`${validHtml}<!--https://a.test/1-->`);
+
+    const reopened = createNitroHtmlRenderCacheStore(makeBackend());
+    expect(await reopened.cache.get({ environmentId: envA, attachmentId: "att-1" })).toBe(
+      firstHtml,
+    );
+
+    now += 100;
+    await reopened.cache.cacheFromUrl(
+      { environmentId: envA, attachmentId: "att-2" },
+      "https://a.test/2",
+    );
+    await reopened.cache.flush();
+    now += 100;
+    await reopened.cache.cacheFromUrl(
+      { environmentId: envA, attachmentId: "att-3" },
+      "https://a.test/3",
+    );
+    await reopened.cache.flush();
+
+    expect(files.has(htmlRenderDocumentPath(envA, "att-1"))).toBe(false);
+    expect(files.has(htmlRenderDocumentPath(envA, "att-2"))).toBe(true);
+    expect(files.has(htmlRenderDocumentPath(envA, "att-3"))).toBe(true);
+
+    await reopened.cache.cacheFromUrl(
+      { environmentId: envB, attachmentId: "att-b" },
+      "https://b.test/1",
+    );
+    await reopened.cache.flush();
+    await reopened.clearEnvironment(envA);
+
+    expect(await reopened.cache.get({ environmentId: envA, attachmentId: "att-2" })).toBeNull();
+    expect(await reopened.cache.get({ environmentId: envB, attachmentId: "att-b" })).toBe(
+      `${validHtml}<!--https://b.test/1-->`,
+    );
+    void now;
+  });
 });

@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { EMPTY_HTML_RENDER_DOCUMENT_ATOM } from "@t3tools/client-runtime/state/assets";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
@@ -6,12 +8,13 @@ import {
   htmlRenderFrameHeight,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
+import { Atom } from "effect/reactivity";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
-import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
+import { htmlRenderBlobUrlAtom, htmlRenderDocumentAtom } from "~/assets/htmlRenderUrls";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
@@ -22,6 +25,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
 const MAX_MEASURED_CONTENT_HEIGHTS = 200;
+const EMPTY_BLOB_URL_ATOM = Atom.make<string | null>(null);
 
 // The height each render's page last reported, so a remounted frame opens at it before its page loads.
 const measuredContentHeights = new Map<string, number>();
@@ -63,20 +67,53 @@ export function HtmlRenderFrame(props: {
     mimeType: "text/html",
     disposition: "inline" as const,
   };
-  // The frame keeps the first URL it loads, so later mints do not reload the page.
-  const [loaded, setLoaded] = useState<{ src: string; expiresAt: number } | null>(null);
-  const assetUrl = useLongLivedAssetUrl(loaded === null ? props.environmentId : null, resource);
-  if (loaded === null && assetUrl._tag === "Success") {
-    setLoaded({ src: assetUrl.url, expiresAt: assetUrl.expiresAt });
+  // Keep the first remote URL it loads, so later mints do not reload the page.
+  const [loadedRemote, setLoadedRemote] = useState<{ src: string; expiresAt: number } | null>(null);
+  const doc = useAtomValue(
+    loadedRemote === null
+      ? htmlRenderDocumentAtom({ environmentId: props.environmentId, attachmentId, title })
+      : EMPTY_HTML_RENDER_DOCUMENT_ATOM,
+  );
+  if (loadedRemote === null && doc._tag === "Remote") {
+    setLoadedRemote({ src: doc.url, expiresAt: doc.expiresAt });
   }
-  const src = loaded?.src ?? null;
-  const failed = loaded === null && assetUrl._tag === "Failure";
+  const isCached = doc._tag === "Cached";
+  const cachedSrc = useAtomValue(
+    isCached
+      ? htmlRenderBlobUrlAtom({
+          environmentId: props.environmentId,
+          attachmentId,
+          title,
+          fullscreen: false,
+        })
+      : EMPTY_BLOB_URL_ATOM,
+  );
+  const src = cachedSrc ?? loadedRemote?.src ?? null;
+  const failed = src === null && doc._tag === "Failure";
   const refresh = useAssetUrlRefresh(props.environmentId, resource);
-  const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
+  const [expandedState, setExpandedState] = useState<
+    { readonly kind: "cached" } | { readonly kind: "remote"; readonly src: string } | null
+  >(null);
+  const expandedCachedSrc = useAtomValue(
+    expandedState?.kind === "cached"
+      ? htmlRenderBlobUrlAtom({
+          environmentId: props.environmentId,
+          attachmentId,
+          title,
+          fullscreen: true,
+        })
+      : EMPTY_BLOB_URL_ATOM,
+  );
+  const expandedSrc =
+    expandedState?.kind === "cached"
+      ? expandedCachedSrc
+      : expandedState?.kind === "remote"
+        ? expandedState.src
+        : null;
   const { onFullscreenChange } = props;
   // Tied to the viewer's lifetime: unmounting while expanded must still release
   // the timeline's follow pin, which a close handler alone never reaches.
-  const expanded = expandedSrc !== null;
+  const expanded = expandedState !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the parent's fullscreen pin while expanded and releases it on collapse or unmount
   useEffect(() => {
     if (!expanded) return;
@@ -108,14 +145,18 @@ export function HtmlRenderFrame(props: {
                   size="icon-xs"
                   variant="glass"
                   onClick={async () => {
+                    if (isCached) {
+                      setExpandedState({ kind: "cached" });
+                      return;
+                    }
                     const url =
-                      loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
-                        ? src
+                      loadedRemote !== null && loadedRemote.expiresAt - Date.now() > MIN_URL_LIFE_MS
+                        ? loadedRemote.src
                         : await refresh().catch(() => null);
                     if (url !== null) {
                       const fullscreenUrl = new URL(url, window.location.href);
                       fullscreenUrl.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
-                      setExpandedSrc(fullscreenUrl.href);
+                      setExpandedState({ kind: "remote", src: fullscreenUrl.href });
                     } else
                       toastManager.add({
                         type: "error",
@@ -140,7 +181,7 @@ export function HtmlRenderFrame(props: {
               src={expandedSrc}
               htmlRender={props.htmlRender}
               threadRef={props.threadRef}
-              onClose={() => setExpandedSrc(null)}
+              onClose={() => setExpandedState(null)}
             />
           ) : null}
         </>

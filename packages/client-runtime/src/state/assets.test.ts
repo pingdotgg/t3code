@@ -29,10 +29,14 @@ import type * as RpcSession from "../rpc/session.ts";
 import {
   ASSET_URL_MAX_IN_FLIGHT,
   createAssetEnvironmentAtoms,
+  createHtmlRenderDocumentAtomFamily,
+  type HtmlRenderDocumentState,
   makeRevisionedAssetUrlFamily,
   isAssetUrlRefused,
   retainShownAssetUrl,
 } from "./assets.ts";
+import { createHtmlRenderCache, type HtmlRenderCacheStorage } from "../htmlRenderCache.ts";
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 
 /**
  * Environments whose `assets.createUrl` never answers until the test releases a call.
@@ -445,4 +449,192 @@ describe("retainShownAssetUrl", () => {
     ).toBeNull();
     expect(retainShownAssetUrl(shown, "other", { _tag: "Loading" }, false)).toBeNull();
   });
+});
+
+describe("createHtmlRenderDocumentAtomFamily", () => {
+  const htmlEnv = EnvironmentId.make("html-env");
+  const validHtml =
+    '<!doctype html><html><head><style id="t3-theme"></style></head><body>ok</body></html>';
+
+  it.effect("serves cached HTML offline without calling createUrl", () =>
+    Effect.gen(function* () {
+      let createUrlReads = 0;
+      const stored = new Map<string, string>([[`${htmlEnv}:att-cached`, validHtml]]);
+      const storage: HtmlRenderCacheStorage = {
+        get: async ({ environmentId, attachmentId }) =>
+          stored.get(`${environmentId}:${attachmentId}`) ?? null,
+        put: async ({ environmentId, attachmentId }, html) => {
+          stored.set(`${environmentId}:${attachmentId}`, html);
+        },
+        clearEnvironment: async () => {},
+      };
+      const cache = createHtmlRenderCache({
+        storage,
+        load: async () => ({ html: validHtml, bytes: validHtml.length }),
+      });
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      const createUrl = () =>
+        Atom.make(() => {
+          createUrlReads += 1;
+          return AsyncResult.failure<AssetCreateUrlResult, string>(Cause.fail("offline"));
+        });
+      const docs = createHtmlRenderDocumentAtomFamily({
+        cache,
+        createUrl,
+        preparedConnection: () => Atom.make(Option.none()),
+        connectionPhase: () => Atom.make<EnvironmentConnectionPhase>("offline"),
+      });
+      const atom = docs({ environmentId: htmlEnv, attachmentId: "att-cached", title: "Dashboard" });
+      const updates = yield* Queue.unbounded<HtmlRenderDocumentState>();
+      const release = registry.mount(atom);
+      const stop = registry.subscribe(atom, (value) => Queue.offerUnsafe(updates, value), {
+        immediate: true,
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          stop();
+          release();
+        }),
+      );
+      const resolved = yield* Queue.take(updates).pipe(
+        Effect.repeat({ until: (value) => value._tag === "Cached" }),
+      );
+      expect(resolved).toEqual({ _tag: "Cached", html: validHtml });
+      expect(createUrlReads).toBe(0);
+    }),
+  );
+
+  it.effect(
+    "fetches and pins Cached state on miss, and falls back to Remote when uncacheable",
+    () =>
+      Effect.gen(function* () {
+        const storageMap = new Map<string, string>();
+        const storage: HtmlRenderCacheStorage = {
+          get: async ({ environmentId, attachmentId }) =>
+            storageMap.get(`${environmentId}:${attachmentId}`) ?? null,
+          put: async ({ environmentId, attachmentId }, html) => {
+            storageMap.set(`${environmentId}:${attachmentId}`, html);
+          },
+          clearEnvironment: async () => {},
+        };
+        let loadResult: { readonly html: string; readonly bytes: number } | null = {
+          html: validHtml,
+          bytes: validHtml.length,
+        };
+        const cache = createHtmlRenderCache({
+          storage,
+          load: async () => loadResult,
+        });
+        const phaseAtom = Atom.make<EnvironmentConnectionPhase>("connected").pipe(Atom.keepAlive);
+        const preparedAtom = Atom.make(Option.some({ httpBaseUrl: "https://sandbox.test" })).pipe(
+          Atom.keepAlive,
+        );
+        const urlAtom = Atom.make<AsyncResult.AsyncResult<AssetCreateUrlResult, string>>(
+          AsyncResult.success({
+            relativeUrl: "/api/assets/tok/Chart.html",
+            expiresAt: 123_456,
+          }),
+        ).pipe(Atom.keepAlive);
+        const docs = createHtmlRenderDocumentAtomFamily({
+          cache,
+          createUrl: () => urlAtom,
+          preparedConnection: () => preparedAtom,
+          connectionPhase: () => phaseAtom,
+        });
+        const registry = AtomRegistry.make();
+        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+
+        const cachedAtom = docs({
+          environmentId: htmlEnv,
+          attachmentId: "att-miss",
+          title: "Chart",
+        });
+        const cachedUpdates = yield* Queue.unbounded<HtmlRenderDocumentState>();
+        const release = registry.mount(cachedAtom);
+        const stopSub = registry.subscribe(
+          cachedAtom,
+          (value) => Queue.offerUnsafe(cachedUpdates, value),
+          {
+            immediate: true,
+          },
+        );
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            stopSub();
+            release();
+          }),
+        );
+        const state = yield* Queue.take(cachedUpdates).pipe(
+          Effect.repeat({ until: (value) => value._tag === "Cached" }),
+        );
+        expect(state).toEqual({ _tag: "Cached", html: validHtml });
+
+        // Disconnecting or failing createUrl afterwards keeps the mounted Cached state.
+        registry.set(phaseAtom, "offline");
+        registry.set(preparedAtom, Option.none());
+        registry.set(urlAtom, AsyncResult.failure(Cause.fail("offline")));
+        expect(registry.get(cachedAtom)).toEqual({ _tag: "Cached", html: validHtml });
+
+        // Uncacheable miss falls back to Remote, and offline uncached miss returns Failure.
+        registry.set(phaseAtom, "connected");
+        registry.set(preparedAtom, Option.some({ httpBaseUrl: "https://sandbox.test" }));
+        registry.set(
+          urlAtom,
+          AsyncResult.success<AssetCreateUrlResult, string>({
+            relativeUrl: "/api/assets/tok/Big.html",
+            expiresAt: 999_000,
+          }),
+        );
+        loadResult = null;
+        const bigAtom = docs({ environmentId: htmlEnv, attachmentId: "att-big", title: "Big" });
+        const bigUpdates = yield* Queue.unbounded<HtmlRenderDocumentState>();
+        const releaseBig = registry.mount(bigAtom);
+        const stopBig = registry.subscribe(
+          bigAtom,
+          (value) => Queue.offerUnsafe(bigUpdates, value),
+          {
+            immediate: true,
+          },
+        );
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            stopBig();
+            releaseBig();
+          }),
+        );
+        const bigState = yield* Queue.take(bigUpdates).pipe(
+          Effect.repeat({ until: (value) => value._tag === "Remote" }),
+        );
+        expect(bigState).toEqual({
+          _tag: "Remote",
+          url: "https://sandbox.test/api/assets/tok/Big.html",
+          expiresAt: 999_000,
+        });
+
+        registry.set(phaseAtom, "offline");
+        const offlineAtom = docs({
+          environmentId: htmlEnv,
+          attachmentId: "att-offline",
+          title: "Offline",
+        });
+        const offlineUpdates = yield* Queue.unbounded<HtmlRenderDocumentState>();
+        const releaseOffline = registry.mount(offlineAtom);
+        const stopOffline = registry.subscribe(
+          offlineAtom,
+          (value) => Queue.offerUnsafe(offlineUpdates, value),
+          { immediate: true },
+        );
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            stopOffline();
+            releaseOffline();
+          }),
+        );
+        const offlineState = yield* Queue.take(offlineUpdates).pipe(
+          Effect.repeat({ until: (value) => value._tag === "Failure" }),
+        );
+        expect(offlineState).toEqual({ _tag: "Failure" });
+      }),
+  );
 });

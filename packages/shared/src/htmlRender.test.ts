@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  applyHtmlRenderTheme,
   htmlRenderFrameHeight,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
@@ -167,5 +168,34 @@ describe("htmlRenderFromToolItem", () => {
     ] as const) {
       expect(htmlRenderFromToolItem({ toolName, output })).toEqual(reference);
     }
+  });
+});
+
+describe("applyHtmlRenderTheme", () => {
+  it("replaces the bootstrap theme sheet and strips unsafe characters", () => {
+    const bootstrapped = injectHtmlRenderBootstrap("<!doctype html><html><body>hi</body></html>");
+    const themed = applyHtmlRenderTheme(bootstrapped, {
+      appearance: "light",
+      variables: {
+        "--background": "#ffffff;}</style><script>alert(1)</script>",
+        "--foreground": "#111111",
+        "bad-key": "ignored",
+      },
+    });
+    expect(themed).toContain('<style id="t3-theme">:root{color-scheme:light;');
+    expect(themed).toContain("--background:#ffffff/stylescriptalert(1)/script;");
+    expect(themed).toContain("--foreground:#111111;");
+    expect(themed).not.toContain("bad-key");
+    expect(themed).not.toContain("<script>alert(1)</script>");
+  });
+
+  it("leaves HTML without the bootstrap theme element unchanged", () => {
+    const plain = "<!doctype html><html><body>hi</body></html>";
+    expect(
+      applyHtmlRenderTheme(plain, {
+        appearance: "dark",
+        variables: { "--background": "#000000" },
+      }),
+    ).toBe(plain);
   });
 });

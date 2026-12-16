@@ -1,4 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  HTML_RENDER_CACHE_MAX_BYTES,
+  HTML_RENDER_CACHE_MAX_ENTRIES,
+  HTML_RENDER_CACHE_MAX_ENTRY_BYTES,
+} from "@t3tools/client-runtime/html-render-cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -17,6 +22,7 @@ export const ClientCacheKind = Schema.Literals([
   "vcs-refs",
   "project-favicon",
   "pull-request",
+  "html-render",
 ]);
 export type ClientCacheKind = typeof ClientCacheKind.Type;
 
@@ -249,6 +255,11 @@ const makeLazy = Effect.gen(function* () {
               new TextEncoder().encode(payload).length > 4 * 1024 * 1024
             )
               return;
+            if (
+              kind === "html-render" &&
+              new TextEncoder().encode(payload).length > HTML_RENDER_CACHE_MAX_ENTRY_BYTES
+            )
+              return;
             const save = async (transaction: SQLiteDatabase) => {
               await transaction.runAsync(
                 `INSERT INTO client_cache
@@ -282,6 +293,23 @@ const makeLazy = Effect.gen(function* () {
                   environmentId,
                   environmentId,
                   Date.now() - 30 * 24 * 60 * 60_000,
+                );
+              } else if (kind === "html-render") {
+                await transaction.runAsync(
+                  `DELETE FROM client_cache
+                 WHERE kind = 'html-render'
+                   AND (environment_id, cache_key) IN (
+                     SELECT environment_id, cache_key FROM (
+                       SELECT environment_id, cache_key,
+                         ROW_NUMBER() OVER (ORDER BY updated_at DESC, environment_id, cache_key) AS position,
+                         SUM(octet_length(payload)) OVER (
+                           ORDER BY updated_at DESC, environment_id, cache_key
+                         ) AS total_bytes
+                       FROM client_cache WHERE kind = 'html-render'
+                     ) WHERE position > ? OR total_bytes > ?
+                   )`,
+                  HTML_RENDER_CACHE_MAX_ENTRIES,
+                  HTML_RENDER_CACHE_MAX_BYTES,
                 );
               }
             };

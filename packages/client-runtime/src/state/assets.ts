@@ -25,6 +25,7 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { request } from "../rpc/client.ts";
+import { htmlRenderAssetResource, type HtmlRenderCache } from "../htmlRenderCache.ts";
 import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFaviconCache.ts";
 import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
 
@@ -347,6 +348,128 @@ export function createAssetEnvironmentAtoms<R, E>(
       readonly resources: ReadonlyArray<AssetResource>;
     }) => createUrlsFamily(JSON.stringify([target.environmentId, target.resources])),
   };
+}
+
+export type HtmlRenderDocumentState =
+  | { readonly _tag: "Loading" }
+  | { readonly _tag: "Cached"; readonly html: string }
+  | { readonly _tag: "Remote"; readonly url: string; readonly expiresAt: number }
+  | { readonly _tag: "Failure" };
+
+export const EMPTY_HTML_RENDER_DOCUMENT_ATOM = Atom.make<HtmlRenderDocumentState>({
+  _tag: "Loading",
+}).pipe(Atom.withLabel("html-render-document:empty"));
+
+export interface HtmlRenderDocumentTarget {
+  readonly environmentId: EnvironmentId;
+  readonly attachmentId: string;
+  readonly title: string;
+}
+
+const DISCONNECTED_HTML_RENDER_PHASES: ReadonlySet<EnvironmentConnectionPhase> = new Set([
+  "offline",
+  "reconnecting",
+  "error",
+  "unsupported",
+]);
+
+/**
+ * Resolves an immutable `html_render` attachment from local cache first without dialing or
+ * calling `assets.createUrl`, falling back to fetching & persisting or remote URL once online.
+ */
+export function createHtmlRenderDocumentAtomFamily(input: {
+  readonly cache: HtmlRenderCache;
+  readonly createUrl: (
+    target: AssetUrlTarget,
+  ) => Atom.Atom<AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>>;
+  readonly preparedConnection: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<Option.Option<{ readonly httpBaseUrl: string }>>;
+  readonly connectionPhase?: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<EnvironmentConnectionPhase | undefined>;
+}) {
+  const decodeDocumentKey = Schema.decodeUnknownSync(
+    Schema.Tuple([EnvironmentId, Schema.String, Schema.String]),
+  );
+  const decodeStoredKey = Schema.decodeUnknownSync(Schema.Tuple([EnvironmentId, Schema.String]));
+  const decodeFetchKey = Schema.decodeUnknownSync(
+    Schema.Tuple([EnvironmentId, Schema.String, Schema.String]),
+  );
+
+  const storedAtomFamily = Atom.family((key: string) => {
+    const [environmentId, attachmentId] = decodeStoredKey(JSON.parse(key));
+    return Atom.make(Effect.promise(() => input.cache.get({ environmentId, attachmentId }))).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel("html-render-document:stored"),
+    );
+  });
+
+  const fetchedAtomFamily = Atom.family((key: string) => {
+    const [environmentId, attachmentId, url] = decodeFetchKey(JSON.parse(key));
+    return Atom.make(
+      Effect.promise(() => input.cache.cacheFromUrl({ environmentId, attachmentId }, url)),
+    ).pipe(Atom.setIdleTTL(0), Atom.withLabel("html-render-document:fetched"));
+  });
+
+  const family = Atom.family((key: string) => {
+    const [environmentId, attachmentId, title] = decodeDocumentKey(JSON.parse(key));
+    const target = { environmentId, attachmentId };
+    const storedAtom = storedAtomFamily(JSON.stringify([environmentId, attachmentId]));
+    const urlAtom = input.createUrl({
+      environmentId,
+      input: { resource: htmlRenderAssetResource(attachmentId, title) },
+    });
+    const preparedAtom = input.preparedConnection(environmentId);
+    const phaseAtom = input.connectionPhase?.(environmentId);
+
+    return Atom.make((get): HtmlRenderDocumentState => {
+      const previous = Option.getOrNull(get.self<HtmlRenderDocumentState>());
+      if (previous?._tag === "Cached") return previous;
+
+      const peeked = input.cache.peek(target);
+      if (peeked !== null) return { _tag: "Cached", html: peeked };
+
+      const stored = get(storedAtom);
+      if (AsyncResult.isInitial(stored)) return { _tag: "Loading" };
+      if (stored._tag === "Success" && stored.value !== null) {
+        return { _tag: "Cached", html: stored.value };
+      }
+
+      if (phaseAtom !== undefined) {
+        const phase = get(phaseAtom);
+        if (phase !== undefined && DISCONNECTED_HTML_RENDER_PHASES.has(phase)) {
+          return { _tag: "Failure" };
+        }
+      }
+
+      const urlResult = get(urlAtom);
+      const connection = get(preparedAtom);
+      const assetState = assetUrlStateFromResult(
+        urlResult,
+        Option.isSome(connection) ? connection.value.httpBaseUrl : null,
+      );
+      if (assetState._tag === "Loading") return { _tag: "Loading" };
+      if (assetState._tag === "Failure") {
+        return urlResult.waiting ? { _tag: "Loading" } : { _tag: "Failure" };
+      }
+
+      const fetched = get(
+        fetchedAtomFamily(JSON.stringify([environmentId, attachmentId, assetState.url])),
+      );
+      if (AsyncResult.isInitial(fetched)) return { _tag: "Loading" };
+      if (fetched._tag === "Success" && fetched.value !== null) {
+        return { _tag: "Cached", html: fetched.value };
+      }
+      return { _tag: "Remote", url: assetState.url, expiresAt: assetState.expiresAt };
+    }).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`html-render-document:${environmentId}:${attachmentId}`),
+    );
+  });
+
+  return (target: HtmlRenderDocumentTarget) =>
+    family(JSON.stringify([target.environmentId, target.attachmentId, target.title]));
 }
 
 /**

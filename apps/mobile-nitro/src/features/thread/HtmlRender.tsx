@@ -1,5 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
+import { EMPTY_HTML_RENDER_DOCUMENT_ATOM } from "@t3tools/client-runtime/state/assets";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
+  applyHtmlRenderTheme,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
@@ -14,7 +17,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { refreshAssetUrl, useAssetUrlState } from "../../state/assets.ts";
+import { htmlRenderDocumentAtom, refreshAssetUrl } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -70,19 +73,30 @@ function htmlRenderResource(attachmentId: string, title: string) {
  * An agent's HTML render: only its own document may load in the top frame, and links it opens go
  * to Safari. Theme changes reach the loaded page as host-context messages.
  */
-function HtmlRenderFrame(props: {
-  readonly uri: string;
-  readonly nested: boolean;
-  readonly onLoadError?: () => void;
-}) {
+function HtmlRenderFrame(
+  props: (
+    | { readonly uri: string; readonly html?: undefined }
+    | { readonly html: string; readonly uri?: undefined }
+  ) & {
+    readonly nested: boolean;
+    readonly onLoadError?: () => void;
+  },
+) {
   const theme = useHtmlRenderTheme();
   const [initialTheme] = useState(theme);
+  const [initialHtml] = useState(() =>
+    props.html !== undefined ? applyHtmlRenderTheme(props.html, initialTheme) : null,
+  );
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
   const crashes = useRef(0);
   const post = useRef<PostToPage | null>(null);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
+  const source =
+    initialHtml !== null
+      ? { html: initialHtml }
+      : { url: props.uri + htmlRenderThemeFragment(initialTheme) };
   useEffect(() => {
     if (shownTheme.current === null || shownTheme.current === theme) return;
     shownTheme.current = theme;
@@ -110,7 +124,8 @@ function HtmlRenderFrame(props: {
     >
       <WebView
         key={generation}
-        source={{ url: props.uri + htmlRenderThemeFragment(initialTheme) }}
+        source={source}
+        {...(initialHtml !== null ? { allowedURLs: ["about:blank"] } : {})}
         layout={{ flex: 1 }}
         opensLinksExternally
         nested={props.nested}
@@ -153,6 +168,10 @@ function HtmlRenderFrame(props: {
   );
 }
 
+type LockedHtmlRenderDocument =
+  | { readonly kind: "html"; readonly html: string }
+  | { readonly kind: "uri"; readonly uri: string };
+
 /** apps/mobile's ThreadHtmlRender: the page at its measured height, with a full-screen button. */
 export function TimelineHtmlRender(props: {
   readonly environmentId: EnvironmentId;
@@ -166,10 +185,17 @@ export function TimelineHtmlRender(props: {
   const { attachmentId, title } = props.render;
   const height = htmlRenderFrameHeight(props.render, width);
   const resource = htmlRenderResource(attachmentId, title);
-  const asset = useAssetUrlState(props.environmentId, resource);
-  // Signed URLs are re-minted periodically; following them would reload the page.
-  const [uri, setUri] = useState<string | null>(null);
-  if (uri === null && asset._tag === "Success") setUri(asset.url);
+  // Signed URLs and cached HTML stay locked once loaded so renewals or sleep do not reload the view.
+  const [locked, setLocked] = useState<LockedHtmlRenderDocument | null>(null);
+  const doc = useAtomValue(
+    locked === null
+      ? htmlRenderDocumentAtom({ environmentId: props.environmentId, attachmentId, title })
+      : EMPTY_HTML_RENDER_DOCUMENT_ATOM,
+  );
+  if (locked === null) {
+    if (doc._tag === "Cached") setLocked({ kind: "html", html: doc.html });
+    else if (doc._tag === "Remote") setLocked({ kind: "uri", uri: doc.url });
+  }
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);
@@ -181,11 +207,11 @@ export function TimelineHtmlRender(props: {
     retried.current = true;
     void refreshAssetUrl(props.environmentId, resource).then((next) => {
       if (next === null) setFailed(true);
-      else if (next !== uri) setUri(next);
+      else if (locked?.kind !== "uri" || next !== locked.uri) setLocked({ kind: "uri", uri: next });
       else setAttempt((value) => value + 1);
     });
   };
-  const showing = uri !== null && !failed;
+  const showing = locked !== null && !failed;
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, marginBottom: ROW_BOTTOM_MARGIN }}>
       <View
@@ -225,20 +251,29 @@ export function TimelineHtmlRender(props: {
       </View>
       <View layout={{ height }}>
         {showing ? (
-          <HtmlRenderFrame
-            key={`${uri}:${attempt}`}
-            uri={uri}
-            nested
-            onLoadError={handleLoadError}
-          />
-        ) : failed || asset._tag === "Failure" ? (
+          locked.kind === "html" ? (
+            <HtmlRenderFrame
+              key={`cached:${attachmentId}:${attempt}`}
+              html={locked.html}
+              nested
+              onLoadError={handleLoadError}
+            />
+          ) : (
+            <HtmlRenderFrame
+              key={`${locked.uri}:${attempt}`}
+              uri={locked.uri}
+              nested
+              onLoadError={handleLoadError}
+            />
+          )
+        ) : failed || (locked === null && doc._tag === "Failure") ? (
           <Pressable
             onPress={() => {
               retried.current = false;
               setFailed(false);
-              if (uri === null) {
+              if (locked === null) {
                 void refreshAssetUrl(props.environmentId, resource).then(
-                  (next) => next !== null && setUri(next),
+                  (next) => next !== null && setLocked({ kind: "uri", uri: next }),
                 );
               }
             }}
@@ -263,16 +298,30 @@ export function HtmlRenderScreen() {
   const theme = useTheme();
   const m = useMessages();
   const params = useRoute().params as DetailRoutes["HtmlRender"];
-  const resource = htmlRenderResource(params.attachmentId, params.title);
-  const asset = useAssetUrlState(params.environmentId, resource);
-  const [uri, setUri] = useState<string | null>(null);
-  if (uri === null && asset._tag === "Success") setUri(asset.url);
+  const [locked, setLocked] = useState<LockedHtmlRenderDocument | null>(null);
+  const doc = useAtomValue(
+    locked === null
+      ? htmlRenderDocumentAtom({
+          environmentId: params.environmentId,
+          attachmentId: params.attachmentId,
+          title: params.title,
+        })
+      : EMPTY_HTML_RENDER_DOCUMENT_ATOM,
+  );
+  if (locked === null) {
+    if (doc._tag === "Cached") setLocked({ kind: "html", html: doc.html });
+    else if (doc._tag === "Remote") setLocked({ kind: "uri", uri: doc.url });
+  }
   const [failed, setFailed] = useState(false);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      {uri !== null && !failed ? (
-        <HtmlRenderFrame uri={uri} nested={false} onLoadError={() => setFailed(true)} />
-      ) : failed || asset._tag === "Failure" ? (
+      {locked !== null && !failed ? (
+        locked.kind === "html" ? (
+          <HtmlRenderFrame html={locked.html} nested={false} onLoadError={() => setFailed(true)} />
+        ) : (
+          <HtmlRenderFrame uri={locked.uri} nested={false} onLoadError={() => setFailed(true)} />
+        )
+      ) : failed || (locked === null && doc._tag === "Failure") ? (
         <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
           <Text fontSize={14} color={theme.muted}>
             {m(msg("Page unavailable"))}

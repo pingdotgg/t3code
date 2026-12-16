@@ -35,6 +35,7 @@ import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
+import { htmlRenderCache } from "~/assets/htmlRenderCache";
 import { textDirection } from "~/textDirection";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
@@ -224,6 +225,7 @@ export function AttachmentFilePreview(props: {
   const [saving, setSaving] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const [localUrl, setLocalUrl] = useState<{ file: Blob; url: string } | null>(null);
+  const [cachedFile, setCachedFile] = useState<Blob | null>(null);
   const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
   const [renderedPreferred, setRendered] = useState(true);
   const rendered = renderedPreferred && props.sourceOnly !== true;
@@ -233,9 +235,11 @@ export function AttachmentFilePreview(props: {
   const [contentError, setContentError] = useState<string | null>(null);
   const copyContents = useRef<(() => Promise<string>) | null>(null);
   const authorizedAt = useRef(0);
+  const effectiveFile = props.file ?? cachedFile;
+  const environmentId = props.asset?.environmentId;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates a URL for the local file and revokes it on cleanup
   useEffect(() => {
-    const file = props.file;
+    const file = effectiveFile;
     if (!file) return;
     // oxlint-disable-next-line react/set-state-in-effect -- A new local file clears a failed read of the previous one.
     setError(null);
@@ -257,35 +261,45 @@ export function AttachmentFilePreview(props: {
       setLocalUrl(null);
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must read the local file again.
-  }, [props.file, props.name, revision]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
+  }, [effectiveFile, props.name, revision]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads cached html_render HTML or authorizes a remote attachment URL from the server and ignores the result after cleanup
   useEffect(() => {
     if (props.file) return;
     let cancelled = false;
-    // oxlint-disable-next-line react/set-state-in-effect -- A new preview request clears its previous URL and error.
+    // oxlint-disable-next-line react/set-state-in-effect -- A new preview request clears its previous URL, cached blob, and error.
     setRemoteUrl(null);
+    setCachedFile(null);
     setError(null);
-    void refresh()
-      .then((url) => {
+    void (async () => {
+      if (props.htmlRender === true && attachmentId && environmentId) {
+        const cachedHtml = await htmlRenderCache.get({ environmentId, attachmentId });
         if (cancelled) return;
-        if (!url)
-          throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
-        authorizedAt.current = Date.now();
-        setRemoteUrl(url);
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled)
-          setError(
-            thrownErrorMessage(cause, readMessages()) ??
-              readMessages()(msg("The attachment is unavailable.")),
-          );
-      });
+        if (cachedHtml !== null) {
+          setCachedFile(new Blob([cachedHtml], { type: "text/html;charset=utf-8" }));
+          return;
+        }
+      }
+      const url = await refresh();
+      if (cancelled) return;
+      if (!url) throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
+      if (props.htmlRender === true && attachmentId && environmentId) {
+        void htmlRenderCache.cacheFromUrl({ environmentId, attachmentId }, url);
+      }
+      authorizedAt.current = Date.now();
+      setRemoteUrl(url);
+    })().catch((cause: unknown) => {
+      if (!cancelled)
+        setError(
+          thrownErrorMessage(cause, readMessages()) ??
+            readMessages()(msg("The attachment is unavailable.")),
+        );
+    });
     return () => {
       cancelled = true;
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reauthorize the remote file.
-  }, [props.file, refresh, revision]);
-  const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remoteUrl;
+  }, [props.file, props.htmlRender, attachmentId, environmentId, refresh, revision]);
+  const url = effectiveFile ? (localUrl?.file === effectiveFile ? localUrl.url : null) : remoteUrl;
   const streamsText =
     kind === "text" &&
     (props.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ||
@@ -299,7 +313,7 @@ export function AttachmentFilePreview(props: {
     // oxlint-disable-next-line react/set-state-in-effect -- A new external resource must clear the previous response before loading.
     setContent(null);
     setContentError(null);
-    const file = props.file;
+    const file = effectiveFile;
     void (async () => {
       if (!file && Date.now() - authorizedAt.current > STALE_URL_MS) {
         const target = await refresh();
@@ -331,7 +345,7 @@ export function AttachmentFilePreview(props: {
         );
     });
     return () => controller.abort();
-  }, [url, needsText, streamsText, revision, props.sizeBytes, props.file, refresh]);
+  }, [url, needsText, streamsText, revision, props.sizeBytes, effectiveFile, refresh]);
   const failure = error ?? (needsText ? contentError : null);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
@@ -345,7 +359,7 @@ export function AttachmentFilePreview(props: {
     !((kind === "markdown" || kind === "mermaid") && rendered);
 
   const readFile = async () => {
-    if (props.file) return props.file;
+    if (effectiveFile) return effectiveFile;
     const target = await prepareDownload();
     if (!target) throw new Error(gt`Reconnect to the environment and try again.`);
     const response = await fetch(target);

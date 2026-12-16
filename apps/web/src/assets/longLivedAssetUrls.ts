@@ -65,7 +65,7 @@ export function makeLongLivedAssetUrlFamily(
     family(JSON.stringify([target.environmentId, target.input.resource]));
 }
 
-const longLivedAssetUrl = makeLongLivedAssetUrlFamily(assetEnvironment.createUrl, {
+export const longLivedAssetUrl = makeLongLivedAssetUrlFamily(assetEnvironment.createUrl, {
   minLifeMs: 5 * 60_000,
 });
 

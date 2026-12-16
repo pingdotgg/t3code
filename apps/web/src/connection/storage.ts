@@ -47,6 +47,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
+import { htmlRenderCache } from "../assets/htmlRenderCache";
+import { HtmlRenderCacheService } from "@t3tools/client-runtime/html-render-cache";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 
 const DATABASE_NAME = "t3code:connection-runtime";
@@ -1127,6 +1129,7 @@ export const layer = Layer.effectContext(
         return Effect.all(
           [
             Effect.promise(() => projectFaviconCache.clearEnvironment(environmentId)),
+            Effect.promise(() => htmlRenderCache.clearEnvironment(environmentId)),
             removeDatabaseValue(database, SHELL_STORE_NAME, environmentId),
             removeDatabaseValuesInRange(
               database,
@@ -1187,6 +1190,7 @@ export const layer = Layer.effectContext(
       Context.add(Persistence.EnvironmentCacheStore, cacheStore),
       Context.add(ThreadTriageOutboxStore, browserThreadTriageOutboxStore),
       Context.add(EnvironmentQueryStore, queryStore),
+      Context.add(HtmlRenderCacheService, htmlRenderCache),
     );
   }),
 );

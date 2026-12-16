@@ -7,6 +7,11 @@ const openDatabaseAsync = vi.hoisted(() => vi.fn());
 
 vi.mock("expo-sqlite", () => ({ openDatabaseAsync }));
 
+import {
+  HTML_RENDER_CACHE_MAX_BYTES,
+  HTML_RENDER_CACHE_MAX_ENTRIES,
+  HTML_RENDER_CACHE_MAX_ENTRY_BYTES,
+} from "@t3tools/client-runtime/html-render-cache";
 import * as MobileDatabase from "./mobile-database";
 
 describe("offline pull request cache", () => {
@@ -180,6 +185,79 @@ describe("offline pull request cache", () => {
       expect(withExclusiveTransactionAsync).toHaveBeenCalledTimes(1);
       expect(yield* reopened.loadCache(environmentId, "shell", "snapshot")).toEqual(
         Option.some('{"ok":true}'),
+      );
+      sqlite.close();
+    }),
+  );
+
+  it.effect("stores, prunes by entry count and bytes, and clears html-render caches", () =>
+    Effect.gen(function* () {
+      const sqlite = yield* Effect.promise(sqliteDatabase);
+      const database = yield* MobileDatabase.make;
+      const now = 1_700_000_000_000;
+      using _now = vi.spyOn(Date, "now").mockReturnValue(now);
+
+      // Oversized payload above HTML_RENDER_CACHE_MAX_ENTRY_BYTES is skipped.
+      yield* database.saveCache(
+        environmentId,
+        "html-render",
+        "too-big",
+        1,
+        "x".repeat(HTML_RENDER_CACHE_MAX_ENTRY_BYTES + 1),
+      );
+      expect(yield* database.loadCache(environmentId, "html-render", "too-big")).toEqual(
+        Option.none(),
+      );
+
+      yield* database.saveCache(environmentId, "html-render", "att-1", 1, "<html>1</html>");
+      yield* database.saveCache(otherEnvironment, "html-render", "att-2", 1, "<html>2</html>");
+      expect(yield* database.loadCache(environmentId, "html-render", "att-1")).toEqual(
+        Option.some("<html>1</html>"),
+      );
+
+      // Prune globally past HTML_RENDER_CACHE_MAX_ENTRIES.
+      const insert = sqlite.prepare(
+        `INSERT INTO client_cache (environment_id, kind, cache_key, schema_version, payload, updated_at)
+         VALUES (?, 'html-render', ?, 1, ?, ?)`,
+      );
+      for (let index = 0; index < HTML_RENDER_CACHE_MAX_ENTRIES; index += 1) {
+        insert.run(environmentId, `bulk-${index}`, "x", now - 1_000);
+      }
+      yield* database.saveCache(
+        otherEnvironment,
+        "html-render",
+        "newest",
+        1,
+        "<html>newest</html>",
+      );
+      const countRow = sqlite
+        .prepare("SELECT COUNT(*) AS count FROM client_cache WHERE kind = 'html-render'")
+        .get() as { readonly count: number };
+      expect(countRow.count).toBe(HTML_RENDER_CACHE_MAX_ENTRIES);
+
+      // Prune globally past HTML_RENDER_CACHE_MAX_BYTES (~64 MiB).
+      sqlite.exec("DELETE FROM client_cache WHERE kind = 'html-render'");
+      const eightMib = "x".repeat(HTML_RENDER_CACHE_MAX_ENTRY_BYTES);
+      for (let index = 0; index < 8; index += 1) {
+        insert.run(environmentId, `large-${index}`, eightMib, now - 1_000);
+      }
+      yield* database.saveCache(
+        otherEnvironment,
+        "html-render",
+        "latest",
+        1,
+        "<html>latest</html>",
+      );
+      const byteRow = sqlite
+        .prepare(
+          "SELECT SUM(octet_length(payload)) AS bytes FROM client_cache WHERE kind = 'html-render'",
+        )
+        .get() as { readonly bytes: number };
+      expect(byteRow.bytes).toBeLessThanOrEqual(HTML_RENDER_CACHE_MAX_BYTES);
+
+      yield* database.clearEnvironmentCache(environmentId);
+      expect(yield* database.loadCache(otherEnvironment, "html-render", "latest")).toEqual(
+        Option.some("<html>latest</html>"),
       );
       sqlite.close();
     }),

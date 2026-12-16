@@ -33,7 +33,9 @@ export function AttachmentDocumentBody(props: {
     | "needsText"
     | "retry"
     | "revision"
-  >;
+  > & {
+    readonly cachedHtml?: string | null | undefined;
+  };
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
@@ -60,7 +62,7 @@ export function AttachmentDocumentBody(props: {
     return <FilePreviewLoading message={gt`Opening in file viewer...`} />;
   }
   // ZIP text entries are read into memory and have no file URI.
-  if (document.needsText ? !document.content : !document.uri) {
+  if (document.needsText ? !document.content : !document.uri && !document.cachedHtml) {
     return <FilePreviewLoading message={gt`Loading file...`} />;
   }
   if (document.needsText && document.content) {
@@ -87,6 +89,16 @@ export function AttachmentDocumentBody(props: {
           <SourceFileSurface contents={content.text} path={props.name} selectable />
         )}
       </View>
+    );
+  }
+  if (document.kind === "html" && props.htmlRender && document.cachedHtml) {
+    return (
+      <HtmlRenderWebView
+        key={`cached:${props.name}`}
+        html={document.cachedHtml}
+        title={props.name}
+        nested={false}
+      />
     );
   }
   if (!document.uri) return null;

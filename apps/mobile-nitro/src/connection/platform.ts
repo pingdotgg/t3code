@@ -218,4 +218,5 @@ export const layer = Layer.mergeAll(
   layerPlatformConnectionSource,
   EnvironmentCache.layer,
   EnvironmentCache.queryStoreLayer,
+  EnvironmentCache.htmlRenderCacheLayer,
 );

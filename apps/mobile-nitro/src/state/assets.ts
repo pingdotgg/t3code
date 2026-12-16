@@ -3,6 +3,7 @@ import {
   type AssetUrlState,
   assetUrlStateFromResult,
   createAssetEnvironmentAtoms,
+  createHtmlRenderDocumentAtomFamily,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
   retainShownAssetUrl,
@@ -15,6 +16,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useState } from "react";
 
+import { htmlRenderCache } from "../connection/cache.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentPresentations } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -28,6 +30,13 @@ const NONE_CONNECTION_ATOM = Atom.make(Option.none<{ readonly httpBaseUrl: strin
 
 /** Signed URLs for a host's files and message attachments, as apps/mobile mints them. */
 export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntime);
+
+export const htmlRenderDocumentAtom = createHtmlRenderDocumentAtomFamily({
+  cache: htmlRenderCache,
+  createUrl: assetEnvironment.createUrl,
+  preparedConnection: environmentSession.preparedConnectionValueAtom,
+  connectionPhase: environmentPresentations.connectionPhaseAtom,
+});
 
 /** A project's favicon URL, shared by every row that shows the project. */
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({

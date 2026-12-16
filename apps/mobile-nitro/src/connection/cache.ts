@@ -9,6 +9,10 @@ import {
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
+import {
+  createHtmlRenderLoader,
+  HtmlRenderCacheService,
+} from "@t3tools/client-runtime/html-render-cache";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ServerConfig, ServerProviders } from "@t3tools/contracts";
 import { ServerSettingsFullWire } from "@t3tools/contracts/settings";
@@ -18,9 +22,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { platformFetch } from "../platform/globals.ts";
 import { t3Platform } from "../platform/native.ts";
 import { onLiveThreadShellDrawn } from "../platform/startupTrace.ts";
 import { isListScrolling, waitForScrollIdle } from "../ui/uikit.ts";
+import { createNitroHtmlRenderCacheStore } from "./htmlRenderCache.ts";
 import { createEnvironmentQueryStore } from "./queryCache.ts";
 
 const waitUntilScrollIdle = Effect.suspend(() =>
@@ -278,6 +284,16 @@ const sharedQueryStore = createEnvironmentQueryStore({
 
 export const queryStoreLayer = Layer.succeed(EnvironmentQueryStore, sharedQueryStore.store);
 
+const sharedHtmlRenderCache = createNitroHtmlRenderCacheStore({
+  readFile: (path) => t3Platform().readCacheFile(path),
+  writeFile: (path, contents) => t3Platform().writeCacheFile(path, contents),
+  removeFiles: (path) => t3Platform().removeCacheFiles(path),
+  load: createHtmlRenderLoader({ fetch: platformFetch }),
+});
+
+export const htmlRenderCache = sharedHtmlRenderCache.cache;
+export const htmlRenderCacheLayer = Layer.succeed(HtmlRenderCacheService, htmlRenderCache);
+
 /** Bytes the environment's cached files take on disk; 0 when it has none or the read fails. */
 export const environmentCacheSize = (environmentId: EnvironmentId): Promise<number> =>
   t3Platform()
@@ -440,7 +456,9 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     clear: Effect.fn("NitroCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
       sharedQueryStore.clearEnvironment(environmentId);
-      return remove(paths.environment(environmentId), "clear-environment");
+      return Effect.promise(() => sharedHtmlRenderCache.clearEnvironment(environmentId)).pipe(
+        Effect.andThen(remove(paths.environment(environmentId), "clear-environment")),
+      );
     }),
   });
 });

@@ -476,10 +476,25 @@ const BASE_CSS =
   ":where(img:not(a[href] img,button img)){cursor:zoom-in}";
 
 function rootRule(theme: HtmlRenderTheme): string {
+  const appearance = theme.appearance === "light" ? "light" : "dark";
   const declarations = Object.entries(theme.variables)
-    .map(([name, value]) => `${name}:${value};`)
+    .filter(([name]) => /^--[a-z0-9-]+$/.test(name))
+    .map(([name, value]) => `${name}:${String(value).replace(/[;{}<>]/g, "")};`)
     .join("");
-  return `:root{color-scheme:${theme.appearance};${declarations}}`;
+  return `:root{color-scheme:${appearance};${declarations}}`;
+}
+
+const THEME_STYLE_START = '<style id="t3-theme">';
+const THEME_STYLE_END = "</style>";
+
+/** Replaces the bootstrap theme sheet before first paint when loading cached HTML directly. */
+export function applyHtmlRenderTheme(html: string, theme: HtmlRenderTheme): string {
+  const startIndex = html.indexOf(THEME_STYLE_START);
+  if (startIndex === -1) return html;
+  const contentStart = startIndex + THEME_STYLE_START.length;
+  const contentEnd = html.indexOf(THEME_STYLE_END, contentStart);
+  if (contentEnd === -1) return html;
+  return `${html.slice(0, contentStart)}${rootRule(theme)}${BASE_CSS}${html.slice(contentEnd)}`;
 }
 
 // Native scrollIntoView also scrolls every scroller outside a framed page, such as the chat around an

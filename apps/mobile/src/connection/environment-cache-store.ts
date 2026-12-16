@@ -26,6 +26,7 @@ import {
   attachProjectFaviconDatabase,
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
+import { attachHtmlRenderDatabase, htmlRenderDatabaseCache } from "../lib/htmlRenderDatabaseCache";
 
 const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
 
@@ -139,6 +140,7 @@ function loadDecodedCache<A, B, E>(input: {
 export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   const database = yield* MobileDatabase.MobileDatabase;
   attachProjectFaviconDatabase(database);
+  attachHtmlRenderDatabase(database);
   const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
     yieldToHost: yieldToScrollIdle,
   });
@@ -316,7 +318,13 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
-      return Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)).pipe(
+      return Effect.all(
+        [
+          Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)),
+          Effect.promise(() => htmlRenderDatabaseCache.clearEnvironment(environmentId)),
+        ],
+        { concurrency: "unbounded", discard: true },
+      ).pipe(
         Effect.andThen(database.clearEnvironmentCache(environmentId)),
         Effect.mapError(mapDatabaseError("clear-environment")),
       );

@@ -7,6 +7,7 @@ import {
   translatableError,
 } from "@t3tools/client-runtime/errors";
 import { Atom, AsyncResult } from "effect/reactivity";
+import { EMPTY_HTML_RENDER_DOCUMENT_ATOM } from "@t3tools/client-runtime/state/assets";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Dialog from "../components/ui/Dialog";
 import { msg, useMessages } from "gt-react-native";
@@ -24,7 +25,12 @@ import { useEffect, useRef, useState } from "react";
 import type { FileBackedComposerAttachment } from "./composerImages";
 import { localAttachmentPreviewAtom, localAttachmentPreviewState } from "./localAttachmentPreview";
 import { downloadAndShareAttachment, shareLocalAttachment } from "./attachmentDownload";
-import { refreshAssetUrl, useFreshAssetUrl, useRefreshAssetUrl } from "../state/assets";
+import {
+  htmlRenderDocumentAtom,
+  refreshAssetUrl,
+  useFreshAssetUrl,
+  useRefreshAssetUrl,
+} from "../state/assets";
 import { attachmentDocumentPresentation } from "./attachmentDocumentPresentation";
 
 const isLocalUri = (uri: string) => /^(file|content):/.test(uri);
@@ -104,6 +110,7 @@ export function useAttachmentDocument(input: {
   readonly attachmentId: string;
   readonly environmentId: EnvironmentId | null;
   readonly attachment: FileBackedComposerAttachment | null;
+  readonly htmlRender?: boolean;
 }) {
   const resolve = useMessages();
   const richKind = filePreviewKind(input);
@@ -123,6 +130,17 @@ export function useAttachmentDocument(input: {
     disposition: "inline" as const,
   };
   const environmentId = input.attachment ? null : input.environmentId;
+  const isHtmlRender = input.htmlRender === true && !input.attachment && environmentId !== null;
+  const htmlDoc = useAtomValue(
+    isHtmlRender && environmentId !== null
+      ? htmlRenderDocumentAtom({
+          environmentId,
+          attachmentId: input.attachmentId,
+          title: input.name,
+        })
+      : EMPTY_HTML_RENDER_DOCUMENT_ATOM,
+  );
+  const cachedHtml = isHtmlRender && htmlDoc._tag === "Cached" ? htmlDoc.html : null;
   const refresh = useRefreshAssetUrl(environmentId, resource);
   const [rendered, setRendered] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -131,10 +149,14 @@ export function useAttachmentDocument(input: {
   const localPreviewAtom = localAttachmentPreviewAtom(attachment);
   const localPreview = localAttachmentPreviewState(useAtomValue(localPreviewAtom));
   const refreshLocalPreview = useAtomRefresh(localPreviewAtom);
-  const remote = useFreshAssetUrl(environmentId, attachment ? null : resource, revision);
+  const skipRemoteUrl =
+    attachment !== null ||
+    (isHtmlRender && (htmlDoc._tag === "Loading" || htmlDoc._tag === "Cached"));
+  const remote = useFreshAssetUrl(environmentId, skipRemoteUrl ? null : resource, revision);
   const remoteUrl = AsyncResult.isSuccess(remote) && !remote.waiting ? remote.value : null;
   const uri = attachment ? localPreview.uri : (remoteUrl?.url ?? null);
-  const needsText = kind === "text" || kind === "markdown" || (kind === "html" && !rendered);
+  const needsText =
+    kind === "text" || kind === "markdown" || (kind === "html" && !rendered && cachedHtml === null);
   const text = useAtomValue(
     uri && needsText
       ? attachmentTextAtom({
@@ -147,7 +169,18 @@ export function useAttachmentDocument(input: {
         })
       : noAttachmentText,
   );
-  const content = AsyncResult.isSuccess(text) ? text.value : null;
+  const cachedTextContent = (() => {
+    if (cachedHtml === null || kind !== "html" || rendered) return null;
+    const bytes = new TextEncoder().encode(cachedHtml);
+    if (bytes.byteLength <= FILE_TEXT_PREVIEW_MAX_BYTES) {
+      return { text: cachedHtml, truncated: false };
+    }
+    return {
+      text: new TextDecoder().decode(bytes.subarray(0, FILE_TEXT_PREVIEW_MAX_BYTES)),
+      truncated: true,
+    };
+  })();
+  const content = cachedTextContent ?? (AsyncResult.isSuccess(text) ? text.value : null);
   const contentError = AsyncResult.isFailure(text)
     ? (errorDisplayMessage(Option.getOrNull(AsyncResult.error(text)), resolve) ??
       resolve(msg("Could not read this file.")))
@@ -166,10 +199,12 @@ export function useAttachmentDocument(input: {
     ? localPreview.error &&
       (errorDisplayMessage(localPreview.error, resolve) ??
         resolve(msg("The local file is unavailable.")))
-    : AsyncResult.isFailure(remote)
-      ? (errorDisplayMessage(Option.getOrNull(AsyncResult.error(remote)), resolve) ??
-        resolve(msg("The attachment is unavailable.")))
-      : null;
+    : cachedHtml !== null
+      ? null
+      : AsyncResult.isFailure(remote)
+        ? (errorDisplayMessage(Option.getOrNull(AsyncResult.error(remote)), resolve) ??
+          resolve(msg("The attachment is unavailable.")))
+        : null;
   const share = async () => {
     if (!uri || sharing) return;
     setSharing(true);
@@ -198,6 +233,7 @@ export function useAttachmentDocument(input: {
     kind,
     ...presentation,
     uri,
+    cachedHtml,
     /** Native viewers resolve their own fresh URL from this instead of reusing `uri`. */
     resource,
     content,

@@ -64,6 +64,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     attachmentId: params.attachmentId,
     environmentId,
     attachment: localAttachment,
+    htmlRender: params.htmlRender === "1",
   });
   const [nativeOpen, setNativeOpen] = useState(false);
   const nativeKind = nativeViewerKind(document.kind);

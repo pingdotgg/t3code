@@ -5,6 +5,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { htmlRenderCache } from "../assets/htmlRenderCache";
 import * as ConnectionStorage from "./storage";
 
 describe("IndexedDB query cache", () => {
@@ -17,6 +18,63 @@ describe("IndexedDB query cache", () => {
       expect(yield* store.load(EnvironmentId.make("query-second"), "pr")).toEqual(Option.none());
       yield* (yield* Persistence.EnvironmentCacheStore).clear(first);
       expect(yield* store.load(first, "pr")).toEqual(Option.none());
+    }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
+
+  it.effect("persists html_render documents per environment and clears with the environment", () =>
+    Effect.gen(function* () {
+      const first = EnvironmentId.make("html-first");
+      const second = EnvironmentId.make("html-second");
+      const validHtml =
+        '<!doctype html><html><head><style id="t3-theme"></style></head><body>ok</body></html>';
+      const server = new Map([
+        ["https://first.test/render.html", validHtml],
+        ["https://second.test/render.html", validHtml],
+      ]);
+      yield* Effect.promise(async () => {
+        const originalFetch = globalThis.fetch;
+        globalThis.fetch = (async (input: string | URL | Request) => {
+          const html = server.get(String(input));
+          return html === undefined
+            ? new Response("missing", { status: 404 })
+            : new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+        }) as typeof fetch;
+        try {
+          expect(
+            await htmlRenderCache.cacheFromUrl(
+              { environmentId: first, attachmentId: "att-1" },
+              "https://first.test/render.html",
+            ),
+          ).toBe(validHtml);
+          expect(
+            await htmlRenderCache.cacheFromUrl(
+              { environmentId: second, attachmentId: "att-2" },
+              "https://second.test/render.html",
+            ),
+          ).toBe(validHtml);
+          await htmlRenderCache.flush();
+        } finally {
+          globalThis.fetch = originalFetch;
+        }
+      });
+
+      expect(
+        yield* Effect.promise(() =>
+          htmlRenderCache.get({ environmentId: first, attachmentId: "att-1" }),
+        ),
+      ).toBe(validHtml);
+      yield* (yield* Persistence.EnvironmentCacheStore).clear(first);
+      expect(
+        yield* Effect.promise(() =>
+          htmlRenderCache.get({ environmentId: first, attachmentId: "att-1" }),
+        ),
+      ).toBeNull();
+      expect(
+        yield* Effect.promise(() =>
+          htmlRenderCache.get({ environmentId: second, attachmentId: "att-2" }),
+        ),
+      ).toBe(validHtml);
+      yield* (yield* Persistence.EnvironmentCacheStore).clear(second);
     }).pipe(Effect.provide(ConnectionStorage.layer)),
   );
 });

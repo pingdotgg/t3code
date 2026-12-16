@@ -12,6 +12,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  WS_METHODS,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadProjection,
@@ -46,6 +47,11 @@ import {
 import { recordServerClock, toServerClock } from "../clock.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import {
+  createHtmlRenderCache,
+  HtmlRenderCacheService,
+  type HtmlRenderCache,
+} from "../htmlRenderCache.ts";
 import * as Persistence from "../platform/persistence.ts";
 import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
@@ -141,6 +147,10 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly getTurnItem?: (input: {
     readonly itemId: TurnItemId;
   }) => Effect.Effect<{ readonly item: OrchestrationV2TurnItem | null }>;
+  readonly assetsCreateUrl?: (input: {
+    readonly resource: unknown;
+  }) => Effect.Effect<{ readonly relativeUrl: string; readonly expiresAt: number }>;
+  readonly htmlRenderCache?: HtmlRenderCache;
   readonly streamFor?: (
     subscription: number,
   ) => Stream.Stream<OrchestrationV2ThreadStreamItem> | undefined;
@@ -197,6 +207,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       ),
     [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input: { readonly itemId: TurnItemId }) =>
       options?.getTurnItem?.(input) ?? Effect.die("Unexpected getTurnItem request"),
+    [WS_METHODS.assetsCreateUrl]: (input: { readonly resource: unknown }) =>
+      options?.assetsCreateUrl?.(input) ?? Effect.die("Unexpected assetsCreateUrl request"),
   } as unknown as WsRpcProtocolClient;
   const sessionConfig =
     options?.initialConfig ??
@@ -269,6 +281,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   let makeThreadState = makeEnvironmentThreadState(THREAD_ID, options?.resumeCache).pipe(
     Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+    Effect.provideService(HtmlRenderCacheService, options?.htmlRenderCache ?? null),
     Effect.provideService(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
     Effect.provideService(
       ConnectionWakeups.ConnectionWakeups,
@@ -2693,6 +2706,89 @@ describe("EnvironmentThreads", () => {
       );
       expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
       expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE + 4);
+    }),
+  );
+
+  it.effect("prefetches html_render attachments from snapshots and live turn-item events", () =>
+    Effect.gen(function* () {
+      const validHtml =
+        '<!doctype html><html><head><style id="t3-theme"></style></head><body>ok</body></html>';
+      const stored = new Map<string, string>();
+      const putQueue = yield* Queue.unbounded<string>();
+      const htmlRenderCache = createHtmlRenderCache({
+        storage: {
+          get: async ({ environmentId, attachmentId }) =>
+            stored.get(`${environmentId}:${attachmentId}`) ?? null,
+          put: async ({ environmentId, attachmentId }, html) => {
+            stored.set(`${environmentId}:${attachmentId}`, html);
+            Queue.offerUnsafe(putQueue, attachmentId);
+          },
+          clearEnvironment: async () => {},
+        },
+        load: async (url) => ({ html: `${validHtml}<!--${url}-->`, bytes: validHtml.length }),
+      });
+      const renderItem = (id: string, attachmentId: string): OrchestrationV2TurnItem => ({
+        id: TurnItemId.make(id),
+        threadId: THREAD_ID,
+        runId: RunId.make("run-1"),
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: v2Now,
+        completedAt: v2Now,
+        updatedAt: v2Now,
+        type: "dynamic_tool",
+        toolName: "t3-code.html_render",
+        input: {},
+        output: { htmlRender: { attachmentId, title: "Dash", height: 240 } },
+      });
+      const snapshotItem = renderItem("item-snap", "att-snap");
+      const harness = yield* makeHarness({
+        htmlRenderCache,
+        assetsCreateUrl: (input) => {
+          const attId = (input.resource as { attachmentId: string }).attachmentId;
+          return Effect.succeed({
+            relativeUrl: `/api/assets/tok/${attId}.html`,
+            expiresAt: 10_000_000,
+          });
+        },
+      });
+      yield* Queue.offer(
+        harness.inputs,
+        snapshot({
+          ...BASE_PROJECTION,
+          turnItems: [snapshotItem],
+          visibleTurnItems: [
+            {
+              sourceThreadId: THREAD_ID,
+              sourceItemId: snapshotItem.id,
+              visibility: "local",
+              position: 0,
+              item: snapshotItem,
+            },
+          ],
+        }),
+      );
+      expect(yield* Queue.take(putQueue)).toBe("att-snap");
+
+      const liveItem = renderItem("item-live", "att-live");
+      yield* Queue.offer(harness.inputs, {
+        kind: "event",
+        sequence: 2,
+        event: {
+          id: EventId.make("event-render-live"),
+          type: "turn-item.updated",
+          threadId: THREAD_ID,
+          occurredAt: v2Now,
+          payload: liveItem,
+        },
+      });
+      expect(yield* Queue.take(putQueue)).toBe("att-live");
     }),
   );
 });

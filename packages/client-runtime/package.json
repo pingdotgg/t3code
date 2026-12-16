@@ -127,6 +127,10 @@
       "types": "./src/projectFaviconCache.ts",
       "default": "./src/projectFaviconCache.ts"
     },
+    "./html-render-cache": {
+      "types": "./src/htmlRenderCache.ts",
+      "default": "./src/htmlRenderCache.ts"
+    },
     "./user-message": {
       "types": "./src/userMessage.ts",
       "default": "./src/userMessage.ts"

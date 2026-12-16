@@ -3,6 +3,7 @@ import type { M } from "gt-i18n";
 import {
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
+  WS_METHODS,
   type EnvironmentId as EnvironmentIdType,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadHistoryPage,
@@ -14,6 +15,8 @@ import {
 } from "@t3tools/contracts";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
+import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -40,6 +43,13 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Persistence from "../platform/persistence.ts";
+import {
+  extractHistoryItemsHtmlRenders,
+  extractThreadHtmlRenders,
+  htmlRenderAssetResource,
+  HtmlRenderCacheService,
+} from "../htmlRenderCache.ts";
+import { resolveAssetUrl } from "./assets.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
@@ -296,6 +306,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
+  const htmlRenderCache = yield* HtmlRenderCacheService;
+  const scope = yield* Scope.Scope;
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const historyController = yield* Effect.serviceOption(
@@ -542,6 +554,76 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }),
   );
 
+  const prefetchedHtmlRenders = new Set<string>();
+  const htmlPrefetchLimit = yield* Semaphore.make(2);
+  const scheduleHtmlRenderPrefetch = (refs: ReadonlyArray<HtmlRenderReference>) => {
+    if (htmlRenderCache === null || refs.length === 0) return Effect.void;
+    const toPrefetch = refs.filter(
+      (ref) =>
+        !prefetchedHtmlRenders.has(ref.attachmentId) &&
+        htmlRenderCache.peek({ environmentId, attachmentId: ref.attachmentId }) === null,
+    );
+    if (toPrefetch.length === 0) return Effect.void;
+    return Effect.forEach(
+      toPrefetch,
+      (ref) => {
+        prefetchedHtmlRenders.add(ref.attachmentId);
+        return htmlPrefetchLimit
+          .withPermits(1)(
+            Effect.gen(function* () {
+              const existing = yield* Effect.promise(() =>
+                htmlRenderCache.get({ environmentId, attachmentId: ref.attachmentId }),
+              );
+              if (existing !== null) return;
+              const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+              if (Option.isNone(prepared)) {
+                prefetchedHtmlRenders.delete(ref.attachmentId);
+                return;
+              }
+              const minted = yield* request(WS_METHODS.assetsCreateUrl, {
+                resource: htmlRenderAssetResource(ref.attachmentId, ref.title),
+              }).pipe(
+                Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+                Effect.timeout("15 seconds"),
+                Effect.result,
+              );
+              if (Result.isFailure(minted)) {
+                prefetchedHtmlRenders.delete(ref.attachmentId);
+                return;
+              }
+              const url = resolveAssetUrl(prepared.value.httpBaseUrl, minted.success.relativeUrl);
+              if (url === null) {
+                prefetchedHtmlRenders.delete(ref.attachmentId);
+                return;
+              }
+              const cached = yield* Effect.promise(() =>
+                htmlRenderCache.cacheFromUrl(
+                  { environmentId, attachmentId: ref.attachmentId },
+                  url,
+                ),
+              );
+              if (cached === null) {
+                const connState = yield* SubscriptionRef.get(supervisor.state);
+                if (connectionProjectionPhase(connState) !== "ready") {
+                  prefetchedHtmlRenders.delete(ref.attachmentId);
+                }
+              }
+            }),
+          )
+          .pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                prefetchedHtmlRenders.delete(ref.attachmentId);
+              }),
+            ),
+            Effect.ignore,
+            Effect.forkIn(scope),
+          );
+      },
+      { discard: true },
+    );
+  };
+
   // Each save rewrites the whole snapshot (often an IndexedDB blob file), and
   // closing the thread saves the latest state anyway, so this only bounds crash staleness.
   yield* runCachePersistence(persistence, persist, "2 minutes").pipe(Effect.forkScoped);
@@ -555,7 +637,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           error: Option.none(),
         },
   );
-  const setReady = SubscriptionRef.update(state, (current) =>
+  const setReady = SubscriptionRef.updateAndGet(state, (current) =>
     current.status === "live" || current.status === "deleted" || Option.isSome(current.error)
       ? current
       : {
@@ -563,6 +645,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           status: "synchronizing" as const,
           error: Option.none(),
         },
+  ).pipe(
+    Effect.flatMap((current) =>
+      current.status !== "deleted" && Option.isSome(current.data)
+        ? scheduleHtmlRenderPrefetch(extractThreadHtmlRenders(current.data.value))
+        : Effect.void,
+    ),
   );
   const setDisconnected = Effect.gen(function* () {
     yield* Ref.set(awaitingCompletion, false);
@@ -642,6 +730,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         ),
       );
     }
+    yield* scheduleHtmlRenderPrefetch(extractThreadHtmlRenders(thread));
   });
 
   const patchHistoryMeta = (patch: (history: ThreadHistoryMeta) => ThreadHistoryMeta) =>
@@ -937,16 +1026,31 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* setDeleted();
       return false;
     }
-    if (result._tag === "applied" && shouldPersistThread(result.projection, result.history)) {
-      const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
-      yield* queuePersist(
-        snapshotToPersist(
-          snapshotSequence,
-          result.projection,
-          result.history,
-          yield* Ref.get(acceptsBoundedSocketSnapshots),
-        ),
-      );
+    if (result._tag === "applied") {
+      if (shouldPersistThread(result.projection, result.history)) {
+        const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
+        yield* queuePersist(
+          snapshotToPersist(
+            snapshotSequence,
+            result.projection,
+            result.history,
+            yield* Ref.get(acceptsBoundedSocketSnapshots),
+          ),
+        );
+      }
+      const freshHtmlRenders: HtmlRenderReference[] = [];
+      for (const item of fresh) {
+        if (
+          item.kind === "event" &&
+          item.event.type === "turn-item.updated" &&
+          item.event.payload.type === "dynamic_tool" &&
+          item.event.payload.status === "completed"
+        ) {
+          const ref = htmlRenderFromToolItem(item.event.payload);
+          if (ref !== undefined) freshHtmlRenders.push(ref);
+        }
+      }
+      yield* scheduleHtmlRenderPrefetch(freshHtmlRenders);
     }
     return false;
   });
@@ -1429,6 +1533,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           }),
         );
         if (result._tag !== "loaded") return result;
+        yield* scheduleHtmlRenderPrefetch(
+          extractHistoryItemsHtmlRenders(pages.flatMap((entry) => entry.items)),
+        );
         if (!keepPaging || page.nextCursor === null) return { _tag: "loaded" } as const;
         if (nextBudget !== null) continuationBudget = nextBudget;
         requestCursor = activeCursor = fetchCursor = page.nextCursor;
@@ -1518,7 +1625,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   );
 
   if (Option.isSome(historyController)) {
-    const scope = yield* Scope.Scope;
     const registration = yield* historyController.value.register(environmentId, threadId, {
       loadEarlier: (throughEntryId, workAnchorId, range) => {
         const loading = Effect.forkIn(loadEarlier(throughEntryId, workAnchorId, range), scope);
