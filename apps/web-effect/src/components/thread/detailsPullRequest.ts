@@ -15,28 +15,17 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { msg, select } from "gt-i18n";
 import type { M } from "gt-i18n";
-import {
-  ArrowUpRight,
-  CircleCheck,
-  CircleX,
-  Eye,
-  EyeOff,
-  GitPullRequest,
-  LoaderCircle,
-} from "lucide";
+import { ArrowUpRight, Eye, EyeOff, GitPullRequest } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
-import { Button, Dialog, LucideIcon, PlainButton, Popover, Tooltip } from "../../ui/index.ts";
+import { Button, Dialog, LucideIcon, PlainButton, Tooltip } from "../../ui/index.ts";
 import { OpenExternal } from "../pullRequest/listShared.ts";
+import { ChecksPopover, checksRollup } from "../pullRequest/PullRequestChecksPopover.ts";
 import { PanelAsk } from "../panel/panelRequest.ts";
-import {
-  allowedActions,
-  checksSummary,
-  PullRequestStateGlyph,
-} from "../pullRequest/presentation.ts";
+import { allowedActions, PullRequestStateGlyph } from "../pullRequest/presentation.ts";
 import {
   ICON_ACTION,
   icon,
@@ -80,7 +69,7 @@ export const DetailsPullRequestProps = Schema.Struct({
   inThisThread: Schema.Boolean,
 });
 
-const Overlay = Schema.NullOr(Schema.Literals(["checks", "merge"]));
+const Overlay = Schema.NullOr(Schema.Literals(["merge"]));
 
 export const DetailsPullRequestMessage = UiSchema.TaggedEnum({
   SucceededLoadDetail: { detail: PullRequestDetail },
@@ -270,22 +259,6 @@ function rowAction(detail: PullRequestDetail | null): RowAction | null {
 
 const mergeMethods = (detail: PullRequestDetail) =>
   detail.capabilities.mergeMethods.filter((method) => detail.mergeCapabilities[method]);
-
-/** apps/web pullRequestPresentation `pullRequestChecksState`. */
-function checksRollup(checks: ReadonlyArray<PullRequestCheck>) {
-  if (checks.some(failing)) return "failing" as const;
-  if (checks.some(pending)) return "pending" as const;
-  return checks.some((check) => check.status === "success") ? ("passing" as const) : null;
-}
-
-/** apps/web pullRequestPresentation `pullRequestChecksCountLabel`. */
-function checksIcon(h: H, state: "passing" | "failing" | "pending") {
-  return state === "passing"
-    ? LucideIcon(h, CircleCheck, { size: 14 }).attr("class", "size-3.5 text-success-foreground")
-    : state === "failing"
-      ? LucideIcon(h, CircleX, { size: 14 }).attr("class", "size-3.5 text-destructive")
-      : LucideIcon(h, LoaderCircle, { size: 14 }).attr("class", "size-3.5 text-warning");
-}
 
 export const DetailsPullRequest = Html.component({
   name: "DetailsPullRequest",
@@ -504,21 +477,18 @@ export const DetailsPullRequest = Html.component({
           ? h.div
               .class("flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-x-2 pe-1")
               .children(
-                h.div
-                  .class("flex min-w-0 grow basis-36 flex-col")
-                  .children(
-                    openHeading(detail.title, !showChecks),
-                    showChecks && rollup !== null
-                      ? checksPopover(
-                          h,
-                          m,
-                          model,
-                          detail.checks,
-                          rollup,
-                          checksSummary(detail.checks, m).summary,
-                        )
-                      : null,
-                  ),
+                h.div.class("flex min-w-0 grow basis-36 flex-col").children(
+                  openHeading(detail.title, !showChecks),
+                  showChecks && rollup !== null
+                    ? ChecksPopover(h, {
+                        key: "checks",
+                        checksState: rollup,
+                        checks: detail.checks,
+                        variant: "summary",
+                        triggerClass: CHECKS_ROW,
+                      })
+                    : null,
+                ),
                 watching ? watchButton("icon") : null,
                 chip === null
                   ? null
@@ -608,54 +578,6 @@ function chipFor(m: M, action: RowAction, term: "mr" | "cr" | "pr", inThisThread
         external: false,
       };
   }
-}
-
-function checksPopover(
-  h: H,
-  m: M,
-  model: { readonly overlay: typeof Overlay.Type },
-  checks: ReadonlyArray<PullRequestCheck>,
-  state: "passing" | "failing" | "pending",
-  summary: string,
-) {
-  return Popover.Root(h, {
-    key: "checks",
-    props: { open: model.overlay === "checks", side: "bottom", align: "start" },
-    onEmit: Popover.events(h, {
-      onOpen: () => DetailsPullRequestMessage.RequestedOverlay({ overlay: "checks" }),
-      onClose: () => DetailsPullRequestMessage.RequestedOverlay({ overlay: null }),
-    }),
-    view: (popover) =>
-      h.div.class("contents").children(
-        popover
-          .trigger({ element: h.button })
-          .attr("aria-label", m(msg`Open checks: ${{ summary }}`))
-          .class(CHECKS_ROW)
-          .children(
-            checksIcon(h, state),
-            h.span.class("min-w-0 truncate tabular-nums").children(summary),
-          ),
-        Popover.Content(h, popover, {
-          children: [
-            h.p.class("mb-2 text-sm font-medium").children(summary),
-            h.ul.class("flex max-h-64 flex-col gap-1 overflow-y-auto text-xs").children(
-              checks.map((check, index) =>
-                h.li
-                  .key(`${check.name}:${index}`)
-                  .class("flex min-w-0 items-center gap-2")
-                  .children(
-                    checksIcon(
-                      h,
-                      failing(check) ? "failing" : pending(check) ? "pending" : "passing",
-                    ),
-                    h.span.class("min-w-0 truncate").children(check.name),
-                  ),
-              ),
-            ),
-          ],
-        }),
-      ),
-  });
 }
 
 function mergeDialog(

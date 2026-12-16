@@ -1,13 +1,15 @@
 import { ProjectId, ThreadId } from "@t3tools/contracts";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
-import { it } from "@effect/vitest";
+import { HtmlScene } from "effect/ui/html/testing";
+import { Locator, Scene } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { SourceControlApi } from "../../services/SourceControlApi.ts";
 import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover.ts";
+import { CHECKS_ROW } from "./detailsStyles.ts";
 import { DetailsPullRequest, DetailsPullRequestMessage, LoadDetail } from "./detailsPullRequest.ts";
 
 it.effect(
@@ -38,8 +40,22 @@ it.effect(
       s.shared(I18n, { locale: "en" })
         .resolve(LoadDetail, DetailsPullRequestMessage.SucceededLoadDetail({ detail }))
         .expect(Locator.text(`#142${detail.title}`))
-        .toExist()
-        .expect(HtmlLocator.role("button", { name: "Open checks: All checks passed" }))
-        .toHaveText("All checks passed");
+        .toExist();
+      // apps/web's summary checks popover, under the heading.
+      assert.deepStrictEqual(
+        Scene.children(s.view, PullRequestChecksPopover).map((child) => child.props),
+        [
+          {
+            checksState: "passing",
+            checks: detail.checks,
+            reference: null,
+            stale: false,
+            variant: "summary",
+            label: null,
+            align: "start",
+            triggerClass: CHECKS_ROW,
+          },
+        ],
+      );
     }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
 );
