@@ -7,7 +7,7 @@ import type { ContextMenuSource, ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
-import { useState } from "react";
+import { type MouseEvent, useState } from "react";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useResizeDrag } from "../../hooks/useResizeDrag";
@@ -42,7 +42,7 @@ interface ActivityProps {
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
-  onOpen: (ref: ScopedThreadRef) => void;
+  onOpen: (event: MouseEvent, ref: ScopedThreadRef) => void;
 }
 
 function ActivityRow(props: {
@@ -89,7 +89,7 @@ function ActivityRow(props: {
             isActive && "bg-sidebar-row-active",
             isUnread && "font-medium",
           )}
-          onClick={() => props.onOpen(ref)}
+          onClick={(event) => props.onOpen(event, ref)}
           onKeyDown={openContextMenuFromKeyboard}
           onContextMenu={(event) => {
             event.preventDefault();

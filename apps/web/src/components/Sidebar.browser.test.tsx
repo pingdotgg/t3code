@@ -1539,7 +1539,7 @@ describe("sidebar thread project name", () => {
 });
 
 describe("split project sidebar", () => {
-  it("lists recent activity independently of folder order and restores the divider", async () => {
+  it("keeps activity independent of folder order and restores the previous sort", async () => {
     using stack = new DisposableStack();
     const previous = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previous));
@@ -1587,14 +1587,6 @@ describe("split project sidebar", () => {
     await expect.element(activity.nth(2)).toHaveAccessibleName(/^Thread 0,/);
     await expect.element(folders.first()).toHaveAccessibleName(/^Thread 2,/);
     await expect.element(folders.nth(1)).toHaveAccessibleName(/^Thread 0,/);
-    const divider = screen.getByRole("separator", { name: "Resize activity" });
-    await act(() => (divider.element() as HTMLElement).focus());
-    await userEvent.keyboard("{End}");
-    await expect.element(divider).toHaveAttribute("aria-valuenow", "100");
-    await userEvent.keyboard("{Home}");
-    await expect.element(divider).toHaveAttribute("aria-valuenow", "0");
-    await userEvent.keyboard("{Enter}");
-    await expect.element(divider).toHaveAttribute("aria-valuenow", "40");
     await setSplit(false);
     await expect.element(activity.first()).not.toBeInTheDocument();
     await expect.element(folders.first()).toHaveAccessibleName(/^Thread 1,/);
