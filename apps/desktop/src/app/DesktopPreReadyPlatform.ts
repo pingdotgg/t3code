@@ -15,9 +15,14 @@ import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
 import { trimmedString } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
 import {
+  isGeneratedUrlHandlerDesktopEntry,
   renderUrlHandlerDesktopEntry,
   replacedVersionedAppImagePath,
+  systemDesktopEntryMimeTypes,
+  urlHandlerDesktopEntryName,
+  type LinuxDesktopEntryMode,
 } from "./DesktopLinuxUrlHandler.ts";
+import { desktopLinkSchemes } from "@t3tools/shared/url";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 
 export interface DesktopPreReadyCommandLineReader {
@@ -52,16 +57,36 @@ export class DesktopPreReadyElectronOptions extends Context.Service<
   {
     readonly linux: DesktopEarlyElectronStartup.EarlyLinuxElectronOptions | null;
     readonly linuxPasswordStoreCommandLine: string | null;
+    readonly linuxDesktopEntryMode: LinuxDesktopEntryMode;
   }
 >()("@t3tools/desktop/app/DesktopPreReadyPlatform/DesktopPreReadyElectronOptions") {}
 
 const LinuxDesktopEntryConfig = Config.all({
   xdgDataHome: trimmedString("XDG_DATA_HOME"),
+  xdgDataDirs: trimmedString("XDG_DATA_DIRS"),
   launcherPath: trimmedString("T3CODE_DESKTOP_LAUNCHER_PATH"),
   appImagePath: trimmedString("APPIMAGE"),
   // electron-updater sets this on the AppImage it relaunches after installing an update.
   relaunchedByUpdater: trimmedString("APPIMAGE_SILENT_INSTALL"),
 });
+
+function readDesktopEntry(path: string): string | undefined {
+  try {
+    return NodeFS.readFileSync(path, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+function readSystemDesktopEntry(dataDirs: string, applicationsDir: string, name: string) {
+  for (const dir of dataDirs.split(":")) {
+    if (!NodePath.posix.isAbsolute(dir)) continue;
+    const systemApplicationsDir = NodePath.posix.join(dir, "applications");
+    if (systemApplicationsDir === applicationsDir) continue;
+    const entry = readDesktopEntry(NodePath.posix.join(systemApplicationsDir, name));
+    if (entry !== undefined) return entry;
+  }
+}
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -75,6 +100,7 @@ export const make = Effect.gen(function* () {
         : null;
     const linux =
       platform === "linux" ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory) : null;
+    let linuxDesktopEntryMode: LinuxDesktopEntryMode = "fallback";
 
     if (linux !== null) {
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
@@ -97,67 +123,108 @@ export const make = Effect.gen(function* () {
           ),
           "applications",
         );
-        NodeFS.mkdirSync(applicationsDir, { recursive: true });
-        const iconPath = Electron.app.isPackaged
-          ? NodePath.posix.join(
-              applicationsDir,
-              "..",
-              "icons",
-              `${linux.linuxDesktopEntryName}.png`,
-            )
-          : undefined;
-        if (iconPath !== undefined) {
-          try {
-            NodeFS.mkdirSync(NodePath.posix.dirname(iconPath), { recursive: true });
-            // Electron's copyFileSync from app.asar extracts to a temp file it never deletes.
-            NodeFS.writeFileSync(
-              iconPath,
-              NodeFS.readFileSync(
-                NodePath.posix.join(
-                  Electron.app.getAppPath(),
-                  "apps/desktop/prod-resources/icon.png",
-                ),
-              ),
-            );
-          } catch {}
+        const { appImagePath, launcherPath, xdgDataDirs, relaunchedByUpdater } =
+          linuxDesktopEntryConfig;
+        const schemes = desktopLinkSchemes(linux.isDevelopment);
+        const legacyPath = NodePath.posix.join(applicationsDir, linux.linuxDesktopEntryName);
+        const installedIconPath = NodePath.posix.join(
+          applicationsDir,
+          "..",
+          "icons",
+          `${linux.linuxDesktopEntryName}.png`,
+        );
+        const legacyEntry = readDesktopEntry(legacyPath);
+        const generatedLegacyEntry =
+          legacyEntry !== undefined &&
+          isGeneratedUrlHandlerDesktopEntry(legacyEntry, schemes, installedIconPath);
+        const systemEntry = readSystemDesktopEntry(
+          Option.getOrElse(xdgDataDirs, () => "/usr/local/share:/usr/share"),
+          applicationsDir,
+          linux.linuxDesktopEntryName,
+        );
+        const systemMimeTypes = systemDesktopEntryMimeTypes(systemEntry);
+        if (legacyEntry !== undefined && !generatedLegacyEntry) {
+          linuxDesktopEntryMode = "isolated";
+        } else if (systemEntry !== undefined) {
+          linuxDesktopEntryMode =
+            Option.isNone(appImagePath) &&
+            schemes.every((scheme) => systemMimeTypes.includes(`x-scheme-handler/${scheme}`))
+              ? "system"
+              : "isolated";
         }
-        const desktopEntryPath = NodePath.posix.join(applicationsDir, linux.linuxDesktopEntryName);
-        const { appImagePath } = linuxDesktopEntryConfig;
+        const desktopEntryPath = NodePath.posix.join(
+          applicationsDir,
+          urlHandlerDesktopEntryName(linux.linuxDesktopEntryName, linuxDesktopEntryMode),
+        );
+        const existing =
+          desktopEntryPath === legacyPath ? legacyEntry : readDesktopEntry(desktopEntryPath);
+        const generatedExisting =
+          existing !== undefined &&
+          isGeneratedUrlHandlerDesktopEntry(existing, schemes, installedIconPath);
         if (
           Option.isSome(appImagePath) &&
-          Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
-          Option.contains(linuxDesktopEntryConfig.relaunchedByUpdater, "true")
+          Option.isNone(launcherPath) &&
+          Option.contains(relaunchedByUpdater, "true")
         ) {
           try {
-            const replacedPath = replacedVersionedAppImagePath({
-              previousEntry: NodeFS.readFileSync(desktopEntryPath, "utf8"),
-              appImagePath: appImagePath.value,
-            });
+            const previousEntry = generatedExisting
+              ? existing
+              : generatedLegacyEntry
+                ? legacyEntry
+                : undefined;
+            const replacedPath =
+              previousEntry === undefined
+                ? null
+                : replacedVersionedAppImagePath({
+                    previousEntry,
+                    appImagePath: appImagePath.value,
+                  });
             // Relative, so the pair survives a moved folder; symlink never overwrites a file.
             if (replacedPath !== null) {
               NodeFS.symlinkSync(NodePath.posix.basename(appImagePath.value), replacedPath);
             }
           } catch {}
         }
-        NodeFS.writeFileSync(
-          desktopEntryPath,
-          renderUrlHandlerDesktopEntry({
-            displayName: resolveDesktopAppBranding({
-              isDevelopment: linux.isDevelopment,
-              appVersion: Electron.app.getVersion(),
-            }).displayName,
-            execTarget:
-              Option.getOrUndefined(
-                Option.orElse(
-                  linuxDesktopEntryConfig.launcherPath,
-                  () => linuxDesktopEntryConfig.appImagePath,
+        if (linuxDesktopEntryMode !== "fallback" && generatedLegacyEntry) {
+          try {
+            NodeFS.unlinkSync(legacyPath);
+          } catch {}
+        }
+        if (linuxDesktopEntryMode !== "system" && (existing === undefined || generatedExisting)) {
+          NodeFS.mkdirSync(applicationsDir, { recursive: true });
+          const iconPath = Electron.app.isPackaged ? installedIconPath : undefined;
+          if (iconPath !== undefined) {
+            try {
+              NodeFS.mkdirSync(NodePath.posix.dirname(iconPath), { recursive: true });
+              // Electron's copyFileSync from app.asar extracts to a temp file it never deletes.
+              NodeFS.writeFileSync(
+                iconPath,
+                NodeFS.readFileSync(
+                  NodePath.posix.join(
+                    Electron.app.getAppPath(),
+                    "apps/desktop/prod-resources/icon.png",
+                  ),
                 ),
-              ) ?? process.execPath,
-            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
-            ...(iconPath === undefined ? {} : { iconPath }),
-          }),
-          "utf8",
-        );
+              );
+            } catch {}
+          }
+          NodeFS.writeFileSync(
+            desktopEntryPath,
+            renderUrlHandlerDesktopEntry({
+              displayName: resolveDesktopAppBranding({
+                isDevelopment: linux.isDevelopment,
+                appVersion: Electron.app.getVersion(),
+              }).displayName,
+              execTarget:
+                Option.getOrUndefined(
+                  Option.orElse(launcherPath, () => linuxDesktopEntryConfig.appImagePath),
+                ) ?? process.execPath,
+              schemes,
+              ...(iconPath === undefined ? {} : { iconPath }),
+            }),
+            { encoding: "utf8", flag: existing === undefined ? "wx" : "w" },
+          );
+        }
       } catch {}
       // Chromium caches portal identity; set it before any asynchronous initialization.
       Electron.app.setDesktopName(linux.linuxDesktopEntryName);
@@ -183,7 +250,7 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    return { linux, linuxPasswordStoreCommandLine };
+    return { linux, linuxPasswordStoreCommandLine, linuxDesktopEntryMode };
   });
 }).pipe(Effect.withSpan("desktop.electron.configureBeforeReady"));
 

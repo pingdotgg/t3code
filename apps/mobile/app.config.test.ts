@@ -34,6 +34,8 @@ it.each([
   const config = await loadConfig(value);
   expect(config.ios?.bundleIdentifier).toBe(identifier);
   expect(config.android?.package).toBe(identifier);
+  const suffix = value === "development" ? "-dev" : value === "preview" ? "-preview" : "";
+  expect(config.scheme).toEqual([`t3code${suffix}`, `aegiscode${suffix}`]);
   // Copied thread links open this app only while app.t3.codes lists it.
   const host = new URL(DEFAULT_HOSTED_APP_URL).host;
   expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);

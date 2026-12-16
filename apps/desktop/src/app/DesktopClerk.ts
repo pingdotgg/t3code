@@ -15,6 +15,7 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { readPairingAppLink } from "@t3tools/shared/remote";
+import { desktopLinkSchemes } from "@t3tools/shared/url";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -162,6 +163,10 @@ export const make = Effect.gen(function* () {
       }).pipe(Effect.orDie),
   );
 
+  if (environment.platform === "win32") {
+    yield* electronApp.setAsDefaultProtocolClient(desktopLinkSchemes(environment.isDevelopment)[0]);
+  }
+
   return DesktopClerk.of({
     configure: Effect.gen(function* () {
       const electronApp = yield* ElectronApp.ElectronApp;
@@ -199,13 +204,18 @@ export const make = Effect.gen(function* () {
       };
       const resumeProviderAuth = (value: string | undefined) => {
         const destination = providerAuthReturnUrl(value);
-        const expectedOrigin = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://app`;
-        if (!destination?.startsWith(`${expectedOrigin}/`)) return false;
+        if (!destination) return false;
+        const publicPrefix = `${desktopLinkSchemes(environment.isDevelopment)[0]}://${ElectronProtocol.DESKTOP_HOST}/`;
+        const rendererPrefix = ElectronProtocol.getDesktopUrl(environment.isDevelopment);
+        const rendererUrl = destination.startsWith(publicPrefix)
+          ? rendererPrefix + destination.slice(publicPrefix.length)
+          : destination;
+        if (!rendererUrl.startsWith(rendererPrefix)) return false;
         void runPromise(
           Effect.gen(function* () {
             const mainWindow = yield* electronWindow.currentMainOrFirst;
             if (Option.isNone(mainWindow)) return;
-            yield* Effect.promise(() => mainWindow.value.loadURL(destination));
+            yield* Effect.promise(() => mainWindow.value.loadURL(rendererUrl));
             yield* electronWindow.reveal(mainWindow.value);
           }).pipe(
             Effect.catchCause((cause) =>

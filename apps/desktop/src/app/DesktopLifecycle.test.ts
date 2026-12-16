@@ -265,7 +265,7 @@ describe("DesktopLifecycle", () => {
           "/opt/Aegis Code/t3code",
           "--no-sandbox",
           "T3CODE://pair?token=spent",
-          "t3code://new?prompt=hello",
+          "aegiscode://new?prompt=hello",
         ]),
       );
 
