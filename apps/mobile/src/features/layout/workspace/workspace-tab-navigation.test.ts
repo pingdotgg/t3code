@@ -54,11 +54,10 @@ describe("opening a workspace tab", () => {
 
   it("opens the remembered page beside the list with columns, and the list without", () => {
     const state = { routes: [home, thread] };
-    const selections = {
+    const selections = workspaceSelectionsIn([home, issue], {
       threads: thread.params,
       pullRequests: pullRequest.params,
-      issues: issue.params,
-    };
+    });
     expect(names(workspaceTabNavigationState(state, "pullRequests", selections, columns))).toEqual([
       "Home",
       "PullRequest",
@@ -71,9 +70,9 @@ describe("opening a workspace tab", () => {
         }),
       ),
     ).toEqual(["Home"]);
-    expect(names(workspaceTabNavigationState(state, "issues", selections, columns))).toEqual([
-      "Home",
-      "Issue",
+    expect(workspaceTabNavigationState(state, "issues", selections, columns).routes).toEqual([
+      home,
+      issue,
     ]);
     expect(names(workspaceTabNavigationState(state, "settings", {}, columns))).toEqual([
       "Home",
