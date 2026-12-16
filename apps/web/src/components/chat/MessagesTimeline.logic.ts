@@ -1503,9 +1503,17 @@ function deriveTurnFolds(input: {
             maxIsoTimestamp(terminalEntry?.message.updatedAt ?? null, lastEntryEnd) ?? lastEntryEnd,
           ];
     const firstSteer = group.steerSegments[0];
+    const continuedSegments = group.steerSegments.flatMap(({ startIndex, steer }, index) => {
+      const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
+      const anchorEntry = entries[0];
+      return anchorEntry && hidesNonCompactionWork(entries)
+        ? [{ steer, entries, anchorEntry }]
+        : [];
+    });
+    // Time without a continuation fold stays under the preceding visible fold.
     const elapsedMs = computeElapsedMs(
       turnStart,
-      isStoppedTurn ? turnEnd : (firstSteer?.steer.createdAt ?? turnEnd),
+      isStoppedTurn ? turnEnd : (continuedSegments[0]?.steer.createdAt ?? turnEnd),
     );
     const { resolve } = input;
     const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
@@ -1528,12 +1536,9 @@ function deriveTurnFolds(input: {
       entryIds: new Set(firstSegment.map((entry) => entry.id)),
       label,
     });
-    for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
-      const nextSteer = group.steerSegments[index + 1];
-      const entries = group.entries.slice(startIndex, nextSteer?.startIndex);
-      const anchorEntry = entries[0];
-      if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) continue;
-      const segmentMs = computeElapsedMs(steer.createdAt, nextSteer?.steer.createdAt ?? turnEnd);
+    for (const [index, { steer, entries, anchorEntry }] of continuedSegments.entries()) {
+      const nextSegment = continuedSegments[index + 1];
+      const segmentMs = computeElapsedMs(steer.createdAt, nextSegment?.steer.createdAt ?? turnEnd);
       foldsByAnchorEntryId.set(anchorEntry.id, {
         runId: RunId.make(`${runId}:steer:${steer.id}`),
         anchorEntryId: anchorEntry.id,

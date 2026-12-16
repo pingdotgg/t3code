@@ -1336,6 +1336,16 @@ describe("buildThreadFeed", () => {
     ]);
     expect(presented[1]).toMatchObject({ label: "Worked for 3s" });
     expect(presented[3]).toMatchObject({ label: "Continued for 5s" });
+    const withoutContinuation = buildThreadFeed(
+      [userMessage(), command(), steer, assistantMessage("2026-06-20T00:00:09.000Z")].map(
+        (item, position) => projected(item, position),
+      ),
+    );
+    expect(
+      deriveThreadFeedPresentation(withoutContinuation, null, new Set())
+        .filter((entry) => entry.type === "run-fold")
+        .map((fold) => fold.label),
+    ).toEqual(["Worked for 8s"]);
     const foldRunId = messageFoldRunId(feed, "message-progress", presented);
     expect(
       deriveThreadFeedPresentation(feed, null, new Set([foldRunId!])).map((entry) =>

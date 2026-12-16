@@ -1756,42 +1756,37 @@ function deriveThreadFeedRunFolds(
           ];
     const interrupted =
       stopped || matchingRun?.status === "interrupted" || matchingRun?.status === "cancelled";
-    const firstSteer = group.steerSegments[0];
-    const elapsedMs = computeElapsedMs(
-      turnStart,
-      interrupted ? turnEnd : (firstSteer?.steer.createdAt ?? turnEnd),
-    );
-    const duration = elapsedMs === null ? null : formatDuration(elapsedMs, resolve);
-    const label = interrupted
-      ? duration
-        ? resolve(msg`You stopped after ${{ duration }}`)
-        : resolve(msg("You stopped this response"))
-      : duration
-        ? resolve(msg`Worked for ${{ duration }}`)
-        : resolve(msg("Worked"));
     const segments = [
       {
-        runId,
-        entries: group.entries.slice(0, firstSteer?.startIndex),
-        label,
+        steer: null,
+        entries: group.entries.slice(0, group.steerSegments[0]?.startIndex),
       },
-      ...group.steerSegments.map(({ startIndex, steer }, index) => {
-        const nextSteer = group.steerSegments[index + 1];
-        const entries = group.entries.slice(startIndex, nextSteer?.startIndex);
-        const segmentMs = computeElapsedMs(steer.createdAt, nextSteer?.steer.createdAt ?? turnEnd);
-        return {
-          runId: steerFoldRunId(runId, steer.id),
-          entries,
-          label:
-            segmentMs !== null
-              ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
-              : resolve(msg("Continued")),
-        };
-      }),
-    ];
-    for (const segment of segments) {
+      ...group.steerSegments.map(({ startIndex, steer }, index) => ({
+        steer,
+        entries: group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex),
+      })),
+    ].filter((segment) => hidesNonCompactionWork(segment.entries));
+    for (const [index, segment] of segments.entries()) {
       const firstHiddenEntry = segment.entries.find((entry) => hiddenEntryIds.has(entry.id));
-      if (!firstHiddenEntry || !hidesNonCompactionWork(segment.entries)) continue;
+      if (!firstHiddenEntry) continue;
+      const firstFold = index === 0;
+      // A gap without a fold is included in the nearest displayed timing row.
+      const elapsedMs = computeElapsedMs(
+        firstFold ? turnStart : (segment.steer?.createdAt ?? turnStart),
+        firstFold && interrupted ? turnEnd : (segments[index + 1]?.steer?.createdAt ?? turnEnd),
+      );
+      const duration = elapsedMs === null ? null : formatDuration(elapsedMs, resolve);
+      const label = firstFold
+        ? interrupted
+          ? duration
+            ? resolve(msg`You stopped after ${{ duration }}`)
+            : resolve(msg("You stopped this response"))
+          : duration
+            ? resolve(msg`Worked for ${{ duration }}`)
+            : resolve(msg("Worked"))
+        : duration
+          ? resolve(msg`Continued for ${{ duration }}`)
+          : resolve(msg("Continued"));
       const lastHiddenEntry = segment.entries.findLast((entry) => hiddenEntryIds.has(entry.id));
       const deferredWorkItemIds = segment.entries.flatMap((entry) =>
         entry.type === "activity-group"
@@ -1804,13 +1799,13 @@ function deriveThreadFeedRunFolds(
       );
       foldsByAnchorId.set(firstHiddenEntry.id, {
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
-        runId: segment.runId,
+        runId: segment.steer === null ? runId : steerFoldRunId(runId, segment.steer.id),
         createdAt: firstHiddenEntry.createdAt,
         historyEndOrdinal: lastHiddenEntry && feedEntryHistoryEndOrdinal(lastHiddenEntry),
         hiddenEntryIds: new Set(
           segment.entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])),
         ),
-        label: segment.label,
+        label,
       });
     }
   }
