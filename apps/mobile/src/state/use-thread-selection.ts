@@ -5,24 +5,27 @@ import { useMessages } from "gt-react-native";
 import {
   EnvironmentId,
   ThreadId,
-  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type ScopedProjectRef,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import type {
+  EnvironmentThreadStructure,
+  ThreadStructure,
+} from "@t3tools/client-runtime/state/models";
 import {
   presentThreadShell,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
   deriveLatestThreadRun,
-  deriveThreadRuntime,
+  deriveThreadStructureRuntime,
 } from "@t3tools/client-runtime/state/thread-execution";
-import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { useProject, useQuietThreadShell } from "./entities";
-import { useEnvironmentThread } from "./threads";
+import { environmentThreadDetails } from "./threads";
 import {
   resolvePendingThreadCreation,
   pendingThreadCreationOutcomesAtom,
@@ -45,8 +48,12 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
   return first === undefined || first.trim().length === 0 ? null : first;
 }
 
+const EMPTY_QUIET_THREAD_ATOM = Atom.make<EnvironmentThreadStructure | null>(null).pipe(
+  Atom.withLabel("mobile-thread-selection-quiet:empty"),
+);
+
 function latestUserMessageAt(
-  projection: OrchestrationV2ThreadProjection,
+  projection: ThreadStructure,
 ): OrchestrationV2ThreadShell["latestUserMessageAt"] {
   for (let index = projection.messages.length - 1; index >= 0; index -= 1) {
     const message = projection.messages[index];
@@ -60,13 +67,14 @@ function latestUserMessageAt(
 
 function threadDetailToShell(
   environmentId: EnvironmentId,
-  projection: OrchestrationV2ThreadProjection,
+  projection: ThreadStructure,
 ): EnvironmentThreadShell {
   const thread = projection.thread;
   const latestRun = deriveLatestThreadRun(projection);
-  const runtime = deriveThreadRuntime(projection);
+  const runtime = deriveThreadStructureRuntime(projection);
   const pendingRequest =
     projection.runtimeRequests.find((request) => request.status === "pending") ?? null;
+  const latestRunRecord = projection.runs.at(-1);
   return presentThreadShell(environmentId, {
     id: thread.id,
     projectId: thread.projectId,
@@ -98,7 +106,11 @@ function threadDetailToShell(
     itemCount: projection.turnItems.length,
     visibleItemCount: projection.visibleTurnItems.length,
     createdAt: thread.createdAt,
-    updatedAt: thread.updatedAt,
+    updatedAt:
+      latestRunRecord?.completedAt ??
+      latestRunRecord?.startedAt ??
+      latestRunRecord?.requestedAt ??
+      thread.createdAt,
     archivedAt: thread.archivedAt,
     settledOverride: thread.settledOverride,
     settledAt: thread.settledAt,
@@ -157,11 +169,12 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
   const [previousCreation, setPreviousCreation] = useState<PendingThreadCreation | null>(null);
   const needsDetail =
     selectedThreadShell === null || pendingCreation !== null || previousCreation !== null;
-  const selectedThreadDetailState = useEnvironmentThread(
-    needsDetail ? (selectedThreadDetailRef?.environmentId ?? null) : null,
-    needsDetail ? (selectedThreadDetailRef?.threadId ?? null) : null,
-  );
-  const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
+  const selectedThreadDetail =
+    useAtomValue(
+      needsDetail && selectedThreadDetailRef !== null
+        ? environmentThreadDetails.quietThreadAtom(selectedThreadDetailRef)
+        : EMPTY_QUIET_THREAD_ATOM,
+    )?.projection ?? null;
   const selectedThread =
     selectedThreadShell ??
     (selectedThreadRef !== null && selectedThreadDetail !== null

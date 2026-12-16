@@ -63,7 +63,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useThreadShell } from "../../state/entities";
+import { useQuietThreadShell } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
@@ -76,7 +76,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { useSelectedThreadDetailState } from "../../state/use-thread-detail";
+import {
+  useSelectedQuietThreadStructure,
+  useSelectedThreadDetailError,
+  useSelectedThreadDetailHistory,
+  useSelectedThreadDetailStatus,
+} from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { GitActionProgressOverlay } from "./GitActionProgressOverlay";
 import {
@@ -325,8 +330,8 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     selectedThread === null
       ? null
       : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
-  const selectedThreadDetailState = useSelectedThreadDetailState();
-  const detailError = selectedThreadDetailState.error;
+  const detailStatus = useSelectedThreadDetailStatus();
+  const detailError = useSelectedThreadDetailError();
   const [errorBeforeConnected, setErrorBeforeConnected] = useState(() =>
     routeConnectionState === "connected" ? Option.none<string>() : detailError,
   );
@@ -388,7 +393,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
         isLoadingConnections: !connectionsReady,
         environmentRegistered: routeEnvironmentRuntime !== null,
         connectionState: routeConnectionState,
-        detailStatus: selectedThreadDetailState.status,
+        detailStatus,
         detailHasError,
         thread: routeThreadShown ? selectedThread : null,
       })
@@ -404,7 +409,11 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     // ThreadRouteContent draws its own inspector header so it can show the sync status.
     return (
       <InspectorHeaderShownContext value={props.inspectorPresentation !== undefined}>
-        <ThreadRouteContent {...props} selectedThreadDetailState={selectedThreadDetailState} />
+        <ThreadRouteContent
+          {...props}
+          detailStatus={detailStatus}
+          detailError={Option.getOrNull(detailError)}
+        />
       </InspectorHeaderShownContext>
     );
   }
@@ -418,7 +427,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     connectionState: routeConnectionState,
     shellStatus: routeEnvironmentShellState.status,
     shellHasError: routeEnvironmentShellState.hasError,
-    detailStatus: selectedThreadDetailState.status,
+    detailStatus,
     detailHasError,
   });
 
@@ -431,7 +440,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     !props.inspectorPresentation &&
     threadRouteOpensDraft({
       connectionState: routeConnectionState,
-      detailStatus: selectedThreadDetailState.status,
+      detailStatus,
     })
   ) {
     return <UnavailableThreadDraftRedirect environmentId={environmentId} />;
@@ -455,7 +464,8 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 
 function ThreadRouteContent(
   props: ThreadRouteScreenProps & {
-    readonly selectedThreadDetailState: ReturnType<typeof useSelectedThreadDetailState>;
+    readonly detailStatus: ReturnType<typeof useSelectedThreadDetailStatus>;
+    readonly detailError: string | null;
   },
 ) {
   const gt = useGT();
@@ -482,8 +492,8 @@ function ThreadRouteContent(
     selectedThread?.environmentId ?? null,
     AuthTerminalOperateScope,
   );
-  const selectedThreadDetailState = props.selectedThreadDetailState;
-  const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
+  const selectedThreadDetail = useSelectedQuietThreadStructure()?.projection ?? null;
+  const detailHistory = useSelectedThreadDetailHistory();
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
   const composer = useThreadComposerState({ startSideChat });
@@ -534,7 +544,7 @@ function ThreadRouteContent(
       (row) => row.item.deferredWork?.deferredTurn === true,
     ) === true;
   const historyControls = (() => {
-    const history = selectedThreadDetailState.history;
+    const history = detailHistory;
     if (!selectedThread) {
       return undefined;
     }
@@ -645,7 +655,7 @@ function ThreadRouteContent(
       ? null
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
-  const delegatedFromThread = useThreadShell(delegatedFromRef);
+  const delegatedFromThread = useQuietThreadShell(delegatedFromRef);
   const headerSubtitle = [
     selectedThreadProject?.title ?? null,
     selectedEnvironmentConnection?.environmentLabel ?? null,
@@ -994,9 +1004,14 @@ function ThreadRouteContent(
     hasWorktree: selectedThread?.worktreePath != null,
     runs: selectedThreadDetail?.runs ?? [],
     followUpSent:
-      composer.selectedThreadFeed.filter(
-        (entry) => entry.type === "message" && entry.message.role === "user",
-      ).length +
+      (selectedThreadDetail?.messages.filter((message) => message.role === "user").length ?? 0) +
+        (selectedThreadCreation !== null &&
+        !selectedThreadDetail?.messages.some(
+          (message) => message.id === selectedThreadCreation.message.messageId,
+        )
+          ? 1
+          : 0) +
+        composer.selectedThreadPendingAcknowledgedMessages.length +
         composer.selectedThreadQueueCount >
       1,
   });
@@ -1087,8 +1102,8 @@ function ThreadRouteContent(
       ? THREAD_CONTENT_READY
       : projectThreadContentPresentation({
           hasDetail: selectedThreadDetail !== null,
-          detailError: Option.getOrNull(selectedThreadDetailState.error),
-          detailDeleted: selectedThreadDetailState.status === "deleted",
+          detailError: props.detailError,
+          detailDeleted: props.detailStatus === "deleted",
           connectionState: routeConnectionState,
           resolve: m,
         });
@@ -1111,7 +1126,7 @@ function ThreadRouteContent(
   const environmentUnconfirmed = useAtomValue(
     environmentId === null ? NO_ENVIRONMENT_ATOM : unconfirmedEnvironmentAtom(environmentId),
   );
-  const syncError = Option.isSome(selectedThreadDetailState.error);
+  const syncError = props.detailError !== null;
   // A thread this client is creating has nothing older to sync, and cached messages only sync on
   // a connected host. One that reads live can still be behind while its socket has not answered
   // since the app came back.
@@ -1120,9 +1135,9 @@ function ThreadRouteContent(
     connectionStatusLabel === null &&
     (routeConnectionState === "connected" || contentPresentation.kind !== "ready" || syncError)
       ? threadSyncStatusLabel(
-          environmentUnconfirmed && selectedThreadDetailState.status === "live"
+          environmentUnconfirmed && props.detailStatus === "live"
             ? "synchronizing"
-            : selectedThreadDetailState.status,
+            : props.detailStatus,
           contentPresentation.kind,
           syncError,
           m,
@@ -1269,7 +1284,7 @@ function ThreadRouteContent(
         environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
         feedbackSubmissions={composer.feedbackSubmissions}
         onDismissFeedback={composer.dismissFeedback}
-        selectedThreadFeed={composer.selectedThreadFeed}
+        pendingCreationMessage={selectedThreadCreation?.message ?? null}
         pendingHandoff={composer.pendingHandoff}
         activityRun={composer.selectedThreadActivityRun}
         activeWorkStartedAt={

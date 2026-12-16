@@ -33,7 +33,7 @@ function guestShareAtom(ref: ScopedThreadRef) {
   let previous: ThreadGuestShare | null = null;
   return Atom.make((get) => {
     const next =
-      get(environmentThreadDetails.threadAtom(ref))?.projection.thread.guestShare ?? null;
+      get(environmentThreadDetails.quietThreadAtom(ref))?.projection.thread.guestShare ?? null;
     // The thread record is replaced on unrelated updates; only share changes matter here.
     if (JSON.stringify(next) !== JSON.stringify(previous)) previous = next;
     return previous;
