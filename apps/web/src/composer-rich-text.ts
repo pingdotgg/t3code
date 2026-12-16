@@ -92,6 +92,7 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
     if (last?.end === start && sameMarks(last.marks, marks)) last.end = end;
     else pieces.push({ start, end, marks });
   };
+  const special = /[\\<`*_~]/g;
   let index = 0;
   while (index < text.length) {
     const char = text[index]!;
@@ -138,8 +139,10 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
       continue;
     }
     if (char !== "*" && (char !== "_" || !underscores) && char !== "~") {
-      push(index, index + 1);
-      index += 1;
+      special.lastIndex = index + 1;
+      const next = special.exec(text)?.index ?? text.length;
+      push(index, next);
+      index = next;
       continue;
     }
     let end = index;
