@@ -842,7 +842,7 @@ function checkoutFailureDetail(stderr: string): string {
 function worktreeAddFailureDetail(stderr: string): string | undefined {
   // Hooks can emit Git-style prefixes and errno text even after checkout has succeeded.
   const filesystemError =
-    /^(?:fatal|error): (?:cannot create directory at|could not create (?:leading directories (?:of|for)|directory of|work tree dir)|unable to (?:create|write) file) .+: (No space left on device|Permission denied)$/m.exec(
+    /^(?:fatal|error): (?:cannot create directory at|could not create (?:leading directories (?:of|for)|directory of|work tree dir)|could not write to|unable to (?:create|write) file) .+: (No space left on device|Permission denied)$/m.exec(
       stderr,
     )?.[1];
   switch (filesystemError) {
@@ -850,6 +850,10 @@ function worktreeAddFailureDetail(stderr: string): string | undefined {
       return "Git ran out of disk space. Free space on the filesystem containing the worktree destination or the repository, then retry.";
     case "Permission denied":
       return "Git could not write the worktree. Check write permissions on the worktree destination and the repository, then retry.";
+  }
+  // Checkout reports a failed file write without errno, so the cause can be either.
+  if (/^error: unable to write file .+$/m.test(stderr)) {
+    return "Git could not write the worktree files. Check free space and write permissions on the worktree destination, then retry.";
   }
 }
 

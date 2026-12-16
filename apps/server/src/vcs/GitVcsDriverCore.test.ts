@@ -2511,9 +2511,18 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     it.effect.each([
       {
         label: "a full disk",
-        stderr: "fatal: cannot create directory at '$destination': No space left on device",
+        stderr: "fatal: could not write to '$destination/.git': No space left on device",
         detail:
           "Git ran out of disk space. Free space on the filesystem containing the worktree destination or the repository, then retry.",
+      },
+      {
+        label: "a disk that fills during checkout",
+        stderr: [
+          "error: unable to write file big.bin",
+          "fatal: Could not reset index file to revision 'HEAD'.",
+        ].join("\n"),
+        detail:
+          "Git could not write the worktree files. Check free space and write permissions on the worktree destination, then retry.",
       },
       {
         label: "a permission error",
