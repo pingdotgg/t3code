@@ -5,6 +5,163 @@ import * as Fiber from "effect/Fiber";
 import { makeAcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
 
 describe("AcpMcpOverAcpBridge", () => {
+  it.effect("routes a request-scoped tool call without opening a legacy MCP session", () =>
+    Effect.gen(function* () {
+      const request = {
+        serverId: "t3-code",
+        requestId: "call-1",
+        method: "tools/call",
+        params: {
+          name: "probe",
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+            progressToken: "progress-1",
+          },
+        },
+      };
+      const progress = { progressToken: "progress-1", progress: 1 };
+      const result = { content: [{ type: "text", text: "ok" }] };
+      const frames = [
+        { jsonrpc: "2.0", method: "notifications/progress", params: progress },
+        { jsonrpc: "2.0", id: "call-1", result },
+      ];
+      let closed = false;
+      const bridge = yield* makeAcpMcpOverAcpBridge({
+        endpoint: "http://127.0.0.1:1/mcp",
+        authorization: "Bearer bridge-test",
+        toolExposure: "deferred-proxy",
+        allocateConnectionId: Effect.die("Request-scoped MCP must not allocate a connection"),
+        fetchImplementation: (_url, init) => {
+          expect(init?.method).toBe("POST");
+          const headers = new Headers(init?.headers);
+          expect(headers.get("authorization")).toBe("Bearer bridge-test");
+          expect(headers.get("t3-tool-exposure")).toBe("deferred-proxy");
+          expect(headers.get("mcp-session-id")).toBeNull();
+          expect(headers.get("mcp-protocol-version")).toBe("2026-07-28");
+          expect(headers.get("mcp-method")).toBe("tools/call");
+          expect(headers.get("mcp-name")).toBe("probe");
+          expect(JSON.parse(String(init?.body))).toEqual({
+            jsonrpc: "2.0",
+            id: request.requestId,
+            method: request.method,
+            params: request.params,
+          });
+          const stream = new ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode(
+                  frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""),
+                ),
+              );
+            },
+            cancel() {
+              closed = true;
+            },
+          });
+          return Promise.resolve(
+            new Response(stream, { headers: { "content-type": "text/event-stream" } }),
+          );
+        },
+      });
+      const notifications: unknown[] = [];
+      expect(
+        yield* bridge.message(request, (notification) =>
+          Effect.sync(() => {
+            notifications.push(notification);
+          }),
+        ),
+      ).toEqual({ result });
+      expect(notifications).toEqual([
+        {
+          serverId: "t3-code",
+          requestId: "call-1",
+          method: "notifications/progress",
+          params: progress,
+        },
+      ]);
+      expect(closed).toBe(true);
+      yield* bridge.dispose;
+    }),
+  );
+
+  it.effect("advertises only the MCP version supported by the request-scoped binding", () =>
+    Effect.gen(function* () {
+      const result = {
+        supportedVersions: ["2025-06-18", "2026-07-28"],
+        capabilities: { tools: {} },
+        _meta: { fixture: true },
+      };
+      const bridge = yield* makeAcpMcpOverAcpBridge({
+        endpoint: "http://127.0.0.1:1/mcp",
+        authorization: "Bearer bridge-test",
+        allocateConnectionId: Effect.die("Unexpected connection allocation"),
+        fetchImplementation: () =>
+          Promise.resolve(Response.json({ jsonrpc: "2.0", id: "discover-1", result })),
+      });
+      expect(
+        yield* bridge.message({
+          serverId: "t3-code",
+          requestId: "discover-1",
+          method: "server/discover",
+        }),
+      ).toEqual({ result: { ...result, supportedVersions: ["2026-07-28"] } });
+    }),
+  );
+
+  it.effect("preserves MCP errors from a non-2xx response", () =>
+    Effect.gen(function* () {
+      const error = { code: -32602, message: "Unknown tool", data: { name: "missing" } };
+      const bridge = yield* makeAcpMcpOverAcpBridge({
+        endpoint: "http://127.0.0.1:1/mcp",
+        authorization: "Bearer bridge-test",
+        allocateConnectionId: Effect.die("Unexpected connection allocation"),
+        fetchImplementation: () =>
+          Promise.resolve(Response.json({ jsonrpc: "2.0", id: "call-1", error }, { status: 400 })),
+      });
+      expect(
+        yield* bridge.message({ serverId: "t3-code", requestId: "call-1", method: "tools/call" }),
+      ).toEqual({ error });
+    }),
+  );
+
+  it.effect.each(["stopCalls", "dispose"] as const)(
+    "cancels a request-scoped call on %s",
+    (action) =>
+      Effect.gen(function* () {
+        const started = Promise.withResolvers<AbortSignal>();
+        let requests = 0;
+        const bridge = yield* makeAcpMcpOverAcpBridge({
+          endpoint: "http://127.0.0.1:1/mcp",
+          authorization: "Bearer bridge-test",
+          allocateConnectionId: Effect.die("Unexpected connection allocation"),
+          fetchImplementation: (_url, init) => {
+            if (!init?.signal) throw new Error("Missing cancellation signal");
+            if (++requests > 1) {
+              return Promise.resolve(
+                Response.json({ jsonrpc: "2.0", id: "list-1", result: { tools: [] } }),
+              );
+            }
+            started.resolve(init.signal);
+            return new Promise<Response>(() => {});
+          },
+        });
+        const request = { serverId: "t3-code", requestId: "list-1", method: "tools/list" };
+        const running = yield* bridge.message(request).pipe(Effect.flip, Effect.forkChild);
+        const signal = yield* Effect.promise(() => started.promise);
+        expect(yield* bridge.message(request).pipe(Effect.flip)).toMatchObject({ code: -32602 });
+        yield* bridge[action];
+        yield* Fiber.join(running);
+        expect(signal.aborted).toBe(true);
+        if (action === "stopCalls") {
+          expect(yield* bridge.message(request)).toEqual({ result: { tools: [] } });
+        } else {
+          expect(yield* bridge.message(request).pipe(Effect.flip)).toMatchObject({ code: -32002 });
+          expect(requests).toBe(1);
+        }
+      }),
+  );
+
   it.effect("forwards authenticated MCP requests and closes the negotiated session", () =>
     Effect.gen(function* () {
       const initializeStarted = Promise.withResolvers<void>();

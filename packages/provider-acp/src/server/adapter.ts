@@ -90,7 +90,11 @@ import {
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
-import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
+import {
+  makeAcpMcpOverAcpBridge,
+  type AcpMcpOverAcpBridge,
+  type AcpMcpOverAcpError,
+} from "./mcpOverAcpBridge.ts";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
@@ -9802,9 +9806,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           if (mcpBridge === undefined) return;
           const mapMcpBridgeError = Effect.mapError(
-            (error: Error) =>
+            (error: AcpMcpOverAcpError) =>
               new EffectAcpErrors.AcpRequestError({
-                code: -32603,
+                code: error.code ?? -32603,
                 errorMessage: error.message,
                 cause: error,
               }),
@@ -9813,7 +9817,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             mcpBridge.connect(request).pipe(mapMcpBridgeError),
           );
           yield* targetRuntime.handleMcpMessage((request) =>
-            mcpBridge.message(request).pipe(mapMcpBridgeError),
+            mcpBridge
+              .message(request, (notification) => targetRuntime.notify("mcp/message", notification))
+              .pipe(mapMcpBridgeError),
           );
           yield* targetRuntime.handleMcpNotification((request) =>
             mcpBridge.notification(request).pipe(mapMcpBridgeError),
