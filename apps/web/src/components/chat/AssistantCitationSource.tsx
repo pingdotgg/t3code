@@ -7,7 +7,9 @@ import {
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
 import { toastManager } from "../ui/toast";
+import { isEditableFocused } from "~/lib/editableFocus";
 import { observeResize } from "~/lib/observeResize";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 
 const CITATION_PULSE_DURATION_MS = 650;
 const CITATION_HIGHLIGHT_HOLD_MS = 1575;
@@ -125,7 +127,7 @@ function observeAssistantCitationSource(
   const activation = request.activationRef.current;
   if (activation.dismissed) return;
   const scrollNode = list.getScrollableNode();
-  if (!(scrollNode instanceof HTMLElement)) return;
+  if (!isElementOfAnyWindow(scrollNode)) return;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   // The window that shows the quote paints it: a thread pop-out has its own highlight registry.
   const view = root.ownerDocument.defaultView;
@@ -220,13 +222,7 @@ function observeAssistantCitationSource(
       activation.scrolled = true;
       request.onComplete();
       // Screen readers follow focus, not scroll; leave someone already typing alone.
-      const active = root.ownerDocument.activeElement;
-      if (
-        !(active instanceof HTMLElement) ||
-        !(active.isContentEditable || active.matches("input, textarea, select"))
-      ) {
-        root.focus({ preventScroll: true });
-      }
+      if (!isEditableFocused(root.ownerDocument.activeElement)) root.focus({ preventScroll: true });
       if (!range) {
         toastManager.add({
           type: "warning",
