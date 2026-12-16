@@ -225,6 +225,14 @@ function reconcileQuota(
     const { auth, usageLimits } = provider;
     if (hold.auth && checkedAt(provider) > hold.at && loginChanged(hold.auth, auth)) return;
     if (!usageLimits || Date.parse(usageLimits.checkedAt) <= hold.at) continue;
+    // A subscription check cannot confirm a stored limit for an API key.
+    if (
+      hold.candidateUntil !== undefined &&
+      auth.type === "apiKey" &&
+      auth.status === "authenticated" &&
+      usageLimits.unavailable?.reason === "unsupported"
+    )
+      return;
     const workspace =
       typeof model !== "string" &&
       provider.driver === "opencode" &&
@@ -430,7 +438,8 @@ const make = Effect.gen(function* () {
     if (previous && !previous.login) {
       // First discovery can move this instance between API key and subscription queues.
       const account = accountFor(key);
-      if (previous.quota?.candidateUntil !== undefined) account.quota ??= previous.quota;
+      if (previous.quota && (!account.quota || previous.quota.reset > account.quota.reset))
+        account.quota = previous.quota;
       if (
         account.pressure.phase === "healthy" ||
         (previous.pressure.phase === "recovering" &&
