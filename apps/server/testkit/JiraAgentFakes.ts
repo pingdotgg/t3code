@@ -6,6 +6,7 @@ import {
   type JiraAgentComment,
   type JiraAgentIssue,
   type JiraIssue,
+  type JiraUser,
 } from "@t3tools/issue-tracker-jira/server/JiraApi";
 import type { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
 import * as Effect from "effect/Effect";
@@ -34,6 +35,8 @@ export interface PostedComment {
   readonly body: unknown;
   readonly audience: string | undefined;
   readonly properties: Readonly<Record<string, unknown>>;
+  /** Who wrote it; the agent's user (`bot-1`) when unset. */
+  readonly author?: JiraUser | null;
 }
 
 export interface FakeState {
@@ -70,6 +73,7 @@ export const defaultIssue: JiraAgentIssue = {
   labels: [],
   assignee: null,
   reporter: person,
+  creator: person,
   status: { name: "To Do", categoryKey: "new" },
   transitions: [
     { id: "21", name: "Start", to: { name: "In Progress", categoryKey: "indeterminate" } },
@@ -162,7 +166,7 @@ export const jiraApiLayer = (state: FakeState) => {
             id: comment.id,
             created: "2026-01-01T00:00:00.000Z",
             updated: "2026-01-01T00:00:00.000Z",
-            author: null,
+            author: comment.author === undefined ? { accountId: "bot-1" } : comment.author,
             body: comment.body,
             text: typeof comment.body === "string" ? comment.body : "",
             internal: false,
@@ -294,9 +298,14 @@ export const seedAccount = Effect.fn("JiraAgentFakes.seedAccount")(function* (
   yield* store.setEnabled(true);
 });
 
-export const actor = (id = "user-1", displayName: string | null = "Ada"): IngressActor => ({
+export const actor = (
+  id = "user-1",
+  displayName: string | null = "Ada",
+  accountType: string | null = "atlassian",
+): IngressActor => ({
   id,
   displayName,
+  accountType,
 });
 
 const AT = "2026-01-01T00:00:00.000Z";

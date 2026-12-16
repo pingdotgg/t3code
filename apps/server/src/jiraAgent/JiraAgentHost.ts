@@ -25,6 +25,7 @@ const make = makeIssueAgentHost({
   host: "atlassian.net",
   commandPrefix: "jira-agent",
   stopReason: "Stopped from Jira",
+  cancelQueuedOnStop: true,
   linkSource: "jira-agent",
   displayTitle: "Jira",
   mirroredItemTypes: MIRRORED_ITEM_TYPES,

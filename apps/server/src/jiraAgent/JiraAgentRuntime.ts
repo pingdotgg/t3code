@@ -1,7 +1,6 @@
 /**
- * Assembles the Jira agent in one layer. Its reactors start once the policy allows it and there is
- * an account, an active session or a queued comment: the poller only while the agent is switched
- * on (or has sessions or comments to finish), the mirror and the outbox while anything is pending.
+ * Assembles the Jira agent in one layer. Its reactors start once the policy allows it and the
+ * agent is switched on with an account, or has an active session or a queued comment to finish.
  */
 import * as JiraApiModule from "@t3tools/issue-tracker-jira/server/JiraApi";
 import * as Effect from "effect/Effect";
@@ -58,10 +57,11 @@ const startReactors = Effect.gen(function* () {
 
   const wanted = Effect.gen(function* () {
     if (policyBlock(policy) !== null) return false;
-    if ((yield* store.listAccounts).length > 0) return true;
+    if ((yield* store.isEnabled) && (yield* store.listAccounts).length > 0) return true;
     return (yield* store.hasActiveSessions) || (yield* store.hasPendingOutbox);
   });
 
+  // Once started the mirror keeps running: stopping it could cut off an ended session's last edit.
   const ensureMirror = Effect.gen(function* () {
     if (mirrorStarted || !(yield* wanted)) return;
     mirrorStarted = true;

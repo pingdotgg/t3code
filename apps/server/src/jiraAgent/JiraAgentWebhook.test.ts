@@ -64,6 +64,7 @@ const withAccount = (overrides: Parameters<typeof accountRow>[0] = {}) =>
       { hookToken: TOKEN, webhookSecret: SECRET, webhookMode: "registered", ...overrides },
       "2026-01-01T00:00:00.000Z",
     );
+    yield* store.setEnabled(true);
     return store;
   });
 
@@ -154,6 +155,45 @@ describe("JiraAgentWebhookIngress", () => {
         accountId: SECOND,
         issueKey: "ENG-7",
       });
+    }).pipe(Effect.provide(h.layer));
+  });
+
+  it.effect("while switched off, keeps only deliveries for issues with an active session", () => {
+    const h = harness();
+    return Effect.gen(function* () {
+      const store = yield* withAccount();
+      yield* store.setEnabled(false);
+      const ingress = yield* JiraAgentWebhook.JiraAgentWebhookIngress;
+      const deliver = () =>
+        ingress.handleDelivery({
+          token: TOKEN,
+          rawBody: new TextEncoder().encode(body),
+          signatureHeader: sign(body),
+        });
+      assert.strictEqual((yield* deliver())._tag, "accepted");
+      assert.deepStrictEqual(yield* store.unprocessedDeliveries(0), []);
+      assert.deepStrictEqual(h.woken, []);
+      yield* store.insertSession({
+        sessionId: "s1",
+        accountId: null,
+        issueKey: "ENG-7",
+        issueId: "10007",
+        projectKey: "ENG",
+        kind: "thread",
+        threadId: null,
+        pipelineRunId: null,
+        state: "working",
+        startedBy: "label",
+        triggerPersonId: null,
+        triggerPersonName: null,
+        pending: [],
+        meta: {},
+        lastActivityAt: "2026-01-01T00:00:00.000Z",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      });
+      yield* deliver();
+      assert.deepStrictEqual(h.woken, [{ issueKey: "ENG-7", stored: 1 }]);
     }).pipe(Effect.provide(h.layer));
   });
 

@@ -48,36 +48,38 @@ const make = Effect.gen(function* () {
         })),
       ),
     ),
-    jira_agent_test: McpToolAccess.writes(({ issueKey, start, account }) =>
-      Effect.gen(function* () {
-        const started = issueKey !== undefined || start === true;
-        let status = yield* service.status;
-        if (started) {
-          const wanted = account?.trim().toLowerCase();
-          const candidates = status.accounts.filter(
-            (a) =>
-              wanted === undefined ||
-              a.displayName.toLowerCase() === wanted ||
-              a.site.toLowerCase() === wanted,
-          );
-          const [only, ...rest] = candidates;
-          if (only === undefined || rest.length > 0) {
-            return yield* invalid(
-              candidates.length === 0
-                ? "No Jira agent account matches. Set one up under Settings → Issue trackers → Jira agent."
-                : "Several Jira agent accounts match. Pass `account` (name or site).",
+    jira_agent_test: McpToolAccess.writesOwnerWork(
+      "start a Jira agent test",
+      ({ issueKey, start, account }) =>
+        Effect.gen(function* () {
+          const started = issueKey !== undefined || start === true;
+          let status = yield* service.status;
+          if (started) {
+            const wanted = account?.trim().toLowerCase();
+            const candidates = status.accounts.filter(
+              (a) =>
+                wanted === undefined ||
+                a.displayName.toLowerCase() === wanted ||
+                a.site.toLowerCase() === wanted,
             );
+            const [only, ...rest] = candidates;
+            if (only === undefined || rest.length > 0) {
+              return yield* invalid(
+                candidates.length === 0
+                  ? "No Jira agent account matches. Set one up under Settings → Issue trackers → Jira agent."
+                  : "Several Jira agent accounts match. Pass `account` (name or site).",
+              );
+            }
+            status = yield* service
+              .startTest({
+                accountId: only.accountId,
+                ...(issueKey === undefined ? {} : { issueKey }),
+              })
+              .pipe(Effect.mapError(toFailure));
           }
-          status = yield* service
-            .startTest({
-              accountId: only.accountId,
-              ...(issueKey === undefined ? {} : { issueKey }),
-            })
-            .pipe(Effect.mapError(toFailure));
-        }
-        const { sessionId: _sessionId, ...progress } = status.test;
-        return { started, progress };
-      }),
+          const { sessionId: _sessionId, ...progress } = status.test;
+          return { started, progress };
+        }),
     ),
     jira_agent_sessions: McpToolAccess.reads(({ activeOnly }) =>
       service.listSessionRows({ activeOnly }).pipe(

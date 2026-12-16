@@ -190,12 +190,18 @@ describe("JiraApi agent calls", () => {
         },
       });
       const jira = yield* api;
-      const read = yield* jira.changelogSince({ key: "ENG-1", afterId: "248" });
+      let gated = 0;
+      const read = yield* jira.changelogSince({
+        key: "ENG-1",
+        afterId: "248",
+        gate: Effect.sync(() => void (gated += 1)),
+      });
       expect(read.histories.map((h) => h.id)).toEqual(["249", "250"]);
       expect(read.latestId).toBe("250");
       expect(read.truncated).toBe(false);
       // first page for the total, then only the last page.
       expect(requests).toHaveLength(2);
+      expect(gated).toBe(2);
     }),
   );
 
@@ -403,7 +409,7 @@ describe("JiraApi agent calls", () => {
         name: input.name,
         url: input.url,
         events: input.events,
-        jqlFilter: "project in (ENG)",
+        filters: { "issue-related-events-section": "project in (ENG)" },
         secret: "s3cret",
         excludeBody: false,
       });
@@ -452,6 +458,7 @@ describe("JiraApi agent calls", () => {
               status: { name: "To Do", statusCategory: { key: "new" } },
               project: { key: "ENG", projectTypeKey: "software" },
               assignee: { accountId: "acc_bot", displayName: "J4" },
+              creator: { accountId: "acc_alice", displayName: "Alice" },
               labels: ["j4", "j4:chat"],
               created: "2026-07-01T10:00:00.000+0200",
               updated: "2026-07-02T10:00:00.000+0200",
@@ -472,10 +479,13 @@ describe("JiraApi agent calls", () => {
           projectKey: "ENG",
           labels: ["j4", "j4:chat"],
           assignee: { accountId: "acc_bot" },
+          creator: { accountId: "acc_alice" },
+          created: "2026-07-01T10:00:00.000+0200",
           status: { name: "To Do", categoryKey: "new" },
           transitions: [{ id: "11", to: { name: "In Progress", categoryKey: "indeterminate" } }],
         });
         expect(requests[0]?.query.get("expand")).toBe("transitions");
+        expect(requests[0]?.query.get("fields")?.split(",")).toContain("creator");
       }),
   );
 

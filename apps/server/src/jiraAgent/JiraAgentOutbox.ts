@@ -4,7 +4,7 @@
  * lost is found again before the row is retried, and its id is stored as the agent's own.
  */
 import type { IssueTrackerAccountId } from "@t3tools/contracts";
-import { isUnauthorized, JiraApi } from "@t3tools/issue-tracker-jira/server/JiraApi";
+import { isUnauthorized, JiraApi, type JiraUser } from "@t3tools/issue-tracker-jira/server/JiraApi";
 import { IssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -15,7 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 
-import { OUTBOX_PROPERTY, renderComment } from "./JiraAgentComments.ts";
+import { OUTBOX_PROPERTY, renderComment, textMarker } from "./JiraAgentComments.ts";
 import { JiraAgentSiteLimiter, siteKey } from "./JiraAgentSiteLimiter.ts";
 import * as JiraAgentStore from "./JiraAgentStore.ts";
 import type { CommentSpec } from "./mirrorPlan.ts";
@@ -78,21 +78,34 @@ const make = Effect.gen(function* () {
 
   const specOf = (row: JiraAgentStore.OutboxRow) => row.payload["spec"] as CommentSpec;
 
+  /** Only a comment the agent's own Jira user wrote can be the one a lost POST created. */
+  const byAgent = (author: JiraUser | null, account: JiraAgentStore.AgentAccountRow) => {
+    if (author === null) return false;
+    if (account.jiraUserId !== null && author.accountId === account.jiraUserId) return true;
+    const same = (a: string | undefined, b: string | null) =>
+      a !== undefined && b !== null && a.toLowerCase() === b.toLowerCase();
+    return same(author.name, account.jiraUserName) || same(author.key, account.jiraUserKey);
+  };
+
   /** The comment carrying this row's marker, when Jira kept a POST whose answer was lost. */
   const findPosted = Effect.fn("JiraAgentOutbox.findPosted")(function* (
     row: JiraAgentStore.OutboxRow,
     session: JiraAgentStore.SessionRow,
-    site: string,
+    account: JiraAgentStore.AgentAccountRow,
   ) {
     const recent = yield* limiter.call(
-      site,
+      siteKey(account.site),
       api.getRecentComments(session.issueKey, RECOVERY_WINDOW),
     );
+    const marker = textMarker(row.markerId);
     return (
       recent.find((comment) => {
-        const property = comment.properties[OUTBOX_PROPERTY];
-        if (property === row.markerId) return true;
-        return typeof comment.body === "string" && comment.body.includes(`j4-${row.markerId}`);
+        if (!byAgent(comment.author, account)) return false;
+        if (comment.properties[OUTBOX_PROPERTY] === row.markerId) return true;
+        return (
+          typeof comment.body === "string" &&
+          comment.body.split("\n").some((line) => line.trim() === marker)
+        );
       })?.id ?? null
     );
   });
@@ -100,9 +113,9 @@ const make = Effect.gen(function* () {
   const recover = Effect.fn("JiraAgentOutbox.recover")(function* (
     row: JiraAgentStore.OutboxRow,
     session: JiraAgentStore.SessionRow,
-    site: string,
+    account: JiraAgentStore.AgentAccountRow,
   ) {
-    const found = yield* asAccount(session.accountId, findPosted(row, session, site));
+    const found = yield* asAccount(session.accountId, findPosted(row, session, account));
     if (found === null) return false;
     yield* store.markOutboxSent(row.sessionId, row.seq, found);
     return true;
@@ -178,7 +191,9 @@ const make = Effect.gen(function* () {
 
     const attempt = Effect.gen(function* () {
       // A row that may already have been posted (an earlier try, or a crash) is looked up first.
-      if (isCreate && row.attempts > 0 && (yield* recover(row, session, site))) return "recovered";
+      if (isCreate && row.attempts > 0 && (yield* recover(row, session, account))) {
+        return "recovered";
+      }
       // Written before the POST: from here on the comment may exist without us knowing.
       if (isCreate) {
         yield* store.rescheduleOutbox(row.sessionId, row.seq, row.attempts + 1, now);
@@ -277,9 +292,7 @@ const make = Effect.gen(function* () {
           for (const session of sessions) {
             const head = yield* store.headOfOutbox(session.sessionId);
             if (head === null || head.kind !== "comment" || head.attempts === 0) continue;
-            yield* recover(head, session, siteKey(account.site)).pipe(
-              Effect.orElseSucceed(() => false),
-            );
+            yield* recover(head, session, account).pipe(Effect.orElseSucceed(() => false));
           }
         }),
       )

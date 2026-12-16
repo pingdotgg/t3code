@@ -60,6 +60,8 @@ export interface IssueAgentHostConfig {
   readonly commandPrefix: string;
   /** The interrupt reason shown on a stopped thread, e.g. "Stopped from Linear". */
   readonly stopReason: string;
+  /** A stop also cancels the thread's queued runs, which would start once the active one ends. */
+  readonly cancelQueuedOnStop: boolean;
   readonly linkSource: ThreadIssueLinkSource;
   /** The project title of the synthetic issue record handed to the launch service. */
   readonly displayTitle: string;
@@ -480,25 +482,35 @@ export const makeIssueAgentHost = Effect.fn("IssueAgentHost.make")(function* (
     },
   );
 
+  // A run that moved on in the meantime fails to cancel; the interrupt below still runs.
+  const cancelQueued = Effect.fn("IssueAgentHost.cancelQueued")(function* (
+    projectId: ProjectId,
+    threadId: ThreadId,
+  ) {
+    const records = yield* threads.getThreadRecords(threadId, ["runs"]).pipe(Effect.option);
+    if (records._tag === "None") return;
+    for (const run of records.value.runs.filter((candidate) => candidate.status === "queued")) {
+      yield* threads
+        .interruptThread({
+          projectId,
+          commandId: yield* freshCommandId("cancel-queued"),
+          threadId,
+          runId: run.id,
+          reason: config.stopReason,
+        })
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logDebug("Could not cancel a queued run", { runId: run.id, error }),
+          ),
+        );
+    }
+  });
+
   const interrupt: IssueAgentHostApi["interrupt"] = Effect.fn("IssueAgentHost.interrupt")(
     function* (id) {
       const threadId = ThreadId.make(id);
       const projectId = yield* projectOf(threadId);
-      // A queued follow-up would start the moment the active run ends, so a stop drops them first.
-      const { runs } = yield* threads
-        .getThreadRecords(threadId, ["runs"])
-        .pipe(Effect.mapError(failed("Could not stop the thread")));
-      for (const run of runs.filter((candidate) => candidate.status === "queued")) {
-        yield* threads
-          .interruptThread({
-            projectId,
-            commandId: yield* freshCommandId("cancel-queued"),
-            threadId,
-            runId: run.id,
-            reason: config.stopReason,
-          })
-          .pipe(Effect.mapError(failed("Could not stop the thread")));
-      }
+      if (config.cancelQueuedOnStop) yield* cancelQueued(projectId, threadId);
       const result = yield* threads
         .interruptThread({
           projectId,

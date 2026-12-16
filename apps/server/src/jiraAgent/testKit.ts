@@ -14,6 +14,7 @@ export const accountRow = (overrides: Partial<AgentAccountRow> = {}): AgentAccou
   displayName: "J4 Bot",
   jiraUserId: "bot-1",
   jiraUserName: null,
+  jiraUserKey: null,
   site: "acme.atlassian.net",
   siteUrl: "https://acme.atlassian.net",
   botOnly: true,

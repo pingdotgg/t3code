@@ -8,6 +8,7 @@ import {
 } from "@t3tools/issue-tracker-jira/server/JiraApi";
 import { IssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -38,6 +39,12 @@ describe("buildJql", () => {
         '"j4:pipeline/Code_Review", "j4:pipeline/code_review"))) OR key in ("ENG-4")) ' +
         "ORDER BY updated ASC",
     );
+  });
+
+  it("spells a pipeline label with - and _ for any run of spaces, - and _", () => {
+    const jql = JiraAgentPoller.buildJql({ ...base, pipelineNames: ["snake_case  name"] });
+    assert.ok(jql?.includes('"j4:pipeline/snake-case-name"'));
+    assert.ok(jql?.includes('"j4:pipeline/snake_case_name"'));
   });
 
   it("leaves out the assignee for a shared account and the triggers when off", () => {
@@ -90,6 +97,7 @@ const issue = (overrides: Partial<JiraAgentIssue> = {}): JiraAgentIssue => ({
   labels: [],
   assignee: { accountId: "bot-1" },
   reporter: null,
+  creator: null,
   status: { name: "To Do", categoryKey: "new" },
   transitions: [],
   created: ISO,
@@ -120,8 +128,16 @@ interface Calls {
   readonly searches: Array<string>;
 }
 
+const withoutGate = (call: object) =>
+  Object.fromEntries(Object.entries(call).filter(([key]) => key !== "gate"));
+
 const harness = (script: {
   readonly search?: () => ReadonlyArray<string>;
+  /** Each hit's `updated`; by default a new value every search, so nothing is skipped. */
+  readonly updated?: () => string;
+  readonly searchFails?: (jql: string) => boolean;
+  /** Issues that read as not found. */
+  readonly missing?: ReadonlyArray<string>;
   readonly changelog?: (call: unknown) => ReadonlyArray<JiraHistory>;
   readonly comments?: () => ReadonlyArray<JiraAgentComment>;
   readonly failWith?: ReturnType<typeof fail>;
@@ -143,16 +159,33 @@ const harness = (script: {
       record.pipe(
         Effect.tap(() => Effect.sync(() => void calls.searches.push(jql))),
         Effect.andThen(
-          withFailure({
-            issues: (script.search?.() ?? []).map((key) => ({ key }) as never),
-            nextPageToken: null,
-          }),
+          script.searchFails?.(jql) === true
+            ? Effect.fail(fail("search", "failed", "An issue with key 'ENG-9' does not exist."))
+            : withFailure({
+                issues: (script.search?.() ?? []).map(
+                  (key) =>
+                    ({
+                      key,
+                      fields: {
+                        updated: script.updated?.() ?? String(calls.searches.length),
+                      },
+                    }) as never,
+                ),
+                nextPageToken: null,
+              }),
         ),
       ),
-    getAgentIssue: (key) => record.pipe(Effect.andThen(withFailure(issue({ key })))),
+    getAgentIssue: (key) =>
+      record.pipe(
+        Effect.andThen(
+          script.missing?.includes(key) === true
+            ? Effect.fail(fail("getAgentIssue", "not-found", "Issue does not exist"))
+            : withFailure(issue({ key })),
+        ),
+      ),
     changelogSince: (call) =>
       record.pipe(
-        Effect.tap(() => Effect.sync(() => void calls.changelog.push(call))),
+        Effect.tap(() => Effect.sync(() => void calls.changelog.push(withoutGate(call)))),
         Effect.andThen(
           withFailure({
             histories: script.changelog?.(call) ?? [],
@@ -163,7 +196,7 @@ const harness = (script: {
       ),
     commentsSince: (call) =>
       record.pipe(
-        Effect.tap(() => Effect.sync(() => void calls.comments.push(call))),
+        Effect.tap(() => Effect.sync(() => void calls.comments.push(withoutGate(call)))),
         Effect.andThen(withFailure({ comments: script.comments?.() ?? [], truncated: false })),
       ),
   };
@@ -184,6 +217,26 @@ const harness = (script: {
   );
   return { calls, received, layer };
 };
+
+const activeSession = (issueKey: string): JiraAgentStore.SessionRow => ({
+  sessionId: "s1",
+  accountId: null,
+  issueKey,
+  issueId: "9",
+  projectKey: "ENG",
+  kind: "thread",
+  threadId: null,
+  pipelineRunId: null,
+  state: "working",
+  startedBy: "label",
+  triggerPersonId: null,
+  triggerPersonName: null,
+  pending: [],
+  meta: {},
+  lastActivityAt: ISO,
+  createdAt: ISO,
+  updatedAt: ISO,
+});
 
 const setup = Effect.gen(function* () {
   const store = yield* JiraAgentStore.JiraAgentStore;
@@ -226,6 +279,7 @@ describe("JiraAgentPoller", () => {
         lastCommentId: null,
         lastCommentCreated: null,
         seededAt: NOW - JiraAgentPoller.POLL_MARGIN_MS,
+        issueUpdated: ISO,
       });
 
       yield* poller.pollOnce(null);
@@ -235,10 +289,11 @@ describe("JiraAgentPoller", () => {
     }).pipe(Effect.provide(h.layer));
   });
 
-  it.effect("keeps the cursor when the events were not handled, so they come again", () => {
+  it.effect("moves the window on and reads a failed issue again directly", () => {
     let failures = 1;
+    let searches = 0;
     const h = harness({
-      search: () => ["ENG-1"],
+      search: () => (searches++ === 0 ? ["ENG-1"] : []),
       changelog: () => [assigned],
       onEvents: () => (failures-- > 0 ? Effect.die("boom") : Effect.void),
     });
@@ -248,9 +303,63 @@ describe("JiraAgentPoller", () => {
       const first = yield* poller.pollOnce(null);
       assert.strictEqual(first.status, "failed");
       assert.strictEqual(yield* store.getCursor(null, "ENG-1"), null);
-      assert.strictEqual((yield* store.getAccount(null))?.lastPolledAt, null);
+      assert.strictEqual((yield* store.getAccount(null))?.lastPolledAt, NOW);
       const second = yield* poller.pollOnce(null);
       assert.strictEqual(second.status, "ok");
+      assert.strictEqual(h.received.length, 1);
+      assert.deepStrictEqual(h.calls.changelog[1], {
+        key: "ENG-1",
+        createdAfter: NOW - JiraAgentPoller.POLL_MARGIN_MS,
+      });
+    }).pipe(Effect.provide(h.layer));
+  });
+
+  it.effect("skips a hit whose updated time has not moved since it was read", () => {
+    let updated = ISO;
+    const h = harness({ search: () => ["ENG-1"], updated: () => updated });
+    return Effect.gen(function* () {
+      yield* setup;
+      const poller = yield* JiraAgentPoller.JiraAgentPoller;
+      yield* poller.pollOnce(null);
+      yield* poller.pollOnce(null);
+      assert.strictEqual(h.calls.changelog.length, 1);
+      updated = "2026-05-01T10:05:00.000+0000";
+      yield* poller.pollOnce(null);
+      assert.strictEqual(h.calls.changelog.length, 2);
+    }).pipe(Effect.provide(h.layer));
+  });
+
+  it.effect("ends the session of a deleted issue that broke the search for active keys", () => {
+    const h = harness({
+      search: () => ["ENG-1"],
+      searchFails: (jql) => jql.includes("key in"),
+      missing: ["ENG-9"],
+    });
+    return Effect.gen(function* () {
+      const store = yield* setup;
+      const poller = yield* JiraAgentPoller.JiraAgentPoller;
+      yield* store.insertSession(activeSession("ENG-9"));
+      const summary = yield* poller.pollOnce(null);
+      assert.strictEqual(summary.status, "ok");
+      assert.strictEqual(h.calls.searches.length, 2);
+      assert.ok(!h.calls.searches[1]?.includes("key in"));
+      assert.strictEqual((yield* store.getSession("s1"))?.state, "ended");
+      assert.deepStrictEqual(yield* store.activeIssueKeys(null), []);
+      assert.ok(h.calls.changelog.length === 1);
+    }).pipe(Effect.provide(h.layer));
+  });
+
+  it.effect("reads one issue at a time, so a concurrent read sees the saved cursor", () => {
+    const h = harness({
+      changelog: (call) => ((call as { afterId?: string }).afterId === undefined ? [assigned] : []),
+      onEvents: () => Effect.yieldNow,
+    });
+    return Effect.gen(function* () {
+      yield* setup;
+      const poller = yield* JiraAgentPoller.JiraAgentPoller;
+      yield* Effect.all([poller.processIssue(null, "ENG-1"), poller.processIssue(null, "ENG-1")], {
+        concurrency: 2,
+      });
       assert.strictEqual(h.received.length, 1);
     }).pipe(Effect.provide(h.layer));
   });
@@ -293,6 +402,27 @@ describe("JiraAgentPoller", () => {
     }).pipe(Effect.provide(h.layer));
   });
 
+  it.effect("tries a failed webhook wake again after a delay", () => {
+    let failures = 1;
+    const h = harness({
+      changelog: () => [assigned],
+      onEvents: () => (failures-- > 0 ? Effect.die("boom") : Effect.void),
+    });
+    return Effect.gen(function* () {
+      const store = yield* setup;
+      yield* store.setEnabled(true);
+      const poller = yield* JiraAgentPoller.JiraAgentPoller;
+      yield* poller.wake({ accountId: null, issueKey: "ENG-1", receivedAt: NOW });
+      const fiber = yield* Effect.forkChild(poller.run);
+      yield* TestClock.adjust(1_000);
+      assert.strictEqual(failures, 0);
+      assert.strictEqual(h.received.length, 0);
+      yield* TestClock.adjust(60_000);
+      assert.strictEqual(h.received.length, 1);
+      yield* Fiber.interrupt(fiber);
+    }).pipe(Effect.provide(h.layer));
+  });
+
   it.effect("limits a pass to active sessions when the agent is off", () => {
     const h = harness({ allowed: false });
     return Effect.gen(function* () {
@@ -300,25 +430,7 @@ describe("JiraAgentPoller", () => {
       const poller = yield* JiraAgentPoller.JiraAgentPoller;
       yield* poller.pollOnce(null);
       assert.deepStrictEqual(h.calls.searches, []);
-      yield* store.insertSession({
-        sessionId: "s1",
-        accountId: null,
-        issueKey: "ENG-9",
-        issueId: "9",
-        projectKey: "ENG",
-        kind: "thread",
-        threadId: null,
-        pipelineRunId: null,
-        state: "working",
-        startedBy: "label",
-        triggerPersonId: null,
-        triggerPersonName: null,
-        pending: [],
-        meta: {},
-        lastActivityAt: ISO,
-        createdAt: ISO,
-        updatedAt: ISO,
-      });
+      yield* store.insertSession(activeSession("ENG-9"));
       yield* poller.pollOnce(null);
       assert.ok(h.calls.searches[0]?.includes('key in ("ENG-9")'));
       assert.ok(!h.calls.searches[0]?.includes("labels"));

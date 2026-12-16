@@ -17,8 +17,8 @@ Set it up on web or desktop in **Settings → Source control & issues → Issue 
 other connections see it read-only.
 
 The mobile apps show the agent's status, master switch and project routes under **Settings → Source
-control & issues**. Pick a server there, not a project. The first setup and reconnecting happen on
-web, desktop or the command line.
+control & issues**. Pick a server there, not a project. The first setup, reconnecting and adding
+projects happen on web, desktop or the command line.
 
 ## Identity
 
@@ -40,7 +40,7 @@ site already routes.
 
 Pick the saved account and answer the question above.
 
-## 2. Public URL and webhook
+## 2. Webhook
 
 The agent works by polling Jira, so it runs with nothing more than an account. A webhook makes it
 react within seconds and is needed for one thing: a `/j4` comment or @mention on an issue that has
@@ -61,12 +61,15 @@ Then choose one:
   URL change, and removes it when you remove the agent.
 - **Show values to paste.** Without that permission, J4 shows the URL, secret, events and filter so
   a Jira admin can create the webhook, and remembers that it was set up by hand. If the public URL
-  changes later, the settings show a notice to update it.
-- **Skip, polling only.** Deletes the webhook J4 registered, if any, and relies on polling.
+  changes later, the settings show a notice with the new URL; click **I updated the webhook in
+  Jira** once it is in.
+- **Skip, polling only.** Relies on polling. Once a webhook is set up, this reads **Switch to
+  polling only**, asks first, deletes the webhook J4 registered and forgets the URL and secret of
+  one set up by hand.
 - **Remove webhook.** Deletes the registered webhook but keeps the agent set up.
 
-Older Data Center versions may not sign the webhook. Then only the secret token in the URL
-protects it, so keep the URL private.
+Jira must sign each delivery with the secret; J4 rejects unsigned ones. If your Data Center version
+cannot sign webhooks, use **Skip, polling only**.
 
 ## 3. Projects
 
@@ -77,8 +80,8 @@ Choose which Jira projects the agent may work for. For each:
 - **Default pipeline**: what runs when nothing else says so. **None, start a chat** means a chat.
 - **Permissions**: what the agent may do without asking. **Server default** uses the host's default.
   A managed policy can lower it.
-- **Allowed people**: leave it empty for anyone who can see the issue, or pick the people who may
-  start work.
+- **Allowed people**: leave it empty for anyone with a Jira user account who can see the issue, or
+  pick the people who may start work. Portal customers and apps never can.
 
 ## 4. Test
 
@@ -92,7 +95,7 @@ off each stage live: event received (via webhook or via poll), comment posted, w
 - The issue is assigned to the agent account (bot account only).
 - The label `j4`, `j4:chat` or `j4:pipeline/<name>` is added.
 - A comment @mentions the account (bot account only) or starts with `/j4`, ignoring case and
-  leading spaces. Comments that were edited after posting are ignored.
+  leading spaces.
 
 **Steers work.** While a session is working or waiting for you, any other comment from a person
 behaves like sending from the J4 Code composer: it steers the running turn, or queues behind it. If
@@ -136,9 +139,13 @@ Each start, follow-up, answer and stop is checked against the person who made th
 comment author, or the person who changed the assignment or label. In order:
 
 1. A [managed policy](managed-policy.md) may block the agent.
-2. The master switch must be on.
-3. The issue's project must have a route.
-4. The person must be among the route's allowed people, if you set any.
+2. The master switch must be on for new work. Answers, follow-ups and stops on running work still
+   count while it is off.
+3. The issue's project must have a route. An issue in a project with no route at all is ignored
+   without a comment, since another agent account may handle it; a disabled route refuses.
+4. The person must be among the route's allowed people, if you set any. Changes Jira credits to
+   nobody, to an app (such as an automation rule) or to a Service Management portal customer are
+   always refused.
 
 A refused trigger gets one short comment saying so and stays refused. Later comments cannot start
 the work. Issue summary, description and comment text are untrusted: J4 passes them to the agent as

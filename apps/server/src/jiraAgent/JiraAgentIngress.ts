@@ -19,6 +19,8 @@ export interface IngressActor {
   /** Account id (Cloud) or username (Data Center); "" when Jira named nobody. */
   readonly id: string;
   readonly displayName: string | null;
+  /** Cloud's `atlassian`, `app` or `customer` (a Service Management portal user); else null. */
+  readonly accountType: string | null;
 }
 
 interface EventBase {
@@ -58,8 +60,8 @@ export type IssueEvent =
 
 export interface IngressAccount {
   readonly botOnly: boolean;
-  /** The Jira user the agent is: `accountId` on Cloud, `name` on Data Center. */
-  readonly jiraUser: Pick<JiraUser, "accountId" | "name">;
+  /** The Jira user the agent is: `accountId` on Cloud, `name` and `key` on Data Center. */
+  readonly jiraUser: Pick<JiraUser, "accountId" | "name" | "key">;
 }
 
 export interface DetectInput {
@@ -68,6 +70,9 @@ export interface DetectInput {
   readonly issue: {
     readonly labels: ReadonlyArray<string>;
     readonly assignee: JiraUser | null;
+    readonly created: string;
+    readonly creator: JiraUser | null;
+    readonly reporter: JiraUser | null;
   };
   /** Change history entries after the cursor, oldest first. */
   readonly histories: ReadonlyArray<JiraHistory>;
@@ -101,13 +106,20 @@ const isFamilyLabel = (label: string): boolean => FAMILY_LABEL.test(label.trim()
 const actorOf = (user: JiraUser | null | undefined): IngressActor => ({
   id: user === null || user === undefined ? "" : userId(user),
   displayName: user?.displayName ?? null,
+  accountType: user?.accountType ?? null,
 });
 
 const sameUser = (value: string | null | undefined, user: IngressAccount["jiraUser"]): boolean => {
   if (value === null || value === undefined || value === "") return false;
   if (user.accountId !== undefined && value === user.accountId) return true;
-  return user.name !== undefined && value.toLowerCase() === user.name.toLowerCase();
+  // Data Center history names people by user key, which differs from the username since 8.x.
+  return [user.name, user.key].some(
+    (name) => name !== undefined && value.toLowerCase() === name.toLowerCase(),
+  );
 };
+
+const isAgent = (user: JiraUser | null, agent: IngressAccount["jiraUser"]): boolean =>
+  user !== null && [user.accountId, user.name, user.key].some((id) => sameUser(id, agent));
 
 /** Jira ids are numeric strings that only grow; compare as numbers where they are. */
 const idAfter = (id: string, cursor: string | null): boolean => {
@@ -121,14 +133,14 @@ const idAfter = (id: string, cursor: string | null): boolean => {
 const labelsOf = (text: unknown): ReadonlyArray<string> =>
   typeof text === "string" ? text.split(/\s+/u).filter((label) => label !== "") : [];
 
+/** Jira writes `+0200`; some runtimes only read `+02:00`. */
 const timeOf = (at: string): number => {
-  const time = Date.parse(at);
+  const time = Date.parse(at.replace(/([+-]\d{2})(\d{2})$/u, "$1:$2"));
   return Number.isNaN(time) ? 0 : time;
 };
 
-/** A comment edited after it was written (`updated` differs from `created`) is ignored. */
-const wasEdited = (comment: JiraAgentComment): boolean =>
-  comment.updated !== comment.created && timeOf(comment.updated) !== timeOf(comment.created);
+/** Synthetic history id of what an issue was created with, so a redelivery is the same event. */
+export const CREATED_HISTORY_ID = "created";
 
 function commentKindOf(
   comment: JiraAgentComment,
@@ -147,6 +159,37 @@ function commentKindOf(
   return { kind: "plain", instruction: comment.text.trim() };
 }
 
+/**
+ * Jira writes no change history for the fields an issue is created with, so a first sighting of an
+ * issue created inside the window reports its j4 labels and (bot only) its assignment to the agent
+ * as changes made by its creator. What it was created with is the oldest history entry's `from`
+ * for a field the window changed, else the field as it is now.
+ */
+function createdWith(input: DetectInput): ReadonlyArray<IssueEvent> {
+  const { account, issue } = input;
+  if (input.cursor !== null || timeOf(issue.created) < input.seededAt) return [];
+  const items = input.histories.flatMap((history) => history.items);
+  const fieldOf = (item: JiraHistory["items"][number]) =>
+    (item.fieldId ?? item.field).toLowerCase();
+  const firstLabels = items.find((item) => fieldOf(item) === "labels");
+  const firstAssignee = items.find((item) => fieldOf(item) === "assignee");
+  const base = {
+    actor: actorOf(issue.creator ?? issue.reporter),
+    at: issue.created,
+    historyId: CREATED_HISTORY_ID,
+  };
+  const labels = firstLabels === undefined ? issue.labels : labelsOf(firstLabels.fromString);
+  const events: Array<IssueEvent> = labels
+    .filter(isFamilyLabel)
+    .map((label) => ({ kind: "label-added", label, ...base }));
+  const assigned =
+    firstAssignee === undefined
+      ? isAgent(issue.assignee, account.jiraUser)
+      : sameUser(firstAssignee.from, account.jiraUser);
+  if (account.botOnly && assigned) events.push({ kind: "assigned", ...base });
+  return events;
+}
+
 export function detectEvents(input: DetectInput): DetectResult {
   const { account } = input;
   const cursor = input.cursor;
@@ -155,7 +198,7 @@ export function detectEvents(input: DetectInput): DetectResult {
     readonly event: IssueEvent;
     readonly time: number;
     readonly rank: number;
-  }> = [];
+  }> = createdWith(input).map((event) => ({ event, time: timeOf(event.at), rank: 0 }));
   let lastHistoryId = cursor?.lastHistoryId ?? null;
 
   for (const history of input.histories) {
@@ -227,7 +270,7 @@ export function detectEvents(input: DetectInput): DetectResult {
       lastCommentCreated = comment.created;
     }
     // Own comments are known by stored id only; the author says nothing on a shared account.
-    if (input.ownCommentIds.has(comment.id) || wasEdited(comment)) continue;
+    if (input.ownCommentIds.has(comment.id)) continue;
     const { kind, instruction } = commentKindOf(comment, account);
     ordered.push({
       event: {

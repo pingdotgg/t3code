@@ -34,6 +34,11 @@ export class JiraAgentSiteLimiter extends Context.Service<
       site: string,
       operation: Effect.Effect<A, IssueTrackerError, R>,
     ) => Effect.Effect<A, IssueTrackerError, R>;
+    /** Like `call` for an operation that sends several requests and awaits `gate` before each. */
+    readonly callEach: <A, R>(
+      site: string,
+      operation: (gate: Effect.Effect<void>) => Effect.Effect<A, IssueTrackerError, R>,
+    ) => Effect.Effect<A, IssueTrackerError, R>;
   }
 >()("t3/jiraAgent/JiraAgentSiteLimiter") {}
 
@@ -60,25 +65,27 @@ const make = Effect.sync(() => {
       holds.set(site, Math.max(holds.get(site) ?? 0, until));
     });
 
-  const call = <A, R>(
+  const callEach = <A, R>(
     site: string,
-    operation: Effect.Effect<A, IssueTrackerError, R>,
+    operation: (gate: Effect.Effect<void>) => Effect.Effect<A, IssueTrackerError, R>,
     attempt = 0,
   ): Effect.Effect<A, IssueTrackerError, R> =>
-    gate(site).pipe(
-      Effect.andThen(operation),
+    operation(gate(site)).pipe(
       Effect.catchIf(
         (error: IssueTrackerError) =>
           error.reason === "rate-limited" && attempt < RATE_LIMIT_RETRIES,
         (error) =>
           Clock.currentTimeMillis.pipe(
             Effect.flatMap((now) => hold(site, error.retryAt ?? now + RATE_LIMIT_FALLBACK_MS)),
-            Effect.andThen(call(site, operation, attempt + 1)),
+            Effect.andThen(callEach(site, operation, attempt + 1)),
           ),
       ),
     );
 
-  return JiraAgentSiteLimiter.of({ gate, hold, call });
+  const call = <A, R>(site: string, operation: Effect.Effect<A, IssueTrackerError, R>) =>
+    callEach(site, (gated) => Effect.andThen(gated, operation));
+
+  return JiraAgentSiteLimiter.of({ gate, hold, call, callEach });
 });
 
 export const layer = Layer.effect(JiraAgentSiteLimiter, make);

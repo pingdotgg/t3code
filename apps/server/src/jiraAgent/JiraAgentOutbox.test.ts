@@ -10,7 +10,7 @@ import {
   seedAccount,
   type FakeState,
 } from "../../testkit/JiraAgentFakes.ts";
-import { OUTBOX_PROPERTY } from "./JiraAgentComments.ts";
+import { OUTBOX_PROPERTY, textMarker } from "./JiraAgentComments.ts";
 import * as JiraAgentOutbox from "./JiraAgentOutbox.ts";
 import * as JiraAgentSiteLimiter from "./JiraAgentSiteLimiter.ts";
 import { JiraAgentStore } from "./JiraAgentStore.ts";
@@ -115,6 +115,43 @@ it.live("recovers a comment of a lost answer by its text marker on Data Center",
       yield* dueNow(store, head!.attempts, head!.seq);
       yield* outbox.drain;
       assert.strictEqual(state.comments.length, 1);
+    }),
+  );
+});
+
+it.live("never adopts a person's comment that carries the row's marker", () => {
+  const state = makeState();
+  state.dataCenter = true;
+  state.addCommentFailures.push(fail("addComment", "failed", "boom"));
+  return run(state, (outbox, store) =>
+    Effect.gen(function* () {
+      yield* outbox.comment(SESSION, infoSpec("Hello"));
+      yield* outbox.drain;
+      const head = yield* store.headOfOutbox(SESSION);
+      const forged = { accountId: "user-1" } as const;
+      state.comments.push(
+        {
+          id: "1",
+          body: textMarker(head!.markerId),
+          audience: undefined,
+          properties: {},
+          author: forged,
+        },
+        {
+          id: "2",
+          body: "x",
+          audience: undefined,
+          properties: { [OUTBOX_PROPERTY]: head!.markerId },
+          author: forged,
+        },
+        { id: "3", body: `see ${textMarker(head!.markerId)}`, audience: undefined, properties: {} },
+      );
+
+      yield* dueNow(store, head!.attempts, head!.seq);
+      yield* outbox.drain;
+      assert.strictEqual(state.comments.length, 4);
+      const own = yield* store.ownCommentIds(null, ["1", "2", "3", state.comments[3]!.id]);
+      assert.deepStrictEqual([...own], [state.comments[3]!.id]);
     }),
   );
 });

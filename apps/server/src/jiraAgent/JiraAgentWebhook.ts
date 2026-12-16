@@ -13,6 +13,7 @@ import type { IssueTrackerAccountId } from "@t3tools/contracts";
 
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { policyBlock } from "./JiraAgentPolicy.ts";
 import {
   constantTimeEquals,
   verifyWebhookSignature,
@@ -122,6 +123,14 @@ const make = Effect.gen(function* () {
     if (issueKey === null) return { _tag: "invalid" } as const;
 
     const now = yield* Clock.currentTimeMillis;
+    yield* store.touchWebhookDelivery(account.accountId, now);
+    const accepted = { _tag: "accepted", accountId: account.accountId, issueKey } as const;
+    // While the agent is off only active sessions listen; nothing else is kept or woken.
+    const on = (yield* store.isEnabled) && policyBlock(policy) === null;
+    if (!on && !(yield* store.activeIssueKeys(account.accountId)).includes(issueKey)) {
+      return accepted;
+    }
+
     const bodyHash = yield* digest.digestHex(Digest.sha256, input.rawBody);
     const deliveryId = yield* digest.digestHex(
       Digest.sha256,
@@ -134,9 +143,8 @@ const make = Effect.gen(function* () {
       issueKey,
       receivedAt: now,
     });
-    yield* store.touchWebhookDelivery(account.accountId, now);
     yield* poller.wake({ accountId: account.accountId, issueKey, receivedAt: now });
-    return { _tag: "accepted", accountId: account.accountId, issueKey } as const;
+    return accepted;
   });
 
   return JiraAgentWebhookIngress.of({ handleDelivery });

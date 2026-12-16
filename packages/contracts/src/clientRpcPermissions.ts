@@ -152,9 +152,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
-// Routing (runtime mode, allowed users), the master switch, the app credentials and a test decide
-// what runs on this host when Linear calls: settings that run code, as a project script is.
-const LINEAR_AGENT_RUNS_CODE: ReadonlySet<string> = new Set([
+// An issue agent's routing (runtime mode, allowed people), master switch, account or app and test
+// decide what runs on this host when Linear or Jira asks: settings that run code, as a script is.
+const ISSUE_AGENT_RUNS_CODE: ReadonlySet<string> = new Set([
   WS_METHODS.jiraAgentSelectAccount,
   WS_METHODS.jiraAgentSetEnabled,
   WS_METHODS.jiraAgentSaveRoute,
@@ -198,7 +198,7 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
-  if (LINEAR_AGENT_RUNS_CODE.has(method)) {
+  if (ISSUE_AGENT_RUNS_CODE.has(method)) {
     return [AuthSettingsWriteScope, AuthOrchestrationOperateScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)

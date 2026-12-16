@@ -7,6 +7,7 @@
 import type { IssueTrackerAccountId } from "@t3tools/contracts";
 import { isUnauthorized, type JiraAgentIssue } from "@t3tools/issue-tracker-jira/server/JiraApi";
 import { JiraApi } from "@t3tools/issue-tracker-jira/server/JiraApi";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { IssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import type { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
 import * as Clock from "effect/Clock";
@@ -21,7 +22,7 @@ import { detectEvents, type IssueEvent } from "./JiraAgentIngress.ts";
 import * as JiraAgentSiteLimiter from "./JiraAgentSiteLimiter.ts";
 import { siteKey } from "./JiraAgentSiteLimiter.ts";
 import * as JiraAgentStore from "./JiraAgentStore.ts";
-import { accountKey, type AgentAccountRow } from "./JiraAgentStore.ts";
+import { accountKey, ACTIVE_STATES, type AgentAccountRow } from "./JiraAgentStore.ts";
 
 /** How far before the last pass a search and a first sighting reach back, for clock skew and lag. */
 export const POLL_MARGIN_MS = 2 * 60_000;
@@ -31,6 +32,9 @@ const SWEEP_INTERVAL_MS = 5 * 60_000;
 const WEBHOOK_RECENT_MS = 10 * 60_000;
 const SEARCH_PAGE = 50;
 const MAX_SEARCH_PAGES = 20;
+/** First delay before a failed webhook wake is tried again; it doubles up to the max. */
+const WAKE_RETRY_MS = 30_000;
+const WAKE_RETRY_MAX_MS = 15 * 60_000;
 const DELIVERY_TTL_MS = 7 * 24 * 60 * 60_000;
 const OUTBOX_TTL_MS = 7 * 24 * 60 * 60_000;
 const MIRROR_TTL_MS = 30 * 24 * 60 * 60_000;
@@ -50,16 +54,16 @@ export const escapeJql = (value: string): string =>
   `"${value.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"').replace(/\r?\n/gu, " ")}"`;
 
 /**
- * The labels that name a pipeline, as written in Jira: no spaces, so `-` and `_` stand in for
- * them, and in lower and original case. Jira's `labels in` is exact.
+ * The labels that name a pipeline, as written in Jira: no spaces, so `-` or `_` stands in for each
+ * run of spaces, `-` and `_`, in lower and original case. Jira's `labels in` is exact.
  */
 function pipelineLabelVariants(names: ReadonlyArray<string>): ReadonlyArray<string> {
   const labels = new Set<string>();
   for (const raw of names) {
-    const name = raw.trim();
-    if (name === "") continue;
+    const words = raw.split(/[\s_-]+/u).filter((word) => word !== "");
+    if (words.length === 0) continue;
     for (const joiner of ["-", "_"]) {
-      const slug = name.split(/\s+/u).join(joiner);
+      const slug = words.join(joiner);
       labels.add(`j4:pipeline/${slug}`);
       labels.add(`j4:pipeline/${slug.toLowerCase()}`);
     }
@@ -177,11 +181,29 @@ interface Wake {
   readonly receivedAt: number | undefined;
 }
 
+interface SearchHit {
+  readonly key: string;
+  readonly updated: string;
+}
+
+const issueId = (accountId: IssueTrackerAccountId | null, issueKey: string) =>
+  `${accountKey(accountId)}\u0000${issueKey}`;
+
+/** Jira writes `+0200`; some runtimes only read `+02:00`. */
+const millis = (at: string) => Date.parse(at.replace(/([+-]\d{2})(\d{2})$/u, "$1:$2"));
+
 const make = Effect.gen(function* () {
   const store = yield* JiraAgentStore.JiraAgentStore;
   const api = yield* JiraApi;
   const hooks = yield* JiraAgentPollerHooks;
   const wakes = yield* Queue.unbounded<Wake>();
+  /** Issues with a wake in `wakes`, so a burst of deliveries queues each issue once. */
+  const queued = new Set<string>();
+  /** Failed webhook wakes, tried again once due. */
+  const wakeRetries = new Map<string, { wake: Wake; attempts: number; dueAt: number }>();
+  /** Per account, issues whose last read failed, with where a first sighting starts reading. */
+  const pollRetries = new Map<string, Map<string, number>>();
+  const issueLocks = yield* KeyedLock.make<string>();
   const nextDue = new Map<string, number>();
   let lastPruneAt = 0;
 
@@ -190,7 +212,7 @@ const make = Effect.gen(function* () {
     effect: Effect.Effect<A, E, R>,
   ) => effect.pipe(Effect.provideService(IssueTrackerAccount, accountId));
 
-  const { call } = yield* JiraAgentSiteLimiter.JiraAgentSiteLimiter;
+  const { call, callEach } = yield* JiraAgentSiteLimiter.JiraAgentSiteLimiter;
 
   const markNeedsReconnect = Effect.fn("JiraAgentPoller.markNeedsReconnect")(function* (
     accountId: IssueTrackerAccountId | null,
@@ -213,6 +235,26 @@ const make = Effect.gen(function* () {
             operation: error.operation,
           }).pipe(Effect.as<IssueOutcome>({ _tag: "failed" }));
 
+  /**
+   * The issue is gone or hidden from the account: its active session ends without a comment, and
+   * its deliveries are done, so it leaves the search and is not woken again.
+   */
+  const forgetIssue = Effect.fn("JiraAgentPoller.forgetIssue")(function* (
+    accountId: IssueTrackerAccountId | null,
+    issueKey: string,
+    now: number,
+  ) {
+    const session = yield* store.latestForIssue(accountId, issueKey);
+    if (session !== null && ACTIVE_STATES.includes(session.state)) {
+      yield* store.updateSession(
+        session.sessionId,
+        { state: "ended" },
+        DateTime.formatIso(DateTime.makeUnsafe(now)),
+      );
+    }
+    yield* store.markDeliveriesProcessed({ accountId, issueKey, upTo: now, now });
+  });
+
   const processIssue: JiraAgentPoller["Service"]["processIssue"] = Effect.fn(
     "JiraAgentPoller.processIssue",
   )(function* (accountId, issueKey, options) {
@@ -223,24 +265,21 @@ const make = Effect.gen(function* () {
     const startedAt = yield* Clock.currentTimeMillis;
     const seedFrom = options?.seedFrom ?? startedAt - POLL_MARGIN_MS;
 
-    const read = Effect.gen(function* () {
-      const issue = yield* call(site, api.getAgentIssue(issueKey));
+    const compare = Effect.fn("JiraAgentPoller.compareIssue")(function* (issue: JiraAgentIssue) {
       const cursor = yield* store.getCursor(accountId, issue.key);
       const seededAt = cursor?.seededAt ?? seedFrom;
-      const history = yield* call(
-        site,
+      const history = yield* callEach(site, (gate) =>
         api.changelogSince(
           cursor?.lastHistoryId != null
-            ? { key: issue.key, afterId: cursor.lastHistoryId }
-            : { key: issue.key, createdAfter: seededAt },
+            ? { key: issue.key, afterId: cursor.lastHistoryId, gate }
+            : { key: issue.key, createdAfter: seededAt, gate },
         ),
       );
-      const comments = yield* call(
-        site,
+      const comments = yield* callEach(site, (gate) =>
         api.commentsSince(
           cursor?.lastCommentId != null
-            ? { key: issue.key, afterId: cursor.lastCommentId }
-            : { key: issue.key, createdAfter: seededAt },
+            ? { key: issue.key, afterId: cursor.lastCommentId, gate }
+            : { key: issue.key, createdAfter: seededAt, gate },
         ),
       );
       if (history.truncated || comments.truncated) {
@@ -261,6 +300,7 @@ const make = Effect.gen(function* () {
           jiraUser: {
             ...(account.jiraUserId === null ? {} : { accountId: account.jiraUserId }),
             ...(account.jiraUserName === null ? {} : { name: account.jiraUserName }),
+            ...(account.jiraUserKey === null ? {} : { key: account.jiraUserKey }),
           },
         },
         issue,
@@ -286,17 +326,14 @@ const make = Effect.gen(function* () {
           );
         if (!handled) return { _tag: "failed" } as const;
       }
-      yield* store.saveCursor(accountId, issue.key, detected.cursor);
-      yield* store.markDeliveriesProcessed({
-        accountId,
-        issueKey: issueKey,
-        upTo: startedAt,
-        now: startedAt,
+      yield* store.saveCursor(accountId, issue.key, {
+        ...detected.cursor,
+        issueUpdated: issue.updated,
       });
-      if (issue.key !== issueKey) {
+      for (const key of new Set([issueKey, issue.key])) {
         yield* store.markDeliveriesProcessed({
           accountId,
-          issueKey: issue.key,
+          issueKey: key,
           upTo: startedAt,
           now: startedAt,
         });
@@ -304,25 +341,58 @@ const make = Effect.gen(function* () {
       return { _tag: "processed", events: detected.events.length } as const;
     });
 
-    return yield* asAccount(accountId, read).pipe(Effect.catch(classify(accountId)));
+    // Polls, webhooks and the setup test may read one issue at once; one at a time, the second
+    // reads the cursor the first saved instead of replaying the same events.
+    const read = call(site, api.getAgentIssue(issueKey)).pipe(
+      Effect.flatMap((issue) => issueLocks.withLock(issueId(accountId, issue.key), compare(issue))),
+    );
+
+    const outcome = yield* asAccount(accountId, read).pipe(Effect.catch(classify(accountId)));
+    if (outcome._tag === "not-found") yield* forgetIssue(accountId, issueKey, startedAt);
+    return outcome;
   });
 
   const search = Effect.fn("JiraAgentPoller.search")(function* (
     account: AgentAccountRow,
-    jql: string,
+    jql: string | null,
   ) {
-    const keys = new Set<string>();
+    const hits = new Map<string, string>();
+    const done = (truncated: boolean) => ({
+      hits: [...hits].map(([key, updated]): SearchHit => ({ key, updated })),
+      truncated,
+    });
+    if (jql === null) return done(false);
     let pageToken: string | undefined;
     for (let page = 0; page < MAX_SEARCH_PAGES; page += 1) {
       const result = yield* call(
         siteKey(account.site),
         api.search({ jql, limit: SEARCH_PAGE, pageToken }),
       );
-      for (const issue of result.issues) keys.add(issue.key);
-      if (result.nextPageToken === null || result.issues.length === 0) break;
+      for (const issue of result.issues) hits.set(issue.key, issue.fields.updated);
+      if (result.nextPageToken === null || result.issues.length === 0) return done(false);
       pageToken = result.nextPageToken;
     }
-    return [...keys];
+    return done(true);
+  });
+
+  /**
+   * Searches with the active sessions' keys. Jira refuses the whole query when one of those issues
+   * is gone, so on a refusal it searches without them and lists them to read one by one.
+   */
+  const find = Effect.fn("JiraAgentPoller.find")(function* (
+    account: AgentAccountRow,
+    query: Omit<Parameters<typeof buildJql>[0], "activeIssueKeys">,
+  ) {
+    const activeKeys = yield* store.activeIssueKeys(account.accountId);
+    const run = (activeIssueKeys: ReadonlyArray<string>) =>
+      asAccount(account.accountId, search(account, buildJql({ ...query, activeIssueKeys })));
+    return yield* run(activeKeys).pipe(
+      Effect.map((found) => ({ ...found, direct: [] as ReadonlyArray<string> })),
+      Effect.catchIf(
+        (error) => !isUnauthorized(error) && activeKeys.length > 0,
+        () => run([]).pipe(Effect.map((found) => ({ ...found, direct: activeKeys }))),
+      ),
+    );
   });
 
   const pollOnce: JiraAgentPoller["Service"]["pollOnce"] = Effect.fn("JiraAgentPoller.pollOnce")(
@@ -335,20 +405,14 @@ const make = Effect.gen(function* () {
       const sinceMs = (account.lastPolledAt ?? startedAt) - POLL_MARGIN_MS;
       const allowed = yield* hooks.allowed;
       const routes = allowed ? yield* store.listRoutes(accountId) : [];
-      const jql = buildJql({
+      const found = yield* find(account, {
         sinceMs,
         projectKeys: routes.filter((route) => route.enabled).map((route) => route.projectKey),
         botOnly: account.botOnly,
         assignee: account.jiraUserId ?? account.jiraUserName,
         pipelineNames: allowed ? yield* hooks.pipelineNames : [],
-        activeIssueKeys: yield* store.activeIssueKeys(accountId),
         triggers: allowed,
-      });
-      if (jql === null) {
-        yield* store.setLastPolledAt(accountId, startedAt);
-        return { issues: 0, events: 0, status: "ok" } as const;
-      }
-      const found = yield* asAccount(accountId, search(account, jql)).pipe(Effect.result);
+      }).pipe(Effect.result);
       if (found._tag === "Failure") {
         const outcome = yield* classify(accountId)(found.failure);
         return {
@@ -357,28 +421,69 @@ const make = Effect.gen(function* () {
           status: outcome._tag === "unauthorized" ? "unauthorized" : "failed",
         } as const;
       }
+      const { hits, truncated, direct } = found.success;
+      const retryKey = accountKey(accountId);
+      const retries = pollRetries.get(retryKey) ?? new Map<string, number>();
+      const failed = new Map<string, number>();
+      const seen = new Set<string>();
       let events = 0;
-      let failed = false;
-      for (const key of found.success) {
-        const outcome = yield* processIssue(accountId, key, { via: "poll", seedFrom: sinceMs });
+
+      // Failed issues first, read directly; then active sessions the search could not name; then
+      // the hits whose `updated` moved since they were last read.
+      const work: Array<{
+        readonly key: string;
+        readonly seedFrom: number;
+        readonly updated?: string;
+      }> = [
+        ...[...retries].map(([key, seedFrom]) => ({ key, seedFrom })),
+        ...direct.map((key) => ({ key, seedFrom: sinceMs })),
+        ...hits.map((hit) => ({ key: hit.key, seedFrom: sinceMs, updated: hit.updated })),
+      ];
+      for (const item of work) {
+        if (seen.has(item.key)) continue;
+        seen.add(item.key);
+        if (item.updated !== undefined) {
+          const cursor = yield* store.getCursor(accountId, item.key);
+          if (cursor?.issueUpdated === item.updated) continue;
+        }
+        const outcome = yield* processIssue(accountId, item.key, {
+          via: "poll",
+          seedFrom: item.seedFrom,
+        });
         if (outcome._tag === "unauthorized") {
-          return { issues: found.success.length, events, status: "unauthorized" } as const;
+          return { issues: hits.length, events, status: "unauthorized" } as const;
         }
         if (outcome._tag === "processed") events += outcome.events;
-        if (outcome._tag === "failed") failed = true;
+        if (outcome._tag === "failed") failed.set(item.key, item.seedFrom);
       }
-      // A failed issue is searched for again: only a clean pass moves the search window on.
-      if (!failed) yield* store.setLastPolledAt(accountId, startedAt);
-      return { issues: found.success.length, events, status: failed ? "failed" : "ok" } as const;
+      if (failed.size > 0) pollRetries.set(retryKey, failed);
+      else pollRetries.delete(retryKey);
+
+      // A search cut short at the page cap moves on only as far as it read (oldest change first).
+      const newest = truncated ? millis(hits.at(-1)?.updated ?? "") : startedAt;
+      if (!Number.isNaN(newest)) {
+        const next = Math.max(account.lastPolledAt ?? 0, Math.min(newest, startedAt));
+        yield* store.setLastPolledAt(accountId, next);
+      }
+      return {
+        issues: hits.length,
+        events,
+        status: failed.size > 0 ? "failed" : "ok",
+      } as const;
     },
   );
 
   const wake: JiraAgentPoller["Service"]["wake"] = (input) =>
-    Queue.offer(wakes, {
-      accountId: input.accountId,
-      issueKey: input.issueKey,
-      receivedAt: input.receivedAt,
-    }).pipe(Effect.asVoid);
+    Effect.suspend(() => {
+      const id = issueId(input.accountId, input.issueKey);
+      if (queued.has(id)) return Effect.void;
+      queued.add(id);
+      return Queue.offer(wakes, {
+        accountId: input.accountId,
+        issueKey: input.issueKey,
+        receivedAt: input.receivedAt,
+      }).pipe(Effect.asVoid);
+    });
 
   const connectedAccounts = store.listAccounts.pipe(
     Effect.map((accounts) => accounts.filter((account) => account.status === "connected")),
@@ -408,19 +513,45 @@ const make = Effect.gen(function* () {
   const processWakes = Effect.fn("JiraAgentPoller.processWakes")(function* (
     batch: ReadonlyArray<Wake>,
   ) {
+    const now = yield* Clock.currentTimeMillis;
+    const due = [...wakeRetries.values()].filter((retry) => retry.dueAt <= now);
+    const items = new Map<string, Wake>();
+    for (const item of [...due.map((retry) => retry.wake), ...batch]) {
+      const id = issueId(item.accountId, item.issueKey);
+      if (!items.has(id)) items.set(id, item);
+    }
+    if (items.size === 0) return;
     const allowed = yield* hooks.allowed;
-    const seen = new Set<string>();
-    for (const item of batch) {
-      const id = `${accountKey(item.accountId)}\u0000${item.issueKey}`;
-      if (seen.has(id)) continue;
-      seen.add(id);
+    for (const [id, item] of items) {
       if (!allowed) {
         const active = yield* store.activeIssueKeys(item.accountId);
-        if (!active.includes(item.issueKey)) continue;
+        if (!active.includes(item.issueKey)) {
+          wakeRetries.delete(id);
+          yield* store.markDeliveriesProcessed({
+            accountId: item.accountId,
+            issueKey: item.issueKey,
+            upTo: now,
+            now,
+          });
+          continue;
+        }
       }
-      yield* processIssue(item.accountId, item.issueKey, {
+      const outcome = yield* processIssue(item.accountId, item.issueKey, {
         via: "webhook",
         ...(item.receivedAt === undefined ? {} : { seedFrom: item.receivedAt - POLL_MARGIN_MS }),
+      });
+      if (outcome._tag !== "failed") {
+        wakeRetries.delete(id);
+        continue;
+      }
+      // Deliveries are durable, but only a restart reads them back: a comment trigger that only
+      // a webhook can name is tried again here.
+      const attempts = (wakeRetries.get(id)?.attempts ?? 0) + 1;
+      const finished = yield* Clock.currentTimeMillis;
+      wakeRetries.set(id, {
+        wake: item,
+        attempts,
+        dueAt: finished + Math.min(WAKE_RETRY_MS * 2 ** (attempts - 1), WAKE_RETRY_MAX_MS),
       });
     }
   });
@@ -449,10 +580,14 @@ const make = Effect.gen(function* () {
       }
       yield* prune;
       const after = yield* Clock.currentTimeMillis;
-      const due = accounts.map((account) => nextDue.get(accountKey(account.accountId)) ?? after);
+      const due = [
+        ...accounts.map((account) => nextDue.get(accountKey(account.accountId)) ?? after),
+        ...[...wakeRetries.values()].map((retry) => retry.dueAt),
+      ];
       const wait = Math.max(250, (due.length === 0 ? POLL_INTERVAL_MS : Math.min(...due)) - after);
       const first = yield* Queue.take(wakes).pipe(Effect.timeoutOption(wait));
       batch = Option.isSome(first) ? [first.value, ...(yield* Queue.clear(wakes))] : [];
+      for (const item of batch) queued.delete(issueId(item.accountId, item.issueKey));
     }
   }).pipe(Effect.catchCause((cause) => Effect.logWarning("Jira agent poller stopped", { cause })));
 

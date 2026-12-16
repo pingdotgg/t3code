@@ -253,16 +253,81 @@ it.effect("tells a person who is not allowed once and starts nothing", () => {
   );
 });
 
-it.effect("refuses while the switch is off or the project has no route", () => {
+it.effect("refuses while the switch is off or the route is disabled", () => {
+  const state = makeState();
+  return run(state, (sessions) =>
+    Effect.gen(function* () {
+      const store = yield* JiraAgentStore;
+      yield* seedAccount({ enabled: false });
+      yield* sessions.handle(events(state, [assigned("1")]));
+      yield* store.setEnabled(false);
+      yield* sessions.handle(events(state, [commented("2", "/j4 go", "command")]));
+      assert.strictEqual(calls(state, "host.launchChat").length, 0);
+      assert.strictEqual(texts(state).length, 2);
+    }),
+  );
+});
+
+it.effect("ignores a project no route names, without a comment or a session", () => {
+  const state = makeState();
+  return run(state, (sessions) =>
+    Effect.gen(function* () {
+      const store = yield* JiraAgentStore;
+      yield* seedAccount({ projectKey: "OPS" });
+      yield* sessions.handle(events(state, [assigned("1"), commented("2", "/j4 go", "command")]));
+      assert.strictEqual(calls(state, "host.launchChat").length, 0);
+      assert.strictEqual(state.sent.length, 0);
+      assert.isNull(yield* store.latestForIssue(null, "ENG-1"));
+    }),
+  );
+});
+
+it.effect("keeps an active session going after the switch is turned off", () => {
   const state = makeState();
   return run(state, (sessions) =>
     Effect.gen(function* () {
       const store = yield* JiraAgentStore;
       yield* seedAccount();
-      yield* store.setEnabled(false);
       yield* sessions.handle(events(state, [assigned("1")]));
+      yield* store.setEnabled(false);
+      yield* sessions.handle(
+        events(state, [commented("5", "Also check Firefox", "plain", { active: true })]),
+      );
+      assert.include(String(calls(state, "host.sendMessage")[0]?.["text"]), "Also check Firefox");
+      assert.strictEqual(texts(state).length, 0);
+    }),
+  );
+});
+
+it.effect("a /j4 comment read twice starts the work once and sends no follow-up", () => {
+  const state = makeState();
+  return run(state, (sessions) =>
+    Effect.gen(function* () {
+      yield* seedAccount();
+      const comment = commented("7", "/j4 fix it", "command");
+      yield* sessions.handle(events(state, [comment]));
+      yield* sessions.handle(events(state, [comment]));
+      assert.strictEqual(calls(state, "host.launchChat").length, 1);
+      assert.strictEqual(calls(state, "host.sendMessage").length, 0);
+    }),
+  );
+});
+
+it.effect("refuses nobody, portal customers and apps even when anyone may start work", () => {
+  const state = makeState();
+  return run(state, (sessions) =>
+    Effect.gen(function* () {
+      yield* seedAccount();
+      yield* sessions.handle(
+        events(state, [
+          assigned("1", actor("", null, null)),
+          commented("2", "/j4 go", "command", { by: actor("cust-1", "Cy", "customer") }),
+          labelAdded("3", "j4", actor("app-1", "Automation", "app")),
+        ]),
+      );
       assert.strictEqual(calls(state, "host.launchChat").length, 0);
-      assert.strictEqual(texts(state).length, 1);
+      assert.strictEqual(texts(state).length, 3);
+      assert.isTrue(texts(state).every((text) => text.includes("not on the list")));
     }),
   );
 });

@@ -32,6 +32,8 @@ const User = Schema.Struct({
   /** Cloud names a person by `accountId`, Data Center by `name`. */
   accountId: Schema.optional(Schema.String),
   name: Schema.optional(Schema.String),
+  /** Data Center's stable user key (`JIRAUSER10100`), which change history names people by. */
+  key: Schema.optional(Schema.String),
   displayName: Schema.optional(Schema.NullOr(Schema.String)),
   emailAddress: Schema.optional(Schema.NullOr(Schema.String)),
   accountType: Schema.optional(Schema.NullOr(Schema.String)),
@@ -81,6 +83,7 @@ const Issue = Schema.Struct({
     status: Status,
     project: Schema.optional(IssueProject),
     reporter: Schema.optional(Schema.NullOr(User)),
+    creator: Schema.optional(Schema.NullOr(User)),
     assignee: Schema.optional(Schema.NullOr(User)),
     labels: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
     created: Schema.String,
@@ -276,6 +279,7 @@ export interface JiraAgentIssue {
   readonly labels: ReadonlyArray<string>;
   readonly assignee: JiraUser | null;
   readonly reporter: JiraUser | null;
+  readonly creator: JiraUser | null;
   readonly status: { readonly name: string; readonly categoryKey: string | null };
   readonly transitions: ReadonlyArray<{
     readonly id: string;
@@ -387,6 +391,8 @@ export class JiraApi extends Context.Service<
       readonly key: string;
       readonly afterId?: string | undefined;
       readonly createdAfter?: string | number | undefined;
+      /** Awaited before each request, for a caller's rate limit. */
+      readonly gate?: Effect.Effect<void> | undefined;
     }) => Effect.Effect<
       { readonly comments: ReadonlyArray<JiraAgentComment>; readonly truncated: boolean },
       IssueTrackerError
@@ -400,6 +406,8 @@ export class JiraApi extends Context.Service<
       readonly key: string;
       readonly afterId?: string | number | undefined;
       readonly createdAfter?: string | number | undefined;
+      /** Awaited before each request, for a caller's rate limit. */
+      readonly gate?: Effect.Effect<void> | undefined;
     }) => Effect.Effect<
       {
         readonly histories: ReadonlyArray<JiraHistory>;
@@ -897,6 +905,9 @@ export const make = Effect.gen(function* () {
     return { values: pages.flat(), truncated: true };
   });
 
+  const gated = <A, E, R>(gate: Effect.Effect<void> | undefined, effect: Effect.Effect<A, E, R>) =>
+    gate === undefined ? effect : Effect.andThen(gate, effect);
+
   const commentsSince: JiraApi["Service"]["commentsSince"] = (input) =>
     Effect.flatMap(storedSite("commentsSince"), (site) => {
       const afterId = numeric(input.afterId);
@@ -907,12 +918,15 @@ export const make = Effect.gen(function* () {
           : afterTime === undefined || millis(comment.created) > afterTime;
       return tail(
         (startAt, maxResults) =>
-          send("commentsSince", CommentPage, {
-            method: "GET",
-            path: commentUrl(input.key),
-            query: { startAt, maxResults, orderBy: "created", expand: "properties" },
-            site,
-          }).pipe(Effect.map((page) => ({ values: page.comments, total: page.total }))),
+          gated(
+            input.gate,
+            send("commentsSince", CommentPage, {
+              method: "GET",
+              path: commentUrl(input.key),
+              query: { startAt, maxResults, orderBy: "created", expand: "properties" },
+              site,
+            }),
+          ).pipe(Effect.map((page) => ({ values: page.comments, total: page.total }))),
         isNew,
       ).pipe(
         Effect.map((read) => ({
@@ -939,17 +953,20 @@ export const make = Effect.gen(function* () {
         // Data Center has no changelog endpoint. The issue carries its history under
         // `expand=changelog`, and Data Center caps how much of it, so a very long history
         // can lose its oldest entries; the cursor only needs the newest.
-        return send(
-          "changelogSince",
-          Schema.Struct({
-            changelog: Schema.optional(Schema.Struct({ histories: Schema.Array(History) })),
-          }),
-          {
-            method: "GET",
-            path: `/rest/api/3/issue/${encodeURIComponent(input.key)}`,
-            query: { fields: "updated", expand: "changelog" },
-            site,
-          },
+        return gated(
+          input.gate,
+          send(
+            "changelogSince",
+            Schema.Struct({
+              changelog: Schema.optional(Schema.Struct({ histories: Schema.Array(History) })),
+            }),
+            {
+              method: "GET",
+              path: `/rest/api/3/issue/${encodeURIComponent(input.key)}`,
+              query: { fields: "updated", expand: "changelog" },
+              site,
+            },
+          ),
         ).pipe(
           Effect.map((issue) =>
             finish(
@@ -961,15 +978,18 @@ export const make = Effect.gen(function* () {
       }
       return tail(
         (startAt, maxResults) =>
-          send(
-            "changelogSince",
-            Schema.Struct({ values: Schema.Array(History), total: Schema.Number }),
-            {
-              method: "GET",
-              path: `/rest/api/3/issue/${encodeURIComponent(input.key)}/changelog`,
-              query: { startAt, maxResults },
-              site,
-            },
+          gated(
+            input.gate,
+            send(
+              "changelogSince",
+              Schema.Struct({ values: Schema.Array(History), total: Schema.Number }),
+              {
+                method: "GET",
+                path: `/rest/api/3/issue/${encodeURIComponent(input.key)}/changelog`,
+                query: { startAt, maxResults },
+                site,
+              },
+            ),
           ),
         isNew,
       ).pipe(Effect.map((read) => finish(read.values, read.truncated)));
@@ -1026,7 +1046,7 @@ export const make = Effect.gen(function* () {
     send("getAgentIssue", Issue, {
       method: "GET",
       path: `/rest/api/3/issue/${encodeURIComponent(key)}`,
-      query: { fields: ISSUE_FIELDS.join(","), expand: "transitions" },
+      query: { fields: [...ISSUE_FIELDS, "creator"].join(","), expand: "transitions" },
     }).pipe(
       Effect.map((issue) => ({
         id: issue.id,
@@ -1037,6 +1057,7 @@ export const make = Effect.gen(function* () {
         labels: issue.fields.labels ?? [],
         assignee: issue.fields.assignee ?? null,
         reporter: issue.fields.reporter ?? null,
+        creator: issue.fields.creator ?? null,
         status: { name: issue.fields.status.name, categoryKey: categoryOf(issue.fields.status) },
         transitions: (issue.transitions ?? []).map((transition) => ({
           id: transition.id,
@@ -1050,28 +1071,23 @@ export const make = Effect.gen(function* () {
 
   const WEBHOOKS = "/rest/webhooks/1.0/webhook";
 
-  // The admin webhook API is not under /rest/api/, so there is no v3 to map. Cloud names the
-  // filter `jqlFilter`; Data Center keeps it under `filters`.
-  const webhookBody = (site: JiraSite, input: JiraWebhookInput) => ({
+  // The admin webhook API is not under /rest/api/, so there is no v3 to map. It takes the JQL
+  // under `filters` on Cloud and Data Center alike; `jqlFilter` belongs to the app webhook API.
+  const webhookBody = (input: JiraWebhookInput) => ({
     name: input.name,
     url: input.url,
     events: input.events,
     excludeBody: false,
-    ...(site.dataCenter
-      ? { filters: { "issue-related-events-section": input.jql } }
-      : { jqlFilter: input.jql }),
+    filters: { "issue-related-events-section": input.jql },
     ...(input.secret === undefined ? {} : { secret: input.secret }),
   });
 
   const registerWebhook: JiraApi["Service"]["registerWebhook"] = (input) =>
-    Effect.flatMap(storedSite("registerWebhook"), (site) =>
-      send("registerWebhook", Schema.Struct({ self: Schema.String }), {
-        method: "POST",
-        path: WEBHOOKS,
-        body: webhookBody(site, input),
-        site,
-      }),
-    ).pipe(
+    send("registerWebhook", Schema.Struct({ self: Schema.String }), {
+      method: "POST",
+      path: WEBHOOKS,
+      body: webhookBody(input),
+    }).pipe(
       Effect.flatMap((created) => {
         const id = created.self
           .split("?")[0]
@@ -1084,14 +1100,11 @@ export const make = Effect.gen(function* () {
     );
 
   const updateWebhook: JiraApi["Service"]["updateWebhook"] = (id, input) =>
-    Effect.flatMap(storedSite("updateWebhook"), (site) =>
-      send("updateWebhook", Schema.Unknown, {
-        method: "PUT",
-        path: `${WEBHOOKS}/${encodeURIComponent(id)}`,
-        body: webhookBody(site, input),
-        site,
-      }),
-    ).pipe(Effect.asVoid);
+    send("updateWebhook", Schema.Unknown, {
+      method: "PUT",
+      path: `${WEBHOOKS}/${encodeURIComponent(id)}`,
+      body: webhookBody(input),
+    }).pipe(Effect.asVoid);
 
   const deleteWebhook: JiraApi["Service"]["deleteWebhook"] = (id) =>
     send("deleteWebhook", Schema.Void, {

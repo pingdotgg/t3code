@@ -22,6 +22,7 @@ export const ensureJiraAgentSchema = Effect.gen(function* () {
       display_name TEXT NOT NULL,
       jira_user_id TEXT,
       jira_user_name TEXT,
+      jira_user_key TEXT,
       site TEXT NOT NULL,
       site_url TEXT,
       bot_only INTEGER NOT NULL,
@@ -86,6 +87,10 @@ export const ensureJiraAgentSchema = Effect.gen(function* () {
     ON jira_agent_sessions(pipeline_run_id)
   `;
   yield* sql`
+    CREATE INDEX IF NOT EXISTS idx_jira_agent_sessions_updated
+    ON jira_agent_sessions(updated_at)
+  `;
+  yield* sql`
     CREATE INDEX IF NOT EXISTS idx_jira_agent_sessions_state
     ON jira_agent_sessions(state, updated_at)
   `;
@@ -97,6 +102,7 @@ export const ensureJiraAgentSchema = Effect.gen(function* () {
       last_comment_id TEXT,
       last_comment_created TEXT,
       seeded_at INTEGER NOT NULL,
+      issue_updated TEXT,
       PRIMARY KEY (account_key, issue_key)
     )
   `;
@@ -133,10 +139,6 @@ export const ensureJiraAgentSchema = Effect.gen(function* () {
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_jira_agent_outbox_pending
     ON jira_agent_outbox(status, session_id, seq)
-  `;
-  yield* sql`
-    CREATE INDEX IF NOT EXISTS idx_jira_agent_outbox_marker
-    ON jira_agent_outbox(marker_id)
   `;
   // The mirror cursor: each plan, question, answer or settle already turned into a comment.
   yield* sql`

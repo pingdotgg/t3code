@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { JiraAgentComment, JiraHistory } from "@t3tools/issue-tracker-jira/server/JiraApi";
 
-import { detectEvents, type DetectInput } from "./JiraAgentIngress.ts";
+import { CREATED_HISTORY_ID, detectEvents, type DetectInput } from "./JiraAgentIngress.ts";
 
 const BOT = { accountId: "bot-1" } as const;
 const ALICE = { accountId: "alice", displayName: "Alice" } as const;
@@ -71,16 +71,23 @@ const mention = (accountId: string) => ({
   ],
 });
 
+const OLD_ISSUE = {
+  assignee: null,
+  created: "2026-01-01T00:00:00.000+0000",
+  creator: ALICE,
+  reporter: null,
+} as const;
+
 const detect = (overrides: Partial<DetectInput> = {}) =>
   detectEvents({
     account: { botOnly: true, jiraUser: BOT },
-    issue: { labels: [], assignee: null },
+    issue: { ...OLD_ISSUE, labels: [] },
     histories: [],
     latestHistoryId: null,
     comments: [],
     ownCommentIds: new Set(),
     cursor: null,
-    seededAt: 0,
+    seededAt: Date.parse("2026-03-01T00:00:00.000Z"),
     session: null,
     ...overrides,
   });
@@ -118,13 +125,70 @@ describe("detectEvents", () => {
     );
   });
 
+  it("matches a Data Center user key in assignee history", () => {
+    const result = detect({
+      account: { botOnly: true, jiraUser: { name: "j4bot", key: "JIRAUSER10100" } },
+      histories: [assign("13", "2026-05-01T10:00:00.000+0000", null, "JIRAUSER10100")],
+    });
+    assert.deepStrictEqual(
+      result.events.map((event) => event.kind),
+      ["assigned"],
+    );
+  });
+
+  it("reports what an issue created in the window was created with, as its creator", () => {
+    const created = {
+      labels: ["bug", "j4:chat"],
+      assignee: BOT,
+      created: "2026-05-01T10:00:00.000+0000",
+      creator: { accountId: "bob", displayName: "Bob" },
+      reporter: ALICE,
+    };
+    const result = detect({ issue: created, seededAt: Date.parse("2026-05-01T09:58:00Z") });
+    assert.deepStrictEqual(
+      result.events.map((event) => [
+        event.kind,
+        event.kind === "label-added" ? event.label : null,
+        event.actor.id,
+        "historyId" in event ? event.historyId : null,
+      ]),
+      [
+        ["label-added", "j4:chat", "bob", CREATED_HISTORY_ID],
+        ["assigned", null, "bob", CREATED_HISTORY_ID],
+      ],
+    );
+    // A label added after creation is history, not what the issue was created with.
+    const later = detect({
+      issue: created,
+      seededAt: Date.parse("2026-05-01T09:58:00Z"),
+      histories: [labels("40", "2026-05-01T10:01:00.000+0000", "bug", "bug j4:chat")],
+      account: { botOnly: false, jiraUser: BOT },
+    });
+    assert.deepStrictEqual(
+      later.events.map((event) => [event.kind, "historyId" in event ? event.historyId : null]),
+      [["label-added", "40"]],
+    );
+    assert.deepStrictEqual(
+      detect({ issue: created, seededAt: Date.parse("2026-05-02") }).events,
+      [],
+    );
+    assert.deepStrictEqual(
+      detect({
+        issue: created,
+        seededAt: 0,
+        cursor: { lastHistoryId: null, lastCommentId: null, lastCommentCreated: null, seededAt: 0 },
+      }).events,
+      [],
+    );
+  });
+
   it("reports j4 family labels added and removed, and nothing for other labels", () => {
     const added = detect({
       histories: [
         labels("20", "2026-05-01T10:00:00.000+0000", "bug", "bug j4:pipeline/Code-Review"),
         labels("21", "2026-05-01T10:01:00.000+0000", "", "urgent"),
       ],
-      issue: { labels: ["bug", "j4:pipeline/Code-Review"], assignee: null },
+      issue: { ...OLD_ISSUE, labels: ["bug", "j4:pipeline/Code-Review"] },
     });
     assert.deepStrictEqual(
       added.events.map((event) => [event.kind, "label" in event ? event.label : null]),
@@ -132,13 +196,13 @@ describe("detectEvents", () => {
     );
     const removed = detect({
       histories: [labels("22", "2026-05-01T10:00:00.000+0000", "J4 bug", "bug")],
-      issue: { labels: ["bug"], assignee: null },
+      issue: { ...OLD_ISSUE, labels: ["bug"] },
     });
     const event = removed.events[0];
     assert.strictEqual(event?.kind === "label-removed" && event.familyRemains, false);
     const swapped = detect({
       histories: [labels("23", "2026-05-01T10:00:00.000+0000", "j4", "j4:chat")],
-      issue: { labels: ["j4:chat"], assignee: null },
+      issue: { ...OLD_ISSUE, labels: ["j4:chat"] },
     });
     assert.deepStrictEqual(
       swapped.events.map((entry) => [
@@ -198,7 +262,7 @@ describe("detectEvents", () => {
     assert.strictEqual(result.cursor.lastCommentId, "8");
   });
 
-  it("ignores edited comments", () => {
+  it("reads a comment edited before the agent saw it as it is now", () => {
     const result = detect({
       comments: [
         comment("1", "/j4 hello", {
@@ -207,8 +271,10 @@ describe("detectEvents", () => {
         }),
       ],
     });
-    assert.deepStrictEqual(result.events, []);
-    assert.strictEqual(result.cursor.lastCommentId, "1");
+    assert.deepStrictEqual(
+      result.events.map((event) => event.kind === "comment" && event.commentKind),
+      ["command"],
+    );
   });
 
   it("tags plain comments by whether the session is active", () => {

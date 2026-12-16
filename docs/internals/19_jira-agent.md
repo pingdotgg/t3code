@@ -10,6 +10,11 @@ Shared pieces with the Linear agent live in `apps/server/src/issueAgent`; see
   stored cursors and emits events. The webhook only wakes it for one issue key and takes nothing else
   from the payload, so a lost or duplicate delivery costs latency, never data. A first sighting
   seeds cursors from now minus the margin, so old history never replays.
+- **Creation writes no history.** Jira logs no changelog entry for the labels and assignee an issue
+  is created with, so a first sighting of an issue created inside the window reports them as the
+  creator's changes, under a fixed synthetic history id so a redelivery dedupes.
+- **Data Center history names users by key.** Assignee entries carry the user key
+  (`JIRAUSER10100`), not the username, so the account stores both from `/myself`.
 - **Webhook route.** Verify the path token, and the HMAC when a secret is set, then store the
   delivery durably, acknowledge, and process asynchronously.
 - **Comment-only starts need the webhook.** The poller's JQL cannot find an issue that has no
@@ -20,7 +25,9 @@ Shared pieces with the Linear agent live in `apps/server/src/issueAgent`; see
 Our comments are recognised by comment ids stored in the mirror table, never by author: the agent
 account may be a person's own. If a POST may have succeeded but the answer was lost, the retry first
 looks for the outbox row's idempotency marker (a comment property on Cloud, a text fallback on Data
-Center) in the issue's recent comments.
+Center) in the issue's recent comments. The marker is random per row and only a comment written by
+the agent account with exactly that marker counts, so a person cannot plant one to have their
+comment taken as the agent's.
 
 ## Storage
 

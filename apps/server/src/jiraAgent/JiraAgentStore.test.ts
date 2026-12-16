@@ -104,7 +104,8 @@ describe("JiraAgentStore", () => {
       assert.strictEqual(second, 2);
       assert.strictEqual(yield* store.pendingOutboxCount("s1"), 2);
       const head = yield* store.headOfOutbox("s1");
-      assert.deepStrictEqual([head?.seq, head?.markerId, head?.mirrorKey], [1, "s1:1", "status"]);
+      assert.deepStrictEqual([head?.seq, head?.mirrorKey], [1, "status"]);
+      assert.match(head?.markerId ?? "", /^[0-9a-f-]{36}$/u);
     }).pipe(Effect.provide(memoryStore)),
   );
 
@@ -139,6 +140,7 @@ describe("JiraAgentStore", () => {
         lastCommentId: null,
         lastCommentCreated: null,
         seededAt: 9,
+        issueUpdated: "2026-05-01T10:00:00.000+0000",
       };
       yield* store.saveCursor(null, "ENG-1", cursor);
       assert.deepStrictEqual(yield* store.getCursor(null, "ENG-1"), cursor);

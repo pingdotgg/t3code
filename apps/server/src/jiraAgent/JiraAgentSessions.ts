@@ -1,6 +1,7 @@
 /**
  * Turns the events read from a Jira issue into J4 work: start, answer, steer, stop. Each person's
  * change is checked in order: managed policy, master switch, a route for the project, allowed people.
+ * A project no route of this account names is another account's or nobody's: it is ignored quietly.
  */
 import type { JiraAgentProjectRoute } from "@t3tools/contracts";
 import { adfToMarkdown } from "@t3tools/issue-tracker-jira/server/adf";
@@ -93,7 +94,11 @@ interface Override {
 
 type Admission =
   | { readonly _tag: "admitted"; readonly route: JiraAgentProjectRoute }
-  | { readonly _tag: "refused"; readonly text: string };
+  | { readonly _tag: "refused"; readonly text: string }
+  | { readonly _tag: "unrouted" };
+
+/** Service Management portal customers and apps never direct the agent, whatever the list says. */
+const UNTRUSTED_ACCOUNT_TYPES: ReadonlyArray<string | null> = ["customer", "app"];
 
 const eventIdOf = (event: IssueEvent) =>
   event.kind === "comment" ? `c:${event.commentId}` : `h:${event.historyId}`;
@@ -203,11 +208,16 @@ const make = Effect.gen(function* () {
       return { _tag: "refused", text: REFUSED_SWITCH } as const satisfies Admission;
     }
     const route = yield* store.getRoute(account.accountId, projectKey);
-    if (route === null || !route.enabled) {
+    if (route === null) return { _tag: "unrouted" } as const satisfies Admission;
+    if (!route.enabled) {
       return { _tag: "refused", text: REFUSED_ROUTE(projectKey) } as const satisfies Admission;
     }
     const allowed = route.allowedPeople;
-    if (allowed.length > 0 && !allowed.some((person) => person.accountId === actor.id)) {
+    if (
+      actor.id === "" ||
+      UNTRUSTED_ACCOUNT_TYPES.includes(actor.accountType) ||
+      (allowed.length > 0 && !allowed.some((person) => person.accountId === actor.id))
+    ) {
       return { _tag: "refused", text: REFUSED_PERSON } as const satisfies Admission;
     }
     return { _tag: "admitted", route } as const satisfies Admission;
@@ -409,10 +419,13 @@ const make = Effect.gen(function* () {
       return yield* fail(session, `Jira did not answer: ${read.failure.detail}`);
     }
     const { issue, full, origin, dataCenter } = read.success;
-    // The issue may have moved to another project since the session started.
-    const admitted = yield* admission(account, projectKeyOf(issue), context.actor);
-    if (admitted._tag === "refused") {
-      return yield* refuse(session, admitted.text, context.eventId, { end: true });
+    // The issue may have moved to another project since the session started. The switch was
+    // checked when this session started; an active session may finish while it is off.
+    const projectKey = projectKeyOf(issue);
+    const admitted = yield* admission(account, projectKey, context.actor, { ignoreSwitch: true });
+    if (admitted._tag !== "admitted") {
+      const text = admitted._tag === "refused" ? admitted.text : REFUSED_ROUTE(projectKey);
+      return yield* refuse(session, text, context.eventId, { end: true });
     }
     const route = admitted.route;
 
@@ -694,6 +707,7 @@ const make = Effect.gen(function* () {
   }) {
     const { account, issue, latest, context } = input;
     const admitted = yield* admission(account, projectKeyOf(issue), context.actor);
+    if (admitted._tag === "unrouted") return;
     if (admitted._tag === "refused") {
       // The person is told once, on the session the issue already has or on a new ended one.
       const target =
@@ -709,6 +723,7 @@ const make = Effect.gen(function* () {
         null;
       if (target === null) return;
       yield* refuse(target, admitted.text, context.eventId, { end: false });
+      yield* markHandled(target.sessionId, context.eventId);
       return;
     }
     const decided = yield* decideMode(issue.labels, context.text, admitted.route);
@@ -775,6 +790,8 @@ const make = Effect.gen(function* () {
       return;
     }
     yield* launch(session, context, decided.mode.kind === "unknown" ? {} : { mode: decided.mode });
+    // A replay of this change (a batch retried, a restart before the cursor moved) is no follow-up.
+    yield* markHandled(session.sessionId, context.eventId);
   });
 
   const processEvent = Effect.fn("JiraAgentSessions.processEvent")(function* (
@@ -796,7 +813,7 @@ const make = Effect.gen(function* () {
       const admitted = yield* admission(account, active.projectKey, event.actor, {
         ignoreSwitch: true,
       });
-      if (admitted._tag === "refused") return;
+      if (admitted._tag !== "admitted") return;
       yield* stop(active);
       yield* done(active);
     });
@@ -842,9 +859,12 @@ const make = Effect.gen(function* () {
             break;
         }
         if (active === null) return;
-        const admitted = yield* admission(account, active.projectKey, event.actor);
-        if (admitted._tag === "refused") {
-          if (event.commentKind !== "plain") {
+        // Answers and follow-ups keep an active session going while the agent is switched off.
+        const admitted = yield* admission(account, active.projectKey, event.actor, {
+          ignoreSwitch: true,
+        });
+        if (admitted._tag !== "admitted") {
+          if (admitted._tag === "refused" && event.commentKind !== "plain") {
             yield* refuse(active, admitted.text, eventId, { end: false });
           }
           return yield* done(active);

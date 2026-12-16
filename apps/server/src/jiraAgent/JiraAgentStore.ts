@@ -9,6 +9,8 @@ import type {
   JiraAgentWebhookMode,
   RuntimeMode,
 } from "@t3tools/contracts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Outbox markers must be unguessable.
+import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -29,6 +31,8 @@ export interface AgentAccountRow {
   readonly jiraUserId: string | null;
   /** Data Center username (also matches `[~name]` mentions). */
   readonly jiraUserName: string | null;
+  /** Data Center user key (`JIRAUSER10100`), which assignee change history names the user by. */
+  readonly jiraUserKey: string | null;
   readonly site: string;
   readonly siteUrl: string | null;
   readonly botOnly: boolean;
@@ -97,6 +101,8 @@ export interface IssueCursor {
    * comments before it are never replayed; it is the fallback while an id cursor is still null.
    */
   readonly seededAt: number;
+  /** The issue's `updated` when it was last processed; a search hit that matches it is skipped. */
+  readonly issueUpdated?: string | null | undefined;
 }
 
 export interface OutboxRow {
@@ -144,6 +150,7 @@ interface AccountSqlRow {
   readonly display_name: string;
   readonly jira_user_id: string | null;
   readonly jira_user_name: string | null;
+  readonly jira_user_key: string | null;
   readonly site: string;
   readonly site_url: string | null;
   readonly bot_only: number;
@@ -165,6 +172,7 @@ const toAccount = (row: AccountSqlRow): AgentAccountRow => ({
   displayName: row.display_name,
   jiraUserId: row.jira_user_id,
   jiraUserName: row.jira_user_name,
+  jiraUserKey: row.jira_user_key,
   site: row.site,
   siteUrl: row.site_url,
   botOnly: row.bot_only === 1,
@@ -329,6 +337,7 @@ export class JiraAgentStore extends Context.Service<
         | "displayName"
         | "jiraUserId"
         | "jiraUserName"
+        | "jiraUserKey"
         | "site"
         | "siteUrl"
         | "botOnly"
@@ -561,12 +570,13 @@ const make = Effect.gen(function* () {
     function* (account, now) {
       yield* run(sql`
         INSERT INTO jira_agent_accounts (account_key, display_name, jira_user_id, jira_user_name,
-          site, site_url, bot_only, status, added_at, updated_at)
+          jira_user_key, site, site_url, bot_only, status, added_at, updated_at)
         VALUES (${accountKey(account.accountId)}, ${account.displayName}, ${account.jiraUserId},
-          ${account.jiraUserName}, ${account.site}, ${account.siteUrl}, ${flag(account.botOnly)},
-          ${account.status}, ${now}, ${now})
+          ${account.jiraUserName}, ${account.jiraUserKey}, ${account.site}, ${account.siteUrl},
+          ${flag(account.botOnly)}, ${account.status}, ${now}, ${now})
         ON CONFLICT(account_key) DO UPDATE SET display_name = excluded.display_name,
           jira_user_id = excluded.jira_user_id, jira_user_name = excluded.jira_user_name,
+          jira_user_key = excluded.jira_user_key,
           site = excluded.site, site_url = excluded.site_url, bot_only = excluded.bot_only,
           status = excluded.status, updated_at = excluded.updated_at
       `);
@@ -820,7 +830,8 @@ const make = Effect.gen(function* () {
         readonly last_comment_id: string | null;
         readonly last_comment_created: string | null;
         readonly seeded_at: number;
-      }>`SELECT last_history_id, last_comment_id, last_comment_created, seeded_at
+        readonly issue_updated: string | null;
+      }>`SELECT last_history_id, last_comment_id, last_comment_created, seeded_at, issue_updated
         FROM jira_agent_cursors
         WHERE account_key = ${accountKey(accountId)} AND issue_key = ${issueKey}`);
       const row = rows[0];
@@ -831,6 +842,7 @@ const make = Effect.gen(function* () {
             lastCommentId: row.last_comment_id,
             lastCommentCreated: row.last_comment_created,
             seededAt: row.seeded_at,
+            issueUpdated: row.issue_updated,
           };
     },
   );
@@ -838,12 +850,14 @@ const make = Effect.gen(function* () {
     function* (accountId, issueKey, cursor) {
       yield* run(sql`
         INSERT INTO jira_agent_cursors (account_key, issue_key, last_history_id, last_comment_id,
-          last_comment_created, seeded_at)
+          last_comment_created, seeded_at, issue_updated)
         VALUES (${accountKey(accountId)}, ${issueKey}, ${cursor.lastHistoryId},
-          ${cursor.lastCommentId}, ${cursor.lastCommentCreated}, ${cursor.seededAt})
+          ${cursor.lastCommentId}, ${cursor.lastCommentCreated}, ${cursor.seededAt},
+          ${cursor.issueUpdated ?? null})
         ON CONFLICT(account_key, issue_key) DO UPDATE SET
           last_history_id = excluded.last_history_id, last_comment_id = excluded.last_comment_id,
-          last_comment_created = excluded.last_comment_created
+          last_comment_created = excluded.last_comment_created,
+          issue_updated = excluded.issue_updated
       `);
     },
   );
@@ -906,7 +920,7 @@ const make = Effect.gen(function* () {
             INSERT INTO jira_agent_outbox (session_id, seq, kind, payload_json, marker_id,
               mirror_key, status)
             VALUES (${input.sessionId}, ${next}, ${input.kind}, ${stringify(input.payload)},
-              ${`${input.sessionId}:${next}`}, ${input.mirrorKey ?? null}, 'pending')
+              ${NodeCrypto.randomUUID()}, ${input.mirrorKey ?? null}, 'pending')
           `;
           return next;
         }),

@@ -99,11 +99,12 @@ const jiraFailure = (error: IssueTrackerError | JiraAgentError) =>
       );
 
 // Before the first route exists `project in ()` is invalid JQL; the ingress checks routes after it
-// fetches the issue anyway, so an unrestricted filter is safe until routes are saved.
+// fetches the issue anyway, so an unrestricted filter is safe until routes are saved. Disabled
+// routes stay in the filter so switching every route off never widens it to the whole site.
 const webhookJql = (projectKeys: ReadonlyArray<string>) =>
   projectKeys.length === 0
     ? "project is not EMPTY"
-    : `project in (${projectKeys.map((key) => `"${key.replace(/"/gu, "")}"`).join(", ")})`;
+    : `project in (${projectKeys.map(JiraAgentPoller.escapeJql).join(", ")})`;
 
 const toLink = (row: SessionRow, accountSiteUrl: string | null): JiraAgentSessionLink => ({
   sessionId: row.sessionId,
@@ -128,7 +129,6 @@ export class JiraAgentService extends Context.Service<
     readonly status: Effect.Effect<JiraAgentStatus>;
     readonly watchStatus: Stream.Stream<JiraAgentStatus>;
     readonly watchSessions: Stream.Stream<ReadonlyArray<JiraAgentSessionLink>>;
-    readonly sessions: Effect.Effect<ReadonlyArray<JiraAgentSessionLink>>;
     readonly checkPublicUrl: (
       input: JiraAgentCheckPublicUrlInput,
     ) => Effect.Effect<JiraAgentPublicUrlCheckResult, JiraAgentError>;
@@ -178,13 +178,6 @@ export class JiraAgentService extends Context.Service<
       readonly activeOnly?: boolean | undefined;
       readonly limit?: number | undefined;
     }) => Effect.Effect<ReadonlyArray<SessionRow>, JiraAgentError>;
-    /** The session `sessionId` names, else the one bound to `threadId`, with its unsent count. */
-    readonly inspectSession: (input: {
-      readonly sessionId?: string | undefined;
-      readonly threadId?: string | undefined;
-    }) => Effect.Effect<{ readonly session: SessionRow; readonly unsent: number }, JiraAgentError>;
-    /** Wakes status subscribers after a change made outside this service. */
-    readonly notifyChanged: Effect.Effect<void>;
   }
 >()("t3/jiraAgent/JiraAgentService") {}
 
@@ -271,7 +264,7 @@ const make = Effect.gen(function* () {
     } satisfies JiraAgentAccount;
   });
 
-  const sessions: JiraAgentService["Service"]["sessions"] = Effect.gen(function* () {
+  const sessions = Effect.gen(function* () {
     const accounts = new Map(
       (yield* store.listAccounts).map((row) => [accountKey(row.accountId), row.siteUrl] as const),
     );
@@ -469,6 +462,7 @@ const make = Effect.gen(function* () {
     return {
       jiraUserId: me.accountId ?? null,
       jiraUserName: me.name ?? null,
+      jiraUserKey: me.key ?? null,
       displayName: me.displayName?.trim() || me.emailAddress?.trim() || userId(me),
       site: new URL(origin).host,
       siteUrl: origin,
@@ -489,6 +483,7 @@ const make = Effect.gen(function* () {
             displayName: identity.displayName,
             jiraUserId: identity.jiraUserId,
             jiraUserName: identity.jiraUserName,
+            jiraUserKey: identity.jiraUserKey,
             site: identity.site,
             siteUrl: identity.siteUrl,
             botOnly: input.botOnly,
@@ -519,6 +514,7 @@ const make = Effect.gen(function* () {
             displayName: identity.displayName,
             jiraUserId: identity.jiraUserId,
             jiraUserName: identity.jiraUserName,
+            jiraUserKey: identity.jiraUserKey,
             site: identity.site,
             siteUrl: identity.siteUrl,
             botOnly: row.botOnly,
@@ -613,7 +609,7 @@ const make = Effect.gen(function* () {
       );
     }
     const { token, secret } = yield* ensureCredentials(row);
-    const routes = (yield* store.listRoutes(row.accountId)).filter((route) => route.enabled);
+    const routes = yield* store.listRoutes(row.accountId);
     return {
       publicUrl,
       input: {
@@ -746,12 +742,7 @@ const make = Effect.gen(function* () {
   const syncWebhook = Effect.fn("JiraAgentService.syncWebhook")(function* (row: AgentAccountRow) {
     if (row.webhookMode !== "registered" || row.webhookId === null) return;
     const built = yield* webhookInput(row);
-    if (
-      built.input.jql === webhookJql([]) &&
-      (yield* store.listRoutes(row.accountId)).length === 0
-    ) {
-      return;
-    }
+    if (built.input.jql === webhookJql([])) return;
     yield* jira(row, api.updateWebhook(row.webhookId, built.input));
     yield* store.patchAccount(
       row.accountId,
@@ -897,26 +888,11 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const inspectSession: JiraAgentService["Service"]["inspectSession"] = Effect.fn(
-    "JiraAgentService.inspectSession",
-  )(function* (input) {
-    yield* allowed();
-    const session =
-      input.sessionId !== undefined
-        ? yield* store.getSession(input.sessionId)
-        : input.threadId !== undefined
-          ? yield* store.findByThread(input.threadId)
-          : null;
-    if (session === null) return yield* fail("not-found", "No such Jira agent session.");
-    return { session, unsent: yield* store.pendingOutboxCount(session.sessionId) };
-  });
-
   return JiraAgentService.of({
     blocked,
     status,
     watchStatus,
     watchSessions,
-    sessions,
     checkPublicUrl,
     listAccounts: listAccountsEffect(),
     selectAccount,
@@ -934,8 +910,6 @@ const make = Effect.gen(function* () {
     startTest,
     syncWebhooks,
     listSessionRows,
-    inspectSession,
-    notifyChanged,
   });
 });
 
@@ -957,7 +931,6 @@ export const layerDisabled = Layer.succeed(
     status: Effect.die("The Jira agent is not running here."),
     watchStatus: Stream.empty,
     watchSessions: Stream.empty,
-    sessions: Effect.succeed([]),
     checkPublicUrl: refuse,
     listAccounts: refuse(),
     selectAccount: refuse,
@@ -975,7 +948,5 @@ export const layerDisabled = Layer.succeed(
     startTest: refuse,
     syncWebhooks: Effect.void,
     listSessionRows: refuse,
-    inspectSession: refuse,
-    notifyChanged: Effect.void,
   }),
 );

@@ -30,6 +30,7 @@ const make = makeIssueAgentHost({
   host: "linear.app",
   commandPrefix: "linear-agent",
   stopReason: "Stopped from Linear",
+  cancelQueuedOnStop: false,
   linkSource: "linear-agent",
   displayTitle: "Linear",
   mirroredItemTypes: MIRRORED_ITEM_TYPES,
