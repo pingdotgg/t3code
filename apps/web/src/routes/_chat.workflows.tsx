@@ -32,7 +32,9 @@ export const Route = createFileRoute("/_chat/workflows")({
     env: sliceParam(raw.env),
     run: sliceParam(raw.run),
     ...readWorkflowPane(raw.pane, raw.tab),
-    ...(raw.view === "queue" || raw.view === "bots" ? { view: raw.view } : {}),
+    ...(raw.view === "queue" || raw.view === "bots" || raw.view === "memory"
+      ? { view: raw.view }
+      : {}),
     ...(raw.view === "queue" && raw.detail === "run" ? { detail: "run" as const } : {}),
     ...(raw.definitions === true || raw.definitions === "true" ? { definitions: true } : {}),
     // Kept whole: a cut name or path would open, and save over, a different file or project.

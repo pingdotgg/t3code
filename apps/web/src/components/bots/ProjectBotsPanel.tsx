@@ -5,8 +5,10 @@ import {
   botSpendSummary,
   botsUnsupportedByServer,
   formatBotUsd,
+  MORNING_BRIEF_PROMPT,
   stopBotCommand,
 } from "@t3tools/client-runtime/bots";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -18,10 +20,11 @@ import {
   type EnvironmentId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import {
   BotIcon,
+  CalendarClockIcon,
   ExternalLinkIcon,
   MessageSquarePlusIcon,
   PencilIcon,
@@ -29,12 +32,15 @@ import {
   RefreshCwIcon,
   SendIcon,
   SquareIcon,
+  SunriseIcon,
   Trash2Icon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { randomUUID } from "~/lib/utils";
+import { defaultRoomPrompt, roomScheduleLinkSearch } from "./roomSchedule";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
@@ -250,6 +256,14 @@ export function ProjectBotsPanel({
 
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
   const canOperate = useAtomValue(serverEnvironment.setBot.permissionAtom(environmentId));
+  // The morning brief's wall (fork/workflows/BOTS.md, "The morning brief"): the project's own MCP servers.
+  const projectServers = useEnvironmentSettings(
+    environmentId,
+    (settings) =>
+      resolveProjectSettings(settings, selectedProjectEntry?.id ?? null, selectedProjectEntry)
+        .settings.mcpServers,
+  );
+  const navigate = useNavigate();
 
   const query = useEnvironmentQuery(
     selectedProject === null
@@ -278,8 +292,16 @@ export function ProjectBotsPanel({
   const sendBotMessage = useAtomCommand(serverEnvironment.sendBotMessage);
 
   const [dialogTarget, setDialogTarget] = useState<
-    { readonly mode: "add" } | { readonly mode: "edit"; readonly record: BotRecord } | null
+    | { readonly mode: "add" }
+    | { readonly mode: "brief" }
+    | { readonly mode: "edit"; readonly record: BotRecord; readonly revision?: string | undefined }
+    | null
   >(null);
+  // A save refused as stale reopens the editor on the bot's newer record once the list shows it.
+  const [reopening, setReopening] = useState<{
+    readonly name: string;
+    readonly staleRevision: string | undefined;
+  } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [openingRoom, setOpeningRoom] = useState(false);
@@ -317,6 +339,25 @@ export function ProjectBotsPanel({
   }
 
   const data = query.data;
+  const reopened =
+    reopening === null
+      ? undefined
+      : data?.bots.find(
+          (item) =>
+            item.name === reopening.name &&
+            item.record !== null &&
+            item.revision !== reopening.staleRevision,
+        );
+  const reopenedGone =
+    reopening !== null &&
+    data !== undefined &&
+    data !== null &&
+    !data.bots.some((item) => item.name === reopening.name);
+  const editor =
+    dialogTarget ??
+    (reopened?.record
+      ? { mode: "edit" as const, record: reopened.record, revision: reopened.revision }
+      : null);
   const activeRunCount = data?.bots.reduce((total, item) => total + item.activeRuns.length, 0) ?? 0;
 
   const dispatchRoomText = (
@@ -520,6 +561,20 @@ export function ProjectBotsPanel({
             </Button>
             <Button
               size="sm"
+              variant="outline"
+              disabled={
+                !canOperate ||
+                data === null ||
+                !data.workflowsEnabled ||
+                data.bots.some((item) => item.name === "brief")
+              }
+              onClick={() => setDialogTarget({ mode: "brief" })}
+            >
+              <SunriseIcon />
+              Morning brief
+            </Button>
+            <Button
+              size="sm"
               disabled={!canOperate || data === null || !data.workflowsEnabled}
               onClick={() => setDialogTarget({ mode: "add" })}
             >
@@ -694,6 +749,33 @@ export function ProjectBotsPanel({
                         Open room thread
                         <ExternalLinkIcon />
                       </Button>
+                      {selectedProjectEntry !== undefined ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          render={
+                            <Link
+                              to="/settings/scheduled-tasks"
+                              search={roomScheduleLinkSearch({
+                                environmentId,
+                                threadId: ThreadId.make(data.room.threadId),
+                                projectId: selectedProjectEntry.id,
+                                prompt:
+                                  composerText.trim() !== ""
+                                    ? composerText
+                                    : defaultRoomPrompt(
+                                        data.bots
+                                          .filter((item) => item.record?.listen === true)
+                                          .map((item) => item.name),
+                                      ),
+                              })}
+                            />
+                          }
+                        >
+                          <CalendarClockIcon />
+                          Schedule a message
+                        </Button>
+                      ) : null}
                     </>
                   )}
                 </div>
@@ -813,7 +895,9 @@ export function ProjectBotsPanel({
                       providers={providers}
                       canOperate={canOperate}
                       stopping={stoppingTarget === item.name || stoppingTarget === "__all__"}
-                      onEdit={(record) => setDialogTarget({ mode: "edit", record })}
+                      onEdit={(record) =>
+                        setDialogTarget({ mode: "edit", record, revision: item.revision })
+                      }
                       onDelete={(name) => setDeleteTarget(name)}
                       onStop={(name) => handleStop(name)}
                       onOpenRun={onOpenRun}
@@ -830,16 +914,69 @@ export function ProjectBotsPanel({
         ) : null}
       </div>
 
-      {dialogTarget !== null ? (
+      {editor !== null ? (
         <BotFormDialog
+          key={
+            editor.mode === "edit" ? `${editor.record.name} ${editor.revision ?? ""}` : editor.mode
+          }
           environmentId={environmentId}
           project={selectedProject}
           providers={providers}
           ceilingInstanceIds={data?.ceilingInstanceIds}
-          existing={dialogTarget.mode === "edit" ? dialogTarget.record : null}
-          onClose={() => setDialogTarget(null)}
-          onSaved={() => query.refresh()}
+          existing={editor.mode === "edit" ? editor.record : null}
+          brief={editor.mode === "brief" ? { servers: projectServers } : undefined}
+          existingRevision={editor.mode === "edit" ? editor.revision : undefined}
+          onClose={() => {
+            setDialogTarget(null);
+            setReopening(null);
+          }}
+          onSaved={() => {
+            query.refresh();
+            if (editor.mode !== "brief") return;
+            // Then its 07:30 schedule, prefilled, for the owner to save in turn.
+            if (
+              data?.room === null ||
+              data?.room === undefined ||
+              selectedProjectEntry === undefined
+            ) {
+              setActionError(
+                "@brief is saved. Open the room, then use Schedule a message to send it its morning message at 07:30.",
+              );
+              return;
+            }
+            void navigate({
+              to: "/settings/scheduled-tasks",
+              search: roomScheduleLinkSearch({
+                environmentId,
+                threadId: ThreadId.make(data.room.threadId),
+                projectId: selectedProjectEntry.id,
+                prompt: MORNING_BRIEF_PROMPT,
+                dailyAt: "07:30",
+              }),
+            });
+          }}
+          onReload={
+            editor.mode === "edit"
+              ? () => {
+                  setDialogTarget(null);
+                  setReopening({ name: editor.record.name, staleRevision: editor.revision });
+                  query.refresh();
+                }
+              : undefined
+          }
         />
+      ) : null}
+      {reopenedGone ? (
+        <div className="px-4 pb-3">
+          <Alert variant="error" size="compact">
+            <AlertDescription>
+              @{reopening?.name} was deleted since you opened it.{" "}
+              <Button type="button" variant="link" size="sm" onClick={() => setReopening(null)}>
+                Dismiss
+              </Button>
+            </AlertDescription>
+          </Alert>
+        </div>
       ) : null}
 
       <AlertDialog

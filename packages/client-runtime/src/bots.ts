@@ -118,6 +118,8 @@ export interface BotFormDraft {
     | undefined;
   /** The record's tools, kept as they were: the form doesn't edit them, and an empty list means no servers. */
   readonly tools?: BotRecord["tools"];
+  /** Where the record's runs go (BOTS.md, "Placement"), kept as they were: the form doesn't edit them yet. */
+  readonly placement?: Pick<BotRecord, "machine" | "runsOn" | "pushFrom">;
 }
 
 export function emptyBotDraft(initial: {
@@ -157,6 +159,11 @@ export function draftFromBotRecord(record: BotRecord): BotFormDraft {
       ...(record.agent.options !== undefined ? { options: record.agent.options } : {}),
     },
     ...(record.tools !== undefined ? { tools: record.tools } : {}),
+    placement: {
+      ...(record.machine !== undefined ? { machine: record.machine } : {}),
+      ...(record.runsOn !== undefined ? { runsOn: record.runsOn } : {}),
+      ...(record.pushFrom !== undefined ? { pushFrom: record.pushFrom } : {}),
+    },
   };
 }
 
@@ -233,6 +240,19 @@ export function botDraftToRecordInput(
   if (taskUsd !== "none" && !Number.isFinite(taskUsd)) {
     return { ok: false, error: 'Per-task cap must be $0.01 or more, or "none".' };
   }
+  // A pull request opened on a linked machine is pushed with that machine's accounts: the record must say so (BOTS.md).
+  const placement = draft.placement ?? {};
+  const linkedPin =
+    placement.machine !== undefined && placement.machine !== BOT_MACHINE_HERE
+      ? placement.machine
+      : null;
+  if (draft.deliver === "pr" && linkedPin !== null && placement.pushFrom !== linkedPin) {
+    return {
+      ok: false,
+      error:
+        "This bot opens pull requests on the machine it's pinned to, with that machine's accounts: turn on “Open pull requests from” that machine to say so, or pin it here.",
+    };
+  }
   const preservedOptions =
     draft.originalAgent !== undefined &&
     draft.originalAgent.instanceId === instanceId &&
@@ -257,6 +277,7 @@ export function botDraftToRecordInput(
       budget: { taskUsd, dayUsd },
       listen: draft.listen,
       ...(draft.tools !== undefined ? { tools: draft.tools } : {}),
+      ...draft.placement,
     },
   };
 }
@@ -308,6 +329,16 @@ export function botsListRefreshSignature(live: {
  * Whether a failed `bots.list` means the server predates the Bots RPC. Its auth layer refuses an unknown method
  * before routing could, so both refusals mean "update the server", which no retry fixes.
  */
+/** A save `bots.set` refused because the bot changed, or was deleted, since the editor opened it: reload, don't retry. */
+export function isStaleBotSave(failure: unknown): boolean {
+  return (
+    typeof failure === "object" &&
+    failure !== null &&
+    (failure as { readonly _tag?: unknown })._tag === "BotsRequestError" &&
+    (failure as { readonly stale?: unknown }).stale === true
+  );
+}
+
 export function botsUnsupportedByServer(error: string): boolean {
   return /Unknown request tag: bots\.list|RPC method bots\.list has no declared authorization scope/u.test(
     error,
@@ -341,4 +372,149 @@ export function botsCeilingSignature(
     })
     .sort()
     .join("|");
+}
+
+const BOT_MACHINE_HERE = "here";
+const BOT_MACHINE_AUTO = "auto";
+
+/** Where a bot's runs go, as the form edits it (BOTS.md, "Placement"). */
+export interface BotPlacementForm {
+  /** "auto" (the best machine), "here" (this server), or a linked machine's environment id. */
+  readonly machine: string;
+  readonly runsOn: "any" | "macos" | "linux";
+  /** That a pull request it opens on the linked machine it's pinned to is pushed with that machine's accounts. */
+  readonly pushFromPin: boolean;
+}
+
+export interface BotMachineChoice {
+  readonly value: string;
+  readonly label: string;
+  readonly linked: boolean;
+}
+
+/** The Machine field's choices: the best machine, this server, each linked machine, and a pin no longer linked. */
+export function botMachineChoices(
+  machines: ReadonlyArray<{ readonly environmentId: string; readonly label: string }>,
+  pinned: string | undefined,
+): ReadonlyArray<BotMachineChoice> {
+  const linked = machines.map((machine) => ({
+    value: machine.environmentId,
+    label: machine.label,
+    linked: true,
+  }));
+  const gone =
+    pinned !== undefined &&
+    pinned !== BOT_MACHINE_HERE &&
+    !machines.some((machine) => machine.environmentId === pinned)
+      ? [{ value: pinned, label: `${pinned} (not linked now)`, linked: true }]
+      : [];
+  return [
+    { value: BOT_MACHINE_AUTO, label: "Best machine", linked: false },
+    { value: BOT_MACHINE_HERE, label: "This server", linked: false },
+    ...linked,
+    ...gone,
+  ];
+}
+
+export function botPlacementForm(placement: BotFormDraft["placement"]): BotPlacementForm {
+  return {
+    machine: placement?.machine ?? BOT_MACHINE_AUTO,
+    runsOn: placement?.runsOn ?? "any",
+    pushFromPin: placement?.pushFrom !== undefined && placement.pushFrom === placement.machine,
+  };
+}
+
+/** The record's placement for the form: pushFrom names the pin only when it is a linked machine. */
+export function botPlacementFromForm(
+  form: BotPlacementForm,
+): NonNullable<BotFormDraft["placement"]> {
+  const pinned = form.machine !== BOT_MACHINE_AUTO;
+  const linked = pinned && form.machine !== BOT_MACHINE_HERE;
+  return {
+    ...(pinned ? { machine: form.machine } : {}),
+    ...(form.runsOn === "any" ? {} : { runsOn: form.runsOn }),
+    ...(linked && form.pushFromPin ? { pushFrom: form.machine } : {}),
+  };
+}
+
+/** Why a bot pinned to a linked machine can't deliver what it's set to there, as placement refuses its runs; else null. */
+export function botPlacementNote(
+  form: BotPlacementForm,
+  deliver: BotDeliver,
+  walled: boolean,
+): string | null {
+  const linked = form.machine !== BOT_MACHINE_AUTO && form.machine !== BOT_MACHINE_HERE;
+  if (!linked || deliver === "answer") return null;
+  if (walled) {
+    return "A bot limited to some MCP servers delivers a branch or pull request only from this server: its runs on that machine are refused.";
+  }
+  if (deliver === "branch") {
+    return "A bot delivers a branch only from this server: its runs on that machine are refused. Answer, or open a pull request, there.";
+  }
+  return null;
+}
+
+const ROOM_SCHEDULE_TITLE_CHARS = 60;
+
+/** A scheduled message to a room starts from the only listening bot's mention, or every listening bot's. */
+export function defaultRoomPrompt(listening: ReadonlyArray<string>): string {
+  if (listening.length === 0) return "";
+  return listening.length === 1 ? `@${listening[0]} ` : "@all ";
+}
+
+/** A scheduled message to a room is named "Room:" and its message's first line, cut to 60 characters. */
+export function roomScheduleTitle(prompt: string): string {
+  const title = `Room: ${prompt.trim().split("\n")[0] ?? ""}`.trim();
+  return title.length > ROOM_SCHEDULE_TITLE_CHARS
+    ? `${title.slice(0, ROOM_SCHEDULE_TITLE_CHARS - 1)}…`
+    : title;
+}
+
+/** What the morning brief's bot is told (fork/workflows/BOTS.md, "The morning brief"). */
+const MORNING_BRIEF_INSTRUCTIONS = [
+  "You write the owner's morning brief: what changed overnight and what needs them, short enough to read on a phone.",
+  "Cover, from the servers you can read: pull requests opened, merged or waiting on the owner's review; CI and checks",
+  "that failed on main or on the owner's pull requests; benchmark results that moved; and mail starred or marked",
+  "important since yesterday morning. Lead with what needs the owner, then the rest in a line each. Say plainly when a",
+  "server couldn't be read. Never act: don't reply, merge, label or comment.",
+].join(" ");
+
+/** The schedule message that asks for the brief, every morning in its room. */
+export const MORNING_BRIEF_PROMPT = "@brief your morning brief, please";
+
+const BRIEF_SERVER = /github|mail/iu;
+
+/** The project's MCP servers the brief may read: those named for GitHub or mail, and on. */
+export function briefServers(
+  servers: Readonly<Record<string, { readonly enabled: boolean }>>,
+): ReadonlyArray<string> {
+  return Object.entries(servers)
+    .filter(([name, server]) => server.enabled && BRIEF_SERVER.test(name))
+    .map(([name]) => name);
+}
+
+/**
+ * The bot form filled in for the morning brief, nothing saved: @brief answers in the room, only when named, under the
+ * default caps, walled to the project's GitHub and mail servers. With neither, the wall stays shut, and the note says so.
+ */
+export function morningBriefDraft(input: {
+  readonly instanceId: string;
+  readonly model: string;
+  readonly holdsCeiling: boolean;
+  readonly servers: Readonly<Record<string, { readonly enabled: boolean }>>;
+}): { readonly draft: BotFormDraft; readonly wallNote: string | null } {
+  const mcp = briefServers(input.servers);
+  return {
+    draft: {
+      ...emptyBotDraft(input),
+      name: "brief",
+      instructions: MORNING_BRIEF_INSTRUCTIONS,
+      listen: false,
+      tools: { mcp },
+    },
+    wallNote:
+      mcp.length === 0
+        ? "This project has no GitHub or mail server turned on, so @brief gets no servers and would read nothing. Add one to the project in Settings first, then set the brief up again."
+        : null,
+  };
 }

@@ -4,7 +4,7 @@ Run [Muse Code](https://dev.meta.ai/docs/muse-code) on your T3 Code server. Muse
 
 ## Set up Muse Code
 
-1. Install Muse Code on the server machine and run `muse login` as the user running T3 Code.
+1. Install Muse Code on the server machine and run `muse login` as the user running T3 Code. From another device, a signed-out card in **Settings → Providers** shows the command and opens a terminal on that machine with it typed in (press Enter to run it); the phone's agent page copies it.
 2. Open **Settings → Providers**, select the environment, enable **Muse Code** (set **Binary path** if not on `PATH`), and refresh provider status.
 
 > Note: Provider status does not verify login—if you are signed out, turns fail until you run `muse login` on the host.

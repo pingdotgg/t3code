@@ -164,6 +164,7 @@ import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlTo
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import { refuseLimitedAgent } from "../fork/botTools.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -3317,6 +3318,13 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      // Fork: a walled thread's task runs only where its wall holds (apps/server/src/fork/botTools.ts).
+      yield* refuseLimitedAgent(
+        parent.thread.toolOverrides,
+        target.modelSelection.instanceId,
+        providers,
+        serverSettings.getSettings,
+      );
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3745,6 +3753,13 @@ const make = Effect.gen(function* () {
                 skipProjectEnablementFilter: isRetryOfAcceptedCreation,
                 skipAgentModeRefusal: isRetryOfAcceptedCreation,
               });
+              // Fork: as for a task (apps/server/src/fork/botTools.ts).
+              yield* refuseLimitedAgent(
+                parent.thread.toolOverrides,
+                target.modelSelection.instanceId,
+                providers,
+                serverSettings.getSettings,
+              );
               const runtimeMode = yield* resolveRuntimeMode(
                 parent.thread.runtimeMode,
                 request.runtimeMode,

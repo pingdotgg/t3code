@@ -1,43 +1,27 @@
 {
-  "fill-specializations": [
-    {
-      "value": {
-        "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
-      }
-    },
-    {
-      "appearance": "dark",
-      "value": {
-        "solid": "srgb:0.03922,0.03922,0.04314,1.00000"
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.23339,0.24908,0.26673,1.00000",
+      "srgb:0.04409,0.04801,0.05978,1.00000"
+    ],
+    "orientation": {
+      "start": {
+        "x": 0.5,
+        "y": 0
+      },
+      "stop": {
+        "x": 0.5,
+        "y": 1
       }
     }
-  ],
+  },
   "groups": [
     {
       "layers": [
         {
-          "fill-specializations": [
-            {
-              "value": {
-                "solid": "srgb:0.03922,0.03922,0.04314,1.00000"
-              }
-            },
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
-              }
-            },
-            {
-              "appearance": "tinted",
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
-              }
-            }
-          ],
           "glass": false,
-          "image-name": "ibeam.svg",
-          "name": "I-beam",
+          "image-name": "mark.png",
+          "name": "Glass I-beam",
           "position": {
             "scale": 1,
             "translation-in-points": [0, 0]
@@ -46,8 +30,8 @@
       ],
       "name": "Mark",
       "shadow": {
-        "kind": "none",
-        "opacity": 0
+        "kind": "neutral",
+        "opacity": 0.5
       },
       "specular": false,
       "translucency": {

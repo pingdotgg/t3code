@@ -1,10 +1,17 @@
 /* oxlint-disable t3code/no-untranslated-copy -- the fork's Bots UI stays English until its words join the catalogs (FORK.md) */
 import {
   botDraftToRecordInput,
+  botMachineChoices,
+  botPlacementForm,
+  botPlacementFromForm,
+  botPlacementNote,
   botProviderSupport,
   draftFromBotRecord,
+  morningBriefDraft,
   emptyBotDraft,
+  isStaleBotSave,
   type BotFormDraft,
+  type BotPlacementForm,
   type BotProviderSupportOptions,
 } from "@t3tools/client-runtime/bots";
 import {
@@ -22,7 +29,9 @@ import { AsyncResult } from "effect/reactivity";
 import { InfoIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "../../state/server";
+import { yourMachines } from "../settings/YourMachinesSettings";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Alert, AlertDescription } from "../ui/alert";
@@ -41,6 +50,12 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
+
+const RUNS_ON_LABELS: Record<BotPlacementForm["runsOn"], string> = {
+  any: "Any",
+  macos: "macOS",
+  linux: "Linux",
+};
 
 const DELIVER_OPTIONS: ReadonlyArray<{
   readonly value: BotDeliver;
@@ -116,35 +131,52 @@ export function BotFormDialog({
   providers,
   ceilingInstanceIds,
   existing,
+  existingRevision,
   onClose,
   onSaved,
+  onReload,
+  brief,
 }: {
   readonly environmentId: EnvironmentId;
   readonly project: string;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly ceilingInstanceIds?: ReadonlyArray<string> | undefined;
   readonly existing: BotRecord | null;
+  /** The list's revision of `existing`: a save made after the bot changed is refused, and offers a reload. */
+  readonly existingRevision?: string | undefined;
   readonly onClose: () => void;
   readonly onSaved: () => void;
+  readonly onReload?: (() => void) | undefined;
+  /** The morning brief's template (fork/workflows/BOTS.md): the form starts filled in, walled to these servers. */
+  readonly brief?:
+    | { readonly servers: Readonly<Record<string, { readonly enabled: boolean }>> }
+    | undefined;
 }) {
   const supportOptions: BotProviderSupportOptions | undefined =
     ceilingInstanceIds !== undefined ? { ceilingInstanceIds } : undefined;
   const initialProvider = pickInitialProvider(providers, supportOptions);
+  const initialAgent = {
+    instanceId: initialProvider ? String(initialProvider.instanceId) : "",
+    model: defaultModelFor(initialProvider),
+    holdsCeiling: initialProvider
+      ? botProviderSupport(initialProvider, supportOptions).holdsCeiling
+      : true,
+  };
+  // Prefill only: nothing is saved until Save, and the brief's wall is what the project already has.
+  const [template] = useState(() =>
+    brief === undefined || existing !== null
+      ? null
+      : morningBriefDraft({ ...initialAgent, servers: brief.servers }),
+  );
   const [draft, setDraft] = useState<BotFormDraft>(() =>
-    existing
-      ? draftFromBotRecord(existing)
-      : emptyBotDraft({
-          instanceId: initialProvider ? String(initialProvider.instanceId) : "",
-          model: defaultModelFor(initialProvider),
-          holdsCeiling: initialProvider
-            ? botProviderSupport(initialProvider, supportOptions).holdsCeiling
-            : true,
-        }),
+    existing ? draftFromBotRecord(existing) : (template?.draft ?? emptyBotDraft(initialAgent)),
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const setBot = useAtomCommand(serverEnvironment.setBot);
+  const machinesQuery = useEnvironmentQuery(yourMachines({ environmentId, input: {} }));
 
   const selectedProvider = providers.find(
     (provider) => String(provider.instanceId) === draft.instanceId,
@@ -199,12 +231,17 @@ export function BotFormDialog({
     setError(null);
     void setBot({
       environmentId,
-      input: { name: built.name, record: built.record },
+      input: {
+        name: built.name,
+        record: built.record,
+        ...(existingRevision === undefined ? {} : { expectedRevision: existingRevision }),
+      },
     }).then((result) => {
       setSaving(false);
       if (AsyncResult.isFailure(result)) {
         if (isAtomCommandInterrupted(result)) return;
         const failure = squashAtomCommandFailure(result);
+        setStale(isStaleBotSave(failure));
         setError(failure instanceof Error ? failure.message : String(failure));
         return;
       }
@@ -216,6 +253,18 @@ export function BotFormDialog({
   const deliverOption =
     DELIVER_OPTIONS.find((option) => option.value === draft.deliver) ?? DELIVER_OPTIONS[0]!;
 
+  // Where its runs go (fork/workflows/BOTS.md, "Placement"): the best machine, this server, or a linked machine.
+  const placement = botPlacementForm(draft.placement);
+  const machineChoices = botMachineChoices(
+    machinesQuery.data?.machines ?? [],
+    draft.placement?.machine,
+  );
+  const machineChoice =
+    machineChoices.find((choice) => choice.value === placement.machine) ?? machineChoices[0]!;
+  const placementNote = botPlacementNote(placement, draft.deliver, draft.tools !== undefined);
+  const setPlacement = (patch: Partial<BotPlacementForm>) =>
+    update({ placement: botPlacementFromForm({ ...placement, ...patch }) });
+
   return (
     <Dialog
       open
@@ -225,11 +274,19 @@ export function BotFormDialog({
     >
       <DialogPopup>
         <DialogHeader>
-          <DialogTitle>{existing ? `Edit @${existing.name}` : "Add bot"}</DialogTitle>
+          <DialogTitle>
+            {existing
+              ? `Edit @${existing.name}`
+              : template
+                ? "Set up the morning brief"
+                : "Add bot"}
+          </DialogTitle>
           <DialogDescription>
             {existing
               ? "Changes take effect on the next task this bot starts."
-              : "Give a bot a role, agent, delivery mode, and daily cap for this project."}
+              : template
+                ? "@brief reads what changed overnight and answers in the room. Nothing is saved until you press Save; then its 07:30 schedule opens for you to save too."
+                : "Give a bot a role, agent, delivery mode, and daily cap for this project."}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -241,6 +298,19 @@ export function BotFormDialog({
               submit();
             }}
           >
+            {template?.wallNote ? (
+              <Alert variant="warning">
+                <InfoIcon />
+                <AlertDescription>{template.wallNote}</AlertDescription>
+              </Alert>
+            ) : template ? (
+              <Alert>
+                <InfoIcon />
+                <AlertDescription>
+                  {`It reads only ${draft.tools?.mcp.join(" and ")}, nothing else of the project's.`}
+                </AlertDescription>
+              </Alert>
+            ) : null}
             <FormField
               id="bot-name"
               label="Name"
@@ -385,6 +455,91 @@ export function BotFormDialog({
 
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField
+                id="bot-machine"
+                label="Machine"
+                hint={
+                  placement.machine === "auto"
+                    ? "Invincible picks the machine that has the project and the most room."
+                    : placement.machine === "here"
+                      ? "Always this server."
+                      : `Only ${machineChoice.label}: a run it can't take is refused, never sent elsewhere.`
+                }
+              >
+                <Select
+                  value={placement.machine}
+                  onValueChange={(value) => {
+                    if (typeof value === "string")
+                      setPlacement({ machine: value, pushFromPin: false });
+                  }}
+                >
+                  <SelectTrigger id="bot-machine" aria-label="Machine">
+                    <SelectValue>{machineChoice.label}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {machineChoices.map((choice) => (
+                      <SelectItem key={choice.value} value={choice.value}>
+                        {choice.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </FormField>
+
+              <FormField
+                id="bot-runs-on"
+                label="Platform"
+                hint="The platform its runs need, such as macOS for an Apple build."
+              >
+                <Select
+                  value={placement.runsOn}
+                  onValueChange={(value) => {
+                    if (value === "any" || value === "macos" || value === "linux") {
+                      setPlacement({ runsOn: value });
+                    }
+                  }}
+                >
+                  <SelectTrigger id="bot-runs-on" aria-label="Platform">
+                    <SelectValue>{RUNS_ON_LABELS[placement.runsOn]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {(["any", "macos", "linux"] as const).map((value) => (
+                      <SelectItem key={value} value={value}>
+                        {RUNS_ON_LABELS[value]}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </FormField>
+            </div>
+
+            {draft.deliver === "pr" && machineChoice.linked ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+                <div className="min-w-0">
+                  <Label htmlFor="bot-push-from">
+                    Open pull requests from {machineChoice.label}
+                  </Label>
+                  <p className="text-xs text-muted-foreground">
+                    Its branch is pushed and its pull request opened there, with that machine's
+                    accounts.
+                  </p>
+                </div>
+                <Switch
+                  id="bot-push-from"
+                  checked={placement.pushFromPin}
+                  onCheckedChange={(checked) => setPlacement({ pushFromPin: Boolean(checked) })}
+                />
+              </div>
+            ) : null}
+
+            {placementNote ? (
+              <Alert>
+                <InfoIcon />
+                <AlertDescription>{placementNote}</AlertDescription>
+              </Alert>
+            ) : null}
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField
                 id="bot-task-usd"
                 label="Per-task cap (USD)"
                 hint={
@@ -476,12 +631,19 @@ export function BotFormDialog({
             </Alert>
           </div>
         ) : null}
+        {stale && onReload ? (
+          <div className="flex justify-end px-6 pb-3">
+            <Button type="button" variant="outline" size="sm" onClick={onReload}>
+              Reload {existing ? `@${existing.name}` : "bot"}
+            </Button>
+          </div>
+        ) : null}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" form="bot-record-form" disabled={saving}>
-            {saving ? "Saving…" : existing ? "Save changes" : "Add bot"}
+            {saving ? "Saving…" : existing ? "Save changes" : template ? "Save" : "Add bot"}
           </Button>
         </DialogFooter>
       </DialogPopup>

@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import type { RelayDeviceRegistrationRequest } from "@t3tools/contracts/relay";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -29,7 +30,13 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as OwnPush from "./OwnPush.ts";
-import { type PushOutcome, type PushQuestion, type PushTakes, pushSocket } from "./sender.ts";
+import {
+  type PushMessage,
+  type PushOutcome,
+  type PushQuestion,
+  type PushTakes,
+  pushSocket,
+} from "./sender.ts";
 
 const NOW = Date.parse("2026-12-07T12:00:00.000Z");
 const DAY = 24 * 60 * 60_000;
@@ -87,6 +94,11 @@ const keptPhones = (secrets: ReadonlyMap<string, Uint8Array>) => {
   };
   return kept.devices.map((device) => `${device.sessionId}:${device.registration.deviceId}`);
 };
+/** What was sent, as the question it has to be. */
+const sentQuestion = (message: PushMessage | undefined): PushQuestion | undefined => {
+  if (message !== undefined && message.kind !== "question") throw new Error(`a ${message.kind}`);
+  return message;
+};
 const CHECKS = question({
   name: "gate/1/after/1",
   kind: "checks",
@@ -96,17 +108,18 @@ const CHECKS = question({
 function setup(
   options: {
     readonly here?: boolean;
-    readonly answer?: (message: PushQuestion) => PushOutcome;
+    readonly answer?: (message: PushMessage) => PushOutcome;
+    readonly verify?: OwnPush.VerifyReport;
   } = {},
 ) {
-  const sent: Array<PushQuestion> = [];
+  const sent: Array<PushMessage> = [];
   const secrets = new Map<string, Uint8Array>();
   const failing = { read: false, write: false, afterWrite: false, sessions: false };
   let sessions: ReadonlyArray<AuthSessionId> = [PHONE, OTHER, READER];
   let takes: PushTakes = "question";
   const sender = {
     isHere: () => options.here ?? true,
-    send: async (message: PushQuestion): Promise<PushOutcome> => {
+    send: async (message: PushMessage): Promise<PushOutcome> => {
       sent.push(message);
       return options.answer?.(message) ?? { ok: true };
     },
@@ -153,7 +166,7 @@ function setup(
   );
   const service = Effect.andThen(
     TestClock.setTime(NOW),
-    OwnPush.make(sender, Effect.succeed("env")),
+    OwnPush.make(sender, Effect.succeed("env"), options.verify),
   );
   return {
     sent,
@@ -254,7 +267,10 @@ describe("own push", () => {
       const push = yield* t.service;
       assert.equal(yield* push.register(PHONE, registration(), true), "ok");
       yield* push.tell([question()]);
-      assert.equal(t.sent[0]?.title, "Ready for you to merge: https://github.com/acme/web/pull/7");
+      assert.equal(
+        sentQuestion(t.sent[0])?.title,
+        "Ready for you to merge: https://github.com/acme/web/pull/7",
+      );
     }).pipe(Effect.provide(t.layer));
   });
 
@@ -573,7 +589,7 @@ describe("own push", () => {
       );
       assert.deepEqual(keptPhones(t.secrets), ["session-phone:phone-1"]);
       yield* push.tell([question()]);
-      assert.equal(t.sent[0]?.title, undefined);
+      assert.equal(sentQuestion(t.sent[0])?.title, undefined);
       // A full session with another token, while the owner is signed in: refused.
       const elsewhere = registration({ pushToken: "cd".repeat(32) });
       assert.equal(yield* push.register(OTHER, elsewhere, false), "refused");
@@ -750,6 +766,369 @@ const UPDATES: ReadonlyArray<WorkflowRunsUpdate> = [
   { _tag: "changed", runs: [], removed: [], questions: [question()], closed: [] },
 ];
 
+/** A bot's notice as it leaves one (OwnPush.REPORTS): the run alone, which the server looks up. */
+const notice = (over: { run?: string; bot?: string; value?: unknown } = {}) => ({
+  key: `${OwnPush.REPORTS}${over.bot ?? "brief"}`,
+  value: over.value ?? { run: over.run ?? "run-brief-1" },
+});
+/** A run that ended an hour and a minute ago, and one ending six minutes from now. */
+const STALE_END = new Date(NOW - 61 * 60_000).toISOString();
+const AHEAD_END = new Date(NOW + 6 * 60_000).toISOString();
+const ANSWER = "2 pull requests wait on your review\nThen the rest, a line each.";
+/** What the server found for a notice, as `verifiedReport` gives it: the bot's own room, and its run's answer. */
+const vouched = (over: Partial<OwnPush.VerifiedReport> = {}): OwnPush.VerifiedReport => ({
+  thread: "room-thread",
+  line: ANSWER,
+  endedAt: new Date(NOW).toISOString(),
+  ...over,
+});
+/** The kept record of what was told, by key. */
+const keptTold = (secrets: ReadonlyMap<string, Uint8Array>) => {
+  const bytes = secrets.get("own-push");
+  if (bytes === undefined) return {};
+  return (
+    JSON.parse(new TextDecoder().decode(bytes)) as {
+      told: Record<string, { pending: Record<string, { attempts: number }> }>;
+    }
+  ).told;
+};
+
+describe("own push, a bot's report", () => {
+  it.effect(
+    "tells each phone once a run that the bot answered, opening the bot's own room, and no line without titles",
+    () => {
+      const t = setup({ verify: () => Effect.succeed(vouched()) });
+      t.takesAre("report");
+      return Effect.gen(function* () {
+        const push = yield* t.service;
+        assert.equal(yield* push.register(PHONE, registration(), false), "ok");
+        // What a notice says beyond its run is not read: the thread is the room's.
+        assert.deepEqual(
+          yield* push.tell([], [notice({ value: { run: "run-brief-1", thread: "elsewhere" } })]),
+          { sent: 1, failed: 0 },
+        );
+        const [report] = t.sent;
+        const { collapse, ...rest } = report as PushMessage & { readonly collapse: string };
+        assert.deepEqual(rest, {
+          kind: "report",
+          token: TOKEN,
+          host: "production",
+          environment: "env",
+          thread: "room-thread",
+          bot: "brief",
+        });
+        assert.match(collapse, /^[\w-]{22}$/);
+        // Seen again on every pass while it stays in the store: told once.
+        yield* push.tell([], [notice()]);
+        assert.equal(t.sent.length, 1);
+        // The next run's report is told too, in the place of the one before.
+        yield* push.tell([], [notice({ run: "run-brief-2" })]);
+        assert.equal(t.sent.length, 2);
+        assert.equal((t.sent[1] as { readonly collapse?: string }).collapse, collapse);
+      }).pipe(Effect.provide(t.layer));
+    },
+  );
+
+  it.effect(
+    "gives the run's first line, cut to a hundred, only where the phone's owner said yes",
+    () => {
+      let line = ANSWER;
+      const t = setup({ verify: () => Effect.succeed(vouched({ line })) });
+      t.takesAre("report");
+      return Effect.gen(function* () {
+        const push = yield* t.service;
+        assert.equal(yield* push.register(PHONE, registration(), true), "ok");
+        yield* push.tell([], [notice()]);
+        assert.equal(
+          (t.sent[0] as { readonly line?: string }).line,
+          "2 pull requests wait on your review",
+        );
+        line = `\n\n${"word ".repeat(40)}`;
+        yield* push.tell([], [notice({ run: "run-brief-2" })]);
+        const long = (t.sent[1] as { readonly line?: string }).line ?? "";
+        assert.equal(long.length, 100);
+        assert.isTrue(long.endsWith("…"));
+      }).pipe(Effect.provide(t.layer));
+    },
+  );
+
+  it.effect(
+    "tells nothing of a report its bot can't vouch for, one not ended yet, stale, or from the future",
+    () => {
+      let found: OwnPush.VerifiedReport | "not yet" | null = null;
+      const t = setup({ verify: () => Effect.succeed(found) });
+      t.takesAre("report");
+      return Effect.gen(function* () {
+        const push = yield* t.service;
+        assert.equal(yield* push.register(PHONE, registration(), true), "ok");
+        assert.deepEqual(yield* push.tell([], []), { sent: 0, failed: 0 });
+        // No such bot, no notify, no room, or not its run: refused.
+        yield* push.tell([], [notice()]);
+        // Malformed, or no bot's key.
+        yield* push.tell(
+          [],
+          [
+            notice({ bot: "Not A Bot" }),
+            notice({ value: { thread: "t" } }),
+            { key: "bots/brief", value: { run: "run-brief-9" } },
+          ],
+        );
+        found = vouched({ endedAt: STALE_END });
+        yield* push.tell([], [notice({ run: "run-stale" })]);
+        found = vouched({ endedAt: AHEAD_END });
+        yield* push.tell([], [notice({ run: "run-ahead" })]);
+        assert.deepEqual(t.sent, []);
+        // Not ended yet: looked at again on a later pass, and told then.
+        found = "not yet";
+        yield* push.tell([], [notice({ run: "run-later" })]);
+        assert.deepEqual(t.sent, []);
+        found = vouched();
+        yield* push.tell([], [notice({ run: "run-later" })]);
+        assert.deepEqual(
+          t.sent.map((sent) => sent.kind),
+          ["report"],
+        );
+      }).pipe(Effect.provide(t.layer));
+    },
+  );
+
+  it.effect("tells no report where the server can't vouch for any", () => {
+    const t = setup();
+    t.takesAre("report");
+    return Effect.gen(function* () {
+      const push = yield* t.service;
+      assert.equal(yield* push.register(PHONE, registration(), true), "ok");
+      yield* push.tell([], [notice()]);
+      assert.deepEqual(t.sent, []);
+    }).pipe(Effect.provide(t.layer));
+  });
+
+  it.effect("tells a phone with completion alerts off no report, and its questions still", () => {
+    const t = setup({ verify: () => Effect.succeed(vouched()) });
+    t.takesAre("report");
+    return Effect.gen(function* () {
+      const push = yield* t.service;
+      const quiet = registration({
+        preferences: { ...registration().preferences, notifyOnCompletion: false },
+      });
+      assert.equal(yield* push.register(PHONE, quiet, true), "ok");
+      yield* push.tell([question()], [notice()]);
+      assert.deepEqual(
+        t.sent.map((sent) => sent.kind),
+        ["question"],
+      );
+    }).pipe(Effect.provide(t.layer));
+  });
+
+  it.effect(
+    "a program from before reports still gets the questions, and a report costs one try a pass",
+    () => {
+      const t = setup({ verify: () => Effect.succeed(vouched()) });
+      return Effect.gen(function* () {
+        const push = yield* t.service;
+        assert.equal(yield* push.register(PHONE, registration(), false), "ok");
+        assert.deepEqual(yield* push.tell([question()], [notice()]), { sent: 1, failed: 1 });
+        assert.deepEqual(
+          t.sent.map((sent) => sent.kind),
+          ["question"],
+        );
+        // An older program and sessions that can't be read, in one pass: the report is held once, not twice.
+        t.failing.sessions = true;
+        yield* TestClock.adjust("5 minutes");
+        yield* push.tell([]);
+        assert.equal(keptTold(t.secrets)["report/run-brief-1"]?.pending["phone-1"]?.attempts, 2);
+        t.failing.sessions = false;
+        // Installed again, now with reports: the one held goes on its next try.
+        t.takesAre("report");
+        yield* TestClock.adjust("5 minutes");
+        yield* push.tell([]);
+        assert.deepEqual(
+          t.sent.map((sent) => sent.kind),
+          ["question", "report"],
+        );
+      }).pipe(Effect.provide(t.layer));
+    },
+  );
+
+  it.effect(
+    "sends questions before reports, and a question the sender refuses for rate costs it no try",
+    () => {
+      let rated = true;
+      const t = setup({
+        verify: () => Effect.succeed(vouched()),
+        answer: (message) =>
+          message.kind === "question" && rated
+            ? { ok: false, gone: false, why: "too many" }
+            : { ok: true },
+      });
+      t.takesAre("report");
+      return Effect.gen(function* () {
+        const push = yield* t.service;
+        assert.equal(yield* push.register(PHONE, registration(), false), "ok");
+        yield* push.tell([question()], [notice()]);
+        assert.deepEqual(
+          t.sent.map((sent) => sent.kind),
+          ["question", "report"],
+        );
+        // Refused for rate pass after pass, more often than a question is ever tried: never given up.
+        for (let pass = 0; pass < 6; pass++) {
+          yield* TestClock.adjust("1 minute");
+          yield* push.tell([]);
+        }
+        const tries = t.sent.filter((sent) => sent.kind === "question").length;
+        assert.isAbove(tries, 4);
+        rated = false;
+        yield* TestClock.adjust("1 minute");
+        yield* push.tell([]);
+        assert.equal(t.sent.filter((sent) => sent.kind === "question").length, tries + 1);
+        yield* TestClock.adjust("10 minutes");
+        yield* push.tell([]);
+        assert.equal(t.sent.filter((sent) => sent.kind === "question").length, tries + 1);
+      }).pipe(Effect.provide(t.layer));
+    },
+  );
+
+  it.effect("tells only a bot's newest report, and a few reports a pass", () => {
+    let reportsWork = false;
+    const t = setup({
+      verify: () => Effect.succeed(vouched()),
+      answer: (message) =>
+        message.kind === "report" && !reportsWork
+          ? { ok: false, gone: false, why: "503 ServiceUnavailable" }
+          : { ok: true },
+    });
+    t.takesAre("report");
+    return Effect.gen(function* () {
+      const push = yield* t.service;
+      assert.equal(yield* push.register(PHONE, registration(), false), "ok");
+      yield* push.tell([], [notice({ run: "run-old" })]);
+      // The bot's next run, while the last is still owed: only the newest goes.
+      reportsWork = true;
+      yield* TestClock.adjust("5 minutes");
+      yield* push.tell([], [notice({ run: "run-new" })]);
+      yield* TestClock.adjust("5 minutes");
+      yield* push.tell([]);
+      assert.deepEqual(
+        t.sent.filter((sent) => sent.kind === "report").length,
+        2,
+        "run-old's one failed try, then run-new's",
+      );
+      // Six bots at once: a few go this pass, the rest on the next.
+      const bots = ["a1", "b2", "c3", "d4", "e5", "f6"];
+      const before = t.sent.length;
+      yield* push.tell(
+        [],
+        bots.map((bot) => notice({ bot, run: `run-${bot}` })),
+      );
+      const first = t.sent.length - before;
+      assert.isAtMost(first, 4);
+      yield* push.tell([]);
+      assert.equal(t.sent.length - before, 6);
+    }).pipe(Effect.provide(t.layer));
+  });
+});
+
+describe("own push, a report's bot vouching for it", () => {
+  const BOT_RECORD = {
+    project: "/repos/web",
+    agent: { instanceId: "claudeAgent", model: "m", ceiling: true },
+    instructions: "Brief.",
+    notify: true,
+  };
+  const ROOM = { threadId: "room-thread" };
+  const RUN_BRIEF = {
+    runId: "run-brief-1",
+    workflow: "bot",
+    version: 4,
+    title: "@brief",
+    status: "completed",
+    detail: null,
+    result: { status: "done", answer: ANSWER, reason: "done", reported: true },
+    pauses: 0,
+    retired: false,
+    resumesAt: null,
+    parentRunId: null,
+    parentStep: null,
+    tags: ["bot", "bot:brief"],
+    startedAt: new Date(NOW - 60_000).toISOString(),
+    updatedAt: new Date(NOW).toISOString(),
+    endedAt: new Date(NOW).toISOString(),
+  };
+  const vouching = (over: {
+    readonly record?: unknown;
+    readonly room?: unknown;
+    readonly run?: Record<string, unknown> | null;
+  }) => {
+    const store: Record<string, unknown> = {
+      "bots/brief": over.record === undefined ? BOT_RECORD : over.record,
+      "bots/brief/spent/2026-12-07": { pricedUsd: 1 },
+      "rooms//repos/web": over.room === undefined ? ROOM : over.room,
+    };
+    const run = over.run === undefined ? RUN_BRIEF : over.run;
+    return OwnPush.verifiedReport({
+      stored: (prefix) =>
+        Effect.succeed(
+          Object.entries(store)
+            .filter(([key, value]) => key.startsWith(prefix) && value !== null)
+            .map(([key, value]) => ({ key, value: value as never })),
+        ),
+      get: () =>
+        run === null
+          ? Effect.fail(new Error("no such run") as never)
+          : Effect.succeed({ run, steps: [], references: [], questions: [] } as never),
+    });
+  };
+
+  it.effect("takes the room's thread and the run's answer for a bot that asks to be pushed", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* vouching({})("brief", "run-brief-1"), {
+        thread: "room-thread",
+        line: ANSWER,
+        endedAt: RUN_BRIEF.endedAt,
+      });
+      const elsewhere = yield* vouching({ room: { threadId: "t", environment: "env-mac" } })(
+        "brief",
+        "run-brief-1",
+      );
+      assert.deepEqual(elsewhere, {
+        thread: "t",
+        environment: "env-mac",
+        line: ANSWER,
+        endedAt: RUN_BRIEF.endedAt,
+      });
+    }),
+  );
+
+  it.effect("vouches for nothing it can't check, and waits on a run still going", () =>
+    Effect.gen(function* () {
+      const { notify: _notify, ...unasked } = BOT_RECORD;
+      for (const [why, over] of [
+        ["no bot", { record: null }],
+        ["no notify", { record: unasked }],
+        ["notify not true", { record: { ...BOT_RECORD, notify: "yes" } }],
+        ["no room", { room: null }],
+        ["a room claimed, no thread yet", { room: { claimedBy: "run-x" } }],
+        ["another workflow's run", { run: { ...RUN_BRIEF, workflow: "pr-loop" } }],
+        ["another bot's run", { run: { ...RUN_BRIEF, tags: ["bot", "bot:docs"] } }],
+        ["a run that failed", { run: { ...RUN_BRIEF, status: "failed" } }],
+        [
+          "a report that didn't post",
+          { run: { ...RUN_BRIEF, result: { ...RUN_BRIEF.result, reported: false } } },
+        ],
+      ] as const)
+        assert.isNull(yield* vouching(over)("brief", "run-brief-1"), why);
+      assert.equal(
+        yield* vouching({ run: { ...RUN_BRIEF, status: "running", endedAt: null } })(
+          "brief",
+          "run-brief-1",
+        ),
+        "not yet",
+      );
+      assert.equal(yield* vouching({ run: null })("brief", "run-brief-1"), "not yet");
+    }),
+  );
+});
+
 describe("own push, as the server runs it", () => {
   it.live("follows the questions as they are asked, to the zone's push socket", () =>
     Effect.gen(function* () {
@@ -817,6 +1196,109 @@ describe("own push, as the server runs it", () => {
         ],
       );
     }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "reads the bots' reports from the store with the questions, vouched for, and sends each to the socket",
+    () =>
+      Effect.gen(function* () {
+        const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "own-push-"));
+        const socket = NodePath.join(folder, "push.sock");
+        const lines: Array<Record<string, unknown>> = [];
+        const { promise: reported, resolve } = Promise.withResolvers<void>();
+        const program = NodeNet.createServer((connection) => {
+          connection.setEncoding("utf8");
+          connection.on("error", () => {});
+          connection.once("data", (line: string) => {
+            const asked = JSON.parse(line) as Record<string, unknown>;
+            if (asked.kind === "takes")
+              return connection.end('{"ok":true,"takes":{"question":true,"report":true}}\n');
+            lines.push(asked);
+            if (asked.kind === "report") resolve();
+            connection.end('{"ok":true}\n');
+          });
+        }).listen(socket);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            program.close();
+            NodeFS.rmSync(folder, { recursive: true });
+          }),
+        );
+        const kept = {
+          devices: [{ sessionId: PHONE, registration: registration(), titles: true }],
+          told: {},
+        };
+        const secrets = new Map<string, Uint8Array>([
+          ["own-push", new TextEncoder().encode(JSON.stringify(kept))],
+        ]);
+        const endedAt = DateTime.formatIso(yield* DateTime.now);
+        const store: Record<string, unknown> = {
+          "push/reports/brief": { run: "run-brief-1" },
+          "bots/brief": { project: "/repos/web", notify: true },
+          "rooms//repos/web": { threadId: "room-thread" },
+        };
+        const layer = OwnPush.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(ServerSecretStore.ServerSecretStore)({
+                get: (name) => Effect.succeed(Option.fromNullishOr(secrets.get(name))),
+                set: (name, value) => Effect.sync(() => void secrets.set(name, value)),
+              }),
+              Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+                listSessions: () => Effect.succeed([listed(PHONE)]),
+              }),
+              Layer.mock(ServerEnvironment.ServerEnvironment)({
+                getEnvironmentId: Effect.succeed(EnvironmentId.make("env")),
+              }),
+              Layer.mock(Workflows.Workflows)({
+                watch: Stream.concat(Stream.fromIterable(UPDATES.slice(0, 1)), Stream.never),
+                questions: Effect.succeed([]),
+                stored: (prefix) =>
+                  Effect.succeed(
+                    Object.entries(store)
+                      .filter(([key]) => key.startsWith(prefix))
+                      .map(([key, value]) => ({ key, value: value as never })),
+                  ),
+                get: () =>
+                  Effect.succeed({
+                    run: {
+                      runId: "run-brief-1",
+                      workflow: "bot",
+                      status: "completed",
+                      result: { answer: "2 pull requests wait on your review", reported: true },
+                      tags: ["bot:brief"],
+                      endedAt,
+                    },
+                    steps: [],
+                    references: [],
+                    questions: [],
+                  } as never),
+              }),
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          yield* OwnPush.OwnPush;
+          yield* Effect.promise(() => reported);
+        }).pipe(
+          Effect.provide(layer),
+          Effect.provideService(HostProcess.Environment, { T3CODE_PUSH_SOCKET: socket }),
+        );
+        const report = lines.find((line) => line.kind === "report");
+        assert.deepEqual(
+          { ...report, token: undefined, collapse: undefined },
+          {
+            kind: "report",
+            token: undefined,
+            host: "production",
+            environment: "env",
+            thread: "room-thread",
+            bot: "brief",
+            line: "2 pull requests wait on your review",
+            collapse: undefined,
+          },
+        );
+      }).pipe(Effect.scoped),
   );
 
   it.effect("tells a question a failed read kept back on the next minute's pass, once", () => {

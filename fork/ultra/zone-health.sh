@@ -107,6 +107,33 @@ agents_report() {
   printf 'zone %s: agents: %s\n' "$ZONE" "${said:-no word from their updater}"
 }
 agents_report
+# The zone's host repositories, where its routed projects' checkpoints live (fork/adr/0006): how many, and their objects'
+# size in all and each one's, largest first, in MiB. On stdout, never a name and never a problem. Only names a host
+# repository has are read, by the zone's user, so a link of theirs leads du nowhere they couldn't read; within 30 s, on one
+# filesystem.
+repos_report() {
+  local repos=${INVZ_REPOS:-/home/invz-$ZONE/.invz/repos} folder found=() sizes said
+  for folder in "$repos"/*.git; do
+    [[ ${folder##*/} =~ ^[0-9a-f]{64}\.git$ && -d $folder ]] && found+=("$folder/objects")
+  done
+  if [ ${#found[@]} -eq 0 ]; then
+    said=none
+  elif sizes=$(cd / && timeout 30 runuser -u "invz-$ZONE" -- env -i PATH=/usr/bin:/bin LC_ALL=C \
+    du -skx "${found[@]}" 2> /dev/null); then
+    said=$(cut -f1 <<< "$sizes" | LC_ALL=C sort -rn | awk -v found="${#found[@]}" '
+      function mib(kib) { return int(kib / 1024 + 0.5) }
+      { kib[NR] = $1; total += $1 }
+      END {
+        line = found ", " mib(total) " MiB in all; largest first"
+        for (n = 1; n <= NR && n <= 10; n++) line = line (n == 1 ? " " : ", ") mib(kib[n])
+        printf "%s MiB%s\n", line, (NR > 10 ? ", and " NR - 10 " more" : "")
+      }')
+  else
+    said="${#found[@]}, their size unknown"
+  fi
+  printf 'zone %s: host repositories: %s\n' "$ZONE" "$said"
+}
+repos_report
 [ ${#problems[@]} -eq 0 ] && exit 0
 for problem in "${problems[@]}"; do printf 'zone %s: %s\n' "$ZONE" "$problem" >&2; done
 exit 1

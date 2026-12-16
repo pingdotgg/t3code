@@ -12,6 +12,8 @@ cd "$(dirname "$0")/../.."
 # No update feed: upstream's packaging takes GITHUB_REPOSITORY as where updates come from.
 unset GITHUB_REPOSITORY INVAPP_DESKTOP_UPDATE_REPOSITORY T3CODE_DESKTOP_UPDATE_REPOSITORY
 export CI=1 DO_NOT_TRACK=1 VP_REMOTE_CACHE=off CSC_IDENTITY_AUTO_DISCOVERY=false COPYFILE_DISABLE=1
+# The Desk's server says which build it is in Your machines (apps/server/src/fork/buildStamp.ts): the commit the release job checked out.
+export INVAPP_BUILD_KIND=desk INVAPP_BUILD_COMMIT=${GITHUB_SHA:-}
 vp install --filter 't3...' --filter '@t3tools/web...' --filter '@t3tools/desktop...' --filter '@t3tools/monorepo' --filter '@t3tools/scripts'
 node fork/icons.mjs
 # Run unbundled, so reworded here: the packaging and the server cache it prepares, which runs the built server.

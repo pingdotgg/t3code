@@ -8,7 +8,7 @@ Run [fx](https://fx.sh) in T3 Code using the fx login and backends configured on
    ```bash
    curl -fsSL https://fx.sh/setup.sh | bash
    ```
-2. Run `fx login` on that machine.
+2. Run `fx login` on that machine. From another device, a signed-out card in **Settings → Providers** shows the command and opens a terminal on that machine with it typed in (press Enter to run it); the phone's agent page copies it.
 3. Enable **fx** in **Settings → Providers** and refresh (set **Binary path** if `fx` isn't on `PATH`).
 
 All fx instances on a machine share that machine's fx login.

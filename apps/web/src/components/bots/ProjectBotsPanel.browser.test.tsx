@@ -1,5 +1,6 @@
 import {
   AuthSourceControlWriteScope,
+  BotsRequestError,
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
@@ -91,6 +92,7 @@ const state = vi.hoisted(() => ({
   isPending: false,
   calls: [] as Array<{ readonly kind: string; readonly input: unknown }>,
   fail: null as string | null,
+  failWith: null as unknown,
   sendResponse: { runId: "run-room-1", kind: "message", posted: true } as {
     readonly runId: string;
     readonly kind: "message" | "stop" | "usage";
@@ -107,6 +109,7 @@ const state = vi.hoisted(() => ({
   providersAtom: null as ReturnType<typeof Atom.make<ReadonlyArray<ServerProvider>>> | null,
   configAtom: null as ReturnType<typeof Atom.make<unknown>> | null,
   archivedFirst: false,
+  mcpServers: {} as Record<string, { readonly enabled: boolean }>,
 }));
 
 const canOperateTrue = Atom.make(true);
@@ -176,6 +179,18 @@ vi.mock(import("../../state/server"), async (original) => {
   };
 });
 
+vi.mock(import("~/hooks/useSettings"), async (original) => {
+  const actual = await original();
+  const { DEFAULT_SERVER_SETTINGS } = await import("@t3tools/contracts");
+  return {
+    ...actual,
+    useEnvironmentSettings: ((_envId: unknown, selector?: (settings: unknown) => unknown) => {
+      const settings = { ...DEFAULT_SERVER_SETTINGS, mcpServers: state.mcpServers };
+      return selector ? selector(settings) : settings;
+    }) as never,
+  };
+});
+
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: ((request: unknown) => {
@@ -198,6 +213,9 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       state.calls.push({ kind, input: value.input });
       if (state.fail !== null) {
         return Promise.resolve(AsyncResult.failure(Cause.fail(new Error(state.fail))));
+      }
+      if (state.failWith !== null) {
+        return Promise.resolve(AsyncResult.failure(Cause.fail(state.failWith)));
       }
       if (kind === "sendBotMessage") {
         if (state.holdSend) {
@@ -234,6 +252,7 @@ function reset(list: BotsListResult | null) {
   state.isPending = false;
   state.calls = [];
   state.fail = null;
+  state.failWith = null;
   state.sendResponse = { runId: "run-room-1", kind: "message", posted: true };
   state.holdSend = false;
   state.deferSend = null;
@@ -242,6 +261,7 @@ function reset(list: BotsListResult | null) {
   state.archivedFirst = false;
   state.refresh.mockReset();
   state.configAtom = Atom.make<unknown>(null);
+  state.mcpServers = {};
 }
 
 const populatedList: BotsListResult = {
@@ -490,6 +510,150 @@ describe("ProjectBotsPanel", () => {
     await screen.getByRole("option", { name: "Antigravity" }).click();
     await expect.element(screen.getByLabelText("Per-task cap (USD)")).toHaveValue("none");
     await screen.getByRole("button", { name: "Cancel" }).click();
+  });
+
+  it("prefills the morning brief, walled to the project's GitHub and mail servers, and saves only on Save", async () => {
+    reset(populatedList);
+    state.mcpServers = {
+      github: { enabled: true },
+      "work-mail": { enabled: true },
+      linear: { enabled: true },
+      "old-github": { enabled: false },
+    };
+    await using _ = await desktop();
+    await using screen = await render(
+      <ProjectBotsPanel
+        environmentId={environmentId}
+        project={projectPath}
+        onSelectProject={vi.fn()}
+        onOpenRun={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />,
+    );
+
+    await screen.getByRole("button", { name: "Morning brief" }).click();
+    await expect.element(browserPage.getByText("Set up the morning brief")).toBeVisible();
+    await expect.element(screen.getByRole("textbox", { name: "Name" })).toHaveValue("brief");
+    await expect
+      .element(
+        browserPage.getByText("It reads only github and work-mail, nothing else of the project's."),
+      )
+      .toBeVisible();
+    // Prefill only: opening the form creates and schedules nothing.
+    expect(state.calls).toEqual([]);
+    expect(screen.router?.state.location.pathname).toBe("/");
+
+    await screen.getByRole("button", { name: "Save", exact: true }).click();
+    const saved = state.calls.at(-1) as {
+      readonly kind: string;
+      readonly input: { readonly name: string; readonly record: Record<string, unknown> };
+    };
+    expect(saved.kind).toBe("setBot");
+    expect(saved.input.name).toBe("brief");
+    expect(saved.input.record).toMatchObject({
+      agent: { instanceId: "claudeAgent", ceiling: true },
+      deliver: "answer",
+      listen: false,
+      tools: { mcp: ["github", "work-mail"] },
+    });
+    // Then the schedule opens, filled in and unsaved: the room, its message, 07:30 daily.
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe("/settings/scheduled-tasks"),
+    );
+    expect(screen.router?.state.location.search).toMatchObject({
+      roomThreadId: "room-thread-1",
+      roomPrompt: "@brief your morning brief, please",
+      roomDailyAt: "07:30",
+    });
+    expect(state.calls.filter((call) => call.kind !== "setBot")).toEqual([]);
+  });
+
+  it("says the brief would read nothing when the project has no GitHub or mail server, and walls it shut", async () => {
+    reset({ ...populatedList, bots: [] });
+    state.mcpServers = { linear: { enabled: true }, github: { enabled: false } };
+    await using _ = await desktop();
+    await using screen = await render(
+      <ProjectBotsPanel
+        environmentId={environmentId}
+        project={projectPath}
+        onSelectProject={vi.fn()}
+        onOpenRun={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />,
+    );
+
+    await screen.getByRole("button", { name: "Morning brief" }).click();
+    await expect
+      .element(browserPage.getByText(/has no GitHub or mail server turned on/))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Save", exact: true }).click();
+    expect(state.calls.at(-1)).toMatchObject({
+      kind: "setBot",
+      input: { name: "brief", record: { tools: { mcp: [] } } },
+    });
+  });
+
+  it("offers the morning brief only while no bot is named brief", async () => {
+    reset({
+      ...populatedList,
+      bots: [{ ...populatedList.bots[0]!, name: "brief" }],
+    });
+    await using _ = await desktop();
+    await using screen = await render(
+      <ProjectBotsPanel
+        environmentId={environmentId}
+        project={projectPath}
+        onSelectProject={vi.fn()}
+        onOpenRun={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />,
+    );
+    await expect.element(screen.getByRole("button", { name: "Morning brief" })).toBeDisabled();
+  });
+
+  it("sends the revision it opened, and on a stale refusal reloads the bot's newer record", async () => {
+    const lastSentRevision = () =>
+      (state.calls.at(-1)?.input as { readonly expectedRevision?: string } | undefined)
+        ?.expectedRevision;
+    const opened = populatedList.bots[0]!;
+    reset({ ...populatedList, bots: [{ ...opened, revision: "r1" }] });
+    state.failWith = new BotsRequestError({
+      message: "@docs changed since you opened it: reload it and make your edit again.",
+      stale: true,
+    });
+    await using _ = await desktop();
+    await using screen = await render(
+      <ProjectBotsPanel
+        environmentId={environmentId}
+        project={projectPath}
+        onSelectProject={vi.fn()}
+        onOpenRun={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />,
+    );
+
+    await screen.getByRole("button", { name: "Edit" }).click();
+    await screen.getByRole("button", { name: "Save changes" }).click();
+    expect(lastSentRevision()).toBe("r1");
+    await expect.element(screen.getByText(/changed since you opened it/)).toBeVisible();
+
+    // Reload refreshes the list; the editor reopens on the newer record, which the next save is made from.
+    state.failWith = null;
+    state.refresh.mockImplementation(() => {
+      state.list = {
+        ...populatedList,
+        bots: [
+          { ...opened, revision: "r2", record: { ...opened.record!, instructions: "Theirs." } },
+        ],
+      };
+    });
+    await screen.getByRole("button", { name: "Reload @docs" }).click();
+    expect(state.refresh).toHaveBeenCalled();
+    await expect
+      .element(screen.getByRole("textbox", { name: "Instructions" }))
+      .toHaveValue("Theirs.");
+    await screen.getByRole("button", { name: "Save changes" }).click();
+    expect(lastSentRevision()).toBe("r2");
   });
 
   it("shows View run and a warning without restoring draft when room started but post failed", async () => {

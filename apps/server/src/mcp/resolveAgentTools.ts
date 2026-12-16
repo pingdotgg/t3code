@@ -10,14 +10,13 @@ import {
   type ServerSettings,
   type ThreadToolOverrides,
 } from "@t3tools/contracts";
-import {
-  applyThreadToolOverrides,
-  isSkillDisabled,
-  isT3McpServer,
-} from "@t3tools/shared/agentTools";
+import { isSkillDisabled, isT3McpServer } from "@t3tools/shared/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+
+// Fork: upstream's, then a walled thread's allowlist (apps/server/src/fork/botTools.ts).
+import { applyThreadToolOverrides } from "../fork/botTools.ts";
 
 /**
  * A thread's tools from secret-materialized settings: project overrides, then

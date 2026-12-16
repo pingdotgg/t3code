@@ -43,13 +43,13 @@ import type * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 export const INVINCIBLE_AGENT_ID = "invincible-agent";
 const PACKAGE_NAME = "invincible-agent";
 /** The npm version every server of a release installs; only a reviewed change moves it. */
-export const INVINCIBLE_AGENT_VERSION = "0.2.0";
+export const INVINCIBLE_AGENT_VERSION = "0.5.0";
 /**
  * That version's tarball as the npm registry gives it (`dist.integrity`): npm checks the tarball
  * against the registry's, and the install against this.
  */
 export const INVINCIBLE_AGENT_INTEGRITY =
-  "sha512-aETE4OhDnsgdYdV/iko01d23pUKJnVLNSrawhsZMFJCr0NJyXw5cNh5hyEt5W7W8Z+5hTwI33F6rUG7EJX1VwQ==";
+  "sha512-XMxunxUbo/dYs/oo3bwpp0Yf0PuLCTaVNsHcE/irB4HepwJChSKiPWYxAZNlyCeWgszoJOVphZEwXVWhOzcofQ==";
 const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 // The public registry's, whatever registry the server's npm uses: a mirror that hasn't the newest
 // version yet fails its Update with npm's error, which is accepted (the owner's, 8 Dec).
@@ -199,6 +199,10 @@ export const withInvincibleAgent = Effect.fn("withInvincibleAgent")(function* (
   // The versions running sessions started on, which no clean-up removes.
   const leases = yield* Ref.make<ReadonlyArray<string>>([]);
   const latestCache = yield* Ref.make<
+    { readonly at: number; readonly release: Option.Option<Release> } | undefined
+  >(undefined);
+  // What the last lookup found, which a fresh maintenance read leaves: shown while checks are off.
+  const lastFound = yield* Ref.make<
     { readonly at: number; readonly release: Option.Option<Release> } | undefined
   >(undefined);
   const { fail } = options;
@@ -567,6 +571,7 @@ export const withInvincibleAgent = Effect.fn("withInvincibleAgent")(function* (
     }
     const found = { at: now, release: yield* fetchLatest };
     yield* Ref.set(latestCache, found);
+    if (Option.isSome(found.release)) yield* Ref.set(lastFound, found);
     return found;
   });
 
@@ -634,7 +639,7 @@ export const withInvincibleAgent = Effect.fn("withInvincibleAgent")(function* (
       Effect.map((settings) => settings.enableProviderUpdateChecks),
       Effect.orElseSucceed(() => true),
     );
-    const found = checks ? yield* latest(false) : undefined;
+    const found = checks ? yield* latest(false) : yield* Ref.get(lastFound);
     const advisory = createProviderVersionAdvisory({
       driver: provider.driver,
       currentVersion: provider.version,

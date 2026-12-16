@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ThreadId, type BotsListResult } from "@t3tools/contracts";
+import { ProjectId, ThreadId, type BotsListResult } from "@t3tools/contracts";
 
 import {
   botCardSummary,
   botFormState,
   botsRouteProject,
   botsScreenState,
+  machineRowDescription,
+  roomScheduleEditorDraft,
   roomSentSummary,
 } from "./botsScreenModel";
+import { createDraft } from "../settings/scheduledTaskDraft";
 
 const list: BotsListResult = {
   project: "/repos/web",
@@ -211,6 +214,18 @@ describe("the bot form's state", () => {
   };
   const base = { error: null, canOperate: true, connected: true };
 
+  it("edits a bot from the revision the list gave it, which a save sends so a stale one is refused", () => {
+    const revised: BotsListResult = {
+      ...withDocs,
+      bots: [{ ...withDocs.bots[0]!, revision: "r1" }],
+    };
+    expect(botFormState({ ...base, name: "docs", data: revised })).toMatchObject({
+      kind: "form",
+      existing: record,
+      revision: "r1",
+    });
+  });
+
   it("adds a bot only while it may change bots and is connected", () => {
     expect(botFormState({ ...base, name: undefined, data: list })).toEqual({
       kind: "form",
@@ -289,6 +304,40 @@ describe("the line after a room send whose post failed", () => {
     );
     expect(roomSentSummary({ kind: "stop", bot: "docs", postFailed: true })).toBe(
       "Sent stop @docs to room, but its post didn't reach the room thread",
+    );
+  });
+});
+
+describe("a scheduled message to the room", () => {
+  it("opens the new-task form bound to the room's thread, continuing it, in the project's checkout", () => {
+    const base = createDraft(ProjectId.make("project-other"), null);
+    const draft = roomScheduleEditorDraft(base, {
+      threadId: ThreadId.make("bot-room:7d88b54f"),
+      projectId: ProjectId.make("project-web"),
+      prompt: "@docs check the README",
+    });
+    expect(draft).toEqual({
+      ...base,
+      title: "Room: @docs check the README",
+      prompt: "@docs check the README",
+      projectId: ProjectId.make("project-web"),
+      threadId: ThreadId.make("bot-room:7d88b54f"),
+      threadMode: "continue",
+      workspace: "root",
+    });
+  });
+});
+
+describe("the bot form's machine rows", () => {
+  it("say what each choice means for where the bot's runs go", () => {
+    expect(machineRowDescription({ value: "auto", label: "Best machine", linked: false })).toBe(
+      "Invincible picks the machine that has the project and the most room.",
+    );
+    expect(machineRowDescription({ value: "here", label: "This server", linked: false })).toBe(
+      "Always this server.",
+    );
+    expect(machineRowDescription({ value: "env-ultra", label: "Ultra", linked: true })).toBe(
+      "Only Ultra: a run it can't take is refused, never sent elsewhere.",
     );
   });
 });

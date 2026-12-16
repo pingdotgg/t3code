@@ -13,6 +13,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import { refuseLimitedRemote, refuseLimitedSchedule } from "../../../fork/botTools.ts";
 
 // A linked machine with Thread groups on answers with groups; this machine's setting still decides.
 const groupsHidden = Effect.map(
@@ -37,6 +38,8 @@ const handlers = {
   delegate_task: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      // Fork: a walled thread's work isn't sent where its wall can't follow (apps/server/src/fork/botTools.ts).
+      yield* refuseLimitedRemote(scope, input.target?.environmentId);
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.delegateTask(scope, input);
     }),
@@ -120,6 +123,8 @@ const handlers = {
               message: "A new scheduled task needs `prompt` and `schedule`.",
             });
           }
+          // Fork: a saved task carries no tool wall (apps/server/src/fork/botTools.ts).
+          yield* refuseLimitedSchedule(input);
           const scope = yield* McpInvocationContext.McpInvocationContext;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           return yield* service.scheduleTask(scope, { ...input, prompt, schedule });
@@ -140,6 +145,7 @@ const handlers = {
       }) =>
         Effect.gen(function* () {
           if (scheduledTaskId === undefined) return yield* Effect.die("unreachable");
+          yield* refuseLimitedSchedule("update");
           const scope = yield* McpInvocationContext.McpInvocationContext;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           return yield* service.updateScheduledTask(scope, {
@@ -164,6 +170,8 @@ const handlers = {
   ),
   delete_scheduled_task: McpToolAccess.writes((input) =>
     Effect.gen(function* () {
+      // Fork: a walled thread's launch named no saved tasks (apps/server/src/fork/botTools.ts).
+      yield* refuseLimitedSchedule("delete");
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.deleteScheduledTask(scope, input);

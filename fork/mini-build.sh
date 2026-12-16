@@ -10,6 +10,8 @@ export PATH=$W/tools/node/bin:$W/tools/cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin R
 export CARGO_BUILD_JOBS=4 CI=1 DO_NOT_TRACK=1 VP_REMOTE_CACHE=off TMPDIR=$W/tmp ELECTRON_CACHE=$W/cache/electron ELECTRON_BUILDER_CACHE=$W/cache/electron-builder npm_config_store_dir=$W/cache/pnpm CSC_IDENTITY_AUTO_DISCOVERY=false COPYFILE_DISABLE=1
 unset GITHUB_REPOSITORY INVAPP_DESKTOP_UPDATE_REPOSITORY T3CODE_DESKTOP_UPDATE_REPOSITORY
 mkdir -p "$TMPDIR" "$W/cache"
+# The Desk's server says which build it is in Your machines: the commit, where git archive made the copy (apps/server/src/fork/buildStamp.ts).
+export INVAPP_BUILD_KIND=desk
 gate() { # waits for a gap: no xcodebuild and a load under 60
   for _ in $(seq 1 720); do
     n=$(ps -axo comm | grep -cE 'xcodebuild$' || true); l=$(sysctl -n vm.loadavg | awk '{print int($2)}')

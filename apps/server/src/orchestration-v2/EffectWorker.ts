@@ -34,6 +34,7 @@ import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationServic
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
+import { onOwnAgentIfLimited } from "../fork/botTools.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
 
@@ -417,7 +418,8 @@ export const layerExecutor: Layer.Layer<
                     if (message === undefined || run === undefined) return yield* error;
                     // A turn can complete while Stop is in flight. Keep the source run so the
                     // orchestrator checks its Stop marker instead of treating this as a new send.
-                    yield* threads
+                    // Fork: a walled thread's message goes on its own agent (apps/server/src/fork/botTools.ts).
+                    yield* onOwnAgentIfLimited(threads)
                       .dispatch({
                         type: "message.dispatch",
                         commandId: CommandId.make(`command:steer-follow-up:${effect.id}`),

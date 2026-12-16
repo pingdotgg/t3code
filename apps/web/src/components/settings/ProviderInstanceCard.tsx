@@ -71,6 +71,8 @@ import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
 import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+import { ProviderUpdateCheck } from "./ProviderUpdateCheck";
+import { ProviderTerminalSignIn } from "./ProviderTerminalSignIn";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
@@ -1385,6 +1387,13 @@ export function ProviderInstanceCard({
           />
         </div>
       ) : null}
+      {environmentId ? (
+        <ProviderUpdateCheck
+          environmentId={environmentId}
+          provider={liveProvider}
+          hidden={readOnly || !enabled || isUpdating || versionAdvisory !== null}
+        />
+      ) : null}
       {releaseVersion && onRunReleaseVersion ? (
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <Button
@@ -1411,6 +1420,14 @@ export function ProviderInstanceCard({
             </p>
           )}
         </div>
+      ) : null}
+      {environmentId ? (
+        <ProviderTerminalSignIn
+          environmentId={environmentId}
+          provider={liveProvider}
+          agent={displayName}
+          hidden={readOnly || !enabled}
+        />
       ) : null}
       {urlAuthAction && onAcceptUrlAuth ? (
         <div className="grid max-w-xl gap-1.5 pt-1 text-xs">

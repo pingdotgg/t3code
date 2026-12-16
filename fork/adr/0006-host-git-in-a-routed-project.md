@@ -178,7 +178,9 @@ names. PR 1 pins each of these with a test.
   4. **The workflows**: `host-git.mjs` fetches into the host's repository and pushes from it; worktrees and merges run
      in the VM, with checks (sandbox step 4). Their host git turns off each hook a config names, as T3's does
      ([CodeRabbit on #199](https://github.com/amiriteorg/invincible/pull/199#discussion_r4880713472)).
-  5. **The gate**: 2b's refusals narrowed to what the host still reads, and `HOST_HARDENED` set.
+  5. **The gate**: 2b's refusals narrowed to what the host still reads, and `HOST_HARDENED` set. It opens only once
+     #258's follow-up has merged: a routed repository's baseline in a thread's batch (a task folder's checkout) keeps
+     its own 5 s after its capture turn, which no route reaches until then.
 
 ## Known limits
 
@@ -209,9 +211,24 @@ names. PR 1 pins each of these with a test.
 - A routed capture names a path by its UTF-8 text, so it can't take a name that isn't UTF-8 as its bytes: one it would
   keep (a file, link or folder git takes) refuses the capture, which says how many there are, and one git ignores stays
   out, as git leaves it. Byte-exact names, from the walk through fast-import, come before PR 5 turns a route on.
-- A routed capture reads the folder synchronously, on the server's event loop (`readWorkTree`): while it reads, up to 1
-  GiB in 200,000 entries, and builds fast-import's input from them, the server answers nothing else. This must be fixed
-  before the PR 5 flip, in a PR of its own: a worker thread, or an asynchronous walk of the folder's descriptors.
+- A routed capture walks the folder on the server's event loop, in slices of about 10 ms with a turn of the loop
+  between them (`walkWorkTree`, `inSlices`), and builds fast-import's input the same way: the server goes on answering,
+  but the walk's CPU is the main thread's. The 10 ms is a target, not a bound: a slice ends at the first step to find it
+  spent, so one step runs whole. The longest is one folder's sort, which took 254 ms for 200,000 names, the walk's bound
+  (median of 7 runs on an M3 Pro; 44 ms for 50,000, 6 ms for 10,000). Stopped, by a deadline too, the walk closes every
+  descriptor it holds, and captures into one host repository take turns. Between slices those descriptors stay open
+  while other code runs, so a bug elsewhere that closed a descriptor it doesn't own could reach one, as with any walk
+  that doesn't hold the loop.
+- Captures into one host repository take turns, so a baseline, the snapshot a thread's turn starts from, can queue
+  behind a sibling worktree's capture. Its 5 s, the checkpoint service's, starts once it has its capture turn
+  (`baselineTurn`), which it waits for at most 30 s: a routed thread's first turn can start that much later, as
+  upstream's baseline waits, with no bound, for a capture holding its folder's lock. Past 30 s the baseline is refused,
+  and the thread's turn starts without one. It's a refusal, not a timeout: the checkpoint service counts a timeout as
+  the folder's own capture being slow, and after two it skips the folder's baselines. As on any failure but a timeout,
+  the service resets that count on a refusal, so one between two timeouts puts the skip off: keeping the count would be
+  a third upstream edit, for a corner case. A routed repository baselined in a thread's batch (a task folder's
+  checkout) gets the same 5 s of its own after its turn (`repositoryBaselineTurn`), and that batch's budget grows by the
+  turn's 30 s wait: upstream's 5 s for all would cut it short while it queues.
 - A routed checkpoint's diff reads no user config, as the host repository's git reads none: a user's `diff.context`
   or `diff.algorithm` shows in an unrouted project's diff, not in a routed one's.
 - A route turned on leaves the project's earlier checkpoints where they were, in its own `.git`, which a routed diff
@@ -223,3 +240,6 @@ names. PR 1 pins each of these with a test.
   project's own and stops before a restore, and nothing fetches from the archive (`fetchFromArchive`) for it. Bringing
   them back is PR 3's, with ADR 7's unroute
   ([CodeRabbit on #220](https://github.com/amiriteorg/invincible/pull/220#pullrequestreview-6299538822)).
+- A host repository keeps every checkpoint's objects, and nothing prunes them yet: a bounded gc is planned, and no
+  budget caps their size. Each look of the zone's health check reports them, as a count, a total and each one's size
+  largest first, never a name (`fork/ultra/zone-health.sh`), so growth shows before it fills a disk.

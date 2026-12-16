@@ -1,7 +1,12 @@
 // Agents' threads as a workflow file sees them: calls for inside a step.
 import * as Effect from "effect/Effect";
 
+import type * as BotMemory from "../fork/botMemory.ts";
+import type * as BotSeen from "../fork/botSeen.ts";
 import { WorkflowThreadError, WorkflowThreads } from "./WorkflowThreads.ts";
+
+const noMemory = () =>
+  new WorkflowThreadError({ reason: "This server keeps no memory for a bot's run." });
 
 /** A thread as an agent step returned it. For inside `step` or `onEnd`. */
 export const threads = {
@@ -43,6 +48,34 @@ export const threads = {
               "A thread in a linked environment cannot be posted to directly from this server.",
           }),
         ),
+  /**
+   * Here and each linked machine a bot's run could go to, for `placeBot` (fork/workflows/BOTS.md, "Placement"). Each
+   * linked machine is read within a time limit; one that doesn't answer is not reachable.
+   */
+  machines: (input: { readonly project: string; readonly instanceId: string }) =>
+    Effect.flatMap(WorkflowThreads, (all) =>
+      all.machines !== undefined
+        ? all.machines(input)
+        : Effect.fail(
+            new WorkflowThreadError({
+              reason: "This server can't read its machines for a bot's placement.",
+            }),
+          ),
+    ),
+  /**
+   * Keeps a task's items in the owner's memory (fork/workflows/BOTS.md, "The owner's memory"), each scanned for secrets
+   * first, with what the task saw through MCP servers when `seen` says where. What comes back is only the keys kept
+   * and counts, so a step's journal holds none of the text.
+   */
+  recordMemory: (items: ReadonlyArray<BotMemory.NewItem>, seen?: BotSeen.SeenRequest) =>
+    Effect.flatMap(WorkflowThreads, (all) =>
+      all.memory !== undefined ? all.memory.record(items, seen) : Effect.fail(noMemory()),
+    ),
+  /** The newest items of a project a bot may be given: a walled bot only those wholly from inside its wall. */
+  recallMemory: (query: Parameters<typeof BotMemory.recall>[0]) =>
+    Effect.flatMap(WorkflowThreads, (all) =>
+      all.memory !== undefined ? all.memory.recall(query) : Effect.fail(noMemory()),
+    ),
   /** Resolve a configured provider instance's driver and managed ACP agent id, or null if unknown. */
   provider: (instanceId: string) =>
     Effect.flatMap(WorkflowThreads, (all) =>

@@ -46,3 +46,59 @@ for (const host of [
     NodeAssert.match(said, /^host\t/m);
   });
 }
+
+// Ultra's build user is walled off loopback, so its build asks for the start check in a bwrap network of its own.
+const serverDist = () => {
+  const dist = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "check-dist-server-"));
+  NodeFS.writeFileSync(
+    NodePath.join(dist, "bin.mjs"),
+    'import * as NodeHttp from "node:http";\nconst port = Number(process.argv[process.argv.indexOf("--port") + 1]);\nNodeHttp.createServer((q, r) => r.end("{}")).listen(port, "127.0.0.1");\n',
+  );
+  return dist;
+};
+
+NodeTest.test(
+  "--own-loopback runs the start check through bwrap's own network, as tests.sh does",
+  () => {
+    const dist = serverDist();
+    const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "check-dist-bwrap-"));
+    const called = NodePath.join(bin, "called");
+    // A bwrap that notes its flags and runs what follows `--`, as the real one would inside its namespace.
+    NodeFS.writeFileSync(
+      NodePath.join(bin, "bwrap"),
+      `#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(called)}\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n`,
+      { mode: 0o755 },
+    );
+    try {
+      const run = NodeChildProcess.spawnSync(process.execPath, [CHECK, "--own-loopback", dist], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      });
+      NodeAssert.equal(run.status, 0, run.stdout);
+      NodeAssert.match(run.stdout, /: starts$/m);
+      const flags = NodeFS.readFileSync(called, "utf8").split("\n");
+      for (const flag of ["--unshare-net", "--unshare-user", "--die-with-parent"])
+        NodeAssert.ok(flags.includes(flag), `bwrap got ${flags.join(" ")}`);
+    } finally {
+      NodeFS.rmSync(dist, { recursive: true, force: true });
+      NodeFS.rmSync(bin, { recursive: true, force: true });
+    }
+  },
+);
+
+NodeTest.test("--own-loopback with no bwrap fails, never passing unchecked", () => {
+  const dist = serverDist();
+  const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "check-dist-nobwrap-"));
+  NodeFS.symlinkSync(process.execPath, NodePath.join(bin, "node"));
+  try {
+    const run = NodeChildProcess.spawnSync(process.execPath, [CHECK, "--own-loopback", dist], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: bin },
+    });
+    NodeAssert.equal(run.status, 1, run.stdout);
+    NodeAssert.match(run.stdout, /bwrap can't make a network of its own here/);
+  } finally {
+    NodeFS.rmSync(dist, { recursive: true, force: true });
+    NodeFS.rmSync(bin, { recursive: true, force: true });
+  }
+});

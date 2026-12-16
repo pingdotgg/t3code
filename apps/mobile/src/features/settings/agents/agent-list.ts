@@ -359,3 +359,50 @@ export function planAgentCreate(
     },
   };
 }
+
+/**
+ * Whether the agent's page offers Check for updates (an installed agent that can update, or names
+ * its update command), and what a finished check found.
+ */
+export function agentUpdateCheck(provider: ServerProvider | undefined): {
+  readonly offered: boolean;
+  readonly found: "current" | "newer" | "nothing";
+} {
+  const advisory = provider?.versionAdvisory;
+  return {
+    offered:
+      provider !== undefined &&
+      provider.installed &&
+      advisory !== undefined &&
+      (advisory.canUpdate || advisory.updateCommand !== null),
+    found:
+      advisory?.status === "current" ? "current" : advisory?.latestVersion ? "newer" : "nothing",
+  };
+}
+
+// The web's `forkProviderLoginCommands.ts`, for the agents that sign in only on their own machine.
+const SIGN_IN: Readonly<Record<string, { readonly binary: string; readonly args: string }>> = {
+  muse: { binary: "muse", args: " login" },
+  kiro: { binary: "kiro-cli", args: " login" },
+  fx: { binary: "fx", args: " login" },
+  pi: { binary: "pi", args: "" },
+};
+
+/** The command an agent signs in with on its own machine, quoted for that machine's shell. */
+export function agentSignInCommand(driver: string, config: unknown, os: string): string | null {
+  const signIn = SIGN_IN[driver];
+  if (signIn === undefined) return null;
+  const configured =
+    typeof config === "object" && config !== null && "binaryPath" in config
+      ? config.binaryPath
+      : undefined;
+  const binary =
+    typeof configured === "string" && configured.trim() ? configured.trim() : signIn.binary;
+  const quoted =
+    /^[A-Za-z0-9_./:\\-]+$/.test(binary) && (os === "windows" || !binary.includes("\\"))
+      ? binary
+      : os === "windows"
+        ? `& '${binary.replaceAll("'", "''")}'`
+        : `'${binary.replaceAll("'", `'"'"'`)}'`;
+  return `${quoted}${signIn.args}`;
+}

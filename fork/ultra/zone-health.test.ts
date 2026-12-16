@@ -3,6 +3,7 @@
 // calls a problem, when it stops the zone, and when it leaves the zone to a release in progress.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -40,6 +41,12 @@ if (name === "systemctl" && (args[1] ?? "").endsWith("-tunnel.service")) {
   process.exit(s === "active" ? 0 : 3);
 }
 if (name === "timeout") process.exit(require("node:child_process").spawnSync(args[1], args.slice(2), { stdio: "inherit" }).status ?? 1);
+// As another user: what follows its "--", run as it is.
+if (name === "runuser") {
+  if (state.runuser === "fails") process.exit(1);
+  const command = args.slice(args.indexOf("--") + 1);
+  process.exit(require("node:child_process").spawnSync(command[0], command.slice(1), { stdio: "inherit" }).status ?? 1);
+}
 if (name === "docker") {
   if (state.vms === "fails") process.exit(1);
   const ids = args.includes("-aq") ? state.vms.all : state.vms.running;
@@ -79,6 +86,9 @@ function check(state: {
   /** A metering proxy the zone's agents spend through (the rule for its connections in the zone's folder). */
   meter?: boolean;
   agents?: string[];
+  /** The zone's host repositories folder: each name's objects holding a file of that many MiB. */
+  repos?: Record<string, number>;
+  runuser?: "fails";
 }) {
   const stub = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "zone-health-"));
   try {
@@ -91,6 +101,7 @@ function check(state: {
       "timeout",
       "docker",
       "journalctl",
+      "runuser",
     ])
       NodeFS.writeFileSync(NodePath.join(stub, name), STAND_IN, { mode: 0o755 });
     NodeFS.writeFileSync(
@@ -116,6 +127,14 @@ function check(state: {
     NodeFS.mkdirSync(NodePath.join(stub, "etc"));
     if (state.tunnel) NodeFS.writeFileSync(NodePath.join(stub, "etc", "tunnel.nft"), "");
     if (state.meter) NodeFS.writeFileSync(NodePath.join(stub, "etc", "meter-lo.nft"), "");
+    // Random bytes, which no filesystem stores in less than their size.
+    for (const [name, mib] of Object.entries(state.repos ?? {})) {
+      NodeFS.mkdirSync(NodePath.join(stub, "repos", name, "objects"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(stub, "repos", name, "objects", "pack"),
+        NodeCrypto.randomBytes(mib * 1024 * 1024),
+      );
+    }
     const ran = NodeChildProcess.spawnSync("bash", [SCRIPT, "t1", "7400"], {
       encoding: "utf8",
       env: {
@@ -125,6 +144,7 @@ function check(state: {
         INVZ_MOUNTINFO: NodePath.join(stub, "mountinfo"),
         INVZ_VM_CONF: NodePath.join(stub, "vm.conf"),
         INVZ_ETC: NodePath.join(stub, "etc"),
+        INVZ_REPOS: NodePath.join(stub, "repos"),
       },
     });
     const calls = NodeFS.existsSync(NodePath.join(stub, "calls"))
@@ -484,5 +504,38 @@ NodeTest.test(
     } finally {
       NodeFS.rmSync(home, { recursive: true, force: true });
     }
+  },
+);
+
+NodeTest.test(
+  "each look reports the zone's host repositories by their objects' size, read as the zone's user: never a name, nor a problem",
+  () => {
+    const repos = (out: string) =>
+      out.split("\n").find((line) => line.startsWith("zone t1: host repositories: "));
+    const named = (digit: string) => `${digit.repeat(64)}.git`;
+    // No routed project has captured yet.
+    NodeAssert.equal(repos(check({}).out), "zone t1: host repositories: none");
+    // Only names a host repository has (hostRepositoryPath, apps/server/src/fork/hostRepository.ts): a sha256 and .git.
+    const held = { [named("a")]: 3, [named("1")]: 1, [named("b")]: 2, "notes.git": 5, x: 7 };
+    const some = check({ repos: held });
+    NodeAssert.equal(some.code, 0);
+    NodeAssert.equal(
+      repos(some.out),
+      "zone t1: host repositories: 3, 6 MiB in all; largest first 3, 2, 1 MiB",
+    );
+    NodeAssert.doesNotMatch(some.out, /[0-9a-f]{64}|notes/);
+    // As the zone's user, so a link of theirs leads nowhere they couldn't read; within 30 s, on one filesystem.
+    NodeAssert.match(
+      some.calls,
+      /^timeout 30 runuser -u invz-t1 -- env -i PATH=\/usr\/bin:\/bin LC_ALL=C du -skx \S+\/objects \S+\/objects \S+\/objects$/m,
+    );
+    // du that gives no sizes: said so, and alerts no one.
+    const blind = check({ repos: held, runuser: "fails" });
+    NodeAssert.equal(blind.code, 0);
+    NodeAssert.equal(repos(blind.out), "zone t1: host repositories: 3, their size unknown");
+    // Its unit sees the zone's home no further than that folder, read-only.
+    const service = read("invz-health.service").split("\n");
+    NodeAssert.ok(service.includes("ProtectHome=tmpfs"));
+    NodeAssert.ok(service.includes("BindReadOnlyPaths=-/home/invz-@ZONE@/.invz/repos"));
   },
 );

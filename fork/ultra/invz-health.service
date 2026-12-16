@@ -10,4 +10,6 @@ ExecStart=/usr/local/lib/invz/zone-health.sh @ZONE@ @PORT@
 TimeoutStartSec=3min
 NoNewPrivileges=yes
 PrivateTmp=yes
-ProtectHome=yes
+# Of the homes, the zone's host repositories alone, read-only, for their sizes; none until a routed project captures (-).
+ProtectHome=tmpfs
+BindReadOnlyPaths=-/home/invz-@ZONE@/.invz/repos

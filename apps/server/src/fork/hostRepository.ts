@@ -12,6 +12,7 @@ import * as NodePath from "node:path";
 
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -19,7 +20,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import { CALL_DEADLINE_MS } from "./hostGit.ts";
 import { hostWorkRefusal } from "./vmScope.ts";
-import { readWorkTree, type WorkTreeBounds, type WorkTreeEntry } from "./vmWorkTree.ts";
+import { walkWorkTree, type WorkTreeBounds, type WorkTreeEntry } from "./vmWorkTree.ts";
 
 /** Where the host's own repository for `project`, a real path, lives in the zone's `home`: named by the path's hash. */
 export const hostRepositoryPath = (home: string, project: string) =>
@@ -285,29 +286,78 @@ export const makeHostRepository = Effect.fnUntraced(function* (
 const quoted = (path: string) =>
   `"${path.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n")}"`;
 
+/** How long a capture's walk, or its stream's build, runs before the event loop turns: a target, not a bound. */
+export const SliceMillis = Context.Reference<number>("t3/fork/hostRepository/SliceMillis", {
+  defaultValue: () => 10,
+});
+
+/** What a slice's time is read from (inSlices): the monotonic clock, but in tests one that counts its reads. */
+export const SliceClock = Context.Reference<() => number>("t3/fork/hostRepository/SliceClock", {
+  defaultValue: () => () => performance.now(),
+});
+
+/** A turn of the event loop: its timers and I/O run before this resumes. */
+const turn = Effect.callback<void>((resume) => {
+  const immediate = setImmediate(() => resume(Effect.void));
+  return Effect.sync(() => clearImmediate(immediate));
+});
+
+/**
+ * `steps` run to their end in slices, the event loop turning between them, so a large capture doesn't hold the server.
+ * A slice ends at the first step to find SliceMillis spent, so one step runs whole: the longest, one folder's sort,
+ * takes about 250 ms for 200,000 names, the walk's bound. Stopped early, they're ended by return(), which runs their
+ * finally: a walk closes what it opened.
+ */
+const inSlices = <A>(steps: () => Iterator<void, A, void>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(steps),
+    (run) =>
+      Effect.gen(function* () {
+        const slice = yield* SliceMillis;
+        const now = yield* SliceClock;
+        for (;;) {
+          const until = now() + slice;
+          for (let step = run.next(); ; step = run.next()) {
+            if (step.done) return step.value;
+            if (now() >= until) break;
+          }
+          yield* turn;
+        }
+      }),
+    (run) => Effect.sync(() => run.return?.()),
+  );
+
 /**
  * The fast-import stream that makes `ref` one commit holding `entries` alone, at `when` (seconds): a file as a blob,
  * 100755 where it's executable, and a link as a link (120000, its target the blob), never what it names. It ends by
- * asking for that commit (get-mark), which fast-import says on its stdout.
+ * asking for that commit (get-mark), which fast-import says on its stdout. In steps, for inSlices.
  */
-function fastImportStream(
+function* fastImportStream(
   ref: string,
   entries: ReadonlyArray<WorkTreeEntry>,
   when: number,
-): Buffer {
+): Generator<void, Buffer, void> {
   const parts: Array<Buffer> = [
     Buffer.from(
       `reset ${ref}\ncommit ${ref}\nmark :1\ncommitter invz <invz@localhost> ${when} +0000\ndata 0\n`,
     ),
   ];
   for (const entry of entries) {
+    yield;
     const mode = entry.kind === "link" ? "120000" : entry.executable ? "100755" : "100644";
     const data = entry.kind === "link" ? entry.target : entry.content;
     parts.push(Buffer.from(`M ${mode} inline ${quoted(entry.path)}\ndata ${data.length}\n`), data);
     parts.push(Buffer.from("\n"));
   }
   parts.push(Buffer.from("get-mark :1\n"));
-  return Buffer.concat(parts);
+  // Buffer.concat's copy, a part at a time: every byte of the stream is one a part wrote.
+  const stream = Buffer.allocUnsafe(parts.reduce((total, part) => total + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    yield;
+    at += part.copy(stream, at);
+  }
+  return stream;
 }
 
 const REF = /^refs\/[A-Za-z0-9._/-]+$/;
@@ -342,11 +392,12 @@ export const importEntries = Effect.fnUntraced(function* (
   }
   const durable = durableWrite(yield* HostProcess.Platform);
   const staged = `refs/invz/import/${NodeCrypto.randomUUID()}`;
+  const stream = yield* inSlices(() => fastImportStream(staged, entries, when));
   return yield* Effect.gen(function* () {
     const importing = yield* within(
       gitDir,
       [...durable, "fast-import", "--quiet", "--force"],
-      fastImportStream(staged, entries, when),
+      stream,
     );
     if (Option.isNone(importing)) return late("fast-import", `${ref} wasn't imported`);
     const done = importing.value;
@@ -399,10 +450,53 @@ export const importEntries = Effect.fnUntraced(function* (
   );
 });
 
+// One capture into a host repository at a time: walks in slices would otherwise take turns with each other, each holding
+// all a capture's bounds allow.
+const captures = new Map<string, Semaphore.Semaphore>();
+const captureOf = (gitDir: string) => {
+  const known = captures.get(gitDir);
+  if (known !== undefined) return known;
+  const made = Semaphore.makeUnsafe(1);
+  captures.set(gitDir, made);
+  return made;
+};
+
+// The host repository whose capture turn the effect running holds (holdCaptureTurn): a capture there runs in it. A fiber
+// forked inside that effect inherits it, so nothing on the held path may fork: a fiber outliving the effect would capture
+// as though it held a turn already let go (hostRepository.test.ts scans the path for forks).
+const HeldTurn = Context.Reference<string | null>("t3/fork/hostRepository/HeldTurn", {
+  defaultValue: () => null,
+});
+
+/** `effect` in the capture turn of the host repository at `gitDir`, once it's had it: at once where it holds it. */
+export const inCaptureTurn =
+  (gitDir: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(HeldTurn, (held) =>
+      held === gitDir ? effect : captureOf(gitDir).withPermits(1)(effect),
+    );
+
+/**
+ * `effect` once it holds the capture turn of the host repository at `gitDir`, which it holds to its end, a capture there
+ * running in it (inCaptureTurn). Waiting for the turn past `wait` fails with `busy()`, never a timeout of `effect`'s own,
+ * and `effect` never starts.
+ */
+export const holdCaptureTurn =
+  <B>(gitDir: string, wait: Duration.Input, busy: () => B) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.scoped(
+      captureOf(gitDir)
+        .takeScoped(1)
+        .pipe(
+          Effect.timeoutOrElse({ duration: wait, orElse: () => Effect.fail(busy()) }),
+          Effect.andThen(Effect.provideService(effect, HeldTurn, gitDir)),
+        ),
+    );
+
 /**
  * The working tree of `project` captured into the host's own repository at `gitDir` as `ref`'s one commit: read as data
  * (vmWorkTree.ts), then imported, so git never reads the project itself. Its commit, tree and what was skipped, or why
- * not.
+ * not. Captures into one host repository take turns, walk and import.
  */
 export const captureWorkTree = Effect.fnUntraced(function* (input: {
   readonly gitDir: string;
@@ -413,19 +507,33 @@ export const captureWorkTree = Effect.fnUntraced(function* (input: {
   readonly when: number;
   readonly leaveOut?: (path: string, folder: boolean) => boolean;
 }) {
-  const walk = readWorkTree(input.project, input.bounds, {
-    platform: input.platform,
-    ...(input.leaveOut === undefined ? {} : { leaveOut: input.leaveOut }),
-  });
-  if (walk.kind === "refused") return walk;
-  const imported = yield* importEntries(input.gitDir, input.ref, walk.entries, input.when);
-  if (imported.kind === "refused") return imported;
-  return {
-    kind: "captured",
-    commit: imported.commit,
-    tree: imported.tree,
-    skipped: walk.skipped,
-  } as const;
+  const held = yield* HeldTurn;
+  // Never a second turn: two fibers each holding one could each wait on the other's.
+  if (held !== null && held !== input.gitDir) {
+    return {
+      kind: "refused",
+      reason: `a capture into ${input.gitDir} can't run in ${held}'s capture turn`,
+    } as const;
+  }
+  return yield* inCaptureTurn(input.gitDir)(
+    Effect.gen(function* () {
+      const walk = yield* inSlices(() =>
+        walkWorkTree(input.project, input.bounds, {
+          platform: input.platform,
+          ...(input.leaveOut === undefined ? {} : { leaveOut: input.leaveOut }),
+        }),
+      );
+      if (walk.kind === "refused") return walk;
+      const imported = yield* importEntries(input.gitDir, input.ref, walk.entries, input.when);
+      if (imported.kind === "refused") return imported;
+      return {
+        kind: "captured",
+        commit: imported.commit,
+        tree: imported.tree,
+        skipped: walk.skipped,
+      } as const;
+    }),
+  );
 });
 
 // Over git's command line for a fetch from a VM: its helper the one protocol, and nothing a VM could send that the host

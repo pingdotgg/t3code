@@ -1,13 +1,19 @@
 /* oxlint-disable t3code/no-untranslated-copy -- the fork's Bots UI stays English until its words join the catalogs (FORK.md) */
 import { useAtomValue } from "@effect/atom-react";
 import {
-  botsCeilingSignature,
   botDraftToRecordInput,
+  type BotFormDraft,
+  botMachineChoices,
+  type BotPlacementForm,
+  botPlacementForm,
+  botPlacementFromForm,
+  botPlacementNote,
   botProviderSupport,
+  type BotProviderSupportOptions,
+  botsCeilingSignature,
   draftFromBotRecord,
   emptyBotDraft,
-  type BotFormDraft,
-  type BotProviderSupportOptions,
+  isStaleBotSave,
 } from "@t3tools/client-runtime/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -37,13 +43,19 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { botFormState } from "./botsScreenModel";
+import { botFormState, machineRowDescription } from "./botsScreenModel";
 
 export type BotFormParams = {
   readonly environmentId: string;
   readonly project: string;
   /** The bot to edit; a new one without it. */
   readonly name?: string;
+};
+
+const RUNS_ON_LABELS: Record<BotPlacementForm["runsOn"], string> = {
+  any: "Any",
+  macos: "macOS",
+  linux: "Linux",
 };
 
 const DELIVERIES: ReadonlyArray<{
@@ -136,6 +148,10 @@ export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
     supported.find((provider) => botProviderSupport(provider, supportOptions).holdsCeiling) ??
     supported[0];
   const [draft, setDraftState] = useState<BotFormDraft | null>(null);
+  // The list's revision of the bot when its edit began: a save after someone else's is refused, and offers a reload.
+  const listedRevision = formState.kind === "form" ? formState.revision : undefined;
+  const [openedRevision, setOpenedRevision] = useState<string | undefined>(undefined);
+  const [stale, setStale] = useState(false);
   // A bot being edited fills in once the list has it; a new one starts from the first capable agent.
   const current: BotFormDraft =
     draft ??
@@ -153,7 +169,28 @@ export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
   const [error, setError] = useState<string | null>(null);
   const update = (patch: Partial<BotFormDraft>) => {
     setError(null);
+    if (draft === null) setOpenedRevision(listedRevision);
     setDraftState({ ...current, ...patch });
+  };
+  // Where its runs go (fork/workflows/BOTS.md, "Placement"): the best machine, this server, or a linked machine.
+  const machines = useEnvironmentQuery(
+    serverEnvironment.yourMachines({ environmentId, input: {} }),
+  );
+  const placement = botPlacementForm(current.placement);
+  const machineChoices = botMachineChoices(
+    machines.data?.machines ?? [],
+    current.placement?.machine,
+  );
+  const machineChoice = machineChoices.find((choice) => choice.value === placement.machine);
+  const placementNote = botPlacementNote(placement, current.deliver, current.tools !== undefined);
+  const setPlacement = (patch: Partial<BotPlacementForm>) =>
+    update({ placement: botPlacementFromForm({ ...placement, ...patch }) });
+  const reload = () => {
+    setDraftState(null);
+    setOpenedRevision(undefined);
+    setStale(false);
+    setError(null);
+    list.refresh();
   };
   const selectedProvider = providers.find(
     (provider) => String(provider.instanceId) === current.instanceId,
@@ -178,18 +215,25 @@ export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
       return;
     }
     setSaving(true);
-    void setBot({ environmentId, input: { name: built.name, record: built.record } }).then(
-      (result) => {
-        setSaving(false);
-        if (AsyncResult.isFailure(result)) {
-          const failure = squashAtomCommandFailure(result);
-          setError(failure instanceof Error ? failure.message : String(failure));
-          return;
-        }
-        list.refresh();
-        close();
+    const expectedRevision = draft === null ? listedRevision : openedRevision;
+    void setBot({
+      environmentId,
+      input: {
+        name: built.name,
+        record: built.record,
+        ...(name === undefined || expectedRevision === undefined ? {} : { expectedRevision }),
       },
-    );
+    }).then((result) => {
+      setSaving(false);
+      if (AsyncResult.isFailure(result)) {
+        const failure = squashAtomCommandFailure(result);
+        setStale(isStaleBotSave(failure));
+        setError(failure instanceof Error ? failure.message : String(failure));
+        return;
+      }
+      list.refresh();
+      close();
+    });
   };
 
   const remove = () => {
@@ -262,6 +306,11 @@ export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
             {error}
           </Text>
         )}
+        {stale && name !== undefined ? (
+          <ListSection>
+            <ListActionRow label={`Reload @${name}`} onPress={reload} />
+          </ListSection>
+        ) : null}
         {formState.kind !== "form" ? null : (
           <>
             {name === undefined ? (
@@ -330,6 +379,37 @@ export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
                 />
               ))}
             </ListSection>
+            <ListSection title="Runs on" footer={placementNote ?? undefined}>
+              {machineChoices.map((choice) => (
+                <ListChoiceRow
+                  key={choice.value}
+                  label={choice.label}
+                  description={machineRowDescription(choice)}
+                  selected={placement.machine === choice.value}
+                  onPress={() => setPlacement({ machine: choice.value, pushFromPin: false })}
+                />
+              ))}
+            </ListSection>
+            <ListSection title="Platform">
+              {(["any", "macos", "linux"] as const).map((value) => (
+                <ListChoiceRow
+                  key={value}
+                  label={RUNS_ON_LABELS[value]}
+                  selected={placement.runsOn === value}
+                  onPress={() => setPlacement({ runsOn: value })}
+                />
+              ))}
+            </ListSection>
+            {current.deliver === "pr" && machineChoice?.linked === true ? (
+              <ListSection>
+                <ListToggleRow
+                  label={`Open pull requests from ${machineChoice.label}`}
+                  description="Its branch is pushed and its pull request opened there, with that machine's accounts."
+                  value={placement.pushFromPin}
+                  onValueChange={(value) => setPlacement({ pushFromPin: value })}
+                />
+              </ListSection>
+            ) : null}
             <Field
               label="Base branch"
               value={current.base}

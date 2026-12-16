@@ -1,8 +1,9 @@
 import * as Schema from "effect/Schema";
 
-import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { EnvironmentId, ForwardCompatibleOptional, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ExecutionEnvironmentPlatform } from "./environment.ts";
 import { PeerLinkStatus } from "./peerLink.ts";
+import { ServerBuild } from "./serverBuild.ts";
 
 /** How this server reaches a linked machine at one address. */
 export const MachineRouteKind = Schema.Literals(["tailnet", "lan", "loopback", "public"]);
@@ -28,6 +29,8 @@ export const YourMachine = Schema.Struct({
   route: Schema.NullOr(MachineRoute),
   platform: Schema.NullOr(ExecutionEnvironmentPlatform),
   serverVersion: Schema.NullOr(Schema.String),
+  /** The build it says it runs; absent when it didn't answer or doesn't say, as older servers don't. */
+  build: ForwardCompatibleOptional(ServerBuild),
   /** Null when the machine hasn't said, as older servers and new ones under two days don't. */
   alwaysOn: Schema.NullOr(Schema.Boolean),
   /** Capabilities this server has that the machine lacks, by name; null when it didn't answer. */

@@ -41,6 +41,7 @@ import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import * as WorkflowHome from "./WorkflowHome.ts";
 import * as Workflows from "./Workflows.ts";
+import { installBundledWorkflowsHere } from "../fork/bundledWorkflows.ts";
 
 /** A folder of definition files, or one file, in place of the folder in the T3 home. */
 const definitionsOverride = Config.String("T3CODE_WORKFLOWS").pipe(Config.option);
@@ -1098,10 +1099,13 @@ export const layer = Layer.effectContext(
       Effect.map((current) => current.workflowsEnabled),
       Effect.orElseSucceed(() => false),
     );
-    yield* gated.turn(enabled);
+    // Fork: with workflows on, the release's bots go into the folder first (apps/server/src/fork/bundledWorkflows.ts).
+    const turn = (on: boolean) =>
+      Effect.andThen(on ? installBundledWorkflowsHere(where) : Effect.void, gated.turn(on));
+    yield* turn(enabled);
     yield* changes.pipe(
       Stream.map((current) => current.workflowsEnabled),
-      Stream.runForEach(gated.turn),
+      Stream.runForEach(turn),
       Effect.forkScoped,
     );
     return gated.context;

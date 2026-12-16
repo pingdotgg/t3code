@@ -7,9 +7,12 @@ import * as NodePath from "node:path";
 
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -17,9 +20,12 @@ import {
   FETCH,
   fetchFromArchive,
   fetchFromVm,
+  holdCaptureTurn,
   hostRepositoryPath,
   importEntries,
   makeHostRepository,
+  SliceClock,
+  SliceMillis,
 } from "./hostRepository.ts";
 import { CALL_DEADLINE_MS } from "./hostGit.ts";
 import { RouteOwner, RouteTop } from "./vmScope.ts";
@@ -429,6 +435,26 @@ describe("the host's own repository for a routed project", () => {
       }),
   );
 
+  it("nothing on a held capture's path forks a fiber, which would inherit the turn it holds", () => {
+    // The routed capture's own modules, from baselineTurn down to the walk. Lines are read whole, so a comment naming a
+    // fork fails it too: a false alarm, never a fork missed.
+    const files = [
+      "hostCheckpoints.ts",
+      "hostRepository.ts",
+      "vmWorkTree.ts",
+      "vmScope.ts",
+      "hostGit.ts",
+    ];
+    const fork =
+      /\b(?:Effect\.fork\w*|forkDaemon|forkIn|forkScoped|runFork\w*|Fiber(?:Set|Map|Handle)\.run\w*|Effect\.run(?:Promise|Sync|Fork)\w*)\b/;
+    const forks = files.flatMap((file) =>
+      NodeFS.readFileSync(NodePath.join(import.meta.dirname, file), "utf8")
+        .split("\n")
+        .flatMap((line, at) => (fork.test(line) ? [`${file}:${at + 1}`] : [])),
+    );
+    assert.deepStrictEqual(forks, []);
+  });
+
   it.effect("a ref a capture may not write is refused, and nothing is made", () =>
     Effect.gen(function* () {
       const gitDir = hostRepositoryPath(home(), "/p");
@@ -439,6 +465,44 @@ describe("the host's own repository for a routed project", () => {
       }
       assert.equal(git(gitDir, "for-each-ref").trim(), "");
     }),
+  );
+
+  it.effect(
+    "a capture held in another host repository's turn is refused, never a second turn",
+    () =>
+      Effect.gen(function* () {
+        const h = home();
+        const project = NodePath.join(h, "project");
+        NodeFS.mkdirSync(project);
+        NodeFS.writeFileSync(NodePath.join(project, "f"), "f\n");
+        const [gitDir, other] = [hostRepositoryPath(h, project), hostRepositoryPath(h, "/other")];
+        yield* makeHostRepository(gitDir, "sha1");
+        let walked = 0;
+        const captured = yield* holdCaptureTurn(
+          other,
+          Duration.seconds(1),
+          () => "busy" as const,
+        )(
+          captureWorkTree({
+            gitDir,
+            project,
+            ref: "refs/invz/captures/1",
+            bounds: { fileBytes: 1 << 20, entries: 100, totalBytes: 1 << 20 },
+            platform: HostProcess.Platform.defaultValue(),
+            when: 0,
+            leaveOut: () => {
+              walked += 1;
+              return false;
+            },
+          }),
+        );
+        assert.deepStrictEqual(captured, {
+          kind: "refused",
+          reason: `a capture into ${gitDir} can't run in ${other}'s capture turn`,
+        });
+        assert.equal(walked, 0, "entries the walk met");
+        assert.equal(git(gitDir, "for-each-ref").trim(), "");
+      }),
   );
 });
 
@@ -1018,6 +1082,18 @@ describe.runIf(PYTHON !== "")("the VM's commits fetched into the host's own repo
 describe.runIf(LINUX)(
   "a routed project's working tree captured into the host's own repository",
   () => {
+    /** The descriptors this process holds in `folder`, as /proc/self/fd says where each leads. */
+    const heldIn = (folder: string) => {
+      const real = NodeFS.realpathSync(folder);
+      return NodeFS.readdirSync("/proc/self/fd").filter((fd) => {
+        try {
+          return NodeFS.readlinkSync(`/proc/self/fd/${fd}`).startsWith(real);
+        } catch {
+          return false;
+        }
+      });
+    };
+
     it.effect(
       "is read as data and imported: a link stays a link, a FIFO and .git are skipped",
       () =>
@@ -1050,6 +1126,220 @@ describe.runIf(LINUX)(
             { path: ".git", why: "a repository's own git" },
             { path: "pipe", why: "a FIFO" },
           ]);
+        }),
+    );
+
+    it.effect(
+      "a large capture keeps the event loop turning: its walk and its stream are built in slices",
+      () =>
+        Effect.gen(function* () {
+          const h = home();
+          const project = NodePath.join(h, "project");
+          // A walk held the event loop for about 700 ms over 20,000 files, all at once (R6).
+          for (let i = 0; i < 20_000; i++) {
+            const folder = NodePath.join(project, `d${Math.floor(i / 100)}`);
+            if (i % 100 === 0) NodeFS.mkdirSync(folder, { recursive: true });
+            NodeFS.writeFileSync(NodePath.join(folder, `f${i}`), `file ${i}\n`);
+          }
+          const gitDir = hostRepositoryPath(h, project);
+          yield* makeHostRepository(gitDir, "sha1");
+          // A slice's time is counted in reads of its clock, never measured: a shared runner's stalls aren't the walk's.
+          // Each turn of the event loop closes a tally of the reads made in it, and of the paths the walk met in it.
+          const reads: Array<number> = [];
+          const paths: Array<number> = [];
+          let read = 0;
+          let met = 0;
+          let turning = false;
+          const tally = () => {
+            if (turning) return;
+            turning = true;
+            setImmediate(() => {
+              turning = false;
+              reads.push(read);
+              paths.push(met);
+              read = 0;
+              met = 0;
+            });
+          };
+          let total = 0;
+          const clock = () => {
+            tally();
+            read += 1;
+            total += 1;
+            return total;
+          };
+          const captured = yield* captureWorkTree({
+            gitDir,
+            project,
+            ref: "refs/invz/captures/1",
+            bounds: { fileBytes: 1 << 20, entries: 100_000, totalBytes: 1 << 30 },
+            platform: "linux",
+            when: 0,
+            leaveOut: () => {
+              tally();
+              met += 1;
+              return false;
+            },
+          }).pipe(
+            Effect.provideService(SliceClock, clock),
+            Effect.provideService(SliceMillis, 100),
+          );
+          reads.push(read);
+          paths.push(met);
+          assert.equal(captured.kind, "captured", JSON.stringify(captured).slice(0, 200));
+          // Its walk and stream read the clock at each of their steps, 20,200 paths' worth and more.
+          assert.isAbove(total, 40_000, "reads of the slice clock");
+          // A slice is its first read and 100 steps; the walk's last and the stream's first can share one turn.
+          assert.isAtMost(Math.max(...reads), 2 * 101, "the most reads one turn of the loop took");
+          assert.isAtMost(Math.max(...paths), 2 * 101, "the most paths the walk met in one turn");
+        }),
+    );
+
+    it.effect("a capture stopped in its walk closes every descriptor the walk opened", () =>
+      Effect.gen(function* () {
+        const h = home();
+        const project = NodePath.join(h, "project");
+        const deep = NodePath.join(project, "a", "b", "c", "d");
+        NodeFS.mkdirSync(deep, { recursive: true });
+        for (let i = 0; i < 50; i++) NodeFS.writeFileSync(NodePath.join(deep, `f${i}`), `${i}\n`);
+        const gitDir = hostRepositoryPath(h, project);
+        yield* makeHostRepository(gitDir, "sha1");
+        const reached = yield* Deferred.make<void>();
+        const capturing = yield* captureWorkTree({
+          gitDir,
+          project,
+          ref: "refs/invz/captures/1",
+          bounds: { fileBytes: 1 << 20, entries: 1000, totalBytes: 1 << 20 },
+          platform: "linux",
+          when: 0,
+          leaveOut: (path) => {
+            if (path === "a/b/c/d/f10") Deferred.doneUnsafe(reached, Exit.void);
+            return false;
+          },
+        }).pipe(
+          Effect.provideService(SliceMillis, 0),
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.await(reached);
+        // Stopped in its walk, it holds descriptors in the project: its folders', and a file's it may be reading.
+        assert.isAbove(heldIn(project).length, 0);
+        yield* Fiber.interrupt(capturing);
+        assert.deepStrictEqual(heldIn(project), []);
+      }),
+    );
+
+    it.effect(
+      "a capture's deadline ends it mid-walk: no step after it, and every descriptor closed",
+      () =>
+        Effect.gen(function* () {
+          const h = home();
+          const project = NodePath.join(h, "project");
+          const deep = NodePath.join(project, "a", "b", "c", "d");
+          NodeFS.mkdirSync(deep, { recursive: true });
+          for (let i = 0; i < 50; i++) NodeFS.writeFileSync(NodePath.join(deep, `f${i}`), `${i}\n`);
+          const gitDir = hostRepositoryPath(h, project);
+          yield* makeHostRepository(gitDir, "sha1");
+          let steps = 0;
+          const reached = yield* Deferred.make<void>();
+          const capturing = yield* captureWorkTree({
+            gitDir,
+            project,
+            ref: "refs/invz/captures/1",
+            bounds: { fileBytes: 1 << 20, entries: 1000, totalBytes: 1 << 20 },
+            platform: "linux",
+            when: 0,
+            leaveOut: (path) => {
+              steps += 1;
+              if (path === "a/b/c/d/f10") Deferred.doneUnsafe(reached, Exit.void);
+              return false;
+            },
+          }).pipe(
+            Effect.timeoutOption(Duration.seconds(5)),
+            Effect.provideService(SliceMillis, 0),
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* Deferred.await(reached);
+          yield* TestClock.adjust(Duration.seconds(5));
+          const at = steps;
+          assert.isTrue(Option.isNone(yield* Fiber.join(capturing)), "it ended at its deadline");
+          // Its walk stopped where the deadline found it, short of its 54 steps (4 folders, 50 files), and took no more.
+          assert.isBelow(at, 54, "steps the walk took before its deadline");
+          assert.isAtMost(steps - at, 1, "steps the walk took past its deadline");
+          assert.deepStrictEqual(heldIn(project), []);
+        }),
+    );
+
+    it.effect(
+      "two captures of one project take turns: one's walk ends before the other's starts",
+      () =>
+        Effect.gen(function* () {
+          const h = home();
+          const [project, other] = [NodePath.join(h, "project"), NodePath.join(h, "other")];
+          for (const folder of [project, other]) {
+            NodeFS.mkdirSync(folder);
+            for (let i = 0; i < 20; i++)
+              NodeFS.writeFileSync(NodePath.join(folder, `f${i}`), `${i}\n`);
+            yield* makeHostRepository(hostRepositoryPath(h, folder), "sha1");
+          }
+          const steps: Array<string> = [];
+          const capture = (name: string, folder: string) =>
+            captureWorkTree({
+              gitDir: hostRepositoryPath(h, folder),
+              project: folder,
+              ref: `refs/invz/captures/${name}`,
+              bounds: { fileBytes: 1 << 20, entries: 1000, totalBytes: 1 << 20 },
+              platform: "linux",
+              when: 0,
+              leaveOut: () => {
+                steps.push(name);
+                return false;
+              },
+            }).pipe(Effect.provideService(SliceMillis, 0));
+          yield* Effect.all([capture("a", project), capture("b", project), capture("c", other)], {
+            concurrency: "unbounded",
+          });
+          // All of one capture's steps, then all of the other's; another project's walk goes on beside them.
+          assert.match(
+            steps.filter((name) => name !== "c").join(""),
+            /^(?:a{20}b{20}|b{20}a{20})$/,
+          );
+          assert.notMatch(steps.join(""), /^(?:[ab]+c+|c+[ab]+)$/);
+        }),
+    );
+
+    it.effect(
+      "a capture holding its host repository's turn walks in it, never waiting on itself",
+      () =>
+        Effect.gen(function* () {
+          const h = home();
+          const project = NodePath.join(h, "project");
+          NodeFS.mkdirSync(project);
+          NodeFS.writeFileSync(NodePath.join(project, "f"), "f\n");
+          const gitDir = hostRepositoryPath(h, project);
+          yield* makeHostRepository(gitDir, "sha1");
+          const walking = yield* Deferred.make<void>();
+          const capturing = yield* holdCaptureTurn(
+            gitDir,
+            Duration.seconds(30),
+            () => "busy" as const,
+          )(
+            captureWorkTree({
+              gitDir,
+              project,
+              ref: "refs/invz/captures/1",
+              bounds: { fileBytes: 1 << 20, entries: 100, totalBytes: 1 << 20 },
+              platform: "linux",
+              when: 0,
+              leaveOut: () => {
+                Deferred.doneUnsafe(walking, Exit.void);
+                return false;
+              },
+            }),
+          ).pipe(Effect.forkChild({ startImmediately: true }));
+          // Its walk began as it started: the turn it holds was its own, not one it waited for.
+          assert.isTrue(yield* Deferred.isDone(walking), "its walk began");
+          const captured = yield* Fiber.join(capturing);
+          assert.equal(captured.kind, "captured", JSON.stringify(captured));
         }),
     );
   },

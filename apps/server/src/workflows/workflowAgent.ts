@@ -10,6 +10,7 @@ import { Activity, DurableDeferred } from "effect/workflow";
 
 import { checkOptions } from "./options.ts";
 import { stepReferences } from "./runReferences.ts";
+import type { InStep } from "./stepServices.ts";
 import {
   claim,
   type InRun,
@@ -40,7 +41,8 @@ export interface AgentThread {
 const CORRECTIONS = 2;
 
 export interface AgentOptions<A, I> extends AgentLaunch {
-  readonly brief: string;
+  /** Fork (fork/workflows/BOTS.md, "The owner's memory"): or read as its turn starts, so no journal holds it. */
+  readonly brief: string | Effect.Effect<string, never, InStep>;
   /** The new thread's title. `<workflow>: <step>` by default. */
   readonly title?: string;
   readonly returns?: Schema.Codec<A, I>;
@@ -248,7 +250,19 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         };
   // What the agent's thread touches, its issue and the pull requests it links, is this step's.
   const touches = stepReferences(run.store, run.runId, name);
-  const start = (key: string, prompt: string, thread: AgentThread | undefined) =>
+  // Fork: a brief that's an effect is read inside the start, with a step's services, so only the turn is journaled.
+  const start = (
+    key: string,
+    brief: AgentOptions<A, I>["brief"],
+    thread: AgentThread | undefined,
+  ) =>
+    Effect.flatMap(
+      typeof brief === "string"
+        ? Effect.succeed(brief)
+        : Effect.provideContext(brief, run.forStep(name)),
+      (prompt) => startWith(key, prompt, thread),
+    );
+  const startWith = (key: string, prompt: string, thread: AgentThread | undefined) =>
     agents
       .start({
         key: `${run.runId}/${name}/${key}`,

@@ -94,6 +94,9 @@ const problem = (error: unknown) =>
 const RACED = new Set(["ENOENT", "ELOOP", "ENOTDIR"]);
 const raced = (error: unknown) => RACED.has(problem(error));
 
+// The most of a file one read asks for, so a walk in steps stops between a large file's pieces too.
+const PIECE = 4 * 1024 * 1024;
+
 /**
  * The working tree under `root`, a real path, as data: its files' contents and its links' targets, never what a link
  * names. `leaveOut` names what the caller leaves out (a path relative to `root`, and whether it's a folder); a
@@ -103,11 +106,29 @@ const raced = (error: unknown) => RACED.has(problem(error));
 export function readWorkTree(
   root: string,
   bounds: WorkTreeBounds,
-  options: {
-    readonly platform: NodeJS.Platform;
-    readonly leaveOut?: (path: string, folder: boolean) => boolean;
-  },
+  options: WorkTreeOptions,
 ): WorkTreeRead {
+  const walk = walkWorkTree(root, bounds, options);
+  for (;;) {
+    const step = walk.next();
+    if (step.done) return step.value;
+  }
+}
+
+export interface WorkTreeOptions {
+  readonly platform: NodeJS.Platform;
+  readonly leaveOut?: (path: string, folder: boolean) => boolean;
+}
+
+/**
+ * readWorkTree's walk in steps: it stops at each `yield`, holding its descriptors, for a caller that lets other work
+ * run between steps. Ended early by return(), it closes every descriptor it opened.
+ */
+export function* walkWorkTree(
+  root: string,
+  bounds: WorkTreeBounds,
+  options: WorkTreeOptions,
+): Generator<void, WorkTreeRead, void> {
   const leaveOut = options.leaveOut ?? (() => false);
   if (options.platform !== "linux") {
     return {
@@ -137,13 +158,17 @@ export function readWorkTree(
       readonly below: Array<Buffer>;
     }> = [];
     /** `folder`, open: listed, its entries read, and its folders kept to walk; or why the walk is refused. */
-    const enter = (folder: { readonly fd: number; readonly path: string }): WorkTreeRead | null => {
+    function* enter(folder: {
+      readonly fd: number;
+      readonly path: string;
+    }): Generator<void, WorkTreeRead | null, void> {
       const names: Array<Buffer> = [];
       let listing: NodeFS.Dir | undefined;
       try {
         // A name at a time, counted as it's read: a folder past the walk's bound is refused before it's read whole.
         listing = NodeFS.opendirSync(`/proc/self/fd/${folder.fd}`, { encoding: "latin1" });
         for (let dirent = listing.readSync(); dirent !== null; dirent = listing.readSync()) {
+          yield;
           met += 1;
           if (met > bounds.entries) {
             return refused(
@@ -162,6 +187,7 @@ export function readWorkTree(
       // Its folders are walked in its names' order, after its other entries, each opened only as the walk gets to it.
       const below: Array<Buffer> = [];
       for (const raw of names) {
+        yield;
         const name = raw.toString("utf8");
         const unnamed = entryNameRefusal(name);
         if (unnamed !== null) return refused(`${folder.path || root} lists ${unnamed}`);
@@ -269,10 +295,17 @@ export function readWorkTree(
           let read = 0;
           try {
             for (;;) {
-              const got = NodeFS.readSync(fd, buffer, read, buffer.length - read, read);
+              const got = NodeFS.readSync(
+                fd,
+                buffer,
+                read,
+                Math.min(buffer.length - read, PIECE),
+                read,
+              );
               if (got === 0) break;
               read += got;
               if (read === buffer.length) break;
+              yield;
             }
           } catch (error) {
             return refused(`${path} can't be read: ${problem(error)}`);
@@ -303,10 +336,11 @@ export function readWorkTree(
       }
       way.push({ fd: folder.fd, path: folder.path, below });
       return null;
-    };
-    const first = enter({ fd: rootFd, path: "" });
+    }
+    const first = yield* enter({ fd: rootFd, path: "" });
     if (first !== null) return first;
     while (way.length > 0) {
+      yield;
       const top = way.at(-1)!;
       const raw = top.below.shift();
       if (raw === undefined) {
@@ -333,7 +367,7 @@ export function readWorkTree(
         continue;
       }
       opened.add(fd);
-      const refusal = enter({ fd, path });
+      const refusal = yield* enter({ fd, path });
       if (refusal !== null) return refusal;
     }
   } finally {

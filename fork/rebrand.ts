@@ -846,6 +846,45 @@ export function rekeyCatalog(
   return options?.pretty === true ? `${JSON.stringify(out, null, 2)}\n` : JSON.stringify(out);
 }
 
+const STOCK_PALETTE = /[\\/]apps[\\/]web[\\/]src[\\/]index\.css$/;
+/**
+ * The stock palette's accent (no theme picked), in what is built: the glass I's ice, not upstream's violet. Light, a steel
+ * ice (white text on it, 5.9:1); dark, a pale ice (dark text on it, 9.8:1). With no theme picked, the brand mark
+ * (fork/web/T3Wordmark.tsx) takes it and selected text the focus colour; a theme a user picks is drawn as upstream's is.
+ */
+const ACCENT: ReadonlyArray<readonly [string, string]> = [
+  ["  --primary: oklch(0.488 0.217 264);", "  --primary: oklch(0.5 0.07 240);"],
+  [
+    "    --primary: oklch(0.571 0.21 264);",
+    "    --primary: oklch(0.8 0.06 235);\n    --primary-foreground: oklch(0.2 0.02 240);",
+  ],
+];
+// The stock palette alone: no theme picked (data-theme-id absent or empty, as the theme layer reads it). A picked theme's
+// brand mark keeps the text colour and its selection the browser's, as upstream draws them.
+const STOCK_ONLY = `:root:not([data-theme-id]),
+:root[data-theme-id=""] {
+  --brand-mark: var(--primary);
+}
+:root:not([data-theme-id]) ::selection,
+:root[data-theme-id=""] ::selection {
+  background-color: color-mix(in oklab, var(--ring) 30%, transparent);
+}
+`;
+
+/** The web's stylesheet with the fork's accent (ACCENT); any other file as it is. Throws where upstream's moved. */
+export function restyled(code: string, file: string): string {
+  if (!STOCK_PALETTE.test(file)) return code;
+  let out = code;
+  for (const [from, to] of ACCENT) {
+    if (out.split(from).length !== 2)
+      throw new Error(
+        `fork/rebrand.ts: the stock palette's accent isn't where it was in ${file} (${from.trim()})`,
+      );
+    out = out.replace(from, to);
+  }
+  return `${out}${out.endsWith("\n") ? "" : "\n"}${STOCK_ONLY}`;
+}
+
 export function rebrandPlugin() {
   const maps = new Map<string, Promise<RekeyMap>>();
   return {
@@ -877,7 +916,7 @@ export function rebrandPlugin() {
             map: null,
           }));
         }
-        const out = rebrand(code, id);
+        const out = restyled(rebrand(code, id), file);
         return out === code ? null : { code: out, map: null };
       },
     },

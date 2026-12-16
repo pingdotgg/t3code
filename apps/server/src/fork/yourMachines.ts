@@ -83,6 +83,7 @@ const rowOf = (
             route: routes.find((route) => route.url === url) ?? { url, kind: kindOf(url) },
             platform: descriptor.platform,
             serverVersion: descriptor.serverVersion,
+            ...(descriptor.build === undefined ? {} : { build: descriptor.build }),
             alwaysOn: descriptor.alwaysOn ?? null,
             missingCapabilities: missingCapabilities(here.capabilities, descriptor.capabilities),
           };

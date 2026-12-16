@@ -2225,6 +2225,13 @@ export function createServerEnvironmentAtoms<R, E>(
         });
       },
     }),
+    // Fork: the machines this server links to, which the bot forms offer as places a bot runs (fork/workflows/BOTS.md).
+    yourMachines: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:fork:your-machines",
+      tag: WS_METHODS.yourMachinesList,
+      // Listing asks every linked machine, so a list stays fresh briefly.
+      staleTimeMs: 10_000,
+    }),
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
@@ -2417,6 +2424,10 @@ export function createServerEnvironmentAtoms<R, E>(
     updateProvider: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:update-provider",
       tag: WS_METHODS.serverUpdateProvider,
+    }),
+    checkProviderUpdate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:check-provider-update",
+      tag: WS_METHODS.serverCheckProviderUpdate,
     }),
     updateServer,
     stageServerUpdate: createEnvironmentRpcCommand(runtime, {
@@ -2665,6 +2676,38 @@ export function createServerEnvironmentAtoms<R, E>(
     sendBotMessage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:bots:send",
       tag: WS_METHODS.botsSend,
+    }),
+    // Fork: the owner's memory (fork/workflows/BOTS.md, "The owner's memory"). Reading it is guarded as writing is
+    // (it holds mail), so its list is a command a page runs, not a query any client may hold.
+    listBotMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:memory:list",
+      tag: WS_METHODS.botsMemoryList,
+    }),
+    setBotMemoryRecording: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:memory:set-recording",
+      tag: WS_METHODS.botsMemorySetRecording,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    updateBotMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:memory:update",
+      tag: WS_METHODS.botsMemoryUpdate,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.key]),
+      },
+    }),
+    deleteBotMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:memory:delete",
+      tag: WS_METHODS.botsMemoryDelete,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.key]),
+      },
+    }),
+    deleteAllBotMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:memory:delete-all",
+      tag: WS_METHODS.botsMemoryDeleteAll,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
     createGuestShare: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:guest-share:create",

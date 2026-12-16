@@ -20,11 +20,26 @@ export interface PushQuestion {
   readonly title?: string;
   readonly collapse?: string;
 }
+/** A bot's report posted in its room's thread: the program says "@bot answered", with the line where one is given. */
+export interface PushReport {
+  readonly kind: "report";
+  readonly token: string;
+  readonly host: "production" | "sandbox";
+  readonly environment: string;
+  readonly thread: string;
+  readonly bot: string;
+  readonly line?: string;
+  readonly collapse?: string;
+}
+export type PushMessage = PushQuestion | PushReport;
 export type PushOutcome =
   | { readonly ok: true }
   | { readonly ok: false; readonly gone: boolean; readonly why: string };
-/** Whether the program sends questions: one from before them refuses one. "unknown" until it answers. */
-export type PushTakes = "question" | "no question" | "unknown";
+/**
+ * Whether the program sends questions, and reports with them ("report"): one from before either refuses it. "unknown"
+ * until it answers.
+ */
+export type PushTakes = "report" | "question" | "no question" | "unknown";
 
 /** The one app that program sends to. */
 export const PUSH_TOPIC = "sh.invincible.bot";
@@ -85,7 +100,7 @@ function exchange(
 }
 
 /** Never throws: what isn't sent is said why. */
-export async function askToSend(socket: string, message: PushQuestion): Promise<PushOutcome> {
+export async function askToSend(socket: string, message: PushMessage): Promise<PushOutcome> {
   const answer = await exchange(socket, JSON.stringify(message));
   if ("failed" in answer) return { ok: false, gone: false, why: answer.failed };
   const { said } = answer;
@@ -102,9 +117,8 @@ export async function askWhatItTakes(socket: string): Promise<PushTakes> {
   const answer = await exchange(socket, JSON.stringify({ kind: "takes" }));
   if ("failed" in answer) return "unknown";
   const takes = answer.said.ok === true ? answer.said.takes : undefined;
-  return typeof takes === "object" &&
-    takes !== null &&
-    (takes as { question?: unknown }).question === true
-    ? "question"
-    : "no question";
+  if (typeof takes !== "object" || takes === null) return "no question";
+  const { question, report } = takes as { question?: unknown; report?: unknown };
+  if (question !== true) return "no question";
+  return report === true ? "report" : "question";
 }

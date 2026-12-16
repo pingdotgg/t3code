@@ -256,6 +256,43 @@ NodeTest.test("upstream's config and Metro config end where the fork's are put, 
 });
 
 NodeTest.test(
+  "the phone's stock theme takes the glass I's ice for focus and the primary action",
+  () => {
+    const file = "apps/mobile/generated-uniwind-themes.css";
+    const text = NodeFS.readFileSync(NodePath.join(ROOT, file), "utf8");
+    const out = EDITS.filter((edit) => edit.file === file).reduce(
+      (now, edit) => prepared(now, edit),
+      text,
+    );
+    // The stock theme's light and dark blocks come first; other themes follow, untouched.
+    const stock = out.slice(0, out.indexOf("--color-md-link: #3b70f1;"));
+    for (const token of ["focus", "primary", "primary-text"])
+      NodeAssert.match(
+        stock,
+        new RegExp(`--color-${token}: #3b6987;[\\s\\S]*--color-${token}: #99c5df;`),
+        token,
+      );
+    NodeAssert.match(stock, /--color-primary: #99c5df;[^]*?--color-primary-foreground: #0e171e;/);
+    for (const token of ["switch-active-track", "update-foreground"])
+      NodeAssert.match(
+        stock,
+        new RegExp(`--color-${token}: #3b6987;[\\s\\S]*--color-${token}: #99c5df;`),
+        token,
+      );
+    // Links and a message's skill chips are content, not the brand: they keep upstream's colours.
+    const brand = stock.replace(
+      /--color-(?:md-link|user-bubble-skill-foreground): #[0-9a-f]+;/g,
+      "",
+    );
+    NodeAssert.doesNotMatch(brand, /#1b4ed8;|#346bf1;|#4b7cf3;|#51a2ff;/);
+    NodeAssert.equal(
+      out.slice(out.indexOf("--color-md-link: #3b70f1;")),
+      text.slice(text.indexOf("--color-md-link: #3b70f1;")),
+    );
+  },
+);
+
+NodeTest.test(
   "the Android app links no Expo observation, which stops its start with no Expo project",
   () => {
     // expo-image asks for ExpoObserve whenever it is linked; on Android its manager then throws for want of a project ID,

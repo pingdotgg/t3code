@@ -638,7 +638,12 @@ const launchesThread = McpToolAccess.startsThreads(
         interactionMode,
         // A worker gets its caller's tools as they are now; later changes stay with the caller.
         // Fork: a linked machine's scoped launch narrows them (apps/server/src/fork/launchToolScope.ts).
-        ...(yield* LaunchToolScope.toolOverrides(caller?.toolOverrides, projectId)),
+        ...(yield* LaunchToolScope.toolOverrides(
+          caller?.toolOverrides,
+          projectId,
+          modelSelection,
+          input.clientRequestId,
+        )),
         workspaceStrategy: strategy ?? { type: "root" },
         // A blank message is no message: clients that fill every optional field send "".
         ...(!input.message?.trim() && attachments.length === 0

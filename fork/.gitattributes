@@ -1,0 +1,2 @@
+# git archive writes the commit into build-commit.txt (apps/server/src/fork/buildStamp.ts).
+build-commit.txt export-subst

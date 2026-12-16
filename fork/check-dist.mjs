@@ -1,5 +1,6 @@
 // Fails when a built bundle still carries a T3 host, id or name a person could meet, or a server's build doesn't start
 // and stay up (fork/check-start.mjs). usage: node fork/check-dist.mjs <dist>...
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -62,14 +63,41 @@ function walk(target) {
       );
     }
 }
-process.argv.slice(2).forEach(walk);
+const OWN_LOOPBACK = "--own-loopback";
+const dists = process.argv.slice(2).filter((arg) => arg !== OWN_LOOPBACK);
+dists.forEach(walk);
 console.log(found === 0 ? "clean" : `${found} left`);
+// Where loopback is walled off (Ultra's build user), the start check runs in a bwrap network of its own, server and probe
+// both, as tests.sh runs its loopback suites. No bwrap, no pass.
+const NET = [
+  "--unshare-net",
+  "--unshare-user",
+  "--die-with-parent",
+  "--bind",
+  "/",
+  "/",
+  "--dev",
+  "/dev",
+  "--proc",
+  "/proc",
+];
+const inOwnNetwork = (dist) => {
+  const run = NodeChildProcess.spawnSync(
+    "bwrap",
+    [...NET, "--", process.execPath, NodePath.join(import.meta.dirname, "check-start.mjs"), dist],
+    { encoding: "utf8" },
+  );
+  if (run.error !== undefined || run.status === null)
+    return { ok: false, said: "bwrap can't make a network of its own here" };
+  const said = run.stdout.trim().split("\n").at(-1) ?? "";
+  return { ok: run.status === 0, said: said.replace(/^doesn't stay up: /, "") };
+};
 // A server's build must also start: some breaks show only in a build (fork/check-start.mjs).
 let starts = true;
-for (const dist of process.argv
-  .slice(2)
-  .filter((dir) => NodeFS.existsSync(NodePath.join(dir, "bin.mjs")))) {
-  const { ok, said } = await startsAndStaysUp(dist);
+for (const dist of dists.filter((dir) => NodeFS.existsSync(NodePath.join(dir, "bin.mjs")))) {
+  const { ok, said } = process.argv.includes(OWN_LOOPBACK)
+    ? inOwnNetwork(dist)
+    : await startsAndStaysUp(dist);
   console.log(ok ? `${dist}: starts` : `${dist}: doesn't stay up: ${said}`);
   starts &&= ok;
 }

@@ -7,6 +7,16 @@ import {
   type BotSpentDay,
   type BotsDeleteInput,
   type BotsDeleteResult,
+  type BotsMemoryDeleteAllInput,
+  type BotsMemoryDeleteAllResult,
+  type BotsMemoryDeleteInput,
+  type BotsMemoryDeleteResult,
+  type BotsMemoryListInput,
+  type BotsMemoryListResult,
+  type BotsMemorySetRecordingInput,
+  type BotsMemorySetRecordingResult,
+  type BotsMemoryUpdateInput,
+  type BotsMemoryUpdateResult,
   type BotsListInput,
   type BotsListResult,
   type BotsOpenRoomInput,
@@ -59,6 +69,8 @@ import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import { prefixUpperBound } from "../workflows/WorkflowStore.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as WorkflowThreads from "../workflows/WorkflowThreads.ts";
+import { ClaudeManagedMcpConfig } from "../fork/claudeMcpWall.ts";
+import * as BotMemory from "../fork/botMemory.ts";
 
 const BOTS_PREFIX = "bots/";
 const BOTS_END = prefixUpperBound(BOTS_PREFIX);
@@ -68,6 +80,7 @@ const encodeStoreJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.
 const BOT_RECORD_KEY = /^bots\/([^/]+)$/u;
 const ACTIVE_STATUSES = ["running", "waiting", "paused"] as const;
 const CODEX_INSTANCE = /^codex\b/iu;
+const STALE = Symbol("stale");
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -115,6 +128,9 @@ function toContractBotRecord(bot: NonNullable<ReturnType<typeof readBot>["bot"]>
     },
     listen: bot.listen,
     ...(bot.tools === undefined ? {} : { tools: { mcp: [...bot.tools.mcp] } }),
+    ...(bot.machine === undefined ? {} : { machine: bot.machine }),
+    ...(bot.runsOn === undefined ? {} : { runsOn: bot.runsOn }),
+    ...(bot.pushFrom === undefined ? {} : { pushFrom: bot.pushFrom }),
   };
 }
 
@@ -136,6 +152,9 @@ function toStoredRecord(bot: BotRecord): Record<string, unknown> {
     },
     listen: bot.listen,
     ...(bot.tools === undefined ? {} : { tools: { mcp: [...bot.tools.mcp] } }),
+    ...(bot.machine === undefined ? {} : { machine: bot.machine }),
+    ...(bot.runsOn === undefined ? {} : { runsOn: bot.runsOn }),
+    ...(bot.pushFrom === undefined ? {} : { pushFrom: bot.pushFrom }),
   };
 }
 
@@ -186,6 +205,22 @@ export class BotsService extends Context.Service<
       input: BotsOpenRoomInput,
     ) => Effect.Effect<BotsOpenRoomResult, BotsRequestError>;
     readonly send: (input: BotsSendInput) => Effect.Effect<BotsSendResult, BotsRequestError>;
+    /** The owner's memory (`apps/server/src/fork/botMemory.ts`). */
+    readonly memoryList: (
+      input: BotsMemoryListInput,
+    ) => Effect.Effect<BotsMemoryListResult, BotsRequestError>;
+    readonly memoryUpdate: (
+      input: BotsMemoryUpdateInput,
+    ) => Effect.Effect<BotsMemoryUpdateResult, BotsRequestError>;
+    readonly memoryDelete: (
+      input: BotsMemoryDeleteInput,
+    ) => Effect.Effect<BotsMemoryDeleteResult, BotsRequestError>;
+    readonly memoryDeleteAll: (
+      input: BotsMemoryDeleteAllInput,
+    ) => Effect.Effect<BotsMemoryDeleteAllResult, BotsRequestError>;
+    readonly memorySetRecording: (
+      input: BotsMemorySetRecordingInput,
+    ) => Effect.Effect<BotsMemorySetRecordingResult, BotsRequestError>;
   }
 >()("t3/bots/BotsService") {}
 
@@ -235,6 +270,22 @@ const make = Effect.gen(function* () {
     return rows.map((row) => ({ key: row.key, value: parseJson(row.value_json) }));
   });
 
+  // A record's revision is a hash of its generation and stored text: any writer's change moves it, whatever the clock
+  // says, and a bot deleted and recreated alike is another bot. A 53-bit hash (cyrb53) is plenty; nothing is secret.
+  const revisionOf = (generationJson: string | undefined, valueJson: string) => {
+    const text = `${generationJson ?? ""}\n${valueJson}`;
+    let h1 = 0xdeadbeef;
+    let h2 = 0x41c6ce57;
+    for (let index = 0; index < text.length; index++) {
+      const code = text.charCodeAt(index);
+      h1 = Math.imul(h1 ^ code, 2654435761);
+      h2 = Math.imul(h2 ^ code, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+  };
+
   const kvListBotsForDay = Effect.fnUntraced(function* (day: string) {
     const todaySpendPattern = `bots/%/spent/${day}`;
     const rows = yield* sql<{ readonly key: string; readonly value_json: string }>`
@@ -242,11 +293,16 @@ const make = Effect.gen(function* () {
       WHERE ${sql.and([
         sql`key >= ${BOTS_PREFIX}`,
         ...(BOTS_END === null ? [] : [sql`key < ${BOTS_END}`]),
-        sql`(key NOT LIKE 'bots/%/%' OR key LIKE ${todaySpendPattern})`,
+        sql`(key NOT LIKE 'bots/%/%' OR key LIKE ${todaySpendPattern} OR key LIKE 'bots/%/generation')`,
       ])}
       ORDER BY key
     `.pipe(Effect.orDie);
-    return rows.map((row) => ({ key: row.key, value: parseJson(row.value_json) }));
+    const generations = new Map(rows.map((row) => [row.key, row.value_json]));
+    return rows.map((row) => ({
+      key: row.key,
+      value: parseJson(row.value_json),
+      revision: revisionOf(generations.get(`${row.key}/generation`), row.value_json),
+    }));
   });
 
   const kvFindRoom = Effect.fnUntraced(function* (
@@ -358,7 +414,11 @@ const make = Effect.gen(function* () {
         acpAgentId = trimmed.length > 0 ? trimmed : null;
       }
     }
-    return { driver: match.driver, acpAgentId };
+    return {
+      driver: match.driver,
+      acpAgentId,
+      managedMcpConfig: (yield* ClaudeManagedMcpConfig)(),
+    };
   });
 
   const resolveNonCodexModel = Effect.fn("BotsService.resolveNonCodexModel")(function* (
@@ -469,7 +529,11 @@ const make = Effect.gen(function* () {
       .map((provider) => String(provider.instanceId));
 
     const spentByName = new Map<string, BotSpentDay>();
-    const rawBots: Array<{ readonly name: string; readonly value: unknown }> = [];
+    const rawBots: Array<{
+      readonly name: string;
+      readonly value: unknown;
+      readonly revision: string;
+    }> = [];
     for (const entry of entries) {
       const recordMatch = BOT_RECORD_KEY.exec(entry.key);
       if (recordMatch !== null) {
@@ -479,7 +543,7 @@ const make = Effect.gen(function* () {
           typeof entry.value.project === "string" &&
           normalizeProjectPathForComparison(entry.value.project) === comparableProject
         ) {
-          rawBots.push({ name: botName, value: entry.value });
+          rawBots.push({ name: botName, value: entry.value, revision: entry.revision });
         }
         continue;
       }
@@ -515,7 +579,7 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const bots: Array<BotListItem> = rawBots.map(({ name, value }) => {
+    const bots: Array<BotListItem> = rawBots.map(({ name, value, revision }) => {
       const parsed = readBot(name, value);
       const record = parsed.bot === null ? null : toContractBotRecord(parsed.bot);
       const spentToday = spentByName.get(name) ?? null;
@@ -527,6 +591,7 @@ const make = Effect.gen(function* () {
         spentToday,
         dayReached: reached,
         activeRuns: activeByBot.get(name) ?? [],
+        revision,
       };
     });
 
@@ -575,7 +640,17 @@ const make = Effect.gen(function* () {
     const newGeneration = yield* nextUuid();
     const conflict = yield* withStoreTransaction(
       Effect.gen(function* () {
-        const existing = parseJson(yield* kvGet(key));
+        const stored = yield* kvGet(key);
+        // An edit opened from a record that has since changed, or gone, would undo someone else's save.
+        if (
+          input.expectedRevision !== undefined &&
+          (stored === undefined ||
+            revisionOf(yield* kvGet(botGenerationKey(normalized.name)), stored) !==
+              input.expectedRevision)
+        ) {
+          return STALE;
+        }
+        const existing = parseJson(stored);
         if (
           isRecord(existing) &&
           typeof existing.project === "string" &&
@@ -588,6 +663,12 @@ const make = Effect.gen(function* () {
         return null;
       }),
     );
+    if (conflict === STALE) {
+      return yield* new BotsRequestError({
+        message: `@${normalized.name} changed since you opened it: reload it and make your edit again.`,
+        stale: true,
+      });
+    }
     if (conflict !== null) {
       return yield* new BotsRequestError({ message: conflict });
     }
@@ -904,12 +985,46 @@ const make = Effect.gen(function* () {
     };
   });
 
+  // The owner's memory, on this server's database: its own refusals said as they are, the rest as unreadable.
+  const inMemory = <A, E>(use: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+    use.pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.mapError(
+        (error) =>
+          new BotsRequestError({
+            message:
+              (error as { readonly _tag?: unknown })._tag === "BotMemoryError"
+                ? (error as unknown as { readonly message: string }).message
+                : "The owner's memory can't be read or changed on this server right now.",
+          }),
+      ),
+    );
   return BotsService.of({
     list,
     set,
     delete: remove,
     openRoom,
     send,
+    memoryList: Effect.fn("BotsService.memoryList")(function* (input) {
+      return yield* inMemory(
+        Effect.gen(function* () {
+          return { ...(yield* BotMemory.list(input)), recording: yield* BotMemory.recording };
+        }),
+      );
+    }),
+    memoryUpdate: Effect.fn("BotsService.memoryUpdate")(function* (input) {
+      return yield* inMemory(BotMemory.update(input.key, input.text));
+    }),
+    memoryDelete: Effect.fn("BotsService.memoryDelete")(function* (input) {
+      return yield* inMemory(BotMemory.remove(input.key));
+    }),
+    memoryDeleteAll: Effect.fn("BotsService.memoryDeleteAll")(function* () {
+      return yield* inMemory(BotMemory.removeAll());
+    }),
+    memorySetRecording: Effect.fn("BotsService.memorySetRecording")(function* (input) {
+      yield* inMemory(BotMemory.setRecording(input.enabled));
+      return { recording: input.enabled };
+    }),
   });
 });
 
@@ -927,4 +1042,9 @@ export const disabled = BotsService.of({
   delete: refuseUnavailable,
   openRoom: refuseUnavailable,
   send: refuseUnavailable,
+  memoryList: refuseUnavailable,
+  memoryUpdate: refuseUnavailable,
+  memoryDelete: refuseUnavailable,
+  memoryDeleteAll: refuseUnavailable,
+  memorySetRecording: refuseUnavailable,
 });

@@ -66,6 +66,7 @@ import {
 } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as ScheduledRoomSend from "../fork/scheduledRoomSend.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -547,6 +548,11 @@ export const layer = Layer.effect(
     const outcomeWatches = yield* FiberMap.make<ScheduledTaskId>();
     const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const secretRequests = yield* SecretRequests.SecretRequests;
+    // Fork: a bots room without a keeper takes a prompt through bots.send (fork/scheduledRoomSend.ts); optional, so
+    // a server without Bots, and upstream's tests, send as before.
+    const roomSend = Option.getOrUndefined(
+      yield* Effect.serviceOption(ScheduledRoomSend.ScheduledRoomSend),
+    );
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
@@ -1555,6 +1561,25 @@ export const layer = Layer.effect(
               }),
             );
 
+        // Fork: a bots room without a keeper takes the prompt through bots.send, once per run (fork/scheduledRoomSend.ts).
+        // Fork: a bots room without a keeper takes the prompt through bots.send, once per run (fork/scheduledRoomSend.ts).
+        const sendBoundOrRoom = (threadId: ThreadId) =>
+          (roomSend === undefined
+            ? Effect.succeed(false)
+            : roomSend.send({ threadId, text: prompt, idempotencyKey: commandId })
+          ).pipe(
+            Effect.flatMap((sentToRoom) =>
+              sentToRoom
+                ? Effect.succeed({ threadId, queued: false })
+                : sendBound(threadId, active.projectId, 2).pipe(
+                    Effect.map((sent) => ({
+                      threadId,
+                      queued: sent.delivery === "queued",
+                    })),
+                  ),
+            ),
+          );
+
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
         const result =
           boundThreadId === null
@@ -1590,12 +1615,7 @@ export const layer = Layer.effect(
             : yield* Effect.exit(
                 // The stored selection only seeds fresh threads. A bound run
                 // follows the thread's current provider, so it passes none.
-                sendBound(boundThreadId, active.projectId, 2).pipe(
-                  Effect.map((sent) => ({
-                    threadId: boundThreadId,
-                    queued: sent.delivery === "queued",
-                  })),
-                ),
+                sendBoundOrRoom(boundThreadId),
               );
 
         const runSucceeded = result._tag === "Success";

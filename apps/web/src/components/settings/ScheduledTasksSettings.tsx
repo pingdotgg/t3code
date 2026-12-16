@@ -123,6 +123,11 @@ import {
   type ScheduleMode,
   type WorkspaceMode,
 } from "./scheduledTasksSettings.logic";
+import {
+  type RoomScheduleSearch,
+  roomScheduleDraft,
+  withoutRoomSchedule,
+} from "../bots/roomSchedule";
 import { Label } from "../ui/label";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
 import { ToggleGroup, Toggle } from "../ui/toggle-group";
@@ -414,10 +419,12 @@ function statusVariant(status: ScheduledTask["lastRunStatus"]) {
   return "outline";
 }
 
-export function ScheduledTasksSettings(target: {
-  readonly environmentId?: EnvironmentId | undefined;
-  readonly taskId?: ScheduledTaskId | undefined;
-}) {
+export function ScheduledTasksSettings(
+  target: {
+    readonly environmentId?: EnvironmentId | undefined;
+    readonly taskId?: ScheduledTaskId | undefined;
+  } & RoomScheduleSearch,
+) {
   const setting = useSearchableSetting();
   const gt = useGT();
   const { scope, environments, connectedEnvironments, environment } = useSettingsScope();
@@ -425,6 +432,7 @@ export function ScheduledTasksSettings(target: {
     environmentId: EnvironmentId;
     task: ScheduledTask | null;
     template?: Partial<DraftState>;
+    seed?: Partial<DraftState> | null;
   } | null>(null);
   const openForEdit = (environmentId: EnvironmentId, task: ScheduledTask) => {
     setEditor({ environmentId, task });
@@ -459,13 +467,22 @@ export function ScheduledTasksSettings(target: {
     setOpenedLinkTaskId(target.taskId);
     if (editor === null) setEditor({ environmentId: linkedEnvironmentId, task: linkedTask });
   }
+  // Fork: the Bots panel's "Schedule a message" link opens a new task bound to the room, once (bots/roomSchedule.ts).
+  const roomSeed = roomScheduleDraft(target);
+  const roomLink = roomSeed === null ? undefined : `${roomSeed.threadId}\n${roomSeed.prompt}`;
+  const [openedRoomLink, setOpenedRoomLink] = useState<string | undefined>();
+  if (roomSeed !== null && linkedEnvironmentId !== undefined && openedRoomLink !== roomLink) {
+    setOpenedRoomLink(roomLink);
+    if (editor === null)
+      setEditor({ environmentId: linkedEnvironmentId, task: null, seed: roomSeed });
+  }
   const navigate = useNavigate({ from: "/settings/scheduled-tasks" });
   const closeEditor = () => {
     setEditor(null);
-    if (target.taskId === undefined) return;
+    if (target.taskId === undefined && roomSeed === null) return;
     void navigate({
       to: "/settings/scheduled-tasks",
-      search: ({ taskId: _closed, ...rest }) => rest,
+      search: ({ taskId: _closed, ...rest }) => withoutRoomSchedule(rest),
       replace: true,
     });
   };
@@ -552,6 +569,7 @@ export function ScheduledTasksSettings(target: {
           initialEnvironmentId={editor.environmentId}
           task={editor.task}
           template={editor.template}
+          seed={editor.seed ?? null}
           onClose={closeEditor}
         />
       ) : null}
@@ -1403,11 +1421,13 @@ function ScheduledTaskEditorDialog({
   initialEnvironmentId,
   task,
   template,
+  seed,
   onClose,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
   readonly template?: Partial<DraftState> | undefined;
+  readonly seed: Partial<DraftState> | null;
   readonly onClose: () => void;
 }) {
   const [saving, setSaving] = useState(false);
@@ -1426,6 +1446,7 @@ function ScheduledTaskEditorDialog({
           initialEnvironmentId={initialEnvironmentId}
           task={task}
           template={template}
+          seed={seed}
           saving={saving}
           onSavingChange={setSaving}
           onClose={onClose}
@@ -1599,6 +1620,7 @@ function ScheduledTaskEditorForm({
   initialEnvironmentId,
   task,
   template,
+  seed,
   saving,
   onSavingChange: setSaving,
   onClose,
@@ -1606,6 +1628,7 @@ function ScheduledTaskEditorForm({
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
   readonly template?: Partial<DraftState> | undefined;
+  readonly seed: Partial<DraftState> | null;
   readonly saving: boolean;
   readonly onSavingChange: (saving: boolean) => void;
   readonly onClose: () => void;
@@ -1657,6 +1680,7 @@ function ScheduledTaskEditorForm({
           ...EMPTY_DRAFT,
           ...template,
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
+          ...seed,
         },
   );
   // Pinned first. The chosen project stays listed after it is archived.

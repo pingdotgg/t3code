@@ -255,6 +255,7 @@ import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { isLimitedAgentRefusal, keptWall, limitedSwitchRefusal } from "../fork/botTools.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -1945,6 +1946,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           organization: managedPolicy.organization,
           maxRuntimeMode: managedPolicy.limits.maxRuntimeMode,
         };
+
+  // Fork: a walled thread's work goes only to an agent that holds its wall, refused as the command is made, never on
+  // replay (apps/server/src/fork/botTools.ts).
+  const refuseLimitedSwitch = Effect.fn("Orchestrator.refuseLimitedSwitch")(function* (
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+    toolOverrides: Parameters<typeof limitedSwitchRefusal>[0],
+    instanceId: ProviderInstanceId,
+  ) {
+    const cause = yield* limitedSwitchRefusal(
+      toolOverrides,
+      instanceId,
+      providerAdapters.get(instanceId).pipe(Effect.map((adapter) => String(adapter.driver))),
+      serverSettings.getSettings,
+    );
+    if (cause !== null)
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+  });
 
   /** The driver when this provider runs `/goal` natively, else undefined. */
   const goalDriverFor = Effect.fn("Orchestrator.goalDriverFor")(function* (
@@ -4550,6 +4572,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
       });
     }
+    yield* refuseLimitedSwitch(command, command.toolOverrides, command.modelSelection.instanceId);
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
@@ -4973,6 +4996,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is deleted.`,
       });
     }
+    if (command.type === "thread.model-selection.set" || command.type === "provider.switch")
+      yield* refuseLimitedSwitch(command, thread.toolOverrides, command.modelSelection.instanceId);
+    if (command.type === "thread.tool-overrides.set")
+      yield* refuseLimitedSwitch(
+        command,
+        keptWall(thread.toolOverrides, command.toolOverrides),
+        thread.modelSelection.instanceId,
+      );
     if (
       command.type === "thread.pull-request.watch" &&
       command.watching &&
@@ -5377,7 +5408,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
     const toolOverridesChanged =
       command.type === "thread.tool-overrides.set" &&
-      !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides);
+      // Fork: compared as stored, so switches that leave a wall as it was change nothing.
+      !threadToolOverridesEqual(
+        keptWall(thread.toolOverrides, command.toolOverrides),
+        thread.toolOverrides,
+      );
     const needsProviderState =
       toolOverridesChanged ||
       command.type === "thread.runtime-mode.set" ||
@@ -5777,7 +5812,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.tool-overrides.set":
-          return { ...thread, toolOverrides: command.toolOverrides };
+          // Fork: a walled thread keeps its wall (apps/server/src/fork/botTools.ts).
+          return {
+            ...thread,
+            toolOverrides: keptWall(thread.toolOverrides, command.toolOverrides),
+          };
         case "thread.group.set":
           return groupSnoozedUntil === null
             ? { ...thread, group: command.group }
@@ -8206,6 +8245,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    if (command.modelSelection !== undefined)
+      yield* refuseLimitedSwitch(
+        command,
+        projection.thread.toolOverrides,
+        command.modelSelection.instanceId,
+      );
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
@@ -14094,6 +14139,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const modelSelection = command.modelSelection ?? queuedRunModelSelection(projection, queuedRun);
+    if (command.modelSelection !== undefined)
+      yield* refuseLimitedSwitch(
+        command,
+        projection.thread.toolOverrides,
+        modelSelection.instanceId,
+      );
     yield* ensureGoalCommandSupported(
       command,
       { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },
@@ -18810,7 +18861,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-            cause._tag === "OrchestratorSteerBlockedByQuestionError"
+            cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
+            // Fork: so does a wall's, on settings (apps/server/src/fork/botTools.ts).
+            isLimitedAgentRefusal(cause)
           ) {
             return yield* cause;
           }

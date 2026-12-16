@@ -43,6 +43,7 @@ import * as RpcTest from "effect/rpc/RpcTest";
 
 import { dayOf, projectTag } from "../../../../fork/workflows/lib/bot.mjs";
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
+import { ClaudeManagedMcpConfig } from "../fork/claudeMcpWall.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -65,6 +66,7 @@ import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as WorkflowThreads from "../workflows/WorkflowThreads.ts";
 import * as BotsService from "./BotsService.ts";
+import * as BotMemory from "../fork/botMemory.ts";
 import * as KeeperlessRoomGuard from "./keeperlessRoomGuard.ts";
 
 const PROJECT_A = "/tmp/bots-service-project-a";
@@ -473,7 +475,7 @@ describe("BotsService", () => {
   );
 
   it.effect(
-    "bots.set refuses a tool server the project doesn't have, or has off, and keeps one it does",
+    "bots.set refuses a tool server the project doesn't have, or has off, and keeps one it does, on Claude Code too",
     () =>
       Effect.gen(function* () {
         const { fullLayer } = yield* setup({
@@ -481,15 +483,56 @@ describe("BotsService", () => {
             github: { enabled: true, transport: { type: "stdio", command: "github-mcp" } },
             mail: { enabled: false, transport: { type: "stdio", command: "mail-mcp" } },
           } as never,
+          providers: [
+            {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              displayName: "Claude Code",
+              enabled: true,
+              installed: true,
+              status: "ready",
+              models: [{ slug: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" }],
+            } as never,
+            {
+              driver: ProviderDriverKind.make("acpRegistry"),
+              instanceId: ProviderInstanceId.make("my-inv"),
+              displayName: "Invincible-Agent",
+              enabled: true,
+              installed: true,
+              status: "ready",
+              models: [{ slug: "m1", name: "M1" }],
+            } as never,
+          ],
+          providerInstances: {
+            [ProviderInstanceId.make("my-inv")]: {
+              driver: ProviderDriverKind.make("acpRegistry"),
+              config: { agentId: "invincible-agent" },
+            },
+          },
         });
         yield* Effect.gen(function* () {
           const bots = yield* BotsService.BotsService;
-          const record = (mcp: ReadonlyArray<string>) => ({
+          const record = (mcp: ReadonlyArray<string>, instanceId = "my-inv", model = "m1") => ({
             project: PROJECT_A,
-            agent: { instanceId: "claudeAgent", model: "claude-sonnet-4-5", ceiling: true },
+            agent: { instanceId, model, ceiling: true },
             instructions: "Keep the docs right.",
             tools: { mcp },
           });
+          // Claude Code holds the wall too: strict MCP config and a hook that denies servers T3 didn't pass.
+          const onClaude = {
+            name: "docs",
+            record: record(["github"], "claudeAgent", "claude-sonnet-4-5"),
+          };
+          const claude = yield* bots
+            .set(onClaude)
+            .pipe(Effect.provideService(ClaudeManagedMcpConfig, () => false));
+          assert.deepStrictEqual(claude.bot.tools, { mcp: ["github"] });
+          // But not on a host whose administrator-managed MCP config forbids the strict config the wall needs.
+          const managed = yield* Effect.flip(
+            bots.set(onClaude).pipe(Effect.provideService(ClaudeManagedMcpConfig, () => true)),
+          );
+          assert.include(managed.message, "tools can't be enforced");
+          assert.include(managed.message, "managed-mcp.json");
           const unknown = yield* Effect.flip(bots.set({ name: "docs", record: record(["drive"]) }));
           assert.include(unknown.message, "drive");
           const off = yield* Effect.flip(bots.set({ name: "docs", record: record(["mail"]) }));
@@ -498,6 +541,122 @@ describe("BotsService", () => {
           assert.deepStrictEqual(saved.bot.tools, { mcp: ["github"] });
           const listed = yield* bots.list({ project: PROJECT_A });
           assert.deepStrictEqual(listed.bots[0]?.record?.tools, { mcp: ["github"] });
+        }).pipe(Effect.provide(fullLayer));
+      }),
+  );
+
+  it.effect(
+    "bots.set keeps a record's machine pin and runsOn, and a record without them stays auto",
+    () =>
+      Effect.gen(function* () {
+        const { fullLayer } = yield* setup({
+          providers: [
+            {
+              driver: ProviderDriverKind.make("acpRegistry"),
+              instanceId: ProviderInstanceId.make("my-inv"),
+              displayName: "Invincible-Agent",
+              enabled: true,
+              installed: true,
+              status: "ready",
+              models: [{ slug: "m1", name: "M1" }],
+            } as never,
+          ],
+          providerInstances: {
+            [ProviderInstanceId.make("my-inv")]: {
+              driver: ProviderDriverKind.make("acpRegistry"),
+              config: { agentId: "invincible-agent" },
+            },
+          },
+        });
+        yield* Effect.gen(function* () {
+          const bots = yield* BotsService.BotsService;
+          const record = {
+            project: PROJECT_A,
+            agent: { instanceId: "my-inv", model: "m1", ceiling: true },
+            instructions: "Keep the docs right.",
+          };
+          const pinned = yield* bots.set({
+            name: "docs",
+            record: { ...record, machine: "environment-mac", runsOn: "macos" },
+          });
+          assert.include(pinned.bot, { machine: "environment-mac", runsOn: "macos" });
+          const listed = yield* bots.list({ project: PROJECT_A });
+          assert.include(listed.bots[0]?.record, { machine: "environment-mac", runsOn: "macos" });
+          // A pull request pinned to a linked machine names it in pushFrom, whose accounts push it: kept when it does.
+          const unacknowledged = yield* Effect.flip(
+            bots.set({
+              name: "docs",
+              record: { ...record, deliver: "pr", machine: "environment-mac" },
+            }),
+          );
+          assert.include(unacknowledged.message, '"pushFrom": "environment-mac"');
+          const acknowledged = yield* bots.set({
+            name: "docs",
+            record: {
+              ...record,
+              deliver: "pr",
+              machine: "environment-mac",
+              pushFrom: "environment-mac",
+            },
+          });
+          assert.include(acknowledged.bot, { pushFrom: "environment-mac" });
+          // Saved again without them, it's back to auto on any platform.
+          const auto = yield* bots.set({ name: "docs", record });
+          assert.notProperty(auto.bot, "machine");
+          assert.notProperty(auto.bot, "runsOn");
+        }).pipe(Effect.provide(fullLayer));
+      }),
+  );
+
+  it.effect(
+    "bots.set refuses an edit made from a revision the bot has moved past, and one with no revision still saves",
+    () =>
+      Effect.gen(function* () {
+        const { fullLayer } = yield* setup();
+        yield* Effect.gen(function* () {
+          const bots = yield* BotsService.BotsService;
+          const record = (instructions: string) => ({
+            project: PROJECT_A,
+            agent: { instanceId: "claudeAgent", model: "claude-sonnet-4-5", ceiling: true },
+            instructions,
+          });
+          const revision = (listed: {
+            readonly bots: ReadonlyArray<{ readonly revision?: string | undefined }>;
+          }) => listed.bots[0]?.revision;
+          yield* bots.set({ name: "docs", record: record("First.") });
+          const opened = revision(yield* bots.list({ project: PROJECT_A }));
+          assert.isString(opened);
+
+          // Someone else saves first; the edit opened before it is refused, and theirs stays.
+          yield* bots.set({ name: "docs", record: record("Theirs."), expectedRevision: opened });
+          const stale = yield* Effect.flip(
+            bots.set({ name: "docs", record: record("Mine."), expectedRevision: opened }),
+          );
+          assert.include(stale.message, "changed since you opened it");
+          assert.strictEqual(stale.stale, true);
+          const after = yield* bots.list({ project: PROJECT_A });
+          assert.strictEqual(after.bots[0]?.record?.instructions, "Theirs.");
+          assert.notStrictEqual(revision(after), opened);
+
+          // A client that sends no revision (an older one) saves as before.
+          yield* bots.set({ name: "docs", record: record("Older client.") });
+          // A bot deleted since it was opened is refused too, rather than recreated.
+          const beforeDelete = revision(yield* bots.list({ project: PROJECT_A }));
+          yield* bots.delete({ project: PROJECT_A, name: "docs" });
+          const gone = yield* Effect.flip(
+            bots.set({ name: "docs", record: record("Mine."), expectedRevision: beforeDelete }),
+          );
+          assert.strictEqual(gone.stale, true);
+
+          // Recreated with the very same settings, it's still another bot: the old editor's revision doesn't fit it.
+          yield* bots.set({ name: "docs", record: record("Older client.") });
+          const recreated = revision(yield* bots.list({ project: PROJECT_A }));
+          assert.notStrictEqual(recreated, beforeDelete);
+          const otherBot = yield* Effect.flip(
+            bots.set({ name: "docs", record: record("Mine."), expectedRevision: beforeDelete }),
+          );
+          assert.strictEqual(otherBot.stale, true);
+          yield* bots.set({ name: "docs", record: record("Mine."), expectedRevision: recreated });
         }).pipe(Effect.provide(fullLayer));
       }),
   );
@@ -2069,8 +2228,8 @@ describe("BotsService", () => {
               (${"bots/docs/memory"}, ${"{not-valid-json"}, ${"2026-12-09T00:00:00.000Z"}),
               (${"bots/docs/threads/old-run"}, ${"{not-valid-json"}, ${"2026-12-09T00:00:00.000Z"})
           `;
-          // SQL filtering (CodeRabbit r4866338819): bots.list reads the bot record and today's spend, bots.send the
-          // record alone; neither reads past spend, memory or thread rows, which the database must filter out.
+          // SQL filtering (CodeRabbit r4866338819): bots.list reads the bot record, its generation (for its revision) and
+          // today's spend, bots.send the record alone; neither reads past spend, memory or thread rows.
           yield* sql`
             INSERT INTO workflow_store (key, value_json, updated_at)
             VALUES (${`bots/docs/spent/${listed.day}`}, ${JSON.stringify({ pricedUsd: 0.1, unpriced: false, runs: [] })}, ${"2026-12-10T00:00:00.000Z"})
@@ -2079,7 +2238,7 @@ describe("BotsService", () => {
           yield* bots.list({ project: PROJECT_A });
           assert.deepStrictEqual(
             sqlRowKeys.filter((key) => key.startsWith("bots/")),
-            ["bots/docs", `bots/docs/spent/${listed.day}`],
+            ["bots/docs", "bots/docs/generation", `bots/docs/spent/${listed.day}`],
           );
           sqlRowKeys.length = 0;
           yield* bots.send({ project: PROJECT_A, text: "@docs hi" });
@@ -2163,3 +2322,51 @@ describe("BotsService", () => {
       }).pipe(Effect.scoped),
   );
 });
+
+it.effect(
+  "the owner's memory through Bots: listed with the cap and the switch, edited, deleted, all deleted",
+  () =>
+    Effect.gen(function* () {
+      const { fullLayer } = yield* setup();
+      yield* Effect.gen(function* () {
+        const bots = yield* BotsService.BotsService;
+        const { keys } = yield* BotMemory.record([
+          {
+            kind: "seen",
+            bot: "docs",
+            project: PROJECT_A,
+            run: "run-1",
+            sources: ["gmail"],
+            text: "Standup moved to 9:30.",
+          },
+          {
+            kind: "fact",
+            bot: "docs",
+            project: PROJECT_A,
+            run: "run-1",
+            sources: [],
+            text: "Ana runs ops.",
+          },
+        ]);
+        const listed = yield* bots.memoryList({});
+        assert.deepInclude(listed, { total: 2, cap: BotMemory.CAP, recording: true });
+        assert.strictEqual(listed.items.length, 2);
+        const edited = yield* bots.memoryUpdate({ key: keys[0]!, text: "Standup moved to 10." });
+        assert.strictEqual(edited.item.text, "Standup moved to 10.");
+        const secret = yield* Effect.flip(
+          bots.memoryUpdate({ key: keys[0]!, text: "ghp_abcdefghijklmnopqrstuvwxyz0123456789" }),
+        );
+        assert.strictEqual(secret._tag, "BotsRequestError");
+        assert.include(secret.message, "secret");
+        assert.include(yield* bots.memoryDelete({ key: keys[1]! }), { removed: true });
+        assert.deepInclude(yield* bots.memorySetRecording({ enabled: false }), {
+          recording: false,
+        });
+        assert.isFalse((yield* bots.memoryList({})).recording);
+        assert.deepInclude(yield* bots.memoryDeleteAll({ confirm: "delete all memory" }), {
+          items: 1,
+        });
+        assert.strictEqual((yield* bots.memoryList({})).total, 0);
+      }).pipe(Effect.provide(fullLayer));
+    }),
+);

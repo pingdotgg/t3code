@@ -27,6 +27,10 @@ import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStor
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageService from "../usage/UsageService.ts";
+import { ClaudeManagedMcpConfig } from "../fork/claudeMcpWall.ts";
+import type * as BotMemory from "../fork/botMemory.ts";
+import type * as BotSeen from "../fork/botSeen.ts";
+import type * as PlacementMachines from "../fork/placementMachines.ts";
 
 export const ThreadUsage = Schema.Struct({
   turns: Schema.Number,
@@ -63,6 +67,8 @@ export interface WorkflowThreadPostInput {
 export interface WorkflowProviderInfo {
   readonly driver: string;
   readonly acpAgentId: string | null;
+  /** Whether this server's host has administrator-managed Claude MCP config (`ClaudeManagedMcpConfig`). */
+  readonly managedMcpConfig?: boolean;
 }
 
 export class WorkflowThreads extends Context.Service<
@@ -80,10 +86,73 @@ export class WorkflowThreads extends Context.Service<
     readonly provider: (
       instanceId: string,
     ) => Effect.Effect<WorkflowProviderInfo | null, WorkflowThreadError>;
+    /** Here and each linked machine, as a bot's placement reads them (`fork/placementMachines.ts`). */
+    readonly machines?: (input: {
+      readonly project: string;
+      readonly instanceId: string;
+    }) => Effect.Effect<ReadonlyArray<PlacementMachines.Candidate>, WorkflowThreadError>;
+    /** The owner's memory, as a bot's run records into it and recalls from it (`fork/botMemory.ts`). */
+    readonly memory?: {
+      readonly record: (
+        items: ReadonlyArray<BotMemory.NewItem>,
+        /** What the task saw through MCP servers, read from its thread and recorded with the rest (`fork/botSeen.ts`). */
+        seen?: BotSeen.SeenRequest,
+      ) => Effect.Effect<
+        Effect.Success<ReturnType<typeof BotMemory.record>> & {
+          readonly seen: number;
+          readonly unseen: string | null;
+        },
+        WorkflowThreadError
+      >;
+      readonly recall: (
+        query: Parameters<typeof BotMemory.recall>[0],
+      ) => Effect.Effect<ReadonlyArray<BotMemory.Item>, WorkflowThreadError>;
+    };
   }
 >()("t3/workflows/WorkflowThreads") {}
 
 type Price = (model: string, totals: UsageTokenTotals) => Effect.Effect<number | null>;
+
+// Ended without completing. A completed turn did its work, so zero counts there mean lost counts, not no work.
+const ENDED_UNFINISHED: ReadonlySet<OrchestrationV2ProviderTurn["status"]> = new Set([
+  "failed",
+  "interrupted",
+  "cancelled",
+]);
+
+const NATIVE_THREAD = ":native-thread:";
+
+/** Whether the turn's provider thread never got a native session: its native id is still the `pending:` placeholder. */
+const nativeThreadPending = (providerThreadId: string) => {
+  const at = providerThreadId.lastIndexOf(NATIVE_THREAD);
+  if (at === -1) return false;
+  try {
+    return decodeURIComponent(providerThreadId.slice(at + NATIVE_THREAD.length)).startsWith(
+      "pending:",
+    );
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * A turn that failed or stopped before its native session began, with "partial" usage and every count 0 (an API that
+ * refused the key), did no model work: $0. Running, completed, uncounted, or on an established session: unknown.
+ */
+const endedWithoutModelWork = (
+  turn: Pick<OrchestrationV2ProviderTurn, "status" | "providerThreadId">,
+  reported: NonNullable<OrchestrationV2ProviderTurn["turnTokenUsage"]>,
+) =>
+  ENDED_UNFINISHED.has(turn.status) &&
+  nativeThreadPending(turn.providerThreadId) &&
+  // Counted, and none: a usage the provider couldn't read ("unavailable", or no counts) says nothing either way.
+  reported.usageStatus === "partial" &&
+  reported.inputTokens === 0 &&
+  reported.outputTokens === 0 &&
+  reported.otherUsage === undefined &&
+  [reported.cachedInputTokens, reported.cacheCreationTokens, reported.reasoningTokens].every(
+    (count) => (count ?? 0) === 0,
+  );
 
 /** The turns' tokens added up, each turn's priced by the model it reports. */
 export const sumUsage = Effect.fn("WorkflowThreads.sumUsage")(function* (
@@ -103,7 +172,12 @@ export const sumUsage = Effect.fn("WorkflowThreads.sumUsage")(function* (
   };
   for (const turn of turns) {
     const reported = turn.turnTokenUsage;
-    if (reported === undefined || reported.usageStatus !== "complete") usage.incompleteTurns += 1;
+    if (
+      reported === undefined ||
+      (reported.usageStatus !== "complete" && !endedWithoutModelWork(turn, reported))
+    ) {
+      usage.incompleteTurns += 1;
+    }
     // A local command's counters describe its result, not model work.
     if (reported === undefined || reported.localCommand === true) continue;
     const cached = reported.cachedInputTokens ?? 0;
@@ -355,7 +429,11 @@ export const make = Effect.gen(function* () {
           }
         }
       }
-      return { driver: match.driver, acpAgentId } satisfies WorkflowProviderInfo;
+      return {
+        driver: match.driver,
+        acpAgentId,
+        managedMcpConfig: (yield* ClaudeManagedMcpConfig)(),
+      } satisfies WorkflowProviderInfo;
     }),
   });
 });

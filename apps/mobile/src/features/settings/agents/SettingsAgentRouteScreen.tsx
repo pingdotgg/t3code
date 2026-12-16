@@ -1,4 +1,5 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import * as Clipboard from "expo-clipboard";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   AuthProvidersManageScope,
@@ -31,7 +32,9 @@ import {
   agentEnabled,
   agentName,
   agentRows,
+  agentSignInCommand,
   agentStatus,
+  agentUpdateCheck,
   agentVersion,
   isSameSavedAgent,
   planAgentRemoval,
@@ -130,6 +133,10 @@ function AgentSections({
   );
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, COMMAND_OPTIONS);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, COMMAND_OPTIONS);
+  const checkProviderUpdate = useAtomCommand(
+    serverEnvironment.checkProviderUpdate,
+    COMMAND_OPTIONS,
+  );
   const [asked, setAsked] = useState<boolean | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const busy = command.pending !== null;
@@ -144,6 +151,8 @@ function AgentSections({
     provider.versionAdvisory?.canInstallVersion === true &&
     !updating;
   const canUpdate = provider !== undefined && enabled && canUpdateEnvironmentProvider(provider);
+  // Looked up on the user's word, whatever the server's update-checks setting.
+  const canCheck = enabled && !canUpdate && !updating && agentUpdateCheck(provider).offered;
   // An agent the server updates itself runs another version than its release's (Invincible-Agent).
   const releaseVersion =
     provider !== undefined && enabled && provider.installed
@@ -151,6 +160,18 @@ function AgentSections({
       : undefined;
   // Missing, and the server can't fetch it itself: it is installed on the server by hand. The server doesn't probe an
   // agent that is turned off, so one reads as not installed then.
+  // Pi, Muse Code, Kiro and fx sign in only by a command on the server's own machine.
+  const signInCommand =
+    provider !== undefined &&
+    enabled &&
+    provider.installed &&
+    provider.auth.status !== "authenticated"
+      ? agentSignInCommand(
+          row.driver,
+          row.instance?.config,
+          environment.serverConfig.environment.platform.os,
+        )
+      : null;
   const installElsewhere =
     provider !== undefined && enabled && !provider.installed && !provider.setup?.canInstall;
 
@@ -189,6 +210,26 @@ function AgentSections({
       "refresh",
       () => refreshProviders({ environmentId, input: { instanceId: row.instanceId } }),
       () => setNotice(gt`Checked again.`),
+    );
+  }
+
+  function checkForUpdates() {
+    if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    setNotice(null);
+    void command.run(
+      "check",
+      () =>
+        checkProviderUpdate({
+          environmentId,
+          input: { provider: row.driver, instanceId: row.instanceId },
+        }),
+      ({ providers }) => {
+        const checked = providers.find((each) => each.instanceId === row.instanceId);
+        const found = agentUpdateCheck(checked);
+        if (found.found === "current") setNotice(gt`Up to date.`);
+        else if (found.found === "nothing")
+          setNotice(gt`Couldn't find the newest version. Try again later.`);
+      },
     );
   }
 
@@ -335,7 +376,26 @@ function AgentSections({
         />
       ) : null}
 
-      {canUpdate || canInstallRecommended || releaseVersion || installElsewhere ? (
+      {signInCommand ? (
+        <SettingsSection title={gt`Sign in`}>
+          <Text selectable className="p-4 text-sm text-foreground-muted">
+            {row.driver === "pi"
+              ? gt`On ${{ server }}, run ${{ command: signInCommand }}, then type /login.`
+              : gt`On ${{ server }}, run ${{ command: signInCommand }}.`}
+          </Text>
+          <View className="border-t border-border-subtle">
+            <ListActionRow
+              icon="doc.on.doc"
+              label={gt`Copy the command`}
+              onPress={() => {
+                void Clipboard.setStringAsync(signInCommand).then(() => setNotice(gt`Copied.`));
+              }}
+            />
+          </View>
+        </SettingsSection>
+      ) : null}
+
+      {canUpdate || canCheck || canInstallRecommended || releaseVersion || installElsewhere ? (
         <SettingsSection
           title={gt`Version`}
           footer={
@@ -354,8 +414,18 @@ function AgentSections({
               onPress={() => update()}
             />
           ) : null}
+          {canCheck ? (
+            <ListActionRow
+              icon="arrow.clockwise"
+              label={gt`Check for updates`}
+              description={gt`Looks up the newest version on ${{ server }}.`}
+              disabled={busy || !canManage}
+              loading={command.pending === "check"}
+              onPress={checkForUpdates}
+            />
+          ) : null}
           {canInstallRecommended && recommendedVersion ? (
-            <View className={canUpdate ? "border-t border-border-subtle" : undefined}>
+            <View className={canUpdate || canCheck ? "border-t border-border-subtle" : undefined}>
               <ListActionRow
                 icon="arrow.down.circle"
                 label={gt`Install ${{ version: recommendedVersion }}`}
@@ -368,7 +438,9 @@ function AgentSections({
           {releaseVersion ? (
             <View
               className={
-                canUpdate || canInstallRecommended ? "border-t border-border-subtle" : undefined
+                canUpdate || canCheck || canInstallRecommended
+                  ? "border-t border-border-subtle"
+                  : undefined
               }
             >
               <ListActionRow

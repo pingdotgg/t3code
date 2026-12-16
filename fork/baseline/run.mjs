@@ -231,6 +231,7 @@ const REFERENCE_AUTHOR = {
  */
 export function referenceOf(source, task) {
   let head = task.parent;
+  const steps = [];
   for (const { pr, merge } of task.prs) {
     const merged = git(source, [
       "merge-tree",
@@ -253,13 +254,79 @@ export function referenceOf(source, task) {
         `the reference's #${pr}`,
       ).stdout,
     ).trim();
+    steps.push({ pr, commit: head });
   }
   const tree = String(
     must(git(source, ["rev-parse", `${head}^{tree}`]), "the reference's tree").stdout,
   ).trim();
   if (task.reference !== undefined && task.reference !== tree)
     throw new Error(`the reference's tree is ${tree}, not the manifest's ${task.reference}`);
-  return { commit: head, tree };
+  return { commit: head, tree, steps };
+}
+
+/**
+ * A window's steps (ADR-team-benchmark.md): the hidden check once at each step of `referenceOf`'s chain. `without`: the
+ * source PRs whose change makes none of `failToPass` pass; `rideAlong`: tests only a ride-along makes pass, which the
+ * check leaves out. `known` holds results already run, by commit.
+ */
+export function windowSteps(source, task, reference, failToPass, options) {
+  const { node, packages, wall, index, known = new Map(), flaky = [] } = options;
+  // Each PR is judged by its own versions of the window's test files (ADR amendment 1): a later version can import what
+  // a later PR adds, and an ES module that can't load fails as one test, whatever the earlier PR's change did.
+  const results = new Map(
+    [...known].map(([commit, found]) => [`${commit} ${reference.commit}`, found]),
+  );
+  const at = (commit, filesAt, files) => {
+    const key = `${commit} ${filesAt}`;
+    if (!results.has(key)) {
+      const view = { ...task, merge: filesAt, tests: { ...task.tests, files } };
+      const patch =
+        commit === task.parent
+          ? Buffer.alloc(0)
+          : must(git(source, ["diff", "--binary", "--no-renames", task.parent, commit]), "a step")
+              .stdout;
+      const checked = runCheck(source, view, checkTree(source, view, patch, index), {
+        node,
+        packages,
+        wall,
+      });
+      if (checked.results === null)
+        throw new Error(
+          `at a step (${commit}), the check couldn't judge (exit ${checked.code}: ${checked.said})`,
+        );
+      if (checked.ended !== null)
+        throw new Error(
+          `at a step (${commit}), the check couldn't judge (node ended: ${checked.ended})`,
+        );
+      results.set(key, checked.results);
+    }
+    return results.get(key);
+  };
+  const commits = [task.parent, ...reference.steps.map((step) => step.commit)];
+  const without = [];
+  const bySource = new Set();
+  const byRideAlong = new Set();
+  for (const [k, one] of task.prs.entries()) {
+    const filesAt = commits[k + 1];
+    // The window's test files as this PR left them: one a later PR adds isn't this PR's.
+    const files = task.tests.files.filter(
+      (file) => git(source, ["cat-file", "-e", `${filesAt}:${file}`]).code === 0,
+    );
+    const ran = testFilesToRun(files).length > 0;
+    const before = ran ? at(commits[k], filesAt, files) : new Map();
+    const after = ran ? at(filesAt, filesAt, files) : new Map();
+    const fixed = [...after.keys()].filter(
+      (id) => !flaky.includes(id) && before.get(id) !== "pass" && after.get(id) === "pass",
+    );
+    for (const id of fixed) (one.rideAlong === true ? byRideAlong : bySource).add(id);
+    if (one.rideAlong !== true && fixed.length === 0) without.push(one.pr);
+  }
+  return {
+    without,
+    rideAlong: [...byRideAlong]
+      .filter((id) => failToPass.includes(id) && !bySource.has(id))
+      .toSorted(),
+  };
 }
 
 /** The lines a change adds outside its tests, `from` to `to`: what a statement mustn't hold (lib.mjs codeLeaks). */
@@ -634,6 +701,11 @@ export function ranPastLimit(said) {
   return /^check: the tests ran past \d+ s;/mu.test(said);
 }
 
+/** How node ended where check.py saw it cut short ("signal SIGKILL", "exit 7"), or null for a run it finished. */
+export function nodeEnded(said) {
+  return /^check: node ended: (.+)$/mu.exec(said)?.[1] ?? null;
+}
+
 export function runCheck(source, task, tree, { node, packages, wall }) {
   const command = [
     ...wall,
@@ -654,9 +726,11 @@ export function runCheck(source, task, tree, { node, packages, wall }) {
     tree,
   ]);
   const text = result.code === 0 ? framed(result.stdout) : null;
+  const said = result.stderr.trim().slice(-2000);
   return {
     results: text === null ? null : parseResults(text),
-    said: result.stderr.trim().slice(-2000),
+    ended: nodeEnded(said),
+    said,
     code: result.code,
     minutes: (Date.now() - started) / 60_000,
   };
@@ -3501,6 +3575,10 @@ async function validate(out, options) {
             throw new Error(
               `at the ${name}, the check couldn't judge (run ${pass} of ${times}, exit ${checked.code}: ${checked.said})`,
             );
+          if (checked.ended !== null)
+            throw new Error(
+              `at the ${name}, the check couldn't judge (run ${pass} of ${times}, node ended: ${checked.ended})`,
+            );
           // A group's run cut at the limit reported part of its tests: the group leaves the set, its lists untold.
           if (reference !== null && ranPastLimit(checked.said))
             throw new Error(
@@ -3532,6 +3610,36 @@ async function validate(out, options) {
       runs.merge.map((checked) => checked.results),
       { group: reference !== null },
     );
+    // A window's every source pull request makes one of its tests pass, step by step; a window that fails leaves the set.
+    if (reference !== null && task.window === true) {
+      try {
+        const source = sourceOf(WORK, task.repo);
+        const view = { ...task, merge: reference.commit };
+        const { without, rideAlong } = windowSteps(source, task, reference, lists.failToPass, {
+          node: options.node,
+          packages: packagesFor(WORK, source, view, options.node),
+          wall: WALL,
+          index: NodePath.join(out, `${task.id}.index`),
+          known: new Map([
+            [task.parent, runs.parent[0].results],
+            [reference.commit, runs.merge[0].results],
+          ]),
+          flaky: lists.flaky,
+        });
+        if (without.length > 0)
+          throw new Error(
+            `${without.map((pr) => `#${pr}`).join(", ")}: its change makes none of its own versions of the window's tests pass`,
+          );
+        // A ride-along's own tests are kept apart: the statement doesn't ask for its work.
+        lists.failToPass = lists.failToPass.filter((id) => !rideAlong.includes(id));
+        lists.rideAlong = rideAlong;
+      } catch (error) {
+        found[task.id] = { error: String(error.message ?? error).slice(0, 2000) };
+        console.log(`${task.id}: NOT VALIDATED: ${found[task.id].error.slice(0, 300)}`);
+        write(NodePath.join(out, "validate.json"), found);
+        continue;
+      }
+    }
     found[task.id] = reference === null ? lists : { ...lists, reference: reference.tree };
     write(NodePath.join(out, "validate.json"), found);
     const hold =
@@ -3902,6 +4010,8 @@ async function run(out, options) {
             wall: WALL,
           });
           record.checkMinutes = checked.minutes;
+          // Node cut short: its missing tests fail the verdict, as for every arm; how it ended is on record.
+          record.checkEnded = checked.ended;
           // A check that reported no test failed itself, not the agent: the task errs, apart from every count.
           const judged = verdictOf(task, checked.results);
           if (judged === null)
@@ -4084,6 +4194,9 @@ function report(out) {
   const flagged = records.flatMap((record) =>
     (record.flags ?? []).map((why) => `- ${record.id}: its patch ${why} (${record.id}.patch)`),
   );
+  const cutShort = records
+    .filter((record) => typeof record.checkEnded === "string")
+    .map((record) => `- ${record.id}: node ended: ${record.checkEnded}`);
   const stopped = NodeFS.existsSync(NodePath.join(out, "stopped.txt"))
     ? NodeFS.readFileSync(NodePath.join(out, "stopped.txt"), "utf8").trim()
     : null;
@@ -4141,6 +4254,10 @@ function report(out) {
     "## Patches for a person to look at",
     "",
     ...(flagged.length > 0 ? flagged : ["- none"]),
+    "",
+    "## Hidden checks node didn't finish",
+    "",
+    ...(cutShort.length > 0 ? cutShort : ["- none"]),
     "",
     // A team batch's runs each had a zone of their own: the zone's snapshot is none of theirs, and metrics.py isn't run.
     ...(teamBatch
