@@ -64,7 +64,7 @@ export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_bat
         return;
       }
       const result = yield* provider
-        .release({
+        .releaseWithOutcome({
           userId,
           environmentId,
           expectedTunnelId: tunnelId,
@@ -86,7 +86,8 @@ export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_bat
         return;
       }
       message.ack();
-      if (!result.success) {
+      // A tunnel queued twice, or removed by an unlink first, is already gone: not a deletion.
+      if (result.success !== "deleted") {
         skipped += 1;
         return;
       }

@@ -504,7 +504,7 @@ export const layer = Api.make(
         maxRetries: 5,
         maxWaitTime: "5 seconds",
         retryDelay: "60 seconds",
-        deadLetterQueue: tunnelReleaseDeadLetterQueue.queueName as unknown as string,
+        deadLetterQueue: tunnelReleaseDeadLetterQueue,
       },
       (stream) =>
         ManagedEndpointReleaseQueue.processBatch(stream).pipe(Effect.provide(layerRuntime)),
