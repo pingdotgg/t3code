@@ -3431,7 +3431,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       readonly text: string;
       readonly status?: "rolled_back";
       /** A file edit the run attempted, as the provider adapter reports it. */
-      readonly edit?: "completed" | "failed";
+      readonly edit?: { readonly file: string; readonly status: "completed" | "failed" };
       /** What the run's turn-end checkpoint found changed; absent when none was captured. */
       readonly checkpointFiles?: ReadonlyArray<string>;
     }>;
@@ -3468,6 +3468,25 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         settledAt: null,
         lastVisitedAt: null,
         deletedAt: null,
+      },
+    });
+    yield* store.apply({
+      id: EventId.make(`event:${threadId}:scope`),
+      type: "checkpoint-scope.created",
+      threadId,
+      occurredAt: createdAt,
+      payload: {
+        id: CheckpointScopeId.make(`scope:${threadId}`),
+        threadId,
+        runId: null,
+        nodeId: NodeId.make(`node:${threadId}:scope`),
+        parentScopeId: null,
+        providerThreadId: null,
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd: input.worktreePath,
+        createdAt,
       },
     });
     for (const [index, spec] of input.runs.entries()) {
@@ -3545,13 +3564,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             nativeItemRef: null,
             parentItemId: null,
             ordinal: input.runs.length + ordinal,
-            status: spec.edit,
+            status: spec.edit.status,
             title: null,
             startedAt: createdAt,
             completedAt: createdAt,
             updatedAt: createdAt,
             type: "file_change",
-            fileName: "thread-model.txt",
+            fileName: spec.edit.file,
           },
         });
       }
@@ -3668,34 +3687,23 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("Create PR tells the commit writer which runs changed files", () =>
+  it.effect("each commit names only the runs that changed the files in it", () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("thread:commit-producers");
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/commit-producers"]);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "pnpm-lock.yaml"), "lockfileVersion: 9\n");
-      const trailer = "Co-authored-by: Codex <noreply@openai.com>";
-      let commitPrompt = "";
+      const write = (file: string) => {
+        NodeFS.mkdirSync(NodePath.dirname(NodePath.join(repoDir, file)), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(repoDir, file), `${file}\n`);
+      };
+      const prompts: Array<string> = [];
       const writer = fromRunner("test", (request) => {
-        if (request.operation !== "generateCommitMessage") {
-          return decodeJsonReply(request, "test", '{"title":"Lockfile","body":"Body"}');
-        }
-        commitPrompt = request.prompt;
-        return decodeJsonReply(
-          request,
-          "test",
-          JSON.stringify({ subject: "Regenerate lockfile", body: trailer }),
-        );
+        prompts.push(request.prompt);
+        return decodeJsonReply(request, "test", '{"subject":"Change files","body":""}');
       });
       const claude = (model: string) => ({ instanceId: claudeWorkProvider.instanceId, model });
       const { manager } = yield* makeManager({
-        textGeneration: {
-          generateCommitMessage: writer.generateCommitMessage,
-          generatePrContent: writer.generatePrContent,
-        },
+        textGeneration: { generateCommitMessage: writer.generateCommitMessage },
         providers: [claudeWorkProvider],
         seed: seedPrThread({
           threadId,
@@ -3703,9 +3711,15 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           runs: [
             {
               modelSelection: claude("claude-opus-5-5"),
-              text: "Write the file",
+              text: "Add a.ts",
+              edit: { file: "src/a.ts", status: "completed" },
+              checkpointFiles: ["src/a.ts"],
+            },
+            {
+              modelSelection: claude("claude-haiku-5-5"),
+              text: "Write b.ts",
               // The user declined the write; the checkpoint settled with nothing changed.
-              edit: "failed",
+              edit: { file: "src/b.ts", status: "failed" },
               checkpointFiles: [],
             },
             {
@@ -3716,31 +3730,38 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             },
             {
               modelSelection: claude("claude-sonnet-5-5"),
-              text: "Fix the header",
+              text: "Write b.ts after all",
               // Still running: an edit completed and no checkpoint exists yet.
-              edit: "completed",
+              edit: { file: NodePath.join(repoDir, "src", "b.ts"), status: "completed" },
             },
-            { modelSelection: claude("claude-haiku-5-5"), text: "What changed?" },
           ],
         }),
       });
+      const commit = (filePaths?: ReadonlyArray<string>) =>
+        manager.runStackedAction({
+          actionId: "test-action-id",
+          cwd: repoDir,
+          action: "commit",
+          threadId,
+          ...(filePaths ? { filePaths: [...filePaths] } : {}),
+        });
+      const producers = (prompt: string | undefined) =>
+        (prompt ?? "").match(/^- model .*$/gm) ?? [];
 
-      yield* manager.runStackedAction({
-        actionId: "test-action-id",
-        cwd: repoDir,
-        action: "commit_push_pr",
-        threadId,
-      });
+      write("src/a.ts");
+      write("src/b.ts");
+      write("pnpm-lock.yaml");
+      yield* commit(["src/a.ts"]);
+      yield* commit();
+      write("README.md");
+      yield* commit();
 
-      expect(commitPrompt).toContain('- model "gpt-6-luna", harness Codex\n');
-      expect(commitPrompt).toContain('- model "claude-sonnet-5-5", harness Claude\n');
-      expect(commitPrompt).toContain(`  ${trailer}\n`);
-      expect(commitPrompt).toContain("  Co-authored-by: Claude <noreply@anthropic.com>\n");
-      expect(commitPrompt).not.toContain("claude-opus-5-5");
-      expect(commitPrompt).not.toContain("claude-haiku-5-5");
-      expect((yield* runGit(repoDir, ["log", "-1", "--format=%(trailers)"])).stdout.trim()).toBe(
-        trailer,
-      );
+      expect(prompts.map(producers)).toEqual([
+        ['- model "claude-opus-5-5", harness Claude'],
+        ['- model "gpt-6-luna", harness Codex', '- model "claude-sonnet-5-5", harness Claude'],
+        [],
+      ]);
+      expect(prompts.join("\n")).not.toContain("Co-authored-by");
     }),
   );
 

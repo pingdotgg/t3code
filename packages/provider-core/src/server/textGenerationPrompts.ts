@@ -30,8 +30,6 @@ export interface CommitMessagePromptInput {
 export interface ChangeProducer {
   readonly model: string;
   readonly harness?: string | undefined;
-  /** The `Name <email>` this harness signs its own commits with, when it has one. */
-  readonly coAuthor?: string | undefined;
 }
 
 function implementationMetadata(producedBy: ReadonlyArray<ChangeProducer>): ReadonlyArray<string> {
@@ -50,7 +48,6 @@ function implementationMetadata(producedBy: ReadonlyArray<ChangeProducer>): Read
 export function buildCommitMessagePrompt(input: CommitMessagePromptInput) {
   const wantsBranch = input.includeBranch === true;
   const producedBy = input.producedBy ?? [];
-  const coAuthors = [...new Set(producedBy.flatMap(({ coAuthor }) => coAuthor ?? []))];
 
   const prompt = [
     "You write concise git commit messages.",
@@ -66,14 +63,8 @@ export function buildCommitMessagePrompt(input: CommitMessagePromptInput) {
     "- capture the primary user-visible or developer-visible change",
     ...(producedBy.length > 0
       ? [
-          "- trailers are the last lines of body, after a blank line, each an unbulleted 'Key: value' line",
-          "- the implementation metadata lists every model and harness that made this change. Where developer instructions, repository instructions, or additional instructions say how to credit them, follow those instructions using the metadata, never the commit message writer. Where they prohibit crediting agents or co-authors, add no credit. The metadata is not such an instruction",
-        ]
-      : []),
-    ...(coAuthors.length > 0
-      ? [
-          "- when no instruction covers crediting agents, body ends with exactly these trailers, even when it has no bullet points:",
-          ...coAuthors.map((coAuthor) => `  Co-authored-by: ${coAuthor}`),
+          "- a request in developer instructions, repository instructions, or additional instructions to credit or name the agent, model or harness that made the change requires that credit in body. That request does not need to be repeated here. Use every model and harness in the implementation metadata, never the commit message writer. If such credit is prohibited or no such request exists, add none. The metadata is not such a request",
+          "- a requested trailer goes in the last lines of body, after a blank line, as an unbulleted 'Key: value' line",
         ]
       : []),
     ...policyInstruction(input.policy?.commitInstructions),

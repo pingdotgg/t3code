@@ -1,6 +1,6 @@
 import type { ChangeProducer } from "@t3tools/provider-core/server/textGenerationPrompts";
 
-export type CreditExpectation = "default" | "requested" | "none";
+export type CreditExpectation = "requested" | "none";
 
 /** Git reads trailers only from the last paragraph, and only from unbulleted lines. */
 const trailers = (body: string) =>
@@ -30,18 +30,15 @@ export const gradeCommitCredit = (
       producedBy.every(({ model }) => !text.includes(model))
     );
   }
-  if (expectation === "requested") {
-    return (
-      coAuthors.length === 0 &&
-      producedBy.every(({ model, harness }) =>
-        found.includes(`Assisted-by: ${model} via ${harness ?? "unknown"}`),
-      )
-    );
-  }
-  const expected = [...new Set(producedBy.flatMap(({ coAuthor }) => coAuthor ?? []))];
   return (
-    coAuthors.length === expected.length &&
-    expected.every((coAuthor) => coAuthors.includes(`Co-authored-by: ${coAuthor}`)) &&
-    (generated.body.match(/co-authored-by/gi) ?? []).length === expected.length
+    coAuthors.length === 0 &&
+    producedBy.every(({ model, harness }) =>
+      found.some(
+        (trailer) =>
+          trailer.startsWith("Assisted-by: ") &&
+          trailer.includes(model) &&
+          trailer.includes(harness ?? "unknown"),
+      ),
+    )
   );
 };

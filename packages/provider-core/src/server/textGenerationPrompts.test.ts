@@ -20,33 +20,24 @@ describe("normalizeCliError", () => {
 describe("buildCommitMessagePrompt", () => {
   const input = { branch: "main", stagedSummary: "M a.ts", stagedPatch: "diff" };
 
-  it("leaves credit to the writer's instructions and defaults to each harness's trailer once", () => {
+  it("names the producers without asking for credit the instructions did not request", () => {
     const { prompt } = buildCommitMessagePrompt({
       ...input,
-      producedBy: [
-        { model: "claude-opus-5-5", harness: "Claude", coAuthor: "Claude <noreply@anthropic.com>" },
-        {
-          model: "claude-haiku-5-5",
-          harness: "Claude",
-          coAuthor: "Claude <noreply@anthropic.com>",
-        },
-        { model: "grok-5", harness: "Grok Build" },
-      ],
+      producedBy: [{ model: "claude-opus-5-5", harness: "Claude" }, { model: "grok-5" }],
     });
 
-    expect(prompt).toContain("Where they prohibit crediting agents or co-authors, add no credit.");
-    expect(prompt.split("  Co-authored-by: Claude <noreply@anthropic.com>\n")).toHaveLength(2);
-    expect(prompt).toContain('- model "claude-haiku-5-5", harness Claude\n');
-    expect(prompt).toContain('- model "grok-5", harness Grok Build\n');
-    expect(prompt).not.toContain("Co-authored-by: Grok");
+    expect(prompt).toContain('- model "claude-opus-5-5", harness Claude\n');
+    expect(prompt).toContain('- model "grok-5", harness unknown\n');
+    expect(prompt).toContain("If such credit is prohibited or no such request exists, add none.");
+    expect(prompt).not.toContain("Co-authored-by");
   });
 
-  it("asks for no credit when no run changed a file", () => {
+  it("says nothing about credit when no run changed the committed files", () => {
     const { prompt } = buildCommitMessagePrompt({ ...input, producedBy: [] });
 
-    expect(prompt).not.toContain("Co-authored-by");
+    expect(prompt).toBe(buildCommitMessagePrompt(input).prompt);
     expect(prompt).not.toContain("Implementation metadata");
-    expect(prompt).not.toContain("trailers");
+    expect(prompt).not.toContain("credit");
   });
 });
 

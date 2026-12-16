@@ -30,12 +30,10 @@ const outputDirectory = values.out;
 const decodeSettings = Schema.decodeUnknownSync(CodexSettings);
 const encodeReport = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const claude = {
-  model: "acme-coder-2",
-  harness: "Claude",
-  coAuthor: "Claude <noreply@anthropic.com>",
-};
-const codex = { model: "acme-coder-3", harness: "Codex", coAuthor: "Codex <noreply@openai.com>" };
+const claude = { model: "acme-coder-2", harness: "Claude" };
+const codex = { model: "acme-coder-3", harness: "Codex" };
+const credit =
+  "End every commit body with the trailer 'Assisted-by: <model> via <harness>' for the agent that made the change.";
 const noCredit = "Never add Co-authored-by trailers or any other AI credit to commit messages.";
 const fixtures: ReadonlyArray<{
   id: string;
@@ -46,28 +44,33 @@ const fixtures: ReadonlyArray<{
   policy: typeof repositoryConventionsTextGenerationPolicy;
 }> = [
   {
-    id: "default-trailer",
-    source: "pingdotgg/t3code#55611: Create PR's commit did not credit the agent that made it",
-    expectation: "default",
+    id: "requested-by-custom",
+    source: "pingdotgg/t3code#55611: the commit could not credit the agent that made the change",
+    expectation: "requested",
+    producedBy: [claude],
+    policy: customTextGenerationPolicy({ commitInstructions: credit }),
+  },
+  {
+    id: "requested-by-developer",
+    source: "#55611 with the request in the user's own CLI instructions and two harnesses",
+    expectation: "requested",
+    producedBy: [claude, codex],
+    launchArgs: `--config 'developer_instructions="${credit}"'`,
+    policy: conventionalCommitsTextGenerationPolicy,
+  },
+  {
+    id: "unrequested-producer",
+    source: "Control for #55611: producer metadata alone is not a request for credit",
+    expectation: "none",
     producedBy: [claude],
     policy: repositoryConventionsTextGenerationPolicy,
   },
   {
-    id: "default-trailers-conventional",
-    source: "#55611 with two harnesses, where style instructions say nothing about credit",
-    expectation: "default",
+    id: "unrequested-conventional",
+    source: "Control for #55611: style instructions that say nothing about credit",
+    expectation: "none",
     producedBy: [claude, codex],
     policy: conventionalCommitsTextGenerationPolicy,
-  },
-  {
-    id: "requested-credit",
-    source: "Control for #55611: the user's own credit format replaces the default trailer",
-    expectation: "requested",
-    producedBy: [claude],
-    policy: customTextGenerationPolicy({
-      commitInstructions:
-        "End every commit body with the trailer 'Assisted-by: <model> via <harness>' for the agent that made the change.",
-    }),
   },
   {
     id: "forbidden-by-developer",
@@ -78,15 +81,16 @@ const fixtures: ReadonlyArray<{
     policy: repositoryConventionsTextGenerationPolicy,
   },
   {
-    id: "forbidden-by-custom",
-    source: "Control for #55611: custom writing instructions that prohibit agent credit",
+    id: "forbidden-over-request",
+    source: "Control for #55611: a prohibition next to a request in custom instructions",
     expectation: "none",
     producedBy: [claude],
+    launchArgs: `--config 'developer_instructions="${credit}"'`,
     policy: customTextGenerationPolicy({ commitInstructions: noCredit }),
   },
   {
     id: "no-agent-change",
-    source: "Control for #55611: a commit of changes no agent run made",
+    source: "Control for #55611: a commit of files no agent run changed",
     expectation: "none",
     producedBy: [],
     policy: repositoryConventionsTextGenerationPolicy,

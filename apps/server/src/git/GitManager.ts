@@ -340,11 +340,10 @@ const PR_LOOKUP_GIT_STATE_TTL = Duration.minutes(5);
 const LOCAL_STATUS_GIT_READS_HANDOFF_TTL = Duration.seconds(5);
 const SETTLED_PR_LOOKUP_RECHECK_INTERVAL = Duration.minutes(15);
 const PR_THREAD_CONTEXT_BYTES = 16_000;
-const NO_THREAD_CONTEXT = { history: undefined, producedBy: undefined, changedBy: undefined };
-// What these harnesses sign their own commits with. Others are credited only on request.
-const HARNESS_CO_AUTHORS: Partial<Record<ProviderDriverKind, string>> = {
-  [ProviderDriverKind.make("claudeAgent")]: "Claude <noreply@anthropic.com>",
-  [ProviderDriverKind.make("codex")]: "Codex <noreply@openai.com>",
+const NO_THREAD_CONTEXT = {
+  history: undefined,
+  producedBy: undefined,
+  changedBy: () => Effect.undefined,
 };
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 
@@ -1008,7 +1007,7 @@ export const make = Effect.gen(function* () {
   const readThreadContext = Effect.fnUntraced(
     function* (threadId: ThreadId | undefined) {
       if (threadId === undefined) return NO_THREAD_CONTEXT;
-      const { thread, runs, checkpoints, visibleTurnItems } =
+      const { thread, runs, checkpoints, checkpointScopes, visibleTurnItems } =
         yield* threads.getThreadProjection(threadId);
       const selected = selectHistory({
         messages: visibleTurnItems.flatMap(
@@ -1026,20 +1025,11 @@ export const make = Effect.gen(function* () {
         ),
         (ancestorId) =>
           threads
-            .getThreadRecords(ancestorId, ["runs", "checkpoints"])
-            .pipe(Effect.orElseSucceed(() => ({ runs: [], checkpoints: [] }))),
+            .getThreadRecords(ancestorId, ["runs", "checkpoints", "checkpointScopes"])
+            .pipe(
+              Effect.orElseSucceed(() => ({ runs: [], checkpoints: [], checkpointScopes: [] })),
+            ),
       );
-      // A commit credits only runs that changed a file: the turn-end checkpoint lists what a run
-      // changed however it did so, and a completed edit covers a checkpoint not captured yet.
-      // A declined or failed edit is neither.
-      const changedRunIds = new Set([
-        ...[checkpoints, ...ancestorRuns.map((records) => records.checkpoints)]
-          .flat()
-          .flatMap((checkpoint) => (checkpoint.files.length > 0 ? (checkpoint.runId ?? []) : [])),
-        ...visibleTurnItems.flatMap(({ item }) =>
-          item.type === "file_change" && item.status === "completed" ? (item.runId ?? []) : [],
-        ),
-      ]);
       // Visibility already hides local rollbacks; an ancestor's later rollback leaves the fork's
       // inherited work in place. A queued run shows its message before it starts.
       const startedRuns = [...runs, ...ancestorRuns.flatMap((records) => records.runs)].filter(
@@ -1051,26 +1041,90 @@ export const make = Effect.gen(function* () {
           selections.map(({ instanceId, model }) => {
             // The instance's displayName is a user label (often an account), not the harness.
             // Default instances are named after their driver; a removed custom one names nothing.
-            const driver =
-              providers.find((provider) => provider.instanceId === instanceId)?.driver ??
-              ProviderDriverKind.make(instanceId);
-            return {
-              model,
-              harness: PROVIDER_DISPLAY_NAMES[driver],
-              coAuthor: HARNESS_CO_AUTHORS[driver],
-            };
+            const harness =
+              PROVIDER_DISPLAY_NAMES[
+                providers.find((provider) => provider.instanceId === instanceId)?.driver ??
+                  ProviderDriverKind.make(instanceId)
+              ];
+            return harness === undefined ? { model } : { model, harness };
           }),
           (left, right) => left.model === right.model && left.harness === right.harness,
         );
+      const allCheckpoints = [
+        ...checkpoints,
+        ...ancestorRuns.flatMap((records) => records.checkpoints),
+      ];
+      const scopeCwds = new Map(
+        [...checkpointScopes, ...ancestorRuns.flatMap((records) => records.checkpointScopes)].map(
+          (scope) => [scope.id, path.resolve(scope.cwd)],
+        ),
+      );
+      const checkpointedRunIds = new Set(allCheckpoints.flatMap(({ runId }) => runId ?? []));
+      // A commit names only the runs behind the files in it. A run's checkpoints list the files it
+      // changed however it did so, by path from the repository root. Until one is captured, the
+      // run's completed edits stand in; a declined or failed edit changed nothing.
+      const changedBy = Effect.fnUntraced(
+        function* (cwd: string, stagedSummary: string) {
+          const staged = new Set(
+            stagedSummary.split("\n").flatMap((line) => line.split("\t").slice(1)),
+          );
+          const commitCwd = path.resolve(cwd);
+          const changedRunIds = new Set(
+            allCheckpoints.flatMap((checkpoint) =>
+              checkpoint.runId !== null &&
+              scopeCwds.get(checkpoint.scopeId) === commitCwd &&
+              checkpoint.files.some((file) => staged.has(file.path))
+                ? checkpoint.runId
+                : [],
+            ),
+          );
+          const edits = visibleTurnItems.flatMap(({ item }) =>
+            item.type === "file_change" &&
+            item.status === "completed" &&
+            item.runId !== null &&
+            !checkpointedRunIds.has(item.runId)
+              ? [item.fileName, ...(item.changes ?? []).map((change) => change.path)].map(
+                  (file) => ({ runId: item.runId, file }),
+                )
+              : [],
+          );
+          if (edits.length > 0) {
+            // Edits name files by absolute path or from the thread's folder; staged paths start at
+            // the repository root, which sits above a nested project's cwd.
+            const prefix = yield* gitCore
+              .execute({
+                operation: "GitManager.readThreadContext.cwdPrefix",
+                cwd,
+                args: ["rev-parse", "--show-prefix"],
+                timeoutMs: 5_000,
+              })
+              .pipe(Effect.map((result) => result.stdout.trim()));
+            for (const { runId, file } of edits) {
+              const fromCwd = path.relative(commitCwd, path.resolve(commitCwd, file));
+              const fromRoot: Array<string> = [];
+              let inRepository = true;
+              for (const part of `${prefix}${fromCwd.split(path.sep).join("/")}`.split("/")) {
+                if (part === "..") inRepository &&= fromRoot.pop() !== undefined;
+                else if (part !== "") fromRoot.push(part);
+              }
+              if (runId !== null && inRepository && staged.has(fromRoot.join("/"))) {
+                changedRunIds.add(runId);
+              }
+            }
+          }
+          return producers(
+            startedRuns.filter((run) => changedRunIds.has(run.id)).map((run) => run.modelSelection),
+          );
+        },
+        Effect.orElseSucceed(() => undefined),
+      );
       return {
         producedBy: producers(
           startedRuns.length > 0
             ? startedRuns.map((run) => run.modelSelection)
             : [thread.modelSelection],
         ),
-        changedBy: producers(
-          startedRuns.filter((run) => changedRunIds.has(run.id)).map((run) => run.modelSelection),
-        ),
+        changedBy,
         history:
           selected.messages.length === 0
             ? undefined
@@ -2953,7 +3007,10 @@ export const make = Effect.gen(function* () {
       }
 
       const policy = yield* resolveStylePolicy(input.cwd, input.settings);
-      const { changedBy } = yield* input.threadContext;
+      const producedBy = yield* (yield* input.threadContext).changedBy(
+        input.cwd,
+        context.stagedSummary,
+      );
 
       const generated = yield* textGeneration
         .generateCommitMessage({
@@ -2962,7 +3019,7 @@ export const make = Effect.gen(function* () {
           stagedSummary: limitContext(context.stagedSummary, 8_000),
           stagedPatch: limitContext(context.stagedPatch, 50_000),
           ...(input.includeBranch ? { includeBranch: true } : {}),
-          producedBy: changedBy,
+          producedBy,
           ...(policy ? { policy } : {}),
           modelSelection: input.settings.modelSelection,
           projectId: input.settings.projectId,
