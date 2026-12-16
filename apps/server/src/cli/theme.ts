@@ -13,6 +13,7 @@ import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJso
 import { BUILT_IN_THEME_IDS, UNPUBLISHABLE_THEME_IDS } from "@t3tools/shared/themePalettes";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -286,6 +287,11 @@ const writeDefaultTheme = Effect.fn(function* (input: {
   );
 });
 
+export const BeforeThemeBackupRename = Context.Reference<(() => void) | undefined>(
+  "@t3tools/server/cli/theme/BeforeThemeBackupRename",
+  { defaultValue: () => undefined },
+);
+
 const publishThemeFile = Effect.fn(function* (input: {
   readonly themesDir: string;
   readonly filePath: string;
@@ -349,6 +355,7 @@ const publishThemeFile = Effect.fn(function* (input: {
   }
 
   const publishedBefore = yield* readPublishedThemes(input.themesDir);
+  const beforeBackupRename = yield* BeforeThemeBackupRename;
 
   // O_EXCL prevents following a symlink at the predictable staging path.
   // Preserve bytes exactly: even an added newline could exceed the watcher's size limit.
@@ -381,6 +388,7 @@ const publishThemeFile = Effect.fn(function* (input: {
       let saved = false;
       try {
         NodeFS.closeSync(fd);
+        beforeBackupRename?.();
         NodeFS.renameSync(destinationPath, rollbackPath);
         saved = true;
         return rollbackPath;

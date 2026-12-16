@@ -40,6 +40,16 @@ export interface DesktopTabKey {
 
 const keyOf = ({ threadId, tabId }: DesktopTabKey) => `${threadId}\u0000${tabId}`;
 
+export const PipeSocket = Context.Reference<
+  (options: {
+    readonly fd: number;
+    readonly readable: boolean;
+    readonly writable: boolean;
+  }) => NodeNet.Socket
+>("t3/preview/DesktopBrowserChannel/PipeSocket", {
+  defaultValue: () => (options) => new NodeNet.Socket(options),
+});
+
 export class DesktopBrowserChannel extends Context.Service<
   DesktopBrowserChannel,
   {
@@ -79,6 +89,7 @@ export class DesktopBrowserChannel extends Context.Service<
 >()("t3/preview/DesktopBrowserChannel") {}
 
 const make = Effect.gen(function* () {
+  const openSocket = yield* PipeSocket;
   const config = yield* ServerConfig.ServerConfig;
   const inputFd = config.desktopBrowserFd;
   const controlFd = config.desktopBrowserControlFd;
@@ -100,7 +111,7 @@ const make = Effect.gen(function* () {
     if (fd === undefined) return Effect.undefined;
     return Effect.acquireRelease(
       Effect.try({
-        try: () => new NodeNet.Socket({ fd, readable: true, writable }),
+        try: () => openSocket({ fd, readable: true, writable }),
         catch: (cause) => ({ _tag: "DesktopBrowserPipeOpenError" as const, fd, cause }),
       }),
       (stream) => Effect.sync(() => stream.destroy()),

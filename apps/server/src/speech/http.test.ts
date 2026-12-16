@@ -13,7 +13,6 @@ import {
   CloudSpeechError,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   TextGenerationError,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
   type EnvironmentSpeechModel,
@@ -50,12 +49,47 @@ const principalWith = (scopes: ReadonlySet<AuthEnvironmentScope>) =>
   );
 const principal = (...scopes: AuthEnvironmentScope[]) => principalWith(new Set(scopes));
 
+const makeCloudSpeech = (overrides: Partial<CloudSpeech.CloudSpeech["Service"]> = {}) =>
+  Layer.succeed(
+    CloudSpeech.CloudSpeech,
+    CloudSpeech.CloudSpeech.of({
+      configured: Effect.succeed({
+        openai: false,
+        xai: false,
+        openrouter: false,
+      }),
+      models: Effect.succeed([]),
+      setKey: () => Effect.void,
+      transcribe: () => Effect.succeed(""),
+      ...overrides,
+    }),
+  );
+
+const makeSpeechService = (overrides: Partial<SpeechService.SpeechService["Service"]> = {}) =>
+  Layer.succeed(
+    SpeechService.SpeechService,
+    SpeechService.SpeechService.of({
+      status: Effect.succeed({ supported: false as const, reason: "test" }),
+      prepareModel: Effect.void,
+      unloadModel: () => Effect.void,
+      models: () => Effect.succeed({ models: [] }),
+      downloadModel: () => Effect.succeed({ models: [], cancelled: false }),
+      linkModels: () => Effect.succeed({ models: [] }),
+      selectModel: () => Effect.succeed({ models: [] }),
+      cancelDownload: () => Effect.succeed({ models: [] }),
+      updateAcceleration: () => Effect.succeed({ supported: false as const, reason: "test" }),
+      updateModelUnloadTimeout: () => Effect.succeed({ supported: false as const, reason: "test" }),
+      transcribe: () => Effect.succeed(""),
+      startStream: () => Effect.die("not used"),
+      removeModel: () => Effect.succeed({ models: [] }),
+      ...overrides,
+    }),
+  );
+
 const dependencies = Layer.mergeAll(
-  Layer.mock(CloudSpeech.CloudSpeech)({}),
-  Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-  Layer.mock(ServerSettings.ServerSettingsService)({
-    getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
-  }),
+  makeCloudSpeech(),
+  ProviderRegistry.layerEmpty,
+  ServerSettings.ServerSettingsService.layerTest(),
   Layer.succeed(
     TextGeneration.TextGeneration,
     TextGeneration.TextGeneration.of({
@@ -158,8 +192,8 @@ effectIt.effect(
       ]);
       const save = vi.fn();
       const transcribe = vi.fn();
-      const cloud = Layer.mock(CloudSpeech.CloudSpeech)({
-        configured: Effect.sync(() => ({ openai: stored, xai: false })),
+      const cloud = makeCloudSpeech({
+        configured: Effect.sync(() => ({ openai: stored, xai: false, openrouter: false })),
         models: Effect.succeed([{ id: "acme/transcribe-1", name: "Acme Transcribe" }]),
         setKey: (provider, key) =>
           Effect.sync(() => {
@@ -195,7 +229,7 @@ effectIt.effect(
           Layer.provide(speechHttpApiLayer),
           Layer.provide(principalWith(scopes)),
           Layer.provide(
-            Layer.mock(SpeechService.SpeechService)({
+            makeSpeechService({
               models: () => Effect.succeed({ models: [linkedModel] }),
               downloadModel: () => Effect.succeed({ models: [linkedModel], cancelled: true }),
             }),
@@ -224,6 +258,7 @@ effectIt.effect(
       expect(yield* Effect.promise(() => keys.json())).toEqual({
         openai: true,
         xai: false,
+        openrouter: false,
       });
       const setReference = (key: unknown) =>
         call("xai/key", {
@@ -404,7 +439,7 @@ effectIt.effect("tells the client why transcript cleanup failed", () =>
       HttpApiBuilder.layer(HttpApi.make("environment").add(EnvironmentVoiceHttpApi)).pipe(
         Layer.provide(speechHttpApiLayer),
         Layer.provide(principal(AuthOrchestrationOperateScope)),
-        Layer.provide(Layer.mock(SpeechService.SpeechService)({})),
+        Layer.provide(makeSpeechService()),
         Layer.provide(failingCleanup),
         // Cleanup makes a real temporary directory; the HTTP services only carry a no-op filesystem.
         Layer.provide(NodeServices.layer),

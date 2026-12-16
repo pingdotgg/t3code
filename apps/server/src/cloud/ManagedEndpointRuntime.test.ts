@@ -61,16 +61,17 @@ const decodeLogEntry = Schema.decodeUnknownSync(
   ),
 );
 
-const emptySecretStoreLayer = Layer.mock(ServerSecretStore.ServerSecretStore)({
-  get: () => Effect.succeedNone,
-  set: () => Effect.void,
-});
+const emptySecretStoreLayer = ServerSecretStore.layer.pipe(
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-managed-endpoint-secrets-" })),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.orDie,
+);
 
-const runtimeDependencies = (
+const runtimeDependencies = <E = never>(
   spawner: ReturnType<typeof ChildProcessSpawner.make>,
   relayClientLayer = layerRelayClientAvailable,
   httpClient = unusedHttpClient,
-  secretStoreLayer = emptySecretStoreLayer,
+  secretStoreLayer: Layer.Layer<ServerSecretStore.ServerSecretStore, E> = emptySecretStoreLayer,
 ) =>
   Layer.mergeAll(
     ManagedPolicy.layerTest(),
@@ -82,11 +83,11 @@ const runtimeDependencies = (
     ServerConfig.layerTest(process.cwd(), { prefix: "t3-managed-endpoint-" }),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-const buildCloudManagedEndpointRuntime = (
+const buildCloudManagedEndpointRuntime = <E = never>(
   spawner: ReturnType<typeof ChildProcessSpawner.make>,
   relayClientLayer = layerRelayClientAvailable,
   httpClient = unusedHttpClient,
-  secretStoreLayer = emptySecretStoreLayer,
+  secretStoreLayer: Layer.Layer<ServerSecretStore.ServerSecretStore, E> = emptySecretStoreLayer,
   env: Record<string, string> = {},
 ) =>
   Effect.gen(function* () {

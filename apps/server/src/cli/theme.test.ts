@@ -13,12 +13,10 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { lock } from "proper-lockfile";
-import { vi } from "vite-plus/test";
 
 import { cli } from "../binCli.ts";
+import { BeforeThemeBackupRename } from "./theme.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-
-vi.mock("node:fs", { spy: true });
 
 // Windows chmod cannot force these directory or file permission failures.
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
@@ -215,14 +213,11 @@ describe("t3 theme", () => {
       const themesDir = NodePath.join(baseDir, "userdata", "themes");
       const destination = NodePath.join(themesDir, "nightfall.json");
       const notes = NodePath.join(destination, "notes.txt");
-      const { renameSync } = yield* Effect.promise(() => vi.importActual<typeof NodeFS>("node:fs"));
-      using _insertDirectory = vi.spyOn(NodeFS, "renameSync").mockImplementationOnce((from, to) => {
-        NodeFS.mkdirSync(destination);
-        NodeFS.writeFileSync(notes, "notes");
-        renameSync(from, to);
-      });
-
       const failure = yield* runCli(["theme", "set", themeFile, "--base-dir", baseDir]).pipe(
+        Effect.provideService(BeforeThemeBackupRename, () => {
+          NodeFS.mkdirSync(destination);
+          NodeFS.writeFileSync(notes, "notes");
+        }),
         Effect.flip,
       );
 

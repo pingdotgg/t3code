@@ -1,21 +1,19 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { AuthSessionId, type WorkflowRun } from "@t3tools/contracts";
+import type { WorkflowRun } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import { vi } from "vite-plus/test";
 
 import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
 import {
@@ -30,32 +28,11 @@ import {
   encodeEndpointRuntimeConfigJson,
 } from "../cloud/config.ts";
 import { PublishWorkflowHooks, layer as hookDirectoryLayer } from "../workflows/hookDirectory.ts";
+import { ThreadToolSessionConnector } from "./thread.ts";
 import { workflowCommand } from "./workflow.ts";
 
 /** The label of each MCP session the CLI opened, in order. */
 const sessionLabels: Array<string> = [];
-
-vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
-  return {
-    ...actual,
-    layerRuntime: Layer.mock(actual.EnvironmentAuth)({
-      issueMcpClientSession: (input) =>
-        Effect.map(
-          DateTime.now,
-          (expiresAt) => (
-            sessionLabels.push(input.label),
-            {
-              sessionId: AuthSessionId.make("test-session"),
-              token: "synthetic-token",
-              expiresAt,
-            }
-          ),
-        ),
-      revokeSession: () => Effect.succeed(true),
-    }),
-  };
-});
 
 const makeRun = (status: WorkflowRun["status"]): WorkflowRun => ({
   runId: "run-1",
@@ -93,19 +70,36 @@ const runCli = (
       }),
     });
     const calls: Array<Readonly<Record<string, unknown>>> = [];
-    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-      Effect.succeed({
-        call: (tool, input) => {
-          calls.push(input);
-          return call(tool, input);
-        },
-      }),
-    );
     const error = yield* Command.runWith(workflowCommand, { version: "0.0.0" })([
       ...args,
       "--base-dir",
       baseDir,
     ]).pipe(
+      Effect.provideService(ThreadToolSessionConnector, () =>
+        Effect.gen(function* () {
+          const rows = yield* SqlClient.SqlClient.pipe(
+            Effect.flatMap(
+              (sql) =>
+                sql<{ readonly client_label: string | null }>`
+                  SELECT client_label FROM auth_sessions ORDER BY rowid DESC LIMIT 1
+                `,
+            ),
+            Effect.provide(
+              NodeSqliteClient.layer({
+                filename: path.join(baseDir, "userdata", "statev2.sqlite"),
+              }),
+            ),
+            Effect.orElseSucceed(() => []),
+          );
+          if (rows[0]?.client_label != null) sessionLabels.push(rows[0].client_label);
+          return {
+            call: (tool, input) => {
+              calls.push(input);
+              return call(tool, input);
+            },
+          };
+        }),
+      ),
       Effect.flip,
       Effect.orElseSucceed(() => undefined),
     );
@@ -222,9 +216,7 @@ it.effect(
       const config = yield* ServerConfig.ServerConfig.pipe(
         Effect.provide(ServerConfig.layerTest(baseDir, baseDir)),
       );
-      using mcp = vi
-        .spyOn(McpBridge, "mcpToolSession")
-        .mockReturnValue(Effect.die("Noise-only hooks must stay local"));
+      let mcpCalls = 0;
       const state = yield* makePersistedServerRuntimeState({ config, port: 3773, noiseOnly: true });
       const saveOwner = (ownerId: string) =>
         persistServerRuntimeState({
@@ -236,7 +228,14 @@ it.effect(
         "--json",
         "--base-dir",
         baseDir,
-      ]);
+      ]).pipe(
+        Effect.provideService(ThreadToolSessionConnector, () =>
+          Effect.sync(() => {
+            mcpCalls += 1;
+            return { call: () => Effect.die("Noise-only hooks must stay local") };
+          }),
+        ),
+      );
       yield* saveOwner("current");
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -290,7 +289,7 @@ it.effect(
       );
       yield* saveOwner("current");
       assert.include((yield* list.pipe(Effect.flip)).message, "Workflows are off");
-      assert.equal(mcp.mock.calls.length, 0);
+      assert.equal(mcpCalls, 0);
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),

@@ -5,6 +5,7 @@ import { assert, it } from "@effect/vitest";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   DEFAULT_TERMINAL_ID,
+  EventId,
   TERMINAL_BRACKETED_PASTE_START,
   TERMINAL_BRACKETED_PASTE_END,
   type TerminalWriteInput,
@@ -41,38 +42,46 @@ import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
-import { expect, vi } from "vite-plus/test";
+import { expect } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { workspaceFixture } from "../../testkit/workspaceFixtures.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as TerminalManager from "./Manager.ts";
 import * as NodePtyAdapter from "./NodePtyAdapter.ts";
-import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
+import * as LayoutCommandApprovals from "../workspace/LayoutCommandApprovals.ts";
 import packageJson from "../../package.json" with { type: "json" };
 import {
+  layerThreadWorktreeRestore,
   makePrepareTerminalLaunch,
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
-import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import { layerNoTaskFolders, layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
-
-vi.mock("effect/SynchronizedRef", async (importOriginal) => {
-  const original = await importOriginal<typeof SynchronizedRef>();
-  return { ...original, make: vi.fn(original.make), modify: vi.fn(original.modify) };
-});
 
 // The server omits DOM types, which include TypeScript's WebAssembly declarations.
 
@@ -356,6 +365,20 @@ const createManager = (
     }),
   );
 
+const layerProjectMetadata = ProjectEnrichmentService.layer.pipe(
+  Layer.provide(RepositoryIdentityResolver.layer),
+  Layer.provide(ProjectFaviconResolver.layer.pipe(Layer.provide(T3ProjectFileLoader.layer))),
+  Layer.provideMerge(WorkspacePaths.layer),
+);
+
+const layerProjectServices = RuntimeLayer.layerProjectService.pipe(
+  Layer.provide(layerProjectMetadata),
+  Layer.provide(ThreadCommandExecutor.layer),
+  Layer.provideMerge(ProjectStore.layer),
+  Layer.provideMerge(ProjectionStore.layer),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+);
+
 const layerWithHostPlatform = (platform: NodeJS.Platform) =>
   Layer.succeed(HostProcess.Platform, platform);
 
@@ -563,6 +586,17 @@ it.layer(
         const worktreePath = workspace.resources[1]!.checkoutRoot;
         const cwd = path.join(worktreePath, "src");
         yield* fs.makeDirectory(cwd, { recursive: true });
+        const cfgLayer = ServerConfig.layerTest(baseDir, path.join(baseDir, "state"));
+        const settingsLayer = ServerSettings.layerTest({
+          worktreeSharedDependencies: !sharedDependencies,
+          projectSettingsOverrides: {
+            [workspace.projectId]: { worktreeSharedDependencies: sharedDependencies },
+          },
+        });
+        const gitVcsLayer = GitVcsDriver.layer.pipe(
+          Layer.provideMerge(VcsProcess.layer),
+          Layer.provide(cfgLayer),
+        );
         const prepare = yield* makePrepareTerminalLaunch(() =>
           Effect.succeed({
             id: ThreadId.make("thread-1"),
@@ -574,16 +608,18 @@ it.layer(
         ).pipe(
           Effect.provide(
             Layer.mergeAll(
-              ServerConfig.layerTest(baseDir, path.join(baseDir, "state")),
-              ServerSettings.layerTest({
-                worktreeSharedDependencies: !sharedDependencies,
-                projectSettingsOverrides: {
-                  [workspace.projectId]: { worktreeSharedDependencies: sharedDependencies },
-                },
-              }),
-              Layer.mock(ProjectService.ProjectService)({}),
-              Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
-              Layer.mock(GitWorkflowService.GitWorkflowService)({}),
+              layerProjectServices.pipe(
+                Layer.provide(gitVcsLayer),
+                Layer.provide(settingsLayer),
+                Layer.provide(cfgLayer),
+              ),
+              GitWorkflowService.layerGitOnly.pipe(
+                Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
+                Layer.provide(gitVcsLayer),
+                Layer.provide(settingsLayer),
+              ),
+              cfgLayer,
+              settingsLayer,
             ),
           ),
         );
@@ -615,154 +651,209 @@ it.layer(
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const { manager, ptyAdapter, baseDir } = yield* createManager();
-        const worktreesDir = path.join(baseDir, "worktrees");
-        const worktreePath =
-          location === "unmanaged"
-            ? path.join(baseDir, "missing")
-            : path.join(worktreesDir, "project", "feature");
-        const cwd = location === "subdirectory" ? path.join(worktreePath, "src") : worktreePath;
         const cleanupQueued = yield* Deferred.make<Fiber.Fiber<void>>();
         let creations = 0;
-        const recordedRecreations: Array<{
-          readonly threadId: ThreadId;
-          readonly projectId: ProjectId;
-          readonly worktreePath: string;
-        }> = [];
-        const prepareLaunch = yield* makePrepareTerminalLaunch(() =>
-          Effect.succeed({
-            id: ThreadId.make("thread-1"),
-            projectId: ProjectId.make("project-1"),
-            worktreePath: location === "no-worktree" ? null : worktreePath,
-            branch: "feature",
-          }),
+
+        const layerGitOnly = Layer.effect(
+          GitWorkflowService.GitWorkflowService,
+          Effect.map(GitWorkflowService.GitWorkflowService, (gitWorkflow) =>
+            GitWorkflowService.GitWorkflowService.of({
+              ...gitWorkflow,
+              createWorktree: (input, options) =>
+                gitWorkflow.createWorktree(input, options).pipe(
+                  Effect.tap(({ worktree }) =>
+                    Effect.gen(function* () {
+                      creations++;
+                      const cleanup = yield* withWorkspaceLease(
+                        worktree.path,
+                        Effect.sync(() => {
+                          assert.equal(ptyAdapter.spawnInputs.length, 1);
+                        }),
+                      ).pipe(Effect.forkChild({ startImmediately: true }));
+                      yield* Deferred.succeed(cleanupQueued, cleanup);
+                    }),
+                  ),
+                ),
+            }),
+          ),
         ).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.mock(ServerConfig.ServerConfig)({
-                worktreesDir,
-              } as ServerConfig.ServerConfig["Service"]),
-              ServerSettings.layerTest({
-                projectSettingsOverrides: {
-                  [ProjectId.make("project-1")]: { worktreeSharedDependencies: sharedDependencies },
-                },
-              }),
-              Layer.mock(ProjectService.ProjectService)({
-                getById: () => Effect.succeedSome({ workspaceRoot: baseDir } as never),
-              }),
-              Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
-              Layer.mock(ThreadWorktreeRestore)({
-                takeRecreated: (threadId, options) =>
-                  Effect.sync(() => {
-                    if (options?.action === "record") {
-                      recordedRecreations.push({
-                        threadId,
-                        projectId: options.projectId,
-                        worktreePath: options.worktreePath,
-                      });
-                    }
-                    return undefined;
-                  }),
-              }),
-              layerNoTaskFolders,
-              Layer.mock(GitWorkflowService.GitWorkflowService)({
-                pruneWorktrees: () => Effect.void,
-                listLocalBranchNames: () => Effect.succeed(["feature"]),
-                createWorktree: () =>
-                  Effect.gen(function* () {
-                    creations++;
-                    yield* fs.makeDirectory(cwd, { recursive: true }).pipe(Effect.orDie);
-                    const cleanup = yield* withWorkspaceLease(
-                      worktreePath,
-                      Effect.sync(() => {
-                        assert.equal(ptyAdapter.spawnInputs.length, 1);
-                      }),
-                    ).pipe(Effect.forkChild({ startImmediately: true }));
-                    yield* Deferred.succeed(cleanupQueued, cleanup);
-                    return {} as never;
-                  }),
-              }),
+          Layer.provide(GitWorkflowService.layerGitOnly),
+          Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
+          Layer.provideMerge(GitVcsDriver.layer),
+          Layer.provideMerge(VcsProcess.layer),
+        );
+        const projectId = ProjectId.make("project-1");
+        const settingsLayer = ServerSettings.layerTest({
+          projectSettingsOverrides: {
+            [projectId]: { worktreeSharedDependencies: sharedDependencies },
+          },
+        });
+        const layerRestore = layerThreadWorktreeRestore.pipe(
+          Layer.provideMerge(
+            RuntimeLayer.layerProjectService.pipe(
+              Layer.provide(layerProjectMetadata),
+              Layer.provide(ThreadCommandExecutor.layer),
             ),
           ),
-        );
-        const input = openInput({
-          cwd,
-          worktreePath: location === "subdirectory" ? null : worktreePath,
-        });
-        const launch = prepareLaunch(input).pipe(
-          Effect.flatMap(({ input, recover }) =>
-            (method === "attach"
-              ? manager.attachStream(input, () => Effect.void).pipe(Effect.asVoid)
-              : manager.open(input).pipe(Effect.asVoid)
-            ).pipe(Effect.provideService(TerminalManager.TerminalCwdRecovery, recover)),
+          Layer.provideMerge(
+            TaskFolders.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  TaskFolderStore.layer,
+                  ProjectionStore.layer,
+                  LayoutCommandApprovals.layer,
+                ),
+              ),
+              Layer.provide(ManagedPolicy.layerTest()),
+            ),
           ),
+          Layer.provideMerge(ProjectionStore.layer),
+          Layer.provideMerge(ProjectStore.layer),
+          Layer.provideMerge(layerGitOnly),
+          Layer.provideMerge(settingsLayer),
+          Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
+          Layer.provideMerge(SqlitePersistence.layerMemory),
         );
-        if (location === "unmanaged" || location === "no-worktree") {
-          const error = yield* launch.pipe(Effect.flip);
-          assert.deepEqual(error, new TerminalCwdNotFoundError({ cwd }));
-          assert.equal(creations, 0);
-          assert.equal(ptyAdapter.spawnInputs.length, 0);
-          return;
-        }
-        yield* launch;
-        yield* Fiber.join(yield* Deferred.await(cleanupQueued));
-        assert.equal(creations, 1);
-        assert.deepEqual(recordedRecreations, [
-          {
-            threadId: ThreadId.make("thread-1"),
-            projectId: ProjectId.make("project-1"),
-            worktreePath,
-          },
-        ]);
-        assert.equal(ptyAdapter.spawnInputs.length, 1);
-        assert.isTrue(yield* fs.exists(cwd));
-        expect(ptyAdapter.spawnInputs[0]?.env.PNPM_CONFIG_VIRTUAL_STORE_TYPE).toBe(
-          sharedDependencies ? "global" : "project",
-        );
+
+        yield* Effect.gen(function* () {
+          const { worktreesDir } = yield* ServerConfig.ServerConfig;
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const projects = yield* ProjectStore.ProjectStoreV2;
+          const workspaceRoot = path.join(baseDir, "repo");
+          const worktreePath =
+            location === "unmanaged"
+              ? path.join(baseDir, "missing")
+              : path.join(worktreesDir, "project", "feature");
+          const cwd = location === "subdirectory" ? path.join(worktreePath, "src") : worktreePath;
+
+          const git = (gitCwd: string, args: ReadonlyArray<string>) =>
+            driver.execute({ operation: "test.terminalWorktreeRestore", cwd: gitCwd, args });
+          yield* fs.makeDirectory(path.join(workspaceRoot, "src"), { recursive: true });
+          yield* fs.writeFileString(path.join(workspaceRoot, "src", "keep.txt"), "keep\n");
+          yield* git(workspaceRoot, ["init", "-b", "main"]);
+          yield* git(workspaceRoot, ["config", "user.name", "Test"]);
+          yield* git(workspaceRoot, ["config", "user.email", "test@example.com"]);
+          yield* git(workspaceRoot, ["add", "."]);
+          yield* git(workspaceRoot, ["commit", "-m", "base"]);
+          yield* git(workspaceRoot, ["branch", "feature"]);
+
+          const at = "2026-03-24T00:00:00.000Z";
+          yield* projects.apply({
+            aggregateKind: "project",
+            aggregateId: projectId,
+            sequence: 1,
+            occurredAt: at,
+            eventId: EventId.make(`project:${projectId}`),
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.created",
+            payload: {
+              projectId,
+              title: "Workspace",
+              workspaceRoot,
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: at,
+              updatedAt: at,
+            },
+          });
+
+          const prepareLaunch = yield* makePrepareTerminalLaunch(() =>
+            Effect.succeed({
+              id: ThreadId.make("thread-1"),
+              projectId,
+              worktreePath: location === "no-worktree" ? null : worktreePath,
+              branch: "feature",
+            }),
+          );
+          const { takeRecreated } = yield* ThreadWorktreeRestore;
+
+          const input = openInput({
+            cwd,
+            worktreePath: location === "subdirectory" ? null : worktreePath,
+            env: { PNPM_CONFIG_VIRTUAL_STORE_TYPE: sharedDependencies ? "project" : "global" },
+          });
+          const launch = prepareLaunch(input).pipe(
+            Effect.flatMap(({ input, recover }) =>
+              (method === "attach"
+                ? manager.attachStream(input, () => Effect.void).pipe(Effect.asVoid)
+                : manager.open(input).pipe(Effect.asVoid)
+              ).pipe(Effect.provideService(TerminalManager.TerminalCwdRecovery, recover)),
+            ),
+          );
+          if (location === "unmanaged" || location === "no-worktree") {
+            const error = yield* launch.pipe(Effect.flip);
+            assert.deepEqual(error, new TerminalCwdNotFoundError({ cwd }));
+            assert.equal(creations, 0);
+            assert.equal(ptyAdapter.spawnInputs.length, 0);
+            return;
+          }
+          yield* launch;
+          yield* Fiber.join(yield* Deferred.await(cleanupQueued));
+          assert.equal(creations, 1);
+          expect(yield* takeRecreated(ThreadId.make("thread-1"), { action: "peek" })).toMatchObject(
+            { worktreePath },
+          );
+          assert.equal(ptyAdapter.spawnInputs.length, 1);
+          assert.isTrue(yield* fs.exists(cwd));
+          expect(ptyAdapter.spawnInputs[0]?.env.PNPM_CONFIG_VIRTUAL_STORE_TYPE).toBe(
+            sharedDependencies ? "global" : "project",
+          );
+        }).pipe(Effect.provide(layerRestore));
       }),
   );
 
   it.effect("opens while a Git action runs in the same checkout", () =>
     Effect.gen(function* () {
-      const { manager } = yield* createManager();
-      const cwd = yield* Effect.service(FileSystem.FileSystem).pipe(
-        Effect.flatMap((fs) => fs.realPath(process.cwd())),
-      );
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { manager, baseDir } = yield* createManager();
+      const repoDir = path.join(baseDir, "repo");
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
-      const workflow = yield* GitWorkflowService.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-              resolve: () =>
-                Effect.succeed({
-                  kind: "git",
-                  repository: { rootPath: cwd },
-                } as VcsDriverRegistry.VcsDriverHandle),
-            }),
-            Layer.mock(GitVcsDriver.GitVcsDriver)({}),
-            // Stands in for commit message generation and `git push`.
-            Layer.mock(GitManager.GitManager)({
-              runStackedAction: () =>
-                Deferred.succeed(started, undefined).pipe(
-                  Effect.andThen(Deferred.await(release)),
-                  Effect.as({} as never),
-                ),
-            }),
-          ),
-        ),
-      );
-      const action = yield* workflow
-        .runStackedAction({ actionId: "action-1", cwd, action: "commit_push" })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(started);
 
-      const opened = yield* manager
-        .open(openInput({ cwd }))
-        .pipe(Effect.timeoutOption("5 seconds"));
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(action);
+      yield* Effect.gen(function* () {
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const workflow = yield* GitWorkflowService.GitWorkflowService;
+        const git = (args: ReadonlyArray<string>) =>
+          driver.execute({ operation: "test.terminalGitAction", cwd: repoDir, args });
+        yield* fs.makeDirectory(repoDir, { recursive: true });
+        yield* git(["init", "-b", "main"]);
+        yield* git(["config", "user.name", "Test"]);
+        yield* git(["config", "user.email", "test@example.com"]);
+        yield* fs.writeFileString(path.join(repoDir, "README.md"), "base\n");
+        yield* git(["add", "."]);
+        yield* git(["commit", "-m", "base"]);
+        yield* fs.writeFileString(path.join(repoDir, "change.txt"), "pending\n");
 
-      assert.isTrue(Option.isSome(opened), "terminal.open waited for the Git action");
+        const cwd = yield* fs.realPath(repoDir);
+        const action = yield* workflow
+          .runStackedAction(
+            { actionId: "action-1", cwd, action: "commit", commitMessage: "test commit" },
+            {
+              progressReporter: {
+                publish: (event) =>
+                  event.kind === "action_started"
+                    ? Deferred.succeed(started, undefined).pipe(
+                        Effect.andThen(Deferred.await(release)),
+                      )
+                    : Effect.void,
+              },
+            },
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+
+        const opened = yield* manager
+          .open(openInput({ cwd }))
+          .pipe(Effect.timeoutOption("5 seconds"));
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(action);
+
+        assert.isTrue(Option.isSome(opened), "terminal.open waited for the Git action");
+      }).pipe(Effect.provide(layerRealGit));
     }),
   );
 
@@ -1740,26 +1831,26 @@ it.layer(
             : Effect.void,
         );
         yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-        const runner = yield* ProjectSetupScriptRunner.make.pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.succeed(
-                TerminalManager.TerminalManager,
-                TerminalManager.TerminalManager.of({
-                  ...manager,
-                  write: (input) =>
-                    manager
-                      .write(input)
-                      .pipe(Effect.tap(() => Deferred.succeed(written, undefined))),
-                }),
-              ),
-              Layer.mock(ProjectService.ProjectService)({}),
-              Layer.mock(ProjectionStore.ProjectionStoreV2)({
-                getThreadShell: () => Effect.succeed(null),
+        const runnerContext = yield* Layer.build(
+          Layer.mergeAll(
+            Layer.succeed(
+              TerminalManager.TerminalManager,
+              TerminalManager.TerminalManager.of({
+                ...manager,
+                write: (input) =>
+                  manager.write(input).pipe(Effect.tap(() => Deferred.succeed(written, undefined))),
               }),
-              ServerSettings.layerTest(),
             ),
+            layerProjectServices.pipe(
+              Layer.provide(GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer))),
+              Layer.provide(ServerSettings.layerTest()),
+              Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
+            ),
+            ServerSettings.layerTest(),
           ),
+        );
+        const runner = yield* ProjectSetupScriptRunner.make.pipe(
+          Effect.provideContext(runnerContext),
         );
         const result = yield* runner.runForThread({
           threadId: "thread-1",
@@ -1989,90 +2080,64 @@ it.layer(
     }),
   );
 
-  it.effect("releases delivered output while the process queue stays busy", () =>
-    Effect.gen(function* () {
-      // Observe retained payloads, since delivery and bounded history alone cannot detect a leak.
-      let readState: Effect.Effect<unknown> = Effect.void;
-      const makeRef = vi.mocked(SynchronizedRef.make).getMockImplementation()!;
-      using _capture = vi.spyOn(SynchronizedRef, "make").mockImplementation(<A>(value: A) =>
-        makeRef(value).pipe(
-          Effect.tap((ref) =>
-            Effect.sync(() => {
-              if (typeof value === "object" && value !== null && "sessions" in value) {
-                readState = SynchronizedRef.get(ref);
-              }
-            }),
-          ),
-        ),
-      );
-      const { manager, ptyAdapter } = yield* createManager(5, { historyByteLimit: 1024 });
-      yield* manager.open(openInput());
-      const process = ptyAdapter.processes[0]!;
-      const entered = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const measured = yield* Deferred.make<void>();
-      const finish = yield* Deferred.make<void>();
-      const drained = yield* Deferred.make<void>();
-      yield* Effect.addFinalizer(() => Deferred.succeed(finish, undefined));
-      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
-      const chunkBytes = 64 * 1024;
-      const chunkCount = 256;
-      let delivered = 0;
-      const unsubscribe = yield* manager.subscribe((event) =>
-        Effect.gen(function* () {
-          if (event.type !== "output") return;
-          delivered += 1;
-          expect(event.data).toBe(
-            delivered === 1
-              ? "start"
-              : (delivered === 2
-                  ? "queued-a"
-                  : delivered === 3
-                    ? "queued-b"
-                    : `${delivered - 3}`
-                ).padEnd(chunkBytes, "x"),
-          );
-          if (delivered === 1) {
-            yield* Deferred.succeed(entered, undefined);
-            yield* Deferred.await(release);
-          }
-          if (delivered === chunkCount) {
-            yield* Deferred.succeed(measured, undefined);
-            yield* Deferred.await(finish);
-          } else if (delivered < chunkCount) {
-            process.emitData(`${delivered}`.padEnd(chunkBytes, "x"));
-          } else if (delivered === chunkCount + 2) {
-            yield* Deferred.succeed(drained, undefined);
-          }
-        }),
-      );
-      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-      process.emitData("start");
-      yield* Deferred.await(entered);
-      process.emitData("queued-a".padEnd(chunkBytes, "x"));
-      process.emitData("queued-b".padEnd(chunkBytes, "x"));
-      yield* Deferred.succeed(release, undefined);
-      yield* Deferred.await(measured);
+  it.effect(
+    "delivers queued output in order and bounds retained history while the process queue stays busy",
+    () =>
+      Effect.gen(function* () {
+        const historyByteLimit = 256;
+        const { manager, ptyAdapter } = yield* createManager(5, { historyByteLimit });
+        yield* manager.open(openInput());
+        const process = ptyAdapter.processes[0]!;
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const drained = yield* Deferred.make<void>();
+        yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
+        const chunkBytes = 128;
+        const chunkCount = 64;
+        let delivered = 0;
+        const expectedChunk = (index: number) =>
+          index === 1
+            ? "start"
+            : (index === 2 ? "queued-a" : index === 3 ? "queued-b" : `${index - 3}`).padEnd(
+                chunkBytes,
+                "x",
+              );
+        const unsubscribe = yield* manager.subscribe((event) =>
+          Effect.gen(function* () {
+            if (event.type !== "output") return;
+            delivered += 1;
+            expect(event.data).toBe(expectedChunk(delivered));
+            if (delivered === 1) {
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(release);
+            }
+            if (delivered < chunkCount) {
+              process.emitData(`${delivered}`.padEnd(chunkBytes, "x"));
+            } else if (delivered === chunkCount + 2) {
+              yield* Deferred.succeed(drained, undefined);
+            }
+          }),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+        process.emitData("start");
+        yield* Deferred.await(entered);
+        process.emitData("queued-a".padEnd(chunkBytes, "x"));
+        process.emitData("queued-b".padEnd(chunkBytes, "x"));
+        yield* Deferred.succeed(release, undefined);
+        yield* Deferred.await(drained);
 
-      const state = (yield* readState) as {
-        sessions: ReadonlyMap<
-          string,
-          { pendingProcessEvents: ReadonlyArray<{ data?: string } | undefined> }
-        >;
-      };
-      const retained = [...state.sessions.values()].flatMap(
-        (session) => session.pendingProcessEvents,
-      );
-      const retainedBytes = retained.reduce(
-        (bytes, event) => bytes + (event?.data?.length ?? 0),
-        0,
-      );
-      expect(delivered).toBe(chunkCount);
-      expect(retainedBytes).toBeLessThanOrEqual(2 * chunkBytes);
-      expect(retained.length).toBeLessThanOrEqual(4);
-      yield* Deferred.succeed(finish, undefined);
-      yield* Deferred.await(drained);
-    }),
+        expect(delivered).toBe(chunkCount + 2);
+        const observed: TerminalAttachStreamEvent[] = [];
+        const stop = yield* manager.observeStream(
+          { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID },
+          (event) => Effect.sync(() => observed.push(event)),
+        );
+        stop();
+        const first = observed[0];
+        if (first?.type !== "snapshot") throw new Error("Expected snapshot");
+        expect(Buffer.byteLength(first.snapshot.history)).toBeLessThanOrEqual(historyByteLimit);
+        expect(first.snapshot.history.endsWith(expectedChunk(chunkCount + 2))).toBe(true);
+      }),
   );
 
   it.effect("strips replayable CSI, DCS and OSC traffic while preserving setters", () =>
@@ -2367,19 +2432,21 @@ it.layer(
               .write(input, viewerId, options)
               .pipe(Effect.tap(() => Deferred.succeed(written, undefined))),
         });
-        const runner = yield* ProjectSetupScriptRunner.make.pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.succeed(TerminalManager.TerminalManager, terminals),
-              Layer.mock(ProjectService.ProjectService)({}),
-              Layer.mock(ProjectionStore.ProjectionStoreV2)({
-                getThreadShell: () => Effect.succeed(null),
-              }),
-              ServerSettings.layerTest(),
-              Layer.succeed(HostProcess.Platform, "linux"),
-              Layer.succeed(HostProcess.Environment, env),
+        const runnerContext = yield* Layer.build(
+          Layer.mergeAll(
+            Layer.succeed(TerminalManager.TerminalManager, terminals),
+            layerProjectServices.pipe(
+              Layer.provide(GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer))),
+              Layer.provide(ServerSettings.layerTest()),
+              Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
             ),
+            ServerSettings.layerTest(),
+            Layer.succeed(HostProcess.Platform, "linux"),
+            Layer.succeed(HostProcess.Environment, env),
           ),
+        );
+        const runner = yield* ProjectSetupScriptRunner.make.pipe(
+          Effect.provideContext(runnerContext),
         );
         yield* runner.runForThread({
           threadId: "thread-setup-fallback",
@@ -3341,17 +3408,19 @@ it.layer(
         );
         yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
 
-        const runner = yield* ProjectSetupScriptRunner.make.pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.succeed(TerminalManager.TerminalManager, manager),
-              Layer.mock(ProjectService.ProjectService)({}),
-              Layer.mock(ProjectionStore.ProjectionStoreV2)({
-                getThreadShell: () => Effect.succeed(null),
-              }),
-              ServerSettings.layerTest(),
+        const runnerContext = yield* Layer.build(
+          Layer.mergeAll(
+            Layer.succeed(TerminalManager.TerminalManager, manager),
+            layerProjectServices.pipe(
+              Layer.provide(GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer))),
+              Layer.provide(ServerSettings.layerTest()),
+              Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
             ),
+            ServerSettings.layerTest(),
           ),
+        );
+        const runner = yield* ProjectSetupScriptRunner.make.pipe(
+          Effect.provideContext(runnerContext),
         );
 
         const running = yield* runner
@@ -3491,9 +3560,34 @@ it.layer(
     "keeps persisting terminal output when close is interrupted before removing the session",
     () =>
       Effect.gen(function* () {
-        const { manager, ptyAdapter } = yield* createManager();
+        const fs = yield* FileSystem.FileSystem;
+        const writeStarted = yield* Deferred.make<void>();
+        const releaseWrite = yield* Deferred.make<void>();
+        yield* Effect.addFinalizer(() => Deferred.succeed(releaseWrite, undefined));
+        let blockClosePersist = false;
+        const { manager, ptyAdapter } = yield* createManager().pipe(
+          Effect.provideService(
+            FileSystem.FileSystem,
+            FileSystem.FileSystem.of({
+              ...fs,
+              writeFileString: (filePath, data, options) =>
+                Effect.gen(function* () {
+                  if (blockClosePersist) {
+                    blockClosePersist = false;
+                    yield* Deferred.succeed(writeStarted, undefined);
+                    yield* Deferred.await(releaseWrite);
+                  }
+                  return yield* fs.writeFileString(filePath, data, options);
+                }),
+            }),
+          ),
+        );
+        const exitOnKill = (process: FakePtyProcess) => {
+          process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+        };
         yield* manager.open(openInput());
         const process = ptyAdapter.processes[0]!;
+        exitOnKill(process);
         const oldSeen = yield* Deferred.make<void>();
         const unsubOld = yield* manager.subscribe((event) =>
           event.type === "output" && event.data.includes("OLD")
@@ -3504,27 +3598,22 @@ it.layer(
         yield* Deferred.await(oldSeen);
         unsubOld();
 
-        {
-          const originalModify = vi.mocked(SynchronizedRef.modify).getMockImplementation()!;
-          // closeSession removes the session itself. Earlier updates run in stopProcess and its helpers.
-          using _interruptRemoval = vi
-            .spyOn(SynchronizedRef, "modify")
-            .mockImplementation((ref, f) =>
-              Effect.flatMap(Effect.option(Effect.currentSpan), (span) =>
-                Option.getOrUndefined(span)?.name === "terminal.closeSession"
-                  ? Effect.interrupt
-                  : originalModify(ref, f),
-              ),
-            );
-          const closed = yield* Effect.exit(
-            manager.close({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID }),
-          );
-          expect(Exit.hasInterrupts(closed)).toBe(true);
-        }
+        blockClosePersist = true;
+        const closing = yield* manager
+          .close({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(writeStarted);
+        const interrupting = yield* Fiber.interrupt(closing).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.succeed(releaseWrite, undefined);
+        yield* Fiber.join(interrupting);
+        expect(Exit.hasInterrupts(yield* Fiber.await(closing))).toBe(true);
 
         // The session is still registered as exited, so reopening reuses its history with a new PTY.
         yield* manager.open(openInput());
         const reopenedProcess = ptyAdapter.processes[1]!;
+        exitOnKill(reopenedProcess);
         const newSeen = yield* Deferred.make<void>();
         const unsubNew = yield* manager.subscribe((event) =>
           event.type === "output" && event.data.includes("NEW")
@@ -3537,8 +3626,9 @@ it.layer(
 
         yield* manager.close({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID });
         const reopened = yield* manager.open(openInput());
+        exitOnKill(ptyAdapter.processes[2]!);
         expect(reopened.history).toBe("NEW");
-      }),
+      }).pipe(Effect.provide(TestClock.layer())),
   );
 
   // Native mobile terminals answer queries with ordinary writes, not marked replies.

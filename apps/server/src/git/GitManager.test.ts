@@ -80,10 +80,15 @@ import * as ServerConfig from "../config.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import { pullRequestServiceTestLayer } from "../../testkit/PullRequestFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as MeituanExternalStatusCache from "../persistence/MeituanExternalStatusCache.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitManager from "./GitManager.ts";
@@ -871,12 +876,20 @@ function makeManager(input?: {
     ),
   );
 
+  const layerProviderRegistry = Layer.effect(
+    ProviderRegistry.ProviderRegistry,
+    Effect.map(ProviderRegistry.ProviderRegistry, (empty) =>
+      ProviderRegistry.ProviderRegistry.of({
+        ...empty,
+        getProviders: Effect.succeed(input?.providers ?? []),
+      }),
+    ),
+  ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
+
   const layerManager = Layer.mergeAll(
     Layer.succeed(TextGeneration.TextGeneration, textGeneration),
-    Layer.mock(PullRequestService.PullRequestService)(input?.pullRequests ?? {}),
-    Layer.mock(ProviderRegistry.ProviderRegistry)({
-      getProviders: Effect.succeed(input?.providers ?? []),
-    }),
+    pullRequestServiceTestLayer(input?.pullRequests),
+    layerProviderRegistry,
     Layer.succeed(
       ProjectSetupScriptRunner.ProjectSetupScriptRunner,
       input?.setupScriptRunner ?? {
@@ -913,10 +926,13 @@ const asThreadId = (threadId: string) => threadId as ThreadId;
 const layerGitManagerTest = layerGitFixtureTemplates.pipe(
   Layer.provideMerge(GitVcsDriver.layer),
   Layer.provideMerge(
-    Layer.mock(WorkspaceAccess.WorkspaceAccess)({
-      validate: () => Effect.void,
-      run: (_input, operation) => operation,
-    }),
+    Layer.succeed(
+      WorkspaceAccess.WorkspaceAccess,
+      WorkspaceAccess.WorkspaceAccess.of({
+        validate: () => Effect.void,
+        run: (_input, operation) => operation,
+      }),
+    ),
   ),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-git-manager-test-" })),
   Layer.provideMerge(VcsProcess.layer),
@@ -1191,9 +1207,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               ),
             ),
             Layer.provide(
-              Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-                shouldRunScopeWork: () => Effect.succeed(true),
-              }),
+              Layer.succeed(
+                BackgroundPolicy.BackgroundPolicy,
+                BackgroundPolicy.BackgroundPolicy.of({
+                  reportClientActivity: () => Effect.void,
+                  removeRpcClient: () => Effect.void,
+                  snapshot: Effect.die(new Error("Unexpected call to BackgroundPolicy.snapshot")),
+                  shouldRunScopeWork: () => Effect.succeed(true),
+                  shouldRunOpportunisticWork: Effect.succeed(true),
+                  shouldRunHostWork: Effect.succeed(true),
+                }),
+              ),
             ),
           ),
         );
@@ -6608,25 +6632,39 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                 : resource,
             ),
           });
-          const projection = ProjectionStore.emptyProjection({
-            type: "thread.created",
-            id: EventId.make("protected-pr-worktree"),
-            threadId: thread.id,
-            occurredAt: thread.createdAt,
-            payload: thread,
-          });
-          return WorkspaceAccess.layer.pipe(
-            Layer.provide(
-              Layer.mock(ThreadManagement.ThreadManagementService)({
-                getShellSnapshot: () =>
-                  Effect.succeed({
-                    schemaVersion: 2,
-                    snapshotSequence: 1,
-                    threads: [ProjectionStore.threadShellFromProjection(projection)],
-                    archivedThreads: [],
-                  }),
-              }),
+          const databaseLayer = Layer.fresh(SqlitePersistence.layerMemory);
+          const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+          const layerThreadManagement = ThreadManagement.layer.pipe(
+            Layer.provideMerge(DocumentText.layer),
+            Layer.provideMerge(
+              ProviderReplayHarness.layerWithRegistry(
+                { name: "git-manager-protected-access" },
+                ProviderAdapterRegistry.layerFromAdapters([]),
+                { databaseLayer, runEffectWorker: false },
+              ),
             ),
+            Layer.provideMerge(CommandReceiptStore.layer),
+            Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
+            Layer.provideMerge(ProjectionStore.layer),
+            Layer.provideMerge(ProjectStore.layer),
+            Layer.provideMerge(databaseLayer),
+            Layer.provideMerge(layerPlatform),
+          );
+          const seed = Layer.effectDiscard(
+            Effect.gen(function* () {
+              const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+              yield* projectionStore.apply({
+                type: "thread.created",
+                id: EventId.make("protected-pr-worktree"),
+                threadId: thread.id,
+                providerInstanceId: thread.providerInstanceId,
+                occurredAt: thread.createdAt,
+                payload: thread,
+              });
+            }),
+          ).pipe(Layer.provideMerge(layerThreadManagement));
+          return WorkspaceAccess.layer.pipe(
+            Layer.provide(seed),
             Layer.provide(WorkspaceRepositoryResolver.layer),
           );
         };

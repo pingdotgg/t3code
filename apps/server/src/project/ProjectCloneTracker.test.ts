@@ -1,8 +1,9 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  type ProjectCloneSnapshot,
   ProjectId,
   type SourceControlCloneProtocol,
+  SourceControlProviderKind,
   SourceControlRepositoryError,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -11,6 +12,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -27,7 +29,35 @@ const startInput = {
   destinationPath: "/workspace/t3code",
 };
 
+function makeRepositoryService(
+  overrides: Partial<SourceControlRepositoryService.SourceControlRepositoryService["Service"]> = {},
+) {
+  return Layer.succeed(
+    SourceControlRepositoryService.SourceControlRepositoryService,
+    SourceControlRepositoryService.SourceControlRepositoryService.of({
+      lookupRepository: () => Effect.die("unused in ProjectCloneTracker tests"),
+      prepareClone: (input) =>
+        Effect.succeed({
+          destinationPath: input.destinationPath,
+          remoteUrl: input.remoteUrl ?? "",
+          cloneUrl: input.remoteUrl ?? "",
+          repository: null,
+        }),
+      cloneRepository: (input) =>
+        Effect.succeed({
+          cwd: input.destinationPath,
+          remoteUrl: input.remoteUrl ?? "",
+          repository: null,
+        }),
+      discardClone: () => Effect.void,
+      publishRepository: () => Effect.die("unused in ProjectCloneTracker tests"),
+      ...overrides,
+    }),
+  );
+}
+
 function makeHarness(options?: {
+  readonly prepare?: SourceControlRepositoryService.SourceControlRepositoryService["Service"]["prepareClone"];
   readonly clone?: SourceControlRepositoryService.SourceControlRepositoryService["Service"]["cloneRepository"];
 }) {
   const created: Array<{ projectId: ProjectId; workspaceRoot: string }> = [];
@@ -42,28 +72,27 @@ function makeHarness(options?: {
   };
   const layer = ProjectCloneTracker.layer.pipe(
     Layer.provide(
-      Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({
-        prepareClone: (input) =>
-          Effect.succeed({
-            destinationPath: input.destinationPath,
-            remoteUrl: input.remoteUrl ?? "",
-            cloneUrl: input.remoteUrl ?? "",
-            repository: null,
-          }),
-        cloneRepository:
-          options?.clone ??
-          ((input) =>
-            Effect.succeed({
-              cwd: input.destinationPath,
-              remoteUrl: input.remoteUrl ?? "",
-              repository: null,
-            })),
+      makeRepositoryService({
+        ...(options?.prepare === undefined ? {} : { prepareClone: options.prepare }),
+        ...(options?.clone === undefined ? {} : { cloneRepository: options.clone }),
         discardClone: (destination) => Effect.sync(() => void discarded.push(destination)),
       }),
     ),
   );
   return { layer, hooks, created, cloned, discarded };
 }
+
+const awaitPhase = (
+  tracker: ProjectCloneTracker.ProjectCloneTracker["Service"],
+  id: ProjectId,
+  phase: ProjectCloneSnapshot["phase"],
+) =>
+  tracker.stream.pipe(
+    Stream.map((clones) => clones.find((clone) => clone.projectId === id)),
+    Stream.filter((clone): clone is ProjectCloneSnapshot => clone?.phase === phase),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+  );
 
 describe("ProjectCloneTracker", () => {
   it.effect("creates the project first and reports the clone through the stream", () => {
@@ -211,38 +240,26 @@ describe("ProjectCloneTracker", () => {
   it.effect("hands git the credential-bearing URL while snapshots carry the redacted one", () => {
     const cloneUrls: Array<string> = [];
     const harness = makeHarness({
+      prepare: (input) =>
+        Effect.succeed({
+          destinationPath: input.destinationPath,
+          remoteUrl: "https://github.com/octocat/t3code.git",
+          cloneUrl: "https://user:s3cret@github.com/octocat/t3code.git",
+          repository: null,
+        }),
       clone: (input) =>
         Effect.sync(() => {
           cloneUrls.push(input.remoteUrl ?? "");
           return { cwd: input.destinationPath, remoteUrl: "", repository: null };
         }),
     });
-    const layer = ProjectCloneTracker.layer.pipe(
-      Layer.provide(
-        Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({
-          prepareClone: (input) =>
-            Effect.succeed({
-              destinationPath: input.destinationPath,
-              remoteUrl: "https://github.com/octocat/t3code.git",
-              cloneUrl: "https://user:s3cret@github.com/octocat/t3code.git",
-              repository: null,
-            }),
-          cloneRepository: (input) =>
-            Effect.sync(() => {
-              cloneUrls.push(input.remoteUrl ?? "");
-              return { cwd: input.destinationPath, remoteUrl: "", repository: null };
-            }),
-          discardClone: () => Effect.void,
-        }),
-      ),
-    );
     return Effect.gen(function* () {
       const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
       const result = yield* tracker.start(startInput, harness.hooks);
-      yield* Effect.yieldNow;
+      yield* awaitPhase(tracker, projectId, "done");
       expect(result.remoteUrl).toBe("https://github.com/octocat/t3code.git");
       expect(cloneUrls).toEqual(["https://user:s3cret@github.com/octocat/t3code.git"]);
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(harness.layer));
   });
 
   it.effect("discard forgets a project's clone when the project is deleted", () => {
@@ -370,27 +387,22 @@ describe("ProjectCloneTracker", () => {
   );
 
   it.effect("does not create a project when the clone cannot be prepared", () => {
-    const harness = makeHarness();
-    const layer = ProjectCloneTracker.layer.pipe(
-      Layer.provide(
-        Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({
-          prepareClone: () =>
-            Effect.fail(
-              new SourceControlRepositoryError({
-                operation: "cloneRepository",
-                provider: SourceControlProviderKind.make("unknown"),
-                detail: "Destination path already exists and is not empty.",
-              }),
-            ),
-        }),
-      ),
-    );
+    const harness = makeHarness({
+      prepare: () =>
+        Effect.fail(
+          new SourceControlRepositoryError({
+            operation: "cloneRepository",
+            provider: SourceControlProviderKind.make("unknown"),
+            detail: "Destination path already exists and is not empty.",
+          }),
+        ),
+    });
     return Effect.gen(function* () {
       const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
       const error = yield* Effect.flip(tracker.start(startInput, harness.hooks));
       expect(error.message).toContain("not empty");
       expect(harness.created).toEqual([]);
       expect(yield* tracker.get(projectId)).toBeNull();
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(harness.layer));
   });
 });

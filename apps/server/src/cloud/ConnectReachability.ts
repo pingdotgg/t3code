@@ -271,7 +271,7 @@ function cloudflareErrorCode(body: string) {
   );
 }
 
-function isConnectionRefused(error: unknown): boolean {
+export function isConnectionRefused(error: unknown): boolean {
   if (error instanceof AggregateError) {
     return error.errors.length > 0 && error.errors.every(isConnectionRefused);
   }
@@ -291,12 +291,21 @@ const canOpenTcp = (host: string, port: number) =>
     return Effect.sync(() => socket.destroy());
   });
 
-function checkOriginPort(service: string | null) {
+export const TcpConnector = Context.Reference<
+  (host: string, port: number) => Effect.Effect<boolean | null>
+>("t3/cloud/ConnectReachability/TcpConnector", {
+  defaultValue: () => canOpenTcp,
+});
+
+function checkOriginPort(
+  service: string | null,
+  openTcp: (host: string, port: number) => Effect.Effect<boolean | null>,
+) {
   if (service === null) return Effect.succeed(null);
   try {
     const { origin } = parseManagedEndpointLocalOrigin(service);
     if (isLoopbackEndpointOrigin(origin)) {
-      return canOpenTcp(origin.localHttpHost.replace(/^\[|\]$/g, ""), origin.localHttpPort);
+      return openTcp(origin.localHttpHost.replace(/^\[|\]$/g, ""), origin.localHttpPort);
     }
   } catch {
     // cloudflared ingress rules can name services other than an HTTP origin.
@@ -327,6 +336,7 @@ const make = Effect.gen(function* () {
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const httpClient = yield* HttpClient.HttpClient;
+  const openTcp = yield* TcpConnector;
   // `order` ranks checks by start, so a slow older one cannot replace a newer result.
   const latestRef = yield* Ref.make(
     Option.none<{
@@ -487,7 +497,7 @@ const make = Effect.gen(function* () {
       return facts;
     }
     if (endpoint?.kind === "status" && endpoint.status === 502) {
-      return { ...facts, originAcceptsTcp: yield* checkOriginPort(connector.origin) };
+      return { ...facts, originAcceptsTcp: yield* checkOriginPort(connector.origin, openTcp) };
     }
     // Run only the probes classifyReachability can use for this endpoint result.
     const status = endpoint?.kind === "status" ? endpoint.status : null;
@@ -497,11 +507,9 @@ const make = Effect.gen(function* () {
       endpoint?.kind === "timeout" ||
       endpoint?.kind === "network_error" ||
       (endpoint?.kind === "dns_failed" && endpoint.existsPublicly !== false);
-    const probeEdge = Effect.forEach(
-      TUNNEL_EDGE_HOSTS,
-      (host) => canOpenTcp(host, TUNNEL_EDGE_PORT),
-      { concurrency: "unbounded" },
-    ).pipe(Effect.map((results) => results.some(Boolean)));
+    const probeEdge = Effect.forEach(TUNNEL_EDGE_HOSTS, (host) => openTcp(host, TUNNEL_EDGE_PORT), {
+      concurrency: "unbounded",
+    }).pipe(Effect.map((results) => results.some(Boolean)));
     const [edgeReachable, exitNode] = yield* Effect.all(
       [
         needsEdgeProbe ? probeEdge : Effect.succeed(null),

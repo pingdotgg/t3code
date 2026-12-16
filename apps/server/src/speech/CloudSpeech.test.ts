@@ -1,3 +1,5 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -6,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { expect, vi } from "vite-plus/test";
+import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 
@@ -25,14 +28,17 @@ it.effect.each(["openai", "xai"] as const)("sends only to %s using its own saved
           Layer.provide(FetchHttpClient.layer),
           Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
           Layer.provide(
-            Layer.mock(SecretResolver.SecretResolver)({
-              read,
-              label: () => Effect.succeed("Work"),
-              invalidate: () =>
-                Effect.sync(() => {
-                  cached = undefined;
-                }),
-            }),
+            Layer.succeed(
+              SecretResolver.SecretResolver,
+              SecretResolver.SecretResolver.of({
+                read,
+                label: () => Effect.succeed("Work"),
+                invalidate: () =>
+                  Effect.sync(() => {
+                    cached = undefined;
+                  }),
+              }),
+            ),
           ),
         ),
       ),
@@ -112,9 +118,11 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
+          Layer.provide(NodeServices.layer),
           Layer.provide(FetchHttpClient.layer),
           Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
         ),
       ),
     );

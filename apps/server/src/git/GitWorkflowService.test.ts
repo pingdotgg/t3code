@@ -14,6 +14,36 @@ import * as GitWorkflowService from "./GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
+const unexpectedGitManager = (method: string) => () =>
+  Effect.die(new Error(`Unexpected call to GitManager.${method}`));
+
+const layerUnusedGitManager = Layer.succeed(
+  GitManager.GitManager,
+  GitManager.GitManager.of({
+    listRefs: unexpectedGitManager("listRefs"),
+    createWorktree: unexpectedGitManager("createWorktree"),
+    updateWorktreeSubmodules: unexpectedGitManager("updateWorktreeSubmodules"),
+    status: unexpectedGitManager("status"),
+    localStatus: unexpectedGitManager("localStatus"),
+    remoteStatus: unexpectedGitManager("remoteStatus"),
+    branchPullRequest: unexpectedGitManager("branchPullRequest"),
+    commitPullRequest: unexpectedGitManager("commitPullRequest"),
+    checkedOutPullRequest: unexpectedGitManager("checkedOutPullRequest"),
+    pullRequestDetail: unexpectedGitManager("pullRequestDetail"),
+    pullRequestRead: unexpectedGitManager("pullRequestRead"),
+    invalidateLocalStatus: () => Effect.void,
+    invalidateRemoteStatus: () => Effect.void,
+    invalidateStatus: () => Effect.void,
+    resolvePullRequest: unexpectedGitManager("resolvePullRequest"),
+    preparePullRequestThread: unexpectedGitManager("preparePullRequestThread"),
+    runStackedAction: unexpectedGitManager("runStackedAction"),
+    createPullRequest: unexpectedGitManager("createPullRequest"),
+    subscribePullRequestStateChanges: Effect.die(
+      new Error("Unexpected call to GitManager.subscribePullRequestStateChanges"),
+    ),
+  }),
+);
+
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowService", (it) => {
   it.effect("skips status detection for removed checkouts and retries after restoration", () =>
     Effect.gen(function* () {
@@ -37,16 +67,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
         Effect.provide(
           GitWorkflowService.layer.pipe(
             Layer.provide(
-              Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-                detect: () =>
-                  Effect.sync(() => {
-                    detections += 1;
-                    return null;
-                  }),
-              }),
+              Layer.succeed(
+                VcsDriverRegistry.VcsDriverRegistry,
+                VcsDriverRegistry.VcsDriverRegistry.of({
+                  detect: () =>
+                    Effect.sync(() => {
+                      detections += 1;
+                      return null;
+                    }),
+                  get: () => Effect.die(new Error("Unexpected call to VcsDriverRegistry.get")),
+                  resolve: () =>
+                    Effect.die(new Error("Unexpected call to VcsDriverRegistry.resolve")),
+                }),
+              ),
             ),
-            Layer.provide(Layer.mock(GitManager.GitManager)({})),
-            Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+            Layer.provide(layerUnusedGitManager),
+            Layer.provide(
+              GitVcsDriver.layer.pipe(
+                Layer.provide(VcsProcess.layer),
+                Layer.provide(
+                  ServerConfig.layerTest(process.cwd(), { prefix: "t3-status-missing-" }),
+                ),
+              ),
+            ),
           ),
         ),
       );
@@ -76,13 +119,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        GitWorkflowService.layer.pipe(
-          Layer.provide(
-            Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-              resolve: () => Effect.succeed({ kind: "git" } as VcsDriverRegistry.VcsDriverHandle),
-            }),
-          ),
-          Layer.provide(Layer.mock(GitManager.GitManager)({})),
+        GitWorkflowService.layerGitOnly.pipe(
+          Layer.provide(VcsDriverRegistry.layer),
           Layer.provideMerge(GitVcsDriver.layer),
           Layer.provideMerge(VcsProcess.layer),
           Layer.provideMerge(
@@ -134,13 +172,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        GitWorkflowService.layer.pipe(
-          Layer.provide(
-            Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-              detect: () => Effect.succeed({ kind: "git" } as VcsDriverRegistry.VcsDriverHandle),
-            }),
-          ),
-          Layer.provide(Layer.mock(GitManager.GitManager)({})),
+        GitWorkflowService.layerGitOnly.pipe(
+          Layer.provide(VcsDriverRegistry.layer),
           Layer.provideMerge(GitVcsDriver.layer),
           Layer.provideMerge(VcsProcess.layer),
           Layer.provideMerge(

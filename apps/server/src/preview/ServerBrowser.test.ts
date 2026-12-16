@@ -32,7 +32,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { chromium, type BrowserContext, type Page } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { beforeEach, expect, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -47,19 +47,15 @@ import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import { SessionControl } from "./SessionControl.ts";
 
-vi.mock("./ServerBrowserContexts.ts", () => ({
+const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvider, {
   presentAsChrome: async () => {},
-  ServerBrowserContexts: class {
-    private readonly onClose: ((context: BrowserContext) => void) | undefined;
-    constructor(options: { onContextClose?: (context: BrowserContext) => void }) {
-      this.onClose = options.onContextClose;
-    }
+  create: (options) => ({
     async contextFor(profileId: string, isolationKey?: string) {
       if (realContextOverride) return realContextOverride;
       contextRequests.push({ profileId, isolated: isolationKey !== undefined });
       if (contextFailure) throw contextFailure;
       await contextGate?.promise;
-      const context = makeContext(this.onClose);
+      const context = makeContext(options.onContextClose);
       const setupFailure = pageSetupFailure;
       if (setupFailure) {
         context.newCDPSession = async () => {
@@ -68,22 +64,25 @@ vi.mock("./ServerBrowserContexts.ts", () => ({
       }
       contexts.push(context);
       return context as unknown as BrowserContext;
-    }
+    },
     async scratchPage() {
       return encoderPageOverride ?? (makeEncoderPage() as unknown as Page);
-    }
+    },
     async openDebugContext() {
-      const context = makeContext(this.onClose);
+      const context = makeContext(options.onContextClose);
       contexts.push(context);
       return { context: context as unknown as BrowserContext, port: 49152 };
-    }
+    },
     async withContext<A>(
       profileId: string,
       isolationKey: string | undefined,
       use: (context: BrowserContext) => Promise<A>,
     ) {
       return use(await this.contextFor(profileId, isolationKey));
-    }
+    },
+    async hasProfile() {
+      return false;
+    },
     async connectDesktopPage(endpoint: string) {
       const context = makeContext(undefined, desktopPageUrl);
       context.page.viewportSize.mockReturnValue(null);
@@ -91,13 +90,14 @@ vi.mock("./ServerBrowserContexts.ts", () => ({
       desktopConnections.push({ endpoint, context, browser });
       desktopConnectionStarted?.resolve();
       await desktopConnectionGate?.promise;
-      return { browser, page: context.page as unknown as Page };
-    }
+      return { browser: browser as unknown as Browser, page: context.page as unknown as Page };
+    },
+    async clearProfile() {},
     async close() {
       for (const context of contexts) await context.close();
-    }
-  },
-}));
+    },
+  }),
+});
 
 function makeFrame() {
   const frame = {
@@ -584,6 +584,7 @@ const dependencies = Layer.mergeAll(
   }),
   PreviewAgentActivity.layer,
   BrowserBackendRegistry.layer,
+  fakeContextsLayer,
 ).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-server-browser-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
