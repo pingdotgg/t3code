@@ -934,8 +934,8 @@ const make = Effect.gen(function* () {
       if ((yield* fileSystem.stat(target)).type !== "Directory") return false;
       if (yield* isRepository(target)) return false;
       let empty = true;
-      for (const name of yield* fileSystem.readDirectory(target)) {
-        if (!(yield* removeLinks(path.join(target, name)))) empty = false;
+      for (const { name, type } of yield* fileSystem.readDirectoryEntries(target)) {
+        if (type === "File" || !(yield* removeLinks(path.join(target, name)))) empty = false;
       }
       return empty && (yield* removeEmptyDirectory(target));
     });
@@ -947,8 +947,8 @@ const make = Effect.gen(function* () {
       if (!(yield* exists(target))) return true;
       if ((yield* fileSystem.stat(target)).type !== "Directory") return false;
       if (yield* isRepository(target)) return false;
-      for (const name of yield* fileSystem.readDirectory(target)) {
-        if (!(yield* holdsOnlyLinks(path.join(target, name)))) return false;
+      for (const { name, type } of yield* fileSystem.readDirectoryEntries(target)) {
+        if (type === "File" || !(yield* holdsOnlyLinks(path.join(target, name)))) return false;
       }
       return true;
     });

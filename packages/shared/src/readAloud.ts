@@ -5,7 +5,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
-import { markdownMathRanges, mayContainMath } from "./markdownMath.ts";
+import { markdownMathRanges, mayContainMath, parseMarkdownWithMath } from "./markdownMath.ts";
 import {
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
@@ -18,8 +18,11 @@ const parser = unified().use(remarkParse).use(remarkGfm).use(remarkCodexDirectiv
 const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
 
 // Already ends a sentence, allowing closing quotes or brackets after the punctuation.
-const SENTENCE_END = /[.!?؟۔…:;。！？：；]["'”’)\]]*$/u;
+const SENTENCE_END = /[.!?؟۔।॥…:;。！？：；]["'”’)\]）」』]*$/u;
 const SPACE = /\s/;
+// Words split at spaces and after a Chinese or Japanese sentence end, which no space follows.
+// One closing mark of any kind, then only directional ones: a second straight quote may open the next sentence.
+const WORD = /[^\s。！？]*[。！？]+["'”’）」』]?[”’）」』]*|[^\s。！？]+/gu;
 const PAUSE = /[,.;:!?…]/;
 
 /** Marks a spoken character that the markdown does not contain, such as an added full stop. */
@@ -431,7 +434,8 @@ export function readAloudSpeech(
       for (const child of node.children) block(child);
   };
   const used = speakMath && mayContainMath(markdown) ? mathParser : parser;
-  const tree = used.parse(markdown);
+  const tree =
+    used === mathParser ? parseMarkdownWithMath(markdown, mathParser) : parser.parse(markdown);
   used.runSync(tree, { value: markdown });
   remarkGithubAlerts()(tree);
   block(tree);
@@ -449,7 +453,9 @@ export function splitReadAloudSpans(text: string, limit = 3500) {
   let offset = text.length - text.trimStart().length;
   while (rest.length > limit) {
     const part = rest.slice(0, limit);
-    const sentence = [...part.matchAll(/[.!?؟۔](?:\s|$)|[。！？]["'”’）」』]?/gu)].at(-1);
+    const sentence = [...part.matchAll(/[.!?؟۔।॥](?:\s|$)|[。！？]["'”’）」』]?[”’）」』]*/gu)].at(
+      -1,
+    );
     let at = sentence ? sentence.index + sentence[0].length : part.lastIndexOf(" ");
     if (at <= 0) at = limit;
     if (/[\uD800-\uDBFF]/.test(rest[at - 1] ?? "")) at--;
@@ -470,7 +476,11 @@ const MAX_LEAD_IN = 400;
  * voice reads the word in context, unless that sentence runs too long before it.
  */
 export function readAloudSentenceStart(text: string, at: number) {
-  const ends = [...text.slice(0, at).matchAll(/[.!?؟۔。！？]\s+|\n/gu)];
+  const ends = [
+    ...text
+      .slice(0, at)
+      .matchAll(/[.!?]["'”’)\]]*\s+|[؟۔।॥]\s+|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu),
+  ];
   const end = ends.at(-1);
   const start = end ? end.index + end[0].length : 0;
   return at - start > MAX_LEAD_IN ? at : start;
@@ -480,13 +490,17 @@ export function splitReadAloudText(text: string, limit = 3500) {
   return splitReadAloudSpans(text, limit).map((span) => span.text);
 }
 
-/** The whitespace-delimited word of `text` that holds `index`, such as a speech boundary. */
+/** The word of `text` that holds `index`, such as a speech boundary. */
 export function spokenWordAt(text: string, index: number) {
-  let start = Math.max(0, Math.min(index, text.length));
-  while (start < text.length && SPACE.test(text.charAt(start))) start++;
-  let end = start;
+  let at = Math.max(0, Math.min(index, text.length));
+  while (at < text.length && SPACE.test(text.charAt(at))) at++;
+  let start = at;
+  let end = at;
   while (start > 0 && !SPACE.test(text.charAt(start - 1))) start--;
   while (end < text.length && !SPACE.test(text.charAt(end))) end++;
+  for (const word of text.slice(start, end).matchAll(WORD))
+    if (start + word.index + word[0].length > at)
+      return { start: start + word.index, end: start + word.index + word[0].length };
   return { start, end };
 }
 
@@ -602,7 +616,7 @@ const RESYNC_RUN = 3;
 /** Words of `text` compared by letters and digits only, so markup and punctuation do not count. */
 function comparedWords(text: string): ComparedWord[] {
   const words: ComparedWord[] = [];
-  for (const match of text.matchAll(/\S+/g)) {
+  for (const match of text.matchAll(WORD)) {
     const key = match[0].toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
     if (key) words.push({ key, start: match.index, end: match.index + match[0].length });
   }

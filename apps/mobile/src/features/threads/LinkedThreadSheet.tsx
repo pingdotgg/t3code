@@ -105,7 +105,7 @@ function ActivityRow(props: {
     : !activity.fetchesDetail
       ? turnItemOutputText(row.item)
       : fetchedItem
-        ? (turnItemOutputText(fetchedItem) ?? gt`No output.`)
+        ? (turnItemOutputText(fetchedItem) ?? (call === null && body ? null : gt`No output.`))
         : fetched.error
           ? gt`Couldn't load output: ${{ error: fetched.error }}`
           : fetched.data
