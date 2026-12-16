@@ -4614,6 +4614,54 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("uses current-layer history to create autosquash fixups alongside new concerns", () =>
+    Effect.gen(function* () {
+      const cwd = yield* createStackedBranches();
+      const target = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+      const parent = (yield* runGit(cwd, ["rev-parse", "stack/second"])).stdout.trim();
+      NodeFS.writeFileSync(NodePath.join(cwd, "followup.txt"), "follow-up change\n");
+      NodeFS.writeFileSync(NodePath.join(cwd, "independent.txt"), "independent concern\n");
+      const { manager } = yield* makeManager({
+        textGeneration: {
+          generateCommitPlan: (input) => {
+            expect(input.branchHistory?.map((commit) => commit.sha)).toContain(target);
+            expect(input.branchHistory?.map((commit) => commit.sha)).not.toContain(parent);
+            expect(input.branchHistory?.[0]?.files.length).toBeGreaterThan(0);
+            const ids = new Map(
+              input.changeUnitSummary.split("\n").map((line) => {
+                const [id, file] = line.split("\t");
+                return [file, id];
+              }),
+            );
+            return Effect.succeed({
+              commits: [
+                { subject: `fixup! ${target}`, body: "", hunkIds: [ids.get("followup.txt")!] },
+                {
+                  subject: "Add independent concern",
+                  body: "",
+                  hunkIds: [ids.get("independent.txt")!],
+                },
+              ],
+            });
+          },
+        },
+      });
+      yield* runStackedAction(manager, { cwd, action: "commit", splitCommits: true });
+      expect((yield* runGit(cwd, ["log", "-2", "--format=%s"])).stdout.trim().split("\n")).toEqual([
+        "Add independent concern",
+        `fixup! ${target}`,
+      ]);
+      expect((yield* runGit(cwd, ["rev-parse", "HEAD~2"])).stdout.trim()).toBe(target);
+      yield* runGit(cwd, ["-c", "sequence.editor=true", "rebase", "-i", "--autosquash", parent]);
+      expect((yield* runGit(cwd, ["rev-list", "--count", `${parent}..HEAD`])).stdout.trim()).toBe(
+        "3",
+      );
+      expect((yield* runGit(cwd, ["show", "HEAD~1:followup.txt"])).stdout.trim()).toBe(
+        "follow-up change",
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("splits change units into ordered logical commits", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -4997,6 +5045,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     "concurrent-index",
     "concurrent-worktree",
     "invalid-plan",
+    "invalid-fixup",
     "commit-failure",
   ] as const)("T3 owns logical commit installation and recovery: %s", (mode) =>
     Effect.gen(function* () {
@@ -5068,7 +5117,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               const ids = context.changeUnitSummary.split("\n").map((line) => line.split("\t")[0]!);
               return {
                 commits: ids.slice(0, mode === "invalid-plan" ? 1 : undefined).map((id, index) => ({
-                  subject: `Update concern ${index + 1}`,
+                  subject:
+                    mode === "invalid-fixup" ? `fixup! ${base}` : `Update concern ${index + 1}`,
                   body: "",
                   hunkIds: [id],
                 })),
@@ -5095,7 +5145,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         modelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
         style: DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
       });
-      if (mode.startsWith("concurrent") || mode === "invalid-plan" || mode === "commit-failure") {
+      if (
+        mode.startsWith("concurrent") ||
+        mode === "invalid-plan" ||
+        mode === "invalid-fixup" ||
+        mode === "commit-failure"
+      ) {
         const error = yield* operation.pipe(Effect.flip);
         if (mode === "commit-failure") {
           const snapshot = (yield* manager
@@ -5109,7 +5164,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           ).toEqual(["skipped", "failed"]);
         }
         expect(error.message).toContain(
-          mode === "invalid-plan" ? "omitted" : mode === "commit-failure" ? "commit" : "changed",
+          mode === "invalid-plan"
+            ? "omitted"
+            : mode === "invalid-fixup"
+              ? "Autosquash"
+              : mode === "commit-failure"
+                ? "commit"
+                : "changed",
         );
         expect((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim()).toBe(originalHead);
         if (mode !== "concurrent-index")
@@ -5141,7 +5202,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           mode === "detached" ? "" : "feature/test",
         );
       }
-      expect(plans).toBe(mode === "invalid-plan" ? 2 : 1);
+      expect(plans).toBe(mode === "invalid-plan" || mode === "invalid-fixup" ? 2 : 1);
     }),
   );
 

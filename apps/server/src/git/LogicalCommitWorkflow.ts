@@ -30,6 +30,7 @@ export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
       >,
     ) => ReturnType<ProviderTextGeneration["generateCommitPlan"]>,
     onProgress?: ProgressReporter,
+    branchHistory?: Parameters<ProviderTextGeneration["generateCommitPlan"]>[0]["branchHistory"],
   ) {
     const git = yield* GitVcsDriver.GitVcsDriver;
     const fs = yield* FileSystem.FileSystem;
@@ -228,11 +229,17 @@ export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
       branch,
       changeUnitSummary: summarizeLogicalChangeUnits(units),
       annotatedPatch: formatLogicalChangeUnitsForModel(units),
+      branchHistory,
     };
     const validationError = (plan: CommitPlanGenerationResult) => {
       const seen = new Set<string>();
       const ids = new Set(units.map((unit) => unit.id));
       for (const commit of plan.commits) {
+        if (
+          /^(?:fixup|squash|amend)!/.test(commit.subject) &&
+          !branchHistory?.some((target) => commit.subject === `fixup! ${target.sha}`)
+        )
+          return "Autosquash commits must use fixup! followed by the full SHA of a supplied branch-history commit.";
         if (!commit.subject.trim() || commit.hunkIds.length === 0)
           return "The generated commit plan contained an empty commit.";
         for (const id of commit.hunkIds) {
@@ -424,7 +431,14 @@ export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
     );
   },
   Effect.scoped,
-  (effect, request, backupRoot, _generatePlan, _onProgress?: ProgressReporter) =>
+  (
+    effect,
+    request,
+    backupRoot,
+    _generatePlan,
+    _onProgress?: ProgressReporter,
+    _branchHistory?: Parameters<ProviderTextGeneration["generateCommitPlan"]>[0]["branchHistory"],
+  ) =>
     effect.pipe(
       Effect.mapError(
         (cause) =>

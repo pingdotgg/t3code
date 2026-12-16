@@ -35,6 +35,7 @@ const fixtures = [
   { id: "present-instructions", instructions: true },
   { id: "omitted-unit-correction", instructions: false },
   { id: "large-fixture-plan", instructions: false },
+  { id: "branch-history-fixup", instructions: false },
 ].filter((fixture) => values.case === undefined || fixture.id === values.case);
 if (fixtures.length === 0) throw new Error("Unknown case.");
 const output = NodePath.resolve(values.out);
@@ -66,7 +67,10 @@ for (const fixture of fixtures) {
       git("config", "user.name", "Eval");
       git("config", "user.email", "eval@example.test");
       git("config", "commit.gpgsign", "false");
-      await NodeFSP.writeFile(NodePath.join(cwd, "alpha.txt"), "alpha\n");
+      await NodeFSP.writeFile(
+        NodePath.join(cwd, "alpha.txt"),
+        fixture.id === "branch-history-fixup" ? "alhpa\n" : "alpha\n",
+      );
       await NodeFSP.writeFile(NodePath.join(cwd, "beta.txt"), "beta\n");
       await NodeFSP.writeFile(NodePath.join(cwd, "AGENTS.md"), "Preserve both text files.\n");
       if (fixture.instructions) {
@@ -79,7 +83,10 @@ for (const fixture of fixtures) {
       git("add", ".");
       git("commit", "-m", "Initial fixture");
       const base = git("rev-parse", "HEAD");
-      await NodeFSP.writeFile(NodePath.join(cwd, "alpha.txt"), "alpha\nindependent alpha change\n");
+      await NodeFSP.writeFile(
+        NodePath.join(cwd, "alpha.txt"),
+        fixture.id === "branch-history-fixup" ? "alpha\n" : "alpha\nindependent alpha change\n",
+      );
       await NodeFSP.writeFile(NodePath.join(cwd, "beta.txt"), "beta\nindependent beta change\n");
       if (fixture.id === "large-fixture-plan") {
         git("restore", "alpha.txt", "beta.txt");
@@ -142,6 +149,18 @@ for (const fixture of fixtures) {
               model,
               options: [{ id: "reasoningEffort", value: "low" }],
             },
+            ...(fixture.id === "branch-history-fixup"
+              ? {
+                  branchHistory: [
+                    {
+                      sha: base,
+                      subject: "Add alpha behavior",
+                      body: "Introduce alpha.txt containing the exact text alpha.",
+                      files: ["alpha.txt"],
+                    },
+                  ],
+                }
+              : {}),
             changeUnitSummary: summarizeLogicalChangeUnits(units),
             annotatedPatch: formatLogicalChangeUnitsForModel(units),
             policy: {
@@ -169,6 +188,17 @@ for (const fixture of fixtures) {
         JSON.stringify(ids.toSorted()) ===
           JSON.stringify(units.map((unit) => unit.id).toSorted()) &&
         (!fixture.instructions || subjects.every((subject) => subject.startsWith("EVAL:"))) &&
+        (fixture.id !== "branch-history-fixup" ||
+          (generated.commits.some(
+            (commit) =>
+              commit.subject === `fixup! ${base}` &&
+              commit.hunkIds.includes(units[0]!.id) &&
+              !commit.hunkIds.includes(units[1]!.id),
+          ) &&
+            generated.commits.some(
+              (commit) =>
+                !commit.subject.startsWith("fixup!") && commit.hunkIds.includes(units[1]!.id),
+            ))) &&
         (fixture.id !== "omitted-unit-correction" ||
           generated.commits.some(
             (commit) =>

@@ -168,6 +168,7 @@ export function fromRunner(
         branch: input.branch,
         changeUnitSummary: input.changeUnitSummary,
         annotatedPatch: input.annotatedPatch,
+        branchHistory: input.branchHistory,
         correction: input.correction,
         policy: input.policy,
       }),

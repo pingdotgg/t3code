@@ -35,6 +35,14 @@ export interface CommitPlanGenerationInput {
   branch: string | null;
   changeUnitSummary: string;
   annotatedPatch: string;
+  branchHistory?:
+    | ReadonlyArray<{
+        readonly sha: string;
+        readonly subject: string;
+        readonly body: string;
+        readonly files: readonly string[];
+      }>
+    | undefined;
   correction?:
     | { readonly error: string; readonly previousPlan: CommitPlanGenerationResult }
     | undefined;

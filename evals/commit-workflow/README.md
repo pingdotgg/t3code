@@ -9,6 +9,8 @@ all units while preserving the valid prior message. It reproduces the failed cor
 reported in November 2026 using synthetic changes.
 The `large-fixture-plan` regression supplies 61 units, including text fixtures and a large source
 file, matching the scale of a November 2026 omission report. Every unit must be assigned once.
+The `branch-history-fixup` case supplies an earlier alpha commit and checks that its follow-up
+becomes a `fixup!` commit while the independent beta change remains an ordinary commit.
 Git staging and commits are covered by the server's GitManager integration tests.
 
 ```sh
@@ -18,11 +20,11 @@ pnpm commit-workflow --model <model> --out runs/commit-plans
 
 Uses the actual Codex text-generation implementation and local login, with an isolated generation
 folder and read-only execution. The model receives the supplied diff, not a task to manipulate Git.
-`--case missing-instructions`, `--case present-instructions`, `--case omitted-unit-correction`, or `--case large-fixture-plan`
+`--case missing-instructions`, `--case present-instructions`, `--case omitted-unit-correction`, `--case large-fixture-plan`, or `--case branch-history-fixup`
 selects one fixture. Each case defaults
 to three samples; `--samples 1` runs a first check. JSON responses and per-sample grades are retained.
 A case fails when at least half its samples fail. `--baseline` copies earlier JSON results for review;
 compare only runs of the same planner and model.
 
-A full run makes twelve paid calls through the local subscription. The CLI does not report per-call
+A full run makes fifteen paid calls through the local subscription. The CLI does not report per-call
 cost; the runner reports the call count. Fixtures contain no real project or application state.

@@ -1,3 +1,4 @@
+import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import * as WorkflowProgress from "./WorkflowProgress.ts";
 import type { GitWorkflowProgress, GitWorkflowStep } from "@t3tools/contracts";
 import type { GitStartCommitWorkflowInput, GitStartCommitWorkflowResult } from "@t3tools/contracts";
@@ -3449,6 +3450,45 @@ export const make = Effect.gen(function* () {
           .filter(Boolean)
           .join("\n\n"),
       };
+      let branchHistory: Parameters<
+        ProviderTextGeneration["generateCommitPlan"]
+      >[0]["branchHistory"];
+      if (request.scope.type === "working_tree" && request.expectedBranch) {
+        const head = yield* gitCore.execute({
+          cwd: request.cwd,
+          operation: "GitManager.commitHistory.head",
+          args: ["rev-parse", "--verify", "HEAD"],
+          allowNonZeroExit: true,
+        });
+        if (head.exitCode === 0) {
+          branchHistory = yield* resolveRewriteableCommitObjects(request.cwd).pipe(
+            Effect.flatMap((resolved) =>
+              Effect.forEach(
+                resolved.commits.filter(
+                  (commit) =>
+                    commit.parentShas.length === 1 &&
+                    !/^(?:fixup|squash|amend)!/.test(commit.message),
+                ),
+                (commit) =>
+                  listCommitFiles(request.cwd, commit).pipe(
+                    Effect.map((files) => {
+                      const message = parseCustomCommitMessage(commit.message);
+                      return {
+                        sha: commit.sha,
+                        subject: message?.subject ?? "",
+                        body: (message?.body ?? "").slice(0, 2_000),
+                        files: files.slice(0, 100),
+                      };
+                    }),
+                  ),
+                { concurrency: 4 },
+              ),
+            ),
+            // An unresolved stack boundary disables fixups without blocking ordinary commits.
+            Effect.orElseSucceed(() => []),
+          );
+        }
+      }
       const backupRoot = `refs/t3/commit-workflow/${yield* randomUUIDv4(request.cwd)}`;
       return yield* workflowProgress.run(
         request.cwd,
@@ -3465,6 +3505,7 @@ export const make = Effect.gen(function* () {
                 modelSelection: settings.modelSelection,
               }),
             report,
+            branchHistory,
           ).pipe(
             Effect.provideService(GitVcsDriver.GitVcsDriver, gitCore),
             Effect.provideService(FileSystem.FileSystem, fileSystem),

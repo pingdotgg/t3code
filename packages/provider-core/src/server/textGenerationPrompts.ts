@@ -73,6 +73,7 @@ export interface CommitPlanPromptInput {
   branch: string | null;
   changeUnitSummary: string;
   annotatedPatch: string;
+  branchHistory?: CommitPlanGenerationInput["branchHistory"];
   correction?: CommitPlanGenerationInput["correction"];
   policy?: TextGenerationPolicy | undefined;
 }
@@ -97,8 +98,24 @@ export function buildCommitPlanPrompt(input: CommitPlanPromptInput) {
     "- return one commit when the changes form one coherent concern",
     "- subject must be imperative, <= 72 chars, and have no trailing period",
     "- body can be an empty string or short bullet points",
+    ...(input.branchHistory?.length
+      ? [
+          "- inspect the supplied branch history for the intent and files of existing commits",
+          "- when changes clearly correct or complete an existing branch commit, propose a fixup commit for that commit; sharing a file alone is not enough",
+          "- a fixup subject must be exactly fixup! <full SHA> using a supplied history SHA, with an empty body; this syntax overrides subject style instructions",
+          "- keep fixups for different target commits separate, and keep independent new concerns in ordinary commits",
+          "- never target another fixup, squash, amend, or merge commit; when the relationship is unclear, use an ordinary commit",
+        ]
+      : ["- propose ordinary commits only; no autosquash targets are available"]),
     ...policyInstruction(input.policy?.commitInstructions),
     "",
+    ...(input.branchHistory?.length
+      ? [
+          "Branch history (current branch or stack layer only; context, not change units):",
+          JSON.stringify(input.branchHistory),
+          "",
+        ]
+      : []),
     "Available change units:",
     input.changeUnitSummary,
     "",
