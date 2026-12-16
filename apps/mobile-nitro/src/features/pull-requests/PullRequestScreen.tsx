@@ -94,6 +94,7 @@ import {
 } from "../../ui/uikit.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { prewarmMarkdown } from "../markdown/Markdown.tsx";
+import { markdownWithReadOnlyTasks } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import type { ReviewRenderableFile } from "../review/reviewModel.ts";
 import {
@@ -322,6 +323,8 @@ function Artifacts({ url, provider, revision, expanded, target }: PullRequestArt
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
   const data = AsyncResult.getOrElse(result, () => null);
+  const body = data?.items.find((item) => item.number === expanded)?.markdown;
+  const markdown = useMemo(() => (body ? markdownWithReadOnlyTasks(body) : body), [body]);
   const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
   const m = useMessages();
   const theme = useTheme();
@@ -343,7 +346,7 @@ function Artifacts({ url, provider, revision, expanded, target }: PullRequestArt
         </Text>
       ) : null}
       {data?.items.map((item) => {
-        const open = item.markdown !== null && expanded === item.number;
+        const open = expanded === item.number && markdown != null;
         const openLink = () => openUrl(`${url}/${item.number}`);
         return (
           <CardGroup key={item.number}>
@@ -362,7 +365,7 @@ function Artifacts({ url, provider, revision, expanded, target }: PullRequestArt
             />
             {open ? (
               <View layout={{ padding: 16 }}>
-                <ForgeMarkdown text={item.markdown} />
+                <ForgeMarkdown text={markdown} />
               </View>
             ) : null}
             {open ? (

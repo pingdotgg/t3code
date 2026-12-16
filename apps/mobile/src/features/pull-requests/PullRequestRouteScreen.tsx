@@ -577,13 +577,12 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const [headerHeight, setHeaderHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const scrollViews = useRef<Partial<Record<typeof section, LegendListRef | null>>>({});
+  const artifactRestoreOffset = useRef(0);
   // AnimatedLegendList re-attaches its handle and sets state whenever its ref changes,
   // so an inline ref in the tab map loops the screen into "Maximum update depth exceeded".
   const [listRefs] = useState(() => {
     const listRef = (tab: typeof section) => (list: LegendListRef | null) => {
       scrollViews.current[tab] = list;
-      if (tab === "artifacts" && list && currentScrollOffset.current.tab === tab)
-        list.scrollToOffset({ offset: currentScrollOffset.current.offset, animated: false });
     };
     return {
       overview: listRef("overview"),
@@ -605,7 +604,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     requestedSection.current = next;
     scrollOffsets.current[next] = offset;
     currentScrollOffset.current = { tab: next, offset };
-    scrollViews.current[next]?.scrollToOffset({ offset, animated: false });
+    if (next === "artifacts") artifactRestoreOffset.current = offset;
+    else scrollViews.current[next]?.scrollToOffset({ offset, animated: false });
     setSection(next);
   };
   const followLink = useEffectEvent(() => {
@@ -1065,7 +1065,14 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                   itemLayoutAnimation={
                     tab === "overview" || tab === "artifacts" ? undefined : PR_ROW_LAYOUT
                   }
-                  onLoad={() => setListAnimationsReady(true)}
+                  onLoad={() => {
+                    setListAnimationsReady(true);
+                    if (tab === "artifacts")
+                      scrollViews.current[tab]?.scrollToOffset({
+                        offset: artifactRestoreOffset.current,
+                        animated: false,
+                      });
+                  }}
                   renderItem={({ item }) => (
                     <Animated.View
                       key={item.key}
