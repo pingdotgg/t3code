@@ -1,11 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- a clone needs a remote that never answers.
 import * as NodeHttp from "node:http";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- the hook signals through a FIFO.
 import * as NodeChildProcess from "node:child_process";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- the hook signals through a FIFO.
 import * as NodeFSP from "node:fs/promises";
 import type * as NodeNet from "node:net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -1323,6 +1320,35 @@ it.live("gives every repository one branch name when one of them already has it"
       assert.equal(
         yield* run(path.join(taskFolder.root, "web"), "symbolic-ref", "--short", "HEAD"),
         "fix-login-2",
+      );
+    }),
+  ),
+);
+
+it.live("flattens a branch name whose parent path is a branch in one repository", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { path, tmp, run, repository } = yield* fixture;
+      const api = yield* repository("shop/api");
+      const web = yield* repository("shop/web");
+      yield* run(web, "branch", "dev");
+      yield* run(web, "branch", "feat");
+      state.workspaceRoot = path.join(tmp, "shop");
+      state.trackedFolders = tracked(api, web);
+
+      const { taskFolder, branch } = yield* create("dev/abcd1234");
+      assert.equal(branch, "dev-abcd1234");
+      assert.deepEqual(
+        yield* (yield* TaskFolders.TaskFolders).renameBranch({
+          root: taskFolder.root,
+          oldBranch: branch,
+          newBranch: "feat/add-search",
+        }),
+        { branch: "feat-add-search" },
+      );
+      assert.equal(
+        yield* run(path.join(taskFolder.root, "web"), "symbolic-ref", "--short", "HEAD"),
+        "feat-add-search",
       );
     }),
   ),
