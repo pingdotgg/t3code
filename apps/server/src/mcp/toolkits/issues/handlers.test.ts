@@ -573,7 +573,13 @@ describe("issue toolkit handlers", () => {
   );
 
   describe("an unbound Linear team issue", () => {
-    it.effect("links by key under its real team scope", () =>
+    it.effect.each([
+      [
+        "links an unbound Linear team issue by URL under its real team scope",
+        { url: "https://linear.app/acme/issue/OPS-7/outage" },
+      ],
+      ["links an unbound Linear team issue by key under its real team scope", { key: "OPS-7" }],
+    ] as const)("%s", ([, target]) =>
       Effect.scoped(
         Effect.gen(function* () {
           const url = "https://linear.app/acme/issue/OPS-7/outage";
@@ -606,7 +612,7 @@ describe("issue toolkit handlers", () => {
             issueOverrides: null,
           });
 
-          const linked = yield* harness.call("link_issue", { key: "OPS-7" });
+          const linked = yield* harness.call("link_issue", target);
           expect(linked.alreadyLinked).toBe(false);
 
           const found = yield* harness.threadIssues.linkedThreads({
