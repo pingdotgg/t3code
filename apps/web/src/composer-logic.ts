@@ -26,7 +26,7 @@ export {
   type ComposerTrigger,
   type ComposerTriggerKind,
 } from "@t3tools/shared/composerTrigger";
-export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";
+export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | "voice";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
 export function isPathSuggestionCurrent(
@@ -288,6 +288,10 @@ export function composerStateAtPromptEnd(
     cursor,
     trigger: literalText ? null : detectComposerTrigger(text, text.length),
   };
+}
+
+export function parseStandaloneComposerSlashCommand(text: string): "voice" | null {
+  return /^\/voice\s*$/i.test(text.trim()) ? "voice" : null;
 }
 
 /**

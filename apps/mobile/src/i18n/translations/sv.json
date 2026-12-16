@@ -8004,7 +8004,13 @@
   "82aeb2358dc16045": ["Väntar på ", ["groups"]],
   "1bd9dfcadea4c554": ["Kör ", ["groups"]],
   "5caab9cd43475707": ["Väntar på dig · ", ["kind"]],
-  "ece450a743ee54dc": ["Väntar på dig · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Väntar på dig · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Behöver dig",
   "94d9357656f20c22": ["Väntar på dig · ", ["tasks"]],
   "d0a56145cb89b208": "Väntar på en subagent",
@@ -13514,7 +13520,14 @@
   "9f93cd2411723c4a": "Tryck länge på en tråd. Välj ”Mer” → ”Lägg till i grupp” eller ”Mer” → ”Grupp” om tråden redan ingår i en grupp. Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "3842b7c563d94e76": "Tryck länge på en tråd. Öppna ”Mer” och sedan ”Organisera” om det visas. Välj ”Lägg till i grupp” eller ”Flytta till grupp”. Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " tråd"], "other": [["shown"], " trådar"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd"],
+        "other": [["shown"], " trådar"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Visar gruppens trådar.",
@@ -14266,5 +14279,23 @@
     "”."
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
-  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet."
+  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet.",
+  "e0587bbec55de44f": "Röstsamtalet har flyttats till ett annat fönster eller en annan enhet.",
+  "3c8aa837223a0d3a": "Röstsamtalet har avslutats.",
+  "dcd5cf44ea41835c": ["Röstsamtalet har avslutats: ", ["_gt_1"], "."],
+  "d8b3760b9675b6d7": "Åtkomst till mikrofonen nekades.",
+  "e6a2290123ca60a0": "Ingen mikrofon hittades.",
+  "7856b6948aa7961b": "Röstsamtalet misslyckades.",
+  "20aa80a9ea729073": "Leverantörssessionen körs inte längre. Skicka ett meddelande först.",
+  "ceb0119df74115a6": "Avsluta röstsamtal",
+  "f9e2186b2d379f76": "Starta röstsamtal",
+  "077f9ec884e17e9e": "Slå på mikrofonen",
+  "7777229329a92acb": "Stäng av mikrofonen",
+  "10613a628ecb5add": "Ljudfel i röstsamtalet",
+  "a693c6ef47cbe77b": "Det gick inte att aktivera ljudet.",
+  "1c4e8f979f5fe1f0": "Lyssnar",
+  "1f743ee23a0ec5ed": "Talar",
+  "ef84de1d6d09d9da": "Mikrofonen avstängd",
+  "28b6d58a3047819c": "Röstsamtalet misslyckades",
+  "04d009b65d979dc5": "Röstsamtalet avslutades"
 }

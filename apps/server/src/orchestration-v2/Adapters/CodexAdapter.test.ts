@@ -7321,3 +7321,330 @@ describe("CodexAdapter file-change approval paths", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
+
+describe("CodexAdapter voice conversations", () => {
+  const OFFER_SDP = "v=offer\r\n";
+  const delegation = (input: string) =>
+    `<realtime_delegation>\n  <input>${input}</input>\n</realtime_delegation>`;
+
+  it.effect.each(["request", "realtime"] as const)(
+    "only displays intentional voice errors from a %s failure",
+    (failure) =>
+      Effect.gen(function* () {
+        const detail =
+          failure === "request" ? "private protocol payload" : "Voice service is unavailable";
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `codex-voice-error-${failure}`,
+          client: {
+            onRequest: (method, params, ctrl, fallback) => {
+              if (method !== "thread/realtime/start") return fallback();
+              if (failure === "request") {
+                return Effect.fail(codexRpcError(method, -32603, detail));
+              }
+              const threadId = (params as { readonly threadId: string }).threadId;
+              return ctrl
+                .schedule(
+                  ctrl.emitNotification("thread/realtime/error", { threadId, message: detail }),
+                )
+                .pipe(Effect.as({}));
+            },
+          },
+        });
+        const error = yield* harness.session.startVoiceSession!({
+          providerThread: thread.currentProviderThread(),
+          offerSdp: OFFER_SDP,
+        }).pipe(Stream.runDrain, Effect.flip);
+        assert.equal(error._tag, "ProviderAdapterProtocolError");
+        if (error._tag === "ProviderAdapterProtocolError") {
+          assert.equal(error.detail, failure === "request" ? "Voice conversation failed." : detail);
+        }
+        const start = controller.requests().find((r) => r.method === "thread/realtime/start");
+        assert.deepEqual(start?.params, {
+          threadId: thread.currentProviderThread().nativeThreadRef?.nativeId,
+          outputModality: "audio",
+          transport: { type: "webrtc", sdp: OFFER_SDP },
+          version: "v3",
+          clientManagedHandoffs: true,
+          includeStartupContext: false,
+        });
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "adopts completed voice handoffs without rerunning them and resubmits interrupted work",
+    () =>
+      Effect.gen(function* () {
+        const interrupts = new Map<string, Deferred.Deferred<void>>();
+        const interruptFor = (turnId: string) => {
+          let deferred = interrupts.get(turnId);
+          if (deferred === undefined) {
+            deferred = Deferred.makeUnsafe<void>();
+            interrupts.set(turnId, deferred);
+          }
+          return deferred;
+        };
+        const callClosed = yield* Deferred.make<void>();
+        const spoken = yield* Deferred.make<string>();
+        type Script = (
+          ctrl: Parameters<NonNullable<FakeCodexClientOptions["onTurnStart"]>>[0]["controller"],
+          threadId: string,
+        ) => Effect.Effect<void, CodexError.CodexAppServerError>;
+        const voiceTurn = (
+          ctrl: Parameters<Script>[0],
+          threadId: string,
+          turnId: string,
+          request: string,
+          status: "completed" | "interrupted" | "failed",
+          options: {
+            readonly work?: Effect.Effect<void, CodexError.CodexAppServerError>;
+            readonly beforeTerminal?: Effect.Effect<void, CodexError.CodexAppServerError>;
+          } = {},
+        ) =>
+          Effect.gen(function* () {
+            yield* ctrl.emitTurnStarted({ threadId, turnId });
+            yield* ctrl.emitItem({
+              phase: "started",
+              threadId,
+              turnId,
+              item: {
+                type: "userMessage",
+                id: `user-${turnId}`,
+                content: [{ type: "text", text: delegation(request), text_elements: [] }],
+              },
+            });
+            yield* Deferred.await(interruptFor(turnId));
+            if (options.work !== undefined) yield* options.work;
+            if (options.beforeTerminal !== undefined) yield* options.beforeTerminal;
+            yield* ctrl.completeTurn({ threadId, turnId, status });
+          });
+        const racedWork = (ctrl: Parameters<Script>[0], threadId: string, turnId: string) =>
+          Effect.gen(function* () {
+            const childThreadId = `${turnId}-child-thread`;
+            yield* ctrl.emitItem({
+              phase: "completed",
+              threadId,
+              turnId,
+              item: {
+                type: "collabAgentToolCall",
+                id: "voice-child-spawn",
+                tool: "spawnAgent",
+                status: "completed",
+                senderThreadId: threadId,
+                receiverThreadIds: [childThreadId],
+                prompt: "Report the child result.",
+                model: "gpt-5.4",
+                reasoningEffort: "low",
+                agentsStates: { [childThreadId]: { status: "running", message: null } },
+              },
+            });
+            yield* ctrl.emitTurnStarted({
+              threadId: childThreadId,
+              turnId: `${turnId}-child-turn`,
+              startedAt: 1_782_622_441,
+            });
+            yield* ctrl.emitItem({
+              phase: "completed",
+              threadId: childThreadId,
+              turnId: `${turnId}-child-turn`,
+              item: {
+                type: "agentMessage",
+                id: "voice-child-answer",
+                text: "VOICE_CHILD_DONE",
+                phase: "final_answer",
+                memoryCitation: null,
+              },
+            });
+            yield* ctrl.completeTurn({
+              threadId: childThreadId,
+              turnId: `${turnId}-child-turn`,
+              status: "completed",
+            });
+            yield* ctrl.emitCommand({
+              threadId,
+              turnId,
+              id: "voice-command",
+              command: "pwd",
+              processId: "42",
+              status: "completed",
+              aggregatedOutput: "/workspace\n",
+            });
+            yield* ctrl.emitItem({
+              phase: "completed",
+              threadId,
+              turnId,
+              item: {
+                type: "agentMessage",
+                id: "voice-answer",
+                text: "All green.",
+                phase: "final_answer",
+              },
+            });
+          });
+        const voiceClient = (script: Script): FakeCodexClientOptions => ({
+          onRequest: (method, params, ctrl, fallback) => {
+            if (method === "thread/realtime/start") {
+              const threadId = (params as { readonly threadId: string }).threadId;
+              return ctrl.schedule(script(ctrl, threadId)).pipe(Effect.as({}));
+            }
+            if (method === "thread/realtime/appendSpeech") {
+              const text = (params as { readonly text: string }).text;
+              return Deferred.succeed(spoken, text).pipe(Effect.as({}));
+            }
+            if (method === "turn/interrupt") {
+              const turnId = (params as { readonly turnId: string }).turnId;
+              return Deferred.succeed(interruptFor(turnId), undefined).pipe(Effect.as({}));
+            }
+            return fallback();
+          },
+        });
+
+        // The interrupt lost the race for the first turn: Codex finished, so it must not run twice.
+        // Interrupted and failed turns never did the work, so their requests are resubmitted.
+        const main = yield* openCodexHarness({
+          scenario: "codex-voice-handoff-resubmit",
+          client: voiceClient((ctrl, threadId) =>
+            Effect.gen(function* () {
+              yield* voiceTurn(ctrl, threadId, "voice-raced", "already done", "completed", {
+                work: racedWork(ctrl, threadId, "voice-raced"),
+              });
+              yield* Deferred.await(spoken);
+              yield* voiceTurn(ctrl, threadId, "voice-stopped", "run the tests", "interrupted");
+              yield* voiceTurn(ctrl, threadId, "voice-failed", "open a pull request", "failed");
+            }),
+          ),
+        });
+        yield* main.harness.session.startVoiceSession!({
+          providerThread: main.thread.currentProviderThread(),
+          offerSdp: OFFER_SDP,
+        }).pipe(Stream.runDrain, Effect.forkScoped);
+        for (let index = 0; index < 3; index += 1) yield* Queue.take(main.continuationSignal);
+        assert.deepEqual(
+          main.continuationRequests.map((entry) => entry.detail),
+          ["already done", "run the tests", "open a pull request"],
+        );
+        assert.equal(yield* Deferred.await(spoken), "All green.");
+        const completed = main.continuationRequests[0]!;
+        assert.equal(completed.delivery, "adapter_buffered");
+        const adopted = yield* main.thread.startTurn(completed.detail!, {
+          messageId: completed.messageId!,
+        });
+        const adoptedTerminal = yield* adopted.awaitTerminal();
+        assert.equal(adoptedTerminal.status, "completed");
+        const answer = main.harness
+          .eventsOf("message.updated")
+          .find((event) => event.message.text === "All green.");
+        assert.equal(answer?.message.runId, adopted.runId);
+        assert.isTrue(
+          main.harness
+            .eventsOf("turn_item.updated")
+            .some(
+              (event) =>
+                event.turnItem.type === "command_execution" &&
+                event.turnItem.status === "completed",
+            ),
+        );
+        assert.isTrue(
+          main.harness
+            .eventsOf("message.updated")
+            .some((event) => event.message.text === "VOICE_CHILD_DONE"),
+        );
+        const child = main.harness.subagents().at(-1);
+        assert.equal(child?.status, "completed");
+        assert.equal(child?.result, "VOICE_CHILD_DONE");
+        assert.isFalse(yield* main.hasPendingBackgroundWork);
+        const duplicate = yield* Effect.flip(
+          main.thread.startTurn(completed.detail!, { messageId: completed.messageId! }),
+        );
+        assert.include(
+          String((duplicate as { readonly cause?: unknown }).cause),
+          "already been claimed",
+        );
+        const resubmitted = main.continuationRequests[1]!;
+        assert.equal(resubmitted.origin, "voice");
+        assert.equal(resubmitted.delivery, "message_text");
+        assert.equal(resubmitted.detail, "run the tests");
+        assert.equal(resubmitted.providerThreadId, main.thread.currentProviderThread().id);
+
+        // A handoff that completes after the call closed is still adopted.
+        const closed = yield* openCodexHarness({
+          scenario: "codex-voice-completes-after-call-closed",
+          client: voiceClient((ctrl, threadId) =>
+            voiceTurn(ctrl, threadId, "voice-late", "already done", "completed", {
+              work: racedWork(ctrl, threadId, "voice-late"),
+              beforeTerminal: ctrl
+                .emitNotification("thread/realtime/closed", { threadId })
+                .pipe(Effect.andThen(Deferred.await(callClosed))),
+            }),
+          ),
+        });
+        yield* closed.harness.session.startVoiceSession!({
+          providerThread: closed.thread.currentProviderThread(),
+          offerSdp: OFFER_SDP,
+        }).pipe(
+          Stream.runDrain,
+          Effect.ensuring(Deferred.succeed(callClosed, undefined)),
+          Effect.forkScoped,
+        );
+        const closedRequest = yield* Queue.take(closed.continuationSignal);
+        const closedTurn = yield* closed.thread.startTurn(closedRequest.detail!, {
+          messageId: closedRequest.messageId!,
+        });
+        assert.equal((yield* closedTurn.awaitTerminal()).status, "completed");
+        assert.isTrue(
+          closed.harness
+            .eventsOf("message.updated")
+            .some((event) => event.message.text === "All green."),
+        );
+
+        // Speech during a T3-started turn steers it instead of starting another run.
+        const voiceStarted = yield* Deferred.make<void>();
+        const active = yield* openCodexHarness({
+          scenario: "codex-voice-active-steer",
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "thread/realtime/start"
+                ? Deferred.succeed(voiceStarted, undefined).pipe(Effect.as({}))
+                : fallback(),
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "userMessage",
+                    id: `user-${turnId}`,
+                    content: [
+                      { type: "text", text: delegation("also check types"), text_elements: [] },
+                    ],
+                  },
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        yield* active.harness.session.startVoiceSession!({
+          providerThread: active.thread.currentProviderThread(),
+          offerSdp: OFFER_SDP,
+        }).pipe(Stream.runDrain, Effect.forkScoped);
+        yield* Deferred.await(voiceStarted);
+        const { turn: activeTurn } = yield* active.thread.turn("work");
+        const steered = active.harness
+          .eventsOf("message.updated")
+          .find((event) => event.message.text === "also check types");
+        assert.equal(steered?.message.runId, activeTurn.runId);
+        assert.equal(steered?.message.createdBy, "user");
+        assert.lengthOf(active.continuationRequests, 0);
+        const missingHistory = yield* Effect.flip(
+          active.thread.startTurn(completed.detail!, {
+            messageId: completed.messageId!,
+            creationSource: "provider",
+          }),
+        );
+        assert.include(
+          String((missingHistory as { readonly cause?: unknown }).cause),
+          "work was not run again",
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+});

@@ -8118,7 +8118,13 @@
   "82aeb2358dc16045": ["En attente de ", ["groups"]],
   "1bd9dfcadea4c554": ["Exécution de ", ["groups"]],
   "5caab9cd43475707": ["En attente de toi · ", ["kind"]],
-  "ece450a743ee54dc": ["En attente de toi · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "En attente de toi · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Attend ton action",
   "94d9357656f20c22": ["En attente de toi · ", ["tasks"]],
   "d0a56145cb89b208": "En attente d’un sous-agent",
@@ -13682,7 +13688,14 @@
   "9f93cd2411723c4a": "Appuyez longuement sur un fil. Choisissez « Plus » → « Ajouter au groupe » ou, s’il est déjà groupé, « Plus » → « Groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "3842b7c563d94e76": "Appuyez longuement sur un fil. Dans « Plus » puis « Organiser » si présent, choisissez « Ajouter au groupe » ou « Déplacer vers le groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " fil"], "other": [["shown"], " fils"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " fil"],
+        "other": [["shown"], " fils"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests : ", ["count"]],
   "3e9a8eef15d24479": "Affiche les fils du groupe.",
@@ -14458,5 +14471,23 @@
     " »."
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
-  "184a922d82984a2b": "Ces instructions de la compétence rendraient le message trop long pour être envoyé. Raccourcissez le brouillon ou choisissez une compétence plus courte."
+  "184a922d82984a2b": "Ces instructions de la compétence rendraient le message trop long pour être envoyé. Raccourcissez le brouillon ou choisissez une compétence plus courte.",
+  "e0587bbec55de44f": "La conversation vocale a été transférée vers une autre fenêtre ou un autre appareil.",
+  "3c8aa837223a0d3a": "La conversation vocale est terminée.",
+  "dcd5cf44ea41835c": ["La conversation vocale est terminée : ", ["_gt_1"], "."],
+  "d8b3760b9675b6d7": "L’accès au microphone a été refusé.",
+  "e6a2290123ca60a0": "Aucun microphone n’a été trouvé.",
+  "7856b6948aa7961b": "La conversation vocale a échoué.",
+  "20aa80a9ea729073": "La session du fournisseur n’est plus active. Envoyez d’abord un message.",
+  "ceb0119df74115a6": "Terminer la conversation vocale",
+  "f9e2186b2d379f76": "Démarrer une conversation vocale",
+  "077f9ec884e17e9e": "Réactiver le microphone",
+  "7777229329a92acb": "Couper le microphone",
+  "10613a628ecb5add": "Échec de l’audio vocal",
+  "a693c6ef47cbe77b": "Impossible d’activer l’audio.",
+  "1c4e8f979f5fe1f0": "À l’écoute",
+  "1f743ee23a0ec5ed": "Parle",
+  "ef84de1d6d09d9da": "Microphone coupé",
+  "28b6d58a3047819c": "Échec de la conversation vocale",
+  "04d009b65d979dc5": "Conversation vocale terminée"
 }

@@ -8071,7 +8071,13 @@
   "82aeb2358dc16045": ["Esperando a ", ["groups"]],
   "1bd9dfcadea4c554": ["Ejecutando ", ["groups"]],
   "5caab9cd43475707": ["Esperándote · ", ["kind"]],
-  "ece450a743ee54dc": ["Esperándote · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Esperándote · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Te necesita",
   "94d9357656f20c22": ["Esperándote · ", ["tasks"]],
   "d0a56145cb89b208": "Esperando a un subagente",
@@ -13637,7 +13643,14 @@
   "9f93cd2411723c4a": "Mantén pulsado un hilo. Elige «Más» → «Añadir al grupo» o, si ya está agrupado, «Más» → «Grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "3842b7c563d94e76": "Mantén pulsado un hilo. En «Más» y luego «Organizar» si aparece, elige «Añadir al grupo» o «Mover al grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " hilo"], "other": [["shown"], " hilos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo"],
+        "other": [["shown"], " hilos"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Muestra los hilos del grupo.",
@@ -14413,5 +14426,23 @@
     "»."
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
-  "184a922d82984a2b": "Estas instrucciones de la habilidad harían que el mensaje fuera demasiado largo para enviarlo. Acorta el borrador o elige una habilidad más corta."
+  "184a922d82984a2b": "Estas instrucciones de la habilidad harían que el mensaje fuera demasiado largo para enviarlo. Acorta el borrador o elige una habilidad más corta.",
+  "e0587bbec55de44f": "La conversación de voz se ha trasladado a otra ventana o dispositivo.",
+  "3c8aa837223a0d3a": "La conversación de voz ha finalizado.",
+  "dcd5cf44ea41835c": ["La conversación de voz ha finalizado: ", ["_gt_1"], "."],
+  "d8b3760b9675b6d7": "Se ha denegado el acceso al micrófono.",
+  "e6a2290123ca60a0": "No se ha encontrado ningún micrófono.",
+  "7856b6948aa7961b": "La conversación de voz ha fallado.",
+  "20aa80a9ea729073": "La sesión del proveedor ya no está activa. Envía un mensaje primero.",
+  "ceb0119df74115a6": "Finalizar conversación de voz",
+  "f9e2186b2d379f76": "Iniciar conversación de voz",
+  "077f9ec884e17e9e": "Activar micrófono",
+  "7777229329a92acb": "Silenciar micrófono",
+  "10613a628ecb5add": "Error de audio de voz",
+  "a693c6ef47cbe77b": "No se ha podido activar el audio.",
+  "1c4e8f979f5fe1f0": "Escuchando",
+  "1f743ee23a0ec5ed": "Hablando",
+  "ef84de1d6d09d9da": "Silenciado",
+  "28b6d58a3047819c": "Error en la conversación de voz",
+  "04d009b65d979dc5": "Conversación de voz finalizada"
 }

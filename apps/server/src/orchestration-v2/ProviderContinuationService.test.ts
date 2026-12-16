@@ -138,6 +138,40 @@ describe("ProviderContinuationService", () => {
     }).pipe(Effect.provide(harnessLayer("continuation-message-text")), Effect.scoped),
   );
 
+  it.effect.each(["message_text", "adapter_buffered"] as const)(
+    "dispatches a %s voice request as the user's own message",
+    (delivery) =>
+      Effect.gen(function* () {
+        yield* createThread(threadId);
+        const messageCommitted = yield* awaitEvent(
+          (event) => event.type === "message.updated" && event.threadId === threadId,
+        );
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* requests.offer({
+          threadId,
+          providerThreadId,
+          driver,
+          detail: "run the tests",
+          delivery,
+          origin: "voice",
+        });
+        yield* Fiber.join(messageCommitted);
+
+        const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(
+          threadId,
+        );
+        const message = projection.messages[0];
+        assert.isDefined(message);
+        assert.equal(message.createdBy, "user");
+        assert.equal(
+          message.creationSource,
+          delivery === "adapter_buffered" ? "provider" : "server",
+        );
+        assert.equal(message.text, "run the tests");
+        assert.isUndefined(message.notification);
+      }).pipe(Effect.provide(harnessLayer(`continuation-voice-${delivery}`)), Effect.scoped),
+  );
+
   it.effect(
     "a project-disabled instance refuses a delegated-completion wake exactly once, disposes it, and never retries",
     () =>
