@@ -1,8 +1,15 @@
+/** Dictation capture must not pull the default playback device into Chromium AEC. */
+const DICTATION_AUDIO = { echoCancellation: false } as const;
+
 export async function requestMicrophone(
   microphoneId: string,
   signal?: AbortSignal,
 ): Promise<MediaStream> {
-  const constraints = { audio: microphoneId ? { deviceId: { exact: microphoneId } } : true };
+  const constraints = {
+    audio: microphoneId
+      ? { deviceId: { exact: microphoneId }, ...DICTATION_AUDIO }
+      : { ...DICTATION_AUDIO },
+  };
   const open = async () => {
     let stream: MediaStream;
     try {
@@ -12,7 +19,7 @@ export async function requestMicrophone(
       if (!microphoneId || (name !== "OverconstrainedError" && name !== "NotFoundError"))
         throw error;
       signal?.throwIfAborted();
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { ...DICTATION_AUDIO } });
     }
     if (signal?.aborted) {
       stream.getTracks().forEach((track) => track.stop());
