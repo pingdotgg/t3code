@@ -21,6 +21,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  idleCompactionOf,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
   parseGoalCommand,
@@ -1311,11 +1312,13 @@ export const layer: Layer.Layer<
         }
       }
       // Compacting only rewrites the conversation. A worktree removed after its work landed stays
-      // removed; the next message recreates it.
+      // removed; the next message recreates it. Automatic compactions restore it as before, so
+      // a finished thread never gets this error without anyone asking to compact.
       const removedWorktree =
         projection.thread.branch === null ? null : projection.thread.worktreePath;
       if (
         isCompactionCommandMessage(providerMessage) &&
+        idleCompactionOf(providerMessage) === undefined &&
         removedWorktree !== null &&
         !(yield* fileSystem.exists(removedWorktree).pipe(Effect.orElseSucceed(() => true)))
       ) {
