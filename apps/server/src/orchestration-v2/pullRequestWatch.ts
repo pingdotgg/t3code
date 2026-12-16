@@ -550,7 +550,7 @@ export function pullRequestWatchMessage(input: {
     changes.length > 0 && changes.every((change) => change.kind === "checks-passed");
   const waitingForChecks =
     next.checksPending === true && changes.some((change) => change.kind === "checks-passed");
-  const waitingForMerge = !exhausted && next.until === "merged" && next.checksPending === false;
+
   const context = {
     baseBranch: input.baseBranch,
     commit: input.headSha === null ? "" : ` on ${input.headSha.slice(0, 7)}`,
@@ -558,11 +558,6 @@ export function pullRequestWatchMessage(input: {
   const text = [
     `Update on pull request #${input.number} (${input.url}), which T3 Code is watching for you:`,
     ...changes.flatMap((change) => changeLines(change, context)),
-    ...(waitingForMerge
-      ? [
-          `PR #${input.number} keeps this thread waiting until merge or close. If you are handing it back, call unwatch_pull_request for this PR now and confirm watching is false.`,
-        ]
-      : []),
     "",
     exhausted
       ? `T3 Code stopped watching after ${PULL_REQUEST_WATCH_WAKE_LIMIT} comment-only updates in a row. Call watch_pull_request to watch it again.`
@@ -578,18 +573,32 @@ export function pullRequestWatchMessage(input: {
   );
   const summary = changes.map((change) => SUMMARY[change.kind]);
   if (waitingForChecks) summary.push("other checks pending");
-  if (waitingForMerge) summary.push("waiting for merge");
+
   if (exhausted) summary.push("stopped watching");
   return {
     text,
     notification: {
       source: { kind: "monitor" },
-      outcome: failed
-        ? "failed"
-        : checksPassed && !waitingForChecks && !waitingForMerge
-          ? "completed"
-          : "updated",
+      outcome: failed ? "failed" : checksPassed && !waitingForChecks ? "completed" : "updated",
       summary: `#${input.number}: ${summary.join(", ")}`,
+    },
+  };
+}
+
+// Format only after the orchestrator has reconciled the host read with the live watch.
+export function withMergeWait(wake: PullRequestWatchWake, number: number): PullRequestWatchWake {
+  const closing = "\n\n" + WATCHING_CLOSING;
+  const news = wake.text.endsWith(closing) ? wake.text.slice(0, -closing.length) : wake.text;
+  return {
+    text:
+      news +
+      "\n" +
+      `PR #${number} keeps this thread waiting until merge or close. If you are handing it back, call unwatch_pull_request for this PR now and confirm watching is false.` +
+      closing,
+    notification: {
+      ...wake.notification,
+      outcome: wake.notification.outcome === "completed" ? "updated" : wake.notification.outcome,
+      summary: wake.notification.summary + ", waiting for merge",
     },
   };
 }

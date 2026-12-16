@@ -1630,7 +1630,9 @@ const MonitorPullRequestStamp = Schema.Struct({
   /** Null when the wake is not about one head, so a newer push does not outdate it. */
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   watchEnded: Schema.optional(Schema.Boolean),
-  /** Set on a wake covering several pull requests. */
+  /** Whether the delivered section included a merge wait. Absent for legacy or terminal news. */
+  mergeWait: Schema.optional(Schema.Boolean),
+  /** The original news before formatting the current merge wait, also used to split batches. */
   section: Schema.optional(PullRequestWakeSection),
 });
 

@@ -107,7 +107,11 @@ import {
   turnItemsSinceContextBoundary,
 } from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
-import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
+import {
+  combinePullRequestWatchWakes,
+  withMergeWait,
+  type PullRequestWatchWake,
+} from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -1392,28 +1396,47 @@ function isStalePullRequestWatchWake(
   );
 }
 
-/**
- * A queued wake covering several pull requests, rebuilt from the ones still current, or
- * undefined when it needs no change.
- */
+function renderWatchNews(stamps: ReadonlyArray<MonitorPullRequestStamp>) {
+  const wakes: PullRequestWatchWake[] = [];
+  for (const stamp of stamps) {
+    if (!stamp.section) return undefined;
+    const { text, outcome, summary } = stamp.section;
+    const news: PullRequestWatchWake = {
+      text,
+      notification: { source: { kind: "monitor" }, outcome, summary },
+    };
+    wakes.push(stamp.mergeWait ? withMergeWait(news, stamp.number) : news);
+  }
+  const [first, ...rest] = wakes;
+  return first && combinePullRequestWatchWakes([first, ...rest]);
+}
+
+/** Recheck both the surviving PRs and their merge assignments just before delivery. */
 function currentPullRequestWatchWake(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   run: OrchestrationV2Run,
 ): OrchestrationV2ConversationMessage | undefined {
   const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
   const stamps = monitorPullRequestStamps(message?.notification?.source);
-  if (message === undefined || stamps.length < 2) return undefined;
-  const current = stamps.filter((stamp) => !isStalePullRequestWatchStamp(projection, stamp));
+  if (!message || !stamps.length) return undefined;
+  const current = stamps
+    .filter((stamp) => !isStalePullRequestWatchStamp(projection, stamp))
+    .map((stamp) => {
+      if (stamp.mergeWait === undefined) return stamp;
+      const watch = threadPullRequestsOf(projection.thread).find(
+        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, stamp),
+      )?.watch;
+      const mergeWait = watch?.until === "merged" && watch.checksPending === false;
+      return mergeWait === stamp.mergeWait ? stamp : { ...stamp, mergeWait };
+    });
   const [first, ...rest] = current;
-  if (first === undefined || rest.length === stamps.length - 1) return undefined;
-  const sections = current.flatMap(({ section }) => (section === undefined ? [] : [section]));
-  if (sections.length !== current.length) return undefined;
-  const wake = combinePullRequestWatchWakes(
-    sections.map(({ text, outcome, summary }) => ({
-      text,
-      notification: { source: { kind: "monitor" }, outcome, summary },
-    })) as [PullRequestWatchWake, ...Array<PullRequestWatchWake>],
-  );
+  if (
+    !first ||
+    (current.length === stamps.length && current.every((stamp, i) => stamp === stamps[i]))
+  )
+    return undefined;
+  const wake = renderWatchNews(current);
+  if (!wake) return undefined;
   return {
     ...message,
     text: wake.text,
@@ -1421,7 +1444,8 @@ function currentPullRequestWatchWake(
       ...wake.notification,
       source: {
         kind: "monitor",
-        pullRequest: rest.length === 0 ? withoutSection(first) : first,
+        pullRequest:
+          rest.length === 0 && first.mergeWait === undefined ? withoutSection(first) : first,
         ...(rest.length === 0 ? {} : { otherPullRequests: rest }),
       },
     },
@@ -4813,24 +4837,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       if (wake === undefined || outdated[0]) return;
       const { sections, ...wakeMessage } = wake;
-      const stamps = entries.map(({ entry, key }, index) => ({
-        ...key,
-        watchStartedAt: entry.startedAt,
-        headSha: entry.includesRemarks === true ? null : (entry.watch?.headSha ?? null),
-        ...(entry.watch === null ? { watchEnded: true } : {}),
-        ...(entries.length > 1 && sections?.[index] !== undefined
-          ? { section: sections[index] }
-          : {}),
-      }));
+      const stamps = entries.map(({ entry, key, link }, index) => {
+        const section =
+          entries.length === 1
+            ? {
+                text: wakeMessage.text,
+                outcome: wakeMessage.notification.outcome,
+                summary: wakeMessage.notification.summary,
+              }
+            : sections?.[index];
+        const settled = section !== undefined && entry.watch?.checksPending === false;
+        return {
+          ...key,
+          watchStartedAt: entry.startedAt,
+          headSha: entry.includesRemarks === true ? null : (entry.watch?.headSha ?? null),
+          ...(entry.watch === null ? { watchEnded: true } : {}),
+          ...(settled && { mergeWait: link?.watch?.until === "merged" }),
+          ...((entries.length > 1 || settled) && section && { section }),
+        };
+      });
+      const news = stamps.some((stamp) => stamp.mergeWait)
+        ? (renderWatchNews(stamps) ?? wakeMessage)
+        : wakeMessage;
       yield* dispatchMessage(
         {
           type: "message.dispatch",
           commandId: command.commandId,
           threadId: command.threadId,
           messageId: wakeMessage.messageId,
-          text: wakeMessage.text,
+          text: news.text,
           notification: {
-            ...wakeMessage.notification,
+            ...news.notification,
             source:
               wake.notification.source.kind === "monitor"
                 ? {

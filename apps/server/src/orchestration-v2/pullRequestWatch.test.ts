@@ -8,6 +8,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
   combinePullRequestWatchWakes,
+  withMergeWait,
   evaluatePullRequestWatch as evaluate,
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
@@ -116,7 +117,7 @@ it("keeps a merge wait visible when a new head passes checks alongside a checks-
     });
   };
   const handoff = green(1);
-  const merging = green(2, "merged");
+  const merging = withMergeWait(green(2, "merged"), 2);
   assert.equal(handoff.notification.outcome, "completed");
   assert.equal(handoff.notification.summary, "#1: checks passed");
   assert.equal(merging.notification.outcome, "updated");

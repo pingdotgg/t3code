@@ -1322,11 +1322,11 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       }),
   );
 
-  it.effect("holds a wake queued before a push until the watch reads the new head", () =>
+  const queuedWake = (mode: "push" | "relink") =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
-      const { threadId, key, watch } = yield* createWatchedThread("push-hold");
+      const { threadId, key, watch } = yield* createWatchedThread(`hold-${mode}`);
       const send = (name: string) =>
         orchestrator.dispatch({
           type: "message.dispatch",
@@ -1379,17 +1379,55 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             : {
                 wake: {
                   messageId: MessageId.make(`${threadId}-${wake}`),
-                  text: "Checks failed",
+                  text: "Checks passed",
                   notification: {
                     source: { kind: "monitor" as const },
-                    outcome: "updated" as const,
-                    summary: "#7: checks failed",
+                    outcome: "completed" as const,
+                    summary: "#7: checks passed",
                   },
                 },
               }),
         });
 
       yield* send("work");
+      if (mode === "relink") {
+        const setWait = (until: "merged" | "checks") =>
+          orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${threadId}-${until}`),
+            threadId,
+            ...key,
+            watching: true,
+            until,
+          });
+        const notice = Effect.map(orchestrator.getThreadProjection(threadId), ({ messages }) =>
+          messages.find((message) => message.id === `${threadId}-wake`)!,
+        );
+        // The read started in checks mode, then the run took ownership before it arrived.
+        yield* setWait("merged");
+        yield* read("aaaaaaaaaa", "wake");
+        assert.include((yield* notice).text, "waiting until merge");
+        assert.equal((yield* notice).notification?.outcome, "updated");
+        yield* setWait("checks");
+        const wakeId = (yield* runOf("wake"))!.id;
+        const afterSequence = yield* eventSink.latestSequence({ threadId });
+        yield* end("work");
+        yield* eventSink.stream({ threadId, afterSequence }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.id === wakeId &&
+              event.payload.status !== "queued",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        const delivered = yield* notice;
+        assert.equal(delivered.text, "Checks passed");
+        assert.equal(delivered.notification?.outcome, "completed");
+        assert.equal(delivered.notification?.summary, "#7: checks passed");
+        return;
+      }
       yield* read("aaaaaaaaaa", "wake");
       yield* send("later");
       assert.equal((yield* runOf("wake"))?.status, "queued");
@@ -1423,7 +1461,11 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.equal(yield* runOf("raced"), undefined);
       yield* read("bbbbbbbbbb");
       assert.equal((yield* runOf("wake"))?.status, "cancelled");
-    }),
+    });
+
+  it.effect.each(["push", "relink"] as const)(
+    "revalidates a queued watch wake after a %s",
+    queuedWake,
   );
 
   it.effect.each(["open", "merged", "closed", "closed notice", "reopened"] as const)(
