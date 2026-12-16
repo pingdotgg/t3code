@@ -5180,6 +5180,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               NodeServices.layer,
               NodeCrypto.layer,
               Layer.mock(PullRequestService.PullRequestService)({
+                withSharedProjectReads: (effect) => effect,
                 watchFingerprint: () => Effect.succeed(null),
                 detail: () =>
                   genericFailure
@@ -5321,6 +5322,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             NodeServices.layer,
             NodeCrypto.layer,
             Layer.mock(PullRequestService.PullRequestService)({
+              withSharedProjectReads: (effect) => effect,
               detail: () =>
                 Effect.succeed({
                   ...watchedPullRequestDetail({
@@ -5450,6 +5452,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(PullRequestService.PullRequestService)({
+            withSharedProjectReads: (effect) => effect,
             detail: (input) =>
               Effect.sync(() => states.get(input.number)!).pipe(
                 Effect.tap(() => Queue.offer(detailReads, input.number)),
@@ -5475,7 +5478,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             // A fingerprint that never changes, so only a forced read sees an end.
             watchFingerprint: () => Effect.succeed({ status: "steady", remarks: "" }),
             invalidate: () => Effect.void,
-            changes: () => Stream.never,
+            changes: () => Effect.succeed(Stream.never),
           }),
           Layer.succeed(Orchestrator.OrchestratorV2, {
             ...orchestrator,
@@ -5611,6 +5614,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(PullRequestService.PullRequestService)({
+          withSharedProjectReads: (effect) => effect,
           detail: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({
@@ -5762,6 +5766,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               NodeServices.layer,
               NodeCrypto.layer,
               Layer.mock(PullRequestService.PullRequestService)({
+                withSharedProjectReads: (effect) => effect,
                 watchFingerprint: () =>
                   reason === "rate-limited"
                     ? Effect.fail(failure("watchFingerprint"))
@@ -5837,6 +5842,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             NodeServices.layer,
             NodeCrypto.layer,
             Layer.mock(PullRequestService.PullRequestService)({
+              withSharedProjectReads: (effect) => effect,
               watchFingerprint: () => Effect.succeed(null),
               detail: () =>
                 Effect.succeed({
@@ -5963,6 +5969,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(PullRequestService.PullRequestService)({
+            withSharedProjectReads: (effect) => effect,
             detail: () =>
               Effect.sync(() => ({
                 ...watchedPullRequestDetail({
@@ -6059,6 +6066,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(PullRequestService.PullRequestService)({
+          withSharedProjectReads: (effect) => effect,
           detail: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({
@@ -6192,6 +6200,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(PullRequestService.PullRequestService)({
+            withSharedProjectReads: (effect) => effect,
             detail: (input) =>
               Effect.sync(() => ({
                 ...watchedPullRequestDetail({
@@ -6311,6 +6320,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(PullRequestService.PullRequestService)({
+            withSharedProjectReads: (effect) => effect,
             detail: (input) =>
               Effect.gen(function* () {
                 if (gate !== null) {
@@ -6453,6 +6463,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(PullRequestService.PullRequestService)({
+          withSharedProjectReads: (effect) => effect,
           detail: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({
@@ -6607,6 +6618,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(PullRequestService.PullRequestService)({
+          withSharedProjectReads: (effect) => effect,
           detail: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({ projectId, number: 13, at: commentAt }),
@@ -6706,6 +6718,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(PullRequestService.PullRequestService)({
+          withSharedProjectReads: (effect) => effect,
           detail: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({
@@ -6814,10 +6827,23 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const events = yield* Queue.unbounded<void>();
         const following = yield* Deferred.make<void>();
         const detailReads = yield* Queue.unbounded<void>();
+        let sharingReads = false;
+        let feedSharedReads = false;
         const host = Layer.mergeAll(
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(PullRequestService.PullRequestService)({
+            withSharedProjectReads: (effect) =>
+              Effect.acquireUseRelease(
+                Effect.sync(() => {
+                  sharingReads = true;
+                }),
+                () => effect,
+                () =>
+                  Effect.sync(() => {
+                    sharingReads = false;
+                  }),
+              ),
             detail: () =>
               Queue.offer(detailReads, undefined).pipe(
                 Effect.as({
@@ -6843,9 +6869,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               Effect.sync(() => ({ status: String(++fingerprints), remarks: "" })),
             invalidate: () => Effect.void,
             changes: () =>
-              Stream.fromEffectDrain(Deferred.succeed(following, undefined)).pipe(
-                Stream.concat(Stream.fromQueue(events)),
-              ),
+              Effect.sync(() => {
+                feedSharedReads = sharingReads;
+                return Stream.fromEffectDrain(Deferred.succeed(following, undefined)).pipe(
+                  Stream.concat(Stream.fromQueue(events)),
+                );
+              }),
           }),
         );
         const wakes = Effect.map(
@@ -6860,6 +6889,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* reactor.start();
         // The feed starts after the first sweep has read the pull request.
         yield* Deferred.await(following);
+        assert.isTrue(feedSharedReads);
         yield* Queue.take(detailReads);
 
         checks = [
@@ -6973,6 +7003,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(PullRequestService.PullRequestService)({
+            withSharedProjectReads: (effect) => effect,
             // Earlier tests can leave watches in other projects; only this one's reads count.
             detail: (input) =>
               (input.projectId === projectId
@@ -6998,7 +7029,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 commits: [],
               }),
             invalidate: () => Effect.void,
-            changes: () => Stream.never,
+            changes: () => Effect.succeed(Stream.never),
           }),
           // Each subscriber reads every event, as each event sink stream does, and replay means one
           // that subscribes late misses none.
@@ -7106,6 +7137,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(PullRequestService.PullRequestService)({
+          withSharedProjectReads: (effect) => effect,
           detail: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({
@@ -7224,6 +7256,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(PullRequestService.PullRequestService)({
+            withSharedProjectReads: (effect) => effect,
             // The host reports the same fingerprint throughout, so only the deadline can prompt a read.
             watchFingerprint: () =>
               Effect.succeed(fingerprinted ? { status: "quiet", remarks: "none" } : null),
@@ -7333,6 +7366,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(PullRequestService.PullRequestService)({
+            withSharedProjectReads: (effect) => effect,
             watchFingerprint: () => Effect.sync(() => ({ status, remarks: "none", coversDetail })),
             invalidate: () => Effect.void,
             detail: (input) =>
@@ -7502,6 +7536,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(PullRequestService.PullRequestService)({
+          withSharedProjectReads: (effect) => effect,
           watchFingerprint: () =>
             Effect.succeed({ status: removal?.id ?? "green", remarks: "none" }),
           invalidate: () => Effect.void,
@@ -7657,6 +7692,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             NodeServices.layer,
             NodeCrypto.layer,
             Layer.mock(PullRequestService.PullRequestService)({
+              withSharedProjectReads: (effect) => effect,
               invalidate: () => Effect.void,
               detail: () => Effect.succeed(detail),
               activity: (ref, read) => {
@@ -8315,6 +8351,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(PullRequestService.PullRequestService)({
+          withSharedProjectReads: (effect) => effect,
           watchFingerprint: (input) =>
             input.number === 21
               ? Deferred.await(read22).pipe(Effect.as(null))
