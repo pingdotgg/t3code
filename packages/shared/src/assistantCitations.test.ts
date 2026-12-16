@@ -141,6 +141,49 @@ describe("assistant citation references", () => {
     expect(expanded).not.toContain("t3-citation://");
   });
 
+  it("round-trips user and error source kinds with matching labels", () => {
+    const userCitation: AssistantCitation = { ...citation, sourceKind: "user" };
+    const errorCitation: AssistantCitation = { ...citation, sourceKind: "error" };
+
+    expect(formatAssistantCitationHref(userCitation)).toContain("&source=user");
+    expect(formatAssistantCitationHref(errorCitation)).toContain("&source=error");
+    expect(parseAssistantCitationHref(formatAssistantCitationHref(userCitation))).toEqual(
+      userCitation,
+    );
+    expect(parseAssistantCitationHref(formatAssistantCitationHref(errorCitation))).toEqual(
+      errorCitation,
+    );
+    expect(serializeAssistantCitation(userCitation)).toMatch(/^\[User quote\]\(/);
+    expect(serializeAssistantCitation(errorCitation)).toMatch(/^\[Error quote\]\(/);
+    expect(collectAssistantCitations(serializeAssistantCitation(userCitation))).toEqual([
+      {
+        citation: userCitation,
+        source: serializeAssistantCitation(userCitation),
+        start: 0,
+        end: serializeAssistantCitation(userCitation).length,
+      },
+    ]);
+  });
+
+  it("tells the provider who produced non-assistant quotes", () => {
+    const userCitation: AssistantCitation = { ...citation, sourceKind: "user" };
+    const errorCitation: AssistantCitation = { ...citation, text: "Boom.", sourceKind: "error" };
+    const expanded = expandAssistantCitationsForProvider(
+      `${serializeAssistantCitation(userCitation)} ${serializeAssistantCitation(errorCitation)}`,
+    );
+
+    expect(expanded).toMatch(/^\[user-quote-1\] \[error-quote-2\]/);
+    expect(expanded).toContain("citation.sourceKind says who produced it");
+    expect(expanded).toContain("'user' is the user's own earlier message");
+    expect(expanded).toContain("'error' is an error message");
+    expect(renderAssistantCitationsAsText(serializeAssistantCitation(userCitation))).toContain(
+      "> User quote:",
+    );
+    expect(renderAssistantCitationsAsText(serializeAssistantCitation(errorCitation))).toContain(
+      "> Error quote:",
+    );
+  });
+
   it("replaces each marker once, including adjacent and repeated citations", () => {
     const second = { ...citation, text: "A second quote: $& $1 $$" };
     const marker = serializeAssistantCitation(citation);

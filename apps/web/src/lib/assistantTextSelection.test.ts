@@ -66,6 +66,17 @@ class SelectionNode {
   get length() {
     return this.data.length;
   }
+  get dataset() {
+    const dataset: Record<string, string> = {};
+    for (const [name, value] of Object.entries(this.attributes)) {
+      if (!name.startsWith("data-")) continue;
+      const key = name
+        .slice(5)
+        .replace(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase());
+      dataset[key] = value;
+    }
+    return dataset;
+  }
   get firstChild(): SelectionNode | null {
     return this.childNodes[0] ?? null;
   }
@@ -112,6 +123,15 @@ function assistantSource(...children: SelectionNode[]) {
   return new SelectionNode("DIV", "", { "data-assistant-citation-source": "assistant" }).append(
     ...children,
   );
+}
+
+function sourcedText(kind: "user" | "error" | undefined, text: string) {
+  const quote = textNode(text);
+  const attributes: Record<string, string> = { "data-assistant-citation-source": "message-1" };
+  if (kind) attributes["data-assistant-citation-source-kind"] = kind;
+  const source = new SelectionNode("DIV", "", attributes).append(quote);
+  const viewport = new SelectionNode("MAIN").append(source);
+  return { quote, source, viewport };
 }
 
 function nativeSelection(
@@ -199,6 +219,17 @@ function capture(viewport: SelectionNode, selection: Selection) {
 }
 
 describe("captureAssistantTextSelection", () => {
+  it.each([
+    { kind: "user" as const, expected: "user" },
+    { kind: "error" as const, expected: "error" },
+    { kind: undefined, expected: "assistant" },
+  ])("reports the source kind $expected for $kind sources", ({ kind, expected }) => {
+    const { quote, viewport } = sourcedText(kind, "Quoted words.");
+    const captured = capture(viewport, nativeSelection([quote, 0], [quote, quote.length]));
+    expect(captured?.sourceKind).toBe(expected);
+    expect(captured?.selector.text).toBe("Quoted words.");
+  });
+
   it.each([
     { boundary: "next text", backwards: false },
     { boundary: "parent", backwards: false },
