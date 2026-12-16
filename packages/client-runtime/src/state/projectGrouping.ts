@@ -251,6 +251,16 @@ export function resolveScratchProjectScopeKey(
     : key;
 }
 
+export function isSubfolderOfRepositoryGroup(
+  groupKey: string,
+  member: Pick<EnvironmentProject, "repositoryIdentity" | "workspaceRoot">,
+): boolean {
+  return (
+    member.repositoryIdentity != null &&
+    groupKey === repositoryGroupingKeyOf(member.repositoryIdentity) &&
+    Boolean(deriveRepositoryRelativeProjectPath(member))
+  );
+}
 export function deriveProjectGroupLabel(input: {
   readonly groupKey: string;
   readonly representative: Pick<EnvironmentProject, "title" | "repositoryIdentity">;
