@@ -495,6 +495,8 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`linked environments`,
             msg({ context: "settings search keyword" })`fast worktree checkout`,
             msg({ context: "settings search keyword" })`background compaction`,
+            msg({ context: "settings search keyword" })`guest links`,
+            msg({ context: "settings search keyword" })`share with guest`,
             msg({ context: "settings search keyword" })`agent feedback`,
           ],
           open: openPage("Labs"),

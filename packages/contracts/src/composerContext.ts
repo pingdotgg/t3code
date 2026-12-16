@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { SnapShotSource } from "./chatAttachment.ts";
 
@@ -14,7 +15,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
-import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
+import { GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
 
@@ -314,17 +315,49 @@ export type ComposerContextRecord = typeof ComposerContextRecord.Type;
 export const COMPOSER_CONTEXT_MAX_RECORDS = 200;
 const COMPOSER_CONTEXT_MAX_SERIALIZED_CHARS = 16_000_000;
 
-/**
- * Marks a user message as a guest's, sent by the owner. The message `text` keeps the attributed
- * form the agent reads; clients show `text` here with `name` beside it. Only the server sets it.
- */
-export const GuestMessageAttribution = Schema.Struct({
+const LEGACY_GUEST_MESSAGE_MAX_LENGTH = 4_000;
+
+const guestMessageAttributionFields = {
   guestMessageId: GuestMessageId,
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(GUEST_NAME_MAX_LENGTH)),
-  text: Schema.String.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH)),
+  text: Schema.String,
   /** The link the guest used. Only that link's guest may load the message's files. */
   shareId: Schema.optional(GuestShareId),
-});
+};
+
+function truncateForLegacyGuestText(text: string): string {
+  const last = text.charCodeAt(LEGACY_GUEST_MESSAGE_MAX_LENGTH - 1);
+  const end =
+    last >= 0xd800 && last <= 0xdbff
+      ? LEGACY_GUEST_MESSAGE_MAX_LENGTH - 1
+      : LEGACY_GUEST_MESSAGE_MAX_LENGTH;
+  return text.slice(0, end);
+}
+
+/**
+ * Marks a guest message. For owner-approved and trusted messages, the message `text` keeps the
+ * attributed form the agent reads; clients show `text` here with `name` beside it. Only the server
+ * sets it. Older clients reject `text` over 4,000 characters and fail the whole thread, so longer
+ * text is capped in `text` and carried in full in `fullText`.
+ */
+export const GuestMessageAttribution = Schema.Struct({
+  ...guestMessageAttributionFields,
+  fullText: Schema.optionalKey(Schema.String),
+}).pipe(
+  Schema.decodeTo(
+    Schema.toType(Schema.Struct(guestMessageAttributionFields)),
+    SchemaTransformation.transform({
+      decode: ({ fullText, ...guest }) => ({
+        ...guest,
+        text: fullText ?? guest.text,
+      }),
+      encode: (guest) =>
+        guest.text.length > LEGACY_GUEST_MESSAGE_MAX_LENGTH
+          ? { ...guest, text: truncateForLegacyGuestText(guest.text), fullText: guest.text }
+          : guest,
+    }),
+  ),
+);
 export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 
 /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */

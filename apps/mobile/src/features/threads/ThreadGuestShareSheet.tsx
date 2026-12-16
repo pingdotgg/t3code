@@ -1,12 +1,26 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-navigation/native";
+import {
+  guestSharePermissionOptions,
+  guestLinkLifetime,
+  guestFullAccessWarning,
+  guestPermissionLabels,
+  guestPermissionDescriptions,
+  guestShareNotice,
+} from "@t3tools/client-runtime/state/guest-share";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthFilesystemReadScope,
+  guestSharePermission,
+  AuthOrchestrationOperateScope,
+  type GuestSharePermission,
+} from "@t3tools/contracts";
 import type { EnvironmentId, ThreadGuestShare, ThreadId } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import * as DateTime from "effect/DateTime";
 import { useMemo, useState } from "react";
 import { Platform, ScrollView, Share, View } from "react-native";
@@ -22,7 +36,8 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useDeadlinePassed } from "../../lib/clock";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
-import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
+import { serverEnvironment, environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadGuestShare } from "./ThreadGuestShareBar";
@@ -53,7 +68,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   );
   const guestShare = useThreadGuestShare(threadRef);
   const shareExpired = useDeadlinePassed(
-    guestShare === null ? null : Date.parse(guestShare.expiresAt),
+    guestShare === null || guestShare.expiresAt === null ? null : Date.parse(guestShare.expiresAt),
   );
   const activeShare = shareExpired ? null : guestShare;
   const hasPendingMessages =
@@ -71,6 +86,18 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
     reportFailure: false,
   });
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const capabilities = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => configs.get(environmentId)?.environment.capabilities,
+  );
+  const { permissions, options, fullAccessDenial, linkLifetime } = guestSharePermissionOptions(
+    capabilities,
+    canOperate,
+    canReadFiles,
+  );
+  const [permission, setPermission] = useState<GuestSharePermission>("approval");
   const [state, setState] = useState<CreateState>({ status: "idle" });
   const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
   const copyFeedbackEnded = useDeadlinePassed(
@@ -88,7 +115,10 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
       return;
     }
     setState({ status: "creating" });
-    const result = await createGuestShare({ environmentId, input: { threadId } });
+    const result = await createGuestShare({
+      environmentId,
+      input: { threadId, ...(permission === "approval" ? {} : { permission }) },
+    });
     if (result._tag === "Success") {
       setState({ status: "created", url: result.value.url, share: result.value.share });
       return;
@@ -121,7 +151,9 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   };
 
   const createdShareExpired = useDeadlinePassed(
-    state.status === "created" ? Date.parse(state.share.expiresAt) : null,
+    state.status === "created" && state.share.expiresAt !== null
+      ? Date.parse(state.share.expiresAt)
+      : null,
   );
   const createdLink =
     state.status === "created" &&
@@ -145,13 +177,16 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
       {createdLink !== null ? (
         <>
           <View className="gap-2">
+            <Text className="text-sm font-medium text-foreground">
+              {m(guestPermissionLabels[guestSharePermission(createdLink.share)])}
+            </Text>
             <View className="rounded-2xl border border-input-border bg-input px-3.5 py-3">
               <Text selectable numberOfLines={3} className="text-sm text-foreground">
                 {createdLink.url}
               </Text>
             </View>
             <Text className="px-1 text-xs text-foreground-muted">
-              <T>Send it to one person. It works once and expires in 24 hours.</T>
+              {m(guestLinkLifetime(createdLink.share.expiresAt))}
             </Text>
           </View>
           <View className="flex-row gap-3">
@@ -185,10 +220,32 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               />
             </View>
             <Text className="min-w-0 flex-1 text-sm leading-normal text-foreground-secondary">
-              <T>
-                The guest sees the thread as you do, including command output and the agent's
-                reasoning. Each message they send waits for you.
-              </T>
+              {m(guestShareNotice)}
+            </Text>
+          </View>
+          <View className="gap-2">
+            {options.length > 1
+              ? options.map((option) => (
+                  <Button
+                    key={option}
+                    label={m(guestPermissionLabels[option])}
+                    tone={permission === option ? "primary" : "secondary"}
+                    {...(permission === option ? { icon: "checkmark" as const } : {})}
+                    fullWidth
+                    disabled={creating || !permissions.includes(option)}
+                    onPress={() => setPermission(option)}
+                  />
+                ))
+              : null}
+            {fullAccessDenial ? (
+              <Text className="text-xs text-foreground-muted">{m(fullAccessDenial)}</Text>
+            ) : null}
+            <Text className="text-sm text-foreground-secondary">
+              {m(
+                permission === "full"
+                  ? guestFullAccessWarning
+                  : guestPermissionDescriptions[permission],
+              )}
             </Text>
           </View>
           <View className="gap-1.5">
@@ -205,9 +262,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
                   : gt`A guest link is active. A new link ends the current one.`}
               </Text>
             ) : (
-              <Text className="text-sm text-foreground">
-                <T>The link works once and expires in 24 hours.</T>
-              </Text>
+              <Text className="text-sm text-foreground">{m(linkLifetime)}</Text>
             )}
             {hasPendingMessages ? (
               <Text className="text-sm text-foreground-muted">{m(PENDING_MESSAGES_NOTICE)}</Text>
@@ -231,7 +286,9 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
             tone="primary"
             fullWidth
             loading={creating}
-            disabled={!canCreate || !threadLoaded || hasPendingMessages}
+            disabled={
+              !canCreate || !permissions.includes(permission) || !threadLoaded || hasPendingMessages
+            }
             onPress={() => void create()}
           />
         </>

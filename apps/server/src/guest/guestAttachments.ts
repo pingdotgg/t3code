@@ -1,7 +1,13 @@
 import {
+  GUEST_FULL_MESSAGE_MAX_TOTAL_ATTACHMENT_BYTES,
   GUEST_MESSAGE_MAX_ATTACHMENT_BYTES,
   GUEST_MESSAGE_MAX_ATTACHMENTS,
+  getProviderAttachmentLimitError,
+  type GuestSharePermission,
   isProviderSendTurnSupportedImageMimeType,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { markdownDestinationHostPath } from "@t3tools/shared/markdownLinks";
@@ -104,19 +110,32 @@ const safeName = (name: string, fallback: string) => {
  */
 export function classifyGuestUploads(
   uploads: ReadonlyArray<InspectedGuestUpload>,
+  permission: GuestSharePermission = "approval",
 ):
   | { readonly ok: true; readonly attachments: ReadonlyArray<GuestAttachmentDraft> }
   | { readonly ok: false; readonly reason: GuestUploadRejection } {
-  if (uploads.length > GUEST_MESSAGE_MAX_ATTACHMENTS)
-    return { ok: false, reason: "too_many_files" };
+  const maxAttachments =
+    permission === "full" ? PROVIDER_SEND_TURN_MAX_ATTACHMENTS : GUEST_MESSAGE_MAX_ATTACHMENTS;
+  if (uploads.length > maxAttachments) return { ok: false, reason: "too_many_files" };
+  const maxBytes =
+    permission === "full"
+      ? GUEST_FULL_MESSAGE_MAX_TOTAL_ATTACHMENT_BYTES
+      : GUEST_MESSAGE_MAX_ATTACHMENT_BYTES;
   const total = uploads.reduce((sum, upload) => sum + upload.sizeBytes, 0);
-  if (total > GUEST_MESSAGE_MAX_ATTACHMENT_BYTES) return { ok: false, reason: "too_large" };
+  if (total > maxBytes) return { ok: false, reason: "too_large" };
   const attachments: Array<GuestAttachmentDraft> = [];
   for (const upload of uploads) {
     const mimeType =
       upload.contentType.split(";", 1)[0]!.trim().toLowerCase() || "application/octet-stream";
     if (upload.sizeBytes === 0) return { ok: false, reason: "unsupported_file" };
-    if (mimeType.startsWith("image/")) {
+    const image = mimeType.startsWith("image/");
+    if (
+      upload.sizeBytes >
+      (image ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES : PROVIDER_SEND_TURN_MAX_FILE_BYTES)
+    ) {
+      return { ok: false, reason: "too_large" };
+    }
+    if (image) {
       if (
         !isProviderSendTurnSupportedImageMimeType(mimeType) ||
         !matchesImageSignature(mimeType, upload.header)
@@ -137,6 +156,9 @@ export function classifyGuestUploads(
       mimeType: mimeType.length <= 100 ? mimeType : "application/octet-stream",
       sizeBytes: upload.sizeBytes,
     });
+  }
+  if (permission === "full" && getProviderAttachmentLimitError(attachments) !== undefined) {
+    return { ok: false, reason: "too_large" };
   }
   return { ok: true, attachments };
 }

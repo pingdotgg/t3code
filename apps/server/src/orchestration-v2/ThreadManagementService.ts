@@ -71,7 +71,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { makeAccountRouting } from "./accountRouting.ts";
-import { makeLocalRunRefusal } from "./cloudOnlyHost.ts";
+import { localAgentRunsEnabled, makeLocalRunRefusal } from "./cloudOnlyHost.ts";
 import { steerArrivesTooLate } from "./CommandPolicy.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -766,6 +766,7 @@ const make = Effect.gen(function* () {
   const layerScope = yield* Effect.scope;
   const agentScope = yield* AgentScope;
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+  const runsLocally = yield* localAgentRunsEnabled;
   const refuseLocalRun = yield* makeLocalRunRefusal;
   const routeAccount = yield* makeAccountRouting;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -920,6 +921,45 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const trustedGuestThread = (
+    command: Extract<
+      OrchestrationV2ServerCommand,
+      { readonly type: "thread.guest-message.submit" }
+    >,
+  ) =>
+    orchestrator
+      .getThreadRecords(command.threadId, [])
+      .pipe(
+        Effect.map(({ thread }) =>
+          thread.guestShare?.id === command.shareId && thread.guestShare.permission === "trusted"
+            ? thread
+            : undefined,
+        ),
+      );
+
+  const guardLocalRun = (command: OrchestrationV2ServerCommand) => {
+    if (runsLocally) return Effect.void;
+    switch (command.type) {
+      case "thread.guest-message.send-direct":
+        return refuseLocalRun({ commandId: command.commandId, type: "message.dispatch" });
+      case "thread.guest-share.act":
+        return command.action.type === "approval.respond" ||
+          command.action.type === "user_input.respond"
+          ? refuseLocalRun({ commandId: command.commandId, type: "runtime-request.respond" })
+          : Effect.void;
+      case "thread.guest-message.submit":
+        return trustedGuestThread(command).pipe(
+          Effect.flatMap((thread) =>
+            thread === undefined
+              ? Effect.void
+              : refuseLocalRun({ commandId: command.commandId, type: "message.dispatch" }),
+          ),
+        );
+      default:
+        return refuseLocalRun(command);
+    }
+  };
+
   const assertDispatchTargetEnabled = (command: OrchestrationV2ServerCommand) => {
     switch (command.type) {
       case "thread.metadata.update":
@@ -935,6 +975,7 @@ const make = Effect.gen(function* () {
               ),
             );
       case "message.dispatch":
+      case "thread.guest-message.send-direct":
         return orchestrator.getThreadRecords(command.threadId, []).pipe(
           Effect.flatMap((projection) =>
             assertProviderInstanceEnabled({
@@ -942,6 +983,18 @@ const make = Effect.gen(function* () {
               commandId: command.commandId,
               instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
             }),
+          ),
+        );
+      case "thread.guest-message.submit":
+        return trustedGuestThread(command).pipe(
+          Effect.flatMap((thread) =>
+            thread === undefined
+              ? Effect.void
+              : assertProviderInstanceEnabled({
+                  projectId: thread.projectId,
+                  commandId: command.commandId,
+                  instanceId: (command.modelSelection ?? thread.modelSelection).instanceId,
+                }),
           ),
         );
       case "delegated_task.request":
@@ -978,7 +1031,10 @@ const make = Effect.gen(function* () {
   // A steer joins the turn running on its account. One that reaches its run after the turn ended
   // starts a new turn in the orchestrator, as does a restart of a run that failed on a spent account.
   const startsTurn = Effect.fn("orchestrationV2.threadManagement.startsTurn")(function* (
-    command: Extract<OrchestrationV2ServerCommand, { readonly type: "message.dispatch" }>,
+    command: Extract<
+      OrchestrationV2ServerCommand,
+      { readonly type: "message.dispatch" | "thread.guest-message.send-direct" }
+    >,
   ) {
     const mode = command.dispatchMode;
     if (mode.type === "queue_after_active" || mode.type === "start_immediately") return true;
@@ -1015,7 +1071,8 @@ const make = Effect.gen(function* () {
           });
           return { ...command, modelSelection };
         }
-        case "message.dispatch": {
+        case "message.dispatch":
+        case "thread.guest-message.send-direct": {
           if (
             (command.modelSelection === undefined && !(yield* startsTurn(command))) ||
             (yield* hasReceipt(command.commandId))
@@ -1032,6 +1089,21 @@ const make = Effect.gen(function* () {
           });
           return command.modelSelection === undefined &&
             modelSelectionsEqual(modelSelection, thread.modelSelection)
+            ? command
+            : { ...command, modelSelection };
+        }
+        case "thread.guest-message.submit": {
+          if (yield* hasReceipt(command.commandId)) return command;
+          const thread = yield* trustedGuestThread(command);
+          if (thread === undefined) return command;
+          const modelSelection = yield* routeAccount({
+            projectId: thread.projectId,
+            selection: command.modelSelection ?? thread.modelSelection,
+            current: thread.modelSelection.instanceId,
+            allowConfiguredFallbacks: thread.modelFallbackDisabled !== true,
+          });
+          return command.modelSelection === undefined &&
+            modelSelection.instanceId === thread.modelSelection.instanceId
             ? command
             : { ...command, modelSelection };
         }
@@ -1056,7 +1128,7 @@ const make = Effect.gen(function* () {
   );
 
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {
-    const result = refuseLocalRun(command).pipe(
+    const result = guardLocalRun(command).pipe(
       Effect.andThen(ensureCommandTranscripts(command)),
       Effect.andThen(routeCommandAccount(command)),
       Effect.flatMap((routed) =>

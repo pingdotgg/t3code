@@ -1,20 +1,45 @@
 # Guest links
 
-Share a single thread with a teammate in their browser—no account required. Guests see messages and agent activity stream live, and any message they send waits for your approval before running.
+Share one live thread with someone in their browser. They can join without a T3 account. Check the thread for sensitive information first. Every guest can see the conversation history, attachments, agent reasoning, plans, questions, and command output.
 
-## Prerequisites and sharing
+## Share a thread
 
-- Enable **Settings → Labs → Guest links** on the host machine (turning it off pauses all active guest links on that machine).
-- Link the host to [T3 Connect](./remote-access.md) and keep it online while the guest uses the link.
+1. Link the machine that hosts the thread to [T3 Connect](./remote-access.md) and keep it online.
+2. On web, desktop, or mobile, open **Settings → Labs**. Turn on **Guest links** for that machine.
+3. Choose **Share with guest** in the thread menu or command palette. On mobile, press and hold the thread to open its menu.
+4. Choose a permission and select **Create link**.
+5. Send the link privately to one person. The first browser to join gets access. The guest enters a name and can return in the same browser.
 
-1. Open the thread's menu (or command palette / mobile long-press) and choose **Share with guest**.
-2. Send the copied link to one person (works in one browser and expires after 24 hours).
-3. Guest messages appear at the end of the thread (**Request** in the sidebar). Choose **Send** to run as a normal turn (in the thread's current permission mode—review text and files first) or **Dismiss**.
+## Choose a permission
 
-Choose **Stop sharing** anytime to revoke immediately. Archiving the thread, generating a new link, or unlinking T3 Connect also ends the link.
+| Permission                     | What the guest can do                                                                                                                                                                                                                  |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **View only**                  | Follow the thread without sending messages or uploading files.                                                                                                                                                                         |
+| **Require approval** (default) | Propose messages and files. Review each one at the end of the thread and choose **Send** or **Dismiss**.                                                                                                                               |
+| **Trusted guest**              | Send messages and files directly to the agent. Messages join the queue while the agent is busy.                                                                                                                                        |
+| **Full access**                | Send directly, answer questions and approval requests, view file diffs, stop runs, and manage the queue. The guest can edit their own queued messages and change the model, model options, permissions, and plan mode where available. |
 
-## What guests can see and attach
+With **Full access**, expand a file change in the thread and choose **Open diff** to see the recorded edits.
 
-- **Visible**: Thread messages, files, agent replies, images, reasoning, plans, questions, and command output. Anything the agent printed is visible—only share threads you're comfortable exposing.
-- **Restricted**: No diffs, file browser, model switching, forking, reverting, or answering approvals/questions.
-- **Attachments**: Up to 4 files (10 MB total) per message (PNG, JPEG, GIF, WebP images + other files), up to 20 MB total across pending unapproved messages. Dismissing or ending the link deletes pending files.
+Choose **Trusted guest** or **Full access** only for someone you trust to direct the agent on your machine. Their requests can change files, run commands, and use your provider allowance. The link gives them no access to other threads, settings, the terminal, or the file browser.
+
+Creating a guest link requires permission to manage access and read the thread. Direct messaging also requires permission to run the agent. **Full access** also requires permission to read files. If an option is missing, check the host's managed policy and update both the app and the host.
+
+## Send messages and files
+
+With **Trusted guest** or **Full access**, choose **Skills** or type `$` or `/` in the message box. Pick a skill to insert its `$name`. The list comes from the shared thread's current provider and workspace.
+
+Inline messages can contain up to 120,000 characters. For **Require approval** and **Trusted guest**, the line that identifies the guest counts toward this limit. Pasting 32 KiB or more of text, or enough to exceed the limit, attaches a text file. To paste as text instead, press **Ctrl+Shift+V** or **Cmd+Shift+V** on Mac. The inline limit still applies.
+
+You can attach PNG, JPEG, GIF, and WebP images and other nonempty files.
+
+- **Require approval** and **Trusted guest** allow up to 4 files totaling 10 MiB per message. Files awaiting approval can total up to 20 MiB. Dismissing a message or ending the link deletes its pending files.
+- **Full access** allows up to 100 files totaling 256 MiB per message. Each image can be up to 10 MiB, with 80 MiB for all images combined. Each other file can be up to 50 MiB.
+
+## Change or end access
+
+New links have no expiration date. Older links keep their original expiration.
+
+Choose **Stop sharing** to revoke a link permanently. Archiving or deleting the thread also ends access. To change permissions, send or dismiss any waiting messages and create a new link. This ends the previous link.
+
+Turning off **Guest links** in **Settings → Labs** blocks existing links on that machine until you turn it back on. Guests can then reopen links that are still valid.

@@ -31,7 +31,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 | MCP client (outside agent, subject `mcp-client`)                                                 | OAuth on `/mcp`                                                          | Only `/mcp`, within a read-only grant or a runtime-mode ceiling. Every other route rejects it.                                                                                                                           |
 | Linked environment (peer link)                                                                   | OAuth client `t3code-peer-link`                                          | Work it starts carries its `linkOrigin` and never exceeds the access it was paired with. A thread moved here arrives the same way; only a user of this environment can adopt it, which lifts that limit for that thread. |
 | Agent run by T3                                                                                  | Thread's runtime mode and thread credential                              | Within its runtime mode, managed policy, and the MCP access declared per tool.                                                                                                                                           |
-| Guest link                                                                                       | HMAC token for one share                                                 | Read one thread and propose messages. Never a session; no RPC, WebSocket, or MCP path accepts it.                                                                                                                        |
+| Guest link                                                                                       | HMAC token for one share                                                 | Read one thread. The owner chooses `view`, `approval`, `trusted`, or `full`. No RPC, WebSocket, or MCP route accepts the token.                                                                                          |
 | Signed asset URL                                                                                 | Minted with `filesystem:read`                                            | One file, by device and inode identity, until it expires.                                                                                                                                                                |
 | Webhook sender                                                                                   | A task's webhook URL, plus its signing secret when the task requires one | Start that one task's run with content of its choosing. Nothing in the request is trusted beyond the signature check.                                                                                                    |
 | T3 Connect relay                                                                                 | Environment link                                                         | Trusted broker for mint requests. It never sees environment session tokens. With `requireConnectDeviceApproval` on, a new device key also needs approval from someone with `access:write`.                               |
@@ -50,8 +50,17 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 3. **Mode or policy escalation.** An agent, MCP client, or peer link acting
    above its runtime-mode ceiling, `linkOrigin`, `T3-Mode-Limit`, or managed
    policy.
-4. **Guest escape.** A guest token reading another thread, acting beyond
-   proposing messages, or surviving a closed or replaced share.
+4. **Guest escape.** A guest token reading another thread, exceeding the
+   owner's grant, or surviving a closed, replaced, or expired share. New links
+   have no expiry. Older links keep theirs. Disabling guest links blocks
+   existing links until sharing is enabled again.
+   - `view` grants read-only access. The default, `approval`, also lets the
+     guest propose messages for the owner to review.
+   - `trusted` and `full` allow skill discovery and direct messages to the
+     agent. Only `full` exposes file diffs, approval and question responses,
+     queue management, and thread controls, subject to managed policy.
+   - No guest can sign the host out of a provider. Full-access sends and
+     queued edits reject the standalone `/logout` command.
 5. **Revocation that doesn't take effect.** A revoked session, device key,
    pairing link, or peer link that still works. Documented exceptions: signed
    asset URLs last until they expire, and a relay Worker isolate that already

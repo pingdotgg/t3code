@@ -1,8 +1,12 @@
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
+import * as Tuple from "effect/Tuple";
 
 import { GuestShareId, IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { ThreadGuestMessage } from "./guestShare.ts";
-import { OrchestrationV2ThreadStreamItem } from "./orchestrationV2.ts";
+import { GuestSharePermission, ThreadGuestMessage } from "./guestShare.ts";
+import { GuestAction, OrchestrationV2ThreadStreamItem } from "./orchestrationV2.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
+import { ServerProvider, ServerProviderModel } from "./server.ts";
 import { ProviderDriverKind } from "./providerInstance.ts";
 
 // This lives apart from guestShare.ts because orchestrationV2.ts imports that file.
@@ -19,11 +23,44 @@ export const GuestThreadModel = Schema.Struct({
 });
 export type GuestThreadModel = typeof GuestThreadModel.Type;
 
+export const GuestActionRequest = GuestAction.mapMembers(
+  Tuple.map(Schema.fieldsAssign({ shareId: GuestShareId })),
+);
+export type GuestActionRequest = typeof GuestActionRequest.Type;
+
+export const GuestThreadProviderModel = ServerProviderModel.mapFields(
+  Struct.pick([
+    "slug",
+    "name",
+    "shortName",
+    "subProvider",
+    "isDefault",
+    "isLegacy",
+    "capabilities",
+  ]),
+);
+export type GuestThreadProviderModel = typeof GuestThreadProviderModel.Type;
+
+export const GuestThreadProvider = Schema.Struct({
+  ...Struct.pick(ServerProvider.fields, [
+    "instanceId",
+    "driver",
+    "displayName",
+    "supportedRuntimeModes",
+    "showInteractionModeToggle",
+  ]),
+  models: Schema.Array(GuestThreadProviderModel),
+});
+export type GuestThreadProvider = typeof GuestThreadProvider.Type;
+
 export const GuestShareView = Schema.Struct({
+  permission: Schema.optional(GuestSharePermission),
   shareId: GuestShareId,
   title: Schema.String,
   guestName: TrimmedNonEmptyString,
-  expiresAt: IsoDateTime,
+  expiresAt: Schema.NullOr(IsoDateTime),
+  providers: Schema.optional(Schema.Array(GuestThreadProvider)),
+  maxRuntimeMode: Schema.optional(Schema.NullOr(RuntimeMode)),
   messages: Schema.Array(ThreadGuestMessage),
   model: GuestThreadModel,
 });

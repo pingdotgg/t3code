@@ -1,4 +1,8 @@
-import type { ServerProviderSkill } from "@t3tools/contracts";
+import type {
+  ServerProvider,
+  ServerProviderSkill,
+  ServerProvisionedSkills,
+} from "@t3tools/contracts";
 import { SKILL_MENTION_PATTERN } from "./composerInlineTokens.ts";
 
 export type InlineSkill = Pick<ServerProviderSkill, "name" | "displayName">;
@@ -27,4 +31,52 @@ export function* matchInlineSkills<Skill extends InlineSkill>(
     const start = match.index + (match[1]?.length ?? 0);
     yield { start, end: match.index + match[0].length, skill, rawText: `$${name}` };
   }
+}
+
+export function dedupeProviderSkillsByName(
+  skills: ReadonlyArray<ServerProviderSkill>,
+): ServerProviderSkill[] {
+  const seenNames = new Set<string>();
+  return skills.filter((skill) => {
+    const normalizedName = skill.name.trim().toLowerCase();
+    if (seenNames.has(normalizedName)) {
+      return false;
+    }
+    seenNames.add(normalizedName);
+    return true;
+  });
+}
+
+/**
+ * Exclude disabled and agent-only skills (Claude Code's `user-invocable: false`).
+ * Skills the agent cannot start on its own can still be invoked by users in the provider's native form.
+ */
+export function isProviderSkillUserInvocable(
+  skill: Pick<ServerProviderSkill, "enabled" | "userInvocable">,
+): boolean {
+  return skill.enabled && skill.userInvocable !== false;
+}
+
+export function resolveProviderWorkspaceSnapshot(
+  provider: ServerProvider,
+  cwd: string | null | undefined,
+) {
+  if (!cwd) return undefined;
+  return provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
+}
+
+/**
+ * A host's `provisionedSkills` join the result and win a name clash, since that copy is the one
+ * its chats run.
+ */
+export function resolveProviderSkillsForCwd(
+  provider: ServerProvider,
+  cwd: string | null | undefined,
+  provisionedSkills?: ServerProvisionedSkills,
+): ServerProvider["skills"] {
+  const skills = resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
+  const provisioned = provisionedSkills?.[provider.driver as keyof ServerProvisionedSkills] ?? [];
+  return provisioned.length === 0
+    ? skills
+    : dedupeProviderSkillsByName([...provisioned, ...skills]);
 }

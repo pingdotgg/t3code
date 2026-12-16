@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
+import { ModelSelection } from "./modelSelection.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import {
   GuestMessageId,
@@ -10,20 +12,14 @@ import {
   TrimmedString,
 } from "./baseSchemas.ts";
 
-/**
- * A guest share lets one unauthenticated browser watch a thread over T3 Connect and propose
- * messages the owner must send or dismiss. The thread projection holds this public state; the
- * credentials are derived from the share id with a server key and never stored.
- */
-export const GUEST_SHARE_TTL_MS = 24 * 60 * 60 * 1000;
-export const GUEST_MESSAGE_MAX_LENGTH = 4_000;
 export const GUEST_NAME_MAX_LENGTH = 40;
 export const GUEST_PENDING_MESSAGE_LIMIT = 3;
 /** Resolved messages kept so the guest can see what happened to what they sent. */
 export const GUEST_RESOLVED_MESSAGE_LIMIT = 20;
-/** Files a guest can attach to one message, and their total size. */
+/** File count and total size for approval and trusted messages. */
 export const GUEST_MESSAGE_MAX_ATTACHMENTS = 4;
 export const GUEST_MESSAGE_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const GUEST_FULL_MESSAGE_MAX_TOTAL_ATTACHMENT_BYTES = 256 * 1024 * 1024;
 /** Total size of the files in a share's waiting messages, so a guest cannot fill the disk. */
 export const GUEST_PENDING_ATTACHMENT_BYTES_LIMIT = 20 * 1024 * 1024;
 
@@ -40,22 +36,71 @@ export const ThreadGuestMessage = Schema.Struct({
 });
 export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
 
-export const ThreadGuestShare = Schema.Struct({
+export const GuestSharePermission = Schema.Literals(["view", "approval", "trusted", "full"]);
+export type GuestSharePermission = typeof GuestSharePermission.Type;
+
+// Older clients require a non-null ISO timestamp for `expiresAt` and fail the whole thread, so
+// non-expiring shares encode a sentinel timestamp paired with `noExpiry: true`.
+const LEGACY_NO_EXPIRY_ISO = "9999-12-31T23:59:59.000Z";
+
+const threadGuestShareFields = {
+  /** Older links always require approval. */
+  permission: Schema.optional(GuestSharePermission),
   id: GuestShareId,
   /** The T3 Connect tunnel hostname the link points at. Guest routes require it to still serve. */
   host: TrimmedNonEmptyString,
   createdAt: IsoDateTime,
-  expiresAt: IsoDateTime,
+  expiresAt: Schema.NullOr(IsoDateTime),
   /** Set once, when the guest redeems the link. */
   guestName: Schema.NullOr(TrimmedNonEmptyString),
   messages: Schema.Array(ThreadGuestMessage),
-});
+};
+
+export const ThreadGuestShare = Schema.Struct({
+  ...threadGuestShareFields,
+  noExpiry: Schema.optionalKey(Schema.Literal(true)),
+}).pipe(
+  Schema.decodeTo(
+    Schema.toType(Schema.Struct(threadGuestShareFields)),
+    SchemaTransformation.transform({
+      decode: ({ noExpiry, ...share }) => ({
+        ...share,
+        expiresAt: noExpiry === true ? null : share.expiresAt,
+      }),
+      encode: (share) =>
+        share.expiresAt === null
+          ? { ...share, expiresAt: LEGACY_NO_EXPIRY_ISO, noExpiry: true as const }
+          : share,
+    }),
+  ),
+);
 export type ThreadGuestShare = typeof ThreadGuestShare.Type;
+
+export const guestSharePermission = (share: {
+  readonly permission?: GuestSharePermission | undefined;
+}): GuestSharePermission => share.permission ?? "approval";
+
+export const isGuestShareExpired = (
+  share: Pick<ThreadGuestShare, "expiresAt">,
+  nowMs: number,
+): boolean => share.expiresAt !== null && nowMs >= Date.parse(share.expiresAt);
+
+export const formatGuestAttributedMessage = (
+  permission: "approval" | "trusted",
+  guestName: string,
+  text: string,
+): string =>
+  permission === "trusted"
+    ? `Message from guest ${guestName}:\n\n${text}`
+    : `Message from guest ${guestName}, sent by the owner:\n\n${text}`;
 
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 
-export const GuestShareCreateInput = Schema.Struct({ threadId: ThreadId });
+export const GuestShareCreateInput = Schema.Struct({
+  threadId: ThreadId,
+  permission: Schema.optional(GuestSharePermission),
+});
 export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 
 export const GuestShareCreateResult = Schema.Struct({
@@ -112,11 +157,26 @@ export const GuestSubmitRequest = Schema.Struct({
   /** The share the page shows, so a message from a page for a replaced link is refused instead
       of reaching the new one. */
   shareId: GuestShareId,
-  text: TrimmedString.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH)),
+  text: TrimmedString,
+  dispatchMode: Schema.optional(Schema.Literals(["start_immediately", "queue_after_active"])),
+  deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
+  explicitQueue: Schema.optional(Schema.Literal(true)),
+  modelSelection: Schema.optional(ModelSelection),
 });
 export type GuestSubmitRequest = typeof GuestSubmitRequest.Type;
 
+/** Only the names needed for completion. Skill files and provider metadata stay on the host. */
+export const GuestSkills = Schema.Array(
+  Schema.Struct({
+    name: TrimmedNonEmptyString,
+    displayName: Schema.optional(TrimmedNonEmptyString),
+  }),
+);
+export type GuestSkills = typeof GuestSkills.Type;
+
 export const GUEST_ROUTE_PREFIX = "/api/guest";
+export const GUEST_ACTION_ROUTE = `${GUEST_ROUTE_PREFIX}/action`;
+export const GUEST_SKILLS_ROUTE = `${GUEST_ROUTE_PREFIX}/skills`;
 /** The guest page and guest routes name the share they mean with this query parameter. */
 export const GUEST_SHARE_PARAM = "share";
 

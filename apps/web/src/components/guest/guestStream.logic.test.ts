@@ -18,6 +18,7 @@ import { makeThreadProjectionFixture } from "../../test-fixtures";
 import {
   applyGuestStreamEvent,
   initialGuestStreamState,
+  guestFilesProblem,
   unplacedGuestMessages,
   type GuestStreamState,
 } from "./guestStream.logic";
@@ -147,10 +148,10 @@ describe("applyGuestStreamEvent", () => {
     expect(merged.historyCursor).toBeNull();
   });
 
-  it("keeps an approved message from a queued run waiting when the page opens after approval", () => {
+  it("shows queued guest messages sent directly or approved before the page opened", () => {
     const guestMessageId = GuestMessageId.make("approved");
     const runId = RunId.make("run-queued");
-    const queuedSnapshot: GuestStreamEvent = {
+    const queuedSnapshot = {
       type: "thread",
       item: {
         kind: "snapshot",
@@ -199,7 +200,7 @@ describe("applyGuestStreamEvent", () => {
           ],
         },
       },
-    };
+    } satisfies GuestStreamEvent;
     const sentView: GuestShareView = {
       ...view,
       messages: [
@@ -211,6 +212,34 @@ describe("applyGuestStreamEvent", () => {
         },
       ],
     };
+    const queued = queuedSnapshot.item.projection;
+    const live = apply([
+      { type: "view", view: { ...sentView, permission: "trusted" } },
+      { type: "thread", item: { ...queuedSnapshot.item, projection: { ...queued, messages: [] } } },
+      {
+        type: "thread",
+        item: {
+          kind: "event",
+          sequence: 2,
+          event: {
+            id: EventId.make("trusted-queued"),
+            type: "message.updated",
+            threadId: projection.thread.id,
+            runId,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: projection.thread.providerInstanceId,
+            occurredAt: now,
+            payload: queued.messages[0]!,
+          },
+        },
+      },
+    ]);
+    expect([...live.awaitingRowIds]).toEqual([guestMessageId]);
+    const full = apply([
+      { type: "view", view: { ...sentView, permission: "full" } },
+      queuedSnapshot,
+    ]);
+    expect(full.awaitingRowIds.size).toBe(0);
     const opened = apply([{ type: "view", view: sentView }, queuedSnapshot]);
     expect([...opened.awaitingRowIds]).toEqual([guestMessageId]);
     const placed = apply([itemEvent(2, guestMessageRow("u1", guestMessageId))], opened);
@@ -258,4 +287,41 @@ describe("unplacedGuestMessages", () => {
       "late",
     ]);
   });
+});
+
+it("applies the owner attachment limits only to full access", () => {
+  const mb = 1024 * 1024;
+  const file = { type: "text/plain", size: 50 * mb };
+  const image = { type: "image/png", size: 10 * mb };
+  const small = { ...file, size: 1 };
+  const files = Array.from({ length: 5 }, () => small);
+  for (const permission of ["approval", "trusted"] as const) {
+    expect(guestFilesProblem(files, permission)).not.toBeNull();
+    expect(guestFilesProblem([image], permission)).toBeNull();
+    expect(guestFilesProblem([image, small], permission)).not.toBeNull();
+  }
+  const limit = [file, file, file, file, file, { ...file, size: 6 * mb }];
+  expect(guestFilesProblem(limit, "full")).toBeNull();
+  expect(guestFilesProblem([...limit, small], "full")).toBe(
+    "Attached files can total up to 256 MiB per message.",
+  );
+  expect(
+    guestFilesProblem([...files, file, ...Array.from({ length: 8 }, () => image)], "full"),
+  ).toBeNull();
+  expect(
+    guestFilesProblem(
+      Array.from({ length: 9 }, () => image),
+      "full",
+    ),
+  ).not.toBeNull();
+  expect(
+    guestFilesProblem(
+      Array.from({ length: 101 }, () => small),
+      "full",
+    ),
+  ).not.toBeNull();
+  expect(guestFilesProblem([{ ...file, size: file.size + 1 }], "full")).not.toBeNull();
+  expect(guestFilesProblem([{ ...image, size: image.size + 1 }], "full")).not.toBeNull();
+  expect(guestFilesProblem([{ ...image, type: "image/svg+xml" }], "full")).not.toBeNull();
+  expect(guestFilesProblem([{ ...file, size: 0 }], "full")).not.toBeNull();
 });

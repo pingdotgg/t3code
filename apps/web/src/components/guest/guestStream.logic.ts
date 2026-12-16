@@ -1,10 +1,17 @@
 import {
   GUEST_ATTACHMENT_ROUTE,
+  GUEST_FULL_MESSAGE_MAX_TOTAL_ATTACHMENT_BYTES,
+  guestSharePermission,
   GUEST_MEDIA_ROUTE,
   GUEST_MESSAGE_MAX_ATTACHMENT_BYTES,
   GUEST_MESSAGE_MAX_ATTACHMENTS,
   GUEST_SHARE_PARAM,
   GuestStreamEvent,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  getProviderAttachmentLimitError,
+  type GuestSharePermission,
   isProviderSendTurnSupportedImageMimeType,
   type GuestMessageId,
   type GuestShareView,
@@ -55,7 +62,7 @@ function withPendingFrom(
   return new Set([...awaiting, ...pending.map((message) => message.id)]);
 }
 
-/** A snapshot keeps each queued run's message, so a page opened while one waits learns of it. */
+/** Trusted messages can enter the queue without ever appearing as pending. */
 function withQueuedFrom(
   awaiting: ReadonlySet<GuestMessageId>,
   projection: OrchestrationV2ThreadProjection,
@@ -133,19 +140,28 @@ export function applyGuestStreamEvent(
       return {
         ...state,
         view: event.view,
-        awaitingRowIds: withPendingFrom(state.awaitingRowIds, event.view),
+        awaitingRowIds:
+          guestSharePermission(event.view) === "full"
+            ? initialGuestStreamState.awaitingRowIds
+            : withPendingFrom(state.awaitingRowIds, event.view),
       };
     case "thread": {
       const next = applyThreadStreamItem(state, event.item);
       if (next === state) return state;
+      if (state.view?.permission === "full") return { ...state, ...next };
       const placed =
         event.item.kind === "snapshot"
           ? (next.projection?.visibleTurnItems.map((row) => row.item) ?? [])
           : event.item.kind === "event" && event.item.event.type === "turn-item.updated"
             ? [event.item.event.payload]
             : [];
+      const checkQueue =
+        event.item.kind === "snapshot" ||
+        (event.item.kind === "event" &&
+          event.item.event.type === "message.updated" &&
+          event.item.event.payload.context?.guest !== undefined);
       const awaiting =
-        event.item.kind === "snapshot" && next.projection !== null
+        checkQueue && next.projection !== null
           ? withQueuedFrom(state.awaitingRowIds, next.projection)
           : state.awaitingRowIds;
       return {
@@ -216,25 +232,46 @@ export const guestMediaUrl = (shareId: string, path: string) =>
  */
 export function guestFilesProblem(
   files: ReadonlyArray<Pick<File, "type" | "size">>,
+  permission: GuestSharePermission,
   resolve: MessageResolver = mSource,
 ): string | null {
-  if (files.length > GUEST_MESSAGE_MAX_ATTACHMENTS) {
-    return resolve(
-      msg`Attach up to ${{ count: GUEST_MESSAGE_MAX_ATTACHMENTS }} files to a message.`,
-    );
+  const count =
+    permission === "full" ? PROVIDER_SEND_TURN_MAX_ATTACHMENTS : GUEST_MESSAGE_MAX_ATTACHMENTS;
+  if (files.length > count) {
+    return resolve(msg`Attach up to ${{ count }} files to a message.`);
   }
-  if (files.reduce((total, file) => total + file.size, 0) > GUEST_MESSAGE_MAX_ATTACHMENT_BYTES) {
+  const total = files.reduce((sum, file) => sum + file.size, 0);
+  if (permission === "full" && total > GUEST_FULL_MESSAGE_MAX_TOTAL_ATTACHMENT_BYTES) {
+    return resolve(msg("Attached files can total up to 256 MiB per message."));
+  }
+  if (permission !== "full" && total > GUEST_MESSAGE_MAX_ATTACHMENT_BYTES) {
     return resolve(msg("Attached files can total up to 10 MB per message."));
   }
-  const unsupported = files.some(
-    (file) =>
-      file.size === 0 ||
-      (file.type.toLowerCase().startsWith("image/") &&
-        !isProviderSendTurnSupportedImageMimeType(file.type)),
-  );
-  return unsupported
-    ? resolve(msg("This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP."))
-    : null;
+  for (const file of files) {
+    const image = file.type.toLowerCase().startsWith("image/");
+    if (file.size === 0 || (image && !isProviderSendTurnSupportedImageMimeType(file.type))) {
+      return resolve(msg("This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP."));
+    }
+    if (image && file.size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+      return resolve(msg("Each image can be up to 10 MB."));
+    }
+    if (file.size > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+      return resolve(msg("Each file can be up to 50 MB."));
+    }
+  }
+  if (
+    permission === "full" &&
+    getProviderAttachmentLimitError(
+      files.map((file) => ({
+        type: isProviderSendTurnSupportedImageMimeType(file.type) ? "image" : "file",
+        mimeType: file.type,
+        sizeBytes: file.size,
+      })),
+    )
+  ) {
+    return resolve(msg("Images can total up to 80 MiB per message."));
+  }
+  return null;
 }
 
 /**

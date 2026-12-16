@@ -1,4 +1,10 @@
-import { EnvironmentId, GuestShareId, ThreadId, type ThreadGuestShare } from "@t3tools/contracts";
+import {
+  AuthFilesystemReadScope,
+  EnvironmentId,
+  GuestShareId,
+  ThreadId,
+  type ThreadGuestShare,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -11,7 +17,7 @@ const { Slot, sharing, created } = vi.hoisted(() => ({
     updatedAt: "1970-01-01T00:00:00.000Z",
     command: vi.fn(),
   },
-  sharing: { messages: [] as Array<{ status: "pending" | "dismissed" }> },
+  sharing: { canReadFiles: true, messages: [] as Array<{ status: "pending" | "dismissed" }> },
 }));
 
 vi.mock("react-native", () => ({
@@ -35,7 +41,22 @@ vi.mock("@effect/atom-react", () => ({
 }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: { createGuestShare: { permissionAtom: () => ({ value: true }) } },
-  environmentServerConfigsAtom: {},
+  environmentServerConfigsAtom: {
+    value: new Map([
+      [
+        "test",
+        {
+          environment: {
+            capabilities: { guestSharePermissions: true, guestShareFullAccess: true },
+          },
+        },
+      ],
+    ]),
+  },
+}));
+vi.mock("../../state/session", () => ({
+  useEnvironmentScope: (_id: string, scope: string) =>
+    scope !== AuthFilesystemReadScope || sharing.canReadFiles,
 }));
 vi.mock("../../state/threads", () => ({
   environmentThreadDetails: {
@@ -87,11 +108,14 @@ it.each(["expired", "stopped", "redeemed"] as const)(
     created.share = undefined;
     created.updatedAt = "1970-01-01T00:00:00.000Z";
     sharing.messages = [];
+    sharing.canReadFiles = change !== "expired";
+    const permission = change === "expired" ? "trusted" : "full";
     const share: ThreadGuestShare = {
       id: GuestShareId.make("created"),
+      permission,
       host: "env.t3.test",
       createdAt: "1970-01-01T00:00:00.100Z",
-      expiresAt: "1970-01-01T00:00:01.000Z",
+      expiresAt: change === "expired" ? "1970-01-01T00:00:01.000Z" : null,
       guestName: null,
       messages: [],
     };
@@ -115,7 +139,16 @@ it.each(["expired", "stopped", "redeemed"] as const)(
       );
     try {
       await act(renderSheet);
-      await act(async () => container.querySelector("button")!.click());
+      const button = (label: string) =>
+        [...container.querySelectorAll("button")].find((button) => button.textContent === label)!;
+      const click = (label: string) => act(async () => button(label).click());
+      expect(button("Full access").disabled).toBe(!sharing.canReadFiles);
+      await click(permission === "full" ? "Full access" : "Trusted guest");
+      await click("Create new link");
+      expect(created.command).toHaveBeenCalledWith({
+        environmentId: "test",
+        input: { threadId: "thread", permission },
+      });
       expect(container.textContent).toContain(url);
       created.share = share;
       created.updatedAt = share.createdAt;

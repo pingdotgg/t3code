@@ -412,10 +412,28 @@ it.effect("hands out a link code or a guest link only within what the session it
       yield* manager[WS_METHODS.guestShareCreate]({ threadId }).pipe(Effect.flip),
     ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
 
+    const viewer = yield* clientWith([AuthAccessWriteScope, AuthOrchestrationReadScope]);
+    for (const permission of ["trusted", "full"] as const) {
+      expect(
+        yield* viewer[WS_METHODS.guestShareCreate]({ threadId, permission }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+    }
+
     const supervisor = yield* clientWith([
       AuthAccessWriteScope,
       AuthOrchestrationReadScope,
       AuthOrchestrationOperateScope,
+    ]);
+    expect(
+      yield* supervisor[WS_METHODS.guestShareCreate]({ threadId, permission: "full" }).pipe(
+        Effect.flip,
+      ),
+    ).toMatchObject({ requiredPermission: AuthFilesystemReadScope });
+    const full = yield* clientWith([
+      AuthAccessWriteScope,
+      AuthOrchestrationReadScope,
+      AuthOrchestrationOperateScope,
+      AuthFilesystemReadScope,
     ]);
     expect(
       yield* supervisor[WS_METHODS.peerLinksPairLink]({
@@ -429,8 +447,16 @@ it.effect("hands out a link code or a guest link only within what the session it
       (yield* supervisor[WS_METHODS.peerLinksPairLink]({ environmentId, access: "auto" })).type,
     ).toBe("unsupported");
     expect(handled).toBe(1);
-    yield* supervisor[WS_METHODS.guestShareCreate]({ threadId }).pipe(Effect.exit);
-    expect(handled).toBe(2);
+    yield* viewer[WS_METHODS.guestShareCreate]({ threadId }).pipe(Effect.exit);
+    yield* viewer[WS_METHODS.guestShareCreate]({ threadId, permission: "view" }).pipe(Effect.exit);
+    yield* viewer[WS_METHODS.guestShareCreate]({ threadId, permission: "approval" }).pipe(
+      Effect.exit,
+    );
+    yield* full[WS_METHODS.guestShareCreate]({ threadId, permission: "full" }).pipe(Effect.exit);
+    yield* supervisor[WS_METHODS.guestShareCreate]({ threadId, permission: "trusted" }).pipe(
+      Effect.exit,
+    );
+    expect(handled).toBe(6);
   }).pipe(Effect.scoped),
 );
 

@@ -1,12 +1,18 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EventId,
+  type GuestAction,
   GuestMessageId,
   GuestShareId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  type RunId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -18,6 +24,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import { GUEST_FAILURE } from "./GuestShareDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -48,7 +55,7 @@ const threadId = ThreadId.make("thread:guest-share");
 const shareId = GuestShareId.make("share:one");
 const guestMessageId = GuestMessageId.make("guest-message:one");
 
-const setup = Effect.gen(function* () {
+const setupWith = Effect.fn(function* (permission: "approval" | "full") {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   yield* orchestrator.dispatch({
     type: "thread.create",
@@ -70,10 +77,12 @@ const setup = Effect.gen(function* () {
     threadId,
     shareId,
     host: "env.t3.test",
+    permission,
     expiresAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 24 })),
   });
   return orchestrator;
 });
+const setup = setupWith("approval");
 
 const sendGuestMessage = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: string) =>
   orchestrator.dispatch({
@@ -207,5 +216,235 @@ it.effect("brings a settled thread back when its guest sends a request", () =>
     const { thread } = yield* projections.getThreadProjection(threadId);
     assert.isNull(thread.settledOverride);
     assert.isNull(thread.settledAt);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+const redeem = {
+  type: "thread.guest-share.redeem",
+  commandId: CommandId.make("join-share"),
+  threadId,
+  shareId,
+  guestName: "Sam",
+} as const;
+
+it.effect("checks the current full share under the thread lock for both sends and actions", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const send = (id: string) =>
+      orchestrator.dispatch({
+        type: "thread.guest-message.send-direct",
+        commandId: CommandId.make(id),
+        threadId,
+        shareId,
+        guestMessageId,
+        messageId: MessageId.make(id),
+        text: "Hello",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+    const act = (id: string) =>
+      orchestrator.dispatch({
+        type: "thread.guest-share.act",
+        commandId: CommandId.make(id),
+        threadId,
+        shareId,
+        action: { type: "thread.interaction_mode.set", interactionMode: "plan" },
+      });
+    yield* orchestrator.dispatch(redeem);
+    for (const dispatch of [send, act]) {
+      assert.propertyVal(
+        yield* Effect.flip(dispatch("approval")),
+        "cause",
+        GUEST_FAILURE.forbidden,
+      );
+    }
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.open",
+      commandId: CommandId.make("open-full"),
+      threadId,
+      shareId,
+      permission: "full",
+      host: "env.t3.test",
+      expiresAt: null,
+    });
+    assert.propertyVal(yield* Effect.flip(send("before-join")), "cause", GUEST_FAILURE.inactive);
+    yield* orchestrator.dispatch({ ...redeem, commandId: CommandId.make("join-full") });
+    assert.propertyVal(
+      yield* Effect.flip(
+        orchestrator.dispatch({
+          type: "thread.guest-message.submit",
+          commandId: CommandId.make("wrong-route"),
+          threadId,
+          shareId,
+          guestMessageId,
+          text: "Hello",
+        }),
+      ),
+      "cause",
+      GUEST_FAILURE.forbidden,
+    );
+    yield* send("first");
+    const result = yield* send("queued");
+    assert.isFalse(
+      result.storedEvents.some(({ event }) => event.type === "thread.guest-share-updated"),
+    );
+    const queued = (yield* projections.getThreadRecords(threadId, ["runs"])).runs.find(
+      (run) => run.status === "queued",
+    );
+    assert.isDefined(queued);
+    assert.equal((yield* projections.getThreadShell(threadId))?.pendingGuestMessageCount, 0);
+    const ownerEdit = yield* Effect.flip(
+      orchestrator.dispatch({
+        type: "queued-run.edit",
+        commandId: CommandId.make("owner-edit"),
+        threadId,
+        runId: queued.id,
+        text: "changed",
+      }),
+    );
+    assert.propertyVal(
+      ownerEdit,
+      "cause",
+      "A guest's message cannot be edited. Cancel it instead.",
+    );
+    const edit = (id: string, share: GuestShareId, runId: RunId) =>
+      orchestrator.dispatch({
+        type: "thread.guest-share.act",
+        commandId: CommandId.make(id),
+        threadId,
+        shareId: share,
+        action: { type: "queued_run.edit", runId, text: "updated" },
+      });
+    yield* edit("own-edit", shareId, queued.id);
+    const ownerMessageId = MessageId.make("owner");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("owner-queue"),
+      threadId,
+      messageId: ownerMessageId,
+      text: "Owner message",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const ownerRun = (yield* projections.getThreadRecords(threadId, ["runs"])).runs.find(
+      (run) => run.userMessageId === ownerMessageId && run.status === "queued",
+    );
+    assert.isDefined(ownerRun);
+    assert.propertyVal(
+      yield* Effect.flip(edit("edit-owner", shareId, ownerRun.id)),
+      "cause",
+      GUEST_FAILURE.forbidden,
+    );
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.close",
+      commandId: CommandId.make("close-full"),
+      threadId,
+    });
+    assert.propertyVal(yield* Effect.flip(send("first")), "cause", GUEST_FAILURE.inactive);
+    assert.propertyVal(
+      yield* Effect.flip(edit("own-edit", shareId, queued.id)),
+      "cause",
+      GUEST_FAILURE.inactive,
+    );
+    for (const dispatch of [send, act]) {
+      assert.propertyVal(
+        yield* Effect.flip(dispatch("after-close")),
+        "cause",
+        GUEST_FAILURE.inactive,
+      );
+    }
+    const replacement = GuestShareId.make("next-guest");
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.open",
+      commandId: CommandId.make("replace"),
+      threadId,
+      shareId: replacement,
+      permission: "full",
+      host: "env.t3.test",
+      expiresAt: null,
+    });
+    yield* orchestrator.dispatch({
+      ...redeem,
+      shareId: replacement,
+      commandId: CommandId.make("join-replacement"),
+    });
+    const refused = yield* Effect.flip(edit("other-edit", replacement, queued.id));
+    assert.propertyVal(refused, "cause", GUEST_FAILURE.forbidden);
+    const { thread, messages } = yield* projections.getThreadRecords(threadId, ["messages"]);
+    assert.equal(thread.interactionMode, "default");
+    assert.equal(messages.find((message) => message.id === ownerMessageId)?.text, "Owner message");
+    const edited = messages.find((message) => message.id === queued.userMessageId);
+    assert.equal(edited?.text, "updated");
+    assert.deepInclude(edited?.context?.guest, { text: "updated", shareId });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("routes full guest approvals and questions to the shared thread's pending requests", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setupWith("full");
+    yield* orchestrator.dispatch(redeem);
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const providerSessionId = ProviderSessionId.make("session:guest");
+    yield* projections.apply({
+      id: EventId.make("attach:guest"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: providerSessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: "gpt-5.1-codex",
+        capabilities: CodexProviderCapabilities,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    const approval = RuntimeRequestId.make("approval");
+    const question = RuntimeRequestId.make("question");
+    const dismiss = RuntimeRequestId.make("dismiss");
+    for (const requestId of [approval, question, dismiss]) {
+      yield* projections.apply({
+        id: EventId.make(`request:${requestId}`),
+        type: "runtime-request.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: requestId,
+          nodeId: NodeId.make(`node:${requestId}`),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: requestId === approval ? "command" : "user_input",
+          status: "pending",
+          responseCapability:
+            requestId === dismiss ? { type: "message" } : { type: "live", providerSessionId },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      });
+    }
+    const act = (action: GuestAction) =>
+      orchestrator.dispatch({
+        type: "thread.guest-share.act",
+        commandId: CommandId.make(action.type),
+        threadId,
+        shareId,
+        action,
+      });
+    yield* act({ type: "approval.respond", requestId: approval, decision: "accept" });
+    yield* act({ type: "user_input.respond", requestId: question, answers: { color: "blue" } });
+    yield* act({ type: "user_input.dismiss", requestId: dismiss });
+    assert.equal((yield* projections.getRuntimeRequest(threadId, approval))?.decision, "accept");
+    assert.deepEqual((yield* projections.getRuntimeRequest(threadId, question))?.answers, {
+      color: "blue",
+    });
+    assert.equal((yield* projections.getRuntimeRequest(threadId, dismiss))?.decision, "cancel");
   }).pipe(Effect.provide(layerTest)),
 );

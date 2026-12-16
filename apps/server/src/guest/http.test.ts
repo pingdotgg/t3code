@@ -4,9 +4,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EventId,
+  GUEST_ACTION_ROUTE,
   GUEST_HISTORY_ROUTE,
   GUEST_ROUTE_PREFIX,
   GUEST_SHARE_PARAM,
+  type GuestActionRequest,
+  GuestShareId,
+  type GuestSubmitRequest,
   GuestStreamEvent,
   MessageId,
   OrchestrationV2ThreadHistoryPage,
@@ -14,6 +18,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   TurnItemId,
   guestSessionCookieName,
@@ -35,11 +40,13 @@ import * as RelayClientLedger from "../cloud/RelayClientLedger.ts";
 import * as ServerConfig from "../config.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -75,6 +82,7 @@ const makeLayerGuest = () => {
   });
   const layerOrchestration = Layer.mergeAll(
     layerDatabase,
+    CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase)),
     ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     ProviderReplayHarness.layerWithRegistry(
@@ -82,6 +90,20 @@ const makeLayerGuest = () => {
       ProviderAdapterRegistry.layerFromAdapters([adapter]),
       { databaseLayer: layerDatabase, runEffectWorker: false },
     ),
+  );
+  const layerSettings = ServerSettings.layerTest({ guestSharingEnabled: true });
+  const layerThreadManagement = ThreadManagementService.layer.pipe(
+    Layer.provide(layerOrchestration),
+    Layer.provide(layerSettings),
+    Layer.provide(layerConfig),
+  );
+  const layerSkillSources = Layer.succeed(
+    GuestShareService.GuestSkillSources,
+    GuestShareService.GuestSkillSources.of({
+      workspaceRoot: () => Effect.undefined,
+      workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
+      provisionedSkills: Effect.succeed({}),
+    }),
   );
   const layerRelayClient = Layer.unwrap(
     Effect.map(ServerConfig.ServerConfig, (config) =>
@@ -113,10 +135,12 @@ const makeLayerGuest = () => {
     Layer.provide(layerPolicy),
     Layer.provide(FetchHttpClient.layer),
   );
-  return GuestShareService.layer.pipe(
+  return GuestShareService.layerWithSkillSources.pipe(
+    Layer.provide(layerThreadManagement),
     Layer.provideMerge(CommandOutputHub.layer.pipe(Layer.provideMerge(layerOrchestration))),
     Layer.provide(ProviderRegistry.layerEmpty),
-    Layer.provideMerge(ServerSettings.layerTest({ guestSharingEnabled: true })),
+    Layer.provide(layerSkillSources),
+    Layer.provideMerge(layerSettings),
     Layer.provide(layerConnect),
     Layer.provide(layerAnalytics),
     Layer.provide(ServerSecretStore.layer),
@@ -375,4 +399,190 @@ it.live("negotiates compact guest SSE snapshots and history pages on the wire", 
       assert.isTrue(decodedHistory.items.some((row) => row.item.id === olderItemId));
     }),
   ).pipe(Effect.provide(makeLayerGuest())),
+);
+
+it.live(
+  "renews the guest cookie and decodes large messages and actions only for the named share",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const realGuestShares = yield* GuestShareService.GuestShareService;
+        const shareId = GuestShareId.make("guest-wire");
+        const token = "guest-session";
+        const cookie = `${guestSessionCookieName(shareId)}=${token}`;
+        const legacyExpiry = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 90 }));
+        const messages: GuestSubmitRequest[] = [];
+        const actions: GuestActionRequest[] = [];
+        const layer = GuestHttp.layer.pipe(
+          Layer.provideMerge(
+            Layer.succeed(
+              GuestShareService.GuestShareService,
+              GuestShareService.GuestShareService.of({
+                ...realGuestShares,
+                redeem: ({ credential }) =>
+                  Effect.succeed({
+                    shareId,
+                    token,
+                    permission: "full" as const,
+                    expiresAt: credential === "legacy" ? legacyExpiry : null,
+                  }),
+                check: (session) =>
+                  session === token
+                    ? Effect.succeed({ permission: "full" as const, expiresAt: null })
+                    : session === "trusted-session"
+                      ? Effect.succeed({ permission: "trusted" as const, expiresAt: null })
+                      : Effect.fail(
+                          new GuestShareService.GuestShareAccessError({ reason: "invalid" }),
+                        ),
+                submit: (_, fields) =>
+                  fields.text.length > 120_000
+                    ? Effect.fail(
+                        new GuestShareService.GuestShareAccessError({ reason: "too_long" }),
+                      )
+                    : Effect.sync(() => {
+                        messages.push(fields);
+                      }),
+                act: (_, fields) =>
+                  fields.type === "queue.hold"
+                    ? Effect.fail(
+                        new GuestShareService.GuestShareAccessError({ reason: "forbidden" }),
+                      )
+                    : Effect.sync(() => {
+                        actions.push(fields);
+                      }),
+              }),
+            ),
+          ),
+          Layer.provideMerge(
+            Layer.mergeAll(NodeHttpPlatform.layer, NodeServices.layer, NodeCrypto.layerDigest),
+          ),
+        );
+        const { handler, dispose } = HttpRouter.toWebHandler(layer, { disableLogger: true });
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+        const send = (path: string, body?: FormData | object, authenticated = true) =>
+          Effect.promise(() =>
+            handler(
+              new Request(`http://localhost${path}?share=${shareId}`, {
+                method: body === undefined ? "GET" : "POST",
+                headers: {
+                  ...(authenticated ? { cookie } : {}),
+                  ...(body instanceof FormData ? {} : { "content-type": "application/json" }),
+                },
+                ...(body === undefined
+                  ? {}
+                  : { body: body instanceof FormData ? body : JSON.stringify(body) }),
+              }),
+            ),
+          );
+        const redeem = `${GUEST_ROUTE_PREFIX}/redeem`;
+        for (const response of [
+          yield* send(redeem, { credential: "invite", name: "Sam" }, false),
+          yield* send(`${GUEST_ROUTE_PREFIX}/session`),
+        ]) {
+          assert.equal(response.status, 204);
+          const header = response.headers.get("set-cookie") ?? "";
+          for (const part of [
+            cookie,
+            "max-age=34560000",
+            "path=/api/guest",
+            "httponly",
+            "secure",
+            "samesite=strict",
+          ]) {
+            assert.include(header.toLowerCase(), part);
+          }
+        }
+        const legacy = yield* send(redeem, { credential: "legacy", name: "Sam" }, false);
+        assert.match(legacy.headers.get("set-cookie")?.toLowerCase() ?? "", /max-age=(?:89|90);/);
+        const text = "x".repeat(80_000);
+        const expectTooLarge = Effect.fn(function* (response: Response) {
+          assert.equal(response.status, 400);
+          assert.propertyVal(yield* Effect.promise(() => response.json()), "reason", "too_large");
+        });
+        yield* expectTooLarge(yield* send(redeem, { credential: text, name: "Sam" }, false));
+        yield* expectTooLarge(
+          yield* Effect.promise(() =>
+            handler(
+              new Request("http://localhost" + redeem, {
+                method: "POST",
+                headers: { "content-length": String(64 * 1024 + 1) },
+              }),
+            ),
+          ),
+        );
+        const path = `${GUEST_ROUTE_PREFIX}/messages`;
+        assert.equal((yield* send(path, { shareId, text })).status, 204);
+        assert.equal((yield* send(path, { shareId: "other", text })).status, 400);
+        assert.equal((yield* send(path, {}, false)).status, 403);
+        const oversized = "x".repeat(1024 * 1024);
+        yield* expectTooLarge(yield* send(path, { shareId, text: oversized }));
+        yield* expectTooLarge(
+          yield* send(GUEST_ACTION_ROUTE, {
+            shareId,
+            type: "queued_run.edit",
+            runId: "run",
+            text: oversized,
+          }),
+        );
+        const nonFullAction = yield* Effect.promise(() =>
+          handler(
+            new Request(`http://localhost${GUEST_ACTION_ROUTE}?share=${shareId}`, {
+              method: "POST",
+              headers: {
+                cookie: `${guestSessionCookieName(shareId)}=trusted-session`,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({
+                shareId,
+                type: "queued_run.edit",
+                runId: "run",
+                text: oversized,
+              }),
+            }),
+          ),
+        );
+        assert.equal(nonFullAction.status, 403);
+        assert.propertyVal(
+          yield* Effect.promise(() => nonFullAction.json()),
+          "reason",
+          "forbidden",
+        );
+        const data = new FormData();
+        data.set("shareId", shareId);
+        data.set("text", text);
+        data.set("dispatchMode", "queue_after_active");
+        data.set("explicitQueue", "true");
+        const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "test" };
+        data.set("modelSelection", JSON.stringify(modelSelection));
+        assert.equal((yield* send(path, data)).status, 204);
+        assert.deepEqual(
+          messages.map((message) => message.text),
+          [text, text],
+        );
+        assert.deepInclude(messages[1], {
+          dispatchMode: "queue_after_active",
+          explicitQueue: true,
+          modelSelection,
+        });
+        data.set("modelSelection", "{");
+        assert.equal((yield* send(path, data)).status, 400);
+        const large = yield* send(path, { shareId, text: text + text });
+        assert.equal(large.status, 400);
+        assert.propertyVal(yield* Effect.promise(() => large.json()), "reason", "too_long");
+        const edit: GuestActionRequest = {
+          shareId,
+          type: "queued_run.edit",
+          runId: RunId.make("run"),
+          text,
+        };
+        assert.equal((yield* send(GUEST_ACTION_ROUTE, edit)).status, 204);
+        assert.equal((yield* send(GUEST_ACTION_ROUTE, { ...edit, shareId: "other" })).status, 400);
+        assert.equal(
+          (yield* send(GUEST_ACTION_ROUTE, { shareId, type: "queue.hold" })).status,
+          403,
+        );
+        assert.equal((yield* send(GUEST_ACTION_ROUTE, {}, false)).status, 403);
+        assert.deepEqual(actions, [edit]);
+      }),
+    ).pipe(Effect.provide(makeLayerGuest())),
 );

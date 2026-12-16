@@ -12,8 +12,10 @@ model.
 - **`access:write` hands out what the session holds and revokes anything.** Every route that
   returns a credential to the caller requires `access:write` and every scope that credential
   carries: a pairing link, an MCP sign-in approval, a link code from a linked environment, and a
-  guest link (which reads a thread). Revoking is not capped by the caller's scopes. Admitting a
-  T3 Connect device is not delegation; see [T3 Connect](./06_t3-connect.md).
+  guest link. All guest links require `orchestration:read`. Direct messages require
+  `orchestration:operate` and full access also requires `filesystem:read` because it exposes diffs.
+  The caller's other scopes do not limit revocation. Admitting a T3 Connect device is not delegation.
+  See [T3 Connect](./06_t3-connect.md).
 - **Why the default grant includes management scopes.** `terminal:operate` and
   `orchestration:operate` already grant OS-user execution (which can invoke `t3 auth session issue`),
   so withholding access or relay management from the default grant would not be a real boundary.
@@ -45,11 +47,15 @@ model.
 
 ## Non-standard principals
 
-- **Guest links are not sessions.** [GuestShareService](../../apps/server/src/guest/GuestShareService.ts)
-  issues HMAC tokens bound to one share in the thread projection—never `SessionStore` rows—so no
-  RPC, WebSocket, or MCP route can accept one. Closing, replacing, or archiving the share revokes
-  every token. Guest routes also require T3 Connect to still serve the link's hostname (never rely
-  on the request `Host` header alone).
+- **Guest tokens belong to one thread share.** [GuestShareService](../../apps/server/src/guest/GuestShareService.ts)
+  binds HMAC tokens to the share in the thread projection. They grant no environment session,
+  RPC, WebSocket, or MCP access. Even full access is limited to guest HTTP routes and the
+  [guest actions](../../packages/contracts/src/orchestrationV2.ts) the host allows. The thread
+  comes from the token. Authorization must still hold under the thread lock so revocation
+  cannot race a queued action. Guests have no authority to manage provider accounts.
+  Closing or replacing the share, archiving the thread, or deleting it revokes access.
+  Disabling guest links suspends access without revoking shares. T3 Connect must still serve
+  the stored hostname. The request's `Host` header alone cannot establish that.
 - **MCP clients (`mcp-client`) are a separate audience.** Outside agents authenticate on `/mcp` via
   PKCE OAuth ([McpOAuth](../../apps/server/src/auth/McpOAuth.ts)), with stateless client
   registration so unauthenticated callers cannot grow server state. Users grant read-only access or

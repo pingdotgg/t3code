@@ -14,9 +14,9 @@ export const localAgentRunsEnabled = Effect.serviceOption(ServerConfig.ServerCon
 );
 
 /**
- * A cloud-only host must never start a run here. Clients, scheduled tasks,
- * limit recovery and MCP tools all reach the orchestrator through
- * ThreadManagementService, so it refuses turns and answers with this.
+ * A cloud-only host must never start a run here. Clients, guest shares,
+ * scheduled tasks, limit recovery and MCP tools all reach the orchestrator
+ * through ThreadManagementService, so it refuses turns and answers with this.
  * ThreadLaunchService checks too, before it creates the thread.
  */
 export const makeLocalRunRefusal = Effect.map(

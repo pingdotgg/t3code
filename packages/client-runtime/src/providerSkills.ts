@@ -7,15 +7,25 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderSkill,
-  type ServerProvisionedSkills,
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
+import {
+  dedupeProviderSkillsByName,
+  isProviderSkillUserInvocable,
+  resolveProviderWorkspaceSnapshot,
+} from "@t3tools/shared/inlineSkills";
 import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { getProviderClient } from "./providerClients.ts";
 import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
+
+export {
+  dedupeProviderSkillsByName,
+  isProviderSkillUserInvocable,
+  resolveProviderSkillsForCwd,
+} from "@t3tools/shared/inlineSkills";
 
 export function providerSkillInstructions(
   file: Pick<ProjectReadFileResult, "contents" | "exists" | "truncated">,
@@ -33,30 +43,6 @@ function normalizePathSeparators(pathValue: string): string {
 /** Lowercase before NFC: lowercasing can leave decomposed text, so composing comes last. */
 export function providerSkillSearchText(value: string | undefined): string {
   return value?.toLowerCase().normalize("NFC") ?? "";
-}
-
-export function dedupeProviderSkillsByName(
-  skills: ReadonlyArray<ServerProviderSkill>,
-): ServerProviderSkill[] {
-  const seenNames = new Set<string>();
-  return skills.filter((skill) => {
-    const normalizedName = skill.name.trim().toLowerCase();
-    if (seenNames.has(normalizedName)) {
-      return false;
-    }
-    seenNames.add(normalizedName);
-    return true;
-  });
-}
-
-/**
- * Exclude disabled and agent-only skills (Claude Code's `user-invocable: false`).
- * Skills the agent cannot start on its own can still be invoked by users in the provider's native form.
- */
-export function isProviderSkillUserInvocable(
-  skill: Pick<ServerProviderSkill, "enabled" | "userInvocable">,
-): boolean {
-  return skill.enabled && skill.userInvocable !== false;
 }
 
 export function getProviderSkillsForSlashMenu(
@@ -134,14 +120,6 @@ export function resolveProviderSkillSourceKind(
   }
 }
 
-function resolveProviderWorkspaceSnapshot(
-  provider: ServerProvider,
-  cwd: string | null | undefined,
-) {
-  if (!cwd) return undefined;
-  return provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
-}
-
 function hasCompleteProviderWorkspaceSnapshot(
   provider: ServerProvider | null | undefined,
   cwd: string | null | undefined,
@@ -168,22 +146,6 @@ const SKILL_RELOAD_COMMANDS = new Set(["/reload-skills", "/reload-plugins"]);
 
 export function isSkillReloadCommand(prompt: string): boolean {
   return SKILL_RELOAD_COMMANDS.has(prompt.trim().toLowerCase());
-}
-
-/**
- * A host's `provisionedSkills` join the result and win a name clash, since that copy is the one
- * its chats run.
- */
-export function resolveProviderSkillsForCwd(
-  provider: ServerProvider,
-  cwd: string | null | undefined,
-  provisionedSkills?: ServerProvisionedSkills,
-): ServerProvider["skills"] {
-  const skills = resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
-  const provisioned = provisionedSkills?.[provider.driver as keyof ServerProvisionedSkills] ?? [];
-  return provisioned.length === 0
-    ? skills
-    : dedupeProviderSkillsByName([...provisioned, ...skills]);
 }
 
 export function resolveProviderSlashCommandsForCwd(
