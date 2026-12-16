@@ -252,7 +252,11 @@ function codexFileChangePatch(
       }
       const before = kind.type === "add" ? "/dev/null" : quotedPatchPath(`a/${oldPath}`);
       const after = kind.type === "delete" ? "/dev/null" : quotedPatchPath(`b/${newPath}`);
-      return `${git}--- ${before}\n+++ ${after}\n${hunks}`;
+      const mode =
+        kind.type === "update"
+          ? ""
+          : `${kind.type === "add" ? "new" : "deleted"} file mode 100644\n`;
+      return `${git}${mode}--- ${before}\n+++ ${after}\n${hunks}`;
     })
     .map((section) => (section.endsWith("\n") ? section : `${section}\n`))
     .join("");
