@@ -8,6 +8,7 @@ import {
   EnvironmentId,
   GitRefName,
   IsoDateTime,
+  isNonBlank,
   MessageId,
   NodeId,
   NonNegativeInt,
@@ -193,6 +194,12 @@ export type OrchestratorMcpTerminalDelegatedTaskStatus =
 
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   task: OrchestratorMcpPrompt,
+  userRequest: Schema.optional(
+    Schema.String.check(isNonBlank, Schema.isMaxLength(120_000)).annotate({
+      description:
+        "Verbatim user request and relevant attachment paths. After a short confirmation, quote the original.",
+    }),
+  ),
   // Some providers send the whole target object as JSON text.
   target: Schema.optional(
     Schema.Union([OrchestratorMcpTarget, Schema.fromJsonString(OrchestratorMcpTarget)]),
@@ -202,7 +209,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
-        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out. Falls back to 'shared' when the workspace has no Git repository (or has multiple Git folders without `workspaceFolder`).",
+        "'shared' (default) uses the parent checkout. For a separate checkout or PR use 'worktree' at the parent commit without uncommitted edits. Falls back to 'shared' without Git or with multiple repos and no `workspaceFolder`.",
     }),
   ),
   workspaceFolder: Schema.optional(

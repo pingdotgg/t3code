@@ -11152,10 +11152,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: taskTurnItem,
       });
 
+      const prompt = command.childPrompt ?? command.task;
       const childTaskText =
         command.isolationFallback === undefined
-          ? command.task
-          : `[Isolation fallback: requested "${command.isolationFallback.requested}", applied "${command.isolationFallback.applied}": ${command.isolationFallback.reason}]\n\n${command.task}`;
+          ? prompt
+          : `${prompt}\n\n[Isolation fallback: requested "${command.isolationFallback.requested}", applied "${command.isolationFallback.applied}": ${command.isolationFallback.reason}]`;
       const childMessageCommand = {
         type: "message.dispatch",
         createdBy: command.createdBy,

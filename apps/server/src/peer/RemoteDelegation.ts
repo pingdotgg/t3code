@@ -36,7 +36,7 @@ import * as Tool from "effect/ai/Tool";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import { ProjectToolkit, THREAD_LAUNCH_MESSAGE_LIMIT } from "../mcp/toolkits/project/tools.ts";
 import {
   providerOptionDescriptors,
   resolveInteractionMode,
@@ -530,7 +530,6 @@ const make = Effect.gen(function* () {
       // Both are scoped to the provider session, as every key a caller passes is:
       // the forwarder scopes the launch's, and the record's names it.
       const key = input.clientRequestId ?? (yield* random.uuidV4());
-      const baseTask = taskPrompt(input);
       const projectContextBlock = Option.isSome(projectContext)
         ? yield* projectContext.value
             .formatPromptContext({
@@ -547,8 +546,13 @@ const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => ""),
             )
         : "";
-      const launchMessage =
-        projectContextBlock === "" ? baseTask : `${projectContextBlock}\n\n${baseTask}`;
+      const launchMessage = taskPrompt(input, projectContextBlock);
+      if (launchMessage.length > THREAD_LAUNCH_MESSAGE_LIMIT) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `Remote launch exceeds ${THREAD_LAUNCH_MESSAGE_LIMIT} characters including project context and worker instructions. Shorten the brief or forward only the relevant verbatim passage.`,
+        });
+      }
       const title = input.title ?? parent.thread.title;
       const launchWith = (modelSelection: ModelSelection) =>
         forwarding.call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
@@ -610,7 +614,7 @@ const make = Effect.gen(function* () {
           parentThreadId: scope.thread.threadId,
           parentRunId: parentRun.id,
           parentNodeId,
-          task: baseTask,
+          task: input.task,
           ...(input.title === undefined ? {} : { title: input.title }),
           // The driver runs there; this side only labels the task with it.
           driver: ProviderDriverKind.make("remote"),

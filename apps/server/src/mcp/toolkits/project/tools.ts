@@ -135,6 +135,8 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
+export const THREAD_LAUNCH_MESSAGE_LIMIT = 120_000;
+
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
@@ -160,7 +162,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       }),
     ),
     message: Schema.optional(
-      Schema.String.check(Schema.isMaxLength(120000)).annotate({
+      Schema.String.check(Schema.isMaxLength(THREAD_LAUNCH_MESSAGE_LIMIT)).annotate({
         description: "First prompt. Omit it and `attachments` for idle.",
       }),
     ),

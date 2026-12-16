@@ -13,6 +13,7 @@ import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   type OrchestratorMcpCapabilitiesResult,
   OrchestratorMcpFailure,
+  OrchestratorMcpTaskRole,
   type Project,
   OrchestratorMcpTarget,
   type OrchestrationV2ThreadShell,
@@ -78,7 +79,7 @@ import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
-import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
+import { resolveRuntimeMode, taskPrompt } from "./delegatedTaskModes.ts";
 import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -94,6 +95,27 @@ const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
 );
 
 describe("OrchestratorMcpService", () => {
+  it("keeps each worker prefix stable and the original request intact before the brief", () => {
+    const userRequest = "  保留缩进。\n\n看 /tmp/layout.png  ";
+    const prefixes = new Set<string>();
+    for (const role of OrchestratorMcpTaskRole.literals) {
+      const legacy = taskPrompt({ role, task: "First brief" });
+      assert.isTrue(legacy.endsWith("First brief"));
+      assert.notInclude(legacy, "## Verbatim User Request");
+      const prefix = legacy.slice(0, -"First brief".length);
+      assert.include(prefix, role);
+      assert.match(prefix, /ask_question.*request_user_input/);
+      assert.match(prefix, /用户可见变化.*偏差与未测盲区.*技术附录/);
+      prefixes.add(prefix);
+      assert.equal(
+        taskPrompt({ role, task: "New brief", userRequest, clientRequestId: "new-request" }),
+        `${prefix}## Verbatim User Request\n${userRequest}\n\n## Coordinator Brief\nNew brief`,
+      );
+    }
+    assert.equal(prefixes.size, OrchestratorMcpTaskRole.literals.length);
+    assert.equal(taskPrompt({ task: "Task" }), taskPrompt({ task: "Task", role: "general" }));
+  });
+
   it.effect("retries terminal acknowledgement with a fresh command id", () =>
     Effect.gen(function* () {
       const parentThreadId = ThreadId.make("thread:mcp-ack-parent");
@@ -2688,13 +2710,20 @@ describe("OrchestratorMcpService provider resolution", () => {
           });
           yield* Effect.gen(function* () {
             const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-            const delegated = yield* service.delegateTask(scope, {
+            const brief = {
               task: "Edit notes.md.",
+              userRequest: "只改错字。",
+              role: "implementation",
+            } as const;
+            const delegated = yield* service.delegateTask(scope, {
+              ...brief,
               isolation: "worktree",
               mode: "async",
               clientRequestId: "non-git-zero-repos",
             });
             assert.equal(commands[0]?.workspaceStrategy, undefined);
+            assert.equal(commands[0]?.task, brief.task);
+            assert.equal(commands[0]?.childPrompt, taskPrompt(brief));
             assert.deepInclude(delegated.isolationFallback, {
               requested: "worktree",
               applied: "shared",
@@ -6057,8 +6086,10 @@ describe("OrchestratorMcpService thread stop", () => {
             reason: 'Project directory "/tmp/plain" is not a Git repository.',
             suggestion: "ask-user-init-git" as const,
           };
+          const childPrompt = taskPrompt({ task: "Edit README.md", userRequest: "更新说明。" });
           yield* orchestrator.dispatch({
             type: "delegated_task.request",
+            childPrompt,
             commandId: CommandId.make("delegate-fallback"),
             parentThreadId: threadId,
             parentRunId: parentRun.id,
@@ -6092,7 +6123,8 @@ describe("OrchestratorMcpService thread stop", () => {
             assert.include(notice.message, "do not run git init automatically");
           }
           assert.include(childProjection.messages[0]?.text ?? "", "[Isolation fallback:");
-          assert.include(childProjection.messages[0]?.text ?? "", "Edit README.md");
+          assert.equal(childProjection.thread.title, "Edit README.md");
+          assert.isTrue(childProjection.messages[0]?.text.startsWith(childPrompt));
         }).pipe(Effect.provide(layerTest));
       }),
   );

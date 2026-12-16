@@ -56,7 +56,11 @@ describe("antigravity-readonly-guard", () => {
       expect(prompt).toContain("Naming:");
       expect(prompt).toContain("Reuse before spawn:");
       expect(prompt).toContain("cache TTL varies by provider");
-      expect(prompt).toContain("Worker return contract:");
+      expect(prompt).toContain("T3 injects the worker protocol by role");
+      expect(prompt).not.toMatch(/Worker return contract|技术附录|request_user_input/);
+      expect(prompt).toMatch(/15\..*`delegate_task`.*verbatim.*`userRequest`/);
+      expect(prompt).toMatch(/short confirmation.*original request.*attachment paths/);
+      expect(prompt).toMatch(/substantive `t3_thread_send`.*quote.*before your brief/);
       expect(prompt).toContain("Bridge reporting");
       expect(prompt).toContain("Acceptance sanity-check");
       expect(prompt).toContain("Option cards:");
