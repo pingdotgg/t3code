@@ -273,7 +273,8 @@ function SubagentAvatar({
       aria-hidden
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center",
-        plain && showBadge ? "h-6 min-w-6" : "size-6",
+        // The inset keeps the logo where a centered 16px icon sits in the 24px timeline column.
+        plain && showBadge ? "h-6 min-w-6 pl-1" : "size-6",
         !plain && "rounded-full border border-border/70 bg-muted ring-2 ring-background",
         // Room for the account tab, so the next stacked avatar does not cover it.
         driver && showBadge && !plain && "mr-5",
