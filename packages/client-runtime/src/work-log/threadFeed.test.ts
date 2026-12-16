@@ -1587,24 +1587,31 @@ describe("buildThreadFeed", () => {
       ];
       return items;
     };
-    const items = [turn(1), turn(2), turn(3)].flat();
-    const presented = deriveThreadFeedPresentation(
-      buildThreadFeed(items.map((item, index) => projected(item, index))),
-      {
+    const items = [turn(1), turn(2), turn(3)].flat().map((item, index) => projected(item, index));
+    // Mobile reuses one cache, so a new item in the latest turn restarts presentation at that turn.
+    const cache = createThreadFeedCache();
+    const latestFold = (visible: typeof items) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed(visible, { cache }),
+        {
+          runId: RunId.make("run-3"),
+          status: "running",
+          startedAt: "2026-06-20T00:00:31.000Z",
+          completedAt: null,
+        },
+        new Set(),
+        new Set(),
+        "2026-06-20T00:00:31.000Z",
+        false,
+        cache,
+        { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+      ).findLast((entry) => entry.type === "run-fold");
+    for (const visible of [items.slice(0, -1), items]) {
+      expect(latestFold(visible)).toMatchObject({
         runId: RunId.make("run-3"),
-        status: "completed",
-        startedAt: "2026-06-20T00:00:31.000Z",
-        completedAt: "2026-06-20T00:00:34.000Z",
-      },
-      new Set(),
-      new Set(),
-      null,
-      false,
-      undefined,
-      { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
-    );
-    const folds = presented.filter((entry) => entry.type === "run-fold");
-    expect(folds.at(-1)).toMatchObject({ runId: RunId.make("run-3"), agents: { active: 3 } });
+        agents: { active: 3 },
+      });
+    }
   });
 
   it("folds each run of a provider-native subagent thread like a normal turn", () => {

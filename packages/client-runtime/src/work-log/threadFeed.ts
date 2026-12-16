@@ -2472,9 +2472,11 @@ export function deriveThreadFeedPresentation(
     }
     const latestAgents = latestFoldRunId && agentsByRun.get(latestFoldRunId);
     if (latestFoldRunId && latestAgents) {
+      // The whole feed, not `byFold`: a cached restart rebuilds only the latest turns.
       const running = new Set<string>();
-      for (const agents of byFold.values()) {
-        for (const { projectedItem } of agents) {
+      for (const entry of feed) {
+        if (!isAgentGroup(entry)) continue;
+        for (const { projectedItem } of entry.activities) {
           const { item } = projectedItem;
           if (item.type === "subagent" && isLiveSubagentTurnItem(item)) {
             running.add(item.subagentId);
