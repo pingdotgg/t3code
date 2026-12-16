@@ -901,6 +901,7 @@ const make = Effect.gen(function* () {
       named === undefined &&
       key !== undefined &&
       /^[a-z0-9][a-z0-9_]*-[1-9]\d*$/iu.test(key) &&
+      own.accountId === null &&
       !isStandaloneIssueTracker(own.api)
     ) {
       return yield* new IssueOperationError({

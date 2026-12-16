@@ -710,6 +710,10 @@ describe("IssueService with a standalone tracker", () => {
           eng: { tracker: LINEAR, accountId: IssueTrackerAccountId.make("second"), scope: "ENG" },
         },
       });
+      expect(yield* sameWorkspace.projectScope("eng" as ProjectId, { key: "ENG-1" })).toMatchObject({
+        tracker: LINEAR,
+        scope: "ENG",
+      });
       expect(
         yield* sameWorkspace.resolveUrl(
           "https://linear.app/acme/issue/ENG-1/old-title",
