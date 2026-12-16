@@ -108,6 +108,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     "From <A> to <A> keeps /tmp/a.ts",
     '<p dir="ltr">From &#x3C;A> to &#x3C;A> keeps <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
   ],
+  [
+    'Open <a href="docs/safe.md" HREF="/etc/passwd">the guide</a>',
+    '<p dir="ltr">Open <a href="docs/safe.md">the guide</a></p>',
+  ],
 ];
 
 describe("wordsHast", () => {
@@ -144,6 +148,14 @@ describe("wordsHast", () => {
     [
       "<table><tr><th>a<th>b<tbody><tr><td>1<td>2</table>",
       '<table dir="ltr"><tbody><tr><th>a</th><th>b</th></tr></tbody><tbody><tr><td>1</td><td>2</td></tr></tbody></table>',
+    ],
+    [
+      "<table><caption><b>Title<tr><td>1<td>2</table>",
+      '<table dir="ltr"><b>Title</b><tbody><tr><td>1</td><td>2</td></tr></tbody></table>',
+    ],
+    [
+      "<table><tr><td>1<caption>Title</caption></table>",
+      '<table dir="ltr"><tbody><tr><td>1</td></tr></tbody>Title</table>',
     ],
   ])("closes table cells, rows and sections at the next one in %j", (markdown, html) => {
     expect(wordsHtml(markdown)).toBe(html);

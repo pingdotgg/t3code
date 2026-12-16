@@ -213,6 +213,19 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["app: main.c:12: main: Assertion `x > 0' failed.", "main.c:12"],
+    ["app: vec.cpp:40: int Vec::at(int): Assertion `i < size' failed.", "vec.cpp:40"],
+  ])("opens the source file of the failed assert %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 5, end: 5 + text.length },
+    ]);
+  });
+
+  it("leaves a bare name before text that is not a failed assert unlinked", () => {
+    expect(extractTerminalLinks("see main.c:12: for details")).toEqual([]);
+  });
+
   it("opens the script of a GNU sed error at its line", () => {
     expect(extractTerminalLinks("sed: file fix.sed line 2: unterminated `s' command")).toEqual([
       { kind: "path", text: "fix.sed:2", start: 10, end: 17 },
@@ -272,6 +285,15 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["scanner.l:2: unrecognized rule", "scanner.l:2"],
+    ["lexer.ll:3: undefined definition {nodef}", "lexer.ll:3"],
+  ])("opens the flex scanner in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
   it("opens the Java file in a javac diagnostic at its line", () => {
     expect(
       extractTerminalLinks(
@@ -325,6 +347,8 @@ describe("extractTerminalLinks", () => {
     "In notes.md line 4, the heading changed",
     "  on main.tf for details",
     "  depends on main.tf line 5, in resource",
+    "see main.c, line 10.",
+    "Assertion failed: file main.c, line 10 of 20",
   ])("leaves the bare name in %j unlinked", (line) => {
     expect(extractTerminalLinks(line)).toEqual([]);
   });
@@ -480,6 +504,15 @@ describe("extractTerminalLinks", () => {
     );
   });
 
+  it.each(["src/routes/{-$locale}/about.tsx:3:5", "src/routes/files/{$}.tsx:3:5"])(
+    "keeps the TanStack Router param route %s whole in a tsc error",
+    (text) => {
+      expect(
+        extractTerminalLinks(`${text} - error TS2322: Type 'number' is not assignable`),
+      ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
+    },
+  );
+
   it.each([["./src/a.js:1:function inner() {", "./src/a.js:1:function", "./src/a.js:1"]])(
     "keeps %s whole and offers its location as the fallback",
     (line, text, fallback) => {
@@ -582,6 +615,9 @@ describe("extractTerminalLinks", () => {
       "src/Program.fs:10:5",
     ],
     ["src/Module.vb(10,5)", ": error BC30451: 'x' is not declared.", "src/Module.vb:10:5"],
+    ["main.d(12,5)", ": Error: undefined identifier `x`", "main.d:12:5"],
+    ["source/app.d(3)", ": Deprecation: use `y` instead", "source/app.d:3"],
+    ["main.pas(12,5)", ' Error: Identifier not found "x"', "main.pas:12:5"],
   ])(
     "offers the closing location in the compiler diagnostic %s as the fallback",
     (text, rest, fallback) => {
@@ -713,6 +749,8 @@ describe("extractTerminalLinks", () => {
       "42",
     ],
     ["Assertion failed: (x > 0), function main, file src/main.c, line 10.", "src/main.c", "10"],
+    ["Assertion failed: (x > 0), function main, file main.c, line 10.", "main.c", "10"],
+    ["Fatal error: Index out of range: file main.swift, line 7", "main.swift", "7"],
   ])("opens the path in the runtime error %j at the line after its comma", (line, path, row) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
