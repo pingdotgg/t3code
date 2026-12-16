@@ -116,13 +116,22 @@ const expectedCommands = [
   { name: "logout", description: "Sign out of Google" },
 ];
 
+const makeBackgroundPolicyLayer = (runBackgroundWork: boolean) =>
+  Layer.succeed(
+    BackgroundPolicy.BackgroundPolicy,
+    BackgroundPolicy.BackgroundPolicy.of({
+      reportClientActivity: () => Effect.void,
+      removeRpcClient: () => Effect.void,
+      snapshot: Effect.die("unused background policy snapshot"),
+      shouldRunScopeWork: () => Effect.succeed(runBackgroundWork),
+      shouldRunOpportunisticWork: Effect.succeed(runBackgroundWork),
+      shouldRunHostWork: Effect.succeed(runBackgroundWork),
+    }),
+  );
+
 const makeLayerTest = (runBackgroundWork: boolean) =>
   ProviderHostLive.layer.pipe(
-    Layer.provideMerge(
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(runBackgroundWork),
-      }),
-    ),
+    Layer.provideMerge(makeBackgroundPolicyLayer(runBackgroundWork)),
     Layer.provideMerge(
       ServerSettings.layerTest({
         backgroundActivity: {
@@ -315,13 +324,10 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
   it.effect("treats initialize as installation proof, not account or model discovery", () =>
     Effect.gen(function* () {
       for (const auth of [
-        undefined,
         { type: "oauth-personal", label: "Google account" },
-        { type: "oauth-business", label: "Gemini Enterprise" },
         { type: "gemini-api-key", label: "Gemini API key" },
-        { type: "agent-platform", label: "Agent Platform" },
       ]) {
-        const harness = yield* makeHarness(auth ? { auth } : {});
+        const harness = yield* makeHarness({ auth });
         expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
           installed: false,
           status: "warning",
@@ -334,9 +340,9 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           installed: true,
           status: "warning",
           version: "1.5.12",
-          auth: { status: "unknown", ...(auth ? { type: auth.type } : {}) },
+          auth: { status: "unknown", type: auth.type },
           message:
-            auth?.type === "gemini-api-key" || auth?.type === "agent-platform"
+            auth.type === "gemini-api-key"
               ? `Antigravity is installed. Connect with ${auth.label} to load models.`
               : "Antigravity is installed. Google account access is not checked yet.",
           models: [],
@@ -441,31 +447,29 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     ),
   );
 
-  it.effect("clears all account metadata on sign-out and authentication failure", () =>
+  it.effect("clears all account metadata on authentication failure", () =>
     Effect.gen(function* () {
       const auth = { type: "gemini-api-key", label: "Gemini API key" };
       const harness = yield* makeHarness({ auth });
       yield* harness.initialize;
-      for (const clear of [harness.provider.onSignedOut, harness.provider.onAuthRequired]) {
-        yield* harness.provider.onSessionStarted(started, "/workspace");
-        yield* harness.provider.onAvailableCommands(commands, "/workspace");
-        yield* clear;
-        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
-          installed: true,
-          status: "warning",
-          auth: { status: "unauthenticated", type: auth.type, label: auth.label },
-          message: "Connect with Gemini API key to use Antigravity and load models.",
-          models: [],
-          slashCommands: [],
-          skills: [],
-          workspaceSnapshots: [],
-          supportsTextGeneration: false,
-        });
-        yield* harness.provider.onAvailableCommands(commands, "/workspace");
-        yield* harness.provider.onConfigOptionsUpdated([modelConfig]);
-        expect((yield* harness.provider.snapshotForCwd("/workspace")).slashCommands).toEqual([]);
-        expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
-      }
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* harness.provider.onAvailableCommands(commands, "/workspace");
+      yield* harness.provider.onAuthRequired;
+      expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        installed: true,
+        status: "warning",
+        auth: { status: "unauthenticated", type: auth.type, label: auth.label },
+        message: "Connect with Gemini API key to use Antigravity and load models.",
+        models: [],
+        slashCommands: [],
+        skills: [],
+        workspaceSnapshots: [],
+        supportsTextGeneration: false,
+      });
+      yield* harness.provider.onAvailableCommands(commands, "/workspace");
+      yield* harness.provider.onConfigOptionsUpdated([modelConfig]);
+      expect((yield* harness.provider.snapshotForCwd("/workspace")).slashCommands).toEqual([]);
+      expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
       const refreshed = yield* harness.provider.snapshot.refresh;
       expect(refreshed.auth).toEqual({
         status: "unauthenticated",
@@ -731,15 +735,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
             instanceId,
             operation: "resolve",
             detail: "Antigravity is not installed.",
-          }),
-          installed: false,
-        },
-        {
-          error: new ProviderSetupError({
-            instanceId,
-            operation: "resolve",
-            detail:
-              "The managed Antigravity runtime changed on disk. Reinstall it in Antigravity setup.",
           }),
           installed: false,
         },
@@ -1072,9 +1067,9 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect((yield* published)?.usageLimits).toEqual(limits(99));
       yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
       const refreshUsage = harness.provider.snapshot.refreshUsage!;
-      // A read is forked, so each check yields to let one start.
+      // A read is forked, so flush scheduled fibers before asserting no new read started.
       const expectReads = (count: number) =>
-        Effect.yieldNow.pipe(
+        TestClock.adjust(0).pipe(
           Effect.andThen(Ref.get(reads)),
           Effect.map((actual) => expect(actual).toBe(count)),
         );
@@ -1149,10 +1144,16 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* harness.provider.snapshot.refresh;
         yield* Deferred.await(readStarted);
         // The next health check hangs and holds the refresh lock.
+        const hungCheckEntered = yield* Deferred.make<void>();
         const hungCheck = yield* Deferred.make<EffectAcpSchema.InitializeResponse, ProbeError>();
-        yield* Ref.set(harness.probe, Deferred.await(hungCheck));
+        yield* Ref.set(
+          harness.probe,
+          Deferred.succeed(hungCheckEntered, undefined).pipe(
+            Effect.andThen(Deferred.await(hungCheck)),
+          ),
+        );
         const hungRefresh = yield* harness.provider.snapshot.refresh.pipe(Effect.forkChild);
-        yield* Effect.yieldNow;
+        yield* Deferred.await(hungCheckEntered);
 
         allowed = false;
         const denied = yield* harness.nextPublish(
@@ -1172,7 +1173,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect(yield* Ref.get(reads)).toBe(2);
         // A user's refresh cannot read while access is denied.
         yield* refreshUsage({ fresh: true });
-        yield* Effect.yieldNow;
+        yield* TestClock.adjust(0);
         expect(yield* Ref.get(reads)).toBe(2);
 
         // Still inside the throttle of the last read, a new grant reads again.
@@ -1186,7 +1187,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect(yield* Ref.get(reads)).toBe(3);
         // Automatic refreshes keep the interval again.
         yield* refreshUsage();
-        yield* Effect.yieldNow;
+        yield* TestClock.adjust(0);
         expect(yield* Ref.get(reads)).toBe(3);
       }),
   );

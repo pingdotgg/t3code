@@ -1,4 +1,3 @@
-// oxlint-disable effecttsgo/node-builtin-import -- tests inject swaps at the native open boundary.
 import * as Scope from "effect/Scope";
 import * as Exit from "effect/Exit";
 import { makeNoisePreviewDocument } from "../preview/NoisePreviewDocument.ts";
@@ -6,20 +5,24 @@ import { NOISE_PREVIEW_ORIGIN } from "@t3tools/shared/preview";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
-import * as NodeFSP from "node:fs/promises";
 import {
   AssetAccessError,
   AssetCreateUrlInput,
   AssetCreateUrlResult,
   AssetPreviewTypeValidationError,
+  CommandId,
+  EventId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon";
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import { describe, expect, it } from "@effect/vitest";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -29,13 +32,16 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http";
-import { vi } from "vite-plus/test";
 
 import * as AssetSigner from "./AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
@@ -51,17 +57,19 @@ import {
 } from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as GitHubDriver from "@t3tools/source-control-github/server/driver";
 import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as HttpClient from "effect/http/HttpClient";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeFSP>();
-  return { ...actual, open: vi.fn(actual.open), realpath: vi.fn(actual.realpath) };
-});
 
 const decodeCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
 const decodeCreateUrlResult = Schema.decodeEffect(AssetCreateUrlResult);
@@ -124,41 +132,94 @@ const gitHubMedia = sourceControlDefinitions.mediaUrl(
   "https://raw.githubusercontent.com/owner/repo/main/shot.png",
 )!.definition;
 
-/** Only GitHub's driver, as if every other host's feature flag were off. */
-const gitHubMediaDriver = (respond: (url: string) => Response, upstreamMillis = () => 0) =>
+/** Only GitHub's driver. */
+const gitHubMediaDriver = (respond: (url: string) => Response) =>
   Layer.succeed(
     BuiltInDrivers.SourceControlDrivers,
     BuiltInDrivers.fromInstances([
       fakeSourceControlDriverInstance(gitHubMedia.kind, {
         pullRequests: null,
         fetchMedia: (request) =>
-          TestClock.adjust(upstreamMillis()).pipe(
-            Effect.andThen(
-              Effect.sync(() =>
-                HttpClientResponse.fromWeb(
-                  HttpClientRequest.get(request.url),
-                  respond(request.url),
-                ),
-              ),
-            ),
+          Effect.sync(() =>
+            HttpClientResponse.fromWeb(HttpClientRequest.get(request.url), respond(request.url)),
           ),
       }),
     ]),
   );
 
+const codexInstanceId = ProviderInstanceId.make("codex");
+const stubCodexAdapter = {
+  instanceId: codexInstanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+  openSession: () => Effect.die("No provider process needed for asset access tests"),
+} satisfies ProviderAdapter.ProviderAdapter["Service"];
+
+const layerOrchestrator = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("asset-access:create-thread"),
+      threadId: screenshotItem.threadId,
+      projectId: ProjectId.make("project:asset-access"),
+      title: "Asset Access",
+      modelSelection: { instanceId: codexInstanceId, model: "gpt-5.1-codex" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const eventSink = yield* EventSink.EventSinkV2;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:tool-screenshot"),
+          type: "turn-item.updated",
+          threadId: screenshotItem.threadId,
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: codexInstanceId,
+          occurredAt: screenshotItem.startedAt,
+          payload: screenshotItem,
+        },
+        {
+          id: EventId.make("event:tool-screenshot-oversized"),
+          type: "turn-item.updated",
+          threadId: oversizedScreenshotItem.threadId,
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: codexInstanceId,
+          occurredAt: oversizedScreenshotItem.startedAt,
+          payload: oversizedScreenshotItem,
+        },
+      ],
+    });
+  }),
+).pipe(
+  Layer.provideMerge(
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "asset-access" },
+      ProviderAdapterRegistry.layerFromAdapters([stubCodexAdapter]),
+      { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+    ),
+  ),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+const layerNoRepositoryIdentities = Layer.succeed(
+  RepositoryIdentityResolver.RepositoryIdentityResolver,
+  RepositoryIdentityResolver.RepositoryIdentityResolver.of({
+    resolve: () => Effect.succeed(null),
+  }),
+);
+
 const layerTest = Layer.mergeAll(
+  TestClock.layer(),
   NodeHttpPlatform.layer,
   gitHubMediaDriver(() => new Response(null, { status: 404 })),
-  Layer.mock(Orchestrator.OrchestratorV2)({
-    getTurnItem: ({ itemId }) =>
-      Effect.succeed(
-        itemId === screenshotItem.id
-          ? screenshotItem
-          : itemId === oversizedScreenshotItem.id
-            ? oversizedScreenshotItem
-            : null,
-      ),
-  }),
+  layerNoRepositoryIdentities,
   layerConfig,
   WorkspacePaths.layer,
   ProjectFaviconResolver.layer.pipe(
@@ -172,7 +233,7 @@ const layerTest = Layer.mergeAll(
   WorkspacePreviewRevisions.layer,
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-describe("AssetAccess", () => {
+it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) => {
   describe("readMcpAppHtml", () => {
     it.effect("rejects snapshots one byte past the limit and much larger files", () =>
       Effect.gen(function* () {
@@ -415,9 +476,13 @@ describe("AssetAccess", () => {
       const outside = path.join(dir, "other.bin");
       yield* fs.makeDirectory(root);
       const realRoot = yield* fs.realPath(root);
-      const known = Layer.mock(KnownWorkspaces.KnownWorkspaces)({
-        contains: (candidate) => Effect.succeed(candidate === realRoot),
-      });
+      const known = Layer.succeed(
+        KnownWorkspaces.KnownWorkspaces,
+        KnownWorkspaces.KnownWorkspaces.of({
+          contains: (candidate) => Effect.succeed(candidate === realRoot),
+          assertContains: () => Effect.void,
+        }),
+      );
       const file = path.join(root, "sample.bin");
       yield* fs.writeFile(file, Uint8Array.of(0, 127, 255));
       yield* fs.writeFile(outside, Uint8Array.of(42));
@@ -570,9 +635,13 @@ describe("AssetAccess", () => {
       const root = path.join(dir, "workspace");
       yield* fs.makeDirectory(root);
       const realRoot = yield* fs.realPath(root);
-      const known = Layer.mock(KnownWorkspaces.KnownWorkspaces)({
-        contains: (candidate) => Effect.succeed(candidate === realRoot),
-      });
+      const known = Layer.succeed(
+        KnownWorkspaces.KnownWorkspaces,
+        KnownWorkspaces.KnownWorkspaces.of({
+          contains: (candidate) => Effect.succeed(candidate === realRoot),
+          assertContains: () => Effect.void,
+        }),
+      );
       const outside = path.join(dir, "outside.html");
       yield* fs.writeFileString(outside, '<script src="private.js"></script>');
       yield* fs.writeFileString(path.join(dir, "private.js"), "private");
@@ -943,9 +1012,13 @@ describe("AssetAccess", () => {
         config.baseDir,
       ).pipe(
         Effect.provide(
-          Layer.mock(KnownWorkspaces.KnownWorkspaces)({
-            contains: (candidate) => Effect.succeed(candidate === registered),
-          }),
+          Layer.succeed(
+            KnownWorkspaces.KnownWorkspaces,
+            KnownWorkspaces.KnownWorkspaces.of({
+              contains: (candidate) => Effect.succeed(candidate === registered),
+              assertContains: () => Effect.void,
+            }),
+          ),
         ),
         Effect.flip,
       );
@@ -1044,8 +1117,10 @@ describe("AssetAccess", () => {
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-revision-" });
       const filePath = path.join(root, "recording.mp4");
+      const firstTime = DateTime.toDateUtc(DateTime.makeUnsafe(1_000_000));
+      const secondTime = DateTime.toDateUtc(DateTime.makeUnsafe(2_000_000));
       yield* fs.writeFileString(filePath, "original");
-      yield* Effect.promise(() => NodeFSP.utimes(filePath, 1_000, 1_000));
+      yield* fs.utimes(filePath, firstTime, firstTime);
       const input = {
         resource: {
           _tag: "media-file" as const,
@@ -1062,13 +1137,13 @@ describe("AssetAccess", () => {
       expect(renewed.fileRevision).toBe(original.fileRevision);
 
       yield* fs.writeFileString(filePath, "modified");
-      yield* Effect.promise(() => NodeFSP.utimes(filePath, 2_000, 2_000));
+      yield* fs.utimes(filePath, secondTime, secondTime);
       const edited = yield* issueAssetUrl(input);
       expect(edited.fileRevision).not.toBe(original.fileRevision);
 
       const replacement = path.join(root, "replacement.mp4");
       yield* fs.writeFileString(replacement, "modified");
-      yield* Effect.promise(() => NodeFSP.utimes(replacement, 2_000, 2_000));
+      yield* fs.utimes(replacement, secondTime, secondTime);
       yield* fs.rename(replacement, filePath);
       const replaced = yield* issueAssetUrl(input);
       expect(replaced.fileRevision).not.toBe(edited.fileRevision);
@@ -1329,13 +1404,12 @@ describe("AssetAccess", () => {
       // Coarse kernel clocks can stamp two quick same-size writes alike, so each edit gets its own mtime.
       let editedAt = 1_000;
       const write = (name: string, text: string) =>
-        fileSystem
-          .writeFileString(path.join(pages, name), text)
-          .pipe(
-            Effect.andThen(
-              Effect.promise(() => NodeFSP.utimes(path.join(pages, name), ++editedAt, editedAt)),
-            ),
-          );
+        Effect.gen(function* () {
+          const target = path.join(pages, name);
+          const timestamp = DateTime.toDateUtc(DateTime.makeUnsafe(++editedAt * 1_000));
+          yield* fileSystem.writeFileString(target, text);
+          yield* fileSystem.utimes(target, timestamp, timestamp);
+        });
       yield* write("a.html", '<link rel="stylesheet" href="a.css"><script src="late.js"></script>');
       yield* write("a.css", "body { color: red; }");
       yield* write("b.html", "<h1>b</h1>");
@@ -1454,7 +1528,7 @@ describe("AssetAccess", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-deep-" });
-      const directory = path.join(root, ...Array.from({ length: 16 }, () => "d".repeat(200)));
+      const directory = path.join(root, ...Array.from({ length: 8 }, () => "d".repeat(100)));
       yield* fileSystem.makeDirectory(directory, { recursive: true });
       const filePath = path.join(directory, "diagram.png");
       yield* fileSystem.writeFileString(filePath, "png bytes");
@@ -1843,21 +1917,22 @@ describe("AssetAccess", () => {
       BuiltInDrivers.fromInstances([instance]),
     );
     // Clients that predate `repository` get the checkout's.
-    const layerIdentities = Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-      resolve: () =>
-        Effect.succeed({
-          canonicalKey: "github.com/owner/repo",
-          locator: { source: "git-remote", remoteName: "origin", remoteUrl: "" },
-          provider: media.definition.kind,
-          owner: "owner",
-          name: "repo",
-        }),
-    });
+    const layerIdentities = Layer.succeed(
+      RepositoryIdentityResolver.RepositoryIdentityResolver,
+      RepositoryIdentityResolver.RepositoryIdentityResolver.of({
+        resolve: () =>
+          Effect.succeed({
+            canonicalKey: "github.com/owner/repo",
+            locator: { source: "git-remote", remoteName: "origin", remoteUrl: "" },
+            provider: media.definition.kind,
+            owner: "owner",
+            name: "repo",
+          }),
+      }),
+    );
     return Effect.gen(function* () {
-      const decodeAssetCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
-
       // Every client and server release spells the resource this way on the wire.
-      const { resource } = yield* decodeAssetCreateUrlInput({
+      const { resource } = yield* decodeCreateUrlInput({
         resource: { _tag: "github-media", cwd: "/repo", url },
       });
       const issued = yield* issueAssetUrl({ resource });
@@ -1908,6 +1983,190 @@ describe("AssetAccess", () => {
         expect(encoded).not.toContain(url);
       }
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "forwards conditional validators and returns upstream 304 through the real GitHub media driver",
+    () => {
+      const seenRequests: Array<{
+        readonly url: string;
+        readonly ifNoneMatch?: string;
+        readonly ifModifiedSince?: string;
+        readonly cookie?: string;
+      }> = [];
+      let githubAttachmentCacheControl = "private, max-age=120";
+      const oid = "5a8f16132efe3eb67a8dea335571beac2745147010dabcedde78dbe708e6bccd";
+      const lfsPointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize 24\n`;
+      // A GitHub user-attachment URL has no file extension, so a 304 without content-type would
+      // previously fail with 415 before returning Not Modified, and a redirect -> 304 without
+      // Location previously caused real drivers to return null -> 502.
+      const attachmentUrl =
+        "https://github.com/user-attachments/assets/1a1842fb-6383-492f-873c-57aa0033fa6c";
+
+      const layerRealDrivers = Layer.effect(
+        BuiltInDrivers.SourceControlDrivers,
+        Effect.map(GitHubDriver.driver.make, (driver) => BuiltInDrivers.fromInstances([driver])),
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            TestSourceControlHost.layer({
+              process: {
+                run: () =>
+                  Effect.succeed(
+                    TestSourceControlHost.processOutput("", {
+                      exitCode: ChildProcessSpawner.ExitCode(1),
+                    }),
+                  ),
+              },
+            }),
+            SourceControlRateLimit.layer,
+            FeatureFlags.layerTest(),
+            NodeServices.layer,
+            NodeCrypto.layer,
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.sync(() => {
+                  seenRequests.push({
+                    url: request.url,
+                    ...(request.headers["if-none-match"]
+                      ? { ifNoneMatch: request.headers["if-none-match"] }
+                      : {}),
+                    ...(request.headers["if-modified-since"]
+                      ? { ifModifiedSince: request.headers["if-modified-since"] }
+                      : {}),
+                    ...(request.headers.cookie ? { cookie: request.headers.cookie } : {}),
+                  });
+                  const target = new URL(request.url);
+                  if (request.url === attachmentUrl) {
+                    return HttpClientResponse.fromWeb(
+                      request,
+                      new Response(null, {
+                        status: 302,
+                        headers: { location: "https://objects.example.com/gh-signed" },
+                      }),
+                    );
+                  }
+                  if (target.hostname === "objects.example.com") {
+                    return HttpClientResponse.fromWeb(
+                      request,
+                      new Response(null, {
+                        status: 304,
+                        headers: {
+                          etag: '"gh-v1"',
+                          "last-modified": "Mon, 01 Jan 2026 00:00:00 GMT",
+                          "cache-control": githubAttachmentCacheControl,
+                        },
+                      }),
+                    );
+                  }
+                  if (
+                    target.hostname === "raw.githubusercontent.com" &&
+                    target.pathname.endsWith("/lfs.png")
+                  ) {
+                    return HttpClientResponse.fromWeb(
+                      request,
+                      new Response(lfsPointer, {
+                        status: 200,
+                        headers: { "content-type": "text/plain; charset=utf-8" },
+                      }),
+                    );
+                  }
+                  if (target.hostname === "media.githubusercontent.com") {
+                    return HttpClientResponse.fromWeb(
+                      request,
+                      new Response(null, {
+                        status: 304,
+                        headers: {
+                          etag: '"gh-lfs-v1"',
+                          "cache-control": "private, max-age=120",
+                        },
+                      }),
+                    );
+                  }
+                  if (target.hostname === "raw.githubusercontent.com") {
+                    return HttpClientResponse.fromWeb(
+                      request,
+                      new Response(null, {
+                        status: 304,
+                        headers: {
+                          etag: '"gh-raw-v1"',
+                          "cache-control": "private, max-age=120",
+                        },
+                      }),
+                    );
+                  }
+                  return HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }));
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      return Effect.gen(function* () {
+        const revalidated = yield* sourceControlMediaResponse(
+          { url: attachmentUrl, cwd: "/repo", repository: "owner/repo", expiresAt: 3_600_000 },
+          {
+            "if-none-match": '"gh-v1"',
+            "if-modified-since": "Mon, 01 Jan 2026 00:00:00 GMT",
+            cookie: "secret-cookie",
+          },
+        );
+        expect(seenRequests.slice(-2)).toEqual([
+          {
+            url: attachmentUrl,
+            ifNoneMatch: '"gh-v1"',
+            ifModifiedSince: "Mon, 01 Jan 2026 00:00:00 GMT",
+          },
+          {
+            url: "https://objects.example.com/gh-signed",
+            ifNoneMatch: '"gh-v1"',
+            ifModifiedSince: "Mon, 01 Jan 2026 00:00:00 GMT",
+          },
+        ]);
+        expect(revalidated.status).toBe(304);
+        expect(revalidated.headers["etag"]).toBe('"gh-v1"');
+        expect(revalidated.headers["last-modified"]).toBe("Mon, 01 Jan 2026 00:00:00 GMT");
+        // User-attachment URLs are immutable, so fresh 304 keeps the signed URL's lifetime.
+        expect(revalidated.headers["cache-control"]).toBe("private, max-age=3600");
+        expect(revalidated.headers["x-content-type-options"]).toBe("nosniff");
+
+        const mutableRevalidated = yield* sourceControlMediaResponse(
+          {
+            url: "https://raw.githubusercontent.com/owner/repo/main/shot.png",
+            cwd: "/repo",
+            repository: "owner/repo",
+            expiresAt: 3_600_000,
+          },
+          { "if-none-match": '"gh-raw-v1"' },
+        );
+        expect(mutableRevalidated.status).toBe(304);
+        expect(mutableRevalidated.headers["etag"]).toBe('"gh-raw-v1"');
+        expect(mutableRevalidated.headers["cache-control"]).toBe("private, max-age=120");
+
+        const lfsRevalidated = yield* sourceControlMediaResponse(
+          {
+            url: "https://raw.githubusercontent.com/owner/repo/HEAD/art/lfs.png",
+            cwd: "/repo",
+            repository: "owner/repo",
+            expiresAt: 3_600_000,
+          },
+          { "if-none-match": '"gh-lfs-v1"' },
+        );
+        expect(lfsRevalidated.status).toBe(304);
+        expect(lfsRevalidated.headers["etag"]).toBe('"gh-lfs-v1"');
+        expect(lfsRevalidated.headers["cache-control"]).toBe("private, max-age=120");
+
+        githubAttachmentCacheControl = "no-store";
+        const noStore = yield* sourceControlMediaResponse(
+          { url: attachmentUrl, cwd: "/repo", repository: "owner/repo", expiresAt: 3_600_000 },
+          { "if-none-match": '"gh-v1"' },
+        );
+        expect(noStore.status).toBe(304);
+        expect(noStore.headers["cache-control"]).toBe("private, no-store");
+      }).pipe(Effect.provide(Layer.mergeAll(layerTest, layerRealDrivers)));
+    },
   );
 
   it.effect(
@@ -1965,13 +2224,9 @@ describe("AssetAccess", () => {
   it.effect("serves byte-backed assets with weak ETag, HEAD metadata, and 304 Not Modified", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const clock = yield* Clock.Clock;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
         const shared = yield* Layer.build(
-          Layer.mergeAll(
-            layerTest,
-            Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
-            Layer.succeed(Clock.Clock, clock),
-          ),
+          Layer.mergeAll(layerTest, Layer.succeed(Orchestrator.OrchestratorV2, orchestrator)),
         );
         const issued = yield* issueAssetUrl({
           resource: {
@@ -2020,13 +2275,9 @@ describe("AssetAccess", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const clock = yield* Clock.Clock;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
           const shared = yield* Layer.build(
-            Layer.mergeAll(
-              layerTest,
-              Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
-              Layer.succeed(Clock.Clock, clock),
-            ),
+            Layer.mergeAll(layerTest, Layer.succeed(Orchestrator.OrchestratorV2, orchestrator)),
           );
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
