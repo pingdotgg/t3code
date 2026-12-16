@@ -184,27 +184,44 @@ export function useUpdateEverything(
           prepareLocal: () =>
             downloadLocal ? downloadLocal(reportLocalError) : Promise.resolve(localVersion),
           updateProviders: async () => {
-            const runs = await providers.updateAll({ quiet: true });
-            const outcomes = runs.map((run) => {
-              const runOutcome = getProviderUpdateRunOutcome(run, resolve);
-              if (runOutcome.status !== "updated") {
-                providerFailures.set(
-                  run.environmentId,
-                  runOutcome.status === "failed"
-                    ? runOutcome.line
-                    : resolve(msg("Provider update interrupted")),
-                );
-              }
-              return runOutcome;
+            const runs = await providers.updateAll({
+              quiet: true,
+              // Each machine's row leaves "updating providers" as soon as its own updates end.
+              onMachineUpdated: (machineRuns) => {
+                const environmentId = machineRuns[0]?.environmentId;
+                if (environmentId === undefined) return;
+                for (const run of machineRuns) {
+                  const runOutcome = getProviderUpdateRunOutcome(run, resolve);
+                  if (runOutcome.status !== "updated") {
+                    providerFailures.set(
+                      environmentId,
+                      runOutcome.status === "failed"
+                        ? runOutcome.line
+                        : resolve(msg("Provider update interrupted")),
+                    );
+                  }
+                }
+                if (machinesById.get(environmentId)?.server === null) {
+                  settleUpdateRunMachine(
+                    environmentId,
+                    providerFailures.get(environmentId) ?? null,
+                  );
+                } else {
+                  setUpdateEverythingRun(
+                    (run) =>
+                      run && {
+                        ...run,
+                        machines: run.machines.map((machine) =>
+                          machine.environmentId === environmentId
+                            ? { ...machine, updatesProviders: false }
+                            : machine,
+                        ),
+                      },
+                  );
+                }
+              },
             });
-            for (const machine of machinesById.values()) {
-              if (machine.server === null) {
-                settleUpdateRunMachine(
-                  machine.environmentId,
-                  providerFailures.get(machine.environmentId) ?? null,
-                );
-              }
-            }
+            const outcomes = runs.map((run) => getProviderUpdateRunOutcome(run, resolve));
             const serversStartedAt = Date.now();
             setUpdateEverythingRun(
               (run) =>
