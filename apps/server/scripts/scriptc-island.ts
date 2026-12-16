@@ -321,6 +321,7 @@ const build = Effect.fn("scriptcIsland.build")(function* (input: {
   const stageDir = path.join(server, ".scriptc-island");
   // Children run in other directories, so caller-relative paths are fixed here once.
   const out = path.resolve(Option.getOrElse(input.output, () => path.join(distDir, "t3-island")));
+  const runtimeDir = path.dirname(out);
   const node = yield* HostProcess.ExecutablePath;
   const scriptcCli = path.resolve(input.scriptcCli);
   const scriptcLibnode = Option.isSome(input.scriptcLibnode)
@@ -553,16 +554,19 @@ import("t3-server").catch((error) => {
     : (yield* fs.exists(path.join(defaultClient, "index.html")))
       ? Option.some(defaultClient)
       : Option.none<string>();
+  if (Option.isSome(clientDist) && !(yield* fs.exists(path.join(clientDist.value, "index.html")))) {
+    return yield* fail("client dist has no index.html", clientDist.value);
+  }
+  const clientOut = path.join(runtimeDir, "island-deps", "client");
+  yield* fs.remove(clientOut, { recursive: true, force: true });
   if (Option.isSome(clientDist) && (yield* fs.exists(path.join(clientDist.value, "index.html")))) {
-    const clientOut = path.join(distDir, "island-deps", "client");
-    yield* fs.remove(clientOut, { recursive: true, force: true });
     yield* fs.makeDirectory(path.dirname(clientOut), { recursive: true });
     yield* fs.copy(clientDist.value, clientOut);
     yield* removeMatching(clientOut, (file) => file.endsWith(".map"));
   }
   const undici = yield* resolvePackageDir("undici");
   if (Option.isSome(undici)) {
-    const undiciOut = path.join(distDir, "island-deps", "undici");
+    const undiciOut = path.join(runtimeDir, "island-deps", "undici");
     yield* fs.remove(undiciOut, { recursive: true, force: true });
     yield* fs.makeDirectory(path.dirname(undiciOut), { recursive: true });
     yield* fs.copy(yield* fs.realPath(undici.value), undiciOut);
@@ -584,13 +588,15 @@ import("t3-server").catch((error) => {
     env: { SCRIPTC_LIBNODE: scriptcLibnode },
   });
   if (libnodeRecord.startsWith("$ORIGIN/")) {
-    yield* fs.remove(`${out}.libnode`, { recursive: true, force: true });
-    yield* fs.copy(scriptcLibnode, `${out}.libnode`);
+    const libnodeOut = path.join(runtimeDir, libnodeRecord.slice("$ORIGIN/".length));
+    yield* fs.remove(libnodeOut, { recursive: true, force: true });
+    yield* fs.makeDirectory(path.dirname(libnodeOut), { recursive: true });
+    yield* fs.copy(scriptcLibnode, libnodeOut);
   }
   yield* Effect.log(`island binary: ${out} (${yield* megabytes(out)})`);
 
   if (!input.skipCompileCacheSeed) {
-    yield* seedCompileCache({ out, distDir, scriptcLibnode });
+    yield* seedCompileCache({ out, distDir: runtimeDir, scriptcLibnode });
   }
 
   // Sibling native workers keep short-lived helpers off the island server's startup cost.
@@ -603,12 +609,12 @@ import("t3-server").catch((error) => {
       scriptcCli,
       scriptcLibnode,
     });
-    yield* fs.copyFile(worker, path.join(distDir, "claude-history-worker-native"));
-    yield* fs.chmod(path.join(distDir, "claude-history-worker-native"), 0o755);
+    yield* fs.copyFile(worker, path.join(runtimeDir, "claude-history-worker-native"));
+    yield* fs.chmod(path.join(runtimeDir, "claude-history-worker-native"), 0o755);
   }
   for (const [name, entry] of Object.entries(NATIVE_WORKERS)) {
     if (input.skipWorkers.includes(name)) continue;
-    const workerOut = path.join(distDir, `${name}-worker-native`);
+    const workerOut = path.join(runtimeDir, `${name}-worker-native`);
     const compiler = scriptcCommand(node, scriptcCli, [
       "build",
       path.join(server, entry),
