@@ -331,3 +331,32 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("preserves MathML fractions in EPUB attachments", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-epub-math-"));
+  try {
+    const path = NodePath.join(folder, "math.epub");
+    await NodeFSP.writeFile(
+      path,
+      storedZip({
+        "META-INF/container.xml":
+          '<container><rootfiles><rootfile full-path="OEBPS/book.opf"/></rootfiles></container>',
+        "OEBPS/book.opf":
+          '<package><manifest><item id="b" href="b.xhtml"/></manifest><spine><itemref idref="b"/></spine></package>',
+        "OEBPS/b.xhtml":
+          "<!DOCTYPE html><html><body>" +
+          '<p>Use <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mfrac><mn>1</mn><mn>2</mn></mfrac><annotation encoding="application/x-tex">\\frac{1}{2}</annotation></semantics></math> cup per batch.</p>' +
+          '<p>Add <m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mn>2</m:mn><m:mfrac><m:mrow><m:mn>1</m:mn></m:mrow><m:mrow><m:mi>x</m:mi><m:mo>+</m:mo><m:mn>4</m:mn></m:mrow></m:mfrac><m:mtext>kg</m:mtext></m:math>.</p>' +
+          '<p>Choose <math xmlns="http://www.w3.org/1998/Math/MathML"><mo>(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></math> ways.</p>' +
+          "</body></html>",
+      }),
+    );
+    const extracted = await extractDocumentText(path, ".epub");
+    expect(extracted).toContain("Use 1/2 cup per batch.");
+    expect(extracted).toContain("Add 2 1/(x+4) kg.");
+    expect(extracted).toContain("Choose (n, k) ways.");
+    expect(extracted).not.toContain("\\frac{1}{2}");
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
