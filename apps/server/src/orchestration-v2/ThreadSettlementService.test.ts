@@ -471,6 +471,7 @@ const makeRealSettlementEnv = Effect.fn("makeRealSettlementEnv")(function* (opti
   const activation = yield* Deferred.make<void>();
   const snapshotReads = yield* Queue.unbounded<number>();
   const candidateReads = yield* Queue.unbounded<ThreadId | undefined>();
+  const dispatchedAutoSettles: Array<ThreadId> = [];
   const settings: Partial<ServerSettingsValue> = {
     sidebarAutoSettleOnMerge: false,
     sidebarAutoSettleAfterDays: null,
@@ -561,22 +562,34 @@ const makeRealSettlementEnv = Effect.fn("makeRealSettlementEnv")(function* (opti
         }),
     }),
   );
+  const layerObservedCore = Layer.effect(
+    Orchestrator.OrchestratorV2,
+    Effect.map(Orchestrator.OrchestratorV2, (real) => ({
+      ...real,
+      dispatch: (command) => {
+        if (command.type === "thread.auto-settle") {
+          dispatchedAutoSettles.push(command.threadId);
+        }
+        return real.dispatch(command);
+      },
+    })),
+  ).pipe(Layer.provideMerge(layerCore));
   const layerCleanup = Cleanup.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(layerCore, layerExternal, layerProjects, layerPending).pipe(
+      Layer.mergeAll(layerObservedCore, layerExternal, layerProjects, layerPending).pipe(
         Layer.provideMerge(layerNode),
       ),
     ),
   );
   const layerTest = Layer.mergeAll(
-    layerCore,
+    layerObservedCore,
     layerProjects,
     layerPending,
     layerCleanup,
     layerExternal,
   ).pipe(Layer.provideMerge(layerNode));
 
-  return { layer: layerTest, activation, snapshotReads, candidateReads };
+  return { layer: layerTest, activation, snapshotReads, candidateReads, dispatchedAutoSettles };
 });
 
 it.effect(
@@ -1007,6 +1020,7 @@ it.effect("skips auto-settling a failed delegated child armed for usage-limit au
         layer: layerTest,
         activation,
         candidateReads,
+        dispatchedAutoSettles,
       } = yield* makeRealSettlementEnv({
         name: "settlement-armed-usage-limit",
         settings: { autoResumeLimitedThreads: false },
@@ -1025,6 +1039,7 @@ it.effect("skips auto-settling a failed delegated child armed for usage-limit au
         yield* Deferred.succeed(activation, undefined);
         yield* Queue.take(candidateReads);
         yield* service.drain;
+        assert.deepStrictEqual(dispatchedAutoSettles, []);
         assert.isNull((yield* orchestrator.getThreadProjection(childId)).thread.settledOverride);
       }).pipe(Effect.provide(layerTest));
     }),
@@ -1043,6 +1058,7 @@ it.effect(
           layer: layerTest,
           activation,
           candidateReads,
+          dispatchedAutoSettles,
         } = yield* makeRealSettlementEnv({
           name: "settlement-unarmed-usage-limit",
           settings: { autoResumeLimitedThreads: true },
@@ -1078,6 +1094,7 @@ it.effect(
           yield* Deferred.succeed(activation, undefined);
           yield* Queue.take(candidateReads);
           yield* service.drain;
+          assert.deepStrictEqual(dispatchedAutoSettles, []);
           assert.isNull((yield* orchestrator.getThreadProjection(childId)).thread.settledOverride);
 
           yield* eventSink.write({
@@ -1134,6 +1151,7 @@ it.effect(
           });
           yield* Fiber.join(settledFiber);
           yield* service.drain;
+          assert.deepStrictEqual(dispatchedAutoSettles, [childId]);
           assert.equal(
             (yield* orchestrator.getThreadProjection(childId)).thread.settledOverride,
             "settled",
