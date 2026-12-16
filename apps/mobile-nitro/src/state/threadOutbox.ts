@@ -462,11 +462,11 @@ function drain(sending: ReadonlyArray<QueuedNewChat>) {
   }
 }
 
-let hydration: Promise<void> | undefined;
-let drainSubscribed = false;
+let started: Promise<boolean> | undefined;
 
-function hydrateOutbox(): Promise<void> {
-  hydration ??= t3Platform()
+/** A failed read leaves the saved chats untouched and lets the next send retry startup. */
+export function startThreadOutbox(): Promise<boolean> {
+  started ??= t3Platform()
     .readCacheFile(OUTBOX_FILE)
     .then(
       (raw) => {
@@ -479,31 +479,26 @@ function hydrateOutbox(): Promise<void> {
           const restored = chats.filter((chat) => !ids.has(chat.messageId));
           if (restored.length > 0) publishOutbox([...outbox, ...restored]);
         }
-        if (!drainSubscribed) {
-          drainSubscribed = true;
-          appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
-        }
+        appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
+        return true;
       },
-      (error) => {
-        hydration = undefined;
-        throw error;
+      () => {
+        started = undefined;
+        return false;
       },
     );
-  return hydration;
-}
-
-/** Reads the saved outbox and sends whatever can go. Call once at app start. */
-export function startThreadOutbox(): Promise<void> {
-  return hydrateOutbox().catch(() => undefined);
+  return started;
 }
 
 /**
- * Saves the chat and resolves once it is on disk, as apps/mobile's outbox does: the outbox sends
- * it from there, so the caller never waits on the server. `queued` when its environment is not
- * ready, so it lists as Unsent rather than starting now.
+ * A null result means the read failed before queueing, so the draft is safe to restore.
+ * Writes can fail after delivery starts, so they still reject. On success, `queued` means
+ * the chat is waiting for its environment.
  */
-export async function enqueueNewChat(chat: QueuedNewChat): Promise<{ readonly queued: boolean }> {
-  await hydrateOutbox();
+export async function enqueueNewChat(
+  chat: QueuedNewChat,
+): Promise<{ readonly queued: boolean } | null> {
+  if (!(await startThreadOutbox())) return null;
   const queued = !readEnvironmentReady(chat.environmentId);
   await setOutbox([...readOutbox(), chat]);
   return { queued };
