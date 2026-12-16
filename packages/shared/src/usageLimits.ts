@@ -7,6 +7,7 @@ import {
   type UsageLimitsReport,
   type ProviderInstanceId,
   type ProviderConsumeResetCreditInput,
+  type ServerProviderResetCredits,
   type ServerProviderSlashCommand,
   isProviderAvailable,
   PROVIDER_DISPLAY_NAMES,
@@ -519,6 +520,23 @@ export function unshownFailedHubAccounts(
     }
   }
   return failed;
+}
+
+/** The banked resets that refill one window; a reset without `windowIds` refills every window. */
+export function resetCreditsForWindow(
+  credits: ServerProviderResetCredits | undefined,
+  windowId: string,
+): ServerProviderResetCredits | undefined {
+  if (!credits?.options?.some((option) => option.windowIds)) return credits;
+  const options = credits.options.filter(
+    (option) => !option.windowIds || option.windowIds.includes(windowId),
+  );
+  if (options.length === 0) return undefined;
+  return {
+    ...credits,
+    availableCount: options.reduce((sum, option) => sum + option.availableCount, 0),
+    options,
+  };
 }
 
 export interface LimitPoolMember {
