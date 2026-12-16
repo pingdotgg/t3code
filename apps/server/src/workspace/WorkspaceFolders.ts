@@ -1,3 +1,5 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+
 import {
   PROJECT_TRACKED_FOLDERS_MAX,
   type ProjectId,
@@ -80,7 +82,6 @@ export class WorkspaceFolders extends Context.Service<
 >()("t3/workspace/WorkspaceFolders") {}
 
 const DETECTION_CONCURRENCY = 8;
-const nameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 // What `ProjectTrackedFolder.name` allows.
 const FOLDER_NAME_MAX = 128;
 const boundedName = (name: string) => {
@@ -88,7 +89,7 @@ const boundedName = (name: string) => {
   if (trimmed.length <= FOLDER_NAME_MAX) return trimmed;
   // Cut between grapheme clusters so a flag, joined emoji, or combining mark is never split.
   let end = 0;
-  for (const { segment } of nameGraphemes.segment(trimmed)) {
+  for (const { segment } of graphemeSegmenter().segment(trimmed)) {
     if (end + segment.length > FOLDER_NAME_MAX) break;
     end += segment.length;
   }

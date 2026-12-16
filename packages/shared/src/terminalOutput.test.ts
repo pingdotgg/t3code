@@ -47,6 +47,11 @@ describe("appendTerminalOutput", () => {
     expect(feed(frames).text).toBe("layer a: done\nlayer b: done\n");
   });
 
+  it("inserts cells without overwriting the rest of command output", () => {
+    expect(feed(["task: ready\r\u001b[6C\u001b[2@✓ "]).text).toBe("task: ✓ ready");
+    expect(feed(["abcd\r\u001b[2C\u001b[@X"]).text).toBe("abXcd");
+  });
+
   it("erases only the requested columns without moving the cursor", () => {
     expect(feed(["22 errors | done\rOK\u001b[7", "X!"]).text).toBe("OK!       | done");
   });

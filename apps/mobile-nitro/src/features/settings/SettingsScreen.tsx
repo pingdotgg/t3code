@@ -535,7 +535,7 @@ function settingsSections(input: {
 
 export function SettingsScreen() {
   const theme = useTheme();
-  const insets = useSafeArea("bottom");
+  const insets = useSafeArea(...(Platform.OS === "android" ? (["bottom"] as const) : []));
   const navigation = useNavigation<Navigation>();
   const splitRole = useSplitRole();
   const splitExpanded = useIsSplitExpanded();
