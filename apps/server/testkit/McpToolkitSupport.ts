@@ -1,24 +1,39 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 
 import * as PendingUploadOwners from "../src/assets/PendingUploadOwners.ts";
+import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../src/config.ts";
+import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as GitWorkflow from "../src/git/GitWorkflowService.ts";
+import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
+import * as EventSink from "../src/orchestration-v2/EventSink.ts";
+import * as EventStore from "../src/orchestration-v2/EventStore.ts";
 import * as LegacyV1ThreadImporter from "../src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
+import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadImportService from "../src/orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../src/orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../src/orchestration-v2/ThreadSearch.ts";
 import * as HandoffGit from "../src/peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "../src/peer/handoff/HandoffImport.ts";
 import * as ThreadHandoff from "../src/peer/handoff/ThreadHandoff.ts";
 import * as PeerForwarding from "../src/peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../src/peer/PeerLinkRequests.ts";
+import * as PeerLinks from "../src/peer/PeerLinks.ts";
+import * as PeerMcpClient from "../src/peer/PeerMcpClient.ts";
 import * as RemoteDelegation from "../src/peer/RemoteDelegation.ts";
+import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../src/processRunner.ts";
 import * as ManagedProjectFolders from "../src/project/ManagedProjectFolders.ts";
@@ -30,16 +45,13 @@ import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunn
 import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "../src/project/T3ProjectFileLoader.ts";
 import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
-import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as DocumentText from "../src/provider/DocumentText.ts";
+import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../src/scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../src/scheduling/Scheduler.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
 import * as SecretResolver from "../src/secrets/SecretResolver.ts";
-import * as SkillHost from "../src/skills/SkillHost.ts";
-import * as SkillManager from "../src/skills/SkillManager.ts";
-import * as SkillPackages from "../src/skills/SkillPackages.ts";
-import * as BranchIssueService from "../src/sourceControl/BranchIssueService.ts";
+import * as ServerSettings from "../src/serverSettings.ts";
 import * as SourceControlBuiltInDrivers from "../src/sourceControl/builtInDrivers.ts";
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "../src/sourceControl/SourceControlRepositoryService.ts";
@@ -54,6 +66,11 @@ import * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 import * as WorkspaceRepositoryResolver from "../src/workspace/WorkspaceRepositoryResolver.ts";
+import * as SkillHost from "../src/skills/SkillHost.ts";
+import * as SkillManager from "../src/skills/SkillManager.ts";
+import * as SkillPackages from "../src/skills/SkillPackages.ts";
+import * as BranchIssueService from "../src/sourceControl/BranchIssueService.ts";
+import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 
 const layerUnusedTextGeneration = Layer.succeed(
   TextGeneration.TextGeneration,
@@ -63,9 +80,9 @@ const layerUnusedTextGeneration = Layer.succeed(
     generateBranchName: () => Effect.die("unused text generation"),
     generateThreadTitle: () => Effect.die("unused text generation"),
     generateReviewGuide: () => Effect.die("unused text generation"),
-    generateTranscriptionPostProcessing: () => Effect.die("unused text generation"),
     generateWorkItemDraft: () => Effect.die("unused text generation"),
     generatePredictedMessage: () => Effect.die("unused text generation"),
+    generateTranscriptionPostProcessing: () => Effect.die("unused text generation"),
   }),
 );
 
@@ -101,7 +118,7 @@ const layerFoundation = Layer.mergeAll(
   ThreadImportService.layer,
   SecretResolver.layer,
   Scheduler.layer,
-).pipe(Layer.provideMerge(DocumentText.layer));
+);
 
 const layerVcsBase = Layer.mergeAll(GitVcsDriver.layer, VcsDriverRegistry.layer).pipe(
   Layer.provideMerge(layerFoundation),
@@ -113,13 +130,13 @@ const layerSourceControlDrivers = SourceControlBuiltInDrivers.layer.pipe(
 
 const layerVcsDerived = Layer.mergeAll(
   RepositoryIdentityResolver.layer,
-  WorkspaceRepositoryResolver.layer,
   ProjectFaviconResolver.layer,
   layerTerminalManager,
   Layer.fresh(HandoffGit.layer),
   SecretRequests.layer,
   Layer.fresh(PeerForwarding.layer),
   Layer.fresh(PeerLinkRequests.layer),
+  WorkspaceRepositoryResolver.layer,
   SkillManager.layer.pipe(
     Layer.provide(SkillHost.layer.pipe(Layer.provide(SecretResolver.layer))),
     Layer.provide(SkillPackages.layer),
@@ -158,4 +175,80 @@ const layerLaunch = ThreadLaunch.layer.pipe(Layer.provideMerge(layerProjectOrche
  */
 export const layerMcpToolkitSupport = ScheduledTaskService.layer.pipe(
   Layer.provideMerge(layerLaunch),
+  Layer.provideMerge(DocumentText.layer),
 );
+
+const defaultEnvironmentDescriptor: ExecutionEnvironmentDescriptor = {
+  environmentId: EnvironmentId.make("env-local"),
+  label: "Test",
+  platform: { os: "linux", arch: "x64" },
+  serverVersion: "0.0.0",
+  capabilities: { repositoryIdentity: false },
+};
+
+export const makeMcpTestBaseLayer = (options?: {
+  readonly prefix?: string;
+  readonly name?: string;
+  readonly baseDir?: string;
+  readonly environmentDescriptor?: ExecutionEnvironmentDescriptor;
+  readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly managedPolicy?: Parameters<typeof ManagedPolicy.layerTest>[0];
+  readonly runEffectWorker?: boolean;
+}) => {
+  const descriptor = options?.environmentDescriptor ?? defaultEnvironmentDescriptor;
+  const layerConfig = ServerConfig.layerTest(options?.baseDir ?? process.cwd(), {
+    prefix: options?.prefix ?? "t3-mcp-test-",
+  }).pipe(Layer.provide(NodeServices.layer));
+  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
+  const layerStores = Layer.mergeAll(
+    EventStore.layer,
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer)),
+  ).pipe(Layer.provideMerge(layerDatabase));
+  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+    { name: options?.name ?? "mcp-test" },
+    ProviderAdapterRegistry.layerFromAdapters([]),
+    {
+      databaseLayer: layerDatabase,
+      runEffectWorker: options?.runEffectWorker ?? false,
+      ...(options?.managedPolicy !== undefined ? { managedPolicy: options.managedPolicy } : {}),
+      continuationRequests: Layer.succeed(
+        ProviderContinuationRequests.ProviderContinuationRequests,
+        { offer: () => Effect.void, take: Effect.never },
+      ),
+    },
+  );
+  const layerSecrets = ServerSecretStore.layer.pipe(
+    Layer.provideMerge(layerConfig),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const layerManagedPolicy = ManagedPolicy.layerTest(options?.managedPolicy);
+  const layerSettings = ServerSettings.layerTest(options?.settings).pipe(
+    Layer.provide(layerManagedPolicy),
+  );
+  const layerThreads = ThreadManagementService.layer.pipe(
+    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    Layer.provideMerge(Layer.mergeAll(layerOrchestrator, layerSettings, layerManagedPolicy)),
+    Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
+    Layer.provideMerge(layerStores),
+    Layer.provideMerge(layerSecrets),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const layerEnv = Layer.succeed(
+    ServerEnvironment.ServerEnvironment,
+    ServerEnvironment.ServerEnvironment.of({
+      getEnvironmentId: Effect.succeed(descriptor.environmentId),
+      getDescriptor: Effect.succeed(descriptor),
+    }),
+  );
+  const layerPeerLinks = PeerMcpClient.layer.pipe(
+    Layer.provideMerge(PeerLinks.layer),
+    Layer.provide(FetchHttpClient.layer),
+  );
+  return layerMcpToolkitSupport.pipe(
+    Layer.provideMerge(layerPeerLinks),
+    Layer.provideMerge(layerEnv),
+    Layer.provideMerge(layerThreads),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+};

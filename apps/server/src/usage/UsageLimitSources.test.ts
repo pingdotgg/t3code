@@ -41,6 +41,40 @@ import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
 
+const layerBackgroundPolicy = Layer.succeed(
+  BackgroundPolicy.BackgroundPolicy,
+  BackgroundPolicy.BackgroundPolicy.of({
+    reportClientActivity: () => Effect.void,
+    removeRpcClient: () => Effect.void,
+    snapshot: Effect.die("unused background policy snapshot"),
+    shouldRunScopeWork: () => Effect.succeed(false),
+    shouldRunOpportunisticWork: Effect.succeed(false),
+    shouldRunHostWork: Effect.succeed(false),
+  }),
+);
+
+const layerBackgroundPolicyAlwaysRun = Layer.succeed(
+  BackgroundPolicy.BackgroundPolicy,
+  BackgroundPolicy.BackgroundPolicy.of({
+    reportClientActivity: () => Effect.void,
+    removeRpcClient: () => Effect.void,
+    snapshot: Effect.die("unused background policy snapshot"),
+    shouldRunScopeWork: () => Effect.succeed(true),
+    shouldRunOpportunisticWork: Effect.succeed(true),
+    shouldRunHostWork: Effect.succeed(true),
+  }),
+);
+
+const layerSettingsOverrides = (
+  overrides: Partial<ServerSettings.ServerSettingsService["Service"]>,
+) =>
+  Layer.effect(
+    ServerSettings.ServerSettingsService,
+    Effect.map(ServerSettings.ServerSettingsService, (base) =>
+      ServerSettings.ServerSettingsService.of({ ...base, ...overrides }),
+    ),
+  ).pipe(Layer.provide(ServerSettings.layerTest()));
+
 it.effect("keeps malformed source URLs encodable for config subscribers", () =>
   Effect.gen(function* () {
     const sources = yield* UsageLimitSources.make;
@@ -114,9 +148,7 @@ it.effect("keeps malformed source URLs encodable for config subscribers", () =>
           },
         },
       }),
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(false),
-      }),
+      layerBackgroundPolicy,
       Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make(() => Effect.die("Unexpected network request")),
@@ -229,9 +261,7 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
           },
         },
       }),
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(false),
-      }),
+      layerBackgroundPolicy,
       Layer.succeed(HttpClient.HttpClient, client),
       NodeCrypto.layer,
     ]),
@@ -326,9 +356,7 @@ it.effect("binds an unbound HTTP quota account to the one provider instance name
           },
         },
       }),
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(false),
-      }),
+      layerBackgroundPolicy,
       Layer.succeed(HttpClient.HttpClient, client),
       NodeCrypto.layer,
     ]),
@@ -383,9 +411,7 @@ it.effect(
             },
           },
         }),
-        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-          shouldRunScopeWork: () => Effect.succeed(false),
-        }),
+        layerBackgroundPolicy,
         Layer.succeed(HttpClient.HttpClient, client),
         NodeCrypto.layer,
       ]),
@@ -572,9 +598,7 @@ it.effect(
             },
           },
         }),
-        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-          shouldRunScopeWork: () => Effect.succeed(false),
-        }),
+        layerBackgroundPolicy,
         Layer.succeed(HttpClient.HttpClient, client),
         NodeCrypto.layer,
       ]),
@@ -684,9 +708,7 @@ it.effect(
             },
           },
         }),
-        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-          shouldRunScopeWork: () => Effect.succeed(false),
-        }),
+        layerBackgroundPolicy,
         Layer.succeed(HttpClient.HttpClient, client),
         NodeCrypto.layer,
       ]),
@@ -725,9 +747,7 @@ it.effect("names an anonymous HTTP quota source by its exact path", () =>
           },
         },
       }),
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(false),
-      }),
+      layerBackgroundPolicy,
       Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((request) =>
@@ -783,9 +803,7 @@ it.effect("reads a management key from its secret provider", () => {
           },
         },
       }),
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(false),
-      }),
+      layerBackgroundPolicy,
       Layer.succeed(SecretResolver.SecretResolver, {
         label: (provider) => Effect.succeed(provider),
         read: (references) =>
@@ -930,10 +948,16 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
       Effect.provide(
         UsageLimitSources.layerResetFallback.pipe(
           Layer.provide(
-            Layer.mock(UsageLimitSources.UsageLimitSources)({
-              current: Effect.sync(() => current),
-              refresh: Effect.suspend(() => refresh),
-            }),
+            Layer.succeed(
+              UsageLimitSources.UsageLimitSources,
+              UsageLimitSources.UsageLimitSources.of({
+                current: Effect.sync(() => current),
+                refresh: Effect.suspend(() => refresh),
+                refreshSource: () => Effect.void,
+                streamChanges: Stream.empty,
+                consumeResetCredit: () => Effect.die("unused"),
+              }),
+            ),
           ),
         ),
       ),
@@ -1023,9 +1047,7 @@ it.effect(
             },
           },
         }),
-        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-          shouldRunScopeWork: () => Effect.succeed(false),
-        }),
+        layerBackgroundPolicy,
         Layer.succeed(HttpClient.HttpClient, client),
         NodeCrypto.layer,
       ]),
@@ -1143,9 +1165,7 @@ it.effect(
             },
           },
         }),
-        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-          shouldRunScopeWork: () => Effect.succeed(false),
-        }),
+        layerBackgroundPolicy,
         Layer.succeed(HttpClient.HttpClient, client),
         NodeCrypto.layer,
       ]),
@@ -1272,9 +1292,7 @@ it.effect(
             },
           },
         }),
-        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-          shouldRunScopeWork: () => Effect.succeed(false),
-        }),
+        layerBackgroundPolicy,
         Layer.succeed(HttpClient.HttpClient, client),
         NodeCrypto.layer,
       ]),
@@ -1370,9 +1388,7 @@ it.effect("refreshes cookie-bearing HTTP quota sources when Zen cookie sync sett
             },
           },
         }),
-        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-          shouldRunScopeWork: () => Effect.succeed(false),
-        }),
+        layerBackgroundPolicy,
         Layer.succeed(HttpClient.HttpClient, client),
         NodeCrypto.layer,
       ]),
@@ -1478,9 +1494,7 @@ it.effect(
             },
           },
         }),
-        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-          shouldRunScopeWork: () => Effect.succeed(false),
-        }),
+        layerBackgroundPolicy,
         Layer.succeed(HttpClient.HttpClient, client),
         NodeCrypto.layer,
       ]),
@@ -1564,9 +1578,7 @@ it.effect("reads OpenAI organization costs directly with pagination and monthly 
           },
         },
       }),
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(false),
-      }),
+      layerBackgroundPolicy,
       Layer.succeed(HttpClient.HttpClient, client),
       NodeCrypto.layer,
     ]),
@@ -1601,9 +1613,7 @@ it.effect("reports Admin API key requirement when OpenAI costs returns 403", () 
           },
         },
       }),
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(false),
-      }),
+      layerBackgroundPolicy,
       Layer.succeed(HttpClient.HttpClient, client),
       NodeCrypto.layer,
     ]),
@@ -1684,7 +1694,7 @@ it.effect(
       yield* TestClock.setTime(NOW);
       const settingsChanges = yield* Queue.unbounded<ServerSettingsValue>();
       const settingsPulled = yield* Queue.unbounded<void>();
-      const settingsLayer = Layer.mock(ServerSettings.ServerSettingsService)({
+      const settingsLayer = layerSettingsOverrides({
         getSettings: Effect.succeed(hubSettings),
         subscribeChanges: Effect.succeed(
           Stream.fromQueue(settingsChanges).pipe(
@@ -1772,9 +1782,7 @@ it.effect(
       expect(updated[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(52);
     }).pipe(
       Effect.provide([
-        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-          shouldRunScopeWork: () => Effect.succeed(false),
-        }),
+        layerBackgroundPolicy,
         Layer.succeed(SecretResolver.SecretResolver, {
           label: (provider) => Effect.succeed(provider),
           read: (references) => Effect.succeed(references.map(() => undefined)),
@@ -1818,7 +1826,7 @@ it.effect(
       let waitingInitialReads = 0;
       let currentSettings: ServerSettingsValue = DEFAULT_SERVER_SETTINGS;
 
-      const settingsLayer = Layer.mock(ServerSettings.ServerSettingsService)({
+      const settingsLayer = layerSettingsOverrides({
         getSettings: Effect.suspend(() => {
           // Hold startup getSettings reads (watcher, interval, initial refresh) while an edit lands.
           if (initialPhase) {
@@ -1858,9 +1866,7 @@ it.effect(
       expect(snapshots.map((source) => source.id)).toEqual(["late-hub"]);
     }).pipe(
       Effect.provide([
-        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-          shouldRunScopeWork: () => Effect.succeed(false),
-        }),
+        layerBackgroundPolicy,
         Layer.succeed(SecretResolver.SecretResolver, {
           label: (provider) => Effect.succeed(provider),
           read: (references) => Effect.succeed(references.map(() => undefined)),
@@ -1904,7 +1910,7 @@ it.effect(
       let currentSettings = initialSettings;
       const settingsChanges = yield* Queue.unbounded<ServerSettingsValue>();
       const settingsPulled = yield* Queue.unbounded<void>();
-      const settingsLayer = Layer.mock(ServerSettings.ServerSettingsService)({
+      const settingsLayer = layerSettingsOverrides({
         getSettings: Effect.sync(() => currentSettings),
         subscribeChanges: Effect.succeed(
           Stream.fromQueue(settingsChanges).pipe(
@@ -1953,9 +1959,7 @@ it.effect(
       expect(pollCount).toBe(1);
     }).pipe(
       Effect.provide([
-        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-          shouldRunScopeWork: () => Effect.succeed(false),
-        }),
+        layerBackgroundPolicy,
         Layer.succeed(SecretResolver.SecretResolver, {
           label: (provider) => Effect.succeed(provider),
           read: (references) =>
@@ -2065,9 +2069,7 @@ it.effect(
             },
           },
         }),
-        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-          shouldRunScopeWork: () => Effect.succeed(true),
-        }),
+        layerBackgroundPolicyAlwaysRun,
         Layer.succeed(HttpClient.HttpClient, client),
         NodeCrypto.layer,
       ]),
@@ -2135,9 +2137,7 @@ it.effect("lets a manual refresh probe through a backoff and clears it on recove
           },
         },
       }),
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(true),
-      }),
+      layerBackgroundPolicyAlwaysRun,
       Layer.succeed(HttpClient.HttpClient, client),
       NodeCrypto.layer,
     ]),
@@ -2175,7 +2175,7 @@ it.effect("clears a failing source's backoff and probes at once when its config 
     let currentSettings: ServerSettingsValue = initial;
     const settingsChanges = yield* Queue.unbounded<ServerSettingsValue>();
     const settingsPulled = yield* Queue.unbounded<void>();
-    const settingsLayer = Layer.mock(ServerSettings.ServerSettingsService)({
+    const settingsLayer = layerSettingsOverrides({
       getSettings: Effect.sync(() => currentSettings),
       subscribeChanges: Effect.succeed(
         Stream.fromQueue(settingsChanges).pipe(
@@ -2214,9 +2214,7 @@ it.effect("clears a failing source's backoff and probes at once when its config 
   }).pipe(
     Effect.provide([
       passthroughSecrets,
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(true),
-      }),
+      layerBackgroundPolicyAlwaysRun,
       Layer.succeed(HttpClient.HttpClient, client),
       NodeCrypto.layer,
     ]),

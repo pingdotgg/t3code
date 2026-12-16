@@ -1,9 +1,6 @@
-// oxlint-disable effecttsgo/node-builtin-import -- exercise a dropped native watch notification.
-import * as NodeFS from "node:fs";
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { assert, it } from "@effect/vitest";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -15,58 +12,45 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
 
-import { watchDirectoryEntry, watchDirectoryPath } from "./watchDirectoryReplacements.ts";
+import {
+  DirectoryWatchBackend,
+  watchDirectoryEntry,
+  watchDirectoryPath,
+} from "./watchDirectoryReplacements.ts";
 
-// Watches under this root open but report only what a test sends, as a macOS watch can stay
-// silent before it is armed. Their paths resolve to themselves unless linked or missing.
-const silent = vi.hoisted(() => ({
-  root: "/silent-watch",
-  owns(path: unknown): path is string {
-    return (
-      typeof path === "string" &&
-      (path === this.root || path.startsWith(`${this.root}/`) || path.startsWith(`${this.root}\\`))
-    );
-  },
-  links: new Map<string, string>(),
-  missing: new Set<string>(),
-  inodes: new Map<string, bigint>(),
-  listeners: new Map<string, (event: string, filename: string | null) => void>(),
-}));
-
-vi.mock("node:fs", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs")>();
-  const watch = (...args: Parameters<typeof actual.watch>) => {
-    const [path, listener] = args;
-    if (!silent.owns(path)) return actual.watch(...args);
-    const report = listener as (event: string, filename: string | null) => void;
-    silent.listeners.set(path, report);
-    return {
-      on: () => undefined,
-      close: () => silent.listeners.get(path) === report && silent.listeners.delete(path),
-    };
+// Watches open silently and report only what a test sends, as a macOS watch can stay
+// silent before it is armed.
+const makeSilentWatchBackend = (options?: {
+  readonly links?: ReadonlyMap<string, string>;
+  readonly missing?: ReadonlySet<string>;
+  readonly inodes?: ReadonlyMap<string, bigint>;
+}) => {
+  const defaultBackend = DirectoryWatchBackend.defaultValue();
+  const listeners = new Map<string, (event: string, filename: string | null) => void>();
+  const backend = {
+    watch: (directory: string, listener: (event: string, filename: string | null) => void) => {
+      listeners.set(directory, listener);
+      return {
+        on: () => undefined,
+        close: () => {
+          if (listeners.get(directory) === listener) listeners.delete(directory);
+        },
+      };
+    },
+    statIdentity: (file: string) => {
+      const inode = options?.inodes?.get(file);
+      return inode !== undefined ? `0:${inode}:0` : defaultBackend.statIdentity(file);
+    },
+    realPath: (file: string) => {
+      if (options?.missing?.has(file)) {
+        return Effect.fail(Object.assign(new Error(`ENOENT: ${file}`), { code: "ENOENT" }));
+      }
+      return Effect.succeed(options?.links?.get(file) ?? file);
+    },
   };
-  const native = (...args: Parameters<typeof actual.realpath.native>) => {
-    const [path, callback] = args;
-    if (!silent.owns(path)) return actual.realpath.native(...args);
-    if (silent.missing.has(path)) {
-      return callback(Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" }), "");
-    }
-    return callback(null, silent.links.get(path) ?? path);
-  };
-  const statSync = (...args: Parameters<typeof actual.statSync>) => {
-    const inode = silent.owns(args[0]) ? silent.inodes.get(args[0]) : undefined;
-    if (inode === undefined) return actual.statSync(...args);
-    return { dev: 0n, ino: inode, birthtimeNs: 0n };
-  };
-  return {
-    ...actual,
-    watch: vi.fn(watch),
-    statSync,
-    realpath: Object.assign(actual.realpath.bind(undefined), { native }),
-  };
-});
+  return { backend, listeners };
+};
 
 it.effect.each(["a replacement", "the same directory"] as const)(
   "follows %s returning without a native event",
@@ -84,9 +68,7 @@ it.effect.each(["a replacement", "the same directory"] as const)(
       yield* fs.writeFileString(path.join(replacement, "restored.json"), "");
       const snapshots = yield* Queue.unbounded<Array<string>>();
       const pathMissing = yield* Ref.make(false);
-      vi.mocked(NodeFS.watch).mockImplementationOnce((directory) =>
-        NodeFS.watch(directory, () => {}),
-      );
+      const { backend } = makeSilentWatchBackend();
 
       yield* watchDirectoryPath(
         entry,
@@ -98,7 +80,11 @@ it.effect.each(["a replacement", "the same directory"] as const)(
           ),
         ),
         Ref.getAndSet(pathMissing, false),
-      ).pipe(Stream.runDrain, Effect.forkScoped);
+      ).pipe(
+        Stream.runDrain,
+        Effect.provideService(DirectoryWatchBackend, backend),
+        Effect.forkScoped,
+      );
       assert.deepEqual(yield* Queue.take(snapshots), ["original.json"]);
       yield* fs.rename(entry, previous);
       if (restoration === "the same directory") {
@@ -133,10 +119,12 @@ it.live.each(["linked", "plain"] as const)(
       const secondIdentity = yield* fs.stat(second);
       let identity = firstIdentity;
       const events = yield* Queue.unbounded<"probe" | "refresh">();
+      const { backend } = makeSilentWatchBackend();
 
       // An ended child emits a final refresh, as it does when registration fails.
       yield* watchDirectoryPath(entry, Stream.succeed(undefined), Effect.succeed(false)).pipe(
         Stream.runForEach(() => Queue.offer(events, "refresh")),
+        Effect.provideService(DirectoryWatchBackend, backend),
         Effect.provideService(
           FileSystem.FileSystem,
           FileSystem.FileSystem.of({
@@ -198,6 +186,7 @@ it.live.skipIf(!symlinksSupported)(
       // Probe A, acquire A, probe B, swap back and acquire A, then B returns for the next probe.
       const identities = [a, a, b, a, b, b];
       const refreshes = yield* Queue.unbounded<void>();
+      const { backend } = makeSilentWatchBackend();
 
       yield* watchDirectoryPath(
         entry,
@@ -205,6 +194,7 @@ it.live.skipIf(!symlinksSupported)(
         Effect.succeed(false),
       ).pipe(
         Stream.runForEach(() => Queue.offer(refreshes, undefined)),
+        Effect.provideService(DirectoryWatchBackend, backend),
         Effect.provideService(
           FileSystem.FileSystem,
           FileSystem.FileSystem.of({
@@ -231,9 +221,15 @@ it.effect.each([
       const path = yield* Path.Path;
       const plain = yield* fs.stat(yield* fs.makeTempDirectoryScoped());
       const other = yield* fs.stat(yield* fs.makeTempDirectoryScoped());
-      silent.root = path.resolve("/silent-watch", folder);
-      const entry = path.join(silent.root, "userdata", "themes");
-      const target = path.join(silent.root, folder, "themes");
+      const root = path.resolve("/silent-watch", folder);
+      const entry = path.join(root, "userdata", "themes");
+      const target = path.join(root, folder, "themes");
+      const owns = (file: string) =>
+        file === root || file.startsWith(`${root}/`) || file.startsWith(`${root}\\`);
+      const links = new Map<string, string>();
+      const missing = new Set<string>();
+      const inodes = new Map<string, bigint>();
+      const { backend, listeners } = makeSilentWatchBackend({ links, missing, inodes });
       let linked = false;
       const acquisitions = yield* Queue.unbounded<void>();
       const fail = (method: string, _tag: "InvalidData" | "NotFound") =>
@@ -245,9 +241,6 @@ it.effect.each([
             pathOrDescriptor: entry,
           }),
         );
-      silent.links.clear();
-      silent.missing.clear();
-      silent.inodes.clear();
 
       yield* watchDirectoryPath(
         entry,
@@ -257,6 +250,7 @@ it.effect.each([
         Effect.succeed(false),
       ).pipe(
         Stream.runDrain,
+        Effect.provideService(DirectoryWatchBackend, backend),
         Effect.provideService(
           FileSystem.FileSystem,
           FileSystem.FileSystem.of({
@@ -267,7 +261,7 @@ it.effect.each([
                 ? Effect.sync(() => (linked ? { ...plain, type: "SymbolicLink" as const } : plain))
                 : fs.lstat(file),
             readLink: (file) =>
-              silent.owns(file)
+              owns(file)
                 ? Effect.suspend(() =>
                     file === entry && linked
                       ? Effect.succeed(target)
@@ -292,16 +286,16 @@ it.effect.each([
 
       // Replaced by a link with no parent event: only the next probe can see it.
       linked = true;
-      silent.links.set(entry, target);
-      if (linkedStat === "missing") silent.missing.add(entry);
+      links.set(entry, target);
+      if (linkedStat === "missing") missing.add(entry);
       yield* TestClock.adjust("1 second");
       assert.equal(yield* Queue.size(acquisitions), 1);
       yield* Queue.take(acquisitions);
 
       // The link target's parent is watched now: replacing the target rearms its contents.
-      const targetParent = silent.listeners.get(path.dirname(target));
+      const targetParent = listeners.get(path.dirname(target));
       assert.isDefined(targetParent);
-      silent.inodes.set(target, 1n);
+      inodes.set(target, 1n);
       targetParent("rename", path.basename(target));
       yield* Queue.take(acquisitions);
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -314,24 +308,27 @@ it.effect.each([
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    silent.root = yield* fs.makeTempDirectoryScoped();
-    const entry = path.join(silent.root, "codex-home");
+    const root = yield* fs.makeTempDirectoryScoped();
+    const entry = path.join(root, "codex-home");
     yield* fs.makeDirectory(entry, { mode: 0o700 });
+    const { backend, listeners } = makeSilentWatchBackend();
     const ready = yield* Deferred.make<void>();
-    const pull = yield* Stream.toPull(watchDirectoryEntry(entry, ready));
+    const pull = yield* Stream.toPull(watchDirectoryEntry(entry, ready)).pipe(
+      Effect.provideService(DirectoryWatchBackend, backend),
+    );
     const next = yield* pull.pipe(Effect.timeoutOption("1 second"), Effect.forkScoped);
     yield* Deferred.await(ready);
 
     // Linux reports chmod on a directory as a "rename" of it in the parent watch.
     if (replace) {
       // Recreating in place can get back the same inode and birth time, so swap in a new directory.
-      const replacement = path.join(silent.root, "codex-home.next");
+      const replacement = path.join(root, "codex-home.next");
       yield* fs.makeDirectory(replacement, { mode: 0o700 });
       yield* fs.rename(replacement, entry);
     } else {
       yield* fs.chmod(entry, 0o700);
     }
-    const listener = silent.listeners.get(silent.root);
+    const listener = listeners.get(root);
     assert.isDefined(listener);
     listener("rename", "codex-home");
 
