@@ -823,7 +823,10 @@ const layerBase: Layer.Layer<
         ({ committed, outcomes }) =>
           Effect.gen(function* () {
             if (input.effects.length > 0) {
-              yield* effectOutbox.notifyAvailable(input.effects.length);
+              yield* effectOutbox.notifyAvailable(
+                input.effects.length,
+                EffectOutbox.lanesForEffects(input.effects),
+              );
             }
             yield* publishStoredEvents(committed, outcomes);
           }),
@@ -916,7 +919,10 @@ const layerBase: Layer.Layer<
                 yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
               }
               if (input.effects !== undefined && input.effects.length > 0) {
-                yield* effectOutbox.notifyAvailable(input.effects.length);
+                yield* effectOutbox.notifyAvailable(
+                  input.effects.length,
+                  EffectOutbox.lanesForEffects(input.effects),
+                );
               }
               yield* publishStoredEvents(result.storedEvents, result.outcomes);
             }),
@@ -1189,7 +1195,10 @@ const layerBase: Layer.Layer<
           Effect.gen(function* () {
             yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
             if (result.committed && input.effects.length > 0) {
-              yield* effectOutbox.notifyAvailable(input.effects.length);
+              yield* effectOutbox.notifyAvailable(
+                input.effects.length,
+                EffectOutbox.lanesForEffects(input.effects),
+              );
             }
             if (result.committed) yield* publishStoredEvents(result.storedEvents, result.outcomes);
           }),

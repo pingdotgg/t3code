@@ -171,6 +171,63 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "runtime-request.respond",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
+export const EFFECT_LANES = ["control", "turns", "titles", "housekeeping"] as const;
+export type EffectLane = (typeof EFFECT_LANES)[number];
+
+export const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLane> = {
+  "provider-turn.interrupt": "control",
+  "runtime-request.respond": "control",
+  "provider-session.detach": "control",
+  "provider-session.apply-model-selection": "control",
+  "provider-session.apply-thread-title": "control",
+  "delegated-tasks.stop": "control",
+  "provider-turn.start": "turns",
+  "provider-turn.restart": "turns",
+  "provider-turn.steer": "turns",
+  "provider-runtime.continue": "turns",
+  "thread-title.generate": "titles",
+  "checkpoint.capture": "housekeeping",
+  "provider-thread.rollback": "housekeeping",
+  "scheduled-tasks.cleanup": "housekeeping",
+  "terminal.cleanup": "housekeeping",
+  "preview.cleanup": "housekeeping",
+  "attachment.cleanup": "housekeeping",
+  "thread-content.purge": "housekeeping",
+};
+
+export const laneForEffectType = (effectType: OrchestrationEffectRequestV2["type"]): EffectLane =>
+  EFFECT_LANE_BY_TYPE[effectType];
+
+export const EFFECT_TYPES_BY_LANE: Record<
+  EffectLane,
+  ReadonlyArray<OrchestrationEffectRequestV2["type"]>
+> = (() => {
+  const grouped: Record<EffectLane, Array<OrchestrationEffectRequestV2["type"]>> = {
+    control: [],
+    turns: [],
+    titles: [],
+    housekeeping: [],
+  };
+  for (const [effectType, lane] of Object.entries(EFFECT_LANE_BY_TYPE) as Array<
+    [OrchestrationEffectRequestV2["type"], EffectLane]
+  >) {
+    grouped[lane].push(effectType);
+  }
+  return grouped;
+})();
+
+export const lanesForEffects = (
+  effects: ReadonlyArray<{
+    readonly request: { readonly type: OrchestrationEffectRequestV2["type"] };
+  }>,
+): ReadonlyArray<EffectLane> => {
+  const seen = new Set<EffectLane>();
+  for (const effect of effects) {
+    seen.add(EFFECT_LANE_BY_TYPE[effect.request.type]);
+  }
+  return Array.from(seen);
+};
+
 export const OrchestrationEffectStatusV2 = Schema.Literals([
   "pending",
   "running",
@@ -224,7 +281,12 @@ const isEffectOutboxError = Schema.is(EffectOutboxError);
 
 export interface EffectOutboxV2Shape {
   readonly awaitAvailable: Effect.Effect<void>;
-  readonly notifyAvailable: (count?: number) => Effect.Effect<void>;
+  readonly notifyAvailable: (
+    count?: number,
+    lanes?: ReadonlyArray<EffectLane>,
+  ) => Effect.Effect<void>;
+  readonly laneEpoch: (lane: EffectLane) => Effect.Effect<number>;
+  readonly awaitLaneChange: (lane: EffectLane, afterEpoch: number) => Effect.Effect<void>;
   /** Persist rows only. Notify workers after the surrounding transaction commits. */
   readonly enqueue: (
     effects: ReadonlyArray<PendingOrchestrationEffectV2>,
@@ -265,10 +327,12 @@ export interface EffectOutboxV2Shape {
   >;
   readonly claimNext: (input: {
     readonly workerId: string;
+    readonly lane?: EffectLane;
     readonly excludeRestartContinuations?: boolean;
     readonly maxRunningTitleGenerations?: number;
   }) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly nextClaimableAt: (input?: {
+    readonly lane?: EffectLane;
     readonly maxRunningTitleGenerations?: number;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
   readonly succeed: (input: {
@@ -337,6 +401,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const available = yield* Queue.dropping<void>(64);
+    const laneSignals: Record<
+      EffectLane,
+      { epoch: number; waiter: Deferred.Deferred<void> | null }
+    > = {
+      control: { epoch: 0, waiter: null },
+      turns: { epoch: 0, waiter: null },
+      titles: { epoch: 0, waiter: null },
+      housekeeping: { epoch: 0, waiter: null },
+    };
     const cancellationSignals = new Map<string, Deferred.Deferred<void>>();
     const settledSignals = new Map<string, Deferred.Deferred<void>>();
     const signalSettled = (effectIds: ReadonlyArray<string>) =>
@@ -350,16 +423,54 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         },
         { discard: true },
       );
-    const notifyAvailable = (count = 1) =>
-      Queue.offerAll(
-        available,
-        Array.from({ length: Math.min(64, Math.max(0, Math.floor(count))) }, () => undefined),
-      ).pipe(Effect.asVoid);
+    const bumpLanes = (lanes: ReadonlyArray<EffectLane>) =>
+      Effect.uninterruptible(
+        Effect.suspend(() => {
+          const waiters: Array<Deferred.Deferred<void>> = [];
+          for (const lane of lanes) {
+            const state = laneSignals[lane];
+            state.epoch += 1;
+            if (state.waiter !== null) {
+              waiters.push(state.waiter);
+              state.waiter = null;
+            }
+          }
+          return waiters.length === 0
+            ? Effect.void
+            : Effect.forEach(waiters, (waiter) => Deferred.succeed(waiter, undefined), {
+                discard: true,
+              });
+        }),
+      );
+    const notifyAvailable = (count = 1, lanes: ReadonlyArray<EffectLane> = EFFECT_LANES) => {
+      const clampedCount = Math.min(64, Math.max(0, Math.floor(count)));
+      if (clampedCount === 0 || lanes.length === 0) return Effect.void;
+      return bumpLanes(lanes).pipe(
+        Effect.andThen(
+          Queue.offerAll(
+            available,
+            Array.from({ length: clampedCount }, () => undefined),
+          ),
+        ),
+        Effect.asVoid,
+      );
+    };
+    const laneEpoch = (lane: EffectLane) => Effect.sync(() => laneSignals[lane].epoch);
+    const awaitLaneChange = (lane: EffectLane, afterEpoch: number) =>
+      Effect.suspend(() => {
+        const state = laneSignals[lane];
+        if (state.epoch > afterEpoch) return Effect.void;
+        if (state.waiter === null) {
+          state.waiter = Deferred.makeUnsafe<void>();
+        }
+        return Deferred.await(state.waiter);
+      });
     // Retry backoff must block later effects so turns cannot race a pending rollback.
     const claimableCandidatePredicate = (
       availableBefore?: string,
       excludeRestartContinuations = false,
       maxRunningTitleGenerations?: number,
+      lane?: EffectLane,
     ) =>
       sql`
         ${
@@ -368,6 +479,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             : sql`candidate.available_at <= ${availableBefore}`
         }
         AND candidate.status = 'pending'
+        AND ${
+          lane === undefined
+            ? sql`1 = 1`
+            : sql`candidate.effect_type IN ${sql.in(EFFECT_TYPES_BY_LANE[lane])}`
+        }
         AND NOT EXISTS (
           SELECT 1
           FROM orchestration_v2_effect_outbox AS active
@@ -534,6 +650,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       awaitAvailable: Queue.take(available),
       notifyAvailable,
+      laneEpoch,
+      awaitLaneChange,
       listByCommandId: (commandId) =>
         sql<EffectRow>`
           SELECT *
@@ -643,7 +761,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             AND effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)}
           RETURNING effect_id
         `;
-        if (requeuedRows.length > 0) yield* notifyAvailable(requeuedRows.length);
+        if (requeuedRows.length > 0 || cancelledRows.length > 0) {
+          yield* notifyAvailable(Math.max(1, requeuedRows.length + cancelledRows.length));
+        }
         return { requeued: requeuedRows.length, cancelled: cancelledRows.length };
       }).pipe(
         Effect.mapError(
@@ -652,14 +772,21 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       // The worker polls for the next effect even when there is no work to claim.
       claimNext: Effect.fnUntraced(
-        function* ({ workerId, excludeRestartContinuations = false, maxRunningTitleGenerations }) {
+        function* ({
+          workerId,
+          lane,
+          excludeRestartContinuations = false,
+          maxRunningTitleGenerations,
+        }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           const eligible = sql`
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, maxRunningTitleGenerations)}
+            WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, maxRunningTitleGenerations, lane)}
               AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
           `;
+          const first = sql`ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id LIMIT 1`;
+          const demoteDeletedThreadCleanup = lane === undefined || lane === "housekeeping";
           const deletedThreadCleanup = sql`
             candidate.effect_type IN (
               'scheduled-tasks.cleanup', 'terminal.cleanup', 'preview.cleanup',
@@ -672,7 +799,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 AND purge.effect_type = 'thread-content.purge'
             )
           `;
-          const first = sql`ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id LIMIT 1`;
           // Idle claims return empty; tracing their full SQL on every poll overwhelms useful traces.
           const claimStatement = sql<EffectRow>`
             UPDATE orchestration_v2_effect_outbox
@@ -682,18 +808,24 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               lease_owner = ${workerId},
               updated_at = ${nowIso},
               last_error = NULL
-            -- Only look past the first eligible job when it is deletion cleanup.
+            -- Only look past the first eligible job when this lane can contain deletion cleanup.
             -- Sorting by this priority would scan the entire backlog on every claim.
             WHERE effect_id = (
-              SELECT COALESCE((
-                SELECT candidate.effect_id ${eligible}
-                  AND oldest.cleanup AND NOT (${deletedThreadCleanup})
-                ${first}
-              ), oldest.effect_id)
-              FROM (
-                SELECT candidate.effect_id, (${deletedThreadCleanup}) AS cleanup
-                ${eligible} ${first}
-              ) AS oldest
+              ${
+                demoteDeletedThreadCleanup
+                  ? sql`
+                      SELECT COALESCE((
+                        SELECT candidate.effect_id ${eligible}
+                          AND oldest.cleanup AND NOT (${deletedThreadCleanup})
+                        ${first}
+                      ), oldest.effect_id)
+                      FROM (
+                        SELECT candidate.effect_id, (${deletedThreadCleanup}) AS cleanup
+                        ${eligible} ${first}
+                      ) AS oldest
+                    `
+                  : sql`SELECT candidate.effect_id ${eligible} ${first}`
+              }
             )
             RETURNING *
           `;
@@ -725,12 +857,16 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       nextClaimableAt: Effect.fnUntraced(
         function* ({
+          lane,
           maxRunningTitleGenerations,
-        }: { readonly maxRunningTitleGenerations?: number } = {}) {
+        }: {
+          readonly lane?: EffectLane;
+          readonly maxRunningTitleGenerations?: number;
+        } = {}) {
           const rows = yield* sql<{ readonly available_at: string | null }>`
             SELECT candidate.available_at AS available_at
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(undefined, false, maxRunningTitleGenerations)}
+            WHERE ${claimableCandidatePredicate(undefined, false, maxRunningTitleGenerations, lane)}
             ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id
             LIMIT 1
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
