@@ -503,12 +503,23 @@ const withLateConfigDiscovery = <E, R>(
               shellRevealInFileManagerKind: _revealKind,
               ...rest
             } = current;
-            const next = { ...rest, ...event.editorConfig };
+            // Discovery read the custom command before it finished; the current setting wins.
+            const discovered = event.editorConfig.availableEditors.filter(
+              (editor) => editor !== "custom",
+            );
+            const editorConfig = {
+              ...event.editorConfig,
+              availableEditors:
+                configuredCustomEditorCommand(current.settings.customEditorCommand) === undefined
+                  ? discovered
+                  : [...discovered, "custom" as const],
+            };
+            const next = { ...rest, ...editorConfig };
             return [
               next,
               [
                 discoveryDeltas
-                  ? { version: 1, type: "discoveryUpdated", payload: event.editorConfig }
+                  ? { version: 1, type: "discoveryUpdated", payload: editorConfig }
                   : { version: 1, type: "snapshot", config: next },
               ],
             ];

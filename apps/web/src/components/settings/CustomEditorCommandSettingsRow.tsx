@@ -34,12 +34,13 @@ export function CustomEditorCommandSettingsRow() {
   const canManageProviders = connectedEnvironments.every((environment) =>
     providerManagers.has(environment.environmentId),
   );
+  const managed = canManageProviders
+    ? undefined
+    : gt`This connection lacks permission to change these settings.`;
   const { reason, writable } = useSettingsControlLock({
     serverScoped: true,
     settingKeys: SETTING_KEYS,
-    managed: canManageProviders
-      ? undefined
-      : gt`This connection lacks permission to change these settings.`,
+    managed,
   });
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? (mixed ? "" : saved.join("\n"));
@@ -58,6 +59,7 @@ export function CustomEditorCommandSettingsRow() {
       {...setting("custom-editor-command")}
       serverScoped
       settingKeys={SETTING_KEYS}
+      managed={managed}
       description={
         <T>
           Adds Custom command to Open in editor. One argument per line; the first line is the
