@@ -3,10 +3,23 @@
 #include <mutex>
 #include <string>
 
+#include "T3HighlightsLibrary.h"
 #include "t3_highlights.h"
 
-namespace margelo::nitro::app::t3highlights {
-std::mutex& t3HighlightsLexerMutex();
+namespace {
+// The lexer's memory is process-global and every caller shares it.
+std::mutex lexerMutex;
+} // namespace
+
+extern "C" __attribute__((visibility("default"))) int64_t t3_highlights_tokenize_locked(
+    const uint8_t* source, size_t length, uint8_t language, T3HighlightsSink sink, void* context) {
+  std::lock_guard lock(lexerMutex);
+  const uint32_t* records = nullptr;
+  const int64_t count = t3_highlights_tokenize(source, length, language, &records);
+  if (count < 0) return count;
+  // The records live in the lexer's memory until its next run.
+  sink(context, records, static_cast<size_t>(count));
+  return count;
 }
 
 extern "C" JNIEXPORT jintArray JNICALL
@@ -25,7 +38,7 @@ Java_com_margelo_nitro_app_t3highlights_T3HighlightsNative_nativeTokenize(
     return nullptr;
   }
 
-  std::lock_guard lock(margelo::nitro::app::t3highlights::t3HighlightsLexerMutex());
+  std::lock_guard lock(lexerMutex);
   const uint32_t* records = nullptr;
   const int64_t count = t3_highlights_tokenize(
       reinterpret_cast<const uint8_t*>(buffer.data()),
