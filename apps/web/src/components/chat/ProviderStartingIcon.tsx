@@ -8,7 +8,12 @@ import {
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
-import { brandProviderInstanceEntries, deriveProviderInstanceEntries } from "~/providerInstances";
+import {
+  brandProviderInstanceEntries,
+  deriveProviderInstanceEntries,
+  resolveProviderInstanceInitials,
+  shouldShowInstanceBadge,
+} from "~/providerInstances";
 import { serverEnvironment } from "~/state/server";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 
@@ -16,6 +21,9 @@ interface ProviderStartingPresentation {
   readonly displayName: string;
   readonly acpRegistryAgentId: string | undefined;
   readonly acpRegistryIconUrl: string | undefined;
+  readonly accentColor: string | undefined;
+  readonly showBadge: boolean;
+  readonly badgeText: string | undefined;
 }
 
 // Keyed per instance so provider status pushes don't rerender the live row.
@@ -23,23 +31,30 @@ const providerStartingPresentationAtom = Atom.family((key: string) =>
   Atom.make((get): ProviderStartingPresentation | null => {
     const [environmentId, instanceId] = key.split("\u0000") as [string, string];
     const config = get(serverEnvironment.configValueAtom(environmentId as EnvironmentId));
-    const provider = config?.providers.find((candidate) => candidate.instanceId === instanceId);
-    if (!config || !provider) return null;
-    const [entry] = brandProviderInstanceEntries(
-      deriveProviderInstanceEntries([provider]),
+    if (!config) return null;
+    const entries = brandProviderInstanceEntries(
+      deriveProviderInstanceEntries(config.providers),
       config.settings,
     );
+    const entry = entries.find((candidate) => candidate.instanceId === instanceId);
     if (!entry) return null;
+    const showBadge = shouldShowInstanceBadge(entry, entries);
     const next = {
       displayName: entry.displayName,
       acpRegistryAgentId: entry.acpRegistryAgentId,
       acpRegistryIconUrl: entry.acpRegistryIconUrl,
+      accentColor: entry.accentColor,
+      showBadge,
+      badgeText: showBadge ? resolveProviderInstanceInitials(entry, entries) : undefined,
     };
     const previous = Option.getOrNull(get.self<ProviderStartingPresentation | null>());
     return previous &&
       previous.displayName === next.displayName &&
       previous.acpRegistryAgentId === next.acpRegistryAgentId &&
-      previous.acpRegistryIconUrl === next.acpRegistryIconUrl
+      previous.acpRegistryIconUrl === next.acpRegistryIconUrl &&
+      previous.accentColor === next.accentColor &&
+      previous.showBadge === next.showBadge &&
+      previous.badgeText === next.badgeText
       ? previous
       : next;
   }).pipe(Atom.withLabel("provider-starting-presentation")),
@@ -60,6 +75,9 @@ export function ProviderStartingIcon(props: {
       displayName={presentation?.displayName ?? PROVIDER_DISPLAY_NAMES[props.driver] ?? ""}
       acpRegistryAgentId={presentation?.acpRegistryAgentId}
       acpRegistryIconUrl={presentation?.acpRegistryIconUrl}
+      accentColor={presentation?.accentColor}
+      showBadge={presentation?.showBadge ?? false}
+      badgeText={presentation?.badgeText}
       className="z-auto"
       iconClassName="size-4"
     />

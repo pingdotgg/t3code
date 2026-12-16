@@ -103,6 +103,8 @@ export type ComposerCommandItem =
       providerDisplayName: string;
       acpRegistryAgentId: string | undefined;
       acpRegistryIconUrl: string | undefined;
+      accentColor: string | undefined;
+      badgeText: string | undefined;
       label: string;
       description: string;
     };
@@ -364,6 +366,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           displayName={props.item.providerDisplayName}
           acpRegistryAgentId={props.item.acpRegistryAgentId}
           acpRegistryIconUrl={props.item.acpRegistryIconUrl}
+          accentColor={props.item.accentColor}
+          showBadge={props.item.badgeText !== undefined}
+          badgeText={props.item.badgeText}
           className="size-4 shrink-0"
           iconClassName="size-4"
         />
