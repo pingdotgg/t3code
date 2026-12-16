@@ -1375,7 +1375,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     /** The draft or question answer the paste was meant for. */
     readonly owner: string;
     readonly prompt: string;
-    readonly selection: { readonly start: number; readonly end: number };
+    /** Null for a paste sent to the end of the draft from outside the editor. */
+    readonly selection: { readonly start: number; readonly end: number } | null;
   } | null>(null);
   const composerFormRef = useRef<HTMLFormElement>(null);
   const composerAttachInputRef = useRef<HTMLInputElement>(null);
@@ -3871,7 +3872,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // The key is held here until the user chooses, so it never reaches the draft unless they paste it.
   const offerToStorePastedSecret = (
     text: string,
-    selection: { readonly start: number; readonly end: number },
+    selection: { readonly start: number; readonly end: number } | null,
   ): boolean => {
     if (!canStorePastedSecrets || pastedSecret !== null) return false;
     const secret = detectPastedSecret(text);
@@ -3887,11 +3888,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     return true;
   };
+  const offerToStorePastedSecretStable = useStableCallback(offerToStorePastedSecret);
   const finishPastedSecret = (text: string | null) => {
     const pending = pastedSecret;
     setPastedSecret(null);
     // Another thread or a new question took the composer meanwhile; the key is still on the clipboard.
     if (pending === null || text === null || pending.owner !== pastedSecretOwner()) return;
+    if (pending.selection === null) {
+      // Like a direct paste, a draft ending in a code block takes the text inside the block.
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      if (!composerEditorRef.current?.pasteAtCodeBlockEnd(data)) insertComposerTextAtEnd(text);
+      return;
+    }
     // Edits made while the dialog was open move the caret; insert there instead.
     if (promptRef.current !== pending.prompt) {
       insertComposerText(text, "cursor");
@@ -4306,13 +4315,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!canInsertComposerText) return false;
         const shortcutArmed = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
         const bypassAutoAttachment = options.bypassAutoAttachment || shortcutArmed;
-        const promptLength = promptRef.current.length;
         if (
           !bypassAutoAttachment &&
-          offerToStorePastedSecret(clipboardData.getData("text/plain"), {
-            start: promptLength,
-            end: promptLength,
-          })
+          offerToStorePastedSecretStable(clipboardData.getData("text/plain"), null)
         ) {
           return true;
         }
@@ -4329,6 +4334,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (paste.context?.records.length) {
           return insertComposerTextAtEndStable(paste.text, { clipboardPaste: paste });
         }
+        const promptLength = promptRef.current.length;
         if (
           foldPastedText(paste.text, bypassAutoAttachment, {
             start: promptLength,
