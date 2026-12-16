@@ -1923,14 +1923,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
-  // Closing a delegate's session stops its agent scope, which kills a dev server it started.
-  // Idle release keeps the process while that server listens.
-  const hasListeningAgentServer = (threadId: ThreadId) =>
-    Option.isNone(portDiscovery)
-      ? Effect.succeed(false)
-      : portDiscovery.value
-          .hasAgentServerForThreads(new Set([threadId]))
-          .pipe(Effect.catchCause(() => Effect.succeed(false)));
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -6632,16 +6624,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (session) =>
           Effect.gen(function* () {
             // Delegates auto-settle as soon as the parent receives their result. Keep the
-            // copy or dev server available until idle expiry, just as when releasing the finished task.
+            // copy available until idle expiry, just as when releasing the finished task.
             if (
               origin === "auto-settle" &&
               isDelegatedAppThread(thread) &&
               !isProviderNativeSubagentThread(thread) &&
-              ((yield* hasListeningAgentServer(command.threadId)) ||
-                (yield* backgroundCompactions.forFollowUp(
-                  session.id,
-                  thread.activeProviderThreadId,
-                )))
+              (yield* backgroundCompactions.forFollowUp(session.id, thread.activeProviderThreadId))
             )
               return;
             yield* emit(
@@ -17132,7 +17120,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             child.providerThreads.some((thread) => (thread.pendingBackgroundTasks ?? []).length > 0)
           )
             return;
-          if (yield* hasListeningAgentServer(childThreadId)) return;
+          // Closing the session stops its agent scope, which kills a dev server the child started.
+          // Idle release keeps the process while that server listens.
+          if (
+            Option.isSome(portDiscovery) &&
+            (yield* portDiscovery.value
+              .hasAgentServerForThreads(new Set([childThreadId]))
+              .pipe(Effect.catchCause(() => Effect.succeed(false))))
+          )
+            return;
           const { providerSessions } = yield* projectionStore.getThreadRecords(childThreadId, [
             "providerSessions",
           ]);
