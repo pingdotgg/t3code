@@ -54,6 +54,16 @@ describe("keybinding rows match apps/web", () => {
     assert.include(found, "commandPalette.toggle");
   });
 
+  it("finds a row by its modifiers and key in any order, as apps/web (#56382)", () => {
+    const search = (query: string, platform = MAC) =>
+      filterKeybindingRows(rows, query, undefined, platform).map((row) => row.command);
+    for (const query of ["k cmd", "K ⌘", "command+k", "mod k"]) {
+      assert.include(search(query), "commandPalette.toggle", query);
+    }
+    assert.include(search("k ctrl", "Win32"), "commandPalette.toggle");
+    assert.notInclude(search("k alt"), "commandPalette.toggle");
+  });
+
   it.effect("matches French command labels and source badges typed with decomposed accents", () =>
     Effect.gen(function* () {
       assert.isTrue(yield* loadLocale("fr"));
