@@ -527,6 +527,7 @@ export interface ThreadManagementServiceShape {
   readonly getThreadTitles: Orchestrator.OrchestratorV2["Service"]["getThreadTitles"];
   /** Omit `projectId` to list every project's threads. Side chats are never listed. */
   readonly listProjectThreads: (input: {
+    readonly threadId?: ThreadId | undefined;
     readonly projectId?: ProjectId | undefined;
     readonly includeSubagents: boolean;
     readonly liveCandidatesOnly?: boolean;
@@ -948,7 +949,7 @@ const make = Effect.gen(function* () {
     );
 
   const listProjectThreads: ThreadManagementServiceShape["listProjectThreads"] = (input) =>
-    orchestrator.listActiveThreads(input.projectId, input.liveCandidatesOnly).pipe(
+    orchestrator.listActiveThreads(input.projectId, input.liveCandidatesOnly, input.threadId).pipe(
       Effect.mapError(
         (cause) =>
           new ThreadManagementProjectThreadsListError({
