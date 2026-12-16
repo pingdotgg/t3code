@@ -40,6 +40,7 @@ import {
   type ApnsDeliveryJobVerificationError,
 } from "./apnsDeliveryJobs.ts";
 import * as AgentActivityRows from "./AgentActivityRows.ts";
+import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as DeliveryAttempts from "./DeliveryAttempts.ts";
 import * as LiveActivities from "./LiveActivities.ts";
 import * as RelayConfiguration from "../Config.ts";
@@ -513,6 +514,37 @@ const make = Effect.gen(function* () {
   const mac = yield* Mac.Mac;
   const apns = yield* Apns.ApnsClient;
   const activityRows = yield* AgentActivityRows.AgentActivityRows;
+  const links = yield* EnvironmentLinks.EnvironmentLinks;
+
+  // Off-card finished rows exist only to raise alerts, and a link with notifications off still
+  // feeds the card. Drop its rows before alerts are chosen; a failed lookup drops them all.
+  const withoutMutedUnlistedFinished = Effect.fnUntraced(function* (
+    userId: string,
+    aggregate: RelayAgentActivityAggregateState,
+  ) {
+    const { unlistedFinished, ...card } = aggregate;
+    if (!unlistedFinished) return aggregate;
+    const alertable = yield* Effect.filter(
+      unlistedFinished,
+      Effect.fnUntraced(function* (row) {
+        const link = yield* links.getForUser({ userId, environmentId: row.environmentId });
+        if (!link) return false;
+        const users = yield* links.listDeliveryUsersForEnvironment({
+          environmentId: row.environmentId,
+          environmentPublicKey: link.environmentPublicKey,
+        });
+        return users.some((user) => user.userId === userId && user.notificationsEnabled);
+      }),
+    ).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("agent-activity link recheck failed; skipping off-card alerts", {
+          cause,
+          userId,
+        }).pipe(Effect.as([])),
+      ),
+    );
+    return alertable.length > 0 ? { ...card, unlistedFinished: alertable } : card;
+  });
 
   const userHasContentToShow = Effect.fnUntraced(function* (userId: string) {
     const now = yield* DateTime.now;
@@ -703,7 +735,7 @@ const make = Effect.gen(function* () {
             }) ??
             alertForNewlyTerminal({
               previousAggregate,
-              nextAggregate: aggregate,
+              nextAggregate: yield* withoutMutedUnlistedFinished(input.target.user_id, aggregate),
               preferences,
               nowMs: now.epochMilliseconds,
               includeUnobserved: true,
@@ -1046,7 +1078,13 @@ const make = Effect.gen(function* () {
     processBatch,
     sendForTarget: Effect.fnUntraced(function* (input) {
       if (!config.apns) return null;
-      const delivery = chooseDelivery(input);
+      const delivery = chooseDelivery({
+        ...input,
+        aggregate:
+          input.aggregate === null || input.replay
+            ? input.aggregate
+            : yield* withoutMutedUnlistedFinished(input.target.user_id, input.aggregate),
+      });
       if (!delivery) {
         return null;
       }

@@ -285,6 +285,92 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
     },
   );
 
+  const liveActivityAlerts = (requests: ReadonlyArray<{ url: string; bodyText: string }>) =>
+    requests
+      .filter((req) => req.url.includes("/3/device/la-"))
+      .flatMap((req) => {
+        const alert = (decodeJson(req.bodyText).aps as { alert?: { title: string } }).alert;
+        return alert ? [alert.title] : [];
+      });
+
+  it.effect(
+    "rings once for a failure when the remaining threads finish and new work starts",
+    () => {
+      const alice = Story.User.ref("user_apns_repeat");
+      const box = Story.Host.ref("env-apns-repeat");
+      const phone = Story.Device.ios("ios-repeat", {
+        preferences: { notifyOnCompletion: false },
+      });
+      const threads = ["a", "b", "c", "d"];
+      const publish = (threadId: string, phase: "running" | "completed" | "failed") => [
+        Story.advance("8 seconds"),
+        Story.Host.publishActivity(box, threadId, { phase, threadTitle: `Thread ${threadId}` }),
+        Story.ok(),
+        Story.drainApns(),
+      ];
+
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.User.registerDevice(alice, phone),
+        Story.ok(),
+        Story.Host.publishActivity(box, "x", { threadTitle: "Thread x" }),
+        Story.ok(),
+        Story.drainApns(),
+        Story.User.registerLiveActivity(alice, phone, "la-repeat"),
+        Story.ok(),
+        Story.drainApns(),
+        ...threads.flatMap((threadId) => publish(threadId, "running")),
+        Story.External.clearRecorded("apns"),
+        ...publish("x", "failed"),
+        ...threads.flatMap((threadId) => publish(threadId, "completed")),
+        ...publish("z", "running"),
+        Story.expect("the failure alerted once and new work stayed silent", ({ ctx }) => {
+          const updates = ctx.http.apnsRequests.filter((req) => req.url.includes("la-repeat"));
+          expect(decodeJson(updates.at(-1)!.bodyText)).toMatchObject({
+            aps: { event: "update" },
+          });
+          expect(liveActivityAlerts(ctx.http.apnsRequests)).toEqual(["Thread x"]);
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "keeps an off-card failure silent on iOS when the link has notifications turned off",
+    () => {
+      const alice = Story.User.ref("user_apns_muted_link");
+      const box = Story.Host.ref("env-apns-muted-link");
+      const phone = Story.Device.ios("ios-muted-link");
+      const threads = ["a", "b", "c", "d", "e", "f"];
+
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false, notificationsEnabled: false }),
+        Story.User.registerDevice(alice, phone),
+        Story.ok(),
+        ...threads.flatMap((threadId) => [
+          Story.Host.publishActivity(box, threadId),
+          Story.ok(),
+          Story.drainApns(),
+        ]),
+        Story.User.registerLiveActivity(alice, phone, "la-muted-link"),
+        Story.ok(),
+        Story.drainApns(),
+        Story.External.clearRecorded("apns"),
+        Story.advance("8 seconds"),
+        Story.Host.publishActivity(box, "a", { phase: "failed" }),
+        Story.ok(),
+        Story.drainApns(),
+        Story.expect("the card updated without an alert", ({ ctx }) => {
+          expect(ctx.http.apnsRequests).toHaveLength(1);
+          expect(decodeJson(ctx.http.apnsRequests[0]!.bodyText)).toMatchObject({
+            aps: { event: "update" },
+          });
+          expect(liveActivityAlerts(ctx.http.apnsRequests)).toEqual([]);
+        }),
+      );
+    },
+  );
+
   it.effect(
     "routes Android activity through FCM with user_hash, silent registration replays, batch coalescing, and rotated-token drops",
     () => {

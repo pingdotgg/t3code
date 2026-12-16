@@ -47,13 +47,17 @@ function aggregateRowForState(state: RelayAgentActivityState) {
   };
 }
 
-function terminalAggregateState(state: RelayAgentActivityState): RelayAgentActivityAggregateState {
+function terminalAggregateState(
+  state: RelayAgentActivityState,
+  unlistedFinished: Pick<RelayAgentActivityAggregateState, "unlistedFinished">,
+): RelayAgentActivityAggregateState {
   return sanitizeAgentActivityAggregateState({
     title: "T3 Code",
     subtitle: state.phase === "failed" ? "Agent work failed" : "Agent work completed",
     activeCount: 0,
     updatedAt: state.updatedAt,
     activities: [aggregateRowForState(state)],
+    ...unlistedFinished,
   });
 }
 
@@ -95,7 +99,13 @@ function unlistedFinishedRows(
   const rows = recentTerminalStates
     .filter(
       (state) =>
-        !displayedStates.includes(state) && isFreshTerminalNotification(state.updatedAt, nowMs),
+        isTerminalPhase(state) &&
+        isFreshTerminalNotification(state.updatedAt, nowMs) &&
+        !displayedStates.some(
+          (displayed) =>
+            displayed.environmentId === state.environmentId &&
+            displayed.threadId === state.threadId,
+        ),
     )
     .map(aggregateRowForState);
   return rows.length > 0 ? { unlistedFinished: rows } : {};
@@ -111,7 +121,10 @@ export function makeAggregateState(input: {
   );
   if (activeStates.length === 0) {
     if (input.terminalState !== null) {
-      return terminalAggregateState(input.terminalState);
+      return terminalAggregateState(
+        input.terminalState,
+        unlistedFinishedRows(input.activeStates, [input.terminalState], input.nowMs),
+      );
     }
     // Alerts compare with the delivered aggregate; replays must repaint without buzzing.
     const recentTerminal = input.activeStates
