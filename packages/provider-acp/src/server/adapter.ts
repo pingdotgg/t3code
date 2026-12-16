@@ -6686,6 +6686,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             Ref.get(activeTurn),
             (current) => !context.finalized && !context.interrupted && current === context,
           );
+        const isOutlivingSubagentsReadStale = (
+          context: ActiveAcpTurn,
+          read: OutlivingSubagentsRead | undefined,
+        ) => read !== undefined && read.requests !== context.outlivingSubagentRequests;
         const outlivingSubagentTaskId = (subagent: ActiveAcpSubagent) =>
           subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
         /** Children the agent reports alive that this adapter no longer tracks. */
@@ -6826,7 +6830,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (!(yield* isTurnActive)) return;
             // An update since the scan can have woken a subagent without changing what is tracked
             // of it; the reconcile that update asked for applies a newer scan.
-            if (read.requests !== context.outlivingSubagentRequests) return;
+            if (isOutlivingSubagentsReadStale(context, read)) return;
             const hadDeferredWork =
               applyOptions?.rearmOnClear === true && hasDeferredBackgroundWork(context);
             const adopted = new Set<string>();
@@ -12811,20 +12815,32 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 Effect.flatMap((settled) => {
                   const status = Option.getOrUndefined(settled);
                   if (typeof status !== "string") return Effect.void;
-                  return readOutlivingSubagents(context).pipe(
-                    Effect.flatMap((outlivingSubagents) =>
-                      runRuntimeCallbackAtGeneration(
+                  return Effect.gen(function* () {
+                    while (true) {
+                      const outlivingSubagents = yield* readOutlivingSubagents(context);
+                      const settledNow = yield* runRuntimeCallbackAtGeneration(
                         settle.generation,
-                        Effect.suspend(() => {
+                        Effect.gen(function* () {
+                          // An update overtook the scan: deciding on it could end the turn
+                          // under a subagent that update woke. Scan again.
+                          if (
+                            isOutlivingSubagentsReadStale(context, outlivingSubagents) &&
+                            !context.finalized &&
+                            !context.interrupted &&
+                            !superseded()
+                          ) {
+                            return false;
+                          }
                           releaseSettling();
-                          return context.finalized || superseded()
-                            ? Effect.void
-                            : settleReconciledPrompt(status, outlivingSubagents);
+                          if (!context.finalized && !superseded()) {
+                            yield* settleReconciledPrompt(status, outlivingSubagents);
+                          }
+                          return true;
                         }),
-                      ),
-                    ),
-                    Effect.ensuring(Effect.sync(releaseSettling)),
-                  );
+                      );
+                      if (!Option.contains(settledNow, false)) return;
+                    }
+                  }).pipe(Effect.ensuring(Effect.sync(releaseSettling)));
                 }),
                 Effect.andThen(() => options.testHooks?.afterPromptCallback?.() ?? Effect.void),
                 Effect.asVoid,
@@ -13307,12 +13323,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               // The replayed reply ended before the prompt counted as settled.
               const settling = {};
               context.promptSettling = settling;
-              yield* readOutlivingSubagents(context).pipe(
-                Effect.flatMap((outlivingSubagents) =>
-                  runtimeCallbackPermit.withPermit(
-                    applyOutlivingSubagentsRead(context, outlivingSubagents),
-                  ),
-                ),
+              yield* Effect.gen(function* () {
+                while (true) {
+                  const outlivingSubagents = yield* readOutlivingSubagents(context);
+                  const applied = yield* runtimeCallbackPermit.withPermit(
+                    Effect.gen(function* () {
+                      if (
+                        isOutlivingSubagentsReadStale(context, outlivingSubagents) &&
+                        !context.finalized &&
+                        !context.interrupted
+                      ) {
+                        return false;
+                      }
+                      yield* applyOutlivingSubagentsRead(context, outlivingSubagents);
+                      return true;
+                    }),
+                  );
+                  if (applied) return;
+                }
+              }).pipe(
                 Effect.ensuring(
                   Effect.sync(() => {
                     if (context.promptSettling === settling) context.promptSettling = undefined;
