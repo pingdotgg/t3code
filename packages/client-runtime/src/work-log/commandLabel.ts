@@ -2135,6 +2135,8 @@ export function withVisibleControlCharacters(text: string): string {
 // an escaped quote inside `-lc "…"`.
 function withoutShellWrapper(command: string): string {
   const trimmed = command.trim();
+  const direct = /^([a-zA-Z0-9_-]+) /.exec(trimmed)?.[1]?.toLowerCase();
+  if (direct && !SHELL_PROGRAMS.has(direct) && !WINDOWS_SHELL_PROGRAMS.has(direct)) return trimmed;
   const split = splitFirstShellCommand(trimmed);
   if (split.remainingCommand !== null || split.separator !== null) return trimmed;
   const joined = trimmed.includes("\\\n") ? withoutShellLineContinuations(trimmed, false) : trimmed;
