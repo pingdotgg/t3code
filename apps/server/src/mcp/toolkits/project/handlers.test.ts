@@ -1039,6 +1039,92 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
   ),
 );
 
+it.effect("a title-only create retried with the same clientRequestId makes one project", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched: [],
+      });
+      const before = yield* call("t3_project_list", {});
+      const create = call("t3_project_create", { title: "Notes", clientRequestId: "notes-1" });
+
+      const first = yield* create;
+      const retried = yield* create;
+      const after = yield* call("t3_project_list", {});
+
+      const id = (first.at(-1)?.result as { readonly id?: string } | undefined)?.id;
+      expect(id).toEqual(expect.any(String));
+      expect(retried.at(-1)?.result).toMatchObject({ id, title: "Notes" });
+      const count = (result: typeof before) =>
+        (result.at(-1)!.result as { readonly projects: ReadonlyArray<unknown> }).projects.length;
+      expect(count(after)).toBe(count(before) + 1);
+    }),
+  ),
+);
+
+it.effect("a create retried after its project was deleted makes nothing and says why", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched: [],
+      });
+      const create = call("t3_project_create", { title: "Notes", clientRequestId: "notes-1" });
+      const first = yield* create;
+      const projectId = (first.at(-1)!.result as { readonly id: ProjectId }).id;
+      yield* call("t3_project_delete", { projectId, force: true });
+      const before = yield* call("t3_project_list", {});
+
+      const retried = yield* create;
+
+      expect(retried.at(-1)?.result).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("new clientRequestId"),
+      });
+      expect(yield* call("t3_project_list", {})).toEqual(before);
+    }),
+  ),
+);
+
+it.effect("a project update with a stale expectedRevision saves nothing", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched: [],
+      });
+      const read = yield* call("t3_project_read", { projectId });
+      const { title, updatedAt } = read.at(-1)!.result as {
+        readonly title: string;
+        readonly updatedAt: string;
+      };
+
+      const stale = yield* call("t3_project_update", {
+        projectId,
+        title: "Renamed",
+        expectedRevision: "2025-12-31T00:00:00.000Z",
+      });
+      expect(stale.at(-1)?.result).toMatchObject({
+        code: "revision_conflict",
+        message: expect.stringContaining(updatedAt),
+      });
+      expect((yield* call("t3_project_read", { projectId })).at(-1)?.result).toMatchObject({
+        title,
+      });
+
+      yield* call("t3_project_update", {
+        projectId,
+        title: "Renamed",
+        expectedRevision: updatedAt,
+      });
+      expect((yield* call("t3_project_read", { projectId })).at(-1)?.result).toMatchObject({
+        title: "Renamed",
+      });
+    }),
+  ),
+);
+
 it.effect("a project read reports the automatic pull that Settings applies", () =>
   Effect.scoped(
     Effect.gen(function* () {

@@ -33,6 +33,7 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { describedField } from "../../advertisedJsonSchema.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
@@ -180,12 +181,23 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
     "Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    threadId: Schema.optional(ThreadId),
-    modelSelection: Schema.optional(OrchestratorMcpModelSelection),
+    threadId: Schema.optional(
+      describedField(ThreadId, "Thread to read or change. Omit for yours."),
+    ),
+    modelSelection: Schema.optional(
+      describedField(
+        OrchestratorMcpModelSelection,
+        "Switch to this provider, model and options. Omit to only read.",
+      ),
+    ),
   }),
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
-}).annotate(Tool.Destructive, true);
+})
+  .annotate(Tool.Title, "Read or change a thread's model")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, false);
 
 const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ...commandTool,

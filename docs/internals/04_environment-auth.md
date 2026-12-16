@@ -61,6 +61,21 @@ model.
   picks its own modes, so only a caller at the broadest mode a thread may run in here (full access,
   or an administrator's ceiling below it) can start or change runs, change what workflows store, or
   read webhook paths. Narrower callers can still read runs.
+- **The MCP server follows Truly Free's MCP house rules, with three recorded exceptions.** The rules
+  are `packages/ts/mcp-toolkit/GUIDELINES.md` in Truly-Free-Inc/trulyfree. Tools that change this
+  environment's configuration are wrapped in `McpToolAccess.audited`. Each call leaves one log
+  line without arguments, each caller gets a call budget, and each call has a timeout.
+  `writesEnvironment` tools get this wrapper already. The exceptions, to pass as `skipRules` if
+  `mcp-check` is run here: **TOOL-04** names stay `t3_<area>_<verb>`, because renaming breaks every
+  prompt and client that names a tool. **TOOL-11**: one endpoint serves more than 60 tools. Each
+  caller sees only what `McpSchema.EnabledWhen` allows, and `agentContextBudget.json` caps the
+  size. **TRANS-10**: sessions stay, because thread-bound credentials and elicitation need them.
+  The token is still checked on every request. Two traps:
+  - Routing knows a tool that runs in a linked environment by `environmentId` being exactly
+    `OrchestratorMcpEnvironmentTarget`. A copy of that schema silently runs the tool here.
+  - JSON Schema is drawn from a field's encoded side, so a description on an id or a trimmed
+    string never reaches the model. Use `describedField`
+    ([`advertisedJsonSchema.ts`](../../apps/server/src/mcp/advertisedJsonSchema.ts)).
 - **A project's worktree layout commands run only as a person approved them.** The commands come
   from the project folder's `t3.json` and run as the server's OS user, so each runs only after a
   client session holding `terminal:operate` approved its exact text for that project.

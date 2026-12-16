@@ -16,43 +16,45 @@ import { unavailable } from "../../threadAccess.ts";
 import { ThemeToolkit } from "./tools.ts";
 
 export const layer = McpToolAccess.toLayer(ThemeToolkit, {
-  t3_theme_read: McpToolAccess.reads(({ themeId }) =>
-    Effect.gen(function* () {
-      const themes = yield* EnvironmentTheme.EnvironmentThemeService;
-      const {
-        current,
-        sidebarRowLayout,
-        themesDir,
-        themes: published,
-        theme,
-      } = yield* themes.read(themeId).pipe(
-        Effect.catchTags({
-          EnvironmentThemeRefusedError: (error) =>
-            Effect.fail(
-              new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
-            ),
-          ServerSettingsError: () => Effect.fail(unavailable()),
-        }),
-      );
-      return {
-        current,
-        // Written out, so an agent moving one item knows where the others are.
-        sidebarRowLayout:
-          Object.keys(sidebarRowLayout).length > 0
-            ? sidebarRowLayout
-            : DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
-        builtIn: MOBILE_THEME_IDS,
-        published: published.map(({ id, name, css, background }) => ({
-          id,
-          name,
-          hasCss: Boolean(css),
-          hasBackground: background !== undefined,
-        })),
-        ...(theme === undefined ? {} : { theme: Struct.omit(theme, ["id", "background"]) }),
-        themesDir,
-        guide: `${THEME_GUIDE}\n\n${SIDEBAR_ROW_LAYOUT_GUIDE}`,
-      };
-    }),
+  t3_theme_read: McpToolAccess.audited(
+    McpToolAccess.reads(({ themeId }) =>
+      Effect.gen(function* () {
+        const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+        const {
+          current,
+          sidebarRowLayout,
+          themesDir,
+          themes: published,
+          theme,
+        } = yield* themes.read(themeId).pipe(
+          Effect.catchTags({
+            EnvironmentThemeRefusedError: (error) =>
+              Effect.fail(
+                new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+              ),
+            ServerSettingsError: () => Effect.fail(unavailable()),
+          }),
+        );
+        return {
+          current,
+          // Written out, so an agent moving one item knows where the others are.
+          sidebarRowLayout:
+            Object.keys(sidebarRowLayout).length > 0
+              ? sidebarRowLayout
+              : DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
+          builtIn: MOBILE_THEME_IDS,
+          published: published.map(({ id, name, css, background }) => ({
+            id,
+            name,
+            hasCss: Boolean(css),
+            hasBackground: background !== undefined,
+          })),
+          ...(theme === undefined ? {} : { theme: Struct.omit(theme, ["id", "background"]) }),
+          themesDir,
+          guide: `${THEME_GUIDE}\n\n${SIDEBAR_ROW_LAYOUT_GUIDE}`,
+        };
+      }),
+    ),
   ),
   t3_theme_set: McpToolAccess.writesEnvironment(
     ({ themeId, theme, appearance, sidebarRowLayout }, check) =>

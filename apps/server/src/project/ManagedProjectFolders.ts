@@ -128,6 +128,8 @@ export class ManagedProjectFolders extends Context.Service<
     readonly createNamedProject: (input: {
       readonly name: string;
       readonly scripts?: readonly ProjectScript[];
+      /** A caller-derived id, so a retried create finds the project it made. */
+      readonly projectId?: ProjectId;
     }) => Effect.Effect<
       {
         readonly projectId: ProjectId;
@@ -503,7 +505,8 @@ const make = Effect.gen(function* () {
         .uuidV4()
         .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause }))),
     ]).pipe(Effect.onError(() => removeFolder));
-    const [commitError, id] = prepared;
+    const [commitError, uuid] = prepared;
+    const id = input.projectId ?? uuid;
     const project = yield* projects
       .create({
         commandId: CommandId.make(`named-project:${id}`),

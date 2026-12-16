@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import type { Tool } from "effect/ai";
 import * as Digest from "effect/crypto/Digest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
@@ -84,7 +85,7 @@ function projectFailure(error: Project.ProjectServiceError) {
     error._tag === "ProjectInvalidError"
       ? error.detail
       : error._tag === "ProjectNotFoundError"
-        ? "The project was not found."
+        ? "The project was not found. Call t3_project_list to see project ids."
         : error._tag === "ProjectConflictError"
           ? "The workspace is already registered to a project."
           : "The project is not empty; force=true is required to delete it.";
@@ -220,6 +221,18 @@ const launchCommandId = Effect.fn("mcp.launchCommandId")(function* (
   const bytes = new TextEncoder().encode(JSON.stringify([namespace, key]));
   const digest = yield* crypto.digest(Digest.sha256, bytes).pipe(Effect.mapError(unavailable));
   return CommandId.make(`mcp:launch:${Hex.encode(digest)}`);
+});
+
+/** The project a create with this `clientRequestId` makes, so its retry finds it. */
+const projectRequestId = Effect.fn("mcp.projectRequestId")(function* (
+  namespace: string,
+  key: string,
+) {
+  const crypto = yield* Digest.Digest;
+  // oxlint-disable-next-line effecttsgo/global-json-in-effect -- a JSON pair keeps the caller apart from the key.
+  const bytes = new TextEncoder().encode(JSON.stringify([namespace, key]));
+  const digest = yield* crypto.digest(Digest.sha256, bytes).pipe(Effect.mapError(unavailable));
+  return ProjectId.make(`mcp:project:${Hex.encode(digest)}`);
 });
 
 const sanitizeBotProject = ({
@@ -994,53 +1007,81 @@ export const layer = McpToolAccess.toLayer(
         // A moved thread carries the link that moved it, like a launch.
         "stamped",
       ),
-      t3_project_list: McpToolAccess.afterForwarding(
-        McpToolAccess.reads((input) =>
-          Effect.gen(function* () {
-            const scope = yield* McpInvocationContext.McpInvocationContext;
-            yield* assertBotPersonalOwnerAccess(scope);
-            const projects = yield* access;
-            // Identities are resolved: linked environments find this side's project by repository.
-            const page = yield* projects
-              .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
-              .pipe(Effect.mapError(unavailable));
-            return yield* withCapturedLocalFs(
-              botProjectPage(
-                { ...page, projects: page.projects.map(yield* withSavedProjectSettings) },
-                false,
-              ),
-              capturedLocalFs,
-            );
-          }),
+      t3_project_list: McpToolAccess.audited(
+        McpToolAccess.afterForwarding(
+          McpToolAccess.reads((input) =>
+            Effect.gen(function* () {
+              const scope = yield* McpInvocationContext.McpInvocationContext;
+              yield* assertBotPersonalOwnerAccess(scope);
+              const projects = yield* access;
+              // Identities are resolved: linked environments find this side's project by repository.
+              const page = yield* projects
+                .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
+                .pipe(Effect.mapError(unavailable));
+              return yield* withCapturedLocalFs(
+                botProjectPage(
+                  { ...page, projects: page.projects.map(yield* withSavedProjectSettings) },
+                  false,
+                ),
+                capturedLocalFs,
+              );
+            }),
+          ),
+          (_input, _environmentId, page) => botProjectPage(page, true),
         ),
-        (_input, _environmentId, page) => botProjectPage(page, true),
       ),
-      t3_project_read: McpToolAccess.afterForwarding(
-        McpToolAccess.reads((input) =>
-          Effect.gen(function* () {
-            const scope = yield* McpInvocationContext.McpInvocationContext;
-            yield* assertBotPersonalOwnerAccess(scope);
-            const projects = yield* access;
-            const result = yield* projects
-              .getById(input.projectId)
-              .pipe(Effect.mapError(unavailable));
-            if (Option.isNone(result))
-              return yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: "The project was not found.",
-              });
-            return yield* withCapturedLocalFs(
-              botProjectRead((yield* withSavedProjectSettings)(result.value), false),
-              capturedLocalFs,
-            );
-          }),
+      t3_project_read: McpToolAccess.audited(
+        McpToolAccess.afterForwarding(
+          McpToolAccess.reads((input) =>
+            Effect.gen(function* () {
+              const scope = yield* McpInvocationContext.McpInvocationContext;
+              yield* assertBotPersonalOwnerAccess(scope);
+              const projects = yield* access;
+              const result = yield* projects
+                .getById(input.projectId)
+                .pipe(Effect.mapError(unavailable));
+              if (Option.isNone(result))
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "The project was not found. Call t3_project_list to see project ids.",
+                });
+              return yield* withCapturedLocalFs(
+                botProjectRead((yield* withSavedProjectSettings)(result.value), false),
+                capturedLocalFs,
+              );
+            }),
+          ),
+          (_input, _environmentId, project) => botProjectRead(project, true),
         ),
-        (_input, _environmentId, project) => botProjectRead(project, true),
       ),
       t3_project_create: McpToolAccess.writesEnvironment(
-        ({ workspaceRoot, ...input }) =>
+        ({ workspaceRoot, clientRequestId, ...input }) =>
           Effect.gen(function* () {
             const projects = yield* Project.ProjectService;
+            const requestedId =
+              clientRequestId === undefined
+                ? undefined
+                : yield* projectRequestId(
+                    (yield* McpInvocationContext.McpInvocationContext).requestNamespace,
+                    clientRequestId,
+                  );
+            if (requestedId !== undefined) {
+              const existing = yield* projects
+                .getById(requestedId)
+                .pipe(Effect.mapError(unavailable));
+              if (Option.isSome(existing))
+                return (yield* withSavedProjectSettingsAfterCreate)(existing.value);
+              // Its id is spent, so a create now would claim a folder and then conflict.
+              const deleted = yield* projects
+                .getById(requestedId, { includeDeleted: true })
+                .pipe(Effect.mapError(unavailable));
+              if (Option.isSome(deleted))
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    "The project this clientRequestId made has been deleted. Use a new clientRequestId to make another.",
+                });
+            }
             if (workspaceRoot === undefined) {
               // Only updates record model defaults; reject defaults that creation would silently drop.
               if (
@@ -1059,6 +1100,7 @@ export const layer = McpToolAccess.toLayer(
                 .createNamedProject({
                   name: input.title,
                   ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+                  ...(requestedId === undefined ? {} : { projectId: requestedId }),
                 })
                 .pipe(
                   Effect.mapError(
@@ -1089,7 +1131,8 @@ export const layer = McpToolAccess.toLayer(
                 message:
                   "Creating a project does not set its default model; set defaultModelSelection afterwards with t3_project_update.",
               });
-            const commandId = yield* newCommandId();
+            const commandId =
+              requestedId === undefined ? yield* newCommandId() : CommandId.make(requestedId);
             const created = yield* projects
               .create({ ...input, workspaceRoot, commandId, projectId: ProjectId.make(commandId) })
               .pipe(Effect.mapError(projectFailure));
@@ -1099,9 +1142,19 @@ export const layer = McpToolAccess.toLayer(
         // registered workspace is still refused.
         { linkedCallers: "allowed" },
       ),
-      t3_project_update: McpToolAccess.writesEnvironment((input) =>
+      t3_project_update: McpToolAccess.writesEnvironment(({ expectedRevision, ...input }) =>
         Effect.gen(function* () {
           const projects = yield* Project.ProjectService;
+          if (expectedRevision !== undefined) {
+            const current = yield* projects
+              .getById(input.projectId)
+              .pipe(Effect.mapError(unavailable));
+            if (Option.isSome(current) && current.value.updatedAt !== expectedRevision)
+              return yield* new OrchestratorMcpFailure({
+                code: "revision_conflict",
+                message: `The project changed since you read it; its updatedAt is now ${current.value.updatedAt}. Read it again, reapply your change, and retry with that as expectedRevision.`,
+              });
+          }
           const updated = yield* projects
             .update({ ...input, commandId: yield* newCommandId() })
             .pipe(Effect.mapError(projectFailure));
@@ -1126,23 +1179,26 @@ export const layer = McpToolAccess.toLayer(
           }).pipe(Effect.mapError(projectFailure));
         }),
       ),
-      t3_project_clone: McpToolAccess.writesEnvironment(
-        (input) =>
-          Effect.gen(function* () {
-            const repositories = yield* Repositories.SourceControlRepositoryService;
-            // Agents' MCP calls have their own long budget, and an aborted call interrupts git.
-            return yield* repositories.cloneRepository(input, { timeoutMs: null }).pipe(
-              Effect.mapError(
-                (error) =>
-                  new OrchestratorMcpFailure({
-                    code: "orchestration_error",
-                    message: error.detail,
-                  }),
-              ),
-            );
-          }),
-        // An existing destination is never adopted.
-        { linkedCallers: "allowed" },
+      t3_project_clone: McpToolAccess.audited(
+        McpToolAccess.writesEnvironment(
+          (input) =>
+            Effect.gen(function* () {
+              const repositories = yield* Repositories.SourceControlRepositoryService;
+              // The audit timeout bounds the call, and an aborted call interrupts git.
+              return yield* repositories.cloneRepository(input, { timeoutMs: null }).pipe(
+                Effect.mapError(
+                  (error) =>
+                    new OrchestratorMcpFailure({
+                      code: "orchestration_error",
+                      message: error.detail,
+                    }),
+                ),
+              );
+            }),
+          // An existing destination is never adopted.
+          { linkedCallers: "allowed" },
+        ),
+        Duration.hours(1),
       ),
     };
   }),
