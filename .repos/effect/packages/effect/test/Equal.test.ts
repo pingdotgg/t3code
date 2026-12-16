@@ -390,17 +390,6 @@ describe("Equal.equals", () => {
         expect(Equal.equals(obj1, obj2)).toBe(true)
       })
 
-      it("should return false for equality even if symbols have same hash", () => {
-        const sym1 = Symbol("test")
-        const sym2 = Symbol("test") // Different symbol with same description
-        const obj1 = { [sym1]: 1 }
-        const obj2 = { [sym2]: 1 }
-
-        // Note: symbols with same description may have same hash (acceptable hash collision)
-        // but equality should still work correctly
-        expect(Equal.equals(obj1, obj2)).toBe(false)
-      })
-
       it("should produce different hash for symbols with different descriptions", () => {
         const sym1 = Symbol("first")
         const sym2 = Symbol("second")

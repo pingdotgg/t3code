@@ -33,20 +33,45 @@ import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
 
-const layerRelayClientAvailable = Layer.succeed(
-  RelayClient.RelayClient,
-  RelayClient.RelayClient.of({
-    resolve: Effect.succeed({
-      status: "available",
-      executablePath: "cloudflared",
-      source: "path",
-      version: RelayClient.CLOUDFLARED_VERSION,
-    }),
-    install: Effect.die("unused"),
-    installWithProgress: () => Effect.die("unused"),
-    pruneManagedVersions: Effect.void,
+const layerRelayClientAvailable = Layer.unwrap(
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
+    const arch = yield* HostProcess.Architecture;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-relay-client-available-" });
+    const executablePath = path.join(
+      baseDir,
+      "tools",
+      "cloudflared",
+      RelayClient.CLOUDFLARED_VERSION,
+      `${platform}-${arch}`,
+      platform === "win32" ? "cloudflared.exe" : "cloudflared",
+    );
+    yield* fs.makeDirectory(path.dirname(executablePath), { recursive: true });
+    yield* fs.writeFileString(executablePath, "", { mode: 0o755 });
+    const versionProbeSpawner = ChildProcessSpawner.make(() =>
+      Effect.succeed(
+        makeHandle({
+          pid: 1,
+          onKill: () => {},
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          output: Stream.make(
+            new TextEncoder().encode(`cloudflared version ${RelayClient.CLOUDFLARED_VERSION}\n`),
+          ),
+        }),
+      ),
+    );
+    return RelayClient.layerCloudflared({ baseDir }).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, versionProbeSpawner),
+          Layer.succeed(HttpClient.HttpClient, unusedHttpClient),
+        ),
+      ),
+    );
   }),
-);
+).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Layer.orDie);
 
 const unusedHttpClient = HttpClient.make(() => Effect.die("unused"));
 
@@ -120,7 +145,7 @@ function makeHandle(input: {
       }),
     unref: Effect.succeed(Effect.void),
     stdin: Sink.drain,
-    stdout: Stream.empty,
+    stdout: input.output ?? Stream.empty,
     stderr: Stream.empty,
     all: input.output ?? Stream.empty,
     getInputFd: () => Sink.drain,
@@ -898,7 +923,14 @@ describe("CloudManagedEndpointRuntime", () => {
       });
       const stopped = yield* runtime.applyConfig(null);
 
-      expect(spawned.map((command) => command.command)).toEqual(["cloudflared", "cloudflared"]);
+      expect(
+        spawned.map((command) =>
+          command.command
+            .split(/[\\/]/u)
+            .at(-1)
+            ?.replace(/\.exe$/u, ""),
+        ),
+      ).toEqual(["cloudflared", "cloudflared"]);
       expect(spawned.map((command) => command.args)).toEqual([
         [
           "tunnel",
@@ -1110,21 +1142,22 @@ describe("CloudManagedEndpointRuntime", () => {
             return handle;
           }),
         );
+        const installPinned = Deferred.await(releaseInstall).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              installed = true;
+              return pinnedClient;
+            }),
+          ),
+        );
         const runtime = yield* buildCloudManagedEndpointRuntime(
           spawner,
           Layer.succeed(
             RelayClient.RelayClient,
             RelayClient.RelayClient.of({
               resolve: Effect.sync(() => (installed ? pinnedClient : olderClient)),
-              install: Deferred.await(releaseInstall).pipe(
-                Effect.andThen(
-                  Effect.sync(() => {
-                    installed = true;
-                    return pinnedClient;
-                  }),
-                ),
-              ),
-              installWithProgress: () => Effect.die("unused"),
+              install: installPinned,
+              installWithProgress: () => installPinned,
               pruneManagedVersions: Deferred.succeed(pruned, undefined).pipe(Effect.asVoid),
             }),
           ),
@@ -1173,6 +1206,10 @@ describe("CloudManagedEndpointRuntime", () => {
           return handle;
         }),
       );
+      const installPinned = Effect.sync(() => {
+        installed = true;
+        return pinnedClient;
+      });
       const runtime = yield* buildCloudManagedEndpointRuntime(
         spawner,
         Layer.succeed(
@@ -1183,11 +1220,8 @@ describe("CloudManagedEndpointRuntime", () => {
                 ? pinnedClient
                 : { status: "missing" as const, version: RelayClient.CLOUDFLARED_VERSION },
             ),
-            install: Effect.sync(() => {
-              installed = true;
-              return pinnedClient;
-            }),
-            installWithProgress: () => Effect.die("unused"),
+            install: installPinned,
+            installWithProgress: () => installPinned,
             pruneManagedVersions: Effect.void,
           }),
         ),
@@ -1241,21 +1275,22 @@ describe("CloudManagedEndpointRuntime", () => {
           return handle;
         }),
       );
+      const installPinned = Deferred.await(releaseInstall).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            installed = true;
+            return pinnedClient;
+          }),
+        ),
+      );
       const runtime = yield* buildCloudManagedEndpointRuntime(
         spawner,
         Layer.succeed(
           RelayClient.RelayClient,
           RelayClient.RelayClient.of({
             resolve: Effect.sync(() => (installed ? pinnedClient : olderClient)),
-            install: Deferred.await(releaseInstall).pipe(
-              Effect.andThen(
-                Effect.sync(() => {
-                  installed = true;
-                  return pinnedClient;
-                }),
-              ),
-            ),
-            installWithProgress: () => Effect.die("unused"),
+            install: installPinned,
+            installWithProgress: () => installPinned,
             pruneManagedVersions: Effect.void,
           }),
         ),

@@ -125,9 +125,15 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
     } satisfies ResolvedTarget;
   }
   // A bare number names a PR in the project's own repository.
+  const projectHost = projectHostAndProvider(project);
+  const onProjectHost =
+    input.host === undefined ||
+    projectHost.host === null ||
+    URL.parse(`https://${input.host}`)?.hostname ===
+      URL.parse(`https://${projectHost.host}`)?.hostname;
   const inputRepository =
     input.repository ??
-    (project?.repositoryIdentity != null
+    (project?.repositoryIdentity != null && onProjectHost
       ? (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined)
       : undefined);
   if (inputRepository === undefined || input.number === undefined) {
@@ -147,7 +153,6 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
           },
           project.repositoryIdentity,
         );
-  const projectHost = projectHostAndProvider(project);
   const host = (own?.host ?? input.host ?? projectHost.host)?.toLowerCase();
   if (host === undefined) {
     return yield* new PullRequestHostRequiredError({});
