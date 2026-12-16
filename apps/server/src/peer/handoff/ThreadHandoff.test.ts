@@ -860,6 +860,7 @@ it.live("a subagent report cut short on the move does not leave a code fence ope
       )!.text;
       // Every opened fence is closed, so the rest of the note does not render as code.
       expect((note.match(/^```/gm) ?? []).length % 2).toBe(0);
+      expect(note).toContain("[Shortened]");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

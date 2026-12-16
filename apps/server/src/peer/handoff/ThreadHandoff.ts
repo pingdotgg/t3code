@@ -129,6 +129,26 @@ const MAX_SUBAGENT_REPORT_CHARS = 8_000;
 const MAX_SUBAGENT_REPORTS_CHARS = 150_000;
 const MAX_SUBAGENT_LISTING_CHARS = 190_000;
 
+/** Markdown cut to about `max` characters at a line break, with a code block it cuts into closed. */
+const shortened = (text: string, max: number) => {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const lineEnd = cut.lastIndexOf("\n");
+  const kept = (lineEnd > max / 2 ? cut.slice(0, lineEnd) : cut).trimEnd();
+  let fence: string | undefined;
+  for (const line of kept.split("\n")) {
+    const marks = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (marks === undefined) continue;
+    const rest = line.trim().slice(marks.length);
+    if (fence === undefined) {
+      if (marks[0] !== "`" || !rest.includes("`")) fence = marks;
+    } else if (marks[0] === fence[0] && marks.length >= fence.length && rest.trim() === "") {
+      fence = undefined;
+    }
+  }
+  return `${kept}${fence === undefined ? "" : `\n${fence}`}\n\n[Shortened]`;
+};
+
 /** A branch name there for a subagent's work, distinct per move and per subagent checkout. */
 const movedBranch = (handoffId: string, index: number, from: string | null) => {
   const slug = (from ?? "")
@@ -400,7 +420,7 @@ const make = Effect.gen(function* () {
           Effect.map((records) => ({
             subagent,
             child: records?.thread,
-            last: records?.messages?.at(-1)?.text.trim().slice(0, MAX_SUBAGENT_REPORT_CHARS),
+            last: records?.messages?.at(-1)?.text.trim(),
           })),
         ),
       { concurrency: 8 },
@@ -435,9 +455,9 @@ const make = Effect.gen(function* () {
         budget > 0
           ? [
               `## ${heading}`,
-              `Task: ${task.slice(0, 2_000)}`,
+              `Task: ${shortened(task, 2_000)}`,
               ...(where === undefined ? [] : [where]),
-              said.slice(0, MAX_SUBAGENT_REPORT_CHARS),
+              shortened(said, MAX_SUBAGENT_REPORT_CHARS),
             ].join("\n\n")
           : [`- ${heading}`, `Task: ${task.slice(0, 100)}`, `Report: ${said.slice(0, 160)}`, where]
               .filter(Boolean)
