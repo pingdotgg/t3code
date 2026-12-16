@@ -10,6 +10,7 @@ import { KeyboardController, useKeyboardState } from "react-native-keyboard-cont
 import { isDuoDevice } from "../lib/device-type";
 import { useMobileNavigationTheme } from "../lib/useMobileNavigationTheme";
 import { useDeviceType, useNativeLayoutMetrics } from "./native-layout-metrics";
+import { NATIVE_LIQUID_GLASS_SUPPORTED } from "./native-glass";
 import { HeaderItemsWidthContext } from "./header-items-width";
 import {
   SearchBar,
@@ -27,6 +28,8 @@ import {
 // UIKit's bar margins, and the width of a glass bar button.
 const BAR_MARGINS = 32;
 const BAR_BUTTON_WIDTH = 44;
+// UIKit adds padding around the shared glass capsule. Leave another 8pt before the title.
+const GLASS_GROUP_CLEARANCE = 32 + 8;
 
 type HeaderItem = NonNullable<NonNullable<StackHeaderConfigProps["ios"]>["leadingItems"]>[number];
 type ToolbarItem =
@@ -287,8 +290,11 @@ export function V5StackHeader(props: {
     return () => cancelAnimationFrame(frame);
   }, [searchOptions?.autoFocus, autofocusRef]);
   const searchButton = !bottomSearch && searchOptions?.placement === "integratedButton";
+  const hasTrailingGroup =
+    searchButton || trailing.some((item) => item.type === "item" && item.id !== "dismiss-keyboard");
   const itemsWidth =
     BAR_MARGINS +
+    (NATIVE_LIQUID_GLASS_SUPPORTED && hasTrailingGroup ? GLASS_GROUP_CLEARANCE : 0) +
     (props.canGoBack && options.headerBackVisible !== false ? BAR_BUTTON_WIDTH : 0) +
     (searchButton ? BAR_BUTTON_WIDTH : 0) +
     [...leading, ...trailing].reduce(
