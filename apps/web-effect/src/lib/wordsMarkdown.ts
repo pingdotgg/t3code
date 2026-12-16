@@ -96,6 +96,7 @@ import { collectFindRuns } from "./findRuns.ts";
 import { drawAlerts } from "./markdown/alerts.ts";
 import { preserveBareAnchorPlaceholders } from "./markdown/bareAnchors.ts";
 import { drawMath } from "./markdown/math.ts";
+import { splitMarkdownBlocks } from "./markdown/streamBlocks.ts";
 import {
   assignHeadingIds,
   githubHeadingSlug,
@@ -326,7 +327,7 @@ const speechMathCache = new Map<string, ReadonlyArray<{ start: number; end: numb
  * Marks each rendered formula with its markdown range, which read aloud tints while it says the
  * formula, as apps/web's wordsHast `data-math-start`. Words' formulas are the only SVGs it draws.
  */
-function tagSpeechMath(node: HTMLElement, markdown: string) {
+function tagSpeechMath(node: HTMLElement, markdown: string, offset = 0) {
   if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(markdown)) return;
   const formulas = [...node.querySelectorAll<SVGElement>("svg")].filter(
     (svg) => !svg.parentElement?.closest("svg"),
@@ -345,8 +346,8 @@ function tagSpeechMath(node: HTMLElement, markdown: string) {
   formulas.forEach((svg, index) => {
     const range = ranges[index];
     if (range === undefined) return;
-    svg.dataset.speechMathStart = String(range.start);
-    svg.dataset.speechMathEnd = String(range.end);
+    svg.dataset.speechMathStart = String(offset + range.start);
+    svg.dataset.speechMathEnd = String(offset + range.end);
   });
 }
 
@@ -1468,6 +1469,8 @@ const MarkdownArgs = {
   mentions: Schema.optional(MarkdownMentions),
   /** A piece of a split file: see `applyFootnoteMode`. */
   footnotes: Schema.optional(FootnoteMode),
+  /** A reply still streaming: its finished blocks stay drawn, as apps/web's ChatMarkdown keeps them. */
+  streaming: Schema.optional(Schema.Boolean),
 };
 
 interface MarkdownInput {
@@ -1490,6 +1493,7 @@ interface MarkdownInput {
   readonly insights?: boolean | undefined;
   readonly mentions?: MarkdownMentions | undefined;
   readonly footnotes?: FootnoteMode | undefined;
+  readonly streaming?: boolean | undefined;
 }
 
 function openThreadLink(event: Event, threadPath: string) {
@@ -1714,26 +1718,114 @@ interface RenderHandlers {
 }
 
 /**
- * Renders the markdown into `node` now, as it's called; the returned Effect highlights the code
- * blocks whose colours weren't cached.
+ * What a streamed reply drew, block by block, and the input it drew them for. A block whose
+ * source still reads the same keeps its nodes, so a selection in it survives the next token.
+ * Blocks are counted, not held: highlighting later swaps a code block's `pre` for its frame.
  */
-function renderMarkdown(
+interface DrawnBlocks {
+  readonly input: MarkdownInput;
+  readonly sources: ReadonlyArray<string>;
+  readonly counts: ReadonlyArray<number>;
+}
+
+// Kept for the element's life, as apps/web keeps a streamed reply's blocks once it finishes.
+const drawnBlocks = new WeakMap<HTMLElement, DrawnBlocks>();
+
+/**
+ * apps/web ChatMarkdown's streaming blocks: a streaming reply draws as `splitMarkdownBlocks`'
+ * pieces, and only the ones that changed draw again. `reuse` false draws every block afresh.
+ */
+function drawMarkdown(
   node: HTMLElement,
   input: MarkdownInput,
-  isStale: () => boolean,
   handlers: RenderHandlers,
-): Effect.Effect<void> {
-  const resolve = messagesFor(input.locale);
-  const blocks = (() => {
+  frame: CodeFrame,
+  reuse: boolean,
+): DrawResult {
+  const previous = drawnBlocks.get(node);
+  if (
+    (input.streaming !== true && previous === undefined) ||
+    input.editableTasks === true ||
+    input.footnotes !== undefined
+  ) {
+    drawnBlocks.delete(node);
+    return drawSource(node, input.markdown, 0, input, handlers, frame);
+  }
+  const sources = splitMarkdownBlocks(input.markdown) ?? [input.markdown];
+  const sameRest =
+    reuse &&
+    previous !== undefined &&
+    sameInput(
+      { ...previous.input, markdown: "" },
+      {
+        ...input,
+        markdown: "",
+      },
+    );
+  let kept = 0;
+  if (sameRest) {
+    while (kept < sources.length && previous.sources[kept] === sources[kept]) kept++;
+  }
+  const counts = sameRest ? previous.counts.slice(0, kept) : [];
+  const keptNodes = counts.reduce((total, count) => total + count, 0);
+  while (node.childNodes.length > keptNodes) node.lastChild?.remove();
+  const result: DrawResult = { blocks: [], pendingTasks: [] };
+  // A kept code block whose highlighter hadn't loaded waits on this draw's highlighting instead.
+  for (const pre of node.querySelectorAll("pre")) {
+    const code = pre.querySelector("code");
+    if (code !== null && pre.closest(".t3-chat-codeblock") === null) {
+      result.blocks.push({ pre, code });
+    }
+  }
+  let offset = sources.slice(0, kept).reduce((length, source) => length + source.length, 0);
+  for (const source of sources.slice(kept)) {
+    const piece = node.ownerDocument.createElement("div");
+    const drawn = drawSource(piece, source, offset, input, handlers, frame);
+    result.blocks.push(...drawn.blocks);
+    counts.push(piece.childNodes.length);
+    node.append(...piece.childNodes);
+    offset += source.length;
+  }
+  drawnBlocks.set(node, { input, sources, counts });
+  return result;
+}
+
+/** Read-aloud's source offsets for a block drawn on its own, moved to where it sits in the message. */
+export function shiftSpeechOffsets(root: ParentNode, offset: number) {
+  for (const element of root.querySelectorAll<HTMLElement>("[data-speech-start]")) {
+    element.dataset.speechStart = String(Number(element.dataset.speechStart) + offset);
+    element.dataset.speechEnd = String(Number(element.dataset.speechEnd) + offset);
+  }
+}
+
+interface DrawResult {
+  readonly blocks: Array<{ readonly pre: HTMLPreElement; readonly code: Element }>;
+  readonly pendingTasks: Array<{ readonly input: HTMLInputElement; readonly offset: number }>;
+}
+
+type CodeFrame = Omit<CodeFrameInput, "lang" | "code">;
+
+/** `markdown`, which starts `offset` into the message, drawn into `node` in place of its children. */
+function drawSource(
+  node: HTMLElement,
+  markdown: string,
+  offset: number,
+  input: MarkdownInput,
+  handlers: RenderHandlers,
+  frame: CodeFrame,
+): DrawResult {
+  const resolve = frame.resolve;
+  {
     // Parsed inert first, so a host path in an image never loads from the app's origin.
     const template = document.createElement("template");
     template.innerHTML = renderWordsHtml(
-      input.markdown,
+      markdown,
       input.editableTasks === true,
       input.userMessage === true,
       true,
       input.insights === true,
     );
+    if (offset > 0) shiftSpeechOffsets(template.content, offset);
     if (input.footnotes) applyFootnoteMode(template.content, input.footnotes);
     drawMath(template.content);
     assignHeadingIds(template.content);
@@ -1742,10 +1834,7 @@ function renderMarkdown(
     drawArtifactTemplates(template.content, resolve, handlers.useTemplates);
     // Ahead of images: a context reference written as an image is a chip, not a picture.
     if (input.userMessage === true || input.lineBreaks === true) {
-      breakSoftLines(
-        template.content,
-        input.userMessage === true || !hasRawHeading(input.markdown),
-      );
+      breakSoftLines(template.content, input.userMessage === true || !hasRawHeading(markdown));
     }
     drawContextChips(template.content, input.contextChips ?? []);
     drawMentionChips(template.content, input.mentions, {
@@ -1763,7 +1852,7 @@ function renderMarkdown(
     );
     node.replaceChildren(template.content);
     autolink(node, absoluteFilePathLinks(input.windowsDrivePaths));
-    if (input.userMessage !== true) tagSpeechMath(node, input.markdown);
+    if (input.userMessage !== true) tagSpeechMath(node, markdown, offset);
     const find = changeRequestReferenceAutolinker(input.changeRequest);
     if (find !== null) autolink(node, find);
     groupChipPunctuation(node);
@@ -1790,7 +1879,6 @@ function renderMarkdown(
       if (pending.length > 0) handlers.onImages?.(pending);
     }
     const blocks: Array<{ readonly pre: HTMLPreElement; readonly code: Element }> = [];
-    const frame = { resolve, onRun: handlers.onRun, isStale };
     for (const pre of node.querySelectorAll("pre")) {
       const code = pre.querySelector("code");
       // In this same task when it can be, so the new markdown never paints unhighlighted.
@@ -1799,7 +1887,28 @@ function renderMarkdown(
       }
     }
     return { blocks, pendingTasks };
-  })();
+  }
+}
+
+/**
+ * Renders the markdown into `node` now, as it's called; the returned Effect highlights the code
+ * blocks whose colours weren't cached. `reuse` false draws a streamed reply's blocks afresh.
+ */
+function renderMarkdown(
+  node: HTMLElement,
+  input: MarkdownInput,
+  isStale: () => boolean,
+  handlers: RenderHandlers,
+  reuse = true,
+): Effect.Effect<void> {
+  const resolve = messagesFor(input.locale);
+  const blocks = drawMarkdown(
+    node,
+    input,
+    handlers,
+    { resolve, onRun: handlers.onRun, isStale },
+    reuse,
+  );
   const enableTasks =
     blocks.pendingTasks.length === 0
       ? Effect.void
@@ -2223,6 +2332,8 @@ const DrawChatMarkdown = Mount.makeStream(
           openFiles: input.actions,
           useTemplates: input.actions,
         },
+        // A theme change recolours every code block, finished ones too.
+        next !== null,
       );
       return () => highlight.pipe(Effect.andThen(showCopied));
     };
@@ -2926,6 +3037,8 @@ export const ChatMarkdown = Html.component({
     mentionKinds: Schema.optional(Schema.Literals(["models", "none"])),
     /** A piece of a split file: see `applyFootnoteMode`. */
     footnotes: Schema.optional(FootnoteMode),
+    /** See `MarkdownArgs.streaming`. */
+    streaming: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
     menu: Schema.NullOr(TableCopy),
@@ -3324,6 +3437,7 @@ export const ChatMarkdown = Html.component({
             ...(mentions ? { mentions } : {}),
             ...(props.footnotes ? { footnotes: props.footnotes } : {}),
             ...(props.mediaSizes ? { mediaSizes: props.mediaSizes } : {}),
+            ...(props.streaming === true ? { streaming: true } : {}),
           }).pipe(
             Mount.map((event) => {
               switch (event._tag) {

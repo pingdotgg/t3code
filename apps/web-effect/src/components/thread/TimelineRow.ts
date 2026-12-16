@@ -676,6 +676,7 @@ function markdown(
     /** apps/web passes a plan card no skills, and a workflow script no thread. */
     readonly mentionKinds?: "models" | "none";
     readonly mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;
+    readonly streaming?: boolean;
   } = {},
 ) {
   // Guests and read-only viewers get the copy items only; nothing reaches the host.
@@ -701,6 +702,7 @@ function markdown(
         : {}),
       ...(options.mentionKinds ? { mentionKinds: options.mentionKinds } : {}),
       ...(options.mediaSizes ? { mediaSizes: options.mediaSizes } : {}),
+      ...(options.streaming === true ? { streaming: true } : {}),
     },
     onEmit: (event) => TimelineRowMessage.EmittedMarkdown({ event }),
   });
@@ -1989,6 +1991,7 @@ function renderAssistantMessage(
             findText: true,
             insights: true,
             ...(row.mediaSizes ? { mediaSizes: row.mediaSizes } : {}),
+            ...(row.streaming ? { streaming: true } : {}),
           }),
         ),
       ),
