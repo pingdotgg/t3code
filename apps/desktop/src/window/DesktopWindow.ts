@@ -436,9 +436,13 @@ export const make = Effect.gen(function* () {
   // Until the probe finishes, Linux close-to-tray keeps the window visible.
   let linuxTrayHostAvailable: boolean | null = environment.platform === "linux" ? null : true;
   if (environment.platform === "linux") {
-    void isLinuxSystemTrayHostAvailable().then((available) => {
-      linuxTrayHostAvailable = available;
-    });
+    void isLinuxSystemTrayHostAvailable()
+      .then((available) => {
+        linuxTrayHostAvailable = available;
+      })
+      .catch(() => {
+        linuxTrayHostAvailable = false;
+      });
   }
   const buildTrayContextMenu = (window: Electron.BrowserWindow) => {
     const show = () => runFork(Effect.ignore(electronWindow.reveal(window)));
@@ -1097,6 +1101,10 @@ export const make = Effect.gen(function* () {
         }),
       );
       if (!shouldHideToTray) return;
+      if (environment.platform === "linux" && linuxTrayHostAvailable === null) {
+        event.preventDefault();
+        return;
+      }
       ensureTray(window, environment.platform === "win32" ? iconPaths.ico : iconPaths.png);
       if (tray === null) return;
       event.preventDefault();

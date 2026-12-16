@@ -13,12 +13,18 @@ function linuxSystemTrayHostIsRegistered(names: ReadonlyArray<string>): boolean 
 
 /** True when the session bus exposes a host that can show StatusNotifier-style tray icons. */
 export async function isLinuxSystemTrayHostAvailable(
-  bus: MessageBus = sessionBus(),
+  bus?: MessageBus,
 ): Promise<boolean> {
-  const ignoreBusError = () => undefined;
-  bus.on("error", ignoreBusError);
+  let activeBus: MessageBus;
   try {
-    const reply = await bus.call(
+    activeBus = bus ?? sessionBus();
+  } catch {
+    return false;
+  }
+  const ignoreBusError = () => undefined;
+  activeBus.on("error", ignoreBusError);
+  try {
+    const reply = await activeBus.call(
       new Message({
         destination: DBUS,
         path: "/org/freedesktop/DBus",
@@ -32,6 +38,6 @@ export async function isLinuxSystemTrayHostAvailable(
   } catch {
     return false;
   } finally {
-    bus.removeListener("error", ignoreBusError);
+    activeBus.removeListener("error", ignoreBusError);
   }
 }
