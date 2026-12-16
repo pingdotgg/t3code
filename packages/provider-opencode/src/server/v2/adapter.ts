@@ -5375,6 +5375,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         .pipe(Effect.asVoid);
     });
 
+    let automationsActive = false;
     const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
       instanceId,
       driver,
@@ -5392,10 +5393,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ? Effect.succeed(false)
             : connection.automations.pipe(
                 Effect.timeout(INVENTORY_TIMEOUT),
-                Effect.map((page) =>
-                  page.data.some((automation) => automation.status === "active"),
-                ),
-                Effect.orElseSucceed(() => false),
+                Effect.map((page) => {
+                  automationsActive = page.data.some(
+                    (automation) => automation.status === "active",
+                  );
+                  return automationsActive;
+                }),
+                // A failed read cannot show that the automations ended.
+                Effect.orElseSucceed(() => automationsActive),
               ),
       ),
       hasPendingBackgroundWorkForThread: (providerThread) =>
