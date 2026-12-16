@@ -1770,11 +1770,6 @@ export function threadRecentUse(thread: Pick<ThreadSearchSubject, "activityAt" |
   return Math.max(thread.activityAt ?? 0, thread.opens?.openedAt ?? 0);
 }
 
-/**
- * How strongly a thread's messages match among matches of one quality: a
- * thread that keeps using the word outweighs a recent passing mention, as
- * hits count for more than recency or use (21 hits about 5.5, one hit 2).
- */
 function messageMatchWeight(hits: number): number {
   return 1 + Math.log2(1 + hits);
 }
@@ -1802,10 +1797,12 @@ export function rankMessageMatches<
       if (!subject) return [];
       // Older servers send no quality; their matches count as words.
       const quality = match.quality ?? 1;
-      const matchTier = isMessagePhraseMatch(quality) ? 2 : quality >= MESSAGE_PREFIX ? 1 : 0;
       if (options?.withoutTitleMatches) {
         const titleMatch = scoreThreadSearch(normalizedQuery, subject, now, { picks: false });
-        if (titleMatch !== null && (matchTier < 2 || isWholeNameMatch(titleMatch.quality)))
+        if (
+          titleMatch !== null &&
+          (!isMessagePhraseMatch(quality) || isWholeNameMatch(titleMatch.quality))
+        )
           return [];
       }
       const sourceBoost = match.source === "user" ? USER_MESSAGE_SOURCE_BOOST : 1;
@@ -1813,7 +1810,6 @@ export function rankMessageMatches<
         {
           match,
           quality,
-          matchTier,
           pickedAt:
             options?.picks === false ? 0 : (activePick(subject, normalizedQuery, now)?.at ?? 0),
           score: messageMatchWeight(match.hits ?? 1) * threadUsageBoost(subject, now) * sourceBoost,
@@ -1822,11 +1818,10 @@ export function rankMessageMatches<
     })
     .sort(
       (left, right) =>
-        right.matchTier - left.matchTier ||
-        right.pickedAt - left.pickedAt ||
         right.quality - left.quality ||
-        right.score - left.score ||
-        (right.match.messageCreatedAt ?? "").localeCompare(left.match.messageCreatedAt ?? ""),
+        (right.match.messageCreatedAt ?? "").localeCompare(left.match.messageCreatedAt ?? "") ||
+        right.pickedAt - left.pickedAt ||
+        right.score - left.score,
     )
     .map(({ match }) => match);
 }

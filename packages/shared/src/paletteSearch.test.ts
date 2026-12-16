@@ -596,7 +596,7 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
 });
 
 describe("rankMessageMatches", () => {
-  it("merges environments by word match, then picks, then quality and use", () => {
+  it("merges environments by match quality and message time before picks and use", () => {
     const subjects = new Map([
       ["a-word", thread("A word")],
       ["a-word-2", thread("A word too")],
@@ -609,19 +609,20 @@ describe("rankMessageMatches", () => {
         }),
       ],
     ]);
-    // Environment A sent two whole words, environment B a prefix and two more.
+    const latest = "2026-10-23T00:00:00.000Z";
+    const older = "2026-10-22T00:00:00.000Z";
     const matches = [
-      { key: "a-word", quality: 1 },
-      { key: "a-word-2", quality: 1 },
-      { key: "b-prefix", quality: 0.8 },
-      { key: "b-recent", quality: 1 },
-      { key: "b-picked", quality: 0.8 },
+      { key: "a-word", quality: 1, messageCreatedAt: older },
+      { key: "a-word-2", quality: 1, messageCreatedAt: latest },
+      { key: "b-prefix", quality: 0.8, messageCreatedAt: latest },
+      { key: "b-recent", quality: 1, messageCreatedAt: older },
+      { key: "b-picked", quality: 1, messageCreatedAt: older },
     ];
     expect(
       rankMessageMatches(matches, (match) => subjects.get(match.key), "needle", NOW).map(
         (match) => match.key,
       ),
-    ).toEqual(["b-picked", "b-recent", "a-word", "a-word-2", "b-prefix"]);
+    ).toEqual(["a-word-2", "b-picked", "b-recent", "a-word", "b-prefix"]);
     // A palette lists title matches above, so they use up no message rows.
     const titled = new Map([...subjects, ["c-titled", thread("Needle cleanup")]]);
     expect(
@@ -635,7 +636,7 @@ describe("rankMessageMatches", () => {
     ).not.toContain("c-titled");
   });
 
-  it("ranks user-authored message matches ahead of verbose assistant mentions", () => {
+  it("favors user-authored matches over verbose assistant mentions when dates are missing", () => {
     const subjects = new Map([
       ["user-asked", thread("Search notes", { activityAt: NOW - DAY })],
       ["agent-chatty", thread("Codebase tour", { activityAt: NOW - DAY })],
