@@ -576,6 +576,21 @@ export const ProjectEnsureScratchResult = Schema.Struct({
 });
 export type ProjectEnsureScratchResult = typeof ProjectEnsureScratchResult.Type;
 
+export const PROJECT_GRAPHIFY_QUERY_MAX_LENGTH = 500;
+
+export const ProjectGraphifyQueryInput = Schema.Struct({
+  projectId: ProjectId,
+  query: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_GRAPHIFY_QUERY_MAX_LENGTH)),
+});
+export type ProjectGraphifyQueryInput = typeof ProjectGraphifyQueryInput.Type;
+
+export const ProjectGraphifyQueryResult = Schema.Struct({
+  status: Schema.Literals(["ok", "missingGraph", "missingGraphify"]),
+  output: Schema.String,
+  truncated: Schema.Boolean,
+});
+export type ProjectGraphifyQueryResult = typeof ProjectGraphifyQueryResult.Type;
+
 export const ProjectCreateNewInput = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
 });

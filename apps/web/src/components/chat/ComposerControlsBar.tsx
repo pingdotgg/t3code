@@ -5,6 +5,7 @@ import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
+import { ComposerGraphifyButton } from "./ComposerGraphifyButton";
 import { ComposerCheapModelChip } from "./ComposerCheapModelChip";
 import { findCheapModelSuggestion } from "./cheapModelSuggestion";
 import { ComposerContextChip, type ComposerContextUsage } from "./ComposerContextChip";
@@ -17,6 +18,7 @@ import {
 import {
   type EnvironmentId,
   type ModelSelection,
+  type ProjectId,
   type ProviderDriverKind,
   type ProviderInstanceId,
   type RuntimeMode,
@@ -62,6 +64,8 @@ export function ComposerControlsBar(props: {
   permissionsShownInStrip: boolean;
   contextUsage: ComposerContextUsage | null;
   prompt: string;
+  projectId: ProjectId | null;
+  onInsertText: (text: string) => void;
   hasAttachments: boolean;
   providerStatuses: ReadonlyArray<ServerProvider>;
   compatibleRuntimeMode: RuntimeMode;
@@ -288,6 +292,15 @@ export function ComposerControlsBar(props: {
       {composerModelPicker}
       {props.contextUsage ? (
         <ComposerContextChip usage={props.contextUsage} size={controlSize} />
+      ) : null}
+      {props.projectId ? (
+        <ComposerGraphifyButton
+          environmentId={environmentId}
+          projectId={props.projectId}
+          prompt={props.prompt}
+          size={controlSize}
+          onInsertText={props.onInsertText}
+        />
       ) : null}
       {cheapModelSuggestion ? (
         <ComposerCheapModelChip

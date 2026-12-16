@@ -3296,6 +3296,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         permissionsShownInStrip={props.permissionsShownInStrip}
         contextUsage={props.contextUsage}
         prompt={prompt}
+        projectId={activeProjectId}
+        onInsertText={(text) =>
+          insertComposerTextAtEndStable(text, { ensureLeadingBoundary: true })
+        }
         hasAttachments={composerImages.length + composerFiles.length > 0}
         providerStatuses={providerStatuses}
         composerControlsHidden={composerMenusClosed}
