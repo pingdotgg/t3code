@@ -11,7 +11,12 @@ import { t3Platform } from "../../platform/native.ts";
 import { addSharedAttachmentFiles } from "../../state/composerAttachments.ts";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
-import { beginNewChat, newChatDraftAtom } from "../../state/newChat.ts";
+import {
+  beginNewChat,
+  isNewChatSubmitting,
+  newChatDraftAtom,
+  updateNewChat,
+} from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { chooseOption, showAlert } from "../../ui/uikit.ts";
@@ -35,18 +40,21 @@ let waitingForTarget: ParsedIncomingShare | null = null;
 function resolveNewChatEnvironmentId(): EnvironmentId | null {
   const draft = appAtomRegistry.get(newChatDraftAtom);
   if (draft?.environmentId) return draft.environmentId;
-  const firstProject = appAtomRegistry.get(environmentProjects.projectsAtom)[0];
-  if (firstProject) return firstProject.environmentId;
   const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
-  const firstEntry = catalog.entries.values().next().value;
-  return firstEntry?.target.environmentId ?? null;
+  const firstProject = appAtomRegistry
+    .get(environmentProjects.projectsAtom)
+    .find((project) => catalog.entries.get(project.environmentId)?.enabled);
+  if (firstProject) return firstProject.environmentId;
+  for (const [id, entry] of catalog.entries) {
+    if (entry.enabled) return id;
+  }
+  return null;
 }
 
 async function applyShareToTarget(
   share: ParsedIncomingShare,
   target: ScopedThreadRef,
 ): Promise<void> {
-  await waitForComposerDraftsLoaded().catch(() => undefined);
   const key = `${target.environmentId}:${target.threadId}`;
   // The user did not include this share when they pressed Send. Keep it with the transcript for review.
   globalVoiceSession.cancelPendingSend(key);
@@ -85,7 +93,7 @@ async function presentShare(share: ParsedIncomingShare): Promise<boolean> {
   }
 
   let draft = appAtomRegistry.get(newChatDraftAtom);
-  if (activeRoute.name !== "NewChat" || draft === null) {
+  if (activeRoute.name !== "NewChat" || draft === null || isNewChatSubmitting(draft.threadId)) {
     beginNewChat();
     draft = appAtomRegistry.get(newChatDraftAtom);
   }
@@ -95,6 +103,7 @@ async function presentShare(share: ParsedIncomingShare): Promise<boolean> {
     return false;
   }
 
+  if (draft.environmentId === null) updateNewChat({ environmentId });
   openNewChatWithDraft();
   await applyShareToTarget(share, { environmentId, threadId: draft.threadId });
   return true;
@@ -115,6 +124,8 @@ async function ingestOnce(): Promise<void> {
 
   const parsed = parseIncomingSharePayloads(payloads);
   if (parsed !== null && parsed.fingerprint !== pendingClearFingerprint) {
+    // Leave the native payload intact for the next activation if we can't merge it safely.
+    if (!(await waitForComposerDraftsLoaded())) return;
     const applied = await presentShare(parsed);
     if (!applied && resolveNewChatEnvironmentId() === null) {
       waitingForTarget = parsed;

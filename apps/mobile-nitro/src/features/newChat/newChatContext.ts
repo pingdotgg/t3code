@@ -14,7 +14,12 @@ import { useMemo } from "react";
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
-import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
+import {
+  defaultWorkspaceMode,
+  type NewChatDraft,
+  projectSettingsOf,
+  resolveNewChatProject,
+} from "../../state/newChat.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -108,10 +113,9 @@ export function useNewChatContext(draft: NewChatDraft) {
     return entry !== undefined ? [entry] : [];
   });
   const target =
-    (draft.environmentId !== null ? targetById.get(draft.environmentId) : undefined) ??
-    defaultTargets.find((entry) => entry.connected) ??
-    defaultTargets[0] ??
-    null;
+    draft.environmentId === null
+      ? (defaultTargets.find((entry) => entry.connected) ?? defaultTargets[0] ?? null)
+      : (targetById.get(draft.environmentId) ?? null);
   const environmentId = target?.environmentId ?? null;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const environmentAllProjects = allProjects.filter(
@@ -126,11 +130,7 @@ export function useNewChatContext(draft: NewChatDraft) {
     : projects.length === 1
       ? (projects[0] ?? null)
       : null;
-  const explicitProject =
-    draft.projectId === null
-      ? null
-      : (environmentAllProjects.find((entry) => entry.id === draft.projectId) ?? null);
-  const project = explicitProject ?? fallbackProject;
+  const project = resolveNewChatProject(draft.projectId, environmentAllProjects, fallbackProject);
   const isScratchDraft =
     project !== null && isScratchProject(project, config?.scratchWorkspaceRoot);
   // The project's name as the thread list groups it (its repository), like apps/mobile's heading.

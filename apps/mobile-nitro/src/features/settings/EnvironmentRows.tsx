@@ -36,6 +36,7 @@ import {
   environmentPresentations,
   updateBearerConnection,
 } from "../../state/environments.ts";
+import { discardEnvironmentNewChats, startNewChatDrafts } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -141,8 +142,14 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
     );
   }
   if (choice !== removeIndex) return false;
+  if (!(await startNewChatDrafts())) {
+    void showAlert(name, mNow(msg("Saved drafts could not be loaded. Try again.")));
+    return false;
+  }
   const result = await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
-  return result._tag === "Success";
+  if (result._tag !== "Success") return false;
+  discardEnvironmentNewChats(environmentId);
+  return true;
 }
 
 /** apps/mobile's ConnectionDiagnosisDetails: the hops, what to try, the facts and copy. */

@@ -1,16 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import {
-  holdQueuedChat,
+  discardNewChatDraft,
+  openSavedNewChatDraft,
   type PendingTask,
-  removeQueuedChat,
-  retryQueuedChat,
-} from "../../state/threadOutbox.ts";
+} from "../../state/newChat.ts";
+import { holdQueuedChat, removeQueuedChat, retryQueuedChat } from "../../state/threadOutbox.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -21,11 +23,22 @@ import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ENVIRONMENT_MACHINE_SYMBOLS, themeRowStyles } from "./ThreadListRow.tsx";
 
+const NO_PROJECT = Atom.make(null);
 const TITLE_LINE_HEIGHT = 23;
 const PROJECT_ICON_SIZE = 20;
 
 /** apps/mobile's confirmation before a pending task leaves the outbox; delivery waits meanwhile. */
 async function confirmDelete(task: PendingTask): Promise<boolean> {
+  if (task.kind === "draft") {
+    const confirmed = await confirmAlert({
+      title: mNow(msg("Discard draft?")),
+      message: mNow(msg`“${{ title: task.title }}” will be removed.`),
+      confirmTitle: mNow(msg({ context: "verb, discards a draft" })`Discard`),
+      destructive: true,
+    });
+    if (confirmed) discardNewChatDraft(task.draft);
+    return confirmed;
+  }
   const release = holdQueuedChat(task.messageId);
   try {
     const confirmed = await confirmAlert({
@@ -46,6 +59,11 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
 }
 
 async function openTask(task: PendingTask, environmentLabel: string | null) {
+  if (task.kind === "draft") {
+    openSavedNewChatDraft(task.draft);
+    openNewChatWithDraft();
+    return;
+  }
   if (task.failure !== undefined) {
     const index = await showAlert(mNow(msg("Could not start thread")), task.failure, [
       { title: mNow(msg("Cancel")), style: "cancel" },
@@ -106,12 +124,10 @@ function UnsentDivider(props: { readonly sidebarPane: boolean }) {
   );
 }
 
-/**
- * apps/mobile's ThreadListPendingRow: a new thread still in the outbox, which sends when its
- * environment reconnects, or one the server refused, which waits for Retry or Delete.
- */
+/** apps/mobile's ThreadListPendingRow: a draft or a new thread still in the outbox. */
 export function PendingTaskRow(props: {
   readonly task: PendingTask;
+  readonly selected: boolean;
   readonly showDivider: boolean;
   readonly environmentLabel: string | null;
   readonly machine: EnvironmentMachineKind | undefined;
@@ -125,31 +141,47 @@ export function PendingTaskRow(props: {
   const { task } = props;
   const sidebarPane = props.sidebarPane === true;
   const rowStyles = themeRowStyles(theme);
-  const tone = sidebarPane ? rowStyles.sidebarTone : rowStyles.screenTone;
+  const tone = !sidebarPane
+    ? rowStyles.screenTone
+    : props.selected
+      ? rowStyles.sidebarSelectedTone
+      : rowStyles.sidebarTone;
+  const sidebarBg = props.selected ? rowStyles.sidebarSelectedBg : rowStyles.sidebarBg;
+  const screenBg = props.selected ? rowStyles.selectedBg : rowStyles.screenBg;
   const project = useAtomValue(
-    environmentProjects.projectAtom({
-      environmentId: task.environmentId,
-      projectId: task.projectId,
-    }),
+    task.projectId === null
+      ? NO_PROJECT
+      : environmentProjects.projectAtom({
+          environmentId: task.environmentId,
+          projectId: task.projectId,
+        }),
   );
-  const failed = task.failure !== undefined;
+  const isDraft = task.kind === "draft";
+  const failure = isDraft ? undefined : task.failure;
+  const failed = failure !== undefined;
+  const actionLabel = isDraft
+    ? m(msg({ context: "verb, thread action" })`Discard`)
+    : m(msg({ context: "verb, thread action" })`Delete`);
+  const statusColor = tone.status ?? (isDraft ? theme.warningForeground : theme.danger);
   const menu: MenuEntry[] = [
     ...(failed ? [{ id: "retry", title: m(msg("Retry")), systemImage: "arrow.clockwise" }] : []),
     {
       id: "delete",
-      title: m(msg({ context: "verb, thread action" })`Delete`),
+      title: actionLabel,
       systemImage: "trash",
       destructive: true,
     },
   ];
   const handleAction = (id: string): Promise<boolean> =>
-    id === "retry" ? retryQueuedChat(task.messageId).then(() => true) : confirmDelete(task);
+    id === "retry" && !isDraft
+      ? retryQueuedChat(task.messageId).then(() => true)
+      : confirmDelete(task);
 
   const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (
     <Pressable
       onPress={() => void openTask(task, props.environmentLabel)}
-      style={sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
+      style={sidebarPane ? sidebarBg : screenBg}
     >
       <View
         layout={{
@@ -185,7 +217,7 @@ export function PendingTaskRow(props: {
           >
             {task.title}
           </Text>
-          {failed ? (
+          {isDraft || failed ? (
             <View
               layout={{
                 flexDirection: "row",
@@ -194,21 +226,29 @@ export function PendingTaskRow(props: {
                 minHeight: TITLE_LINE_HEIGHT,
               }}
             >
-              <Icon name="exclamationmark.circle.fill" size={13} color={theme.danger} />
-              <Text fontSize={13} fontWeight="bold" color={theme.danger}>
-                {m(msg({ context: "thread status" })`Failed`)}
+              <Icon
+                name={isDraft ? "square.and.pencil" : "exclamationmark.circle.fill"}
+                size={13}
+                color={statusColor}
+              />
+              <Text fontSize={13} fontWeight="bold" color={statusColor}>
+                {isDraft
+                  ? m(msg({ context: "thread status" })`Draft`)
+                  : m(msg({ context: "thread status" })`Failed`)}
               </Text>
             </View>
           ) : null}
         </View>
-        <Text
-          fontSize={13}
-          color={failed ? theme.danger : tone.tertiary}
-          numberOfLines={failed ? 2 : 1}
-          layout={{ marginTop: 4, marginLeft: titleInset }}
-        >
-          {task.failure ?? m(msg("Sends on reconnect"))}
-        </Text>
+        {isDraft ? null : (
+          <Text
+            fontSize={13}
+            color={failed ? theme.danger : tone.tertiary}
+            numberOfLines={failed ? 2 : 1}
+            layout={{ marginTop: 4, marginLeft: titleInset }}
+          >
+            {failure ?? m(msg("Sends on reconnect"))}
+          </Text>
+        )}
         {task.branch !== null || props.environmentLabel !== null ? (
           <View
             layout={{
@@ -248,13 +288,15 @@ export function PendingTaskRow(props: {
         actions={[
           {
             id: "delete",
-            title: m(msg({ context: "verb, thread action" })`Delete`),
-            accessibilityLabel: m(msg`Delete ${{ title: task.title }}`),
+            title: actionLabel,
+            accessibilityLabel: isDraft
+              ? m(msg`Discard ${{ title: task.title }}`)
+              : m(msg`Delete ${{ title: task.title }}`),
             systemImage: "trash",
             tone: "danger",
           },
         ]}
-        resetKey={`${task.key}:${task.failure ?? ""}`}
+        resetKey={`${task.key}:${failure ?? ""}`}
         background={sidebarPane ? theme.drawer : theme.screen}
         {...(sidebarPane
           ? { layout: { marginLeft: 8, marginRight: 8 }, style: rowStyles.sidebarSwipe }

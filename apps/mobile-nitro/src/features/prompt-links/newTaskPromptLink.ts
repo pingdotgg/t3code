@@ -192,9 +192,7 @@ async function findServerPullRequestThread(
 }
 
 async function openProjectDraft(project: EnvironmentProject, request: LinkedDraftRequest) {
-  try {
-    await waitForComposerDraftsLoaded();
-  } catch {
+  if (!(await waitForComposerDraftsLoaded())) {
     alert(
       m(msg("Could not open link")),
       m(msg("Drafts could not be loaded, so the prompt was not added.")),

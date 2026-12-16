@@ -1128,6 +1128,20 @@ export const Composer = memo(function Composer(props: {
       if (failure !== null) setError(failure);
       return;
     }
+    const context: OrchestrationMessageContext | undefined =
+      records.length > 0 ? { version: 1, records } : undefined;
+    if (props.onSend) {
+      // Keep the draft and its uploads until the outbox takes ownership.
+      setHandingOff(true);
+      const failure = await props
+        .onSend(text, sending, context)
+        .catch((error: unknown) => (error instanceof Error ? error.message : String(error)));
+      if (failure !== null) {
+        setHandingOff(false);
+        setError(failure);
+      }
+      return;
+    }
     const release = takeDraftAttachments(draftKey, environmentId, sending);
     const settle = (failure: string | null) => {
       release();
@@ -1139,29 +1153,6 @@ export const Composer = memo(function Composer(props: {
       restoreDraft(text, records);
       restoreDraftAttachments(draftKey, environmentId, sending);
     };
-    const context: OrchestrationMessageContext | undefined =
-      records.length > 0 ? { version: 1, records } : undefined;
-    if (props.onSend) {
-      // The text stays until the receiver leaves this screen; the thread's composer reads the
-      // stored draft, so only that clears. Held until it answers, so a running upload finishes.
-      clearComposerDraft(draftKey);
-      setHandingOff(true);
-      const failure = await props.onSend(text, sending, context).catch((error: unknown) => {
-        // A failed save may follow the chat's queueing, so the text is not restored as a draft.
-        setHandingOff(false);
-        release();
-        setError(error instanceof Error ? error.message : String(error));
-        return undefined;
-      });
-      if (failure === undefined) return;
-      if (failure === null) {
-        release();
-        return;
-      }
-      setHandingOff(false);
-      settle(failure);
-      return;
-    }
     clearDraft();
     editor.current?.blur();
     if (sideChat) {

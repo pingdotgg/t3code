@@ -8,6 +8,7 @@ import { collectComposerContextReferences } from "@t3tools/shared/composerContex
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
+import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { t3Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
 
@@ -51,14 +52,19 @@ const state = Atom.make<{
   readonly ready: boolean;
 }>({ drafts: {}, ready: false }).pipe(Atom.keepAlive, Atom.withLabel("nitro:composer-drafts"));
 
-let loading: Promise<void> | undefined;
-let writes: Promise<void> = Promise.resolve();
-let timer: ReturnType<typeof setTimeout> | undefined;
+export const composerDraftAtom = Atom.family((key: string) =>
+  Atom.map(state, ({ drafts }) => drafts[key] ?? EMPTY_DRAFT),
+);
+export const composerDraftHasContentAtom = Atom.family((key: string) =>
+  Atom.map(composerDraftAtom(key), (draft) => !isEmptyDraft(draft)),
+);
 
-function load() {
+let loading: Promise<boolean> | undefined;
+
+/** A failed read leaves both draft files untouched until a later attempt succeeds. */
+export function waitForComposerDraftsLoaded() {
   loading ??= t3Platform()
     .readCacheFile(DRAFTS_FILE)
-    .catch(() => undefined)
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const saved: Record<string, ComposerDraft> = {};
@@ -80,43 +86,61 @@ function load() {
         if (isEmptyDraft(drafts[threadKey])) drafts[threadKey] = draft;
       }
       appAtomRegistry.set(state, { drafts, ready: true });
+      return true;
+    })
+    .catch(() => {
+      loading = undefined;
+      return false;
     });
   return loading;
 }
 
-function scheduleSave() {
-  clearTimeout(timer);
-  timer = setTimeout(() => {
-    // After the read, so a save never drops drafts the file holds.
-    writes = writes
-      .then(load)
-      .then(() => {
-        const drafts = Object.fromEntries(
-          Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
-            isEmptyDraft(draft)
-              ? []
-              : [
-                  [
-                    key,
-                    {
-                      text: draft.text,
-                      ...(draft.records.length > 0
-                        ? { context: { version: 1 as const, records: draft.records } }
-                        : {}),
-                    },
-                  ] as const,
-                ],
-          ),
-        );
-        return t3Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
-      })
-      // A failed write leaves the draft in memory; the next edit writes again.
-      .catch(() => undefined);
-  }, SAVE_DELAY_MS);
+/** Serialize writes and flush a pending edit before the OS suspends JS timers. */
+export function makeDraftSaver(save: () => Promise<void>) {
+  let writes = Promise.resolve();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribe: (() => void) | undefined;
+  function flush() {
+    clearTimeout(timer);
+    unsubscribe?.();
+    unsubscribe = undefined;
+    // A failed write leaves the draft in memory; the next edit writes again.
+    writes = writes.then(save).catch(() => undefined);
+    return writes;
+  }
+  return () => {
+    clearTimeout(timer);
+    timer = setTimeout(flush, SAVE_DELAY_MS);
+    unsubscribe ??= onAppStateChange((state) => {
+      if (state !== "active") return flush();
+    });
+  };
 }
 
+const scheduleSave = makeDraftSaver(async () => {
+  if (!(await waitForComposerDraftsLoaded())) return;
+  const drafts = Object.fromEntries(
+    Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
+      isEmptyDraft(draft)
+        ? []
+        : [
+            [
+              key,
+              {
+                text: draft.text,
+                ...(draft.records.length > 0
+                  ? { context: { version: 1 as const, records: draft.records } }
+                  : {}),
+              },
+            ] as const,
+          ],
+    ),
+  );
+  return t3Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
+});
+
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
-  void load();
+  void waitForComposerDraftsLoaded();
   const current = appAtomRegistry.get(state);
   appAtomRegistry.set(state, {
     ...current,
@@ -129,14 +153,9 @@ export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
 }
 
-/** Resolves once the saved drafts file has been read into memory. */
-export function waitForComposerDraftsLoaded(): Promise<void> {
-  return load();
-}
-
 /** Whether the saved drafts have been read, so a composer that mounted earlier can take its own. */
 export function useComposerDraftsReady(): boolean {
-  void load();
+  void waitForComposerDraftsLoaded();
   return useAtomValue(state, (value) => value.ready);
 }
 

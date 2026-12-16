@@ -17,7 +17,6 @@ import {
   MessageId,
   ModelSelection,
   OrchestrationMessageContext,
-  PastedTextAttachmentSource,
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -32,7 +31,11 @@ import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
-import { discardAttachmentFiles, uploadAttachmentsForSend } from "./composerAttachments.ts";
+import {
+  DraftAttachment,
+  discardAttachmentFiles,
+  uploadAttachmentsForSend,
+} from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -54,26 +57,13 @@ import { gitEnvironment } from "./vcs.ts";
  */
 const OUTBOX_FILE = "thread-outbox.json";
 
-const QueuedAttachment = Schema.Struct({
-  id: Schema.String,
-  kind: Schema.Literals(["image", "video", "file"]),
-  path: Schema.String,
-  name: Schema.String,
-  mimeType: Schema.String,
-  sizeBytes: Schema.Number,
-  width: Schema.Number,
-  height: Schema.Number,
-  thumbnailPath: Schema.String,
-  source: Schema.optional(PastedTextAttachmentSource),
-});
-
 const QueuedNewChat = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
   messageId: MessageId,
   commandId: CommandId,
   text: Schema.String,
-  attachments: Schema.Array(QueuedAttachment),
+  attachments: Schema.Array(DraftAttachment),
   title: Schema.String,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
@@ -158,17 +148,6 @@ export const launchingChatsAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
 
-export type PendingTask = QueuedNewChat & { readonly key: string };
-
-/** apps/mobile's "Unsent" rows: queued chats not being sent, newest first. */
-export const pendingTasksAtom = Atom.make((get): ReadonlyArray<PendingTask> => {
-  const sending = new Set(get(launchingChatsAtom).map((chat) => chat.messageId));
-  return get(threadOutboxAtom)
-    .filter((chat) => !sending.has(chat.messageId))
-    .map((chat) => ({ ...chat, key: `pending-task:${chat.messageId}` }))
-    .toSorted((left, right) => right.createdAt.localeCompare(left.createdAt));
-}).pipe(Atom.withLabel("nitro:thread-outbox:pending-tasks"));
-
 /** The list's threads, with chats the outbox is sending placed as working, as apps/mobile does. */
 export function withLaunchingThreads(
   threads: ReadonlyArray<EnvironmentThreadShell>,
@@ -203,6 +182,43 @@ export function withLaunchingThreads(
 }
 
 let writes: Promise<void> = Promise.resolve();
+const restoredThreadIds = new Set<ThreadId>();
+const deliveredThreadIds = new Set<ThreadId>();
+const settledThreadIds = new Set<ThreadId>();
+const persistedThreadIds = new Set<ThreadId>();
+const settledListeners = new Set<(threadId: ThreadId) => void>();
+const persistedListeners = new Set<(threadIds: ReadonlySet<ThreadId>) => void>();
+
+function notifySettled(threadId: ThreadId) {
+  for (const listener of settledListeners) listener(threadId);
+}
+
+function notifyPersisted(threadIds: ReadonlySet<ThreadId>) {
+  for (const listener of persistedListeners) listener(threadIds);
+}
+
+/** Subscribes to outbox threads finishing delivery or being removed. */
+export function onOutboxThreadSettled(listener: (threadId: ThreadId) => void): () => void {
+  settledListeners.add(listener);
+  return () => settledListeners.delete(listener);
+}
+
+/** Subscribes to outbox thread IDs once `thread-outbox.json` persists them to disk. */
+export function onOutboxThreadsPersisted(
+  listener: (threadIds: ReadonlySet<ThreadId>) => void,
+): () => void {
+  persistedListeners.add(listener);
+  return () => persistedListeners.delete(listener);
+}
+
+/** Whether `threadId` is owned by the saved outbox or already finished/removed. */
+export function hasDurableOutboxThread(threadId: ThreadId): boolean {
+  return (
+    restoredThreadIds.has(threadId) ||
+    persistedThreadIds.has(threadId) ||
+    settledThreadIds.has(threadId)
+  );
+}
 
 /** A chat's thread key; passing the chat itself would key by its project. */
 const chatThreadKey = (chat: Pick<QueuedNewChat, "environmentId" | "threadId">) =>
@@ -216,9 +232,14 @@ function publishOutbox(chats: ReadonlyArray<QueuedNewChat>) {
 
 function setOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
   publishOutbox(chats);
+  const ids = new Set(chats.map((chat) => chat.threadId));
   writes = writes
     .catch(() => undefined)
-    .then(() => t3Platform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats })));
+    .then(async () => {
+      await t3Platform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats }));
+      for (const id of ids) persistedThreadIds.add(id);
+      if (ids.size > 0) notifyPersisted(ids);
+    });
   return writes;
 }
 
@@ -301,6 +322,9 @@ function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] =
     pruneDelivered,
   );
   pruneDelivered();
+  deliveredThreadIds.add(chat.threadId);
+  settledThreadIds.add(chat.threadId);
+  notifySettled(chat.threadId);
   return replaceChat(chat.messageId, () => null);
 }
 
@@ -476,6 +500,10 @@ export function startThreadOutbox(): Promise<boolean> {
         const saved = raw === undefined ? Option.none() : decodeFile(raw);
         // One unreadable chat drops only itself.
         const chats = Option.isSome(saved) ? saved.value.chats.filter(isQueuedNewChat) : [];
+        for (const chat of chats) {
+          restoredThreadIds.add(chat.threadId);
+          persistedThreadIds.add(chat.threadId);
+        }
         if (chats.length > 0) {
           const outbox = readOutbox();
           const ids = new Set(outbox.map((chat) => chat.messageId));
@@ -499,13 +527,32 @@ export function startThreadOutbox(): Promise<boolean> {
  * ready, so it lists as Unsent rather than starting now. Null when the saved outbox could not be
  * read: nothing was queued, so the caller keeps the draft.
  */
-export async function enqueueNewChat(
-  chat: QueuedNewChat,
-): Promise<{ readonly queued: boolean } | null> {
+export async function enqueueNewChat(chat: QueuedNewChat): Promise<{
+  readonly queued: boolean;
+  readonly saved: boolean;
+  readonly delivered: boolean;
+  readonly removed: boolean;
+} | null> {
   if (!(await startThreadOutbox())) return null;
   const queued = !readEnvironmentReady(chat.environmentId);
-  await setOutbox([...readOutbox(), chat]);
-  return { queued };
+  try {
+    await setOutbox([...readOutbox(), chat]);
+    const delivered = deliveredThreadIds.has(chat.threadId);
+    return {
+      queued: queued && !delivered,
+      saved: true,
+      delivered,
+      removed: settledThreadIds.has(chat.threadId) && !delivered,
+    };
+  } catch {
+    const delivered = deliveredThreadIds.has(chat.threadId);
+    return {
+      queued,
+      saved: persistedThreadIds.has(chat.threadId),
+      delivered,
+      removed: settledThreadIds.has(chat.threadId) && !delivered,
+    };
+  }
 }
 
 /** Sends a refused chat again. */
@@ -526,6 +573,8 @@ export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
   const chat = readOutbox().find((entry) => entry.messageId === messageId);
   if (chat === undefined) return true;
   attempts.delete(messageId);
+  settledThreadIds.add(chat.threadId);
+  notifySettled(chat.threadId);
   await replaceChat(messageId, () => null);
   discardAttachmentFiles(chat.attachments);
   return true;

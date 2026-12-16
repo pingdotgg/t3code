@@ -154,7 +154,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   // The model chip and picker read the draft's project for its default model.
   useEffect(() => {
     if (draft.projectId === null && fallbackProject !== null) {
-      updateNewChat({ projectId: fallbackProject.id });
+      updateNewChat({
+        environmentId: fallbackProject.environmentId,
+        projectId: fallbackProject.id,
+      });
     }
   }, [draft.projectId, fallbackProject]);
 
@@ -185,7 +188,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     workspaceMode,
     baseBranch,
   };
-  const threadRef = environmentId === null ? null : { environmentId, threadId: draft.threadId };
+  const threadRef =
+    environmentId === null || draft.environmentId !== environmentId
+      ? null
+      : { environmentId, threadId: draft.threadId };
 
   const addProject = () => {
     dismissKeyboard();
@@ -248,33 +254,39 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
       return m(msg("Still reading the project's branches."));
     setSubmitting(true);
-    const result = await startNewChat({
-      draft: effective,
-      text,
-      attachments,
-      mentions,
-      currentBranch,
-      isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
-      tracksGitRepositories: context.tracksGitRepositories,
-    });
-    if (result.failure !== null) {
-      setSubmitting(false);
-      return result.failure;
-    }
-    if (result.queued || environmentId === null) {
-      navigation.goBack();
-    } else {
-      // The stack holds the replace while the draft's editor keeps the keyboard up.
-      dismissKeyboard();
-      navigation.replace("Thread", {
-        environmentId,
-        threadId: draft.threadId,
-        title: text.split("\n")[0]!.slice(0, 60) || mNow(msg("New thread")),
-        subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
+    let leaving = false;
+    try {
+      const result = await startNewChat({
+        draft: effective,
+        text,
+        attachments,
+        mentions,
+        currentBranch,
+        isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
+        tracksGitRepositories: context.tracksGitRepositories,
       });
+      if (result.failure !== null) {
+        if (result.queued) alert(result.failure, "");
+        return result.failure;
+      }
+      if (result.queued || environmentId === null) {
+        navigation.goBack();
+      } else {
+        // The stack holds the replace while the draft's editor keeps the keyboard up.
+        dismissKeyboard();
+        navigation.replace("Thread", {
+          environmentId,
+          threadId: draft.threadId,
+          title: text.split("\n")[0]!.slice(0, 60) || mNow(msg("New thread")),
+          subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
+        });
+      }
+      leaving = true;
+      resetNewChat(draft);
+      return null;
+    } finally {
+      if (!leaving) setSubmitting(false);
     }
-    resetNewChat(draft);
-    return null;
   };
 
   const [headingBefore = "", headingAfter = ""] = m(
@@ -452,9 +464,18 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       >
         <View layout={{ flexGrow: 1 }} />
         {target === null ? (
-          <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
-            {m(msg("Connect an environment in Settings to start a thread."))}
-          </Text>
+          context.targets.length > 0 ? (
+            <Button
+              label={m(msg("Environment"))}
+              icon="desktopcomputer"
+              tone="primary"
+              onPress={chooseEnvironment}
+            />
+          ) : (
+            <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
+              {m(msg("Connect an environment in Settings to start a thread."))}
+            </Text>
+          )
         ) : project === null ? (
           projects.length > 0 ? (
             <View layout={{ alignItems: "center", gap: 16 }}>
@@ -534,6 +555,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             {environmentControl}
           </View>
         )}
+        {project === null && target !== null && context.targets.length > 1
+          ? environmentControl
+          : null}
         <View layout={{ flexGrow: 2 }} />
       </View>
       {cloning && project !== null ? (
@@ -555,6 +579,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       ) : null}
       {threadRef === null || project === null ? null : (
         <Composer
+          key={threadRef.environmentId}
           threadRef={threadRef}
           bottomInset={insets.bottom}
           placeholder={m(msg("Ask anything"))}

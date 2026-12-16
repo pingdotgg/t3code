@@ -105,7 +105,13 @@ import {
   markLiveThreadShellSubmitted,
 } from "../../platform/startupTrace.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
+import {
+  beginNewChat,
+  newChatDraftAtom,
+  type PendingTask,
+  pendingTasksAtom,
+  selectNewChatProject,
+} from "../../state/newChat.ts";
 import {
   showMoreOlderSettled,
   useOlderSettledShelf,
@@ -123,12 +129,7 @@ import {
   workspaceConnections,
   workspaceStateAtom,
 } from "../../state/threadList.ts";
-import {
-  launchingChatsAtom,
-  type PendingTask,
-  pendingTasksAtom,
-  withLaunchingThreads,
-} from "../../state/threadOutbox.ts";
+import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
   environmentProjects,
@@ -217,6 +218,7 @@ type Rows = {
   threadSlim: ThreadRowData;
   pending: {
     readonly task: PendingTask;
+    readonly selected: boolean;
     readonly showDivider: boolean;
     readonly environmentLabel: string | null;
     readonly machine: EnvironmentMachineKind | undefined;
@@ -270,6 +272,7 @@ const chatRenderers: ListRenderers<Rows> = {
   pending: ({ item }) => (
     <PendingTaskRow
       task={item.data.task}
+      selected={item.data.selected}
       showDivider={item.data.showDivider}
       environmentLabel={item.data.environmentLabel}
       machine={item.data.machine}
@@ -393,6 +396,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   threadSlim: sameThreadRow,
   pending: (left, right) =>
     left.data.task === right.data.task &&
+    left.data.selected === right.data.selected &&
     left.data.showDivider === right.data.showDivider &&
     left.data.environmentLabel === right.data.environmentLabel &&
     left.data.machine === right.data.machine &&
@@ -606,6 +610,9 @@ function ChatsContent() {
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
   const selectedSplitDetail = useSelectedSplitDetail("Chats");
+  const selectedDraftId = useAtomValue(newChatDraftAtom, (draft) =>
+    inSidebar && selectedSplitDetail?.name === "NewChat" ? draft?.threadId : undefined,
+  );
   const openSplitThreadKey =
     splitRole === "sidebar" &&
     selectedSplitDetail?.name === "Thread" &&
@@ -627,7 +634,7 @@ function ChatsContent() {
   );
   const launching = useAtomValueWhileVisible(launchingChatsAtom, focused);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
-  const allPendingTasks = useAtomValueWhileVisible(pendingTasksAtom, focused);
+  const allPendingTasks = useAtomValueWhileVisible(pendingTasksAtom(m), focused);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, focused);
   const workspaceState = useAtomValue(workspaceStateAtom);
@@ -1433,6 +1440,9 @@ function ChatsContent() {
           key: entry.key,
           data: {
             task: entry.pendingTask,
+            selected:
+              entry.pendingTask.kind === "draft" &&
+              entry.pendingTask.draft.threadId === selectedDraftId,
             showDivider: entry.showPendingDivider,
             environmentLabel:
               environmentCount > 1 ? (labelByEnvironmentId.get(environmentId) ?? null) : null,
@@ -1554,6 +1564,7 @@ function ChatsContent() {
     gap,
     items,
     contextFor,
+    selectedDraftId,
     labelByEnvironmentId,
     machineByEnvironmentId,
     projectIconFallbacksByKey,
