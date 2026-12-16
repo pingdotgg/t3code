@@ -291,7 +291,7 @@ function FileContent(props: {
     return (
       <WorkspaceFileVideoPreview
         name={basename(props.relativePath)}
-        thumbnailKey={`workspace-video:${thumbnailInstanceId}`}
+        thumbnailKey={`workspace-video:${thumbnailInstanceId}:${props.previewUri ?? ""}`}
         uri={props.previewUri}
         source={props.videoSource}
         resolvePlaybackUri={props.resolveVideoUri}
@@ -308,7 +308,13 @@ function FileContent(props: {
   }
 
   if (isEpubFile)
-    return <EpubFilePreview uri={props.previewUri} name={basename(props.relativePath)} />;
+    return (
+      <EpubFilePreview
+        key={props.previewUri ?? "pending"}
+        uri={props.previewUri}
+        name={basename(props.relativePath)}
+      />
+    );
 
   if (props.activeMode === "preview" && isImageFile) {
     if (isSvgImagePreviewFile(props.relativePath)) {
@@ -698,7 +704,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   } | null>(null);
   const [textSelectionPath, setTextSelectionPath] = useState<string | null>(null);
   const [previewRevision, setPreviewRevision] = useState(0);
-  const previewKey = JSON.stringify([environmentId, cwd, relativePath, previewRevision]);
+  const previewKey = JSON.stringify([environmentId, cwd, relativePath]);
   const [fullScreenPreview, setFullScreenPreview] = useState<FilePreviewSource | null>(null);
   const isVideoFile = relativePath !== null && isVideoPreviewFile(relativePath);
   const isAudioFile = relativePath !== null && !isVideoFile && isAudioPreviewFile(relativePath);
@@ -765,6 +771,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     relativePath: assetPreviewPath,
     threadId,
     draftCwd: threadId === null ? cwd : null,
+    refreshRevision: previewRevision,
   });
   const assetPreviewUri = assetPreview._tag === "Success" ? assetPreview.url : null;
   // The server reads only UTF-8. Like web, a file it rejects is decoded from its downloaded bytes,
@@ -827,6 +834,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       : undefined;
   const mediaActions = useMediaActions(mediaSource);
   const videoSource: MediaVideoPreviewSource | null =
+    isVideoFile &&
     environmentId !== null &&
     relativePath !== null &&
     (assetPreview.resource?._tag === "media-file" ||
@@ -840,13 +848,10 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           actionsSource: mediaSource,
         }
       : null;
-  const previewUri =
-    assetPreviewUri === null || previewRevision === 0
-      ? assetPreviewUri
-      : `${assetPreviewUri}${assetPreviewUri.includes("?") ? "&" : "?"}revision=${previewRevision}`;
-  // Remounting the preview after a re-mint is what makes a failed asset URL retryable.
+  const previewUri = assetPreviewUri;
+  // Bumping previewRevision re-mints once and appends a fresh revision suffix once it settles.
   const handleRetryPreview = () => {
-    void assetPreview.refresh().finally(() => setPreviewRevision((current) => current + 1));
+    setPreviewRevision((current) => current + 1);
   };
   const canSelectText =
     resolvedActiveMode === "source" &&
@@ -1084,8 +1089,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             title: gt({ context: "verb, reloads the file" })`Refresh`,
             icon: "arrow.clockwise",
             inline: false,
-            onPress: async () => {
-              if (isVideoFile || isAudioFile || isEpubFile) await assetPreview.refresh();
+            onPress: () => {
               setPreviewRevision((current) => current + 1);
             },
           } as const)
