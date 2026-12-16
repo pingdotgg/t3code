@@ -11,6 +11,7 @@ import {
   assertTurnItemTypes,
   assertUserMessagesInclude,
   assertVisibleTurnItemsMirrorLocalTurnItems,
+  field,
   projectionFor,
   TOOL_CALL_WRITE_PROMPT,
 } from "../shared.ts";
@@ -25,6 +26,24 @@ export function assertToolCallWorkspaceNeverClaudeOutput(
   assertSemanticProjectionIntegrity(projection);
   assertVisibleTurnItemsMirrorLocalTurnItems(projection);
   assertTurnItemTypes(projection, ["user_message", "command_execution", "assistant_message"]);
+  const command = projection.turnItems.find((item) => item.type === "command_execution");
+  assert.isDefined(command);
+  const tool = transcript.entries
+    .flatMap<unknown>((entry) => {
+      if (entry.type !== "emit_inbound") return [];
+      const content = field(field(entry.frame, "message"), "content");
+      return Array.isArray(content) ? content : [];
+    })
+    .find(
+      (part) =>
+        field(part, "type") === "tool_use" && field(part, "id") === command.nativeItemRef?.nativeId,
+    );
+  assert.isDefined(tool);
+  const description = field(field(tool, "input"), "description");
+  assert.equal(
+    command.description,
+    typeof description === "string" && description.trim() ? description : undefined,
+  );
   assertUserMessagesInclude(projection, [TOOL_CALL_WRITE_PROMPT]);
   assertAssistantTextIncludes(projection, "codex app-server approval fixture");
   assertRuntimeRequestCounts(projection, { total: 0 });
