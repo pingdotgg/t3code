@@ -703,6 +703,13 @@ class Terminal {
           this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "", width, false);
         return;
       }
+      case "P": {
+        // Delete characters: the rest of the line moves left over the deleted cells.
+        const line = this.lines[this.row]!;
+        const tail = sliceLine(line, this.col + count, lineWidth(line));
+        this.lines[this.row] = [...sliceLine(line, 0, this.col), ...tail];
+        return;
+      }
       case "K":
         this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
         return;
