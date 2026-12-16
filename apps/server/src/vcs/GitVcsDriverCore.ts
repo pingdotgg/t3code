@@ -4468,12 +4468,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const statusCacheKey = repositoryPaths?.gitCommonDir;
     const refsGeneration =
       statusCacheKey === undefined ? undefined : currentListRefsGeneration(statusCacheKey);
+    // The readers wait for the index refresh but keep one budget with it, so a scan stuck on a
+    // clean filter still fails once.
+    const deadline = (yield* Clock.currentTimeMillis) + DEFAULT_TIMEOUT_MS;
+    const remainingMs = Effect.map(Clock.currentTimeMillis, (now) => Math.max(0, deadline - now));
     const readStatus = (env: NodeJS.ProcessEnv | undefined) =>
-      executeGitWithStableDiagnostics("GitVcsDriver.statusDetails.status", cwd, statusArgs, {
-        allowNonZeroExit: true,
-        maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-        ...(env ? { env } : {}),
-      }).pipe(
+      remainingMs.pipe(
+        Effect.flatMap((timeoutMs) =>
+          executeGitWithStableDiagnostics("GitVcsDriver.statusDetails.status", cwd, statusArgs, {
+            allowNonZeroExit: true,
+            maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+            timeoutMs,
+            ...(env ? { env } : {}),
+          }),
+        ),
         Effect.catchTags({
           GitCommandError: (error) =>
             isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
@@ -4481,15 +4489,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     // Porcelain diff rewrites indexes despite GIT_OPTIONAL_LOCKS=0; plumbing with -M preserves rename detection.
     const readNumstat = (env: NodeJS.ProcessEnv | undefined) => (ref: string) =>
-      executeGitWithStableDiagnostics(
-        "GitVcsDriver.statusDetails.numstat",
-        cwd,
-        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
-        {
-          allowNonZeroExit: true,
-          maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-          ...(env ? { env } : {}),
-        },
+      Effect.flatMap(remainingMs, (timeoutMs) =>
+        executeGitWithStableDiagnostics(
+          "GitVcsDriver.statusDetails.numstat",
+          cwd,
+          [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
+          {
+            allowNonZeroExit: true,
+            maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+            timeoutMs,
+            ...(env ? { env } : {}),
+          },
+        ),
       );
     const readWorkingTree = (ref: string, env: NodeJS.ProcessEnv | undefined) =>
       readNumstat(env)(ref).pipe(
@@ -4544,14 +4555,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? Effect.void
             : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
       );
-    // diff-index does not read status output, so both spawn together; a non-repository discards it.
-    const [statusResult, numstatResult, [hasPrimaryRemote, defaultBranch]] = yield* withPrivateLfs(
-      (env) =>
+    // Status and diff-index each re-hash stat-stale files, so they read the index only after the
+    // refresh saved them. diff-index does not read status output; a non-repository discards it.
+    const [[statusResult, numstatResult], [hasPrimaryRemote, defaultBranch]] =
+      yield* withPrivateLfs((env) =>
         Effect.all(
           [
-            readStatus(env),
-            (includeNumstat ? readWorkingTree(pinnedHead ?? "HEAD", env) : Effect.succeed([])).pipe(
-              Effect.result,
+            (indexPath
+              ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env)
+              : Effect.void
+            ).pipe(
+              Effect.andThen(
+                Effect.all(
+                  [
+                    readStatus(env),
+                    (includeNumstat
+                      ? readWorkingTree(pinnedHead ?? "HEAD", env)
+                      : Effect.succeed([])
+                    ).pipe(Effect.result),
+                  ],
+                  { concurrency: "unbounded" },
+                ),
+              ),
             ),
             (statusCacheKey
               ? Cache.get(primaryRemoteExistsCache, statusCacheKey)
@@ -4570,11 +4595,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ),
               ),
             ),
-            indexPath ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env) : Effect.void,
           ],
           { concurrency: "unbounded" },
         ),
-    );
+      );
     if (statusResult === null) {
       return NON_REPOSITORY_STATUS_DETAILS;
     }
