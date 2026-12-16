@@ -1,13 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import type { ScopedThreadRef, ServerSettings } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
+import { brandProviderInstanceEntries, deriveProviderInstanceEntries } from "~/providerInstances";
 import { useQuietThreadShell, type useProject } from "~/state/entities";
-import { EMPTY_SERVER_PROVIDERS, providersIgnoringCheckedAtAtom } from "~/state/server";
+import { EMPTY_SERVER_PROVIDERS, providersIgnoringCheckedAtAtom, serverEnvironment } from "~/state/server";
 import { textDirection } from "~/textDirection";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
@@ -21,6 +22,7 @@ type ChipProject = NonNullable<ReturnType<typeof useProject>>;
 const EMPTY_PROVIDERS_ATOM = Atom.make(EMPTY_SERVER_PROVIDERS).pipe(
   Atom.withLabel("web-thread-chip-hover-card-empty-providers"),
 );
+const noEnvironmentSettingsAtom = Atom.make<ServerSettings | null>(null);
 
 export function ThreadChipHoverCard(props: {
   threadRef: ScopedThreadRef;
@@ -31,6 +33,9 @@ export function ThreadChipHoverCard(props: {
 }) {
   const gt = useGT();
   const shell = useQuietThreadShell(props.threadRef);
+  const settings = useAtomValue(
+    shell ? serverEnvironment.settingsValueAtom(shell.environmentId) : noEnvironmentSettingsAtom,
+  );
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(
     shell?.environmentId ?? null,
   );
@@ -44,6 +49,12 @@ export function ThreadChipHoverCard(props: {
     (providers) =>
       instanceId ? (providers.find((entry) => entry.instanceId === instanceId) ?? null) : null,
   );
+  const providerEntry = provider
+    ? (settings
+        ? brandProviderInstanceEntries(deriveProviderInstanceEntries([provider]), settings)
+        : deriveProviderInstanceEntries([provider])
+      )[0]
+    : undefined;
   const model = shell
     ? provider?.models.find((entry) => entry.slug === shell.modelSelection.model)
     : undefined;
@@ -90,8 +101,12 @@ export function ThreadChipHoverCard(props: {
         <div className="flex min-w-0 items-center gap-2">
           <ProviderInstanceIcon
             driverKind={provider.driver}
-            displayName={resolveProviderInstanceDisplayName(provider)}
-            acpRegistryIconUrl={provider.iconUrl}
+            displayName={providerEntry?.displayName ?? resolveProviderInstanceDisplayName(provider)}
+            accentColor={providerEntry?.accentColor}
+            acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
+            acpRegistryIconUrl={
+              providerEntry !== undefined ? providerEntry.acpRegistryIconUrl : provider.iconUrl
+            }
             iconClassName="size-3 shrink-0 opacity-60"
           />
           <div className="min-w-0 truncate text-foreground/75">{modelLabel}</div>

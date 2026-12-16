@@ -39,6 +39,11 @@ import {
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { serverEnvironment } from "../../state/server";
+import {
+  brandProviderInstanceEntries,
+  deriveProviderInstanceEntries,
+} from "../../providerInstances";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
 import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
@@ -183,6 +188,11 @@ export default function SideThreadPane(props: {
   );
   const projection = useQuietThreadProjection(threadRef)?.projection;
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(parentRef.environmentId));
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(parentRef.environmentId));
+  const derivedProviderEntries = deriveProviderInstanceEntries(providers ?? []);
+  const providerEntries = settings
+    ? brandProviderInstanceEntries(derivedProviderEntries, settings)
+    : derivedProviderEntries;
   const thread = shell ?? projection?.thread ?? null;
   // `EnvironmentThreadShell` omits `creationSource`; read the underlying wire shell or projection thread.
   const threadMeta = shell?.source ?? projection?.thread ?? null;
@@ -397,6 +407,7 @@ export default function SideThreadPane(props: {
             <ThreadRelationshipIcon
               driver={subagentDriver}
               provider={subagentProvider}
+              providerEntries={providerEntries}
               status={subagentStatus}
             />
           }
