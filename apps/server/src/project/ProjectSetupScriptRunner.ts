@@ -697,7 +697,8 @@ export const make = Effect.gen(function* () {
         ),
       ),
       Effect.tap(({ exitCode }) => {
-        if (exitCode !== 0) return Effect.void;
+        // A failed check's output already went to the agent; its shell would hold the worktree.
+        if (exitCode !== 0 && trigger !== "check") return Effect.void;
         // Nothing closes a settle shell later, so a prompt hook still running (a git prompt)
         // must not fail an idle check and leave it holding the settled worktree.
         if (trigger === "settle") {

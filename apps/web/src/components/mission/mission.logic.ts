@@ -50,9 +50,10 @@ export function collectMissionThreads(
   delegatedUnderParent: ReadonlySet<string>,
   localLastVisitedAt: Readonly<Record<string, string>>,
   now: string,
+  sorted = true,
 ): MissionEntry[] {
-  return filterVisibleThreadListThreads(threads, { delegatedUnderParent })
-    .flatMap((thread) => {
+  const entries = filterVisibleThreadListThreads(threads, { delegatedUnderParent }).flatMap(
+    (thread) => {
       if (effectiveSnoozed(thread, { now })) return [];
       const lastVisitedAt = resolveThreadLastVisitedAt(
         thread.lastVisitedAt,
@@ -64,12 +65,15 @@ export function collectMissionThreads(
         hasUnseenCompletion(input),
       );
       return group === null ? [] : [{ thread, group, lastVisitedAt }];
-    })
-    .sort(
-      (a, b) =>
-        (Date.parse(resolveThreadActivityTimestamp(b.thread) ?? "") || 0) -
-        (Date.parse(resolveThreadActivityTimestamp(a.thread) ?? "") || 0),
-    );
+    },
+  );
+  return !sorted
+    ? entries
+    : entries.sort(
+        (a, b) =>
+          (Date.parse(resolveThreadActivityTimestamp(b.thread) ?? "") || 0) -
+          (Date.parse(resolveThreadActivityTimestamp(a.thread) ?? "") || 0),
+      );
 }
 
 /** Threads waiting on the user; read by the sidebar entry, so it holds a number, not the list. */
@@ -80,5 +84,6 @@ export const missionNeedsYouCountAtom = Atom.make(
       get(environmentThreadShells.delegatedUnderParentAtom),
       {},
       new Date().toISOString(),
+      false,
     ).filter((entry) => entry.group === "needs").length,
 );
