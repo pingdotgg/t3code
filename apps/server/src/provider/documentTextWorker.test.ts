@@ -214,3 +214,19 @@ it("preserves blank lines inside EPUB code blocks", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("keeps tabs inside RTF table cells from shifting columns", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-rtf-table-tabs-"));
+  try {
+    const path = NodePath.join(folder, "tables.rtf");
+    await NodeFSP.writeFile(
+      path,
+      String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Granny\tab Smith\par\pard\intbl apples\cell 3\cell\row\pard Total\tab 3\par}`,
+    );
+    expect(await extractDocumentText(path, ".rtf")).toBe(
+      "Stock\nItem\tQty\t\nGranny Smith apples\t3\t\nTotal\t3",
+    );
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
