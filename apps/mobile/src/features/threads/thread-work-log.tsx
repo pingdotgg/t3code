@@ -47,6 +47,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
+  type ProviderInstanceId,
   type RunId,
   type ScopedThreadRef,
   type ServerSettings,
@@ -130,6 +131,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { startShimmerSteps } from "./work-shimmer-steps";
 import { useMcpServerIcon } from "./McpServerIconsContext";
+import { SubagentProviderMark, useSubagentProvider } from "./SubagentRow";
 
 const SHIMMER_WIDTH = 72;
 const SHIMMER_ICON_AND_GAP_WIDTH = 30;
@@ -1787,6 +1789,8 @@ export function ThreadThinkingRow(props: {
   readonly providerStartingLabel?: string | undefined;
   /** The starting provider, whose logo replaces the thinking icon. */
   readonly providerStartingDriver?: string | undefined;
+  readonly providerStartingInstanceId?: ProviderInstanceId | undefined;
+  readonly environmentId: EnvironmentId;
 }) {
   const gt = useGT();
   const label = props.providerStartingLabel ?? props.label ?? gt`Thinking`;
@@ -1803,7 +1807,15 @@ export function ThreadThinkingRow(props: {
         iconNode={
           driver === undefined ? undefined : (
             <View style={{ opacity: 0.7 }}>
-              <ProviderIcon provider={driver} size={14} />
+              {props.providerStartingInstanceId === undefined ? (
+                <ProviderIcon provider={driver} size={14} />
+              ) : (
+                <ProviderStartingMark
+                  environmentId={props.environmentId}
+                  instanceId={props.providerStartingInstanceId}
+                  driver={driver}
+                />
+              )}
             </View>
           )
         }
@@ -1812,6 +1824,23 @@ export function ThreadThinkingRow(props: {
         showIcon
       />
     </View>
+  );
+}
+
+function ProviderStartingMark(props: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: string;
+}) {
+  const provider = useSubagentProvider(props.environmentId, {
+    providerInstanceId: props.instanceId,
+    driver: undefined,
+    remoteChild: undefined,
+  });
+  return provider.showBadge ? (
+    <SubagentProviderMark provider={provider} size={14} />
+  ) : (
+    <ProviderIcon provider={props.driver} size={14} />
   );
 }
 
