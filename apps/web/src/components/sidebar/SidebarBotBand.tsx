@@ -65,9 +65,9 @@ export function BotBand({ target }: { readonly target: BotTarget }) {
     <div
       data-bot-pane-joined={joined || undefined}
       className={cn(
-        "relative mb-1.5 flex items-center pointer-coarse:mb-4 md:-mt-(--sidebar-content-inset) md:h-(--workspace-topbar-height)",
+        "relative mb-1 flex items-center pointer-coarse:mb-4 md:-mt-(--sidebar-content-inset) md:h-(--bot-tab-height)",
         joined &&
-          "-mr-[calc(var(--sidebar-content-inset)_+_1px)] rounded-l-xl shadow-sm ring-1 ring-border after:pointer-events-none after:absolute after:top-full after:right-0 after:size-(--radius-xl) after:bg-bot-pane-corner",
+          "-mr-[calc(var(--sidebar-content-inset)_+_1px)] rounded-l-xl shadow-sm ring-1 ring-border",
       )}
     >
       <SharedTooltipTrigger
