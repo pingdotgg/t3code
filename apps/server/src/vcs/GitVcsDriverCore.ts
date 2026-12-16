@@ -309,7 +309,7 @@ class GitRefsRefreshCacheKey extends Data.Class<{
 }> {}
 
 class WorktreeBaseFetchCacheKey extends Data.Class<{
-  gitCommonDir: string;
+  fetchCwd: string;
   remoteName: string;
   branchName: string;
 }> {}
@@ -10977,9 +10977,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const fetchWorktreeBaseCommitUncached = Effect.fn("GitVcsDriver.fetchWorktreeBaseCommit.fetch")(
     function* (cacheKey: WorktreeBaseFetchCacheKey) {
-      const { gitCommonDir, remoteName, branchName } = cacheKey;
-      const fetchCwd =
-        path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
+      const { fetchCwd, remoteName, branchName } = cacheKey;
       const remoteRefName = `${remoteName}/${branchName}`;
       // A missing remote branch can leave a stale tracking ref; never resolve it.
       if (!(yield* fetchRemote({ cwd: fetchCwd, remoteName, refName: remoteRefName }))) {
@@ -10994,7 +10992,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return resolved.exitCode === 0 ? { commitSha: resolved.stdout.trim(), remoteRefName } : null;
     },
   );
-  // Parallel launches share one in-flight fetch per remote branch; zero TTL keeps later calls fresh.
+  // Parallel launches share one in-flight fetch per checkout and remote branch; zero TTL keeps later calls fresh.
   const worktreeBaseFetchCache = yield* Cache.makeWith(
     (cacheKey: WorktreeBaseFetchCacheKey) => fetchWorktreeBaseCommitUncached(cacheKey),
     {
@@ -11006,11 +11004,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.fn("fetchWorktreeBaseCommit")(function* (input) {
       const target = input.remote ?? (yield* resolveWorktreeBaseRemote(input));
       if (target === null) return null;
-      const gitCommonDir = yield* resolveGitCommonDir(input.cwd);
+      const repositoryPaths = yield* resolveRepositoryPaths(input.cwd);
+      const fetchCwd = repositoryPaths?.worktreeRoot ?? normalizeRepositoryPathsCacheKey(input.cwd);
       return yield* Cache.get(
         worktreeBaseFetchCache,
         new WorktreeBaseFetchCacheKey({
-          gitCommonDir,
+          fetchCwd,
           remoteName: target.remoteName,
           branchName: target.branchName,
         }),
