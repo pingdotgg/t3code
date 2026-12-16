@@ -113,6 +113,8 @@ export type VoiceModeEvent =
   /** The voice mode control: stops a reading, resumes a stopped turn, or ends voice mode. */
   | { readonly type: "toggle"; readonly at: number }
   | { readonly type: "escape"; readonly at: number }
+  /** Send pressed by hand on a typed draft, before anything was said into the open recording. */
+  | { readonly type: "send-typed"; readonly at: number }
   | { readonly type: "dictation"; readonly at: number; readonly dictation: VoiceModeDictation }
   /** Starting a recording finished, whether or not it records. */
   | {
@@ -370,6 +372,21 @@ export function transitionVoiceMode(
     case "escape":
       return state.phase === "speaking"
         ? listen(contextOf(state), event.at, [{ type: "stop-speaking" }])
+        : stay(state);
+    case "send-typed":
+      // A recording with nothing said sends nothing, so the draft goes out without it.
+      return state.phase === "listening" &&
+        state.endpointer.lastSpeechAt === null &&
+        state.submittedAt === null
+        ? {
+            state: {
+              ...contextOf(state),
+              phase: "sending",
+              previousRunId: state.turn.runId,
+              dictationIdleSince: event.at,
+            },
+            effects: [{ type: "cancel-listening" }],
+          }
         : stay(state);
     case "dictation":
       return onDictation(state, event.dictation, event.at);
