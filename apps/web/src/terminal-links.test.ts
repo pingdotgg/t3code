@@ -726,12 +726,21 @@ describe("extractTerminalLinks", () => {
       "42",
     ],
     ["Assertion failed: (x > 0), function main, file src/main.c, line 10.", "src/main.c", "10"],
+    ["Assertion failed: (x > 0), function main, file main.c, line 10.", "main.c", "10"],
+    ["Fatal error: Index out of range: file main.swift, line 7", "main.swift", "7"],
   ])("opens the path in the runtime error %j at the line after its comma", (line, path, row) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text: `${path}:${row}`, start, end: start + path.length },
     ]);
   });
+
+  it.each(["see main.c, line 10.", "Assertion failed: file main.c, line 10 of 20"])(
+    "leaves the bare name in %j unlinked",
+    (line) => {
+      expect(extractTerminalLinks(line)).toEqual([]);
+    },
+  );
 
   it.each([
     ["ERROR in ./src/index.js 5:0-30", "./src/index.js", "5"],
