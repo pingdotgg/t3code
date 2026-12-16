@@ -250,27 +250,28 @@ function clampToSettledLane(
     topInset,
   });
   if (!card) return unchanged;
-  const settledLeft = resolveChatCanvasLayout({
+  const settled = resolveChatCanvasLayout({
     container,
     preview: null,
     padding: measurements.padding,
     maxChatWidth: measurements.maxChatWidth,
+    maxHtmlPreviewWidth: measurements.maxHtmlPreviewWidth,
     minChatWidth: measurements.minChatWidth,
     detailsCard: { left: card.x, right: card.x + card.width, bottom: card.y + card.height },
-  }).chat.left;
+  });
   const { chat, htmlPreview } = layout;
-  const left = Math.min(chat.left, settledLeft);
-  const laneEnd = settledLeft * 2 + chat.width;
+  const left = Math.min(chat.left, settled.chat.left);
+  const laneEnd = settled.chat.left * 2 + settled.chat.width;
   return {
     layout: {
       ...layout,
       htmlPreview: {
         left: Math.max(measurements.padding, htmlPreview.left - (chat.left - left)),
-        width: htmlPreview.width,
+        width: Math.min(htmlPreview.width, settled.htmlPreview.width),
       },
       chat: {
         left,
-        width: chat.width,
+        width: Math.min(chat.width, settled.chat.width),
         insetStart: 0,
         insetEnd: Math.max(0, measurements.width - laneEnd),
       },
