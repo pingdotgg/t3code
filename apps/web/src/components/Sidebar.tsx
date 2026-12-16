@@ -15,6 +15,7 @@ import {
   endSplitDrag,
   moveSplitDrag,
   screenPointOutsideWindow,
+  useSplitNewDrag,
 } from "../splitView/splitDrag";
 import { isSplit, MAX_PANES, paneCount } from "../splitView/splitLayout";
 import { useSplitViewStore } from "../splitView/splitViewStore";
@@ -3714,6 +3715,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     return created;
   };
+  const newSessionSplitDrag = useSplitNewDrag({
+    onNew: createSplitNewThread,
+    navigate: navigateSplitTarget,
+  });
 
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
@@ -3743,6 +3748,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               size="sm"
               className="mb-2 w-full justify-start"
               data-testid="sidebar-new-session"
+              {...newSessionSplitDrag}
               onClick={() => void startNewSession()}
             >
               <PlusIcon />
