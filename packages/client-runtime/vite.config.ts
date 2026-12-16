@@ -6,7 +6,7 @@ export default defineConfig({
     environment: "node",
     // Fork CI runs on 4-vCPU runners, where megabyte-sized cases outgrow the 5 s default.
     testTimeout: 15_000,
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "stories/**/*.story.ts", "benchmarks/**/*.test.ts"],
     setupFiles: [
       "../shared/src/testing/i18n.ts",
       "../shared/src/testing/longTempDir.ts",

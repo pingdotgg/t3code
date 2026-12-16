@@ -54,6 +54,10 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes(page, "bud-get")).toBe(false);
     expect(pdfFindIncludes(page, " ")).toBe(false);
 
+    expect(pdfFindIncludes("Milk: ½ cup", "1/2 cup")).toBe(true);
+    expect(pdfFindIncludes("1/4 cup", "¼ cup")).toBe(true);
+    expect(pdfFindMatchRuns(["¾", " cup", " flour"], "3/4 cup")).toEqual([true, true, false]);
+
     expect(pdfFindIncludes("ΟΣ", "οσ")).toBe(true);
     expect(pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")).toEqual([true, true]);
   });
@@ -63,5 +67,34 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindMatchRuns(["Merkez: ", "İzmir"], "izmir")).toEqual([false, true]);
     expect(pdfFindIncludes("İzmir", "İZMİR")).toBe(true);
     expect(pdfFindMatchRuns(["I", "\u0307STANBUL"], "İSTANBUL")).toEqual([true, true]);
+  });
+
+  it("joins Chinese and Japanese words wrapped across lines without a space", () => {
+    expect(pdfFindIncludes("季度\n报告", "季度报告")).toBe(true);
+    expect(pdfFindIncludes("四半期\nレポート", "四半期レポート")).toBe(true);
+    expect(pdfFindIncludes("季度 报告", "季度报告")).toBe(false);
+    expect(pdfFindIncludes("人々\nの暮らし", "人々の暮らし")).toBe(true);
+    expect(pdfFindMatchRuns(["前文", "季度", "\n", "报告"], "季度报告")).toEqual([
+      false,
+      true,
+      false,
+      true,
+    ]);
+  });
+
+  it("keeps a line-end hyphen beside a digit with the next line, as pdf.js does", () => {
+    const page = "cases of COVID-\n19 rose in 2020-\n2021";
+    expect(pdfFindIncludes(page, "COVID-19")).toBe(true);
+    expect(pdfFindIncludes(page, "2020-2021")).toBe(true);
+    expect(pdfFindIncludes(page, "COVID- 19")).toBe(false);
+    expect(pdfFindMatchRuns(["see GPT-", "\n", "4 here"], "gpt-4")).toEqual([true, false, true]);
+    expect(pdfFindIncludes("a list -\nitem", "list - item")).toBe(true);
+    expect(pdfFindIncludes("COVID-\n\n19", "COVID-19")).toBe(false);
+    expect(pdfFindMatchRuns(["COVID-", "\n", "\n", "19"], "covid-19")).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
   });
 });

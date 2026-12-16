@@ -4,7 +4,6 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
-  collectSettlementEnvironmentIds,
   effectiveSnoozed,
   environmentAllowsThreadSettlement,
 } from "@t3tools/client-runtime/state/thread-settled";
@@ -222,11 +221,6 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       now,
       queuedThreadKeys,
       pendingOrder,
-      settlementEnvironmentIds: collectSettlementEnvironmentIds(
-        configs,
-        threads.map((thread) => thread.environmentId),
-      ),
-      snoozeEnvironmentIds: new Set(configs.keys()),
     };
     const pinned = getThreadListOrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListOrderedSection({ ...shared, section: "active" });
@@ -244,15 +238,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
       settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
     };
-  }, [
-    threads,
-    configs,
-    now,
-    queuedThreadKeys,
-    pendingOrder,
-    workingShelfEnabled,
-    boringSidebarEnabled,
-  ]);
+  }, [threads, now, queuedThreadKeys, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
   const listedSettled = sections.settled.filter(olderSettledShelf.isListed);
   const olderSettledFailed = useOlderSettledShelfGrowth(olderSettledShelf, listedSettled);
   const visibleSettled = listedSettled.slice(0, settledVisibleCount);

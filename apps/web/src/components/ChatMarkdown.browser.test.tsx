@@ -808,6 +808,34 @@ describe("ChatMarkdown workspace file opens", () => {
       ),
     );
   });
+
+  // regression: a reply cites a file its delegate wrote with a leading `./`
+  it("opens a ./ path from the agent's folders without searching for it", async () => {
+    setup();
+    filesystemMetadata.mockImplementation(async ({ input }: { input: { paths: string[] } }) =>
+      AsyncResult.success({
+        entries: input.paths.map((path) => (path.startsWith("/child/") ? { kind: "file" } : null)),
+      }),
+    );
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText("`./src/newFile.ts:12` and `././src/newFile.ts`", {
+      cwd: "/repo",
+      threadRef,
+      agentDirectories: () => [() => ["/child"]],
+    });
+    const opened = [];
+    for (const link of screen.container.querySelectorAll("a")) {
+      await act(async () => link.click());
+      await vi.waitFor(() => expect(openFile).toHaveBeenCalledTimes(opened.length + 1));
+      opened.push(openFile.mock.lastCall?.slice(1));
+    }
+
+    expect(opened).toEqual([
+      ["/child/src/newFile.ts", 12],
+      ["/child/src/newFile.ts", undefined],
+    ]);
+    expect(workspaceSearch).not.toHaveBeenCalled();
+  });
 });
 
 describe("ChatMarkdown media previews", () => {
@@ -822,7 +850,7 @@ describe("ChatMarkdown media previews", () => {
     await using screen = await renderText("[Shot](shot.png)", {
       cwd: "/repo",
       threadRef,
-      agentDirectories: () => ["/agent"],
+      agentDirectories: () => [() => ["/agent"]],
     });
     contextMenuChoice.value = "preview-media";
     await act(async () =>
@@ -1078,6 +1106,91 @@ describe("ChatMarkdown copy", () => {
     selection.removeAllRanges();
     selection.addRange(range);
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
+  });
+
+  it.each([
+    [
+      "> first quoted line\n>\n> second quoted line",
+      "first",
+      "second quoted line",
+      "> first quoted line\n>\n> second quoted line",
+    ],
+    [
+      "> - quoted item a\n> - quoted item b",
+      "item a",
+      "quoted item b",
+      "> - item a\n> - quoted item b",
+    ],
+    [
+      "> outer\n>\n> > inner one\n> >\n> > inner two",
+      "inner one",
+      "inner two",
+      "> > inner one\n> >\n> > inner two",
+    ],
+    ["> first quoted line\n>\n> second quoted line", "quoted", "quoted", "quoted"],
+    ["> [!NOTE]\n> - item a\n> - item b", "item a", "item b", "> [!NOTE]\n> - item a\n> - item b"],
+    [
+      "> [!NOTE]\n> first para\n>\n> second para",
+      "first",
+      "second para",
+      "> [!NOTE]\n> first para\n>\n> second para",
+    ],
+    [
+      "> [!TIP]\n> > inner one\n> >\n> > inner two",
+      "inner one",
+      "two",
+      "> [!TIP]\n> > inner one\n> >\n> > inner two",
+    ],
+    ["> - outer\n>   - child a\n>   - child b", "child a", "child b", "> - child a\n> - child b"],
+    [
+      "> | k | v |\n> | - | - |\n> | r1a | r1b |\n> | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    [
+      "> [!NOTE]\n> | k | v |\n> | - | - |\n> | r1a | r1b |\n> | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> [!NOTE]\n> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    [
+      "> - item\n>\n>   | k | v |\n>   | - | - |\n>   | r1a | r1b |\n>   | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    ["> | k | v |\n> | - | - |\n> | **bold** tail | x |", "bold", "tail", "**bold** tail"],
+    [
+      "> 1. outer\n>    1. child a\n>    2. child b\n>    3. child c",
+      "child b",
+      "child c",
+      "> 2. child b\n> 3. child c",
+    ],
+    [
+      "> - outer\n>   - child a\n>   - child b",
+      "outer",
+      "child b",
+      "> outer\n> - child a\n> - child b",
+    ],
+  ])("keeps the quote when copying %j from %j to %j", async (source, from, to, copy) => {
+    setup();
+    await using screen = await renderText(source);
+    const walker = document.createTreeWalker(screen.container, NodeFilter.SHOW_TEXT);
+    const texts: Text[] = [];
+    while (walker.nextNode()) texts.push(walker.currentNode as Text);
+    const start = texts.find((text) => text.data.includes(from))!;
+    const end = texts.find((text) => text.data.includes(to))!;
+    const range = document.createRange();
+    range.setStart(start, start.data.indexOf(from));
+    range.setEnd(end, end.data.indexOf(to) + to.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const payload = chatMarkdownClipboardPayload(selection);
+    expect(payload?.text).toBe(copy);
+    const html = new DOMParser().parseFromString(payload?.html ?? "", "text/html");
+    expect(html.querySelectorAll("li:not(ul > li, ol > li)")).toHaveLength(0);
   });
 
   it("copies matching footnote labels from separate rendered file chunks", async () => {
@@ -1421,6 +1534,43 @@ describe("ChatMarkdown copy", () => {
       expect(pasted.querySelectorAll("table th, table td")).toHaveLength(cells);
     },
   );
+
+  it("keeps a checkbox cell the selection ends at", async () => {
+    setup();
+    await using screen = await renderText(
+      '| Task | Done |\n| --- | --- |\n| Alpha | <input type="checkbox"> |\n| Beta | <input type="checkbox" checked> |',
+    );
+    const cells = screen.container.querySelectorAll("th, td");
+    const end = cells[3]!;
+    const range = document.createRange();
+    range.setStart(cells[0]!, 0);
+    range.setEnd(end, end.childNodes.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(
+      "| Task | Done |\n| --- | --- |\n| Alpha | [ ] |",
+    );
+  });
+
+  it("copies a checkbox cell selected by itself as its marker", async () => {
+    setup();
+    await using screen = await renderText(
+      '| Task | Done |\n| --- | --- |\n| Alpha | <input type="checkbox"> |\n| Beta | <input type="checkbox" checked> |',
+    );
+    const cells = screen.container.querySelectorAll("td");
+    const copied = (cell: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return chatMarkdownClipboardPayload(selection)?.text;
+    };
+
+    expect([copied(cells[1]!), copied(cells[3]!)]).toEqual(["[ ]", "[x]"]);
+  });
 });
 
 describe("ChatMarkdown editor deep links", () => {
@@ -1643,4 +1793,20 @@ it("reads a list item's word from its text, not from a formula's TeX beside it",
   expect(last && readAloudSourceAt("reply", markdown, last, (last as Text).data.indexOf("x"))).toBe(
     markdown.lastIndexOf("x"),
   );
+});
+
+describe("ChatMarkdown copy of a triple-clicked paragraph", () => {
+  it.each([
+    "## Next steps",
+    "> [!NOTE]\n> Check the logs.",
+    "<details><summary>More</summary>\n\nHidden body\n\n</details>",
+  ])("leaves out the block after it: %s", async (block) => {
+    setup();
+    await using screen = await renderText(`Intro words here\n\n${block}`);
+    const paragraph = screen.container.querySelector("p")!;
+    window.getSelection()?.removeAllRanges();
+    await userEvent.tripleClick(paragraph, { position: { x: 5, y: 5 } });
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toBe("Intro words here");
+  });
 });

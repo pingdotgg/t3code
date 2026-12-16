@@ -25,7 +25,7 @@ import {
   type FxModelChoice,
   fxEffortOptionDescriptor,
   fxModelSlug,
-} from "./acpSupport.ts";
+} from "./constants.ts";
 import {
   AUTH_PROBE_TIMEOUT_MS,
   buildServerProvider,

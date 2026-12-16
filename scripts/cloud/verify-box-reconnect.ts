@@ -36,6 +36,7 @@ import {
   Persistence,
   PlatformConnectionSource,
   forgetRemovedConnectionsInCatalog,
+  lastConnectedRoutesFromCatalog,
   putRemoteDpopTokenInCatalog,
   registerConnectionInCatalog,
   removeCatalogValue,
@@ -43,6 +44,7 @@ import {
   replaceCatalogValue,
   setConnectionEnabledInCatalog,
   setConnectionPinnedInCatalog,
+  setLastConnectedRouteInCatalog,
   setRoutesInCatalog,
 } from "@t3tools/client-runtime/platform";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
@@ -269,6 +271,7 @@ const memoryStorageLayer = Layer.effectContext(
       listDisabled: Effect.map(read, (document) => document.disabledEnvironmentIds),
       listRemoved: Effect.map(read, (document) => document.removedEnvironmentIds ?? []),
       listPinned: Effect.map(read, (document) => document.pinnedEnvironmentIds),
+      listLastConnectedRoutes: Effect.map(read, lastConnectedRoutesFromCatalog),
     });
     const registrations = Persistence.ConnectionRegistrationStore.of({
       register: (registration, routes) =>
@@ -282,6 +285,8 @@ const memoryStorageLayer = Layer.effectContext(
       forgetRemoved: update((document) => forgetRemovedConnectionsInCatalog(document)),
       setPinned: (environmentId, pinned) =>
         update((document) => setConnectionPinnedInCatalog(document, environmentId, pinned)),
+      setLastConnectedRoute: (environmentId, routeId) =>
+        update((document) => setLastConnectedRouteInCatalog(document, environmentId, routeId)),
     });
     const profiles = ProfileStore.make({
       get: (connectionId) =>

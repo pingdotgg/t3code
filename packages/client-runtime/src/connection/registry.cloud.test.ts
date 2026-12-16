@@ -3,6 +3,7 @@ import {
   AuthStandardClientScopes,
   type DesktopSshEnvironmentTarget,
   EnvironmentId,
+  ORCHESTRATION_PROTOCOL_VERSION,
   DiscoveredProvisionedEnvironment,
   type EnvironmentProvisionAttachInput,
   type EnvironmentProvisionAttachResult,
@@ -74,9 +75,10 @@ import {
   presentEnvironmentConnection,
 } from "./presentation.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
+import * as Onboarding from "./onboarding.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as RpcHttp from "../rpc/http.ts";
-import { connectionRouteId } from "./routes.ts";
+import { connectionRouteId, connectionRoutes, routeHttpBaseUrl } from "./routes.ts";
 import * as RpcSession from "../rpc/session.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
@@ -327,6 +329,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     listDisabled: Ref.get(storedDisabled).pipe(Effect.map((ids) => [...ids])),
     listRemoved: Ref.get(storedRemoved).pipe(Effect.map((ids) => [...ids])),
     listPinned: Ref.get(storedPinned).pipe(Effect.map((ids) => [...ids])),
+    listLastConnectedRoutes: Effect.succeed(new Map()),
   });
   const registrationStore = Persistence.ConnectionRegistrationStore.of({
     register: (registration, routes) =>
@@ -409,6 +412,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         }
         return next;
       }),
+    setLastConnectedRoute: () => Effect.void,
   });
   const cacheStore = Persistence.EnvironmentCacheStore.of({
     loadShell: (environmentId) =>
@@ -670,6 +674,8 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
 
   return {
     layer,
+    sshGateway,
+    credentialStore,
     dialed,
     attaches,
     redemptions,
@@ -829,7 +835,87 @@ function withPreferredRoute(
   return next;
 }
 
+/** A box that answers pairing as `environmentId` at whatever address it is reached. */
+function pairingBoxHttpLayer(environmentId: EnvironmentId) {
+  const fetchFn = ((input) => {
+    const url = String(input);
+    if (url.endsWith("/.well-known/t3/environment")) {
+      return Promise.resolve(
+        Response.json({
+          environmentId,
+          label: HOST_BOX.label,
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0-test",
+          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+          capabilities: { repositoryIdentity: true },
+        }),
+      );
+    }
+    if (url.endsWith("/oauth/token")) {
+      return Promise.resolve(
+        Response.json({
+          access_token: "box-token",
+          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+          token_type: "Bearer",
+          expires_in: 3600,
+          scope: AuthStandardClientScopes.join(" "),
+        }),
+      );
+    }
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  }) satisfies typeof fetch;
+  return RpcHttp.layerRemoteHttpClient(fetchFn);
+}
+
 describe("EnvironmentRegistry", () => {
+  // Host box sync can list a box before it has the address it pairs from.
+  it.effect("pairs a box its host already listed, whatever address the box now has", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([]);
+      const layer = Onboarding.layer.pipe(
+        Layer.provideMerge(harness.layer),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(
+              ClientCapabilities.ClientPresentation,
+              ClientCapabilities.ClientPresentation.of({
+                metadata: { label: "T3 Code Test", deviceType: "desktop", os: "Test OS" },
+              }),
+            ),
+            Layer.succeed(ClientCapabilities.SshEnvironmentGateway, harness.sshGateway),
+            Layer.succeed(
+              ConnectionCredentialStore.ConnectionCredentialStore,
+              harness.credentialStore,
+            ),
+            pairingBoxHttpLayer(HOST_BOX.environmentId),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const onboarding = yield* Onboarding.ConnectionOnboarding;
+        yield* registry.register(
+          new BearerConnectionRegistration({
+            target: HOST_BOX,
+            profile: HOST_BOX_PROFILE,
+            credential: BEARER_CREDENTIAL,
+          }),
+        );
+
+        yield* onboarding.registerPairing({
+          host: "moved-box.example.test",
+          pairingCode: "pairing-token",
+          box: { managerId: TARGET.environmentId },
+        });
+
+        const entry = (yield* SubscriptionRef.get(registry.entries)).get(HOST_BOX.environmentId);
+        expect(entry === undefined ? [] : connectionRoutes(entry).map(routeHttpBaseUrl)).toContain(
+          "https://moved-box.example.test/",
+        );
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
   it.effect("persists a missing workspace without reconnecting or deleting saved data", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness(
@@ -921,9 +1007,14 @@ describe("EnvironmentRegistry", () => {
       Effect.gen(function* () {
         const harness = yield* makeHarness([]);
         const spans: Array<string> = [];
+        // A connection records its route once; only the polls after that must record nothing.
+        const routeRemembered = Deferred.makeUnsafe<void>();
         const tracer = Tracer.make({
           span(options) {
             spans.push(options.name);
+            if (options.name === "EnvironmentRegistry.rememberConnectedRoute") {
+              Deferred.doneUnsafe(routeRemembered, Effect.void);
+            }
             return new Tracer.NativeSpan(options);
           },
         });
@@ -948,6 +1039,7 @@ describe("EnvironmentRegistry", () => {
             TARGET.environmentId,
             (s) => s.phase === "connected",
           );
+          yield* Deferred.await(routeRemembered);
           spans.length = 0;
 
           yield* TestClock.adjust("1 minute");
