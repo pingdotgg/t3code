@@ -447,6 +447,7 @@ const CLAUDE_STDERR_TAIL_LENGTH = 2_048;
 const CLAUDE_STDERR_DRAIN_TIMEOUT = Duration.seconds(1);
 // How often a working CLI's process tree is recorded when no agent scope will stop what it leaves.
 const CLAUDE_DESCENDANT_POLL = "1 second";
+const CLAUDE_DESCENDANT_TERM_GRACE = "3 seconds";
 // Names one CLI in the environment of every process it starts, so a detached job is found by it.
 const CLAUDE_CLI_MARKER_ENV = "T3CODE_CLAUDE_CLI";
 const CLAUDE_FORKED_SKILL_TRANSCRIPT_POLL = "1 second";
@@ -587,11 +588,27 @@ function parseClaudeProcessTable(table: string): ReadonlyArray<ClaudeProcessRow>
 }
 
 // A job leading its own group takes the processes it started since with it.
-function killClaudeDescendant(row: ClaudeProcessRow) {
+function signalClaudeDescendant(row: ClaudeProcessRow, signal: NodeJS.Signals) {
   try {
-    if (row.pgid === row.pid) signalProcessGroup(row.pid, "SIGKILL");
-    else process.kill(row.pid, "SIGKILL");
+    if (row.pgid === row.pid) signalProcessGroup(row.pid, signal);
+    else process.kill(row.pid, signal);
   } catch {}
+}
+
+function isSameClaudeProcess(current: ClaudeProcessRow, row: ClaudeProcessRow) {
+  return (
+    current.startTimeSeconds === row.startTimeSeconds &&
+    (current.startTimeMicros === undefined ||
+      row.startTimeMicros === undefined ||
+      current.startTimeMicros === row.startTimeMicros)
+  );
+}
+
+// A pid is never reused while a group it led still has members.
+function isClaudeDescendantRunning({ byPid }: ClaudeProcessTable, row: ClaudeProcessRow) {
+  const current = byPid.get(row.pid);
+  if (current !== undefined) return isSameClaudeProcess(current, row);
+  return row.pgid === row.pid && [...byPid.values()].some((other) => other.pgid === row.pid);
 }
 
 const MACOS_APP_BUNDLE_EXECUTABLE = /^\/(?:.+\/)?[^/]+\.app\/Contents\/MacOS\/.+/i;
@@ -702,12 +719,7 @@ function makeClaudeDescendantTracker(cliPid: number) {
     const roots = cliRunning ? [cliPid] : [];
     for (const [pid, row] of tracked) {
       const current = table.byPid.get(pid);
-      if (
-        current?.startTimeSeconds === row.startTimeSeconds &&
-        (current.startTimeMicros === undefined ||
-          row.startTimeMicros === undefined ||
-          current.startTimeMicros === row.startTimeMicros)
-      ) {
+      if (current !== undefined && isSameClaudeProcess(current, row)) {
         roots.push(pid);
         // Preserve the finer identity across an intervening ps fallback.
         tracked.set(
@@ -1968,14 +1980,30 @@ export const makeLayerQueryRunner = (
         work();
         // A detached job (`nohup … &`) can leave the tree before a poll sees it and sit in its dead
         // shell's group, so what started since the CLI is also checked for the CLI's marker.
+        // SIGTERM first: git deletes its temp packs on it, and SIGKILL leaves them behind.
         const stop = tracker.leftovers.pipe(
           Effect.flatMap(({ tracked, startedSince }) => {
-            for (const row of tracked) killClaudeDescendant(row);
-            return withMarker(startedSince, marker);
+            for (const row of tracked) signalClaudeDescendant(row, "SIGTERM");
+            return withMarker(startedSince, marker).pipe(
+              Effect.map((marked) => {
+                for (const row of marked) signalClaudeDescendant(row, "SIGTERM");
+                return [...tracked, ...marked];
+              }),
+            );
           }),
-          Effect.map((rows) => {
-            for (const row of rows) killClaudeDescendant(row);
-          }),
+          Effect.flatMap((rows) =>
+            rows.length === 0
+              ? Effect.void
+              : Effect.sleep(CLAUDE_DESCENDANT_TERM_GRACE).pipe(
+                  Effect.andThen(readProcessTable),
+                  Effect.map((table) => {
+                    const current = indexClaudeProcessTable(table);
+                    for (const row of rows)
+                      if (isClaudeDescendantRunning(current, row))
+                        signalClaudeDescendant(row, "SIGKILL");
+                  }),
+                ),
+          ),
         );
         return { refresh: tracker.refresh, work, settle: tracker.settle, stop };
       };
