@@ -254,8 +254,9 @@ function onTurn(state: OnState, turn: VoiceModeTurn, at: number): VoiceModeTrans
         ? followRun(context, turn.runId, at)
         : stay({ ...state, turn });
     case "working":
+      if (started) return followRun(context, started, at);
       if (state.settled) return stay({ ...state, turn });
-      return followRun(context, started ?? state.runId, at);
+      return followRun(context, state.runId, at);
     case "paused":
       if (started) return followRun(context, started, at);
       if (state.reason === "approval" || state.reason === "input")
@@ -324,6 +325,17 @@ function onDictation(
 }
 
 function onReading(state: OnState, reading: ReadAloudState, at: number): VoiceModeTransition {
+  // A reply read by hand while listening: the microphone closes until the reading ends.
+  if (
+    state.phase === "listening" &&
+    state.submittedAt === null &&
+    reading.id !== null &&
+    (reading.status === "loading" || reading.status === "playing")
+  )
+    return {
+      state: { ...contextOf(state), phase: "speaking", readId: reading.id, started: true },
+      effects: [{ type: "cancel-listening" }],
+    };
   if (state.phase !== "speaking") return stay(state);
   if (reading.status === "error")
     return listen(contextOf(state), at, [
@@ -346,9 +358,13 @@ export function transitionVoiceMode(
       attempt: 0,
       noVoiceNoticeShown: false,
     };
+    // A reading or a recording begun by hand would otherwise run into the loop's own.
     return event.turn.runId !== null && (isActive(event.turn) || event.turn.request !== null)
-      ? followRun(context, event.turn.runId, event.at)
-      : listen(context, event.at);
+      ? withEffectsFirst(
+          [{ type: "cancel-listening" }],
+          followRun(context, event.turn.runId, event.at),
+        )
+      : listen(context, event.at, [{ type: "stop-speaking" }]);
   }
   switch (event.type) {
     case "enable":

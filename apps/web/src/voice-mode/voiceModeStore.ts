@@ -160,9 +160,18 @@ function startWatching(current: VoiceModeHost) {
   const offShell = appAtomRegistry.subscribe(shellAtom, (shell) =>
     dispatch({ type: "turn", at: Date.now(), turn: turnOf(shell) }),
   );
-  const offReading = readAloudController.subscribe(() =>
-    dispatch({ type: "reading", at: Date.now(), reading: readAloudController.getSnapshot() }),
-  );
+  // A reading restarted from a clicked word or a new speed passes through idle within one task,
+  // so the state is read once that task has settled.
+  let readingQueued = false;
+  const offReading = readAloudController.subscribe(() => {
+    if (readingQueued) return;
+    readingQueued = true;
+    queueMicrotask(() => {
+      readingQueued = false;
+      if (host === current)
+        dispatch({ type: "reading", at: Date.now(), reading: readAloudController.getSnapshot() });
+    });
+  });
   // Closing or reloading the tab ends voice mode, which releases the microphone.
   const onPageHide = () => disableVoiceMode(current.threadRef);
   window.addEventListener("pagehide", onPageHide);
@@ -173,8 +182,11 @@ function startWatching(current: VoiceModeHost) {
   };
 }
 
-/** The reply voice mode reads: the run's last finished assistant message that is not commentary. */
-function findReply(ref: ScopedThreadRef, runId: string) {
+/**
+ * The reply voice mode reads: the run's last finished assistant message that is not commentary.
+ * With `orCommentary`, a run that ended on commentary alone gives that instead.
+ */
+function findReply(ref: ScopedThreadRef, runId: string, orCommentary = false) {
   const rows = appAtomRegistry.get(environmentThreadDetails.timelineVisibleTurnItemsAtom(ref));
   let fallback: { readonly messageId: string; readonly text: string } | null = null;
   for (let index = rows.length - 1; index >= 0; index--) {
@@ -186,7 +198,7 @@ function findReply(ref: ScopedThreadRef, runId: string) {
       return { messageId: item.messageId, text: item.text };
     fallback ??= { messageId: item.messageId, text: item.text };
   }
-  return fallback ?? undefined;
+  return orCommentary ? (fallback ?? undefined) : undefined;
 }
 
 function waitForReply(ref: ScopedThreadRef, runId: string) {
@@ -203,7 +215,8 @@ function waitForReply(ref: ScopedThreadRef, runId: string) {
       const reply = findReply(ref, runId);
       if (reply) finish(reply);
     });
-    const timer = setTimeout(() => finish(null), REPLY_WAIT_MS);
+    // The final answer can trail its commentary, so commentary is read only once the wait is over.
+    const timer = setTimeout(() => finish(findReply(ref, runId, true) ?? null), REPLY_WAIT_MS);
   });
 }
 
@@ -322,7 +335,8 @@ function runEffect(effect: VoiceModeEffect, current: VoiceModeHost) {
       return;
     case "cancel-listening":
       if (followed && followed.session.ownerKey === followed.ownerKey) followed.session.cancel();
-      else current.cancelDictation();
+      // Also drops a start still waiting on setup, which would record after voice mode ended.
+      current.cancelDictation();
       return;
     case "find-reply":
       void resolveReply(current, effect.runId);
@@ -342,7 +356,8 @@ function runEffect(effect: VoiceModeEffect, current: VoiceModeHost) {
       return;
     }
     case "stop-speaking":
-      if (readAloudController.getSnapshot().status !== "idle") readAloudController.stop();
+      // Also cancels a reading still loading its words, which reports idle until it starts.
+      readAloudController.stop();
       return;
     case "notice":
       void showNotice(effect.notice, current);

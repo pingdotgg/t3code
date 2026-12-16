@@ -3016,6 +3016,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     speech: speechInput,
     submit: () => submitComposerRef.current(),
     embedded: backgroundThread,
+    terminalOpen,
   });
   useDictationSubmissionShortcut({
     enabled: voiceInputActive && !speechInput.preparing,

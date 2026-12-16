@@ -51,6 +51,7 @@ export function useVoiceModeHost(input: {
   readonly submit: () => void;
   /** A side chat's composer claims shortcuts pressed in its pane. */
   readonly embedded: boolean;
+  readonly terminalOpen: boolean;
 }) {
   const navigate = useNavigate();
   const view = useOwnerWindow();
@@ -74,6 +75,7 @@ export function useVoiceModeHost(input: {
   const environmentId = input.threadRef?.environmentId ?? null;
   const threadId = input.threadRef?.threadId ?? null;
   const { embedded } = input;
+  const shortcutContext = useStableCallback(() => ({ terminalOpen: input.terminalOpen }));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- offers this thread to the voice mode store while its composer is mounted
   useEffect(() => {
@@ -91,10 +93,15 @@ export function useVoiceModeHost(input: {
     const unbind = registerCommands(
       {
         "composer.voiceMode": (event) => {
+          event.preventDefault();
           if (!event.repeat) toggleVoiceMode(threadRef);
         },
       },
-      { view, when: (event) => isSideChatShortcutTarget(event.target) === embedded },
+      {
+        view,
+        when: (event) => isSideChatShortcutTarget(event.target) === embedded,
+        context: shortcutContext,
+      },
     );
     return () => {
       unbind();
@@ -105,6 +112,7 @@ export function useVoiceModeHost(input: {
     threadId,
     embedded,
     view,
+    shortcutContext,
     ownerKey,
     readSession,
     startDictation,

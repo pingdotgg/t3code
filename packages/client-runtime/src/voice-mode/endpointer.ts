@@ -48,7 +48,7 @@ export function advanceEndpointer(
     (loudSince !== null && (state.lastSpeechAt !== null || sample.at - loudSince >= SPEECH_ARM_MS));
   return {
     noiseFloor: loud ? floor : floor + (sample.level - floor) * NOISE_FLOOR_SMOOTHING,
-    previewLength: Math.max(state.previewLength, sample.previewLength),
+    previewLength: sample.previewLength,
     loudSince,
     lastSpeechAt: speaking ? sample.at : state.lastSpeechAt,
   };
