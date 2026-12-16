@@ -10,6 +10,7 @@ import {
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
+import { WAITING_REASON_LABEL } from "@t3tools/client-runtime/thread-row-layout";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import {
   foldSearchQuery,
@@ -245,6 +246,7 @@ export function CommandPalette(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const m = useMessages();
   const selectTab = useSelectWorkspaceTab();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
@@ -373,6 +375,8 @@ export function CommandPalette(props: {
           "worktree",
           "environment",
           "row height",
+          "waiting",
+          m(WAITING_REASON_LABEL),
         ],
         run: () => openSettings(navigation, "SettingsThreadRows"),
       },
@@ -580,6 +584,7 @@ export function CommandPalette(props: {
     );
     return [...actions, ...projectItems, ...threadItems];
   }, [
+    m,
     selectTab,
     activeThread,
     activeThreadRef,

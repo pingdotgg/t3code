@@ -98,6 +98,7 @@ const TITLE_LINE_SHRINK_LAYOUT = {
   minHeight: TITLE_LINE_HEIGHT,
   justifyContent: "center",
 } as const;
+const WAITING_TITLE_LINE_LAYOUT = { ...TITLE_LINE_SHRINK_LAYOUT, maxWidth: "45%" } as const;
 const TITLE_LINE_NONE_LAYOUT = {
   flexShrink: 0,
   minHeight: TITLE_LINE_HEIGHT,
@@ -206,6 +207,7 @@ export interface ThreadRowItemContent {
     readonly nameLabel: string | null;
   } | null;
   readonly subagents: number;
+  readonly waitingReason?: string | null;
   readonly timeLabel: string;
 }
 
@@ -213,6 +215,7 @@ function isTextItem(token: SidebarRowToken): boolean {
   return (
     token.id === "title" ||
     token.id === "projectName" ||
+    token.id === "waitingReason" ||
     (token.id === "environment" && token.form !== "compact") ||
     (token.id === "branch" && token.form !== "compact")
   );
@@ -464,6 +467,20 @@ export function renderThreadRowToken(
       );
     case "spacer":
       return <View layout={FLEX_GROW_LAYOUT} />;
+    case "waitingReason":
+      return content.waitingReason ? (
+        <Text
+          fontSize={13}
+          lineHeight={METADATA_LINE_HEIGHT}
+          color={tertiary}
+          numberOfLines={1}
+          iosRenderer="core-text"
+          ellipsizeMode="tail"
+          style={dimStyle}
+        >
+          {content.waitingReason}
+        </Text>
+      ) : null;
     case "terminals":
       return null;
   }
@@ -529,36 +546,30 @@ export function ThreadRowLines(props: {
     )
     .some((token) => token.id === "projectIcon" && content.project !== null);
 
-  const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
-    tokens.map((token) => {
+  const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) => {
+    const hasSpacer = tokens.some((token) => token.id === "spacer");
+    return tokens.map((token) => {
       const node = itemNode(token);
       if (node === null) return null;
-      const grows =
-        token.id === "spacer" ||
-        (token.id === "title" && !tokens.some((other) => other.id === "spacer"));
+      let itemLayout;
+      if (token.id === "title") {
+        itemLayout = hasSpacer ? TITLE_SHRINK_LAYOUT : TITLE_GROW_LAYOUT;
+      } else if (token.id === "waitingReason" && onTitleLine) {
+        itemLayout = WAITING_TITLE_LINE_LAYOUT;
+      } else if (token.id === "spacer") {
+        itemLayout = FLEX_GROW_LAYOUT;
+      } else if (onTitleLine) {
+        itemLayout = isTextItem(token) ? TITLE_LINE_SHRINK_LAYOUT : TITLE_LINE_NONE_LAYOUT;
+      } else {
+        itemLayout = isTextItem(token) ? FLEX_SHRINK_LAYOUT : FLEX_NONE_LAYOUT;
+      }
       return (
-        <View
-          key={token.key}
-          layout={
-            token.id === "title"
-              ? grows
-                ? TITLE_GROW_LAYOUT
-                : TITLE_SHRINK_LAYOUT
-              : grows
-                ? FLEX_GROW_LAYOUT
-                : onTitleLine
-                  ? isTextItem(token)
-                    ? TITLE_LINE_SHRINK_LAYOUT
-                    : TITLE_LINE_NONE_LAYOUT
-                  : isTextItem(token)
-                    ? FLEX_SHRINK_LAYOUT
-                    : FLEX_NONE_LAYOUT
-          }
-        >
+        <View key={token.key} layout={itemLayout}>
           {node}
         </View>
       );
     });
+  };
 
   const firstLine = VISIBLE_ROW_LINES.find((line) => lines[line] !== null);
   return (

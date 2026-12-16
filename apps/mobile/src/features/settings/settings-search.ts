@@ -1,3 +1,4 @@
+import { WAITING_REASON_LABEL } from "@t3tools/client-runtime/thread-row-layout";
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
 import { mSource, msg, type Msg } from "gt-react-native";
 
@@ -75,6 +76,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`provider`,
     msg({ context: "settings search keyword" })`agents`,
     msg({ context: "settings search keyword" })`subagents`,
+    WAITING_REASON_LABEL,
     msg({ context: "settings search keyword" })`spacer`,
     msg({ context: "settings search keyword" })`hide`,
     msg({ context: "settings search keyword" })`row height`,

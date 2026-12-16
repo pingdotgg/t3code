@@ -20,6 +20,10 @@ export type {
   StoredSidebarRowLayout,
 };
 
+export const WAITING_REASON_LABEL = msg({
+  context: "sidebar row item showing what a waiting thread is waiting on",
+})`Waiting on`;
+
 export const SIDEBAR_ROW_ITEMS = [
   { id: "title", label: msg("Thread title") },
   { id: "projectIcon", label: msg("Project icon") },
@@ -34,6 +38,7 @@ export const SIDEBAR_ROW_ITEMS = [
     label: msg({ context: "the AI provider running a thread, shown as its logo" })`Provider`,
   },
   { id: "subagents", label: msg("Running subagents") },
+  { id: "waitingReason", label: WAITING_REASON_LABEL },
   // A thread's status, such as Working or Done, shows in the time's place.
   {
     id: "time",
@@ -81,7 +86,7 @@ function parseToken(stored: string): Omit<SidebarRowToken, "key"> | null {
 export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredSidebarRowLayout = {
   top: ["projectIcon", "title:wrap", "time"],
   middle: [],
-  bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
+  bottom: ["environment:wide", "waitingReason", "spacer", "pullRequest", "agents"],
   hidden: ["projectName", "branch:wide", "terminals", "subagents", "issues"],
   keep: ["middle", "bottom"],
 };
@@ -125,11 +130,17 @@ export function resolveSidebarRowLayout(
       if (token) place(line, token);
     }
   }
-  // Items a saved layout never mentions, such as ones added later, take their default line.
+  // Items a saved layout never mentions, such as ones added later, take their default line,
+  // unless the saved layout explicitly emptied that line (e.g. a title-only or one-line preset).
   for (const line of SIDEBAR_ROW_LINES) {
+    const explicitlyEmptied =
+      hasStored &&
+      (line === "middle" || line === "bottom") &&
+      stored[line] !== undefined &&
+      stored[line].length === 0;
     for (const value of defaults[line]) {
       const token = parseToken(value);
-      if (token && token.id !== "spacer") place(line, token);
+      if (token && token.id !== "spacer") place(explicitlyEmptied ? "hidden" : line, token);
     }
   }
   return layout;

@@ -17,7 +17,7 @@ import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { useRouter, type AnyRouter } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { type AtomRegistry } from "effect/reactivity";
 import { use, useId, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -358,23 +358,25 @@ function RecentThreadRow(props: {
   const { threadKey, index, view, dispatch } = props;
   const thread = useQuietThreadShell(parseScopedThreadKey(threadKey));
   const gt = useGT();
+  const messages = useMessages();
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
   if (thread === null || thread.archivedAt !== null) return null;
   const current = index === 0 && !view.open.covered;
   const selected = index === view.open.highlight;
   const project = props.projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
   const environmentLabel = props.environmentLabelById.get(thread.environmentId) ?? null;
-  const { status, topStatus } = resolveSidebarThreadStatus(
+  const { status, topStatus, waitingStatus } = resolveSidebarThreadStatus(
     thread,
     resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt),
     threadWokeAt(thread, { now: view.now }),
     gt,
+    messages,
   );
   const spoken = [
     thread.title,
     project?.title,
     environmentLabel,
-    topStatus?.label,
+    waitingStatus?.label ?? topStatus?.label,
     current ? gt({ context: "the thread you are on now" })`current` : null,
     gt`${{ position: index + 1 }} of ${{ count: view.open.order.length }}`,
   ]
