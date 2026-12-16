@@ -3444,7 +3444,7 @@ it.effect(
 );
 
 it.effect.each([false, true])(
-  "releases a finished delegate's session unless it serves a dev server (listening: %s)",
+  "releases and settles a finished delegate without stopping its dev server (listening: %s)",
   (listening) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3530,6 +3530,16 @@ it.effect.each([false, true])(
 
       const finished = yield* projections.getThreadRecords(parentThreadId, ["subagents"]);
       assert.equal(finished.subagents[0]?.status, "completed");
+      // The settlement sweep then settles the finished delegate, which detaches its sessions too.
+      const settled = yield* orchestrator
+        .dispatch({
+          type: "thread.auto-settle",
+          commandId: CommandId.make("auto-settle-release-child"),
+          threadId: childThreadId,
+          snapshotAt: yield* DateTime.now,
+        })
+        .pipe(Effect.exit);
+      assert.ok(Exit.isSuccess(settled));
       const { providerSessions } = yield* projections.getThreadRecords(childThreadId, [
         "providerSessions",
       ]);
