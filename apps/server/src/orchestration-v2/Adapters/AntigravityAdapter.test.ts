@@ -65,7 +65,10 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
+import {
+  antigravityToolMayChangeOutlivingSubagents,
+  normalizeAntigravitySessionUpdate,
+} from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
@@ -2759,10 +2762,15 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     () =>
       Effect.gen(function* () {
         let gateReads = false;
-        let gateOnNextPrompt = false;
         let reportAtWork = true;
+        let discoverStaleChild = false;
+        let promptCount = 0;
+        let activeReads = 0;
+        let maxConcurrentReads = 0;
         let readEntered = yield* Deferred.make<void>();
         let releaseRead = yield* Deferred.make<void>();
+        const readCompleted = yield* Queue.unbounded<number>();
+        let readCount = 0;
         const armReadGate = Effect.gen(function* () {
           readEntered = yield* Deferred.make<void>();
           releaseRead = yield* Deferred.make<void>();
@@ -2774,41 +2782,65 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           runtime: {
             onPrompt: Effect.fn("reconcileOffPermit.onPrompt")(
               function* (_payload, _promptOptions, ctrl) {
-                yield* ctrl.emitSessionUpdate(
-                  normalizeAntigravitySessionUpdate({
-                    sessionId: SESSION_ID,
-                    update: swarmAddTool(
-                      "call_swarm_slow",
-                      "worker",
-                      "Slow scan test",
-                      "completed",
-                      "worker-1",
-                    ),
-                  }).update,
-                );
-                if (gateOnNextPrompt) {
-                  gateOnNextPrompt = false;
-                  yield* armReadGate;
+                promptCount += 1;
+                if (promptCount === 1) {
+                  yield* ctrl.emitSessionUpdate(
+                    normalizeAntigravitySessionUpdate({
+                      sessionId: SESSION_ID,
+                      update: swarmAddTool(
+                        "call_swarm_slow",
+                        "worker",
+                        "Slow scan test",
+                        "completed",
+                        "worker-1",
+                      ),
+                    }).update,
+                  );
                 }
                 return END_TURN;
               },
             ),
           },
           flavorOverrides: {
-            outlivingSubagentsAtWork: () => Effect.succeed([]),
+            outlivingSubagentsAtWork: () =>
+              Effect.sync(() =>
+                discoverStaleChild
+                  ? [
+                      {
+                        nativeTaskId: "call_stale_after_stop",
+                        childSessionId: "worker-stale",
+                        prompt: "Stale child",
+                        title: "Stale",
+                        parked: false,
+                      },
+                    ]
+                  : [],
+              ),
+            toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
             subagentsOutlivingPrompt: ({ nativeTaskIds }) =>
               Effect.gen(function* () {
+                activeReads += 1;
+                maxConcurrentReads = Math.max(maxConcurrentReads, activeReads);
+                const snapshotAtWork = reportAtWork;
                 if (gateReads) {
                   gateReads = false;
                   yield* Deferred.succeed(readEntered, undefined);
                   yield* Deferred.await(releaseRead);
                 }
+                const seq = ++readCount;
+                yield* Queue.offer(readCompleted, seq);
                 return {
-                  atWork: reportAtWork ? nativeTaskIds : [],
+                  atWork: snapshotAtWork ? nativeTaskIds : [],
                   parked: [],
                   ended: [],
                 };
-              }),
+              }).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    activeReads -= 1;
+                  }),
+                ),
+              ),
           },
         });
 
@@ -2816,14 +2848,14 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* Queue.take(agy.promptSettledWithBackgroundWork);
         assert.equal(agy.harness.subagents().at(-1)?.status, "running");
 
-        // Trigger an async reconcile via usage_update while blocking the disk read.
+        // A stale idle read started before a mid-read wake must not mark the running child idle.
+        yield* Queue.clear(readCompleted);
         yield* armReadGate;
         reportAtWork = false;
-        yield* Queue.clear(agy.scheduledFinalizes);
         yield* agy.send(AGY_USAGE);
         yield* Deferred.await(readEntered);
 
-        // Permissions and subsequent session updates must complete while the read is blocked.
+        // Permissions, session updates, and a mid-read wake must complete while the read is blocked.
         const permission = yield* agy.controller().requestPermission({
           sessionId: SESSION_ID,
           toolCall: {
@@ -2840,32 +2872,60 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.deepEqual(permission, {
           outcome: { outcome: "selected", optionId: "allow" },
         });
+        reportAtWork = true;
+        yield* agy.send(
+          u.tc("call_post_wake", "Run post_message", "other", "completed", {
+            text: "@worker keep going",
+          }),
+        );
         yield* agy.send(u.msg("Progress while disk read is blocked."));
         yield* agy.harness.awaitEventOf("message.updated", (e) =>
           e.message.text.includes("Progress while disk read is blocked."),
         );
-        // Close the reopened reply so the blocked reconcile can schedule deferred finalize.
-        yield* agy.send(AGY_USAGE);
 
+        // Releasing the stale idle read must leave the worker running through the trailing read.
         yield* Deferred.succeed(releaseRead, undefined);
+        yield* Queue.take(readCompleted);
+        yield* Queue.take(readCompleted);
+        assert.equal(agy.harness.subagents().at(-1)?.status, "running");
+        assert.isFalse(
+          agy.harness.eventsOf("subagent.updated").some((e) => e.subagent.status === "idle"),
+        );
+
+        // Now let the worker finish and close the reopened reply so deferred finalize runs.
+        reportAtWork = false;
+        yield* Queue.clear(agy.scheduledFinalizes);
+        yield* agy.send(AGY_USAGE);
         assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
         yield* TestClock.adjust("3 seconds");
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
         assert.equal(agy.harness.subagents().at(-1)?.status, "idle");
+        assert.equal(maxConcurrentReads, 1);
 
-        // Stop must also complete immediately while followPrompt's reconcile read is blocked.
+        // Startup and prompt-settlement roster reads must not block explicit Stop or suppress restart.
         reportAtWork = true;
-        gateOnNextPrompt = true;
+        discoverStaleChild = true;
+        yield* armReadGate;
         yield* Queue.clear(agy.promptCallbacks);
         const turn2 = yield* agy.thread.startTurn("start worker 2");
         yield* Deferred.await(readEntered);
         yield* turn2.interrupt({ requestRuntimeRestart: true });
         assert.equal((yield* turn2.awaitTerminal()).status, "interrupted");
 
-        const subagentEventCount = agy.harness.eventsOf("subagent.updated").length;
+        yield* Queue.clear(readCompleted);
         yield* Deferred.succeed(releaseRead, undefined);
+        yield* Queue.take(readCompleted);
         yield* Queue.take(agy.promptCallbacks);
-        assert.equal(agy.harness.eventsOf("subagent.updated").length, subagentEventCount);
+        discoverStaleChild = false;
+        // Drain the event collector through a subsequent turn so any stale event would be visible.
+        const turn3 = yield* agy.thread.turn("after stop");
+        assert.equal(turn3.terminal.status, "completed");
+        assert.equal(agy.spawnCount(), 2);
+        assert.isFalse(
+          agy.harness
+            .eventsOf("subagent.updated")
+            .some((e) => e.subagent.nativeTaskRef?.nativeId === "call_stale_after_stop"),
+        );
       }).pipe(Effect.provide(layerSession)),
   );
 

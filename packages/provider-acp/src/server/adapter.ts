@@ -2144,10 +2144,18 @@ interface ActiveAcpTurn {
   backgroundFinalizeGeneration: number;
   unsettledReplyVerifyGeneration: number;
   unsettledReplyVerifyFiber: Fiber.Fiber<void> | undefined;
+  /** Serializes off-permit outliving-subagent disk reads on this turn without blocking permits. */
+  readonly outlivingReadPermit: Semaphore.Semaphore;
+  outlivingReadSequence: number;
+  lastAppliedOutlivingReadSequence: number;
   /** Single-flight off-permit subagent reconcile fiber, awaited before deferred finalize. */
   outlivingReconcileInFlight: Deferred.Deferred<void> | undefined;
   outlivingReconcilePending:
-    | { readonly rearmOnClear: boolean; readonly verifyUnsettledOnClear: boolean }
+    | {
+        readonly allowIdle: boolean;
+        readonly rearmOnClear: boolean;
+        readonly verifyUnsettledOnClear: boolean;
+      }
     | undefined;
   /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
   replyOpen: boolean;
@@ -6340,6 +6348,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           parked: boolean,
           sessionScoped: boolean,
         ) {
+          subagent.lifecycleEpoch += 1;
           subagent.task = {
             ...withSubagentParked(subagent.task, parked),
             updatedAt: yield* DateTime.now,
@@ -6555,6 +6564,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     );
                     if (turn !== null) {
                       if (turn.nativeThreadId === sessionId) {
+                        turn.lastAppliedOutlivingReadSequence = ++turn.outlivingReadSequence;
                         yield* applyOutlivingSubagentsReport(turn, unchanged, reported, false);
                       }
                       return;
@@ -6591,6 +6601,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         interface OutlivingSubagentReadSnapshot {
           readonly runtimeGeneration: number;
+          readonly readSequence: number;
           readonly sessionId: string;
           readonly allowIdle: boolean;
           readonly tracked: ReadonlySet<string>;
@@ -6670,6 +6681,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           return {
             runtimeGeneration: yield* Ref.get(runtimeCallbackGeneration),
+            readSequence: ++context.outlivingReadSequence,
             sessionId,
             allowIdle,
             tracked,
@@ -6737,6 +6749,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             return;
           }
+          // Reject reads superseded by a newer read or a mid-read wake/tool change so an
+          // older report cannot idle a child that a newer read or wake found working.
+          if (read.snapshot.readSequence < context.lastAppliedOutlivingReadSequence) {
+            return;
+          }
+          context.lastAppliedOutlivingReadSequence = read.snapshot.readSequence;
           const hadDeferredWork =
             applyOptions?.rearmOnClear === true && hasDeferredBackgroundWork(context);
           const carryover = yield* Ref.get(carryoverSubagents);
@@ -6819,97 +6837,109 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             if (flavor.subagentsOutlivingPrompt === undefined) return;
             const allowIdle = reconcileOptions?.allowIdle !== false;
-            const snapshot = yield* runtimeCallbackPermit.withPermit(
+            yield* context.outlivingReadPermit.withPermit(
               Effect.gen(function* () {
-                if (
-                  reconcileOptions?.stop !== undefined &&
-                  (yield* Deferred.isDone(reconcileOptions.stop))
-                ) {
-                  return undefined;
-                }
-                return yield* snapshotOutlivingSubagentRead(context, allowIdle);
-              }),
-            );
-            if (snapshot === undefined) return;
-            const read = yield* readOutlivingSubagentsOffPermit(snapshot);
-            yield* runRuntimeCallbackAtGeneration(
-              snapshot.runtimeGeneration,
-              Effect.gen(function* () {
-                if (
-                  reconcileOptions?.stop !== undefined &&
-                  (yield* Deferred.isDone(reconcileOptions.stop))
-                ) {
-                  return;
-                }
-                yield* applyOutlivingSubagentsRead(context, read, {
-                  rearmOnClear: reconcileOptions?.rearmOnClear === true,
-                });
+                const snapshot = yield* runtimeCallbackPermit.withPermit(
+                  Effect.gen(function* () {
+                    if (
+                      reconcileOptions?.stop !== undefined &&
+                      (yield* Deferred.isDone(reconcileOptions.stop))
+                    ) {
+                      return undefined;
+                    }
+                    return yield* snapshotOutlivingSubagentRead(context, allowIdle);
+                  }),
+                );
+                if (snapshot === undefined) return;
+                const read = yield* readOutlivingSubagentsOffPermit(snapshot);
+                yield* runRuntimeCallbackAtGeneration(
+                  snapshot.runtimeGeneration,
+                  Effect.gen(function* () {
+                    if (
+                      reconcileOptions?.stop !== undefined &&
+                      (yield* Deferred.isDone(reconcileOptions.stop))
+                    ) {
+                      return;
+                    }
+                    yield* applyOutlivingSubagentsRead(context, read, {
+                      rearmOnClear: reconcileOptions?.rearmOnClear === true,
+                    });
+                  }),
+                );
               }),
             );
           },
         );
 
         interface ScheduledOutlivingReconcileOptions {
+          readonly allowIdle: boolean;
           readonly rearmOnClear: boolean;
           readonly verifyUnsettledOnClear: boolean;
-        }
-        interface ScheduledOutlivingReconcileStep {
-          readonly snapshot: OutlivingSubagentReadSnapshot;
-          readonly applyOptions: ScheduledOutlivingReconcileOptions;
         }
         const runScheduledOutlivingSubagentReconcile = Effect.fn(
           "AcpAdapter.reconcileOutlivingSubagents",
         )(function* (
           context: ActiveAcpTurn,
           done: Deferred.Deferred<void>,
-          initialSnapshot: OutlivingSubagentReadSnapshot,
+          runtimeGeneration: number,
           initialOptions: ScheduledOutlivingReconcileOptions,
         ): Effect.fn.Return<void> {
-          let step: ScheduledOutlivingReconcileStep | undefined = {
-            snapshot: initialSnapshot,
-            applyOptions: initialOptions,
-          };
-          while (step !== undefined) {
-            const currentStep: ScheduledOutlivingReconcileStep = step;
-            const read = yield* readOutlivingSubagentsOffPermit(currentStep.snapshot);
-            const next: Option.Option<ScheduledOutlivingReconcileStep | undefined> =
-              yield* runRuntimeCallbackAtGeneration(
-                currentStep.snapshot.runtimeGeneration,
+          let pendingOptions: ScheduledOutlivingReconcileOptions | undefined = initialOptions;
+          while (pendingOptions !== undefined) {
+            const currentOptions: ScheduledOutlivingReconcileOptions = pendingOptions;
+            const next: Option.Option<ScheduledOutlivingReconcileOptions | undefined> =
+              yield* context.outlivingReadPermit.withPermit(
                 Effect.gen(function* () {
-                  const pending = context.outlivingReconcilePending;
-                  const mergedApplyOptions: ScheduledOutlivingReconcileOptions =
-                    pending === undefined
-                      ? currentStep.applyOptions
-                      : {
-                          rearmOnClear:
-                            currentStep.applyOptions.rearmOnClear || pending.rearmOnClear,
-                          verifyUnsettledOnClear:
-                            currentStep.applyOptions.verifyUnsettledOnClear ||
-                            pending.verifyUnsettledOnClear,
-                        };
-                  yield* applyOutlivingSubagentsRead(context, read, mergedApplyOptions);
-                  const trailing = context.outlivingReconcilePending;
-                  context.outlivingReconcilePending = undefined;
-                  if (trailing === undefined) {
-                    // Release the slot under the permit so a caller arriving right after
-                    // cannot park a pending request on a fiber that is already exiting.
-                    if (context.outlivingReconcileInFlight === done) {
-                      context.outlivingReconcileInFlight = undefined;
-                    }
-                    return undefined;
+                  const snapshotResult = yield* runRuntimeCallbackAtGeneration(
+                    runtimeGeneration,
+                    Effect.gen(function* () {
+                      const snapshot = yield* snapshotOutlivingSubagentRead(
+                        context,
+                        currentOptions.allowIdle,
+                      );
+                      if (snapshot === undefined && context.outlivingReconcileInFlight === done) {
+                        context.outlivingReconcileInFlight = undefined;
+                        context.outlivingReconcilePending = undefined;
+                      }
+                      return snapshot;
+                    }),
+                  );
+                  if (Option.isNone(snapshotResult) || snapshotResult.value === undefined) {
+                    return Option.none<ScheduledOutlivingReconcileOptions | undefined>();
                   }
-                  const nextSnapshot = yield* snapshotOutlivingSubagentRead(context, true);
-                  if (nextSnapshot === undefined) {
-                    if (context.outlivingReconcileInFlight === done) {
-                      context.outlivingReconcileInFlight = undefined;
-                    }
-                    return undefined;
-                  }
-                  return { snapshot: nextSnapshot, applyOptions: trailing };
+                  const read = yield* readOutlivingSubagentsOffPermit(snapshotResult.value);
+                  return yield* runRuntimeCallbackAtGeneration(
+                    snapshotResult.value.runtimeGeneration,
+                    Effect.gen(function* () {
+                      const pending = context.outlivingReconcilePending;
+                      const mergedApplyOptions: ScheduledOutlivingReconcileOptions =
+                        pending === undefined
+                          ? currentOptions
+                          : {
+                              allowIdle: currentOptions.allowIdle || pending.allowIdle,
+                              rearmOnClear: currentOptions.rearmOnClear || pending.rearmOnClear,
+                              verifyUnsettledOnClear:
+                                currentOptions.verifyUnsettledOnClear ||
+                                pending.verifyUnsettledOnClear,
+                            };
+                      yield* applyOutlivingSubagentsRead(context, read, mergedApplyOptions);
+                      const trailing = context.outlivingReconcilePending;
+                      context.outlivingReconcilePending = undefined;
+                      if (trailing === undefined) {
+                        // Release the slot under the permit so a caller arriving right after
+                        // cannot park a pending request on a fiber that is already exiting.
+                        if (context.outlivingReconcileInFlight === done) {
+                          context.outlivingReconcileInFlight = undefined;
+                        }
+                        return undefined;
+                      }
+                      return trailing;
+                    }),
+                  );
                 }),
               );
             if (Option.isNone(next) || next.value === undefined) return;
-            step = next.value;
+            pendingOptions = next.value;
           }
         });
 
@@ -6918,32 +6948,38 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const scheduleOutlivingSubagentReconcile = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           scheduleOptions: {
+            readonly allowIdle?: boolean;
             readonly rearmOnClear: boolean;
             readonly verifyUnsettledOnClear?: boolean;
+            readonly invalidatePriorReads?: boolean;
           },
         ) {
           if (flavor.subagentsOutlivingPrompt === undefined) return;
-          const nextOptions = {
+          if (scheduleOptions.invalidatePriorReads === true) {
+            context.lastAppliedOutlivingReadSequence = ++context.outlivingReadSequence;
+          }
+          const nextOptions: ScheduledOutlivingReconcileOptions = {
+            allowIdle: scheduleOptions.allowIdle !== false,
             rearmOnClear: scheduleOptions.rearmOnClear,
             verifyUnsettledOnClear: scheduleOptions.verifyUnsettledOnClear === true,
           };
           if (context.outlivingReconcileInFlight !== undefined) {
             const previous = context.outlivingReconcilePending;
             context.outlivingReconcilePending = {
+              allowIdle: nextOptions.allowIdle || previous?.allowIdle === true,
               rearmOnClear: nextOptions.rearmOnClear || previous?.rearmOnClear === true,
               verifyUnsettledOnClear:
                 nextOptions.verifyUnsettledOnClear || previous?.verifyUnsettledOnClear === true,
             };
             return;
           }
-          const initialSnapshot = yield* snapshotOutlivingSubagentRead(context, true);
-          if (initialSnapshot === undefined) return;
+          const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
           const done = yield* Deferred.make<void>();
           context.outlivingReconcileInFlight = done;
           yield* runScheduledOutlivingSubagentReconcile(
             context,
             done,
-            initialSnapshot,
+            runtimeGeneration,
             nextOptions,
           ).pipe(
             Effect.ensuring(
@@ -7538,7 +7574,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ((previousStatus !== "running" && status === "running") ||
               (previous?.status !== "completed" && toolCall.status === "completed"))
           ) {
-            yield* scheduleOutlivingSubagentReconcile(context, { rearmOnClear: true });
+            yield* scheduleOutlivingSubagentReconcile(context, {
+              rearmOnClear: true,
+              invalidatePriorReads: true,
+            });
           }
           yield* rearmDeferredFinalize(context);
         });
@@ -12073,10 +12112,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Effect.sleep(Duration.millis(unsettledReplyVerifyGraceMillis));
             // Read before the permits so Stop, permissions, and the next turn never wait on it.
             // This check leaves `lastBackgroundProgressTokens` to the inactivity watchdog.
-            const preCheck = yield* runRuntimeCallbackAtGeneration(
+            const shouldVerify = yield* runRuntimeCallbackAtGeneration(
               runtimeGeneration,
               Effect.gen(function* () {
-                if (
+                return !(
                   context.finalized ||
                   context.interrupted ||
                   context.promptSettled ||
@@ -12089,23 +12128,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   !(yield* Deferred.isDone(context.promptDispatched)) ||
                   (yield* Deferred.isDone(context.promptWireSettled)) ||
                   context.inactivityOutcomeCheck === undefined
-                ) {
-                  return { _tag: "Skip" as const };
-                }
-                return {
-                  _tag: "Read" as const,
-                  snapshot: yield* snapshotOutlivingSubagentRead(context, true),
-                };
+                );
               }),
             );
-            if (Option.isNone(preCheck) || preCheck.value._tag === "Skip") return;
-            const snapshot = preCheck.value.snapshot;
+            if (Option.isNone(shouldVerify) || !shouldVerify.value) return;
             const [backgroundActivity, outlivingRead] = yield* Effect.all(
               [
                 readPromptBackgroundActivity(context.nativeThreadId),
-                snapshot === undefined
-                  ? Effect.undefined
-                  : readOutlivingSubagentsOffPermit(snapshot),
+                context.outlivingReadPermit.withPermit(
+                  Effect.gen(function* () {
+                    const snapshotResult = yield* runRuntimeCallbackAtGeneration(
+                      runtimeGeneration,
+                      snapshotOutlivingSubagentRead(context, true),
+                    );
+                    if (Option.isNone(snapshotResult) || snapshotResult.value === undefined) {
+                      return undefined;
+                    }
+                    return yield* readOutlivingSubagentsOffPermit(snapshotResult.value);
+                  }),
+                ),
               ],
               { concurrency: "unbounded" },
             );
@@ -12891,15 +12932,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         ? "interrupted"
                         : "cancelled"
                       : "completed";
-                  const snapshot = yield* snapshotOutlivingSubagentRead(context, true);
-                  if (snapshot === undefined) {
+                  if (flavor.subagentsOutlivingPrompt === undefined || context.interrupted) {
                     yield* settlePromptAfterReconcile(settledStatus, undefined);
                     return { _tag: "Done" as const };
                   }
                   return {
                     _tag: "Reconcile" as const,
                     settledStatus,
-                    snapshot,
                     settlePromptAfterReconcile,
                   };
                 }),
@@ -12908,10 +12947,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   if (Option.isNone(phase1) || phase1.value._tag === "Done") {
                     return Effect.void;
                   }
-                  const { settledStatus, snapshot, settlePromptAfterReconcile } = phase1.value;
-                  return readOutlivingSubagentsOffPermit(snapshot).pipe(
-                    Effect.flatMap((outlivingRead) =>
-                      runRuntimeCallbackAtGeneration(
+                  const { settledStatus, settlePromptAfterReconcile } = phase1.value;
+                  return context.outlivingReadPermit.withPermit(
+                    Effect.gen(function* () {
+                      const pre = yield* runRuntimeCallbackAtGeneration(
+                        settle.generation,
+                        Effect.gen(function* () {
+                          if (context.finalized || followsAgentWorkState || superseded()) {
+                            return { _tag: "Skip" as const };
+                          }
+                          const snapshot = yield* snapshotOutlivingSubagentRead(context, true);
+                          if (snapshot === undefined) {
+                            yield* settlePromptAfterReconcile(settledStatus, undefined);
+                            return { _tag: "Skip" as const };
+                          }
+                          return { _tag: "Read" as const, snapshot };
+                        }),
+                      );
+                      if (Option.isNone(pre) || pre.value._tag === "Skip") return;
+                      const outlivingRead = yield* readOutlivingSubagentsOffPermit(
+                        pre.value.snapshot,
+                      );
+                      yield* runRuntimeCallbackAtGeneration(
                         settle.generation,
                         Effect.gen(function* () {
                           if (context.finalized || followsAgentWorkState || superseded()) {
@@ -12919,8 +12976,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           }
                           yield* settlePromptAfterReconcile(settledStatus, outlivingRead);
                         }),
-                      ),
-                    ),
+                      );
+                    }),
                   );
                 }),
                 Effect.andThen(() => options.testHooks?.afterPromptCallback?.() ?? Effect.void),
@@ -13229,6 +13286,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               backgroundFinalizeGeneration: 0,
               unsettledReplyVerifyGeneration: 0,
               unsettledReplyVerifyFiber: undefined,
+              outlivingReadPermit: yield* Semaphore.make(1),
+              outlivingReadSequence: 0,
+              lastAppliedOutlivingReadSequence: 0,
               outlivingReconcileInFlight: undefined,
               outlivingReconcilePending: undefined,
               replyOpen: false,
@@ -13331,10 +13391,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (followsAgentWorkState)
               yield* runtimeCallbackPermit.withPermit(syncNativeChildren(context));
             if (
+              !isContinuationTurn &&
               flavor.subagentsOutlivingPrompt !== undefined &&
               (idleOutlivingSubagents.get(requestedSessionId)?.size ?? 0) > 0
             ) {
-              yield* reconcileOutlivingSubagents(context, { allowIdle: false });
+              // Schedule off `runtimeTransitionPermit` so a slow startup scan cannot block Stop.
+              yield* runtimeCallbackPermit.withPermit(
+                scheduleOutlivingSubagentReconcile(context, {
+                  allowIdle: false,
+                  rearmOnClear: false,
+                }),
+              );
             }
             const attached = turnAttached;
             turnAttached = yield* Deferred.make<boolean>();
@@ -13395,10 +13462,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
               context.promptSettled = true;
               context.promptSettledStatus = "completed";
-              // The replayed reply ended before the prompt counted as settled.
-              yield* reconcileOutlivingSubagents(context);
+              // The replayed reply ended before the prompt counted as settled; schedule
+              // off `runtimeTransitionPermit` so Stop never waits on a slow roster scan.
               if (drainedWakeCount === 0) {
                 if (continuationWasRequested && defersFinalizeForBackgroundWork) {
+                  yield* runtimeCallbackPermit.withPermit(
+                    scheduleOutlivingSubagentReconcile(context, { rearmOnClear: true }),
+                  );
                   // A roster wake has no coordinator reply to close with a usage update.
                   if (
                     continuationWasRequested !== "worker" &&
@@ -13417,6 +13487,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }
                 return;
               }
+              yield* runtimeCallbackPermit.withPermit(
+                scheduleOutlivingSubagentReconcile(context, { rearmOnClear: true }),
+              );
               if (!context.finalized) {
                 yield* schedulePostSettleHoldExpiry(context);
                 if (hasDeferredBackgroundWork(context)) {
@@ -14542,8 +14615,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       // A settled soft interrupt keeps background subagents, and with them their MCP calls.
                       yield* cancelPendingRuntimeRequests({ stopMcpCalls: !settledSoftInterrupt });
                       // Finalize before killing so projection catches up and concurrent interrupts see activeTurn cleared.
+                      // Explicit Stop also settles a prompt whose wire response already arrived while
+                      // an off-permit roster read is still pending, without suppressing restart/cancel.
                       if (
-                        (hardRestart || context.promptSettled || settledSoftInterrupt) &&
+                        (hardRestart ||
+                          context.promptSettled ||
+                          settledSoftInterrupt ||
+                          (turnInput.requestRuntimeRestart === true &&
+                            (yield* Deferred.isDone(context.promptWireSettled)))) &&
                         !context.finalized
                       ) {
                         yield* finalizeTurn(context, "interrupted");
