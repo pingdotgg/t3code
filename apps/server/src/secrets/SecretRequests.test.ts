@@ -514,12 +514,12 @@ it.effect("a ref only works in the project it was entered for", () =>
 );
 
 it.effect(
-  "simultaneous answers from two clients settle once and preserve only the winning value",
+  "simultaneous answers from two Macs and a phone settle once and preserve only the winning value",
   () =>
     withService(({ service, storedValues, dispatched }) =>
       Effect.gen(function* () {
         const replies = yield* Effect.forEach(
-          ["fixture-office", "fixture-travel"],
+          ["fixture-office", "fixture-travel", "fixture-phone"],
           (secret) =>
             service.answer({ threadId, turnItemId, answer: { type: "save", secret } }).pipe(
               Effect.match({
@@ -527,13 +527,13 @@ it.effect(
                 onFailure: (error) => ({ rejected: error.reason }),
               }),
             ),
-          { concurrency: 2 },
+          { concurrency: 3 },
         );
         const wins = replies.flatMap((reply) => ("winner" in reply ? [reply.winner] : []));
         assert.lengthOf(wins, 1);
         assert.deepEqual(
           replies.filter((reply) => "rejected" in reply),
-          [{ rejected: "already_answered" }],
+          [{ rejected: "already_answered" }, { rejected: "already_answered" }],
         );
         assert.lengthOf(dispatched, 1);
         assert.notInclude(JSON.stringify(dispatched), "fixture-");
