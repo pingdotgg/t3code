@@ -523,6 +523,26 @@ describe("thread outbox", () => {
     ).toBe("wait");
   });
 
+  it("does not auto-send a queued message once a newer user message landed in its thread", () => {
+    const connectedExistingThread = {
+      isCreation: false,
+      threadExists: true,
+      shellStatus: "live",
+      environmentConnected: true,
+      queuedAt: "2026-08-24T12:00:00.000Z",
+    } as const;
+    const advanced = {
+      ...connectedExistingThread,
+      latestUserAuthoredMessageAt: "2026-08-24T13:00:00.000Z",
+    };
+    const notAdvanced = {
+      ...connectedExistingThread,
+      latestUserAuthoredMessageAt: "2026-08-24T11:00:00.000Z",
+    };
+    expect(resolveThreadOutboxDeliveryAction(advanced)).not.toBe("send");
+    expect(resolveThreadOutboxDeliveryAction(notAdvanced)).toBe("send");
+  });
+
   it("sends queued creations once connected and live, removing already-created ones", () => {
     expect(
       resolveThreadOutboxDeliveryAction({
