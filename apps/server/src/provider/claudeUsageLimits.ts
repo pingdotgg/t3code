@@ -59,6 +59,7 @@ export interface ClaudeScopedLimitNames {
     readonly email: string | undefined;
     readonly workspaceId: string | undefined;
     readonly accountCheckedAt?: string | undefined;
+    readonly workspaceCheckedAt?: string | undefined;
   };
 }
 
@@ -285,10 +286,14 @@ type ClaudeAccountIdentity = {
   readonly workspaceId?: string | undefined;
   /** When the probe read the account, so a probe that finishes late cannot take over a newer one's names. */
   readonly accountCheckedAt?: string | undefined;
+  /** The workspace is read separately from the account, so it carries its own read time. */
+  readonly workspaceCheckedAt?: string | undefined;
 };
 
 const readEarlier = (a: string | undefined, b: string | undefined) =>
   a !== undefined && b !== undefined && Date.parse(a) < Date.parse(b);
+const readLater = (a: string | undefined, b: string | undefined) =>
+  readEarlier(a, b) ? b : (a ?? b);
 
 function ownsNames(names: ClaudeScopedLimitNames, identity: ClaudeAccountIdentity): boolean {
   const owner = names.account;
@@ -311,24 +316,32 @@ export const claimClaudeScopedLimitNames = (
     const email = identity.email?.toLowerCase();
     const owner = names.account;
     if (ownsNames(names, identity)) {
+      const workspaceRead = identity.workspaceId !== undefined;
       return {
         ...names,
         account: {
           email,
-          workspaceId: identity.workspaceId ?? owner?.workspaceId,
-          accountCheckedAt: readEarlier(identity.accountCheckedAt, owner?.accountCheckedAt)
-            ? owner?.accountCheckedAt
-            : (identity.accountCheckedAt ?? owner?.accountCheckedAt),
+          workspaceId: workspaceRead ? identity.workspaceId : owner?.workspaceId,
+          accountCheckedAt: readLater(identity.accountCheckedAt, owner?.accountCheckedAt),
+          workspaceCheckedAt: workspaceRead
+            ? readLater(identity.workspaceCheckedAt, owner?.workspaceCheckedAt)
+            : owner?.workspaceCheckedAt,
         },
       };
     }
-    if (readEarlier(identity.accountCheckedAt, owner?.accountCheckedAt)) return names;
+    // A late probe must not take over names from a newer read of what differs: the account or the workspace.
+    const stale =
+      owner?.email === email
+        ? readEarlier(identity.workspaceCheckedAt, owner?.workspaceCheckedAt)
+        : readEarlier(identity.accountCheckedAt, owner?.accountCheckedAt);
+    if (stale) return names;
     return {
       overageIncluded: undefined,
       account: {
         email,
         workspaceId: identity.workspaceId,
         accountCheckedAt: identity.accountCheckedAt,
+        workspaceCheckedAt: identity.workspaceCheckedAt,
       },
     };
   });

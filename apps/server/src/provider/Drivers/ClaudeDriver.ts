@@ -240,6 +240,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
       ),
     );
+    // Stamped before the read, so the workspace is never taken for newer than it is.
+    const readStampedOrganizationId = Effect.zip(
+      DateTime.now.pipe(Effect.map(DateTime.formatIso)),
+      readOrganizationId,
+    );
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
@@ -247,11 +252,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const capabilitiesProbeCache = yield* Cache.makeWith(
       () =>
         probeClaudeCapabilities(effectiveConfig, processEnv, stateDir).pipe(
-          Effect.zipWith(readOrganizationId, (capabilities, workspaceId) => ({
-            _tag: "fresh" as const,
-            capabilities:
-              workspaceId === undefined ? capabilities : { ...capabilities, workspaceId },
-          })),
+          Effect.zipWith(
+            readStampedOrganizationId,
+            (capabilities, [workspaceCheckedAt, workspaceId]) => ({
+              _tag: "fresh" as const,
+              capabilities:
+                workspaceId === undefined
+                  ? capabilities
+                  : { ...capabilities, workspaceId, workspaceCheckedAt },
+            }),
+          ),
           Effect.tap(({ capabilities }) =>
             Ref.set(lastGoodCapabilities, capabilities).pipe(
               Effect.andThen(modelRoutes.record(capabilities.models ?? [])),
@@ -363,7 +373,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         Boolean(capabilities.subscriptionType) &&
         !hasApiKey(capabilities.apiKeySource) &&
         !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
-      const workspaceId = usesSavedOAuth ? yield* readOrganizationId : undefined;
+      const [workspaceCheckedAt, workspaceId] = usesSavedOAuth
+        ? yield* readStampedOrganizationId
+        : [undefined, undefined];
       const auth =
         capabilities.email || workspaceId
           ? {
@@ -382,6 +394,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         email: capabilities.email,
         workspaceId,
         accountCheckedAt: capabilities.accountCheckedAt,
+        workspaceCheckedAt,
       };
       yield* claimClaudeScopedLimitNames(scopedLimitNames, identity);
       if (switchedAccount) {

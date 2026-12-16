@@ -285,6 +285,33 @@ describe("claudeRateLimitEventToUpdate", () => {
           accountCheckedAt: "2026-11-06T12:02:00.000Z",
         });
         expect((yield* Ref.get(ref)).overageIncluded).toBeUndefined();
+
+        // The workspace is read after the account, so an organization switch compares its own read time.
+        const w1 = {
+          email: "c@example.com",
+          workspaceId: "org-1",
+          accountCheckedAt: "2026-11-06T12:05:00.000Z",
+          workspaceCheckedAt: "2026-11-06T12:05:00.000Z",
+        };
+        yield* claimClaudeScopedLimitNames(ref, w1);
+        yield* recordClaudeUsageResponse(
+          ref,
+          { checkedAt, response: { rate_limits_available: true, rate_limits: named as never } },
+          w1,
+        );
+        const w2 = {
+          ...w1,
+          workspaceId: "org-2",
+          accountCheckedAt: "2026-11-06T12:04:00.000Z",
+          workspaceCheckedAt: "2026-11-06T12:06:00.000Z",
+        };
+        yield* claimClaudeScopedLimitNames(ref, {
+          ...w2,
+          workspaceCheckedAt: "2026-11-06T12:04:30.000Z",
+        });
+        expect((yield* Ref.get(ref)).overageIncluded).toBe("Fable");
+        yield* claimClaudeScopedLimitNames(ref, w2);
+        expect((yield* Ref.get(ref)).overageIncluded).toBeUndefined();
       }),
   );
 
