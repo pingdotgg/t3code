@@ -30,15 +30,15 @@ import {
   makeThread,
   runEvent,
   threadCreatedEvent,
-} from "../orchestration-v2/testkit/PersistenceFixtures.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+} from "../../testkit/PersistenceFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
   checkpointCapturedEvent,
   checkpointScopeCreatedEvent,
   checkpointStoreTestLayer,
   makeCheckpoint,
   makeCheckpointScope,
-} from "../orchestration-v2/testkit/checkpointFixtures.ts";
+} from "../../testkit/CheckpointFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
