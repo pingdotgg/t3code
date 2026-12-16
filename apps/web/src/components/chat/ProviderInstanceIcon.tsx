@@ -163,7 +163,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
             ? { marginLeft: rem(-tab.overlap), marginBottom: rem(-tab.drop) }
             : corner
               ? { left: `calc(100% - ${rem(tab.overlap)})`, bottom: rem(-tab.drop) }
-              : { right: rem(compact ? -5 : -2), bottom: rem(-4) }),
+              : { right: rem(-2), bottom: rem(-4) }),
         }}
         aria-hidden
       >
