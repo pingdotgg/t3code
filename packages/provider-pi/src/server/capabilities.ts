@@ -1,6 +1,6 @@
 import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
 
-export const PiProviderCapabilitiesV2 = {
+export const PiProviderCapabilities = {
   runtimePolicy: { enforcement: "client-boundary" },
   sessions: {
     supportsMultipleProviderThreadsPerSession: false,

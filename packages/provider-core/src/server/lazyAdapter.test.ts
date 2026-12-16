@@ -14,11 +14,11 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 
-import { makeLazyProviderAdapterV2, makeLazyProviderTextGeneration } from "./lazyAdapter.ts";
+import { makeLazyProviderAdapter, makeLazyProviderTextGeneration } from "./lazyAdapter.ts";
 import {
-  ProviderAdapterV2,
-  type ProviderAdapterV2OpenSessionInput,
-  type ProviderAdapterV2SessionRuntime,
+  ProviderAdapter,
+  type ProviderAdapterOpenSessionInput,
+  type ProviderAdapterSessionRuntime,
 } from "./ProviderAdapter.ts";
 import { turnScopedSelectionTransition } from "./selectionTransition.ts";
 import type { ProviderTextGeneration } from "./textGeneration.ts";
@@ -127,7 +127,7 @@ const CAPABILITIES: OrchestrationV2ProviderCapabilities = {
   },
 };
 
-const OPEN_INPUT: ProviderAdapterV2OpenSessionInput = {
+const OPEN_INPUT: ProviderAdapterOpenSessionInput = {
   threadId: ThreadId.make("thread-1"),
   providerSessionId: ProviderSessionId.make("session-1"),
   modelSelection: {
@@ -151,7 +151,7 @@ it.effect(
       const finalized: Array<string> = [];
       const openedLabels: Array<string> = [];
 
-      const adapter = yield* makeLazyProviderAdapterV2({
+      const adapter = yield* makeLazyProviderAdapter({
         instanceId: INSTANCE_ID,
         driver: DRIVER,
         hasNeedsOwnTurn: true,
@@ -170,7 +170,7 @@ it.effect(
             shouldFail = false;
             return yield* Effect.die(new Error("Cannot find module"));
           }
-          return ProviderAdapterV2.of({
+          return ProviderAdapter.of({
             instanceId: INSTANCE_ID,
             driver: DRIVER,
             getCapabilities: () => Effect.succeed(CAPABILITIES),
@@ -179,7 +179,7 @@ it.effect(
             openSession: () =>
               Effect.sync(() => {
                 openedLabels.push(dep.label);
-                return {} as ProviderAdapterV2SessionRuntime;
+                return {} as ProviderAdapterSessionRuntime;
               }),
           });
         }),
@@ -323,18 +323,18 @@ it.effect("reads capabilities from the loaded adapter once it has loaded", () =>
       turns: { ...CAPABILITIES.turns, supportsSteeringByInterruptRestart: true },
     };
 
-    const adapter = yield* makeLazyProviderAdapterV2({
+    const adapter = yield* makeLazyProviderAdapter({
       instanceId: INSTANCE_ID,
       driver: DRIVER,
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       load: Effect.sync(() => {
         loadAttempts += 1;
-        return ProviderAdapterV2.of({
+        return ProviderAdapter.of({
           instanceId: INSTANCE_ID,
           driver: DRIVER,
           getCapabilities: () => Effect.succeed(loadedCapabilities),
           planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-          openSession: () => Effect.succeed({} as ProviderAdapterV2SessionRuntime),
+          openSession: () => Effect.succeed({} as ProviderAdapterSessionRuntime),
         });
       }),
     });
@@ -346,18 +346,18 @@ it.effect("reads capabilities from the loaded adapter once it has loaded", () =>
 
     // Supplied capabilities only stand in until a session loads the adapter, which may learn
     // more from the live runtime (OpenCode's native goals come from the connected version).
-    const withStatic = yield* makeLazyProviderAdapterV2({
+    const withStatic = yield* makeLazyProviderAdapter({
       instanceId: INSTANCE_ID,
       driver: DRIVER,
       getCapabilities: () => Effect.succeed(CAPABILITIES),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       load: Effect.succeed(
-        ProviderAdapterV2.of({
+        ProviderAdapter.of({
           instanceId: INSTANCE_ID,
           driver: DRIVER,
           getCapabilities: () => Effect.succeed(loadedCapabilities),
           planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-          openSession: () => Effect.succeed({} as ProviderAdapterV2SessionRuntime),
+          openSession: () => Effect.succeed({} as ProviderAdapterSessionRuntime),
         }),
       ),
     });

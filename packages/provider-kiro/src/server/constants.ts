@@ -1,5 +1,5 @@
 import type { OrchestrationV2ProviderCapabilities, RuntimeMode } from "@t3tools/contracts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/capabilities";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/capabilities";
 
 /**
  * Kiro's agent session option. Kiro V3 offers its agents (the bundled ones,
@@ -17,32 +17,32 @@ export const KIRO_SUPPORTED_RUNTIME_MODES = [
   "full-access",
 ] as const satisfies ReadonlyArray<RuntimeMode>;
 
-export const KiroProviderCapabilitiesV2 = {
-  ...AcpProviderCapabilitiesV2,
+export const KiroProviderCapabilities = {
+  ...AcpProviderCapabilities,
   sessions: {
-    ...AcpProviderCapabilitiesV2.sessions,
+    ...AcpProviderCapabilities.sessions,
     supportsModelSwitchInSession: true,
   },
   // Kiro 2.27 and later fork at a turn's prompt (`_meta.kiro.messageId`); see kiroForkFromTurn.
   threads: {
-    ...AcpProviderCapabilitiesV2.threads,
+    ...AcpProviderCapabilities.threads,
     canForkThread: true,
     canForkFromTurn: true,
   },
   // `_session/steer` waits for the running tool, then Kiro reads the message at its next step.
   turns: {
-    ...AcpProviderCapabilitiesV2.turns,
+    ...AcpProviderCapabilities.turns,
     supportsActiveSteering: true,
     activeSteeringInterruptsTools: false,
     // `_session/steer` takes a string, so a message with images restarts the turn.
     activeSteeringAcceptsAttachments: false,
   },
   tools: {
-    ...AcpProviderCapabilitiesV2.tools,
+    ...AcpProviderCapabilities.tools,
     supportsMcpTools: true,
   },
   subagents: {
-    ...AcpProviderCapabilitiesV2.subagents,
+    ...AcpProviderCapabilities.subagents,
     supportsSubagents: true,
     emitsSubagentLifecycle: true,
   },

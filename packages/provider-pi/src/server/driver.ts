@@ -11,14 +11,14 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
-  makeLazyProviderAdapterV2,
+  makeLazyProviderAdapter,
   makeLazyProviderTextGeneration,
 } from "@t3tools/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { piUsageReader, type PiUsageReaderEnv } from "./usage.ts";
 import { PiMaintenanceResolver } from "./maintenance.ts";
-import type { PiAdapterV2DriverEnv } from "./adapter.ts";
-import { PiProviderCapabilitiesV2 } from "./capabilities.ts";
+import type { PiAdapterDriverEnv } from "./adapter.ts";
+import { PiProviderCapabilities } from "./capabilities.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialPiProviderSnapshot,
@@ -49,7 +49,7 @@ const decodePiSettings = Schema.decodeSync(PiSettings);
 const DRIVER_KIND = ProviderDriverKind.make("pi");
 
 export type PiDriverEnv =
-  | PiAdapterV2DriverEnv
+  | PiAdapterDriverEnv
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
@@ -122,14 +122,14 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       ),
     );
 
-    const orchestrationAdapter = yield* makeLazyProviderAdapterV2({
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
-      getCapabilities: () => Effect.succeed(PiProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(PiProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       load: Effect.promise(() => import("./adapter.ts")).pipe(
-        Effect.flatMap(({ PiAdapterV2Driver }) =>
-          PiAdapterV2Driver.create({
+        Effect.flatMap(({ PiAdapterDriver }) =>
+          PiAdapterDriver.create({
             instanceId,
             displayName,
             accentColor,

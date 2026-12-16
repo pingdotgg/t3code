@@ -1,7 +1,7 @@
 import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
 
 // OpenCode has no turn object; correlate by initiating user message and settle on session idle.
-export const OpenCodeProviderCapabilitiesV2 = {
+export const OpenCodeProviderCapabilities = {
   sessions: {
     // The directory-bound client/server is not safe for cross-thread pooling.
     supportsMultipleProviderThreadsPerSession: false,

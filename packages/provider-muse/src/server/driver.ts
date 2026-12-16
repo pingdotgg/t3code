@@ -14,13 +14,13 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
-  makeLazyProviderAdapterV2,
+  makeLazyProviderAdapter,
   makeLazyProviderTextGeneration,
 } from "@t3tools/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { makeMuseEnvironment, MuseProviderCapabilitiesV2 } from "./capabilities.ts";
+import { makeMuseEnvironment, MuseProviderCapabilities } from "./capabilities.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { checkMuseProviderStatus, makePendingMuseProvider } from "./status.ts";
@@ -208,14 +208,14 @@ export const MuseDriver: ProviderDriver<
       ),
     );
     const modelCatalog = snapshot.getSnapshot.pipe(Effect.map((current) => current.models));
-    const orchestrationAdapter = yield* makeLazyProviderAdapterV2({
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
-      getCapabilities: () => Effect.succeed(MuseProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(MuseProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       load: Effect.promise(() => import("./adapter.ts")).pipe(
-        Effect.flatMap(({ makeMuseAdapterV2 }) =>
-          makeMuseAdapterV2({
+        Effect.flatMap(({ makeMuseAdapter }) =>
+          makeMuseAdapter({
             instanceId,
             settings: effectiveConfig,
             environment: processEnvironment,

@@ -24,10 +24,10 @@ import {
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import { makeLazyProviderAdapterV2 } from "@t3tools/provider-core/server/lazyAdapter";
+import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import type { KiroAdapterV2DriverEnv } from "./adapter.ts";
-import { KiroProviderCapabilitiesV2 } from "./constants.ts";
+import type { KiroAdapterDriverEnv } from "./adapter.ts";
+import { KiroProviderCapabilities } from "./constants.ts";
 import {
   buildInitialKiroProviderSnapshot,
   checkKiroProviderStatus,
@@ -62,7 +62,7 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
 })();
 
 export type KiroDriverEnv =
-  | KiroAdapterV2DriverEnv
+  | KiroAdapterDriverEnv
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | ProviderHost.ProviderHost;
@@ -132,14 +132,14 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
     );
 
     // "Kiro default" selects the default the snapshot read from Kiro's model list.
-    const orchestrationAdapter = yield* makeLazyProviderAdapterV2({
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
-      getCapabilities: () => Effect.succeed(KiroProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(KiroProviderCapabilities),
       planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
       load: Effect.promise(() => import("./adapter.ts")).pipe(
-        Effect.flatMap(({ makeKiroAdapterV2Driver }) =>
-          makeKiroAdapterV2Driver(
+        Effect.flatMap(({ makeKiroAdapterDriver }) =>
+          makeKiroAdapterDriver(
             snapshot.getSnapshot.pipe(Effect.map((current) => kiroDefaultModelId(current.models))),
           ).create({
             instanceId,

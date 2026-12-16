@@ -1,6 +1,6 @@
 import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
 
-export const CursorProviderCapabilitiesV2 = {
+export const CursorProviderCapabilities = {
   sessions: {
     supportsMultipleProviderThreadsPerSession: false,
     supportsModelSwitchInSession: true,

@@ -1,6 +1,6 @@
 import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
 
-export const AcpProviderCapabilitiesV2 = {
+export const AcpProviderCapabilities = {
   sessions: {
     supportsMultipleProviderThreadsPerSession: false,
     supportsModelSwitchInSession: false,

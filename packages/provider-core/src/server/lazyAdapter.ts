@@ -14,8 +14,8 @@ import * as Scope from "effect/Scope";
 import {
   ProviderAdapterCapabilitiesError,
   ProviderAdapterOpenSessionError,
-  ProviderAdapterV2,
-  type ProviderAdapterV2Error,
+  ProviderAdapter,
+  type ProviderAdapterError,
 } from "./ProviderAdapter.ts";
 import type {
   ProviderSelectionTransitionInput,
@@ -35,35 +35,37 @@ const failOnDefect = Effect.catchDefect((cause) =>
   Effect.fail(new ProviderModuleLoadError({ cause })),
 );
 
-export interface LazyProviderAdapterV2Options<E, R> {
+export interface LazyProviderAdapterOptions<E, R> {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly checksVersionAtHandshake?: boolean;
+  readonly requiresInstallationWhileRunning?: boolean;
+  readonly viewedIdlePolicy?: NonNullable<ProviderAdapter["Service"]["viewedIdlePolicy"]>;
   readonly retired?: Effect.Effect<void>;
   /**
    * Capabilities reported until the adapter loads. Omit to load the adapter on the first call.
    */
   readonly getCapabilities?: () => Effect.Effect<
     OrchestrationV2ProviderCapabilities,
-    ProviderAdapterV2Error
+    ProviderAdapterError
   >;
   readonly planSelectionTransition: (
     input: ProviderSelectionTransitionInput,
-  ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterV2Error>;
+  ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterError>;
   readonly hasNeedsOwnTurn?: boolean;
-  readonly load: Effect.Effect<ProviderAdapterV2["Service"], E, R | Scope.Scope>;
+  readonly load: Effect.Effect<ProviderAdapter["Service"], E, R | Scope.Scope>;
 }
 
 /**
  * Defers importing and constructing a provider's orchestration adapter until its
  * first `openSession` call, keeping capabilities and transition planning cheap at boot.
  */
-export const makeLazyProviderAdapterV2 = Effect.fn("ProviderAdapter.makeLazy")(function* <E, R>(
-  options: LazyProviderAdapterV2Options<E, R>,
+export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(function* <E, R>(
+  options: LazyProviderAdapterOptions<E, R>,
 ) {
   const ownerScope = yield* Effect.scope;
   const services = yield* Effect.context<R>();
-  let loaded: ProviderAdapterV2["Service"] | undefined;
+  let loaded: ProviderAdapter["Service"] | undefined;
 
   const cache = yield* Cache.makeWith(
     (_key: "adapter") =>
@@ -85,12 +87,14 @@ export const makeLazyProviderAdapterV2 = Effect.fn("ProviderAdapter.makeLazy")(f
     },
   );
 
-  return ProviderAdapterV2.of({
+  return ProviderAdapter.of({
     instanceId: options.instanceId,
     driver: options.driver,
     ...(options.checksVersionAtHandshake === undefined
       ? {}
       : { checksVersionAtHandshake: options.checksVersionAtHandshake }),
+    ...(options.viewedIdlePolicy && { viewedIdlePolicy: options.viewedIdlePolicy }),
+    ...(options.requiresInstallationWhileRunning && { requiresInstallationWhileRunning: true }),
     ...(options.retired === undefined ? {} : { retired: options.retired }),
     // Once loaded, the adapter is authoritative: it can learn capabilities from the live runtime.
     getCapabilities: Effect.fn("ProviderAdapter.lazyGetCapabilities")(function* () {

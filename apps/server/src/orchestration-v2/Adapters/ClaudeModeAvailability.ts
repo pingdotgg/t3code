@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import {
   ClaudeAgentSdkQueryRunnerError,
   readClaudeLaunchArgSettings,
-} from "./ClaudeAdapterV2Support.ts";
+} from "./ClaudeAdapterSupport.ts";
 
 export interface ClaudeBypassAvailability {
   readonly bypassDisabled: boolean;
@@ -81,7 +81,7 @@ const CLAUDE_AUTO_DISABLED_BY_ORDER = [
  * files without starting Claude. A setting cannot say what Claude decides at start-up, so a mode
  * reported available here can still be refused.
  */
-export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapterV2.resolveModeAvailability")(
+export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapter.resolveModeAvailability")(
   function* (input: {
     readonly settings: ClaudeSettings;
     readonly homePath: string;
@@ -90,8 +90,10 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapterV2.resolveM
     readonly cwd: string | null;
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
+    readonly resolveSettings?: typeof resolveClaudeSettings;
   }) {
     const { fileSystem, path, homePath, customHome, cwd } = input;
+    const resolveSettings = input.resolveSettings ?? resolveClaudeSettings;
     const readBypassSettings = (filePath: string) =>
       fileSystem.readFileString(filePath).pipe(
         Effect.flatMap(decodeClaudeBypassSettings),
@@ -105,7 +107,7 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapterV2.resolveM
     const home = customHome ? yield* readBypassSettings(path.join(homePath, "settings.json")) : {};
     const resolved = yield* Effect.tryPromise({
       try: () =>
-        resolveClaudeSettings({
+        resolveSettings({
           ...(cwd === null ? {} : { cwd }),
           settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
           serverManagedSettings: claudeSdkBypassSettings(remote),

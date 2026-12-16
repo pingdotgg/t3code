@@ -13,7 +13,7 @@ export function makeMuseEnvironment(
   };
 }
 
-export const MuseProviderCapabilitiesV2 = {
+export const MuseProviderCapabilities = {
   runtimePolicy: { enforcement: "native" },
   sessions: {
     supportsMultipleProviderThreadsPerSession: false,

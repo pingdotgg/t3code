@@ -15,13 +15,13 @@ import { cursorRateModel } from "./accountUsage.ts";
 import { readCursorUsageLimits } from "./usageLimits.ts";
 
 import {
-  makeLazyProviderAdapterV2,
+  makeLazyProviderAdapter,
   makeLazyProviderTextGeneration,
 } from "@t3tools/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import type { CursorAdapterV2DriverEnv } from "./adapter.ts";
-import { CursorProviderCapabilitiesV2 } from "./capabilities.ts";
+import type { CursorAdapterDriverEnv } from "./adapter.ts";
+import { CursorProviderCapabilities } from "./capabilities.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { buildInitialCursorProviderSnapshot, checkCursorProviderStatus } from "./status.ts";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
@@ -56,7 +56,7 @@ const MAINTENANCE_CAPABILITIES = makeManualOnlyProviderMaintenanceCapabilities({
 });
 
 export type CursorDriverEnv =
-  | CursorAdapterV2DriverEnv
+  | CursorAdapterDriverEnv
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
   | Path.Path
@@ -175,14 +175,14 @@ export const CursorDriver: ProviderDriver<
     // The status check needs api.cursor.com, so a failure Cursor did not answer with a 4xx
     // (a network outage, timeout or 5xx) is retried soon, not after a full interval.
     let catalogRejected = false;
-    const orchestrationAdapter = yield* makeLazyProviderAdapterV2({
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
-      getCapabilities: () => Effect.succeed(CursorProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(CursorProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       load: Effect.promise(() => import("./adapter.ts")).pipe(
-        Effect.flatMap(({ makeCursorAdapterV2 }) =>
-          makeCursorAdapterV2({
+        Effect.flatMap(({ makeCursorAdapter }) =>
+          makeCursorAdapter({
             instanceId,
             environment: processEnv,
             getModels: () => catalogModels,

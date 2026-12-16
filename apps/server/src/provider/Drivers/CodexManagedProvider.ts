@@ -25,9 +25,12 @@ import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { CodexInstallationError, type CodexExecutable } from "../CodexInstallation.ts";
 import { ProviderDriverError } from "../Errors.ts";
-import { makeLazyProviderAdapterV2 } from "@t3tools/provider-core/server/lazyAdapter";
+import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2Support.ts";
+import {
+  codexViewedIdlePolicy,
+  CodexProviderCapabilities,
+} from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import {
   checkCodexProviderStatus,
   makePendingCodexProvider,
@@ -117,7 +120,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
           latestVersion: state.version,
           managedUpdate: { lockKey: `${DRIVER}-managed`, run: updateManagedRuntime },
         }
-      : manualMaintenance;
+      : state.source === "local" && state.executablePath
+        ? { ...manualMaintenance, installPath: state.executablePath }
+        : manualMaintenance;
   const withVersionAdvisory =
     (executable: CodexExecutable) =>
     (snapshot: ServerProvider): Effect.Effect<ServerProvider> =>
@@ -340,15 +345,17 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   // Launch settings bind the refresh command to the signed-in profile. The registry
   // already wraps openSession in withAccess, so resolve without re-entering it.
   const models = snapshot.getSnapshot.pipe(Effect.map((value) => value.models));
-  const orchestrationAdapter = yield* makeLazyProviderAdapterV2({
+  const orchestrationAdapter = yield* makeLazyProviderAdapter({
     instanceId,
     driver: DRIVER,
     checksVersionAtHandshake: false,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    requiresInstallationWhileRunning: true,
+    viewedIdlePolicy: codexViewedIdlePolicy,
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-    load: Effect.promise(() => import("../../orchestration-v2/Adapters/CodexAdapterV2.ts")).pipe(
-      Effect.flatMap(({ createCodexAdapterV2 }) =>
-        createCodexAdapterV2(input, {
+    load: Effect.promise(() => import("../../orchestration-v2/Adapters/CodexAdapter.ts")).pipe(
+      Effect.flatMap(({ createCodexAdapter }) =>
+        createCodexAdapter(input, {
           onUsageLimits: (update) => snapshot.applyUsageLimits(update),
           models,
           resolveRuntime: runtime.resolve,

@@ -1,4 +1,1 @@
-export {
-  AcpRegistryAdapterV2Driver,
-  type AcpRegistryAdapterV2DriverEnv,
-} from "./server/adapter.ts";
+export { AcpRegistryAdapterDriver, type AcpRegistryAdapterDriverEnv } from "./server/adapter.ts";

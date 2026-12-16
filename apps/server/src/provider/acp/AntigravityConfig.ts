@@ -1,5 +1,5 @@
 import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/capabilities";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/capabilities";
 import type { AcpSessionModeState } from "@t3tools/provider-acp/server/sessionConfig";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as Effect from "effect/Effect";
@@ -71,20 +71,20 @@ export function legacyAntigravityFamily(listed: ReadonlyArray<string>, model: st
     .toSorted((left, right) => right.length - left.length)[0];
 }
 
-export const AntigravityProviderCapabilitiesV2 = {
-  ...AcpProviderCapabilitiesV2,
+export const AntigravityProviderCapabilities = {
+  ...AcpProviderCapabilities,
   sessions: {
-    ...AcpProviderCapabilitiesV2.sessions,
+    ...AcpProviderCapabilities.sessions,
     supportsModelSwitchInSession: true,
     supportsRuntimeModeSwitchInSession: true,
   },
   tools: {
-    ...AcpProviderCapabilitiesV2.tools,
+    ...AcpProviderCapabilities.tools,
     supportsMcpTools: true,
     supportsBackgroundWait: true,
   },
   subagents: {
-    ...AcpProviderCapabilitiesV2.subagents,
+    ...AcpProviderCapabilities.subagents,
     supportsSubagents: true,
   },
 } satisfies OrchestrationV2ProviderCapabilities;
@@ -160,3 +160,14 @@ export function protoFields(bytes: Uint8Array): ReadonlyArray<readonly [number, 
   if (offset > bytes.length) throw new Error("Truncated field");
   return fields;
 }
+
+// `agy` 1.5.30 expands a leading `~` in the user's skills.json; older runtimes keep it relative.
+const SKILLS_CONFIG_HOME_RELEASE = [1, 5, 30] as const;
+
+/** False for an unknown version, so an unverified runtime keeps the older resolution. */
+export const antigravityExpandsSkillsConfigHome = (version: string | null | undefined) => {
+  const parsed = parseAntigravityVersion(version);
+  return (
+    parsed !== undefined && compareAntigravityVersions(parsed, SKILLS_CONFIG_HOME_RELEASE) >= 0
+  );
+};

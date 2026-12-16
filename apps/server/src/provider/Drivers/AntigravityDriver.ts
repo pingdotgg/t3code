@@ -46,14 +46,15 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
 import {
-  makeLazyProviderAdapterV2,
+  makeLazyProviderAdapter,
   makeLazyProviderTextGeneration,
 } from "@t3tools/provider-core/server/lazyAdapter";
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
+  antigravityExpandsSkillsConfigHome,
   antigravityModelOptions,
-  AntigravityProviderCapabilitiesV2,
+  AntigravityProviderCapabilities,
   antigravityServesT3Code,
   antigravitySessionMode,
   isAntigravityTextGenerationAvailable,
@@ -84,7 +85,7 @@ import {
 } from "../acp/AntigravitySessionFiles.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import type { AntigravityAdapterV2RuntimeInput } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
+import type { AntigravityAdapterRuntimeInput } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import {
   AntigravityProbeIncompatibility,
@@ -737,7 +738,7 @@ export const AntigravityDriver: ProviderDriver<
       | undefined;
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
-      input: AntigravityAdapterV2RuntimeInput,
+      input: AntigravityAdapterRuntimeInput,
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
       AcpErrors.AcpError | ProviderSetupError,
@@ -1181,31 +1182,31 @@ export const AntigravityDriver: ProviderDriver<
         (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
       ),
     );
-    const orchestrationAdapter = yield* makeLazyProviderAdapterV2({
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER,
       checksVersionAtHandshake: true,
       getCapabilities: () =>
         supportsNativeGoals.pipe(
           Effect.map((nativeGoals) => ({
-            ...AntigravityProviderCapabilitiesV2,
+            ...AntigravityProviderCapabilities,
             turns: {
-              ...AntigravityProviderCapabilitiesV2.turns,
+              ...AntigravityProviderCapabilities.turns,
               supportsNativeGoals: nativeGoals,
             },
           })),
         ),
       planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
       load: Effect.gen(function* () {
-        const [{ makeAntigravityAdapterV2 }, { makeAcpNativeLoggerFactory }] = yield* Effect.all(
+        const [{ makeAntigravityAdapter }, { makeAcpNativeLoggerFactory }] = yield* Effect.all(
           [
-            Effect.promise(() => import("../../orchestration-v2/Adapters/AntigravityAdapterV2.ts")),
+            Effect.promise(() => import("../../orchestration-v2/Adapters/AntigravityAdapter.ts")),
             Effect.promise(() => import("@t3tools/provider-acp/server/nativeLogging")),
           ],
           { concurrency: "unbounded" },
         );
         const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
-        return yield* makeAntigravityAdapterV2({
+        return yield* makeAntigravityAdapter({
           instanceId,
           selfInvocation,
           makeRuntime,
@@ -1322,7 +1323,16 @@ export const AntigravityDriver: ProviderDriver<
       snapshotForCwd: (cwd) =>
         !enabled
           ? provider.snapshot.getSnapshot
-          : discoverAntigravitySkills({ cwd, userHome, profileDirectory }).pipe(
+          : discoverAntigravitySkills({
+              cwd,
+              userHome,
+              profileDirectory,
+              // Only the version the last health check read from this executable counts: the
+              // cached status may describe a binary that has since been replaced.
+              expandsHome: antigravityExpandsSkillsConfigHome(
+                activeObservation?.executable.version,
+              ),
+            }).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
               Effect.flatMap((skills) => provider.snapshotForCwd(cwd, skills)),

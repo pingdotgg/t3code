@@ -11,9 +11,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import { makeLazyProviderAdapterV2 } from "@t3tools/provider-core/server/lazyAdapter";
+import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import type { FxAdapterV2DriverEnv } from "./adapter.ts";
+import type { FxAdapterDriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialFxProviderSnapshot,
@@ -42,7 +42,7 @@ import {
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import { FX_DRIVER_KIND, FxProviderCapabilitiesV2 } from "./constants.ts";
+import { FX_DRIVER_KIND, FxProviderCapabilities } from "./constants.ts";
 
 const decodeFxSettings = Schema.decodeSync(FxSettings);
 
@@ -66,7 +66,7 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
 })();
 
 export type FxDriverEnv =
-  | FxAdapterV2DriverEnv
+  | FxAdapterDriverEnv
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
@@ -171,14 +171,14 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       ),
     );
 
-    const orchestrationAdapter = yield* makeLazyProviderAdapterV2({
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: FX_DRIVER_KIND,
-      getCapabilities: () => Effect.succeed(FxProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(FxProviderCapabilities),
       planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
       load: Effect.promise(() => import("./adapter.ts")).pipe(
-        Effect.flatMap(({ makeFxAdapterV2Driver }) =>
-          makeFxAdapterV2Driver((cwd) =>
+        Effect.flatMap(({ makeFxAdapterDriver }) =>
+          makeFxAdapterDriver((cwd) =>
             readFxDefaultChoice(effectiveConfig, processEnv, cwd).pipe(
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             ),
