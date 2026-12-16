@@ -3,7 +3,7 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  serverSettingsDefaultsDigest,
   UsageLimitSourceId,
   WS_METHODS,
   diffServerSettingsWire,
@@ -371,7 +371,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
             expect(reqs[0]!.payload).toMatchObject({
               ...COMPACT_CONFIG_OPTS,
               keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
-              settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+              settingsDefaultsDigest: serverSettingsDefaultsDigest(),
               workspaceSnapshotsOnDemand: true,
               discoveryDeltas: true,
               checkStampDeltas: true,

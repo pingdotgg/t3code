@@ -11,6 +11,7 @@ import {
 import {
   ClientSettingsSchema,
   ClaudeSettings,
+  DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
@@ -36,6 +37,16 @@ const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
+
+describe("default settings", () => {
+  it("match what the schemas decode from an empty object", () => {
+    expect(DEFAULT_CLIENT_SETTINGS).toStrictEqual(decodeClientSettings({}));
+    expect(DEFAULT_SERVER_SETTINGS).toStrictEqual(decodeServerSettings({}));
+    expect(DEFAULT_SERVER_SETTINGS.storageCleanup).toStrictEqual(
+      decodeServerSettings({ storageCleanup: {} }).storageCleanup,
+    );
+  });
+});
 
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
