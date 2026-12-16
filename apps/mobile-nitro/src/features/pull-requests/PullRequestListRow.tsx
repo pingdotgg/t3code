@@ -120,6 +120,7 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
       nowMs={props.nowMs}
       title={entry.title}
       labels={entry.labels}
+      reserveFooter
       hasTrailing={Boolean(checks || review || diff)}
       trailing={
         <View layout={TRAILING_ROW_LAYOUT}>

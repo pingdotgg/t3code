@@ -31,42 +31,73 @@ jobs:
       - name: Get stats
         id: stats
         run: |
-          max_bytes=48000
-          max_lines=500
-          stats_source="bundle-stats/stats.txt"
-          stats_file="$(mktemp)"
-          trap 'rm -f "${stats_file}"' EXIT
           export LC_ALL=C
+          report_file="$(mktemp)"
+          trap 'rm -f "${report_file}"' EXIT
 
-          source_valid=true
-          if [ -f "${stats_source}" ] && [ ! -L "${stats_source}" ]; then
-            head -c "$((max_bytes + 1))" "${stats_source}" > "${stats_file}"
-          else
-            source_valid=false
-          fi
-
-          byte_count="$(wc -c < "${stats_file}")"
-          line_count="$(awk 'END { print NR + 0 }' "${stats_file}")"
-          delimiter="EOF_$(openssl rand -hex 16)"
-
-          {
-            echo "stats<<${delimiter}"
-            if [ "${source_valid}" != true ]; then
-              echo "Bundle size report artifact was missing or invalid and was not displayed."
-            elif [ "${byte_count}" -gt "${max_bytes}" ] || [ "${line_count}" -gt "${max_lines}" ]; then
-              echo "Bundle size report exceeded ${max_lines} lines or ${max_bytes} bytes and was not displayed."
-            elif awk '
-              NR == 1 { if ($0 != "| File Name | Current Size | Previous Size | Difference |") exit 1; next }
-              NR == 2 { if ($0 != "|:----------|:------------:|:-------------:|:----------:|") exit 1; next }
-              $0 !~ /^\| `[[:alnum:]_.-]+` \| [0-9]+\.[0-9][0-9] KB \| [0-9]+\.[0-9][0-9] KB \| [+-]?[0-9]+\.[0-9][0-9] KB \([+-]?[0-9]+\.[0-9][0-9]%\) \|$/ { exit 1 }
-              END { if (NR < 2) exit 1 }
-            ' "${stats_file}"; then
-              cat "${stats_file}"
+          write_report() {
+            local name="$1" source="$2" max_bytes="$3" max_lines="$4" label="$5" validator="$6"
+            local source_valid=true byte_count line_count delimiter
+            : > "${report_file}"
+            if [ -f "${source}" ] && [ ! -L "${source}" ]; then
+              head -c "$((max_bytes + 1))" "${source}" > "${report_file}"
             else
-              echo "Bundle size report had an invalid format and was not displayed."
+              source_valid=false
             fi
-            echo "${delimiter}"
-          } >> "${GITHUB_OUTPUT}"
+
+            byte_count="$(wc -c < "${report_file}")"
+            line_count="$(awk 'END { print NR + 0 }' "${report_file}")"
+            delimiter="EOF_$(openssl rand -hex 16)"
+
+            {
+              echo "${name}<<${delimiter}"
+              if [ "${source_valid}" != true ]; then
+                echo "${label} artifact was missing or invalid and was not displayed."
+              elif [ "${byte_count}" -gt "${max_bytes}" ] || [ "${line_count}" -gt "${max_lines}" ]; then
+                echo "${label} exceeded ${max_lines} lines or ${max_bytes} bytes and was not displayed."
+              elif awk "${validator}" "${report_file}"; then
+                awk '1' "${report_file}"
+              else
+                echo "${label} had an invalid format and was not displayed."
+              fi
+              echo "${delimiter}"
+            } >> "${GITHUB_OUTPUT}"
+          }
+
+          write_report stats bundle-stats/stats.txt 48000 500 "Bundle size report" '
+            NR == 1 { if ($0 != "| File Name | Current Size | Previous Size | Difference |") exit 1; next }
+            NR == 2 { if ($0 != "|:----------|:------------:|:-------------:|:----------:|") exit 1; next }
+            $0 !~ /^\| `[[:alnum:]_.-]+` \| [0-9]+\.[0-9][0-9] KB \| [0-9]+\.[0-9][0-9] KB \| [+-]?[0-9]+\.[0-9][0-9] KB \([+-]?[0-9]+\.[0-9][0-9]%\) \|$/ { exit 1 }
+            END { if (NR < 2) exit 1 }
+          '
+
+          write_report ui_stats bundle-stats/ui-stats.txt 12000 100 "UI bundle size report" '
+            NR == 1 {
+              if ($0 !~ /^Vite [0-9]+\.[0-9]+\.[0-9]+([+-][[:alnum:].-]+)?\/Rolldown, production( without the production condition)?, default Oxc minification, es[0-9][0-9][0-9][0-9], ES modules, gzip level 9 per chunk\. effect [0-9]+\.[0-9]+\.[0-9]+([+-][[:alnum:].-]+)?, Node v[0-9]+\.[0-9]+\.[0-9]+([+-][[:alnum:].-]+)?\. Effect-only client: [0-9]+ B gzip( \(Δ [+-]?[0-9]+ B vs base\)|\. Base measurement unavailable)?\.$/) exit 1
+              if ($0 ~ /\. Base measurement unavailable\.$/) expected_cols = 5
+              else if ($0 ~ / \(Δ [+-]?[0-9]+ B vs base\)\.$/) expected_cols = 7
+              next
+            }
+            NR == 2 { if ($0 != "") exit 1; next }
+            NR == 3 {
+              if ($0 == "| App | Chunks | Raw bytes | Gzip bytes | Added gzip B |") cols = 5
+              else if ($0 == "| App | Chunks | Raw bytes | Gzip bytes | Added gzip B | Δ raw bytes | Δ gzip bytes |") cols = 7
+              else exit 1
+              if (expected_cols && cols != expected_cols) exit 1
+              next
+            }
+            NR == 4 {
+              if (cols == 5 && $0 != "| --- | --- | --- | --- | --- |") exit 1
+              if (cols == 7 && $0 != "| --- | --- | --- | --- | --- | --- | --- |") exit 1
+              next
+            }
+            cols == 5 {
+              if ($0 !~ /^\| [[:alnum:]_.-]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \| -?[0-9]+ \|$/) exit 1
+              next
+            }
+            $0 !~ /^\| [[:alnum:]_.-]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \| -?[0-9]+ \| ([+-]?[0-9]+ \| [+-]?[0-9]+|n\/a \| n\/a) \|$/ { exit 1 }
+            END { if (NR < 5) exit 1 }
+          '
       # https://github.com/orgs/community/discussions/25220#discussioncomment-11300118
       - name: Get PR number
         id: pr-context
@@ -93,6 +124,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BUNDLE_STATS: "${{ steps.stats.outputs.stats }}"
+          UI_BUNDLE_STATS: "${{ steps.stats.outputs.ui_stats }}"
         with:
           comment-id: ${{ steps.find-comment.outputs.comment-id }}
           issue-number: ${{ steps.pr-context.outputs.number }}
@@ -103,3 +135,7 @@ jobs:
             Generated from PR build output; treat the content below as untrusted.
 
             ${{ env.BUNDLE_STATS }}
+
+            ### UI Bundle Size
+
+            ${{ env.UI_BUNDLE_STATS }}

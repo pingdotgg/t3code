@@ -113,6 +113,25 @@ describe("AppleSpeech", () => {
     },
   );
 
+  it.effect("prepares a locale once, and again after a transcription fails", () => {
+    const output = { stdout: '{"value":"en-US"}', exitCode: 0 };
+    const { layer, commands } = setup(output);
+    return Effect.gen(function* () {
+      const speech = yield* AppleSpeech.AppleSpeech;
+      yield* speech.prepare("en");
+      yield* speech.prepare("en");
+      assert.lengthOf(commands, 1);
+      output.exitCode = 1;
+      yield* speech.transcribe("en-US", new Uint8Array(4));
+      output.exitCode = 0;
+      yield* speech.prepare("en");
+      assert.deepEqual(
+        commands.map((command) => command[1]),
+        ["prepare", "transcribe", "prepare"],
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("transcribes Float32 PCM through a 16-bit WAV file", () => {
     const { layer, commands, written } = setup({ stdout: '{"value":"hello"}', exitCode: 0 });
     // An unaligned Buffer view: Buffer.slice and subarray do not copy.
