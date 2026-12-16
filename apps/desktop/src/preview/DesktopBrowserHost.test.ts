@@ -994,6 +994,7 @@ describe("DesktopBrowserHost", () => {
         });
         // A press while the response is in flight did not start this download either.
         debuggee.tab.webContents.emit("before-input-event", {}, { type: "keyDown" });
+        debuggee.emit("Page.frameStoppedLoading", { frameId: "MAIN" });
         debuggee.emit("Page.downloadWillBegin", { guid: "agent", frameId: "MAIN" });
         // A press after Chromium announces this download belongs to the next one.
         debuggee.tab.webContents.emit("before-mouse-event", {}, { type: "mouseDown" });
@@ -1019,7 +1020,11 @@ describe("DesktopBrowserHost", () => {
       }),
   );
 
-  it.effect("does not let a navigation that ended without a document own the next download", () =>
+  it.effect.each([
+    { navigationType: "differentDocument", url: "http://localhost/other", stopped: false },
+    { navigationType: "differentDocument", url: "http://localhost/export", stopped: true },
+    { navigationType: "historySameDocument", url: "http://localhost/export", stopped: false },
+  ])("ignores unrelated $navigationType at $url", ({ navigationType, url, stopped }) =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
       const debuggee = makeDebuggee({ answer: () => ({}) });
@@ -1031,17 +1036,20 @@ describe("DesktopBrowserHost", () => {
         setSavePath: () => {},
         getSavePath: () => "/srv/downloads/agent",
         getFilename: () => "hi.txt",
-        getURLChain: () => ["data:text/plain,hi"],
+        getURLChain: () => ["http://localhost/export"],
       }) as unknown as Electron.DownloadItem;
 
-      // A person's link answers 204: the frame stops loading with no new document.
       debuggee.tab.webContents.emit("before-mouse-event", {}, { type: "mouseDown" });
       debuggee.emit("Page.frameStartedNavigating", {
         frameId: "MAIN",
-        navigationType: "differentDocument",
-        url: "http://localhost/no-content",
+        navigationType,
+        url,
       });
-      debuggee.emit("Page.frameStoppedLoading", { frameId: "MAIN" });
+      if (navigationType === "historySameDocument") {
+        debuggee.emit("Page.navigatedWithinDocument", { frameId: "MAIN", url });
+      } else if (stopped) {
+        debuggee.emit("Page.frameStoppedLoading", { frameId: "MAIN" });
+      }
       yield* command(host, 3, "Runtime.evaluate");
       expect(yield* Queue.take(replies)).toBe(3);
       debuggee.emit("Page.downloadWillBegin", { guid: "agent", frameId: "MAIN" });
@@ -1211,6 +1219,7 @@ describe("DesktopBrowserHost", () => {
         finished.resolve();
         expect(yield* Queue.take(replies)).toBe(1);
         expect(dispatched).toEqual(delivered);
+        expect(host.agentLedPage(debuggee.tab.webContents)).toBe(delivered.length > 0);
       }).pipe(Effect.scoped),
   );
 
@@ -1328,6 +1337,16 @@ describe("DesktopBrowserHost", () => {
         // An unload no server command asked for stays blocked, and its dialog closes as before.
         expect(debuggee.blockUnload()).toBe(false);
         expect(dialogEvents.slice(4)).toEqual(["Opening", "Closed"]);
+
+        // An approved retry still belongs to the agent that asked to navigate.
+        yield* command(host, 30, "Page.navigate");
+        yield* settle;
+        expect(debuggee.blockUnload()).toBe(false);
+        debuggee.tab.webContents.emit("before-input-event", {}, { type: "keyDown" });
+        expect(host.agentLedPage(debuggee.tab.webContents)).toBe(false);
+        yield* answer(31, true);
+        yield* settle;
+        expect(host.agentLedPage(debuggee.tab.webContents)).toBe(true);
         expect(debuggee.methods).not.toContain("Page.handleJavaScriptDialog");
       }).pipe(Effect.scoped),
   );

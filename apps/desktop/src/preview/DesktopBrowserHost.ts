@@ -136,6 +136,7 @@ type DownloadCopy = (source: string, fileName: string) => Effect.Effect<void>;
 interface Navigation {
   readonly url: string;
   readonly human: boolean;
+  stopped: boolean;
 }
 
 interface AttachedTab {
@@ -212,8 +213,7 @@ interface AttachedTab {
    * again, `approved`, when that dialog is accepted.
    */
   leave: {
-    readonly method: string;
-    readonly params: Record<string, unknown>;
+    readonly retry: () => Promise<unknown>;
     state: "sent" | "blocked" | "approved";
   } | null;
   readonly onPreventUnload: (event: Electron.Event) => void;
@@ -595,6 +595,15 @@ export const make = Effect.gen(function* () {
   const agentLed = (tab: AttachedTab) =>
     performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
 
+  const takePage = (tab: AttachedTab, agent: boolean) => {
+    // A download can be announced after its frame stops loading. Keep its owner until
+    // the next action, which can start a separate download of the very same URL.
+    for (const [frameId, navigation] of tab.navigations) {
+      if (navigation.stopped) tab.navigations.delete(frameId);
+    }
+    tab.agentLedAt = agent ? performance.now() : Number.NEGATIVE_INFINITY;
+  };
+
   const relayFor = (tab: AttachedTab) => {
     if (tab.relay) return tab.relay;
     const { webContents, debugger: debuggee, cookiesCleared } = tab.debuggee;
@@ -642,6 +651,29 @@ export const make = Effect.gen(function* () {
         }
       };
       checkInput();
+      const beforeDispatch = () => {
+        checkInput();
+        const input = method.startsWith("Input.");
+        // A local press may have taken the page while this waited on focus or a dialog.
+        if (
+          agent
+            ? input || AGENT_PAGE_METHODS.has(method)
+            : input && !POINTER_TRAVEL.has(params["type"])
+        ) {
+          takePage(tab, agent);
+        }
+      };
+      const dispatch = () =>
+        sendPageCommand(
+          webContents,
+          debuggee,
+          method,
+          params,
+          sessionId,
+          routeMouse,
+          beforeDispatch,
+          routeKeys,
+        );
       if (sessionId === undefined) {
         const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
         if (blocked && method === "Page.handleJavaScriptDialog") {
@@ -650,40 +682,20 @@ export const make = Effect.gen(function* () {
           else tab.leave = null;
           tab.relay?.event("Page.javascriptDialogClosed", { result: accept, userInput: "" }, "");
           if (accept) {
-            void sendPageCommand(webContents, debuggee, blocked.method, blocked.params).catch(
-              () => {
-                if (tab.leave === blocked) tab.leave = null;
-              },
-            );
+            void blocked.retry().catch(() => {
+              if (tab.leave === blocked) tab.leave = null;
+            });
           }
           return {};
         }
-        if (LEAVE_METHODS.has(method)) tab.leave = { method, params, state: "sent" };
+        if (LEAVE_METHODS.has(method)) tab.leave = { retry: dispatch, state: "sent" };
       }
-      const beforeDispatch = () => {
-        checkInput();
-        const input = method.startsWith("Input.");
-        // Again at dispatch: a local press may have taken the page while this waited on focus.
-        if (agent && (input || AGENT_PAGE_METHODS.has(method))) tab.agentLedAt = performance.now();
-        else if (!agent && input && !POINTER_TRAVEL.has(params["type"])) {
-          tab.agentLedAt = Number.NEGATIVE_INFINITY;
-        }
-      };
       const result = await (method === "Page.getFrameTree" && received !== undefined
         ? debuggee.sendCommand(method, params, sessionId).then((result) => {
             received();
             return result;
           })
-        : sendPageCommand(
-            webContents,
-            debuggee,
-            method,
-            params,
-            sessionId,
-            routeMouse,
-            beforeDispatch,
-            routeKeys,
-          ));
+        : dispatch());
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
     };
@@ -907,7 +919,7 @@ export const make = Effect.gen(function* () {
       agentLedAt: Number.NEGATIVE_INFINITY,
       onLocalInput: (_event, input) => {
         if (input.type !== "mouseDown" && input.type !== "keyDown") return;
-        if (!isDispatchingInput(debuggee.webContents)) tab.agentLedAt = Number.NEGATIVE_INFINITY;
+        if (!isDispatchingInput(debuggee.webContents)) takePage(tab, false);
       },
       focusEmulated: false,
       focusChange: null,
@@ -937,9 +949,13 @@ export const make = Effect.gen(function* () {
           method === "Page.frameStartedNavigating" &&
           frameId &&
           url &&
-          navigationType !== "sameDocument"
+          navigationType !== "sameDocument" &&
+          navigationType !== "historySameDocument"
         ) {
-          tab.navigations.set(frameId, { url, human: !agentLed(tab) });
+          tab.navigations.set(frameId, { url, human: !agentLed(tab), stopped: false });
+        } else if (method === "Page.frameStoppedLoading" && frameId) {
+          const navigation = tab.navigations.get(frameId);
+          if (navigation) navigation.stopped = true;
         } else if (method === "Page.frameNavigated" && frame?.id) {
           tab.navigations.delete(frame.id);
         } else if (method === "Page.frameDetached" && frameId) {
