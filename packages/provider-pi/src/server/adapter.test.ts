@@ -44,6 +44,10 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import {
+  makeProviderFailure,
+  PROVIDER_STORAGE_FULL_CODE,
+} from "@t3tools/provider-core/server/failure";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -859,6 +863,44 @@ describe("PiAdapter", () => {
         const thread = yield* harness.ensureThread({ existingProviderThread: resumed });
         assert.equal((yield* finishTurn(thread, replacement)).status, "completed");
       }
+    }),
+  );
+
+  piTest(
+    "does not respawn when Pi exits on a full disk",
+    Effect.gen(function* () {
+      const persisted = (yield* openPi()).thread.currentProviderThread();
+      const failed = yield* makeFakePi();
+      let spawnCount = 0;
+      const spawner = ChildProcessSpawner.make((command) => {
+        spawnCount += 1;
+        return failed.spawner.spawn(command).pipe(
+          Effect.map((child) =>
+            ChildProcessSpawner.makeHandle({
+              ...child,
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(1) }),
+              stderr: Stream.make(
+                new TextEncoder().encode("ENOSPC: no space left on device, write secret=private\n"),
+              ),
+            }),
+          ),
+        );
+      });
+      yield* failed.closeStdout;
+      const { harness } = yield* openPiSession({
+        fake: failed,
+        spawner,
+        initialNativeThreadId: FAKE_SESSION_FILE,
+      });
+      const error = yield* harness.session
+        .resumeThread({ providerThread: persisted })
+        .pipe(Effect.flip);
+      assert.equal(spawnCount, 1);
+      const failure = makeProviderFailure({ cause: error, retryable: true });
+      assert.equal(failure.code, PROVIDER_STORAGE_FULL_CODE);
+      assert.isFalse(failure.retryable);
+      assert.notInclude(JSON.stringify(error), "private");
     }),
   );
 

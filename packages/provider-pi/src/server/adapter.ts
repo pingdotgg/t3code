@@ -67,6 +67,7 @@ import {
   type ProviderAdapterDriverCreateInput,
 } from "@t3tools/provider-core/server/adapterDriver";
 import {
+  hasStorageFullCause,
   makeProviderFailure,
   makeProviderRetryTurnItem,
 } from "@t3tools/provider-core/server/failure";
@@ -1014,7 +1015,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 closed ||
                 stopRequested ||
                 unsolicitedActivityDetected ||
-                (error.operation !== "read" && error.operation !== "write")
+                (error.operation !== "read" && error.operation !== "write") ||
+                // A Pi respawned without the session exits on the same full disk.
+                hasStorageFullCause(error)
               )
                 return yield* error;
               // Pi can exit on an unusable --session before RPC starts.

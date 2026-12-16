@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, type ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -11,6 +11,29 @@ describe("Spec: Provider turn startup", () => {
   const story = Story.make({
     name: "provider-turn-start",
     providers: { codex: { supportsResumeTurn: true } },
+  });
+
+  it.effect("stops retrying when the provider database is full", () => {
+    const thread = Thread.ref("storage-full");
+    return Story.make({
+      name: "provider-storage-full",
+      providers: { codex: { driver: "codex", scriptEnsureThread: true } },
+    })(
+      Story.when(Thread.create(thread), Thread.send(thread, "Start work")),
+      Story.call(Provider.ensureThread, { threadId: thread }),
+      Story.fail(
+        Provider.ensureThread,
+        Provider.ensureThreadError(new Error("SQLITE_FULL: database is full, secret=private")),
+      ),
+      Story.runs(thread, ["failed"]),
+      Story.advance("30 seconds"),
+      Story.projection(thread, ({ turnItems }) => {
+        const failure = turnItems.findLast((item) => item.type === "error")?.failure;
+        assert.equal(failure?.code, "provider_storage_full");
+        assert.isFalse(failure?.retryable);
+        assert.notInclude(failure?.message ?? "", "secret=private");
+      }),
+    );
   });
 
   it.effect.each([true, false])(
@@ -331,6 +354,48 @@ describe("Regressions: Provider turn startup", () => {
         );
         assert.isEmpty(contextHandoffs);
         assert.equal(turnItems.findLast((item) => item.type === "error")?.failure?.message, detail);
+      }),
+    );
+  });
+
+  it.effect("fails a saved conversation without a fresh session when its database is full", () => {
+    const thread = Thread.ref("resume-storage-full");
+    return scripted(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Establish conversation")),
+      Story.call(Provider.openSession, { threadId: thread }),
+      Story.succeed(Provider.openSession),
+      Story.turnStarts(thread, "Establish conversation"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.emit(Provider.streamEnded(thread)),
+
+      Story.when(Thread.send(thread, "Continue here")),
+      Story.call(Provider.openSession, { threadId: thread }),
+      Story.succeed(Provider.openSession),
+      Story.call(Provider.resumeThread, {
+        threadId: thread,
+        nativeThreadId: `native:codex:${thread}`,
+      }),
+      Story.fail(
+        Provider.resumeThread,
+        ({ driver, providerThreadId }) =>
+          new ProviderAdapter.ProviderAdapterResumeThreadError({
+            driver,
+            providerSessionId: ProviderSessionId.make("resume-storage-full-session"),
+            providerThreadId,
+            cause: new Error("SQLITE_FULL: database or disk is full"),
+          }),
+      ),
+      Story.runs(thread, ["completed", "failed"]),
+      Story.projection(thread, ({ contextHandoffs, providerThreads, turnItems }) => {
+        assert.deepEqual(
+          providerThreads.map((item) => item.nativeThreadRef?.nativeId),
+          [`native:codex:${thread}`],
+        );
+        assert.isEmpty(contextHandoffs);
+        const failure = turnItems.findLast((item) => item.type === "error")?.failure;
+        assert.equal(failure?.code, "provider_storage_full");
+        assert.isFalse(failure?.retryable);
       }),
     );
   });

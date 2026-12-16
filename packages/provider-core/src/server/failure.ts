@@ -11,6 +11,7 @@ import {
   type RunId,
   type ThreadId,
   type TurnItemId,
+  WORKSPACE_MISSING_ERROR_CODE,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
@@ -42,6 +43,52 @@ export const MAX_PROVIDER_FAILURE_MESSAGE_LENGTH = 4_096;
 const MAX_PROVIDER_FAILURE_CODE_LENGTH = 128;
 
 const DEFAULT_PROVIDER_FAILURE_MESSAGE = "Provider turn failed.";
+
+export const PROVIDER_STORAGE_FULL_CODE = "provider_storage_full";
+const PROVIDER_STORAGE_FULL_MESSAGE =
+  "The provider could not write to disk because its disk or database is full. Free space on the machine running the T3 Code server, then retry the turn. If space is available, check the server logs for the provider's output.";
+const STORAGE_FULL_OUTPUT =
+  /\b(?:ENOSPC|SQLITE_FULL)\b|\b(?:no space left on device|not enough space on the disk|database or disk is full)\b/iu;
+// inotify reports an exhausted watch limit as ENOSPC too; that is not a full disk.
+const WATCH_LIMIT_OUTPUT = /\bfile watchers\b|\binotify|, watch(?: '|$)/iu;
+
+// `errorMessage` is an ACP request error's text; `stderr` is a provider process's captured tail.
+const STORAGE_FULL_FIELDS = ["message", "errorMessage", "stderr"] as const;
+
+/** Whether provider output reports a full disk or database. The output itself is never shown. */
+export function isStorageFullOutput(output: unknown): boolean {
+  return (
+    typeof output === "string" &&
+    output
+      .split("\n")
+      .some((line) => STORAGE_FULL_OUTPUT.test(line) && !WATCH_LIMIT_OUTPUT.test(line))
+  );
+}
+
+/**
+ * Whether a failure's cause chain reports a full disk or database. Retrying, or
+ * replacing the native session, fails the same way until the user frees space.
+ */
+export function hasStorageFullCause(cause: unknown): boolean {
+  const seen = new Set<unknown>();
+  for (let depth = 0; depth < 16 && cause != null && !seen.has(cause); depth++) {
+    seen.add(cause);
+    try {
+      if (Cause.isCause(cause)) {
+        cause = Cause.squash(cause);
+        continue;
+      }
+      if (typeof cause !== "object") return isStorageFullOutput(cause);
+      if (STORAGE_FULL_FIELDS.some((field) => isStorageFullOutput(stringField(cause, field)))) {
+        return true;
+      }
+      cause = (cause as Record<string, unknown>).cause;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 // Gateways answer an oversized body with a 413 page; resending the same history fails identically.
 const REQUEST_TOO_LARGE_STATUS = /^\s*(?:(?:API Error|Error|HTTP|status)(?:\s*:)?\s*)?413\b/iu;
@@ -78,6 +125,9 @@ const PERMISSION_DENIED_OUTPUT = /\bEPERM\b|Operation not permitted/u;
  * output; the output itself stays out of the message.
  */
 export function providerProcessExitGuidance(output: unknown): string {
+  if (isStorageFullOutput(output)) {
+    return "Its disk or database is full (no space left on device). Free space on the machine running the T3 Code server, then retry the turn.";
+  }
   return typeof output === "string" && PERMISSION_DENIED_OUTPUT.test(output)
     ? "It was denied access to a file or folder (EPERM). On macOS, allow T3 Code under System Settings > Privacy & Security > Files and Folders, or move the project out of Desktop, Documents, or Downloads, then retry the turn."
     : "Check the server logs for the provider's output, then retry the turn.";
@@ -265,10 +315,15 @@ function processExitStatus(exited: object): string {
  * first, so a known reason is not hidden behind a wrapper's text.
  */
 export function knownProviderFailureMessage(cause: unknown): string | undefined {
-  return curatedCauseMessages(cause).known;
+  return hasStorageFullCause(cause)
+    ? PROVIDER_STORAGE_FULL_MESSAGE
+    : curatedCauseMessages(cause).known;
 }
 
-function stringField(value: unknown, key: "message" | "code"): string | undefined {
+function stringField(
+  value: unknown,
+  key: "message" | "code" | "errorMessage" | "stderr",
+): string | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   try {
     const candidate = (value as Record<string, unknown>)[key];
@@ -350,13 +405,19 @@ export function makeProviderFailure(input: {
   readonly resetAt?: string | null;
   readonly verificationUrl?: unknown;
 }): OrchestrationV2ProviderFailure {
+  // A missing-workspace message quotes the folder path, which may itself read like a full disk.
+  const storageFull =
+    input.code !== WORKSPACE_MISSING_ERROR_CODE &&
+    (isStorageFullOutput(input.message) || hasStorageFullCause(input.cause));
   const curated = curatedCauseMessages(input.cause);
   const requestTooLarge =
     input.message !== undefined &&
     (REQUEST_TOO_LARGE_STATUS.test(input.message) || REQUEST_TOO_LARGE_REASON.test(input.message));
-  const rawMessage = requestTooLarge
-    ? REQUEST_TOO_LARGE_MESSAGE
-    : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
+  const rawMessage = storageFull
+    ? PROVIDER_STORAGE_FULL_MESSAGE
+    : requestTooLarge
+      ? REQUEST_TOO_LARGE_MESSAGE
+      : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
   const rawCode = input.code ?? stringField(input.cause, "code") ?? null;
   const code =
@@ -364,11 +425,12 @@ export function makeProviderFailure(input: {
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
 
   return {
-    class: input.class ?? "unknown",
+    class: storageFull ? "provider_error" : (input.class ?? "unknown"),
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
-    code,
-    retryable: requestTooLarge ? false : (input.retryable ?? null),
-    ...(input.class === "usage_limit" &&
+    code: storageFull ? PROVIDER_STORAGE_FULL_CODE : code,
+    retryable: storageFull || requestTooLarge ? false : (input.retryable ?? null),
+    ...(!storageFull &&
+    input.class === "usage_limit" &&
     input.resetAt != null &&
     Number.isFinite(Date.parse(input.resetAt))
       ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(input.resetAt)) }

@@ -3,6 +3,7 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
@@ -19,6 +20,7 @@ import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
 } from "@t3tools/shared/toolOutput";
 
+import { isStorageFullOutput } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 
 export class PiRpcError extends Schema.TaggedError<PiRpcError>()("PiRpcError", {
@@ -175,12 +177,17 @@ function summarizePiError(error: unknown): string {
     : text;
 }
 
-// Pi 0.84+ may exit 1 during import without any protocol output.
-function describePiStdoutClosure(exitCode: number | undefined): string {
-  if (exitCode === undefined || !Number.isFinite(exitCode)) {
-    return "pi process closed stdout";
-  }
-  return `pi process exited with code ${exitCode}`;
+const PI_STDERR_TAIL_MAX_CHARS = 4_096;
+const PI_STDERR_DRAIN_TIMEOUT = Duration.millis(250);
+
+// Pi 0.84+ may exit 1 during import without any protocol output. Of its stderr only a full
+// disk is named: the text itself may contain credentials or prompts.
+function describePiStdoutClosure(exitCode: number | undefined, stderrTail: string): string {
+  const closure =
+    exitCode === undefined || !Number.isFinite(exitCode)
+      ? "pi process closed stdout"
+      : `pi process exited with code ${exitCode}`;
+  return isStorageFullOutput(stderrTail) ? `${closure} (no space left on device)` : closure;
 }
 
 function parsePiRecord(line: string): PiRpcRecord | undefined {
@@ -351,6 +358,20 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     Effect.forkIn(scope),
   );
 
+  let stderrTail = "";
+  const stderrFiber = yield* child.stderr.pipe(
+    Stream.decodeText(),
+    Stream.runForEach((chunk) => {
+      stderrTail = (stderrTail + chunk).slice(-PI_STDERR_TAIL_MAX_CHARS);
+      return chunk.trim().length === 0
+        ? Effect.void
+        : // Log stderr length only; unbounded text may contain credentials or prompts.
+          Effect.logDebug("pi stderr", { stderrLength: chunk.length });
+    }),
+    Effect.ignore,
+    Effect.forkIn(scope),
+  );
+
   yield* Effect.gen(function* () {
     const frame = makeJsonlFramer();
     yield* child.stdout.pipe(
@@ -397,28 +418,22 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
               Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
               Effect.orElseSucceed(() => Option.none<number>()),
             );
+        // Stderr can trail stdout's close, and a detached child can hold it open.
+        yield* Fiber.await(stderrFiber).pipe(
+          Effect.timeoutOption(PI_STDERR_DRAIN_TIMEOUT),
+          Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+        );
         return yield* failTransport(
           new PiRpcError({
             operation: "read",
             detail: describePiStdoutClosure(
               Option.isSome(maybeExitCode) ? maybeExitCode.value : undefined,
+              stderrTail,
             ),
           }),
         );
       }),
     }),
-    Effect.forkIn(scope),
-  );
-
-  yield* child.stderr.pipe(
-    Stream.decodeText(),
-    Stream.runForEach((chunk) =>
-      chunk.trim().length === 0
-        ? Effect.void
-        : // Log stderr length only; unbounded text may contain credentials or prompts.
-          Effect.logDebug("pi stderr", { stderrLength: chunk.length }),
-    ),
-    Effect.ignore,
     Effect.forkIn(scope),
   );
 

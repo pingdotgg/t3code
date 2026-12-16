@@ -10,6 +10,9 @@ import {
   ProviderTurnId,
   RunId,
   ThreadId,
+  WORKSPACE_MISSING_ERROR_CODE,
+  missingWorkspaceMessage,
+  missingWorkspacePath,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -18,9 +21,12 @@ import * as Layer from "effect/Layer";
 
 import {
   knownProviderFailureMessage,
+  hasStorageFullCause,
   makeProviderFailure,
   makeProviderFailureTurnItem,
+  PROVIDER_STORAGE_FULL_CODE,
   MAX_PROVIDER_FAILURE_MESSAGE_LENGTH,
+  providerProcessExitGuidance,
   ContextHandoffBudgetError,
   ContextHandoffBackgroundWorkError,
 } from "./failure.ts";
@@ -152,6 +158,60 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
     "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
   );
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
+});
+
+it("reports a full disk or database with fixed guidance and no retry", () => {
+  for (const text of [
+    "ENOSPC: no space left on device, write token=private-token",
+    "write /private/transcript: No space left on device (os error 28)",
+    "SQLITE_FULL: database or disk is full",
+    "There is not enough space on the disk. (os error 112)",
+    // A full database still counts when other output reports an inotify watch limit.
+    "ENOSPC: System limit for number of file watchers reached\nSQLITE_FULL: database or disk is full",
+  ]) {
+    for (const cause of [
+      new Error(text),
+      { _tag: "AcpRequestError", code: -32603, errorMessage: text },
+      { _tag: "AcpProcessExitedError", code: 2, stderr: text },
+      { _tag: "CodexAppServerProcessExitedError", code: 1, stderr: text },
+    ]) {
+      const wrapped = Cause.fail({ _tag: "ProviderAdapterOpenSessionError", cause });
+      assert.isTrue(hasStorageFullCause(wrapped));
+      const failure = makeProviderFailure({ cause: wrapped, retryable: true });
+      assert.equal(failure.code, PROVIDER_STORAGE_FULL_CODE);
+      assert.equal(failure.class, "provider_error");
+      assert.isFalse(failure.retryable);
+      assert.equal(failure.message, knownProviderFailureMessage(wrapped));
+      assert.notInclude(failure.message, "private");
+    }
+    // Claude's startup exit carries only this guidance, not the output.
+    assert.isTrue(hasStorageFullCause(new Error(providerProcessExitGuidance(text))));
+    assert.equal(
+      makeProviderFailure({ message: text, class: "usage_limit", resetAt: "2030-01-01" }).code,
+      PROVIDER_STORAGE_FULL_CODE,
+    );
+  }
+});
+
+it("keeps watcher limits, unrelated exits and missing workspaces apart from a full disk", () => {
+  for (const text of [
+    "429 individual quota reached",
+    "disk I/O error",
+    "ENOSPC: System limit for number of file watchers reached, watch '/private/project'",
+    "Error: ENOSPC: no space left on device, watch '/private/project'",
+    "inotify_add_watch failed: No space left on device",
+  ]) {
+    const cause = { _tag: "AcpProcessExitedError", code: 2, stderr: text };
+    assert.isFalse(hasStorageFullCause(cause));
+    const failure = makeProviderFailure({ cause, message: text, retryable: true });
+    assert.isNull(failure.code);
+    assert.isTrue(failure.retryable);
+  }
+  // The message quotes the folder path, which may itself read like a full disk.
+  const message = missingWorkspaceMessage("/projects/ENOSPC");
+  const missing = makeProviderFailure({ code: WORKSPACE_MISSING_ERROR_CODE, message });
+  assert.equal(missing.code, WORKSPACE_MISSING_ERROR_CODE);
+  assert.equal(missingWorkspacePath(missing.message), "/projects/ENOSPC");
 });
 
 it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {
