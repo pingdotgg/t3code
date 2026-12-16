@@ -224,6 +224,12 @@ export class IssueService extends Context.Service<
       projectId: ProjectId,
       select?: { readonly key?: string | undefined; readonly scope?: string | undefined },
     ) => Effect.Effect<IssueScopeRef & { readonly host: string }, IssueError>;
+    /** Reads a standalone tracker's issue URLs, which name the workspace; null for a git host. */
+    readonly issueUrlParser: (
+      tracker: IssueTrackerKind,
+    ) => Effect.Effect<
+      ((url: string) => { readonly workspace: string; readonly scope: string } | null) | null
+    >;
     /**
      * Resolve through a matching project, preferring `preferredProjectId`; other scopes are read-only.
      * A standalone link with no project bound to its tracker resolves through `preferredProjectId`,
@@ -899,6 +905,18 @@ const make = Effect.gen(function* () {
     return { projectId, tracker: own.tracker, host: own.host, scope: own.scope };
   });
 
+  const issueUrlParser: IssueService["Service"]["issueUrlParser"] = (tracker) =>
+    registry.get(tracker).pipe(
+      Effect.map((api) =>
+        api === null || !isStandaloneIssueTracker(api)
+          ? null
+          : (url: string) => {
+              const parsed = parseUrl(url);
+              return parsed === null ? null : api.parseIssueUrl(parsed);
+            },
+      ),
+    );
+
   /** A host whose hostname does not name it, such as GitHub Enterprise Server, is vouched for by a project on it. */
   const parseOnProjectHost = (value: string) => {
     const url = parseUrl(value);
@@ -1074,6 +1092,7 @@ const make = Effect.gen(function* () {
     setState: interactive(traced("setState", setState)),
     react: interactive(traced("react", react)),
     projectScope,
+    issueUrlParser,
     resolveUrl,
   });
 });
