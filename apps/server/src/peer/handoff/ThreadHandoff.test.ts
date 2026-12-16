@@ -827,6 +827,14 @@ it.live("a subagent report cut short on the move does not leave a code fence ope
           prompt: "```text\n" + "line\n".repeat(480) + "```\nReview this.",
           result: "Report was successful.",
         },
+        {
+          key: "cut-command",
+          prompt:
+            `Review this:\n~~~bash\ngit add ${Array.from({ length: 120 }, (_, index) => `src/file${index}.ts`).join(" ")} src/foo.ts`.padEnd(
+              2_000,
+            ) + "--dry-run\n~~~",
+          result: "Command reviewed.",
+        },
       ];
       yield* a.sink.write({
         events: subagents.map(({ key, prompt, result }) => ({
@@ -870,6 +878,12 @@ it.live("a subagent report cut short on the move does not leave a code fence ope
       // A task that opens with a fenced example and is cut inside it leaves its report as text.
       expect(fences(note.slice(0, note.indexOf("Report was successful."))) % 2).toBe(0);
       expect(note).toContain("[Shortened]");
+      // A shell block closed after a cut must not look like a complete, runnable command.
+      const command = there.messages.find((message) =>
+        message.text.includes("git add src/file0.ts"),
+      )!.text;
+      expect(command).toContain("[Shortened]");
+      expect(command).not.toMatch(/^ {0,3}~~~ *bash/m);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

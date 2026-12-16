@@ -129,24 +129,35 @@ const MAX_SUBAGENT_REPORT_CHARS = 8_000;
 const MAX_SUBAGENT_REPORTS_CHARS = 150_000;
 const MAX_SUBAGENT_LISTING_CHARS = 190_000;
 
-/** Markdown cut to about `max` characters at a line break, with a code block it cuts into closed. */
+/**
+ * Markdown cut to about `max` characters at a line break. A code block it cuts into is closed
+ * without its language, so a cut-off command does not look complete and runnable.
+ */
 const shortened = (text: string, max: number) => {
   if (text.length <= max) return text;
   const cut = text.slice(0, max);
   const lineEnd = cut.lastIndexOf("\n");
-  const kept = (lineEnd > max / 2 ? cut.slice(0, lineEnd) : cut).trimEnd();
-  let fence: string | undefined;
-  for (const line of kept.split("\n")) {
+  const lines = (lineEnd > max / 2 ? cut.slice(0, lineEnd) : cut).trimEnd().split("\n");
+  let fence: { marks: string; line: number } | undefined;
+  for (const [index, line] of lines.entries()) {
     const marks = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
     if (marks === undefined) continue;
     const rest = line.trim().slice(marks.length);
     if (fence === undefined) {
-      if (marks[0] !== "`" || !rest.includes("`")) fence = marks;
-    } else if (marks[0] === fence[0] && marks.length >= fence.length && rest.trim() === "") {
+      if (marks[0] !== "`" || !rest.includes("`")) fence = { marks, line: index };
+    } else if (
+      marks[0] === fence.marks[0] &&
+      marks.length >= fence.marks.length &&
+      rest.trim() === ""
+    ) {
       fence = undefined;
     }
   }
-  return `${kept}${fence === undefined ? "" : `\n${fence}`}\n\n[Shortened]`;
+  if (fence !== undefined) {
+    lines[fence.line] = fence.marks;
+    lines.push(fence.marks);
+  }
+  return `${lines.join("\n")}\n\n[Shortened]`;
 };
 
 /** A branch name there for a subagent's work, distinct per move and per subagent checkout. */
