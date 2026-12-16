@@ -156,6 +156,7 @@ import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
 import { BotFormSheet } from "./features/bots/BotFormSheet";
 import { BotsScreen } from "./features/bots/BotsScreen";
+import { MemoryScreen } from "./features/bots/MemoryScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
@@ -844,6 +845,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     Bots: createNativeStackScreen({
       screen: BotsScreen,
       linking: { path: "bots/:environmentId" },
+      options: pageRoute(),
+    }),
+    BotMemory: createNativeStackScreen({
+      screen: MemoryScreen,
+      linking: { path: "bots/:environmentId/memory" },
       options: pageRoute(),
     }),
     BotForm: createNativeStackScreen({

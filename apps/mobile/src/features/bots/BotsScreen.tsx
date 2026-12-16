@@ -556,6 +556,16 @@ function BotsProjectScreen(props: { readonly environmentId: string; readonly pro
           if (navigation.canGoBack()) navigation.goBack();
         }}
         refresh={{ accessibilityLabel: "Refresh bots", onPress: () => query.refresh() }}
+        actions={[
+          {
+            accessibilityLabel: "Memory",
+            icon: "brain",
+            onPress: () =>
+              navigation.dispatch(
+                StackActions.push("BotMemory", { environmentId: props.environmentId }),
+              ),
+          },
+        ]}
       />
       <ScreenScrollView
         ref={scrollRef}
