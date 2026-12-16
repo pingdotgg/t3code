@@ -395,6 +395,8 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`response streaming`,
             msg({ context: "settings search keyword" })`browser access`,
             msg({ context: "settings search keyword" })`auto-settle`,
+            msg({ context: "settings search keyword" })`auto-assign`,
+            msg({ context: "settings search keyword" })`no project`,
           ],
           open: serverPage("threads"),
         },

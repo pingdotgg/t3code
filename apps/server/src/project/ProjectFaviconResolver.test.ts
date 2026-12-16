@@ -365,5 +365,88 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
         expect(resolved).toBeNull();
       }),
     );
+
+    it.effect("discovers brand directory logos, README logos, and confines symlinks", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+
+        const githubAssetsCwd = yield* makeTempDir;
+        yield* writeTextFile(
+          githubAssetsCwd,
+          ".github/assets/logo.svg",
+          '<svg xmlns="http://www.w3.org/2000/svg"><circle r="12"/></svg>',
+        );
+        expect(yield* resolver.resolvePath(githubAssetsCwd)).toBe(
+          path.join(githubAssetsCwd, ".github/assets/logo.svg"),
+        );
+
+        const brandPrefixedCwd = yield* makeTempDir;
+        yield* writeTextFile(brandPrefixedCwd, "brand/orbit-mark.svg", "<svg>orbit</svg>");
+        expect(yield* resolver.resolvePath(brandPrefixedCwd)).toBe(
+          path.join(brandPrefixedCwd, "brand/orbit-mark.svg"),
+        );
+
+        const readmeCwd = yield* makeTempDir;
+        yield* writeTextFile(readmeCwd, "README.md", "![logo](docs/sample-mark.svg)");
+        yield* writeTextFile(readmeCwd, "docs/sample-mark.svg", "<svg>sample</svg>");
+        expect(yield* resolver.resolvePath(readmeCwd)).toBe(
+          path.join(readmeCwd, "docs/sample-mark.svg"),
+        );
+
+        const outsideRoot = yield* makeTempDir;
+        yield* writeTextFile(outsideRoot, "leak.svg", "<svg>leak</svg>");
+        const symlinkEscapeCwd = yield* makeTempDir;
+        yield* fileSystem.symlink(
+          path.join(outsideRoot, "leak.svg"),
+          path.join(symlinkEscapeCwd, "logo.svg"),
+        );
+        expect(yield* resolver.resolvePath(symlinkEscapeCwd)).toBeNull();
+
+        const symlinkReadmeCwd = yield* makeTempDir;
+        yield* writeTextFile(outsideRoot, "README.md", "![logo](leak-mark.svg)");
+        yield* writeTextFile(symlinkReadmeCwd, "leak-mark.svg", "<svg>local</svg>");
+        yield* fileSystem.symlink(
+          path.join(outsideRoot, "README.md"),
+          path.join(symlinkReadmeCwd, "README.md"),
+        );
+        expect(yield* resolver.resolvePath(symlinkReadmeCwd)).toBeNull();
+
+        // README image with query string, fragment, leading slash, URL-encoding, and lowercase readme.md
+        const githubStyledReadmeCwd = yield* makeTempDir;
+        yield* writeTextFile(
+          githubStyledReadmeCwd,
+          "readme.md",
+          "![logo](/docs/team%20logo.svg?raw=true#gh-light-mode-only)",
+        );
+        yield* writeTextFile(githubStyledReadmeCwd, "docs/team logo.svg", "<svg>gh</svg>");
+        expect(yield* resolver.resolvePath(githubStyledReadmeCwd)).toBe(
+          path.join(githubStyledReadmeCwd, "docs/team logo.svg"),
+        );
+
+        // Symlinked brand directory escaping workspace root must be rejected
+        const symlinkDirCwd = yield* makeTempDir;
+        yield* writeTextFile(outsideRoot, "brand-escape/logo.svg", "<svg>escape</svg>");
+        yield* fileSystem.makeDirectory(path.join(symlinkDirCwd, ".github"), { recursive: true });
+        yield* fileSystem.symlink(
+          path.join(outsideRoot, "brand-escape"),
+          path.join(symlinkDirCwd, ".github/assets"),
+        );
+        expect(yield* resolver.resolvePath(symlinkDirCwd)).toBeNull();
+
+        // Empty (0-byte) and oversized (> 2 MB) brand logos in brand folders are rejected
+        const sizedBrandCwd = yield* makeTempDir;
+        yield* writeTextFile(sizedBrandCwd, "brand/logo.svg", "");
+        yield* fileSystem.makeDirectory(path.join(sizedBrandCwd, ".github/assets"), {
+          recursive: true,
+        });
+        yield* fileSystem.writeFile(
+          path.join(sizedBrandCwd, ".github/assets/icon.png"),
+          new Uint8Array(2_000_001),
+        );
+        expect(yield* resolver.resolvePath(sizedBrandCwd)).toBeNull();
+      }),
+    );
   });
 });

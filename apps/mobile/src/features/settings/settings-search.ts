@@ -146,6 +146,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`preview browser`,
     msg({ context: "settings search keyword" })`browser access`,
     msg({ context: "settings search keyword" })`auto-settle`,
+    msg({ context: "settings search keyword" })`auto-assign`,
+    msg({ context: "settings search keyword" })`no project`,
     msg({ context: "settings search keyword" })`settle`,
     msg({ context: "settings search keyword" })`snooze`,
     msg({ context: "settings search keyword" })`usage limits`,

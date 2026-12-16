@@ -207,6 +207,7 @@ export function AutoSettleSettingsRows(props: {
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
+      autoAssignScratchThreads?: boolean;
     },
   ) => props.write(patch);
 
@@ -231,6 +232,18 @@ export function AutoSettleSettingsRows(props: {
 
   return (
     <View className="gap-6">
+      {!projectSelected ? (
+        <SettingsSection title={gt`No project`}>
+          <SettingsSwitchRow
+            icon="folder"
+            label={gt`Auto-assign to repository`}
+            subtitle={gt`Move completed No project threads into the matching local Git repository project, creating it when missing.`}
+            value={uniformMobileSetting(displayTargets, "autoAssignScratchThreads")}
+            disabled={disabledFor("autoAssignScratchThreads")}
+            onValueChange={(value) => writeToAll({ autoAssignScratchThreads: value })}
+          />
+        </SettingsSection>
+      ) : null}
       {!projectSelected ? (
         <SettingsSection title={gt`Usage limits`}>
           <SettingsSwitchRow

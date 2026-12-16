@@ -725,6 +725,19 @@ export function ServerSettingsScreen() {
               )}
             </GroupedSection>
             {!projectSelected && autoSettleRef !== null ? (
+              <GroupedSection title={m(msg("No project"))}>
+                {toggle(
+                  "autoAssignScratchThreads",
+                  m(msg("Auto-assign to repository")),
+                  m(
+                    msg(
+                      "Move completed No project threads into the matching local Git repository project, creating it when missing.",
+                    ),
+                  ),
+                )}
+              </GroupedSection>
+            ) : null}
+            {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(
                   "autoResumeLimitedThreads",

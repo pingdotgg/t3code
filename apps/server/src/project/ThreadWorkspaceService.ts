@@ -61,6 +61,9 @@ export class ThreadWorkspaceService extends Context.Service<
     readonly moveWorkspace: (input: {
       readonly threadId: ThreadId;
       readonly target: ThreadWorkspaceDestination;
+      readonly expectedProjectId?: ProjectId | undefined;
+      readonly expectedWorktreePath?: string | null | undefined;
+      readonly preservePendingDeferredMove?: boolean | undefined;
     }) => Effect.Effect<
       { readonly projectId: ProjectId; readonly cwd: string },
       ThreadWorkspaceError
@@ -572,8 +575,26 @@ const make = Effect.gen(function* () {
     "ThreadWorkspaceService.moveWorkspace",
   )(
     function* (input) {
-      invalidateDeferredToken(input.threadId);
+      if (input.preservePendingDeferredMove === true) {
+        if (deferredTokens.has(input.threadId)) {
+          return yield* new ThreadWorkspaceError({
+            reason: "A workspace change is already pending for this thread.",
+          });
+        }
+      } else {
+        invalidateDeferredToken(input.threadId);
+      }
       const plan = yield* planMove(input);
+      if (
+        (input.expectedProjectId !== undefined &&
+          plan.thread.projectId !== input.expectedProjectId) ||
+        (input.expectedWorktreePath !== undefined &&
+          plan.thread.worktreePath !== input.expectedWorktreePath)
+      ) {
+        return yield* new ThreadWorkspaceError({
+          reason: "This thread's workspace already changed.",
+        });
+      }
       if (plan.blocker !== null) {
         return yield* moveBlockerError(plan.blocker);
       }

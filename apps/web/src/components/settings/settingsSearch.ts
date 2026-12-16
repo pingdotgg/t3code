@@ -1079,6 +1079,16 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "auto-assign-scratch-threads",
+    title: msg("Auto-assign No project threads"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("No project"),
+      msg("scratch thread move local git repository github auto assign companion"),
+    ],
+  },
+  {
     id: "unpin-confirmation",
     title: msg("Unpin confirmation"),
     to: "/settings/general",

@@ -637,6 +637,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.ghqCloneLayout !== DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout
       ? [gt`Clone into host folders`]
       : []),
+    ...(settings.autoAssignScratchThreads !== DEFAULT_UNIFIED_SETTINGS.autoAssignScratchThreads
+      ? [gt`Auto-assign No project threads`]
+      : []),
     ...(settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin
       ? [gt`Unpin confirmation`]
       : []),
@@ -763,6 +766,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       newWorktreesStartFromOrigin: DEFAULT_UNIFIED_SETTINGS.newWorktreesStartFromOrigin,
       addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
       ghqCloneLayout: DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout,
+      autoAssignScratchThreads: DEFAULT_UNIFIED_SETTINGS.autoAssignScratchThreads,
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
@@ -2091,6 +2095,7 @@ export function ThreadsSettingsPanel() {
   );
   const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
   const mixedTextGenerationModel = useScopedSettingsMixed(["textGenerationModelSelection"]);
+  const mixedAutoAssignScratchThreads = useScopedSettingsMixed(["autoAssignScratchThreads"]);
 
   return (
     <SettingsPageContainer>
@@ -2153,6 +2158,41 @@ export function ThreadsSettingsPanel() {
       </SettingsSection>
 
       <ProjectDefaultsSettings category="general" />
+
+      {!isProjectScope ? (
+        <SettingsSection id="no-project" title={gt`No project`}>
+          <SettingsRow
+            serverScoped
+            settingKeys={["autoAssignScratchThreads"]}
+            {...setting("auto-assign-scratch-threads")}
+            description={gt`After a completed turn in No project, move the thread into the matching local Git repository project, creating it when missing. Uses local Git metadata only, with no model calls.`}
+            resetAction={
+              mixedAutoAssignScratchThreads ||
+              settings.autoAssignScratchThreads !==
+                DEFAULT_UNIFIED_SETTINGS.autoAssignScratchThreads ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset auto-assign No project threads to default`}
+                  onClick={() =>
+                    updateSettings({
+                      autoAssignScratchThreads: DEFAULT_UNIFIED_SETTINGS.autoAssignScratchThreads,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <ScopedSwitch
+                settingKeys={["autoAssignScratchThreads"]}
+                checked={settings.autoAssignScratchThreads}
+                onCheckedChange={(checked) =>
+                  updateSettings({ autoAssignScratchThreads: Boolean(checked) })
+                }
+                aria-label={gt`Auto-assign No project threads`}
+              />
+            }
+          />
+        </SettingsSection>
+      ) : null}
 
       {!isProjectScope ? (
         <SettingsSection id="snooze" title={gt`Snooze`}>

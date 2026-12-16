@@ -1,5 +1,8 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect FileSystem has no streaming opendir; opendir caps brand-folder scans cleanly without buffering large directories.
+import * as NodeFSP from "node:fs/promises";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import { routineSpan } from "@t3tools/shared/observability";
+import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 import { characterEntities } from "character-entities";
 import { characterEntitiesLegacy } from "character-entities-legacy";
 import * as Cache from "effect/Cache";
@@ -21,6 +24,9 @@ import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const FAVICON_CACHE_CAPACITY = 512;
 const ICON_SOURCE_SCAN_BYTES = 128 * 1024;
+const README_LOGO_SCAN_BYTES = 4096;
+const MAX_BRAND_LOGO_BYTES = 2_000_000;
+const MAX_BRAND_DIRECTORY_ENTRIES = 512;
 const FAVICON_POSITIVE_CACHE_TTL = Duration.minutes(10);
 const FAVICON_NEGATIVE_CACHE_TTL = Duration.minutes(1);
 
@@ -83,6 +89,58 @@ const ICON_SOURCE_FILES = [
   "src/index.html",
   "web/index.html",
 ] as const;
+
+const BRAND_LOGO_FOLDERS = [
+  "",
+  "public",
+  "app",
+  "src/app",
+  "assets",
+  ".github/assets",
+  "brand",
+  "public/brand",
+  "website/public",
+  "website/public/brand",
+  "website/assets",
+] as const;
+const BRAND_LOGO_STEMS = ["favicon", "app-icon", "icon", "app-mark", "logo", "mark"] as const;
+const BRAND_LOGO_EXTENSIONS: ReadonlySet<string> = new Set([".svg", ".png", ".ico"]);
+const README_CANDIDATES = ["README.md", "readme.md"] as const;
+const README_IMAGE_RE = /<img\b[^>]*?src=["']([^"']+)["']|!\[[^\]]*\]\(([^ )\r\n]+)/gi;
+const README_LOGO_NAME_RE = /logo|icon|mark|brand/i;
+
+interface BrandLogoCandidate {
+  readonly rank: number;
+  readonly brandedOnly: number;
+  readonly nonSvg: number;
+  readonly absolutePath: string;
+}
+
+function isBetterBrandCandidate(
+  candidate: BrandLogoCandidate,
+  currentBest: BrandLogoCandidate | null,
+): boolean {
+  if (currentBest === null) return true;
+  return (
+    (candidate.rank - currentBest.rank ||
+      candidate.brandedOnly - currentBest.brandedOnly ||
+      candidate.nonSvg - currentBest.nonSvg ||
+      candidate.absolutePath.localeCompare(currentBest.absolutePath)) < 0
+  );
+}
+
+function normalizeReadmeImagePath(rawCandidate: string): string | null {
+  const trimmed = rawCandidate.trim();
+  if (!trimmed || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(trimmed)) {
+    return null;
+  }
+  const withoutQueryOrHash = trimmed.split(/[?#]/, 1)[0] ?? "";
+  const decoded = safeDecodeURIComponent(withoutQueryOrHash).replace(/^\//, "");
+  if (!decoded || decoded.includes("\0") || decoded.includes(":") || decoded.includes("\\")) {
+    return null;
+  }
+  return decoded;
+}
 
 // A quote opens a value only right after `=`; the lookahead+backreference keeps it atomic so
 // backtracking cannot re-read the value as plain text.
@@ -554,6 +612,261 @@ const make = Effect.gen(function* () {
     return yield* findExistingFile(projectCwd, candidates, "workspace");
   });
 
+  const resolveConfinedBrandImage = Effect.fn("ProjectFaviconResolver.resolveConfinedBrandImage", {
+    attributes: routineSpan,
+  })(function* (
+    projectCwd: string,
+    realRoot: string,
+    relativeName: string,
+  ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
+    if (
+      !relativeName ||
+      relativeName.includes(":") ||
+      relativeName.startsWith("/") ||
+      relativeName.startsWith("\\")
+    ) {
+      return null;
+    }
+    if (!BRAND_LOGO_EXTENSIONS.has(path.extname(relativeName).toLowerCase())) {
+      return null;
+    }
+    const candidate = yield* workspacePaths
+      .resolveRelativePathWithinRoot({
+        workspaceRoot: projectCwd,
+        relativePath: relativeName,
+      })
+      .pipe(
+        Effect.asSome,
+        Effect.catchTags({
+          WorkspacePathOutsideRootError: () =>
+            Effect.succeed(
+              Option.none<{ readonly absolutePath: string; readonly relativePath: string }>(),
+            ),
+        }),
+      );
+    if (Option.isNone(candidate)) {
+      return null;
+    }
+    const stats = yield* optionOnMissing(fileSystem.stat(candidate.value.absolutePath)).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectFaviconResolutionError({
+            operation: "stat-candidate",
+            workspaceRoot: projectCwd,
+            relativePath: relativeName,
+            absolutePath: candidate.value.absolutePath,
+            cause,
+          }),
+      ),
+    );
+    if (Option.isNone(stats) || stats.value.type !== "File") {
+      return null;
+    }
+    const size = Number(stats.value.size);
+    if (size <= 0 || size > MAX_BRAND_LOGO_BYTES) {
+      return null;
+    }
+    const realCandidate = yield* fileSystem
+      .realPath(candidate.value.absolutePath)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (realCandidate === null || !isSameOrInsideProjectPath(realRoot, realCandidate)) {
+      return null;
+    }
+    return candidate.value.absolutePath;
+  });
+
+  const findBrandOrReadmeLogo = Effect.fn("ProjectFaviconResolver.findBrandOrReadmeLogo", {
+    attributes: routineSpan,
+  })(function* (
+    projectCwd: string,
+  ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
+    const realRoot = yield* fileSystem
+      .realPath(projectCwd)
+      .pipe(Effect.orElseSucceed(() => projectCwd));
+
+    const readBoundedBrandEntries = Effect.fn("ProjectFaviconResolver.readBoundedBrandEntries")(
+      function* (directoryPath: string, folder: string) {
+        return yield* Effect.tryPromise({
+          try: async (signal) => {
+            const dir = await NodeFSP.opendir(directoryPath);
+            try {
+              const names: Array<string> = [];
+              for await (const dirent of dir) {
+                if (signal.aborted) break;
+                names.push(dirent.name);
+                if (names.length >= MAX_BRAND_DIRECTORY_ENTRIES) break;
+              }
+              return names;
+            } finally {
+              await dir.close().catch(() => {});
+            }
+          },
+          catch: (cause) =>
+            new ProjectFaviconResolutionError({
+              operation: "read-source",
+              workspaceRoot: projectCwd,
+              relativePath: folder || ".",
+              absolutePath: directoryPath,
+              cause,
+            }),
+        }).pipe(
+          Effect.catchIf(
+            (error) => {
+              const code = (error.cause as NodeJS.ErrnoException | undefined)?.code;
+              return code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP";
+            },
+            () => Effect.succeed([] as ReadonlyArray<string>),
+          ),
+        );
+      },
+    );
+
+    const scanBrandFolder = Effect.fn("ProjectFaviconResolver.scanBrandFolder")(function* (
+      folder: string,
+    ): Effect.fn.Return<BrandLogoCandidate | null, ProjectFaviconResolutionError> {
+      const directoryPath = folder === "" ? projectCwd : path.join(projectCwd, folder);
+      const directoryStat = yield* optionOnMissing(fileSystem.stat(directoryPath)).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectFaviconResolutionError({
+              operation: "stat-candidate",
+              workspaceRoot: projectCwd,
+              relativePath: folder || ".",
+              absolutePath: directoryPath,
+              cause,
+            }),
+        ),
+      );
+      if (Option.isNone(directoryStat) || directoryStat.value.type !== "Directory") {
+        return null;
+      }
+      const realDir = yield* fileSystem
+        .realPath(directoryPath)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (realDir === null || !isSameOrInsideProjectPath(realRoot, realDir)) {
+        return null;
+      }
+      const isBrandFolder = folder.split("/").includes("brand");
+      if (!isBrandFolder) {
+        for (let rank = 0; rank < BRAND_LOGO_STEMS.length; rank++) {
+          const targetStem = BRAND_LOGO_STEMS[rank]!;
+          for (const ext of [".svg", ".ico", ".png"] as const) {
+            const entry = `${targetStem}${ext}`;
+            const relativeName = folder === "" ? entry : `${folder}/${entry}`;
+            const resolved = yield* resolveConfinedBrandImage(projectCwd, realRoot, relativeName);
+            if (resolved !== null) {
+              return {
+                rank,
+                brandedOnly: 0,
+                nonSvg: ext === ".svg" ? 0 : 1,
+                absolutePath: resolved,
+              };
+            }
+          }
+        }
+        return null;
+      }
+      const entries = yield* readBoundedBrandEntries(directoryPath, folder);
+      let best: BrandLogoCandidate | null = null;
+      for (const entry of entries) {
+        const ext = path.extname(entry).toLowerCase();
+        if (!BRAND_LOGO_EXTENSIONS.has(ext)) {
+          continue;
+        }
+        const stem = path.basename(entry, path.extname(entry)).toLowerCase();
+        for (let rank = 0; rank < BRAND_LOGO_STEMS.length; rank++) {
+          const targetStem = BRAND_LOGO_STEMS[rank]!;
+          const exact = stem === targetStem;
+          const branded = isBrandFolder && stem.endsWith(`-${targetStem}`);
+          if (!exact && !branded) {
+            continue;
+          }
+          const relativeName = `${folder}/${entry}`;
+          const resolved = yield* resolveConfinedBrandImage(projectCwd, realRoot, relativeName);
+          if (resolved !== null) {
+            const candidate: BrandLogoCandidate = {
+              rank,
+              brandedOnly: exact ? 0 : 1,
+              nonSvg: ext === ".svg" ? 0 : 1,
+              absolutePath: resolved,
+            };
+            if (isBetterBrandCandidate(candidate, best)) {
+              best = candidate;
+            }
+          }
+          break;
+        }
+      }
+      return best;
+    });
+
+    const folderWinners = yield* Effect.forEach(BRAND_LOGO_FOLDERS, scanBrandFolder, {
+      concurrency: 4,
+    });
+    let bestOverall: BrandLogoCandidate | null = null;
+    for (const candidate of folderWinners) {
+      if (candidate !== null && isBetterBrandCandidate(candidate, bestOverall)) {
+        bestOverall = candidate;
+      }
+    }
+    if (bestOverall !== null) {
+      return bestOverall.absolutePath;
+    }
+
+    for (const readmeName of README_CANDIDATES) {
+      const readmePath = path.join(projectCwd, readmeName);
+      const readmeInfo = yield* optionOnMissing(fileSystem.lstat(readmePath)).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectFaviconResolutionError({
+              operation: "stat-candidate",
+              workspaceRoot: projectCwd,
+              relativePath: readmeName,
+              absolutePath: readmePath,
+              cause,
+            }),
+        ),
+      );
+      if (Option.isNone(readmeInfo) || readmeInfo.value.type !== "File") {
+        continue;
+      }
+      const readmeBytes = yield* optionOnMissing(
+        fileSystem.open(readmePath, { flag: "r" }).pipe(
+          Effect.flatMap((file) => file.readAlloc(README_LOGO_SCAN_BYTES)),
+          Effect.scoped,
+        ),
+      ).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectFaviconResolutionError({
+              operation: "read-source",
+              workspaceRoot: projectCwd,
+              relativePath: readmeName,
+              absolutePath: readmePath,
+              cause,
+            }),
+        ),
+      );
+      if (Option.isNone(readmeBytes) || Option.isNone(readmeBytes.value)) {
+        return null;
+      }
+      const intro = new TextDecoder().decode(readmeBytes.value.value);
+      for (const match of intro.matchAll(README_IMAGE_RE)) {
+        const rawCandidate = match[1] ?? match[2] ?? "";
+        const normalizedCandidate = normalizeReadmeImagePath(rawCandidate);
+        if (normalizedCandidate === null || !README_LOGO_NAME_RE.test(normalizedCandidate)) {
+          continue;
+        }
+        const found = yield* resolveConfinedBrandImage(projectCwd, realRoot, normalizedCandidate);
+        if (found !== null) {
+          return found;
+        }
+      }
+      return null;
+    }
+    return null;
+  });
+
   // Probe concurrently but join in list order so lower-ranked probes cannot delay a hit.
   // A failure surfaces only if no earlier probe found a file. Probes are short file checks, so the
   // rest finish on their own after a hit rather than being interrupted into failed trace spans.
@@ -616,6 +929,11 @@ const make = Effect.gen(function* () {
     );
     if (sourceDeclared) {
       return sourceDeclared;
+    }
+
+    const brandOrReadme = yield* findBrandOrReadmeLogo(projectCwd);
+    if (brandOrReadme) {
+      return brandOrReadme;
     }
 
     return yield* findExistingFile(projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace");
