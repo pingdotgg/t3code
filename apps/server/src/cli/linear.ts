@@ -474,10 +474,13 @@ const appStep = Effect.fn("cli.linear.appStep")(function* (api: LinearApi, statu
       ? "Webhook signing secret (hidden)"
       : `Webhook signing secret (hidden, Enter keeps ${status.webhookSecretHint})`,
   );
+  const appUpdated =
+    status.publicUrlChanged && (yield* askYesNo("Is the Linear app set to these URLs now?", true));
   const saved = yield* api.saveApp({
     clientId,
     ...(clientSecret === "" ? {} : { clientSecret }),
     ...(webhookSecret === "" ? {} : { webhookSecret }),
+    ...(appUpdated ? { appUrlUpdated: true } : {}),
   });
   yield* Console.log(
     `Saved. Client secret ${saved.clientSecretHint ?? "not set"}, webhook secret ${saved.webhookSecretHint ?? "not set"}.`,
