@@ -740,6 +740,25 @@ describe("inline code entry", () => {
       expect(marked(editor, "bold")).toEqual([]);
     },
   );
+
+  it.each(["re: *.ts and *.tsx x", "2 * 3 * 4", "**kwargs and **opts", "x ~~ y ~~ z", "*a *b"])(
+    "keeps typed delimiters beside spaces literal in %j",
+    (input) => {
+      const editor = editorFor();
+      type(editor, input);
+      expect(serializeEditorDoc(editor.state.doc).value).toBe(input);
+    },
+  );
+
+  it.each([
+    ["a *b* c", "italic", "b"],
+    ["**two words**", "bold", "two words"],
+    ["~~gone~~", "strike", "gone"],
+  ])("still formats typed %j", (input, mark, text) => {
+    const editor = editorFor();
+    type(editor, input);
+    expect(marked(editor, mark)).toEqual([text]);
+  });
 });
 
 describe("surroundSelectionWithMark", () => {

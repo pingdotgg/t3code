@@ -15,7 +15,9 @@ import {
   findStepFromShortcut,
   formatShortcutLabel,
   isRichTextBoldShortcut,
+  isRichTextFormattingShortcut,
   isSidebarToggleShortcut,
+  isTerminalFindShortcut,
   isTerminalNewShortcut,
   isTerminalSplitShortcut,
   resolveChatShortcutCommand,
@@ -538,6 +540,13 @@ describe("isRichTextBoldShortcut", () => {
   });
 });
 
+describe("isRichTextFormattingShortcut", () => {
+  it("lets app commands claim Mod+Shift+B and Mod+Shift+I before Tiptap's Mod-B and Mod-I", () => {
+    assert.isTrue(isRichTextFormattingShortcut(event({ key: "B", metaKey: true, shiftKey: true })));
+    assert.isTrue(isRichTextFormattingShortcut(event({ key: "I", ctrlKey: true, shiftKey: true })));
+  });
+});
+
 describe("isSidebarToggleShortcut", () => {
   it("leaves Ctrl+B to a focused terminal, where it is the tmux prefix", () => {
     const ctrlB = event({ key: "b", ctrlKey: true });
@@ -734,5 +743,16 @@ describe("findStepFromShortcut", () => {
     assert.isNull(findStepFromShortcut(event({ key: "g", ctrlKey: true }), "MacIntel"));
     assert.strictEqual(findStepFromShortcut(event({ key: "g", ctrlKey: true }), "Win32"), 1);
     assert.isNull(findStepFromShortcut(event({ key: "g", metaKey: true }), "Win32"));
+  });
+});
+
+describe("isTerminalFindShortcut", () => {
+  it("opens with Ctrl+Shift+F at the F key on a non-Latin layout", () => {
+    assert.isTrue(
+      isTerminalFindShortcut(
+        event({ key: "А", code: "KeyF", ctrlKey: true, shiftKey: true }),
+        "Linux x86_64",
+      ),
+    );
   });
 });

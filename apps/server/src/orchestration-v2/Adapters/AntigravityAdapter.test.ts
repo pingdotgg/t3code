@@ -836,6 +836,13 @@ describe("AntigravityAdapter profile MCP wait", () => {
 });
 
 describe("AntigravityAdapter session open", () => {
+  it.effect("keeps an opened session open for 30 minutes of idle", () =>
+    Effect.gen(function* () {
+      const agy = yield* openAgyHarness();
+      assert.equal(agy.harness.session.idleTimeoutMs, 30 * 60_000);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect.each([
     {
       name: "browser sign-in",
@@ -3165,6 +3172,44 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #56585 a detached command blocked on stdin must not hold a finished thread forever
+  it.effect("stops awaiting a detached command that never reports again", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-silent-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+      const settledUpdates = new Set(agy.harness.eventsOf("provider_thread.updated"));
+      assert.lengthOf([...settledUpdates].at(-1)?.providerThread.pendingBackgroundTasks ?? [], 1);
+
+      yield* TestClock.adjust("3 hours");
+      yield* Effect.yieldNow;
+      const released = agy.harness
+        .eventsOf("provider_thread.updated")
+        .find(
+          (event) =>
+            !settledUpdates.has(event) &&
+            (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+        );
+      assert.isDefined(released, "the thread still awaits a command silent for 3 hours");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile("t3-agy-toolcall-");
@@ -3289,5 +3334,107 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       );
       assert.deepEqual(ops, [...expectedOps]);
     }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapter forwarded child tool calls", () => {
+  it.effect(
+    "drops forwarded child tool updates without splitting replies, overwriting plans, or corrupting read repair",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const sharedPath = path.join(process.cwd(), "package.json");
+        const childId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        const rootRead = {
+          toolCallId: "call_root_read",
+          kind: "read",
+          title: "Running client_view_file",
+          locations: [{ path: sharedPath }],
+        } as const;
+        const agy = yield* openAgyHarness({
+          runtime: {
+            onPrompt: Effect.fn("forwardedChild.onPrompt")(function* (_p, _o, ctrl) {
+              const emit = (update: EffectAcpSchema.SessionUpdate) =>
+                ctrl.emitSessionUpdate(
+                  normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+                );
+              const serveRead = () =>
+                ctrl.readTextFile({ sessionId: SESSION_ID, path: sharedPath }).pipe(Effect.orDie);
+
+              // Early child fs/read_text_file arrives before its tool_call announcement.
+              yield* serveRead();
+              yield* emit({
+                sessionUpdate: "tool_call",
+                toolCallId: `${childId}:call_early_read`,
+                kind: "read",
+                title: "Running client_view_file",
+                status: "in_progress",
+                locations: [{ path: sharedPath }],
+              });
+              yield* emit(u.tcu(`${childId}:call_early_read`, "completed"));
+
+              // Parent streams a reply while a background child runs tools, checklist updates, and reads.
+              yield* emit(u.msg("**every "));
+              yield* emit(u.tc(`${childId}:call_edit`, "Edit src/child.ts", "edit", "in_progress"));
+              yield* emit({
+                sessionUpdate: "tool_call_content_chunk",
+                toolCallId: `${childId}:call_edit`,
+                content: { type: "content", content: { type: "text", text: "child patch" } },
+              } as EffectAcpSchema.SessionUpdate);
+              yield* emit(u.tcu(`${childId}:call_edit`, "completed"));
+              yield* emit(
+                u.tc(`${childId}:call_steps`, "Run update_steps", "other", "in_progress", {
+                  steps: [{ title: "Child checklist item", status: "in_progress" }],
+                }),
+              );
+              yield* emit({
+                sessionUpdate: "tool_call",
+                toolCallId: `${childId}:call_read`,
+                kind: "read",
+                title: "Running client_view_file",
+                status: "in_progress",
+                locations: [{ path: sharedPath }],
+              });
+              yield* serveRead();
+              yield* emit(u.tcu(`${childId}:call_read`, "completed"));
+              yield* emit(u.msg("delegated worker**"));
+              yield* emit(AGY_USAGE);
+
+              // Root's own read of the same path must not consume the child's early read outcome.
+              yield* emit({ sessionUpdate: "tool_call", ...rootRead, status: "in_progress" });
+              yield* emit({ sessionUpdate: "tool_call_update", ...rootRead, status: "completed" });
+              return END_TURN;
+            }),
+          },
+        });
+
+        yield* agy.thread.turn("summarize the delegated work");
+        const events = agy.harness.events();
+
+        const completedReplies = events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.status === "completed"
+            ? [event.turnItem.text]
+            : [],
+        );
+        assert.deepEqual(completedReplies, ["**every delegated worker**"]);
+
+        const leakedChildItems = events.filter(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId?.startsWith(`${childId}:`) === true,
+        );
+        assert.deepEqual(leakedChildItems, []);
+        assert.deepEqual(agy.harness.eventsOf("plan.updated"), []);
+
+        const rootReadStatuses = events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === rootRead.toolCallId
+            ? [event.turnItem.status]
+            : [],
+        );
+        assert.deepEqual(rootReadStatuses, ["running", "completed"]);
+      }).pipe(Effect.provide(layerSession)),
   );
 });

@@ -173,7 +173,10 @@ export interface ComposerContextReferenceOccurrence {
   end: number;
 }
 
-const markdownParser = unified().use(remarkParse);
+function createMarkdownParser() {
+  return unified().use(remarkParse);
+}
+let markdownParser: ReturnType<typeof createMarkdownParser> | undefined;
 const FENCE_OPENER = /^(?:`{3,}|~{3,})/;
 const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 
@@ -201,7 +204,9 @@ function codeRanges(markdown: string, inline = false, unclosed = false) {
       const lastLineStart = Math.max(source.lastIndexOf("\n"), source.lastIndexOf("\r")) + 1;
       const closer = FENCE_CLOSER.exec(source.slice(lastLineStart))?.[1];
       const sourceLines = position.end.line - position.start.line + 1;
-      const valueLines = node.value.length === 0 ? 0 : node.value.split(/\r\n|\r|\n/).length;
+      let valueLines = node.value.length === 0 ? 0 : 1;
+      const breaks = /\r\n?|\n/g;
+      while (breaks.test(node.value)) valueLines++;
       if (
         opener !== undefined &&
         lastLineStart > 0 &&
@@ -219,7 +224,7 @@ function codeRanges(markdown: string, inline = false, unclosed = false) {
       for (const child of node.children) visit(child);
     }
   };
-  visit(markdownParser.parse(markdown));
+  visit((markdownParser ??= createMarkdownParser()).parse(markdown));
   return ranges;
 }
 

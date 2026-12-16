@@ -160,7 +160,9 @@ export function text(node: XmlNode): string {
     const reading = node.children.map(text).join("");
     return reading.trim() ? `(${reading})` : "";
   }
-  return node.name === "#text" ? node.text : node.children.map(text).join("");
+  if (node.name === "#text") return node.text;
+  if (node.children.length === 1) return text(node.children[0]!);
+  return node.children.map(text).join("");
 }
 // A plain-text title cannot place an XHTML ruby reading above its base, so keep it in
 // brackets, as an <rp> fallback would, unless the book already gives <rp> brackets.

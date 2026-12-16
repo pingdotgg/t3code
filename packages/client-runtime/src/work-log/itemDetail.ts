@@ -129,6 +129,7 @@ function parseJson(text: string): unknown {
 export function isJsonToolText(text: string): boolean {
   if (parseJson(text) !== undefined) return true;
   const trimmed = text.trim();
+  if (!/^[[{"\dntf-]/.test(trimmed)) return false;
   const documents = trimmed.split(/\n\s*\n/);
   if (documents.length > 1 && documents.every((document) => parseJson(document) !== undefined)) {
     return true;

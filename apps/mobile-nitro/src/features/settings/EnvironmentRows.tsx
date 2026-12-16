@@ -299,7 +299,6 @@ function useConnectionStatus(presentation: EnvironmentPresentation) {
   const unsupported = phase === "unsupported";
   const enabled = presentation.entry.enabled && !unsupported;
   return {
-    state,
     unsupported,
     enabled,
     diagnosis: connectionDiagnosis(presentation, state, m),
@@ -398,9 +397,9 @@ export function ConnectionEnvironmentRow(props: {
               <Text fontSize={12} color={theme.danger} numberOfLines={0}>
                 {status.diagnosis.headline}
               </Text>
-              {status.state.attempt > 0 ? (
+              {status.diagnosis.retryAttempt !== null ? (
                 <Text fontSize={12} color={theme.secondary}>
-                  {m(msg`Retrying · attempt ${{ attempt: status.state.attempt }}`)}
+                  {m(msg`Retrying · attempt ${{ attempt: status.diagnosis.retryAttempt }}`)}
                 </Text>
               ) : null}
             </>

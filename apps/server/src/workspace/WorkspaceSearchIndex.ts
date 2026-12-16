@@ -224,10 +224,14 @@ function mapFileSearchResult(
   hostIsWindows: boolean,
   imageOnly = false,
 ): ProjectSearchEntriesResult {
-  const entries = result.items.flatMap((item) => {
+  const entries: ProjectEntry[] = [];
+  // One entry past the limit is enough to report `truncated`.
+  for (const item of result.items) {
     const entry = toFileEntry(item, hostIsWindows);
-    return entry && (!imageOnly || isProjectFaviconPath(entry.path)) ? [entry] : [];
-  });
+    if (!entry || (imageOnly && !isProjectFaviconPath(entry.path))) continue;
+    entries.push(entry);
+    if (entries.length > limit) break;
+  }
   return {
     entries: entries.slice(0, limit),
     truncated: entries.length > limit || result.totalMatched > result.items.length,
@@ -800,11 +804,24 @@ function parseGlobQuery(query: string) {
     else fuzzy.push(word);
   }
   return {
-    fuzzy: fuzzy.join(" "),
-    matches: (path: string) =>
-      (extensions.length === 0 ||
-        extensions.some((extension) => path.toLowerCase().endsWith(extension))) &&
-      filters.every((filter) => filter(path)),
+    fuzzy,
+    matches: (path: string) => {
+      if (extensions.length > 0) {
+        const lower = path.toLowerCase();
+        let matchedExtension = false;
+        for (let i = 0; i < extensions.length; i += 1) {
+          if (lower.endsWith(extensions[i]!)) {
+            matchedExtension = true;
+            break;
+          }
+        }
+        if (!matchedExtension) return false;
+      }
+      for (let i = 0; i < filters.length; i += 1) {
+        if (!filters[i]!(path)) return false;
+      }
+      return true;
+    },
   };
 }
 
@@ -822,19 +839,350 @@ function exclusionMatcher(word: string): (path: string) => boolean {
 }
 
 type GlobToken =
-  | { readonly kind: "char"; readonly char: string }
-  | { readonly kind: "any" }
+  | { readonly kind: "literal"; readonly value: string }
+  | { readonly kind: "any"; readonly count: number }
   | { readonly kind: "star" }
+  | { readonly kind: "folders" }
   | { readonly kind: "alternatives"; readonly options: ReadonlyArray<ReadonlyArray<GlobToken>> };
+
+function maxAlternativeDepth(tokens: ReadonlyArray<GlobToken>): number {
+  let max = 0;
+  for (const token of tokens) {
+    if (token.kind !== "alternatives") continue;
+    for (const option of token.options) {
+      if (option.length === 0) continue;
+      const depth = 1 + maxAlternativeDepth(option);
+      if (depth > max) max = depth;
+    }
+  }
+  return max;
+}
+
+function minTokenLength(tokens: ReadonlyArray<GlobToken>): number {
+  let total = 0;
+  for (const token of tokens) {
+    if (token.kind === "literal") total += token.value.length;
+    else if (token.kind === "any") total += token.count;
+    else if (token.kind === "alternatives" && token.options.length > 0) {
+      let shortest = Number.POSITIVE_INFINITY;
+      for (const option of token.options) {
+        const len = minTokenLength(option);
+        if (len < shortest) shortest = len;
+      }
+      total += shortest;
+    }
+  }
+  return total;
+}
 
 // fff's `*` and `?` cross folders. Matching tracks every reachable path offset at once, so a
 // typed glob costs its length times the path length, however many wildcards or braces it has.
 function globMatcher(glob: string): (path: string) => boolean {
   const tokens = parseGlob(glob, 0, glob.length, 0);
+  if (tokens.length === 0) return (path) => path.length === 0;
+  const firstToken = tokens[0]!;
+  if (tokens.length === 1) {
+    if (firstToken.kind === "literal") {
+      const literal = firstToken.value;
+      return (path) => path === literal;
+    }
+    if (firstToken.kind === "star") return () => true;
+  }
+  if (tokens.length === 2 && firstToken.kind === "folders" && tokens[1]!.kind === "literal") {
+    const literal = tokens[1]!.value;
+    const slashLiteral = `/${literal}`;
+    return (path) => path === literal || path.endsWith(slashLiteral);
+  }
+  const lastToken = tokens[tokens.length - 1]!;
+  const lastIsLiteralAlternatives =
+    lastToken.kind === "alternatives" &&
+    lastToken.options.length > 0 &&
+    lastToken.options.every(
+      (option) => option.length === 0 || (option.length === 1 && option[0]!.kind === "literal"),
+    );
+  const foldedSuffixLiteral =
+    lastIsLiteralAlternatives && tokens.length >= 2 && tokens[tokens.length - 2]!.kind === "literal"
+      ? (tokens[tokens.length - 2]! as { readonly value: string }).value
+      : null;
+  const rawSuffixOptions = lastIsLiteralAlternatives
+    ? lastToken.options
+        .map(
+          (option) =>
+            (foldedSuffixLiteral ?? "") +
+            (option.length === 1 ? (option[0]! as { readonly value: string }).value : ""),
+        )
+        .toSorted((left, right) => left.length - right.length)
+    : null;
+  if (
+    rawSuffixOptions !== null &&
+    (tokens.length === 1 || (tokens.length === 2 && foldedSuffixLiteral !== null))
+  ) {
+    return (path) => rawSuffixOptions.includes(path);
+  }
+
+  const minLength = minTokenLength(tokens);
+  const suffixTokenCount =
+    rawSuffixOptions !== null
+      ? foldedSuffixLiteral !== null
+        ? 2
+        : 1
+      : lastToken.kind === "literal"
+        ? 1
+        : 0;
+  const requiredPrefix = firstToken.kind === "literal" ? firstToken.value : null;
+  const requiredSuffix = lastToken.kind === "literal" ? lastToken.value : null;
+  const requiredSuffixOptions =
+    rawSuffixOptions !== null && rawSuffixOptions.every((option) => option.length > 0)
+      ? rawSuffixOptions
+      : null;
+  const bodyEnd = tokens.length - suffixTokenCount;
+  const requiredSubstrings: string[] = [];
+  let onlyStarAndLiteral = true;
+  for (let i = requiredPrefix !== null ? 1 : 0; i < bodyEnd; i += 1) {
+    const token = tokens[i]!;
+    if (token.kind === "literal") {
+      if (token.value.length > 0) requiredSubstrings.push(token.value);
+    } else if (token.kind !== "star") {
+      onlyStarAndLiteral = false;
+    }
+  }
+  const canMatchDirectly =
+    onlyStarAndLiteral &&
+    (rawSuffixOptions === null || (bodyEnd > 0 && tokens[bodyEnd - 1]!.kind === "star"));
+  if (canMatchDirectly) {
+    const suffixChoices = rawSuffixOptions;
+    if (
+      requiredPrefix === null &&
+      requiredSubstrings.length === 0 &&
+      requiredSuffix !== null &&
+      tokens.length === 2 &&
+      firstToken.kind === "star"
+    ) {
+      return (path) => path.endsWith(requiredSuffix);
+    }
+    if (
+      requiredSuffix === null &&
+      suffixChoices === null &&
+      requiredSubstrings.length === 0 &&
+      requiredPrefix !== null &&
+      tokens.length === 2 &&
+      lastToken.kind === "star"
+    ) {
+      return (path) => path.startsWith(requiredPrefix);
+    }
+    return (path) => {
+      if (path.length < minLength) return false;
+      let pos = 0;
+      if (requiredPrefix !== null) {
+        if (!path.startsWith(requiredPrefix)) return false;
+        pos = requiredPrefix.length;
+      }
+      let maxEnd = path.length;
+      if (requiredSuffix !== null) {
+        if (!path.endsWith(requiredSuffix)) return false;
+        maxEnd = path.length - requiredSuffix.length;
+      } else if (suffixChoices !== null) {
+        let matchedLength = -1;
+        for (let i = 0; i < suffixChoices.length; i += 1) {
+          const suffix = suffixChoices[i]!;
+          if (path.endsWith(suffix)) {
+            matchedLength = suffix.length;
+            break;
+          }
+        }
+        if (matchedLength === -1) return false;
+        maxEnd = path.length - matchedLength;
+      }
+      if (pos > maxEnd) return false;
+      for (let i = 0; i < requiredSubstrings.length; i += 1) {
+        const sub = requiredSubstrings[i]!;
+        const found = path.indexOf(sub, pos);
+        if (found === -1 || found + sub.length > maxEnd) return false;
+        pos = found + sub.length;
+      }
+      return true;
+    };
+  }
+
+  const slotCount = (maxAlternativeDepth(tokens) + 1) * 2;
+  let slab = new Uint8Array(0);
+  let stride = 0;
+  let resultMin = 0;
+  let resultMax = 0;
+
+  // `slab[reachBase + offset]` is 1 when the tokens so far can end at that path offset.
+  const matchTokens = (
+    stepTokens: ReadonlyArray<GlobToken>,
+    path: string,
+    initialReachBase: number,
+    len: number,
+    depth: number,
+    min: number,
+    max: number,
+  ): number => {
+    const pathLen = len - 1;
+    const slotA = depth * 2 * stride;
+    const slotB = slotA + stride;
+    let reachBase = initialReachBase;
+    let otherBase = reachBase === slotA ? slotB : slotA;
+    let rMin = min;
+    let rMax = max;
+
+    for (const token of stepTokens) {
+      if (token.kind === "star") {
+        if (rMin > 0) slab.fill(0, otherBase, otherBase + rMin);
+        slab.fill(1, otherBase + rMin, otherBase + len);
+        const prev = reachBase;
+        reachBase = otherBase;
+        otherBase = prev;
+        rMax = pathLen;
+        continue;
+      }
+      slab.fill(0, otherBase, otherBase + len);
+      let nMin = -1;
+      let nMax = -1;
+      if (token.kind === "literal") {
+        const value = token.value;
+        const vLen = value.length;
+        const limit = pathLen - vLen;
+        if (rMin <= limit) {
+          if (rMin === rMax) {
+            if (path.startsWith(value, rMin)) {
+              const endOffset = rMin + vLen;
+              slab[otherBase + endOffset] = 1;
+              nMin = endOffset;
+              nMax = endOffset;
+            }
+          } else {
+            const maxStart = rMax < limit ? rMax : limit;
+            for (
+              let offset = path.indexOf(value, rMin);
+              offset !== -1 && offset <= maxStart;
+              offset = path.indexOf(value, offset + 1)
+            ) {
+              if (slab[reachBase + offset] === 1) {
+                const endOffset = offset + vLen;
+                slab[otherBase + endOffset] = 1;
+                if (nMin === -1) nMin = endOffset;
+                nMax = endOffset;
+              }
+            }
+          }
+        }
+      } else if (token.kind === "folders") {
+        // `**/` matches either zero folders (keep current offsets) or any prefix ending in `/`.
+        for (let offset = rMin; offset <= rMax; offset += 1) {
+          if (slab[reachBase + offset] === 1) {
+            slab[otherBase + offset] = 1;
+            if (nMin === -1) nMin = offset;
+            nMax = offset;
+          }
+        }
+        for (
+          let slash = path.indexOf("/", rMin);
+          slash !== -1;
+          slash = path.indexOf("/", slash + 1)
+        ) {
+          const after = slash + 1;
+          slab[otherBase + after] = 1;
+          if (nMin === -1 || after < nMin) nMin = after;
+          if (after > nMax) nMax = after;
+        }
+      } else if (token.kind === "any") {
+        const count = token.count;
+        const limit = pathLen - count;
+        if (rMin <= limit) {
+          const maxStart = rMax < limit ? rMax : limit;
+          for (let offset = rMin; offset <= maxStart; offset += 1) {
+            if (slab[reachBase + offset] === 1) {
+              const endOffset = offset + count;
+              slab[otherBase + endOffset] = 1;
+              if (nMin === -1) nMin = endOffset;
+              nMax = endOffset;
+            }
+          }
+        }
+      } else {
+        const childSlotA = (depth + 1) * 2 * stride;
+        for (const option of token.options) {
+          if (option.length === 0) {
+            for (let offset = rMin; offset <= rMax; offset += 1) {
+              if (slab[reachBase + offset] === 1) {
+                slab[otherBase + offset] = 1;
+                if (nMin === -1 || offset < nMin) nMin = offset;
+                if (offset > nMax) nMax = offset;
+              }
+            }
+            continue;
+          }
+          slab.fill(0, childSlotA, childSlotA + len);
+          slab.copyWithin(childSlotA + rMin, reachBase + rMin, reachBase + rMax + 1);
+          const optionBase = matchTokens(option, path, childSlotA, len, depth + 1, rMin, rMax);
+          if (optionBase !== -1) {
+            const oMin = resultMin;
+            const oMax = resultMax;
+            for (let offset = oMin; offset <= oMax; offset += 1) {
+              if (slab[optionBase + offset] === 1) {
+                slab[otherBase + offset] = 1;
+                if (nMin === -1 || offset < nMin) nMin = offset;
+                if (offset > nMax) nMax = offset;
+              }
+            }
+          }
+        }
+      }
+      if (nMin === -1) return -1;
+      const prev = reachBase;
+      reachBase = otherBase;
+      otherBase = prev;
+      rMin = nMin;
+      rMax = nMax;
+    }
+
+    resultMin = rMin;
+    resultMax = rMax;
+    return reachBase;
+  };
+
   return (path) => {
-    const start = new Uint8Array(path.length + 1);
-    start[0] = 1;
-    return matchGlobTokens(tokens, path, start)[path.length] === 1;
+    if (path.length < minLength) return false;
+    let pos = 0;
+    if (requiredPrefix !== null) {
+      if (!path.startsWith(requiredPrefix)) return false;
+      pos = requiredPrefix.length;
+    }
+    let maxEnd = path.length;
+    if (requiredSuffix !== null) {
+      if (!path.endsWith(requiredSuffix)) return false;
+      maxEnd = path.length - requiredSuffix.length;
+    } else if (requiredSuffixOptions !== null) {
+      let matchedLength = -1;
+      for (let i = 0; i < requiredSuffixOptions.length; i += 1) {
+        const suffix = requiredSuffixOptions[i]!;
+        if (path.endsWith(suffix)) {
+          matchedLength = suffix.length;
+          break;
+        }
+      }
+      if (matchedLength === -1) return false;
+      maxEnd = path.length - matchedLength;
+    }
+    if (pos > maxEnd) return false;
+    for (let i = 0; i < requiredSubstrings.length; i += 1) {
+      const sub = requiredSubstrings[i]!;
+      const found = path.indexOf(sub, pos);
+      if (found === -1 || found + sub.length > maxEnd) return false;
+      pos = found + sub.length;
+    }
+    const len = path.length + 1;
+    if (len > stride) {
+      stride = Math.max(len, 64);
+      slab = new Uint8Array(stride * slotCount);
+    }
+    slab.fill(0, 0, len);
+    slab[0] = 1;
+    const finalBase = matchTokens(tokens, path, 0, len, 0, 0, 0);
+    return finalBase !== -1 && slab[finalBase + path.length] === 1;
   };
 }
 
@@ -843,26 +1191,53 @@ const GLOB_BRACE_DEPTH_MAX = 8;
 
 function parseGlob(glob: string, start: number, end: number, braceDepth: number): GlobToken[] {
   const tokens: GlobToken[] = [];
+  let literal = "";
+  const flushLiteral = () => {
+    if (literal.length > 0) {
+      tokens.push({ kind: "literal", value: literal });
+      literal = "";
+    }
+  };
+  const pushStar = () => {
+    flushLiteral();
+    if (tokens.at(-1)?.kind === "folders") tokens.pop();
+    if (tokens.at(-1)?.kind !== "star") {
+      tokens.push({ kind: "star" });
+    }
+  };
+  const pushFolders = () => {
+    flushLiteral();
+    const lastKind = tokens.at(-1)?.kind;
+    if (lastKind !== "star" && lastKind !== "folders") {
+      tokens.push({ kind: "folders" });
+    }
+  };
+  const pushAny = (count = 1) => {
+    flushLiteral();
+    const last = tokens.at(-1);
+    if (last?.kind === "any") {
+      tokens[tokens.length - 1] = { kind: "any", count: last.count + count };
+    } else {
+      tokens.push({ kind: "any", count });
+    }
+  };
   let index = start;
   while (index < end) {
     const char = glob[index]!;
     // `**/` is zero or more folders.
     if (glob.startsWith("**/", index) && (index === start || glob[index - 1] === "/")) {
-      tokens.push({
-        kind: "alternatives",
-        options: [[], [{ kind: "star" }, { kind: "char", char: "/" }]],
-      });
+      pushFolders();
       index += 3;
     } else if (char === "*") {
-      tokens.push({ kind: "star" });
+      pushStar();
       index += 1;
     } else if (char === "?") {
-      tokens.push({ kind: "any" });
+      pushAny();
       index += 1;
     } else if (char === "{") {
       const close = braceDepth < GLOB_BRACE_DEPTH_MAX ? closingBrace(glob, index, end) : undefined;
       if (close === undefined) {
-        tokens.push({ kind: "char", char });
+        literal += char;
         index += 1;
         continue;
       }
@@ -878,13 +1253,28 @@ function parseGlob(glob: string, start: number, end: number, braceDepth: number)
         }
       }
       options.push(parseGlob(glob, optionStart, close, braceDepth + 1));
-      tokens.push({ kind: "alternatives", options });
+      if (options.length === 1) {
+        for (const token of options[0]!) {
+          if (token.kind === "literal") literal += token.value;
+          else if (token.kind === "star") pushStar();
+          else if (token.kind === "folders") pushFolders();
+          else if (token.kind === "any") pushAny(token.count);
+          else {
+            flushLiteral();
+            tokens.push(token);
+          }
+        }
+      } else {
+        flushLiteral();
+        tokens.push({ kind: "alternatives", options });
+      }
       index = close + 1;
     } else {
-      tokens.push({ kind: "char", char });
+      literal += char;
       index += 1;
     }
   }
+  flushLiteral();
   return tokens;
 }
 
@@ -900,43 +1290,6 @@ function closingBrace(glob: string, open: number, end: number): number | undefin
   return undefined;
 }
 
-// `reach[offset]` is 1 when the tokens so far can end at that path offset.
-function matchGlobTokens(
-  tokens: ReadonlyArray<GlobToken>,
-  path: string,
-  start: Uint8Array,
-): Uint8Array {
-  let reach = start;
-  for (const token of tokens) {
-    const next = new Uint8Array(path.length + 1);
-    let reachable = false;
-    if (token.kind === "alternatives") {
-      for (const option of token.options) {
-        const optionReach = matchGlobTokens(option, path, reach);
-        for (let offset = 0; offset < optionReach.length; offset += 1) {
-          if (optionReach[offset] === 1) next[offset] = 1;
-        }
-      }
-      reachable = next.includes(1);
-    } else if (token.kind === "star") {
-      for (let offset = 0; offset <= path.length; offset += 1) {
-        reachable ||= reach[offset] === 1;
-        if (reachable) next[offset] = 1;
-      }
-    } else {
-      for (let offset = 0; offset < path.length; offset += 1) {
-        if (reach[offset] === 1 && (token.kind === "any" || path[offset] === token.char)) {
-          next[offset + 1] = 1;
-          reachable = true;
-        }
-      }
-    }
-    if (!reachable) return next;
-    reach = next;
-  }
-  return reach;
-}
-
 /** Places each symlink before the first index result that matches the query less closely. */
 function mergeSymlinkMatches(
   indexed: ProjectSearchEntriesResult,
@@ -950,9 +1303,17 @@ function mergeSymlinkMatches(
   // path it already returned takes the link's kind (or drops out of a kind-filtered search).
   const symlinkByPath = new Map(symlinks.map((entry) => [entry.path, entry]));
   const { fuzzy, matches } = parseGlobQuery(query);
-  const score = (entry: ProjectEntry) =>
-    (matches(entry.path) ? scoreSubsequenceMatch(entry.path.toLowerCase(), fuzzy) : null) ??
-    Number.POSITIVE_INFINITY;
+  const score = (entry: ProjectEntry) => {
+    if (!matches(entry.path)) return Number.POSITIVE_INFINITY;
+    const lowerPath = entry.path.toLowerCase();
+    let total = 0;
+    for (const word of fuzzy) {
+      const wordScore = scoreSubsequenceMatch(lowerPath, word);
+      if (wordScore === null) return Number.POSITIVE_INFINITY;
+      total += wordScore;
+    }
+    return total;
+  };
   const indexedPaths = new Set(indexed.entries.map((entry) => entry.path));
   const pending = symlinks
     .flatMap((entry) => {
@@ -969,13 +1330,18 @@ function mergeSymlinkMatches(
       ? symlinkByPath.get(indexedEntry.path)
       : indexedEntry;
     if (!entry) continue;
-    const entryScore = score(entry);
-    while (nextPending < pending.length && pending[nextPending]!.score < entryScore) {
-      entries.push(pending[nextPending++]!.entry);
+    if (nextPending < pending.length) {
+      const entryScore = score(entry);
+      while (nextPending < pending.length && pending[nextPending]!.score < entryScore) {
+        entries.push(pending[nextPending++]!.entry);
+      }
     }
     entries.push(entry);
+    if (entries.length > limit) break;
   }
-  for (; nextPending < pending.length; nextPending += 1) entries.push(pending[nextPending]!.entry);
+  for (; nextPending < pending.length && entries.length <= limit; nextPending += 1) {
+    entries.push(pending[nextPending]!.entry);
+  }
   return {
     entries: entries.slice(0, limit),
     truncated: indexed.truncated || entries.length > limit,
@@ -1048,7 +1414,7 @@ function isIgnoredPath(
 ): boolean {
   const posixPath = trimDirectorySeparator(toPosixPath(relativePath, hostIsWindows));
   // fff skips `.git` folders but indexes the `.git` file of a linked worktree or submodule.
-  if (posixPath.split("/").includes(".git")) return true;
+  if (/(?:^|\/)\.git(?:\/|$)/.test(posixPath)) return true;
   if (ignoredPaths.size === 0) return false;
   let candidate: string | undefined = posixPath;
   while (candidate) {

@@ -952,7 +952,7 @@ export function workflowSaidStart(said: string, limit: number): string | null {
     if (space > 0) {
       kept = `${kept.slice(0, space)}…`;
     } else {
-      const characters = Array.from(kept);
+      const characters = Array.from(kept.slice(0, Math.max(0, Math.ceil(limit)) + 2));
       let end = 0;
       for (let units = 0; units + characters[end]!.length <= limit; end++) {
         units += characters[end]!.length;
