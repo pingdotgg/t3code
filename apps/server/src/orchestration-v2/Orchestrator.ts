@@ -6621,18 +6621,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         liveSessions,
         (session) =>
           Effect.gen(function* () {
-            // Delegates auto-settle as soon as the parent receives their result. Keep the
-            // copy, and a dev server the delegate left running, until idle expiry, just as when
-            // releasing the finished task.
+            // Delegates auto-settle as soon as the parent receives their result. Releasing the
+            // finished task already closed what could close; what it kept (a follow-up's copy, a
+            // dev server the delegate left running) stays until idle expiry.
             if (
               origin === "auto-settle" &&
               isDelegatedAppThread(thread) &&
-              !isProviderNativeSubagentThread(thread) &&
-              ((yield* backgroundCompactions.forFollowUp(
-                session.id,
-                thread.activeProviderThreadId,
-              )) ||
-                (yield* providerSessions.hasListeningAgentServer(thread.id)))
+              !isProviderNativeSubagentThread(thread)
             )
               return;
             yield* emit(
