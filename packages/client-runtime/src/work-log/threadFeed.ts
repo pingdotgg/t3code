@@ -2465,6 +2465,27 @@ export function deriveThreadFeedPresentation(
         ),
       );
     }
+    // The latest work line opens the thread's Agents sheet, so it counts agents still running from earlier turns.
+    let latestFoldRunId = liveFold?.runId;
+    for (let index = sourceFeed.length - 1; !latestFoldRunId && index >= 0; index -= 1) {
+      latestFoldRunId = foldsByAnchorId.get(sourceFeed[index]!.id)?.runId;
+    }
+    const latestAgents = latestFoldRunId && agentsByRun.get(latestFoldRunId);
+    if (latestFoldRunId && latestAgents) {
+      const running = new Set<string>();
+      for (const agents of byFold.values()) {
+        for (const { projectedItem } of agents) {
+          const { item } = projectedItem;
+          if (item.type === "subagent" && isLiveSubagentTurnItem(item)) {
+            running.add(item.subagentId);
+          }
+        }
+      }
+      agentsByRun.set(latestFoldRunId, {
+        ...latestAgents,
+        counts: { ...latestAgents.counts, active: running.size },
+      });
+    }
   }
   const liveAgents = liveFold && agentsByRun.get(liveFold.runId);
   if (liveFold && liveAgents) {
