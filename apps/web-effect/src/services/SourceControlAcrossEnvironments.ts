@@ -1,3 +1,4 @@
+import { pullRequestAuthenticationSettingsProvider } from "@t3tools/client-runtime/source-control-clients";
 import {
   mergePullRequestLists,
   type AssignableProject,
@@ -469,6 +470,9 @@ const make = Effect.gen(function* () {
               environmentId,
               message: SourceControlApi.describeSourceControlError(error),
               phase: null,
+              ...(pullRequestAuthenticationSettingsProvider(error.cause) === undefined
+                ? {}
+                : { opensSettings: true }),
             },
             previous: Option.map(previous, (value) => ({ environmentId, value })),
           })),

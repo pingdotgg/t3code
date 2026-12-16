@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   OrchestrationV2ShellSnapshot,
   ProjectId,
+  PullRequestUnavailableError,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
@@ -245,7 +246,11 @@ const box = EnvironmentId.make("build-box");
 const openList = { state: "open", involvement: "all" } as const;
 
 /** This machine's server, counting its list reads and failing them while `failing` holds. */
-const countedPrimary = (calls: Ref.Ref<number>, failing: Ref.Ref<boolean>) =>
+const countedPrimary = (
+  calls: Ref.Ref<number>,
+  failing: Ref.Ref<boolean>,
+  cause: unknown = new Error("Bad credentials"),
+) =>
   Layer.effect(
     SourceControlApi.SourceControlApi,
     Effect.gen(function* () {
@@ -260,7 +265,7 @@ const countedPrimary = (calls: Ref.Ref<number>, failing: Ref.Ref<boolean>) =>
                 ? Effect.fail(
                     new SourceControlApi.SourceControlRequestError({
                       operation: "listPullRequests",
-                      cause: new Error("Bad credentials"),
+                      cause,
                     }),
                   )
                 : memory.listPullRequests(input),
@@ -271,10 +276,10 @@ const countedPrimary = (calls: Ref.Ref<number>, failing: Ref.Ref<boolean>) =>
   ).pipe(Layer.provide(SourceControlApiFixtures.makeMemory(memoryEnvironmentId)));
 
 // The list across machines over that server; the machines come from the layer around it.
-const acrossWith = (calls: Ref.Ref<number>, failing: Ref.Ref<boolean>) =>
+const acrossWith = (calls: Ref.Ref<number>, failing: Ref.Ref<boolean>, cause?: unknown) =>
   // Fresh: the layer around it already built the list over the memory server.
   Layer.fresh(SourceControlAcrossEnvironments.layer).pipe(
-    Layer.provide(countedPrimary(calls, failing)),
+    Layer.provide(countedPrimary(calls, failing, cause)),
   );
 
 it.effect("this machine's failed read leaves the other machines' rows, with its failure", () =>
@@ -294,6 +299,29 @@ it.effect("this machine's failed read leaves the other machines' rows, with its 
     }).pipe(
       Effect.provide(
         acrossWith(calls, failing).pipe(
+          Layer.provideMerge(twoMachines(OWN_PROJECTS, { phase: "connected" })),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("a Bitbucket read missing its credentials points to Settings, as apps/web (#55995)", () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make(0);
+    const failing = yield* Ref.make(true);
+    const unauthenticated = new PullRequestUnavailableError({
+      reason: "cli-unauthenticated",
+      provider: SourceControlProviderKind.make("bitbucket"),
+    });
+    yield* Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      const listed = yield* api.listPullRequests(openList);
+      assert.strictEqual(listed.failed?.environmentId, memoryEnvironmentId);
+      assert.isTrue(listed.failed?.opensSettings);
+    }).pipe(
+      Effect.provide(
+        acrossWith(calls, failing, unauthenticated).pipe(
           Layer.provideMerge(twoMachines(OWN_PROJECTS, { phase: "connected" })),
         ),
       ),

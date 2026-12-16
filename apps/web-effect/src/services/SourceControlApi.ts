@@ -257,6 +257,8 @@ export const ListReadFailure = Schema.Struct({
   environmentId: EnvironmentId,
   message: Schema.NullOr(Schema.String),
   phase: Schema.NullOr(Schema.Literals(["offline", "blocked", "available"])),
+  /** apps/web's pullRequestAuthenticationSettingsProvider: the fix is a credential in Settings. */
+  opensSettings: Schema.optional(Schema.Boolean),
 });
 export type ListReadFailure = typeof ListReadFailure.Type;
 

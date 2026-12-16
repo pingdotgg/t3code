@@ -7,6 +7,7 @@ import {
   sourceControlClients,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
 } from "@t3tools/client-runtime/source-control-clients";
+import { AppRoute } from "../routes.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import * as Stream from "effect/Stream";
 import {
@@ -54,6 +55,7 @@ import {
   Alert,
   Button,
   Empty,
+  LinkButton,
   LucideIcon,
   PlainButton,
   SearchInput,
@@ -1742,6 +1744,20 @@ export const PullRequestsView = Html.component({
               : m(msg`Environment ${{ environmentId: failed.environmentId }} is not connected.`))
         }`;
       const listError = queryError ?? (data.failed === null ? null : failedRead(data.failed));
+      // apps/web: a host that needs its credentials links to them.
+      const openSettings = (size: "xs" | "sm") =>
+        queryError === null && data.failed?.opensSettings === true
+          ? LinkButton(h, {
+              size,
+              variant: "outline",
+              href: AppRoute.print(
+                AppRoute.SettingsSection({
+                  params: { section: "source-control" },
+                  search: { machine: data.failed.environmentId },
+                }),
+              ),
+            }).children(m(msg("Open settings")))
+          : null;
       const filtered = filterCount > 0 || (search.q ?? "").length > 0;
       const all = m(msg({ context: "pull request filter" })`All`);
       const facets = collectFacets(
@@ -2361,6 +2377,7 @@ export const PullRequestsView = Html.component({
                   title: m(msg("Could not load pull requests")),
                   description: listError,
                   children: [
+                    openSettings("sm"),
                     Button(h, {
                       size: "sm",
                       variant: "outline",
@@ -2415,11 +2432,14 @@ export const PullRequestsView = Html.component({
                         h.span.children(
                           m(msg`${{ error: listError }} Showing the last pull requests loaded.`),
                         ),
-                        Button(h, {
-                          size: "xs",
-                          variant: "outline",
-                          onPress: PullRequestsMessage.PressedRetryList(),
-                        }).children(m(msg("Retry"))),
+                        h.div.class("flex shrink-0 items-center gap-2").children(
+                          openSettings("xs"),
+                          Button(h, {
+                            size: "xs",
+                            variant: "outline",
+                            onPress: PullRequestsMessage.PressedRetryList(),
+                          }).children(m(msg("Retry"))),
+                        ),
                       )
                   : null,
                 listFooter,

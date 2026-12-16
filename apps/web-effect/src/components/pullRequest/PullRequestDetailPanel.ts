@@ -6,7 +6,11 @@ import {
   watchShortcutContext,
 } from "../threadShortcutContext.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  pullRequestAuthenticationSettingsProvider,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
+import { AppRoute } from "../../routes.ts";
 import type {
   EnvironmentId,
   ProjectId,
@@ -46,7 +50,7 @@ import { CopyReference, pullRequestCopyTarget } from "../../lib/copyReference.ts
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import { ArrowDownUp, CircleCheck, CircleDot, GitCommitHorizontal, MessageSquare } from "lucide";
 
-import { Button, Empty, LucideIcon, SegmentedControl, Toast } from "../../ui/index.ts";
+import { Button, Empty, LinkButton, LucideIcon, SegmentedControl, Toast } from "../../ui/index.ts";
 import { PullRequestCodeTab } from "./PullRequestCodeTab.ts";
 import { ChecksPopover } from "./PullRequestChecksPopover.ts";
 import {
@@ -1469,6 +1473,22 @@ export const PullRequestDetailPanel = Html.component({
               title: m(msg("Could not load pull requests")),
               description: error,
               children: [
+                // apps/web: a host that needs its credentials links to them.
+                Option.exists(
+                  AsyncResult.error(h.queries.detail),
+                  (failure) =>
+                    pullRequestAuthenticationSettingsProvider(failure.cause) !== undefined,
+                ) &&
+                  LinkButton(h, {
+                    variant: "outline",
+                    size: "compact",
+                    href: AppRoute.print(
+                      AppRoute.SettingsSection({
+                        params: { section: "source-control" },
+                        search: { machine: h.props.reference.environmentId },
+                      }),
+                    ),
+                  }).children(m(msg("Open settings"))),
                 Button(h, {
                   variant: "outline",
                   size: "compact",
