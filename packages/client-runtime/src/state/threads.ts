@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   isOrchestrationV2WorkActive,
@@ -82,9 +82,7 @@ import {
   type EnvironmentThreadState,
   type EnvironmentThreadStatus,
 } from "./threadState.ts";
-
-const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
-const MAX_TEXT_DELTA_RESYNCS = 2;
+import { MAX_TEXT_DELTA_RESYNCS, THREAD_SUBSCRIPTION_RETRY_DELAY } from "./threadStream.ts";
 
 function statusWithoutLiveData(
   data: Option.Option<OrchestrationV2ThreadProjection>,
@@ -106,7 +104,7 @@ const THREAD_ERRORS: ReadonlySet<string> = new Set([
  * messages from the server or another error stay as they are.
  * @public
  */
-export function threadErrorText(error: string, resolve: M = mFallback): string {
+export function threadErrorText(error: string, resolve: M = mSource): string {
   return THREAD_ERRORS.has(error) ? resolve(error) : error;
 }
 
@@ -115,13 +113,6 @@ function formatThreadError(cause: Cause.Cause<unknown>): string {
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
     : THREAD_SYNC_ERROR;
-}
-
-function formatHistoryError(error: unknown): string {
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
-  }
-  return HISTORY_LOAD_ERROR;
 }
 
 function historyMetaFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot): ThreadHistoryMeta {
@@ -1215,8 +1206,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           signer: dpopSigner,
           remoteAuthorization,
         }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient.value), Effect.result);
-        if (Result.isFailure(pageResult))
-          return yield* failLoad(formatHistoryError(pageResult.failure));
+        // Transport errors carry the request URL and cursor; the fetch span keeps them.
+        if (Result.isFailure(pageResult)) return yield* failLoad(HISTORY_LOAD_ERROR);
         const page = pageResult.success;
         if (workAnchorId !== undefined && expectsDeferredTurn && page.deferredTurn !== true) {
           yield* Ref.set(deferTurnsDisabled, true);

@@ -50,6 +50,42 @@ export class HostResources extends Context.Service<
   }
 >()("t3/resourceTelemetry/HostResources") {}
 
+interface HostCpuSample {
+  readonly times: {
+    readonly user: number;
+    readonly nice: number;
+    readonly sys: number;
+    readonly idle: number;
+    readonly irq: number;
+  };
+}
+
+interface HostStatfsSample {
+  readonly blocks: number;
+  readonly bsize: number;
+  readonly bavail: number;
+}
+
+export const HostSystemProbes = Context.Reference<{
+  readonly statfs: (path: string) => Promise<HostStatfsSample>;
+  readonly realpath: (path: string) => Promise<string>;
+  readonly cpus: () => ReadonlyArray<HostCpuSample>;
+  readonly totalmem: () => number;
+  readonly freemem: () => number;
+  readonly loadavg: () => ReadonlyArray<number>;
+  readonly availableParallelism: () => number;
+}>("t3/resourceTelemetry/HostResources/HostSystemProbes", {
+  defaultValue: () => ({
+    statfs: (path) => NodeFSP.statfs(path),
+    realpath: (path) => NodeFSP.realpath(path),
+    cpus: () => NodeOS.cpus(),
+    totalmem: () => NodeOS.totalmem(),
+    freemem: () => NodeOS.freemem(),
+    loadavg: () => NodeOS.loadavg(),
+    availableParallelism: () => NodeOS.availableParallelism(),
+  }),
+});
+
 // Linux CPU list syntax, as in Cpus_allowed_list: "0-3,8,10-11".
 function parseCpuList(list: string): ReadonlySet<number> | null {
   const cpus = new Set<number>();
@@ -77,8 +113,8 @@ function pinnedCpu(stat: string, allowed: ReadonlySet<number>) {
   return cpu.count > 0 ? cpu : null;
 }
 
-function readCpu() {
-  const cpus = NodeOS.cpus();
+function readCpu(getCpus: () => ReadonlyArray<HostCpuSample>) {
+  const cpus = getCpus();
   const cpu = cpus.reduce(
     (sum, { times }) => ({
       idle: sum.idle + times.idle,
@@ -637,6 +673,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const agentScope = yield* AgentScope.AgentScope;
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
+  const probes = yield* HostSystemProbes;
   const config = yield* Config.ServerConfig;
   const scope = yield* Scope.Scope;
   const levels = yield* Ref.make(CALM);
@@ -687,7 +724,8 @@ const make = Effect.fn("makeHostResources")(function* () {
           )
         : null;
     const cpu =
-      (allowedCpus ? pinnedCpu(yield* readFile("/proc/stat"), allowedCpus) : null) ?? readCpu();
+      (allowedCpus ? pinnedCpu(yield* readFile("/proc/stat"), allowedCpus) : null) ??
+      readCpu(probes.cpus);
     const ancestors = new Map<string, CpuLimit>();
     if (cgroup !== null && options?.ancestors) {
       for (
@@ -745,7 +783,8 @@ const make = Effect.fn("makeHostResources")(function* () {
       else inFlightPrimaryProbes++;
       // An unreadable volume is reported as unknown, not as an error.
       const entry = {
-        promise: NodeFSP.statfs(directory)
+        promise: probes
+          .statfs(directory)
           .catch(() => null)
           .finally(() => {
             pendingStatfs.delete(directory);
@@ -827,7 +866,8 @@ const make = Effect.fn("makeHostResources")(function* () {
       }
       pendingRealPath.add(directory);
       inFlightOptionalProbes++;
-      return NodeFSP.realpath(directory)
+      return probes
+        .realpath(directory)
         .catch(() => null)
         .finally(() => {
           pendingRealPath.delete(directory);
@@ -992,7 +1032,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     // Windows reports a zero load average, which would read as calm.
     const loadPerCpu =
       cpuSome === null && platform !== "win32"
-        ? NodeOS.loadavg()[0]! / Math.max(1, NodeOS.availableParallelism())
+        ? probes.loadavg()[0]! / Math.max(1, probes.availableParallelism())
         : null;
     const previous = yield* Ref.get(levels);
     // Host PSI also counts tasks a cgroup outside T3 holds back at its own cpu.max, so a level it
@@ -1006,7 +1046,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     let hostCpu =
       loadPerCpu !== null
         ? {
-            ...readCpu(),
+            ...readCpu(probes.cpus),
             quota: null,
             usage: null,
             ancestors: new Map<string, CpuLimit>(),
@@ -1199,9 +1239,9 @@ const make = Effect.fn("makeHostResources")(function* () {
       cpuUtilization = idle === null ? null : Math.min(1, Math.max(0, 1 - idle / capacity));
     }
 
-    let totalMemoryBytes = NodeOS.totalmem();
+    let totalMemoryBytes = probes.totalmem();
     // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
-    let availableMemoryBytes = NodeOS.freemem();
+    let availableMemoryBytes = probes.freemem();
     if (platform === "linux") {
       const meminfo = yield* readFile("/proc/meminfo");
       const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];

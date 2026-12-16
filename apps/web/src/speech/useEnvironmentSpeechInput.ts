@@ -22,12 +22,13 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { msg, useGT } from "gt-react";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { toastManager } from "../components/ui/toast";
-import { m } from "../i18n/messages";
+
 import {
   useClientSettings,
   useClientSettingsHydrated,
@@ -51,6 +52,7 @@ import {
   useRetainedVoiceInputSession,
   useVoiceInputSessionActivity,
   useVoiceInputSessionSnapshot,
+  type VoiceInputSessionActivity,
   type VoiceInputTarget,
 } from "./voiceInputSession";
 
@@ -114,10 +116,15 @@ type HookInput = {
   readonly offerSetup?: boolean | undefined;
   /** The editor shows a first-use model download beside its mic, so setup skips the dialog. */
   readonly inlineSetup?: boolean | undefined;
-  /** False for editors that show neither the level nor live text, sparing them the many updates a second. */
+  /** False for editors that do not show live text, sparing them its updates and the stream's partial text. */
   readonly readsActivity?: boolean | undefined;
+  readonly allowDraftEdits?: boolean;
+  /** True for editors that draw the microphone level from this hook; each level re-renders them. */
+  readonly readsLevel?: boolean | undefined;
   /** False keeps the transcript off the cleanup provider even when cleanup is on; the model test uses it. */
   readonly cleanup?: boolean | undefined;
+  readonly waitForDraft?: VoiceInputTarget["waitForDraft"];
+  readonly waitForSubmission?: VoiceInputTarget["waitForSubmission"];
   readonly readDraft: () => DraftInput;
   readonly commitDraft: (
     text: string,
@@ -188,7 +195,11 @@ export function useVoiceTranscriptionDestination() {
   };
 }
 
+const selectPreview = (activity: VoiceInputSessionActivity) => activity.preview;
+const selectLevel = (activity: VoiceInputSessionActivity) => activity.level;
+
 export function useEnvironmentSpeechInput(input: HookInput) {
+  const m = useStableCallback(useMessages());
   const navigate = useNavigate();
   const [rawAudioChoice, setRawAudioChoice] = useRawAudioChoice();
   const destination = useVoiceTranscriptionDestination();
@@ -240,9 +251,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   });
   const snapshot = useVoiceInputSessionSnapshot(session);
   const owns = snapshot.target?.ownerKey === input.ownerKey;
-  const activity = useVoiceInputSessionActivity(
+  const preview = useVoiceInputSessionActivity(
     input.readsActivity === false ? null : session,
     input.ownerKey,
+    selectPreview,
+  );
+  const level = useVoiceInputSessionActivity(
+    input.readsLevel ? session : null,
+    input.ownerKey,
+    selectLevel,
   );
   const state = owns ? snapshot.state : IDLE_VOICE_STATE;
   const retryingDictation =
@@ -399,15 +416,18 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             if (!live() || current.disabled || !current.attachAudio) {
               throw new VoiceTranscriptionError({
                 code: "unavailable",
-                message: m(msg("This draft is no longer available.")),
+                ...translatableMessage(msg("This draft is no longer available.")),
               });
             }
             await current.attachAudio(encodeSpeechWav(samples));
           }
         : null,
       label: latestRef.current.input.label ?? null,
-      persistent: !rawAudio && persistent !== null,
+      persistent: persistent !== null,
       open: persistent?.open ?? null,
+      waitForSubmission: latestRef.current.input.waitForSubmission,
+      waitForDraft: (signal) =>
+        live() ? latestRef.current.input.waitForDraft?.(signal) : undefined,
       readDraft: () => {
         if (live()) return latestRef.current.input.readDraft();
         const text = persistent?.readStoredText();
@@ -735,15 +755,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         }
       : {}),
     state,
-    preview:
-      state.phase === "recording" || state.phase === "transcribing" ? activity.preview : null,
-    level: activity.level,
+    preview: state.phase === "recording" || state.phase === "transcribing" ? preview : null,
+    level,
     recordingStartedAt: owns ? snapshot.recordingStartedAt : null,
     draftHadText: owns && snapshot.draftHadText,
     preparing: state.phase === "preparing",
     busyElsewhere,
     blocksSubmission: voiceInputBlocksSubmission(state),
-    freezesEditor: voiceInputBlocksSubmission(state),
+    freezesEditor:
+      voiceInputBlocksSubmission(state) && (!input.allowDraftEdits || snapshot.sendPending),
     start,
     rawAudio,
     prewarm: useStableCallback(() => {
