@@ -414,12 +414,14 @@ export function shortcutContextForCommand(
       } else if (node?.type === "or") {
         collect(node.left);
       } else if (node?.type === "identifier" && !PLATFORM_WHEN_IDENTIFIERS.has(node.name)) {
-        context[node.name] = true;
+        context[node.name] ??= true;
       }
     };
     collect(rule.whenAst);
-    // Skips rules disabled with `false` or written for another platform.
-    if (matchesWhenClause(rule.whenAst, resolveContext({ ...options, context }))) return context;
+    // Skips rules disabled with `false`, written for another platform, or shadowed there.
+    if (effectiveShortcutsForCommand(keybindings, command, { ...options, context }).length > 0) {
+      return context;
+    }
   }
   return options?.context ?? {};
 }
