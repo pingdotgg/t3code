@@ -83,7 +83,11 @@ final class HybridAudioPlayer: HybridAudioPlayerSpec {
       }
     }
 
-    rateObservation = newPlayer.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+    let owner = ObjectIdentifier(self)
+    rateObservation = newPlayer.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+      if player.timeControlStatus != .waitingToPlayAtSpecifiedRate {
+        PlaybackAudioSession.setPlaying(player.timeControlStatus == .playing, owner: owner)
+      }
       DispatchQueue.main.async { self?.emitStatus() }
     }
 
@@ -140,6 +144,7 @@ final class HybridAudioPlayer: HybridAudioPlayerSpec {
     }
     player?.pause()
     player = nil
+    PlaybackAudioSession.setPlaying(false, owner: ObjectIdentifier(self))
     didJustFinish = false
     errorMessage = ""
   }

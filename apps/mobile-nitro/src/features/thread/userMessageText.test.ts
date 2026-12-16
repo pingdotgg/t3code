@@ -20,5 +20,16 @@ describe("userMessageMarkdown", () => {
     expect(userMessageMarkdown(source, "look at a_b*.ts and https://example.com")).toBe(
       "look at a\\_b\\*.ts and https://example.com",
     );
+    // Alone on its line, a label of dashes would be a divider and one of `=` a heading underline.
+    expect(userMessageMarkdown("[---](t3-context://v1/mention/ctx2)", "---")).toBe("\\---");
+    expect(
+      userMessageMarkdown(
+        "[-config.ts](t3-context://v1/mention/ctx4) https://example.com",
+        "-config.ts https://example.com",
+      ),
+    ).toBe("-config.ts https://example.com");
+    expect(userMessageMarkdown("title\n[===](t3-context://v1/mention/ctx3)", "title\n===")).toBe(
+      "title\n\\===",
+    );
   });
 });

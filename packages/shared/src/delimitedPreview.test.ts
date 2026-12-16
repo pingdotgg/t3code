@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseDelimitedPreview } from "./delimitedPreview.ts";
+import { filePreviewDelimiter, parseDelimitedPreview } from "./delimitedPreview.ts";
 
 describe("delimited file previews", () => {
+  it("reads a CSV that Windows with Excel labels as an Excel sheet", () => {
+    const mimeType = "application/vnd.ms-excel";
+    expect(filePreviewDelimiter({ name: "report.csv", mimeType })).toBe(",");
+    expect(filePreviewDelimiter({ name: "report.xls", mimeType })).toBeNull();
+  });
+
+  it("reads a CSV labeled application/csv", () => {
+    expect(filePreviewDelimiter({ name: "report.csv", mimeType: "application/csv" })).toBe(",");
+  });
+
   it("preserves quoted separators, escaped quotes, blank cells and line breaks", () => {
     expect(
       parseDelimitedPreview('\ufeffname,notes,empty\r\n"A, B","say ""hi""\nagain",\r\n', ","),
@@ -34,6 +44,17 @@ describe("delimited file previews", () => {
       ["a, b", "notes"],
       ["Alice", 'say "hi"\nagain'],
     ]);
+    expect(
+      parseDelimitedPreview(
+        'Item;Price, EUR;Notes\nBolt;12,50;"Blue; large"\nNut;9,90;"Red\nMedium"',
+        ",",
+      ).rows,
+    ).toEqual([
+      ["Item", "Price, EUR", "Notes"],
+      ["Bolt", "12,50", "Blue; large"],
+      ["Nut", "9,90", "Red\nMedium"],
+    ]);
+    expect(parseDelimitedPreview('1,5;2,5;"Blue"', ",").rows).toEqual([["1,5", "2,5", "Blue"]]);
     expect(parseDelimitedPreview("a,b;c", ",").rows).toEqual([["a", "b;c"]]);
     expect(parseDelimitedPreview("id,notes;more;extra\n1,plain\n2,ordinary", ",").rows).toEqual([
       ["id", "notes;more;extra"],

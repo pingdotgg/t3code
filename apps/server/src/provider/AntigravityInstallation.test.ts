@@ -429,6 +429,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
+  it.effect(
+    "offers no removal when the managed directory holds only an empty versions folder",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-test-" });
+        yield* fs.makeDirectory(
+          path.join(baseDir, "tools", "antigravity-acp", `${hostPlatform}-x64`, "versions"),
+          { recursive: true },
+        );
+        const { installation } = yield* makeHarness({ baseDir });
+        expect((yield* installation.state).canRemove).toBe(false);
+      }),
+  );
+
+  it.effect.skipIf(hostPlatform === "win32" || process.getuid?.() === 0)(
+    "still offers removal when a nonempty versions folder cannot be listed",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-test-" });
+        const versionsDir = path.join(
+          baseDir,
+          "tools",
+          "antigravity-acp",
+          `${hostPlatform}-x64`,
+          "versions",
+        );
+        yield* fs.makeDirectory(path.join(versionsDir, ".install-partial"), { recursive: true });
+        yield* fs.chmod(versionsDir, 0o300);
+        yield* Effect.addFinalizer(() => fs.chmod(versionsDir, 0o700).pipe(Effect.ignore));
+        const { installation } = yield* makeHarness({ baseDir });
+        expect((yield* installation.state).canRemove).toBe(true);
+      }),
+  );
+
   it.effect("keeps withdrawn native releases from activating or launching", () =>
     Effect.gen(function* () {
       let withdrawn = false;
@@ -1177,6 +1215,50 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect(yield* launcherInstallation.resolve(undefined, { PATH: launcherDir })).toMatchObject(
           { source: "path", executablePath: launcherAgy, version: "1.5.22" },
         );
+      }),
+  );
+
+  // process.env enumeration costs O(N) getenv scans per key, so each copy is O(N²) in its size.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "does not copy the process environment once per PATH entry when resolving PATH agy",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs
+          .makeTempDirectoryScoped({ prefix: "t3-agy-env-test-" })
+          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+        const emptyDirectories = ["a", "b", "c", "d", "e"].map((name) => path.join(baseDir, name));
+        for (const directory of emptyDirectories) yield* fs.makeDirectory(directory);
+        const agyDirectory = path.join(baseDir, "bin");
+        yield* fs.makeDirectory(agyDirectory);
+        yield* fs.writeFileString(
+          path.join(agyDirectory, "agy"),
+          `#!/bin/sh\ncase "$1" in\n--version) printf '%s\\n' '1.5.18';;\nacp) exit 0;;\n*) exit 1;;\nesac\n`,
+          { mode: 0o755 },
+        );
+        let enumerations = 0;
+        const environment = new Proxy<NodeJS.ProcessEnv>(
+          { PATH: [...emptyDirectories, agyDirectory].join(":"), HOME: baseDir },
+          {
+            ownKeys: (target) => {
+              enumerations += 1;
+              return Reflect.ownKeys(target);
+            },
+          },
+        );
+        const { installation } = yield* makeHarness({ baseDir });
+        expect(yield* installation.resolve(undefined, environment)).toMatchObject({
+          source: "path",
+          version: "1.5.18",
+        });
+        // The script is a launcher: a cached resolution reads PATH and reuses its env hash.
+        enumerations = 0;
+        expect(yield* installation.resolve(undefined, environment)).toMatchObject({
+          source: "path",
+          version: "1.5.18",
+        });
+        expect(enumerations).toBe(0);
       }),
   );
 
