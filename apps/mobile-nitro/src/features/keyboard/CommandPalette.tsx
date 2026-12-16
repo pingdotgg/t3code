@@ -1,5 +1,9 @@
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
+import {
+  type EnvironmentThreadShell,
+  threadRuntimeCanArchive,
+} from "@t3tools/client-runtime/state/models";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -290,7 +294,7 @@ function CommandPaletteContent() {
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
   const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
+  const threads = useAtomValue(isOpen ? paletteThreadShellsAtom : NO_THREAD_SHELLS);
   const draft = useAtomValue(newChatDraftAtom);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) =>
     prefs.labsWarningAccepted ? prefs.boringSidebarEnabled : null,
@@ -307,7 +311,9 @@ function CommandPaletteContent() {
 
   const activeThreadRef: ScopedThreadRef | null = activeRoute.threadRef;
   const activeThread = useAtomValue(
-    activeThreadRef ? environmentThreadShells.threadShellAtom(activeThreadRef) : NO_THREAD_SHELL,
+    isOpen && activeThreadRef
+      ? environmentThreadShells.quietThreadShellAtom(activeThreadRef)
+      : NO_THREAD_SHELL,
   );
   const connectedEnvironments = useMemo(
     () => presentations.filter((entry) => entry.connection.phase === "connected"),
@@ -715,7 +721,14 @@ function CommandPaletteContent() {
           environmentId: thread.environmentId,
           input: {
             threadId: thread.id,
-            visitedAt: thread.updatedAt,
+            // The palette's rows hold `updatedAt` through streaming ticks.
+            visitedAt:
+              appAtomRegistry.get(
+                environmentThreadShells.threadShellAtom({
+                  environmentId: thread.environmentId,
+                  threadId: thread.id,
+                }),
+              )?.updatedAt ?? thread.updatedAt,
             opened: true,
             searchQuery: pickedQuery(query),
           },
@@ -886,6 +899,13 @@ function CommandPaletteContent() {
 }
 
 const NO_THREAD_SHELL = Atom.make(null);
+const NO_THREAD_SHELLS = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+// The palette's root stays mounted after its first open, so it reads this only while open and
+// the list reseeds from live rows on each open. It ranks by recorded opens, so it follows them.
+const paletteThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+  { followOpens: true },
+);
 
 let nativeUIKit: T3UIKit | undefined;
 const uikit = () => (nativeUIKit ??= new T3UIKit());
