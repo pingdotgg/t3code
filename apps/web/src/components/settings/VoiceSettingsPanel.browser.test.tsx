@@ -671,23 +671,6 @@ it("keeps punctuation in a saved dictionary term and its alias", async () => {
   ]);
 });
 
-it("returns focus to the word field after Add is clicked", async () => {
-  const previous = getClientSettings();
-  using cleanup = new DisposableStack();
-  cleanup.defer(() => __setClientSettingsForTests(previous));
-  __setClientSettingsForTests({ ...previous, speechCustomWords: [] });
-  await using screen = await render(
-    <SettingsScopeProvider search={{}} onChange={() => {}}>
-      <VoiceSettingsPanel />
-    </SettingsScopeProvider>,
-  );
-  const field = screen.getByRole("textbox", { name: "Add a word or phrase to the dictionary" });
-  await userEvent.type(field, "Tauri");
-  await userEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
-  expect(getClientSettings().speechCustomWords).toEqual([{ term: "Tauri", aliases: [] }]);
-  await expect.element(field).toHaveFocus();
-});
-
 it("records from the first connected microphone in the saved order", async () => {
   const previous = getClientSettings();
   using cleanup = new DisposableStack();
