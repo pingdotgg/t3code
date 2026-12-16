@@ -1,10 +1,15 @@
+import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   threadGroupPullRequestCount,
   threadGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  hasQueuedTurnStart,
+  QUEUED_TURN_START_GRACE_MS,
+} from "@t3tools/client-runtime/state/thread-settled";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
@@ -16,14 +21,11 @@ import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useState } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useDeadlinePassed } from "../../hooks/useDeadline";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { observeResize } from "~/lib/observeResize";
 import { useUiStateStore } from "../../uiStateStore";
-import {
-  pickSnoozePreset,
-  resolveSnoozePresets,
-  snoozeWakeLabel,
-  type SnoozePreset,
-} from "../Sidebar.snooze";
+import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import type { ProjectIconColor, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
@@ -54,6 +56,7 @@ import {
   SIDEBAR_GROUP_DRAG_OFFSET,
   SIDEBAR_SORTABLE_DRAG_DISABLED,
   SIDEBAR_SORTABLE_DRAG_ENABLED,
+  SnoozeWakeLabel,
   TopStatusIcon,
   resolveThreadStatusPresentation,
 } from "./SidebarThreadRow";
@@ -253,7 +256,6 @@ export function SidebarThreadGroup(props: {
   onToggle: () => void;
   onSettle: () => void;
   timestampFormat: TimestampFormat;
-  snoozeNow: string;
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
   onWake: () => void;
   onEdit: (action: "rename" | "dissolve") => void;
@@ -273,16 +275,67 @@ export function SidebarThreadGroup(props: {
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
   const { environmentId } = members[0]!;
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuOpenedAtMs, setMenuOpenedAtMs] = useState<number | null>(null);
+  const [graceClockMs, setGraceClockMs] = useState(0);
+  const openMenuMinuteIso = useNowMinute(menuOpen && !snoozed);
+  const openMenuMinuteMs = openMenuMinuteIso ? Date.parse(`${openMenuMinuteIso}:00Z`) : Number.NaN;
+  const openMenuNowMs =
+    menuOpenedAtMs === null
+      ? null
+      : Number.isFinite(openMenuMinuteMs)
+        ? Math.max(menuOpenedAtMs, openMenuMinuteMs)
+        : menuOpenedAtMs;
   // Right click opens the menu at the pointer; the ⋯ button opens it under the button.
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
+  const eligibilityClockMs = Math.max(openMenuNowMs ?? 0, graceClockMs);
+  const graceBoundaries: number[] = [];
+  let nextGraceBoundaryMs: number | null = null;
+  if (menuOpen && !snoozed && openMenuNowMs !== null) {
+    for (const member of members) {
+      if (
+        member.runtime?.status === "preparing" ||
+        member.runtime?.status === "queued" ||
+        member.runtime?.status === "starting" ||
+        member.latestUserMessageAt == null
+      ) {
+        continue;
+      }
+      const messageAt = Date.parse(member.latestUserMessageAt);
+      if (!Number.isFinite(messageAt)) continue;
+      if (!hasQueuedTurnStart(member, { now: member.latestUserMessageAt })) continue;
+      for (const boundaryMs of [
+        messageAt - QUEUED_TURN_START_GRACE_MS,
+        messageAt + QUEUED_TURN_START_GRACE_MS + 1,
+      ]) {
+        if (!(boundaryMs > eligibilityClockMs)) continue;
+        graceBoundaries.push(boundaryMs);
+        if (nextGraceBoundaryMs === null || boundaryMs < nextGraceBoundaryMs) {
+          nextGraceBoundaryMs = boundaryMs;
+        }
+      }
+    }
+  }
+  const graceBoundaryPassed = useDeadlinePassed(nextGraceBoundaryMs);
+  let snoozeEligibilityNowMs = eligibilityClockMs;
+  if (graceBoundaryPassed && nextGraceBoundaryMs !== null) {
+    let nextClockMs = nextGraceBoundaryMs;
+    for (const boundaryMs of graceBoundaries) {
+      if (boundaryMs > nextClockMs && deadlineStore(boundaryMs).getSnapshot()) {
+        nextClockMs = boundaryMs;
+      }
+    }
+    setGraceClockMs(nextClockMs);
+    snoozeEligibilityNowMs = nextClockMs;
+  }
+  const snoozeEligibilityNow = new Date(snoozeEligibilityNowMs).toISOString();
   const prepareMenu = () => {
+    const now = new Date();
+    setMenuOpenedAtMs(now.getTime());
+    setGraceClockMs(0);
     setDestinations(props.newThreadDestinations());
-    if (!snoozed)
-      setPresets(resolveSnoozePresets(new Date(), props.timestampFormat, environmentId, m));
+    if (!snoozed) setPresets(resolveSnoozePresets(now, props.timestampFormat, environmentId, m));
   };
-  const sharedWake = props.outline.sharedWakeAt
-    ? snoozeWakeLabel(props.outline.sharedWakeAt, { now: props.snoozeNow }, m)
-    : null;
+  const sharedWake = props.outline.sharedWakeAt;
   const localLastVisitedAtById = useUiStateStore((state) =>
     collapsed ? state.threadLastVisitedAtById : null,
   );
@@ -395,7 +448,7 @@ export function SidebarThreadGroup(props: {
         {sharedWake ? (
           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
             <ClockIcon className="size-3" />
-            {sharedWake}
+            <SnoozeWakeLabel snoozedUntil={sharedWake} />
           </span>
         ) : null}
         {pullRequestCount > 0 ? (
@@ -519,7 +572,8 @@ export function SidebarThreadGroup(props: {
             <MenuSub>
               <MenuSubTrigger
                 disabled={
-                  !props.canSettle || !members.every((t) => canSnooze(t, { now: props.snoozeNow }))
+                  !props.canSettle ||
+                  !members.every((t) => canSnooze(t, { now: snoozeEligibilityNow }))
                 }
               >
                 <ClockIcon />
