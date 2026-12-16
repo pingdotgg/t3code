@@ -96,6 +96,10 @@ import {
 import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import {
+  useAtomValueWhileVisible,
+  useSyncExternalStoreWhileVisible,
+} from "../../lib/useAtomValueWhileVisible.ts";
+import {
   markEnvironmentShellSubmitted,
   markFirstThreadRowsSubmitted,
   markLiveThreadShellSubmitted,
@@ -107,6 +111,7 @@ import {
   useOlderSettledShelf,
   useOlderSettledShelfGrowth,
 } from "../../state/olderSettledShelf.ts";
+import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
@@ -507,6 +512,38 @@ function observeInbox(
   return threadListInboxReturns.observe(threads);
 }
 
+const tracksInboxReturns = (preferences: Preferences) =>
+  preferences.workingShelfEnabled && !preferences.boringSidebarEnabled;
+
+/**
+ * Covered Chats holds its rows, but a thread's place in the inbox is set when it is seen to stop
+ * working. These keep seeing that, and read the setting live: Settings can change it meanwhile.
+ */
+function HiddenInboxObserver(props: { readonly searching: boolean }) {
+  const tracked = useAtomValue(preferencesAtom, tracksInboxReturns);
+  useLayoutEffect(() => {
+    if (!tracked) threadListInboxReturns.observe(null);
+  }, [tracked]);
+  return tracked ? <HiddenInboxThreads searching={props.searching} /> : null;
+}
+
+function HiddenInboxThreads(props: { readonly searching: boolean }) {
+  const shells = useAtomValue(
+    props.searching
+      ? environmentThreadShells.liveNavigationThreadShellsAtom
+      : steadyNavigationThreadShellsAtom,
+  );
+  const launching = useAtomValue(launchingChatsAtom);
+  const inboxVersion = useSyncExternalStore(
+    threadListInboxReturns.subscribe,
+    threadListInboxReturns.getSnapshot,
+  );
+  useLayoutEffect(() => {
+    observeInbox(withLaunchingThreads(shells, launching), inboxVersion);
+  }, [shells, launching, inboxVersion]);
+  return null;
+}
+
 const STATUS_SHOW_DELAY_MS = 800;
 
 /**
@@ -544,7 +581,7 @@ export function HomeScreen() {
 
 function ChatsStartupTrace() {
   const focused = useIsFocused();
-  const threadShellSync = useAtomValue(threadShellSyncAtom);
+  const threadShellSync = useAtomValueWhileVisible(threadShellSyncAtom, focused);
   // This sibling's effect runs after ChatsContent submits its rows.
   useLayoutEffect(() => {
     if (!focused) return;
@@ -557,10 +594,12 @@ function ChatsStartupTrace() {
 }
 
 function ChatsContent() {
+  // Chats stays mounted under a thread and behind other tabs. What changes often is read only
+  // while it is focused, which is also when its keyboard commands are registered.
   const focused = useIsFocused();
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "top", "bottom");
+  const horizontalInsets = useSafeArea("left", "right");
   const { height, width } = useScreenSize();
   const stackNavigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
@@ -580,21 +619,22 @@ function ChatsContent() {
   const searching = searchQuery !== "";
   // Results read live rows, so the held list is off screen and catches up meanwhile.
   useThreadListOnScreen(focused && !searching);
-  const shells = useAtomValue(
+  const shells = useAtomValueWhileVisible(
     searching
       ? environmentThreadShells.liveNavigationThreadShellsAtom
       : steadyNavigationThreadShellsAtom,
+    focused,
   );
-  const launching = useAtomValue(launchingChatsAtom);
+  const launching = useAtomValueWhileVisible(launchingChatsAtom, focused);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
-  const allPendingTasks = useAtomValue(pendingTasksAtom);
+  const allPendingTasks = useAtomValueWhileVisible(pendingTasksAtom, focused);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
-  const projects = useAtomValue(environmentProjects.projectsAtom);
+  const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, focused);
   const workspaceState = useAtomValue(workspaceStateAtom);
-  const environments = useAtomValue(workspaceConnections.environmentsAtom);
-  const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
-  const operateScopes = useAtomValue(environmentOperateScopesAtom);
-  const preferences = useAtomValue(preferencesAtom);
+  const environments = useAtomValueWhileVisible(workspaceConnections.environmentsAtom, focused);
+  const listEnvironments = useAtomValueWhileVisible(threadListEnvironmentsAtom, focused);
+  const operateScopes = useAtomValueWhileVisible(environmentOperateScopesAtom, focused);
+  const preferences = useAtomValueWhileVisible(preferencesAtom, focused);
   const connectionStatus = useConnectionStatus();
   const changeQuery = useCallback((text: string) => {
     setActiveThreadSearch(text);
@@ -751,7 +791,7 @@ function ChatsContent() {
     setSettledVisibleCount(THREAD_LIST_SETTLED_INITIAL_COUNT);
   }
 
-  const now = useThreadListNow(threads);
+  const now = useThreadListNow(threads, focused);
   const layoutTime = threadListLayoutTime({ threads, now, searchQuery: query });
   const workingShelfEnabled = preferences.workingShelfEnabled;
   const boringSidebarEnabled = preferences.boringSidebarEnabled;
@@ -783,13 +823,15 @@ function ChatsContent() {
     showAllFolderKeys,
   ]);
   // A thread can stop working when the threads change, or when its exit grace expires.
-  const inboxVersion = useSyncExternalStore(
+  const inboxVersion = useSyncExternalStoreWhileVisible(
     threadListInboxReturns.subscribe,
     threadListInboxReturns.getSnapshot,
+    focused,
   );
+  const inboxTracked = tracksInboxReturns(preferences);
   const inbox = useMemo(
-    () => observeInbox(workingShelfEnabled && !boringSidebarEnabled ? threads : null, inboxVersion),
-    [threads, workingShelfEnabled, boringSidebarEnabled, inboxVersion],
+    () => observeInbox(inboxTracked ? threads : null, inboxVersion),
+    [threads, inboxTracked, inboxVersion],
   );
   const {
     settlementEnvironmentIds,
@@ -1125,7 +1167,7 @@ function ChatsContent() {
       ),
     [preferences.threadRowLayout],
   );
-  const syncingEnvironmentIds = useAtomValue(staleThreadRowEnvironmentIdsAtom);
+  const syncingEnvironmentIds = useAtomValueWhileVisible(staleThreadRowEnvironmentIdsAtom, focused);
   const contextFor = useCallback(
     (item: ThreadListThreadRow): ThreadRowContext => {
       const { thread, pinned } = item.item;
@@ -1284,16 +1326,28 @@ function ChatsContent() {
 
   const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
   const [noticeClearance, setNoticeClearance] = useState(0);
+  // Only subscribe to top/bottom safe area on iOS when rows could fit in one screen (shelf gap),
+  // avoiding re-renders at cold launch and on every navigation-bar collapse frame while scrolling.
+  const mightFitShelves =
+    items.length * SHELF_MIN_HEIGHT < height &&
+    (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+  const verticalInsets = useSafeArea(
+    ...(Platform.OS === "android"
+      ? (["bottom"] as const)
+      : mightFitShelves
+        ? (["top", "bottom"] as const)
+        : []),
+  );
   const listBottomPadding = Math.max(
     noticeClearance,
-    Platform.OS === "android" ? insets.bottom + 88 : 16,
+    Platform.OS === "android" ? verticalInsets.bottom + 88 : 16,
   );
   const listHeight =
-    height - listBottomPadding - (Platform.OS === "ios" ? insets.top + insets.bottom : 0);
+    height -
+    listBottomPadding -
+    (Platform.OS === "ios" ? verticalInsets.top + verticalInsets.bottom : 0);
   const [shelfGap, setShelfGap] = useState(0);
-  const canFit =
-    items.length * SHELF_MIN_HEIGHT < listHeight &&
-    (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+  const canFit = mightFitShelves && items.length * SHELF_MIN_HEIGHT < listHeight;
   if (!canFit && shelfGap > 0) setShelfGap(0);
   const spacing = useMemo(
     () => (canFit && width > 0 ? measureChatRows(rows, listHeight, setShelfGap) : null),
@@ -1309,15 +1363,15 @@ function ChatsContent() {
         renderers={renderers}
         estimatedItemSize={72}
         contentPadding={{
-          left: insets.left,
-          right: insets.right,
+          left: horizontalInsets.left,
+          right: horizontalInsets.right,
           top: 0,
           bottom: listBottomPadding,
         }}
         layout={{ flex: 1 }}
       />
     ),
-    [rows, renderers, insets.left, insets.right, listBottomPadding],
+    [rows, renderers, horizontalInsets.left, horizontalInsets.right, listBottomPadding],
   );
 
   const hasAnyThreads =
@@ -1671,6 +1725,7 @@ function ChatsContent() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
+      {focused ? null : <HiddenInboxObserver searching={searching} />}
       <NavigationBar
         title={{
           text: "T3 Code",
