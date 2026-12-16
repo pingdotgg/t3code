@@ -173,8 +173,6 @@ describe("FileBrowserPanel", () => {
       { path: `pkg-${index}/lib/b.ts`, kind: "file" as const },
     ]).flat();
     using _listing = withDirectoryListing(listing);
-    using getItem = vi.spyOn(FileTree.prototype, "getItem");
-    using setStorageItem = vi.spyOn(Storage.prototype, "setItem");
 
     await using _screen = await render(
       <FileBrowserPanel
@@ -190,8 +188,8 @@ describe("FileBrowserPanel", () => {
     const expandAll = page.getByRole("button", { name: "Expand all folders" });
     await expect.element(expandAll).toBeVisible();
 
-    getItem.mockClear();
-    setStorageItem.mockClear();
+    using getItem = vi.spyOn(FileTree.prototype, "getItem");
+    using setStorageItem = vi.spyOn(Storage.prototype, "setItem");
     await userEvent.click(expandAll);
     await expect.element(page.getByRole("button", { name: "Collapse all folders" })).toBeVisible();
     await vi.waitFor(() => expect(setStorageItem).toHaveBeenCalled());
