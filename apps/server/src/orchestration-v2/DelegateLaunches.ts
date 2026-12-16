@@ -147,6 +147,7 @@ interface Job {
   account: Account;
   readonly attemptId: RunAttemptId;
   readonly slot: LaunchSlot;
+  readonly arrival: number;
   order?: number;
   ready: Deferred.Deferred<void>;
 }
@@ -277,11 +278,14 @@ function openCodePools(instanceId: ProviderInstanceId, window: ServerProviderUsa
   return new Set(models.map((model) => launchKey(`opencode:\0${instanceId}`, model)));
 }
 
-function enqueue(parent: ThreadId, job: Job) {
+function enqueue(parent: ThreadId, job: Job, migrating = false) {
   const { pending } = job.account;
   const jobs = pending.get(parent);
-  if (jobs) jobs.add(job);
-  else pending.set(parent, new Set([job]));
+  if (!jobs) pending.set(parent, new Set([job]));
+  // The driver can admit newer siblings before the registry publishes a login switch.
+  else if (migrating)
+    pending.set(parent, new Set([...jobs, job].sort((a, b) => a.arrival - b.arrival)));
+  else jobs.add(job);
   if (job.order !== undefined) job.account.requeued = true;
   return job;
 }
@@ -581,7 +585,7 @@ const make = Effect.gen(function* () {
                 if (next === key) continue;
                 jobs.delete(job);
                 job.account = accountFor(next);
-                enqueue(parent, job);
+                enqueue(parent, job, true);
               }
               if (!jobs.size) account.pending.delete(parent);
             }
@@ -723,6 +727,7 @@ const make = Effect.gen(function* () {
             const account = accountFor(launchKey(key, model));
             if (provider) updateLogin(account, provider);
             return enqueue(parent, {
+              arrival: ++sequence,
               instanceId,
               model,
               account,

@@ -1345,7 +1345,7 @@ export const layer: Layer.Layer<
         const { project, worktreePath } = recreated;
         // Opening the setup terminal takes its own workspace lease.
         return {
-          resumeStart: Effect.gen(function* () {
+          worktreeSetup: Effect.gen(function* () {
             const setupResult = yield* Effect.result(
               worktreeRestore.runSetupOnce(
                 worktreePath,
@@ -1382,9 +1382,9 @@ export const layer: Layer.Layer<
                 error: setupResult.failure,
                 message: setupResult.failure.message,
               });
-              return;
+              return false;
             }
-            yield* startWithWorkspaceLease(input);
+            return true;
           }),
         };
       }
@@ -3523,16 +3523,19 @@ export const layer: Layer.Layer<
                     ? startSettled
                     : withTurnStartLease(path.resolve(thread.worktreePath), startSettled),
                 );
-          // Keep the same queued attempt, but never hold the checkout while waiting.
+          // Keep the checkout's queue position across setup, without holding the git lease.
           let providerTurn = yield* withLease;
-          while (providerTurn === RETRY_ADMISSION) {
-            if (!admission) return;
-            yield* admission.retry;
+          while (
+            providerTurn === RETRY_ADMISSION ||
+            (providerTurn && "worktreeSetup" in providerTurn)
+          ) {
+            if (providerTurn === RETRY_ADMISSION) {
+              if (!admission) return;
+              yield* admission.retry;
+            } else if (!(yield* providerTurn.worktreeSetup)) return;
             providerTurn = yield* withLease;
           }
-          if (providerTurn !== undefined && "resumeStart" in providerTurn) {
-            return providerTurn.resumeStart;
-          } else if (providerTurn !== undefined) {
+          if (providerTurn !== undefined) {
             // Run execution owns finalization after the running write. A later
             // failure must not settle a replacement attempt committed by steering.
             yield* providerTurn.pipe(
@@ -3549,7 +3552,6 @@ export const layer: Layer.Layer<
           }
         }).pipe(
           Effect.scoped,
-          Effect.flatMap((setup) => setup ?? Effect.void),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
