@@ -67,28 +67,38 @@ export function providerInstanceInitials(label: string): string {
 
 /**
  * Siblings sharing a logo can share initials too ("Job Harness · Owen" and "Job Harness · Angel"
- * are both JH), so their badges drop the words they all start with and read OW and AN.
+ * are both JH), so their badges drop the words they all start with and read OW and AN. A sibling
+ * already showing those letters ("Other Work") pushes the badge to a pair it does not use (JO).
  */
 export function resolveProviderInstanceInitials(
   entry: ProviderInstanceBadgeEntry & { readonly displayName: string },
   entries: Iterable<ProviderInstanceBadgeEntry & { readonly displayName: string }>,
 ): string {
   const initials = providerInstanceInitials(entry.displayName);
-  const colliding = Array.from(entries)
-    .filter(
-      (candidate) =>
-        isBadgeSibling(entry, candidate) &&
-        providerInstanceInitials(candidate.displayName) === initials,
-    )
-    .map((candidate) =>
+  const siblingInitials = Array.from(entries)
+    .filter((candidate) => isBadgeSibling(entry, candidate))
+    .map((candidate) => [providerInstanceInitials(candidate.displayName), candidate] as const);
+  const colliding = siblingInitials
+    .filter(([candidateInitials]) => candidateInitials === initials)
+    .map(([, candidate]) =>
       providerInstanceWords(candidate.displayName).map((word) => word.toLowerCase()),
     );
   if (colliding.length <= 1) return initials;
   const [first = [], ...rest] = colliding;
   let shared = 0;
   while (shared < first.length && rest.every((words) => words[shared] === first[shared])) shared++;
-  const ownWords = providerInstanceWords(entry.displayName).slice(shared);
-  return (ownWords.length > 0 && providerInstanceInitials(ownWords.join(" "))) || initials;
+  const words = providerInstanceWords(entry.displayName);
+  const ownWords = words.slice(shared);
+  if (shared === 0 || ownWords.length === 0) return initials;
+  const taken = new Set(siblingInitials.map(([candidateInitials]) => candidateInitials));
+  const firstGlyph = (word: string) => providerInstanceGlyphs(word)[0]?.toUpperCase() ?? "";
+  return (
+    [
+      providerInstanceInitials(ownWords.join(" ")),
+      firstGlyph(words[0]!) + firstGlyph(ownWords[0]!),
+      firstGlyph(words[shared - 1]!) + firstGlyph(ownWords[0]!),
+    ].find((candidate) => candidate && !taken.has(candidate)) ?? initials
+  );
 }
 
 export function normalizeProviderAccentColor(value: string | undefined): string | undefined {

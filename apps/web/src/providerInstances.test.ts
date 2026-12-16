@@ -345,39 +345,32 @@ describe("resolveDefaultProviderModelSelection", () => {
 });
 
 describe("resolveProviderInstanceInitials", () => {
-  it("disambiguates colliding ACP instances using the differing suffix", () => {
+  const acpInstance = (instanceId: string, displayName: string) =>
+    provider({ provider: ProviderDriverKind.make("acpRegistry"), instanceId, displayName });
+
+  it("tells same-logo siblings apart by the words that differ", () => {
     const entries = deriveProviderInstanceEntries([
-      provider({
-        provider: ProviderDriverKind.make("acpRegistry"),
-        instanceId: "acpRegistry_job_harness_owen",
-        displayName: "Job Harness · Owen",
-      }),
-      provider({
-        provider: ProviderDriverKind.make("acpRegistry"),
-        instanceId: "acpRegistry_job_harness_angel",
-        displayName: "Job Harness · Angel",
-      }),
+      acpInstance("acpRegistry_owen", "Job Harness · Owen"),
+      acpInstance("acpRegistry_angel", "Job Harness · Angel"),
     ]);
 
-    expect(resolveProviderInstanceInitials(entries[0]!, entries)).toBe("OW");
-    expect(resolveProviderInstanceInitials(entries[1]!, entries)).toBe("AN");
+    expect(entries.map((entry) => resolveProviderInstanceInitials(entry, entries))).toEqual([
+      "OW",
+      "AN",
+    ]);
   });
 
-  it("keeps standard initials when sibling instances do not collide", () => {
+  it("does not take initials another sibling already shows", () => {
     const entries = deriveProviderInstanceEntries([
-      provider({
-        provider: ProviderDriverKind.make("claudeAgent"),
-        instanceId: "claude_personal",
-        displayName: "Claude Personal",
-      }),
-      provider({
-        provider: ProviderDriverKind.make("claudeAgent"),
-        instanceId: "claude_work",
-        displayName: "Claude Work",
-      }),
+      acpInstance("acpRegistry_owen", "Job Harness · Owen"),
+      acpInstance("acpRegistry_angel", "Job Harness · Angel"),
+      acpInstance("acpRegistry_other", "Other Work"),
     ]);
 
-    expect(resolveProviderInstanceInitials(entries[0]!, entries)).toBe("CP");
-    expect(resolveProviderInstanceInitials(entries[1]!, entries)).toBe("CW");
+    expect(entries.map((entry) => resolveProviderInstanceInitials(entry, entries))).toEqual([
+      "JO",
+      "AN",
+      "OW",
+    ]);
   });
 });
