@@ -18,6 +18,7 @@ import {
   type AcpPermissionDisposition,
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { FX_HOOKS_SESSION_META } from "./subagents.ts";
 
 import {
   FX_DEFAULT_EFFORT,
@@ -43,7 +44,7 @@ const FX_MODEL_CONFIG_ID = "model";
 /** fx 0.0.13 answers a cancelled prompt with `stopReason: cancelled`. */
 export const FX_ACP_CANCEL_BEHAVIOR = "wait-for-prompt" as const;
 /** fx inherits the user's `~/.fx/mcp.json` servers only when session setup asks for them. */
-export const FX_SESSION_META = { fx: { profileMcpServers: true } };
+export const FX_SESSION_META = { fx: { profileMcpServers: true, ...FX_HOOKS_SESSION_META.fx } };
 
 const isCancelledFxCommand = Schema.is(
   Schema.Struct({
@@ -345,6 +346,7 @@ export const makeFxAcpRuntime = Effect.fn("makeFxAcpRuntime")(function* (
         env: { ...environment },
       },
       cancelBehavior: FX_ACP_CANCEL_BEHAVIOR,
+      sessionMeta: () => FX_HOOKS_SESSION_META,
     }),
   );
   return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(Effect.provide(context));

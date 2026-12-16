@@ -2344,6 +2344,7 @@ interface ActiveAcpSubagent {
   workerIds?: ReadonlyArray<string>;
   wakeTranscript: "pending" | "retry" | undefined;
   assistantText: string;
+  hasSyntheticResultMessage: boolean;
   readonly assistantMessages: Map<string, string>;
   // Messages whose latest text waits for a delayed flush.
   readonly pendingAssistantMessages: Set<string>;
@@ -2984,6 +2985,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const lastPromptedTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
         const pendingWirePrompts = new Set<object>();
+        // Keep one settled owner so late full results can enrich its existing child rows.
+        const completedSubagentTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
         const steerInjections = new Map<string, Deferred.Deferred<void>>();
         const steerInjection = (steerId: string) => {
@@ -4792,6 +4795,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           if (text.length === 0 && mode === "append") return;
           const nativeItemId = `${subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id}:message:${messageId ?? "result"}`;
+          // Unidentified native chunks share the fallback result slot.
+          if (messageId == null || messageId === "result") {
+            subagent.hasSyntheticResultMessage = false;
+          }
           const previous = subagent.assistantMessages.get(nativeItemId);
           const messageText = mode === "replace" ? text : `${previous ?? ""}${text}`;
           subagent.assistantMessages.set(nativeItemId, messageText);
@@ -5555,7 +5562,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             existing.task.status === update.status &&
             updateIsTerminal &&
             existing.terminalStatusProjected &&
-            (existing.task.parked === true) === parked
+            (existing.task.parked === true) === parked &&
+            (update.result === null || update.result === existing.task.result)
           ) {
             return;
           }
@@ -5609,7 +5617,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               model: update.model?.trim() || existing?.task.model || null,
               status: taskStatus,
               result: update.result ?? existing?.task.result ?? null,
-              completedAt: acpSubagentStatusIsTerminal(taskStatus) ? now : null,
+              completedAt: acpSubagentStatusIsTerminal(taskStatus)
+                ? (existing?.task.completedAt ?? now)
+                : null,
               updatedAt: now,
             },
             parked,
@@ -5627,6 +5637,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             childSessionId: null,
             wakeTranscript: undefined,
             assistantText: "",
+            hasSyntheticResultMessage: false,
             assistantMessages: new Map(),
             pendingAssistantMessages: new Set(),
             childItemOrdinals: new Map(),
@@ -5752,21 +5763,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
 
           yield* flushSubagentAssistant(subagent);
-          // A failed child's result explains the failure; it is not the child's reply.
+          // A failed child's result explains the failure.
+          const previousResultMessage = subagent.hasSyntheticResultMessage
+            ? subagent.assistantMessages.get(`${nativeTaskId}:message:result`)
+            : undefined;
           if (
             taskStatus !== "running" &&
             reported.status !== "failed" &&
-            subagent.assistantText.length === 0 &&
-            update.result !== null
+            update.result !== null &&
+            (subagent.assistantText.length === 0 ||
+              (previousResultMessage !== undefined && previousResultMessage !== update.result))
           ) {
-            yield* emitSubagentAssistant(subagent, update.result);
+            yield* emitSubagentAssistant(subagent, update.result, "replace");
+            subagent.hasSyntheticResultMessage = true;
           }
           const result = update.result ?? subagent.task.result ?? (subagent.assistantText || null);
           subagent.task = {
             ...subagent.task,
             status: taskStatus,
             result,
-            completedAt: acpSubagentStatusIsTerminal(taskStatus) ? now : null,
+            completedAt: acpSubagentStatusIsTerminal(taskStatus)
+              ? (subagent.task.completedAt ?? now)
+              : null,
             updatedAt: now,
           };
           const providerThreadId = subagent.task.providerThreadId;
@@ -5927,6 +5945,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // A new execution replaces its result; live ownership transfers keep their progress.
             child.subagent.task = { ...child.subagent.task, result: null };
             child.subagent.assistantText = "";
+            child.subagent.hasSyntheticResultMessage = false;
             child.subagent.assistantMessages.clear();
             child.subagent.pendingAssistantMessages.clear();
           }
@@ -7972,6 +7991,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let applyFinalizedActiveTurnSubagentTerminal: (
           context: ActiveAcpTurn,
           notification: EffectAcpSchema.SessionNotification,
+          enrichOnly?: boolean,
         ) => Effect.Effect<boolean> = () => Effect.succeed(false);
 
         const projectAgentTerminalUpdate = Effect.fnUntraced(function* (
@@ -8322,6 +8342,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* publishProviderThreadState(notification.sessionId, context);
             return;
           }
+          const completed = yield* Ref.get(completedSubagentTurn);
+          if (
+            !(yield* Ref.get(stoppedRunQuarantine)) &&
+            completed !== null &&
+            completed !== context &&
+            completed.nativeThreadId === (yield* Ref.get(activeSessionId)) &&
+            (yield* applyFinalizedActiveTurnSubagentTerminal(completed, notification, true))
+          )
+            return;
+          if (
+            (context === null || context.finalized) &&
+            (yield* projectCarryoverChildNotification(notification))
+          )
+            return;
           if (yield* followNativeChild(notification, context)) return;
           if (
             followsAgentWorkState &&
@@ -9298,6 +9332,54 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         });
 
+        // A child that outlives its parent's turn keeps its steps and reply in its own thread.
+        const projectCarryoverChildNotification = Effect.fnUntraced(function* (
+          notification: EffectAcpSchema.SessionNotification,
+        ) {
+          if (yield* Ref.get(stoppedRunQuarantine)) return false;
+          const carryover = yield* Ref.get(carryoverSubagents);
+          const rootSessionId = yield* Ref.get(activeSessionId);
+          if (
+            carryover === null ||
+            carryover.sessionId !== rootSessionId ||
+            !carryover.projectsLateUpdates ||
+            notification.sessionId === rootSessionId
+          )
+            return false;
+          const subagent = carryover.subagents.find(
+            (candidate) => candidate.childSessionId === notification.sessionId,
+          );
+          if (
+            subagent === undefined ||
+            !acpSubagentStatusBlocksTurnSettlement(subagent.task.status)
+          )
+            return false;
+          const update = notification.update;
+          if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+            const toolCalls = parseSessionUpdateEvent(notification).events.flatMap((event) =>
+              event._tag === "ToolCallUpdated"
+                ? [flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall]
+                : [],
+            );
+            // A child's report on a sub-agent task settles it through the carryover path.
+            if (toolCalls.some((toolCall) => extractSubagentUpdate(toolCall) !== undefined))
+              return false;
+            for (const toolCall of toolCalls) {
+              yield* projectSubagentTool(subagent, notification.sessionId, toolCall);
+            }
+            return true;
+          }
+          if (
+            update.sessionUpdate === "tool_call_content_chunk" ||
+            update.sessionUpdate === "agent_message_chunk" ||
+            update.sessionUpdate === "agent_message"
+          ) {
+            yield* projectSubagentNotification(subagent, notification);
+            return true;
+          }
+          return false;
+        });
+
         const updateCarryoverSubagentStatus = Effect.fnUntraced(function* (
           nativeIdOrChildSessionId: string,
           status: OrchestrationV2Subagent["status"],
@@ -9388,16 +9470,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         applyFinalizedActiveTurnSubagentTerminal = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           notification: EffectAcpSchema.SessionNotification,
+          enrichOnly = false,
         ) {
           if (flavor.extractSubagentUpdate === undefined) return false;
+          const active = yield* Ref.get(activeTurn);
 
           const applyTerminal = Effect.fnUntraced(function* (
             subagent: ActiveAcpSubagent,
             update: AcpAdapterSubagentUpdate,
           ) {
             if (!acpSubagentStatusIsTerminal(update.status)) return false;
+            if (enrichOnly && !acpSubagentStatusIsTerminal(subagent.task.status)) return false;
             if (acpSubagentStatusIsTerminal(subagent.task.status)) {
-              if (subagent.terminalStatusProjected || context.finalizedStatus !== "completed") {
+              if (
+                context.finalizedStatus !== "completed" ||
+                (subagent.terminalStatusProjected &&
+                  (update.result === null || update.result === subagent.task.result))
+              ) {
                 return true;
               }
             }
@@ -9424,6 +9513,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ) {
                 continue;
               }
+              if (
+                enrichOnly &&
+                active !== null &&
+                active !== context &&
+                (active.subagents.has(subagentUpdate.nativeTaskId) ||
+                  !context.subagents.has(subagentUpdate.nativeTaskId))
+              )
+                continue;
               const subagent =
                 context.subagents.get(subagentUpdate.nativeTaskId) ??
                 (subagentUpdate.childSessionId === null
@@ -9444,6 +9541,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (yield* applyTerminal(subagent, subagentUpdate)) return true;
             }
           }
+
+          if (enrichOnly && active !== null && active !== context) return false;
 
           if (
             sessionUpdate.sessionUpdate === "user_message_chunk" &&
@@ -10575,6 +10674,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 yield* Ref.set(endedBackgroundTaskIds, new Set());
                 yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
                 yield* Ref.set(handledBackgroundTaskIdsInActiveTurn, new Set());
+                yield* Ref.set(completedSubagentTurn, null);
                 const previousCarryover = yield* Ref.getAndSet(carryoverSubagents, null);
                 if (previousCarryover !== null) {
                   yield* Effect.forEach(
@@ -10679,6 +10779,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const mcpContext = yield* readMcpContext(threadId);
           const activationOptions = acpMcpActivation(mcpContext);
           prepareTerminalEnvironment(mcpContext, sessionId);
+          yield* Ref.set(completedSubagentTurn, null);
           yield* Ref.set(loadingSessionId, sessionId);
           const activated = yield* Effect.gen(function* () {
             if (!canLoadSession && !canResumeSession) {
@@ -11236,6 +11337,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(detachedUnawaitedTools, new Map());
               yield* Ref.set(detachedAwaitedToolIds, new Map());
               yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
+              yield* Ref.set(completedSubagentTurn, null);
               const previousCarryover = yield* Ref.getAndSet(carryoverSubagents, null);
               if (previousCarryover !== null) {
                 yield* Effect.forEach(previousCarryover.subagents, stopSubagentTranscriptFollower, {
@@ -11513,6 +11615,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               });
             }
           }
+          yield* Ref.set(
+            completedSubagentTurn,
+            settledStatus === "completed" && !directStopQuarantine && context.subagents.size > 0
+              ? context
+              : null,
+          );
           yield* Ref.set(activeTurn, null);
           yield* reportRuntimeGone;
           if (settledStatus === "completed" && !directStopQuarantine) {
@@ -14330,6 +14438,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       snapshotInput.providerThread.appThreadId,
                     );
                     prepareTerminalEnvironment(mcpContext, sessionId);
+                    yield* Ref.set(completedSubagentTurn, null);
                     yield* Ref.set(loadingSessionId, sessionId);
                     const activated = yield* runtime
                       .loadSession(sessionId, acpMcpActivation(mcpContext))
