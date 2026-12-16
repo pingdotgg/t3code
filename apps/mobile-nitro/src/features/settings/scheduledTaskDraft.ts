@@ -279,9 +279,9 @@ const SCHEDULE_FIELD_GROUPS: FieldGroups<ScheduleDraft> = [
   ["intervalMinutes"],
   ["signature"],
   ["maxDeliveryAgeMinutes"],
-  ["replayKey"],
-  ["coalesceKey"],
-  ["coalesceWindowSeconds"],
+  ["replayKey", "savedReplayKey"],
+  ["coalesceKey", "savedCoalesceKey"],
+  ["coalesceWindowSeconds", "savedCoalesceWindowSeconds"],
   ["filters", "savedFilters"],
 ];
 

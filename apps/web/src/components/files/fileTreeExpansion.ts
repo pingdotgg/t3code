@@ -136,10 +136,11 @@ function readStoredExpandedDirectories() {
 
 function nearestToRoot(paths: readonly string[]): readonly string[] {
   if (paths.length <= MAX_STORED_PATHS_PER_ROOT) return paths;
-  const depth = (path: string) => path.split("/").length;
   return paths
-    .toSorted((left, right) => depth(left) - depth(right))
-    .slice(0, MAX_STORED_PATHS_PER_ROOT);
+    .map((path) => ({ path, depth: path.split("/").length }))
+    .sort((left, right) => left.depth - right.depth)
+    .slice(0, MAX_STORED_PATHS_PER_ROOT)
+    .map(({ path }) => path);
 }
 
 export function readExpandedDirectories(root: string): readonly string[] {
