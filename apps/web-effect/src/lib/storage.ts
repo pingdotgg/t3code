@@ -24,6 +24,8 @@ export interface StoredValue<A> {
   readonly write: (value: A) => void;
   /** The same read as an Effect, for services and Commands. */
   readonly get: Effect.Effect<Option.Option<A>>;
+  /** `get`, failing when storage refuses the read instead of reading as empty. */
+  readonly tryGet: Effect.Effect<Option.Option<A>, StorageReadError>;
   readonly set: (value: A) => Effect.Effect<void>;
   /** `set`, answering whether storage kept it: false when it is full or refuses the write. */
   readonly trySet: (value: A) => Effect.Effect<boolean>;
@@ -35,6 +37,10 @@ export interface StoredValue<A> {
 }
 
 type Area = "local" | "session";
+
+export class StorageReadError extends Schema.TaggedError<StorageReadError>()("StorageReadError", {
+  key: Schema.String,
+}) {}
 
 const browserStorage = (area: Area): Storage | null => {
   try {
@@ -139,6 +145,13 @@ const make = <S extends Pure>(
     readOr: (fallback) => Option.getOrElse(read(), () => fallback),
     write,
     get: Effect.sync(read),
+    tryGet: Effect.try({
+      try: () => {
+        const raw = browserStorage(area)?.getItem(key) ?? null;
+        return raw === null ? Option.none() : decode(raw);
+      },
+      catch: () => new StorageReadError({ key }),
+    }),
     set: (value) => Effect.sync(() => write(value)),
     trySet: (value) =>
       Effect.sync(() => {

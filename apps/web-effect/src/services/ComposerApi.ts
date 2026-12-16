@@ -79,6 +79,7 @@ import * as DateTime from "effect/DateTime";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -621,10 +622,74 @@ export const otherTabStash: Stream.Stream<ReadonlyArray<StashEntry>> = Stream.ca
 const DraftJson = Schema.fromJsonString(StoredDraft);
 const draftStore = (key: string) => storedString(draftStorageKey(key), DraftJson);
 
+// This tab's own draft as of its last read or write of each key: what still matches it was not
+// edited here, so a save keeps what other tabs changed since, as apps/web's merge does.
+const draftBaselines = new Map<string, StoredDraft | null>();
+
 /** The saved draft under `key`, read synchronously: a composer seeds its first frame with it. */
 export const readStoredDraft = (key: string): StoredDraft | null => {
   importAppsWebComposerDrafts();
-  return Option.getOrNull(draftStore(key).read());
+  const draft = Option.getOrNull(draftStore(key).read());
+  draftBaselines.set(key, draft);
+  return draft;
+};
+
+const EMPTY_DRAFT: StoredDraft = { text: "", attachments: [] };
+
+const isEmptyDraft = (draft: StoredDraft) =>
+  draft.text.length === 0 && draft.attachments.length === 0;
+
+const hasDraftContent = (draft: StoredDraft | null): draft is StoredDraft =>
+  draft !== null &&
+  (draft.text.trim().length > 0 || draft.attachments.length > 0 || (draft.files ?? []).length > 0);
+
+const draftImages = (draft: StoredDraft) =>
+  draft.attachments.filter((attachment) => attachment.type === "image");
+
+const recordFor = (
+  ids: ReadonlySet<string>,
+  record: Readonly<Record<string, string>> | undefined,
+): Record<string, string> =>
+  Object.fromEntries(Object.entries(record ?? {}).filter(([id]) => ids.has(id)));
+
+/**
+ * apps/web's mergeComposerDraftStates for one draft: an edit that leaves this tab's images alone
+ * keeps the ones another tab added, replaced or removed since this tab last saved.
+ */
+const withOtherTabsImages = (
+  local: StoredDraft,
+  baseline: StoredDraft | null,
+  stored: StoredDraft | null,
+): StoredDraft => {
+  if (
+    !hasDraftContent(baseline) ||
+    !hasDraftContent(local) ||
+    !Equal.equals(draftImages(local), draftImages(baseline))
+  ) {
+    return local;
+  }
+  const images = stored === null ? [] : draftImages(stored);
+  const ownIds = new Set(draftImages(local).map(({ id }) => id));
+  const storedIds = new Set(images.map(({ id }) => id));
+  const otherIds = new Set(
+    local.attachments.filter(({ id }) => !ownIds.has(id)).map(({ id }) => id),
+  );
+  const merge = (
+    own: Record<string, string> | undefined,
+    saved: Record<string, string> | undefined,
+  ) => {
+    const merged = { ...recordFor(otherIds, own), ...recordFor(storedIds, saved) };
+    return Object.keys(merged).length === 0 ? undefined : merged;
+  };
+  const previews = merge(local.previews, stored?.previews);
+  const imageBytes = merge(local.imageBytes, stored?.imageBytes);
+  const { previews: _, imageBytes: __, ...rest } = local;
+  return {
+    ...rest,
+    attachments: [...local.attachments.filter(({ id }) => !ownIds.has(id)), ...images],
+    ...(previews === undefined ? {} : { previews }),
+    ...(imageBytes === undefined ? {} : { imageBytes }),
+  };
 };
 
 /**
@@ -1152,25 +1217,50 @@ const make = Effect.gen(function* () {
   const threadOpens = yield* ThreadOpens;
 
   // The composer saves once typing pauses, so each save is one write. An emptied draft leaves
-  // nothing behind.
-  const saveDraft = (key: string, draft: StoredDraft) =>
-    draft.text.length === 0 && draft.attachments.length === 0
-      ? draftStore(key).remove
-      : draftStore(key).set(draft);
+  // nothing behind. Answers whether storage kept it.
+  const writeDraft = (key: string, draft: StoredDraft) =>
+    isEmptyDraft(draft) ? Effect.as(draftStore(key).remove, true) : draftStore(key).trySet(draft);
+
+  /**
+   * Writes what this tab changed since its last read or write of `key` over what other tabs
+   * saved since. When the saved draft can't be read, nothing is written: the next save retries
+   * rather than overwrite another tab's draft unseen, as apps/web's.
+   */
+  const mergedDraft = Effect.fn("ComposerApi.mergedDraft")(
+    function* (key: string, draft: StoredDraft) {
+      const baseline = draftBaselines.get(key);
+      if (baseline === undefined) return Option.some(draft);
+      if (Equal.equals(draft, baseline ?? EMPTY_DRAFT)) return Option.none();
+      const stored = yield* draftStore(key).tryGet;
+      return Option.some(withOtherTabsImages(draft, baseline, Option.getOrNull(stored)));
+    },
+    Effect.catchTags({ StorageReadError: () => Effect.succeedNone }),
+  );
+
+  const saveDraft = Effect.fn("ComposerApi.saveDraft")(function* (key: string, draft: StoredDraft) {
+    const merged = yield* mergedDraft(key, draft);
+    if (Option.isNone(merged)) return;
+    if (yield* writeDraft(key, merged.value))
+      draftBaselines.set(key, isEmptyDraft(draft) ? null : draft);
+  });
 
   const persistDraft = Effect.fn("ComposerApi.persistDraft")(function* (
     key: string,
     draft: StoredDraft,
   ) {
-    const withBytes = (draft.files ?? []).filter((file) => file.dataUrl !== undefined);
-    if (withBytes.length === 0 || (draft.text.length === 0 && draft.attachments.length === 0)) {
-      yield* saveDraft(key, draft);
-      return [];
-    }
-    if (yield* draftStore(key).trySet(draft)) return [];
-    yield* saveDraft(key, {
-      ...draft,
-      files: (draft.files ?? []).map(({ dataUrl: _, ...file }) => file),
+    const merged = yield* mergedDraft(key, draft);
+    if (Option.isNone(merged)) return [];
+    const saved = (written: StoredDraft) =>
+      Effect.tap(writeDraft(key, written), (kept) =>
+        Effect.sync(() => {
+          if (kept) draftBaselines.set(key, isEmptyDraft(draft) ? null : draft);
+        }),
+      );
+    const withBytes = (merged.value.files ?? []).filter((file) => file.dataUrl !== undefined);
+    if ((yield* saved(merged.value)) || withBytes.length === 0) return [];
+    yield* saved({
+      ...merged.value,
+      files: (merged.value.files ?? []).map(({ dataUrl: _, ...file }) => file),
     });
     return withBytes.map((file) => file.id);
   });

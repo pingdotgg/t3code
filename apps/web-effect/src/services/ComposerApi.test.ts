@@ -649,6 +649,66 @@ it.effect(
     }),
 );
 
+it.effect(
+  "a draft open in two tabs keeps what each tab changed, and waits out unreadable storage, as apps/web (#56802, #56835)",
+  () =>
+    Effect.gen(function* () {
+      const key = "two-tab-thread";
+      const storageKey = `t3code.effect.draft.${key}`;
+      const { storage, values } = memoryStorage({
+        [storageKey]: JSON.stringify({ text: "draft", attachments: [] }),
+      });
+      let readable = true;
+      const guarded: Storage = {
+        ...storage,
+        getItem: (name) => {
+          if (!readable) throw new DOMException("denied", "SecurityError");
+          return storage.getItem(name);
+        },
+      };
+      vi.stubGlobal("window", { localStorage: guarded });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+      const { composer } = yield* makeComposer(() => false);
+      const image = {
+        type: "image" as const,
+        id: ChatAttachmentId.make("first"),
+        name: "image.png",
+        mimeType: "image/png",
+        sizeBytes: 1,
+      };
+      const saved = () => JSON.parse(values.get(storageKey) ?? "null");
+      const otherTabSaves = (draft: object) =>
+        Effect.sync(() => values.set(storageKey, JSON.stringify(draft)));
+
+      assert.strictEqual(ComposerApi.readStoredDraft(key)?.text, "draft");
+      yield* otherTabSaves({
+        text: "draft",
+        attachments: [image],
+        previews: { first: "data:image/png;base64,AA==" },
+      });
+      yield* composer.persistDraft(key, { text: "edited draft", attachments: [] });
+      assert.deepStrictEqual(saved(), {
+        text: "edited draft",
+        attachments: [image],
+        previews: { first: "data:image/png;base64,AA==" },
+      });
+
+      readable = false;
+      yield* composer.saveDraft(key, { text: "edited again", attachments: [] });
+      assert.strictEqual(saved().text, "edited draft");
+      readable = true;
+      yield* composer.saveDraft(key, { text: "edited again", attachments: [] });
+      assert.deepStrictEqual(saved().attachments, [image]);
+      assert.strictEqual(saved().text, "edited again");
+
+      // A message typed after a send is new: it takes none of the old message's images.
+      yield* composer.saveDraft(key, { text: "", attachments: [] });
+      yield* otherTabSaves({ text: "edited again", attachments: [image] });
+      yield* composer.persistDraft(key, { text: "follow-up", attachments: [] });
+      assert.deepStrictEqual(saved(), { text: "follow-up", attachments: [] });
+    }),
+);
+
 it("files up to 2 GiB attach on this machine and over Tailscale, the usual cap elsewhere, as apps/web", () => {
   const at = (httpBaseUrl: string) => ({
     target: new PrimaryConnectionTarget({
