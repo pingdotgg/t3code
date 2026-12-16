@@ -722,6 +722,12 @@ class Terminal {
   escape(sequence: string): void {
     if (sequence[1] === "[") {
       this.csi(sequence.slice(2, -1), sequence.at(-1)!);
+    } else if (sequence === `${ESC}c`) {
+      // RIS clears like `clear` (ESC[3J ESC[2J) and also resets the pen and saved cursor.
+      this.csi("3", "J");
+      this.csi("2", "J");
+      this.pen = "";
+      this.saved = null;
     } else if (sequence === `${ESC}7`) {
       this.saved = { row: this.row, col: this.col, pen: this.pen };
     } else if (sequence === `${ESC}8`) {
