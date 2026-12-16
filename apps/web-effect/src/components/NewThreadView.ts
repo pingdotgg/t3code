@@ -421,6 +421,8 @@ export const NewThreadModel = Schema.Struct({
   loadBalancedEnvironmentId: Schema.NullOr(EnvironmentId),
   /** The last check of the machines' resources, for the "Auto balance" label. */
   machineCheck: Schema.Literals(["checking", "failed", "done"]),
+  /** apps/web's composerHasAttachments, which keep a draft on the machine they went up to. */
+  composerHasAttachments: Schema.optional(Schema.Boolean),
   /**
    * A send waiting on apps/web's refresh before sending: the machines are checked again, and a
    * move to another one waits for that machine's project to load (`moving`).
@@ -476,6 +478,7 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   /** The interval at which an unbalanced draft checks the machines again (apps/web's freshness). */
   ElapsedMachineCheckInterval: {},
   FocusedWindow: {},
+  ChangedComposerAttachments: { present: Schema.Boolean },
   CheckedMachines: {
     environmentId: Schema.NullOr(EnvironmentId),
     failed: Schema.Boolean,
@@ -884,7 +887,8 @@ export class CheckMachines extends Command.Service<CheckMachines>()("t3/NewThrea
   args: {
     candidates: Schema.Array(MachineCandidate),
     instanceId: ProviderInstanceId,
-    driver: Schema.String,
+    /** Null when the draft's machine went offline with its config: the instance id alone. */
+    driver: Schema.NullOr(Schema.String),
     /** apps/web's refresh before sending, rather than the draft's first pick. */
     forSend: Schema.Boolean,
   },
@@ -898,7 +902,7 @@ export class CheckMachines extends Command.Service<CheckMachines>()("t3/NewThrea
       const check = (
         candidate: typeof MachineCandidate.Type,
         instanceId: ProviderInstanceId,
-        driver: string,
+        driver: string | null,
       ) =>
         route
           .effect(
@@ -913,7 +917,7 @@ export class CheckMachines extends Command.Service<CheckMachines>()("t3/NewThrea
                   value.providers.some(
                     (provider) =>
                       provider.instanceId === instanceId &&
-                      provider.driver === driver &&
+                      (driver === null || provider.driver === driver) &&
                       resolveProjectProviderInstanceEnabled(
                         value.settings,
                         candidate.projectId,
@@ -1614,7 +1618,7 @@ const needsLoadBalancingOf = (
   props: NewThreadProps,
   facts: EnvironmentFacts,
   balancing: LoadBalancing | null,
-  attached = false,
+  attached = model.composerHasAttachments === true,
 ) => {
   const balanced = model.loadBalancedEnvironmentId;
   // Only connected machines are listed, so one left behind may leave the project on one machine
@@ -1665,10 +1669,17 @@ const machineCheckArgs = (
   now: string,
   forSend: boolean,
 ) => {
-  const resolved = resolveModel(model, props, facts, now);
-  const driver = facts.config?.providers.find(
-    (provider) => provider.instanceId === resolved?.provider,
-  )?.driver;
+  // A machine that went offline may take its config along: the draft's own pick still names the
+  // provider instance to look for on the others, as apps/web's draft selection does.
+  const resolved =
+    facts.config === null
+      ? (model.pickedModel ?? resolveModel(model, props, facts, now))
+      : resolveModel(model, props, facts, now);
+  const driver =
+    facts.config === null
+      ? null
+      : facts.config.providers.find((provider) => provider.instanceId === resolved?.provider)
+          ?.driver;
   if (resolved === null || driver === undefined || balancing === null) return null;
   const candidates = projectEnvironments(props, projectOf(model, props, facts), false)
     .map((env) => ({
@@ -2402,6 +2413,10 @@ export const NewThreadViewNoDeps = Html.component({
       );
       return args === null ? $.model : $.run(CheckMachines.make(args));
     },
+    ChangedComposerAttachments: ($, { present }) =>
+      ($.model.composerHasAttachments === true) === present
+        ? $.model
+        : $.evolve({ composerHasAttachments: present }),
     CheckedMachines: ($, { environmentId, failed, forSend }) => {
       const facts = environmentFactsOf($.queries);
       const option =
@@ -2714,7 +2729,7 @@ export const NewThreadViewNoDeps = Html.component({
         $.props,
         facts,
         balancing,
-        attachments.length > 0,
+        attachments.length > 0 || $.model.composerHasAttachments === true,
       );
       // apps/web's automaticEnvironment: attachments keep an unbalanced draft where it is.
       if (
@@ -4945,6 +4960,10 @@ export const NewThreadViewNoDeps = Html.component({
                           });
                         case "HandledRequest":
                           return NewThreadMessage.HandledComposerRequest({ seq: event.seq });
+                        case "ChangedAttachments":
+                          return NewThreadMessage.ChangedComposerAttachments({
+                            present: event.present,
+                          });
                         case "RequestedStop":
                           return undefined;
                         case "RequestedOpenFile":

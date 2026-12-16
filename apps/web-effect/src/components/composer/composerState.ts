@@ -1207,6 +1207,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   /** This device's voice choice changed (in Settings, or another tab): what the mic offers now. */
   ChangedVoiceDestination: { available: Schema.Boolean, noDestination: Schema.Boolean },
   ChangedVoiceBusyElsewhere: { busy: Schema.Boolean },
+  /** Whether the draft holds attachments, uploaded or on their way, as its host is told. */
+  ReportedAttachments: { present: Schema.Boolean },
   /** This draft's composer came back while its detached recording still runs, and takes it. */
   /** `raw`: the recording attaches to the draft, as apps/web's attachRecording. */
   AdoptedVoice: { draftHadText: Schema.Boolean, raw: Schema.Boolean },
@@ -1355,6 +1357,8 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   StartedSideChat: { threadId: ThreadId },
   /** `/clear` armed, or the composer let go of, a fresh session for the next message. */
   ChangedFreshSession: { armed: Schema.Boolean },
+  /** apps/web's composerHasAttachments: the draft came to hold attachments, or no longer does. */
+  ChangedAttachments: { present: Schema.Boolean },
   SubmittedPrompt: {
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),

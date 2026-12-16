@@ -7806,6 +7806,9 @@ const voiceDraftMessages = (key: string) =>
     }),
   );
 
+const holdsAttachments = (model: Pick<ComposerModel, "attachments" | "pending" | "reattach">) =>
+  model.attachments.length > 0 || model.pending.length > 0 || model.reattach.length > 0;
+
 /** Recording, transcribing, cleaning up, or showing its error pill: the pill holds the mic's place. */
 const voiceShown = (model: Pick<ComposerModel, "voice">) =>
   dictating(model) || model.voice === "failed";
@@ -9862,6 +9865,7 @@ export const ComposerNoDeps = ComposerDef.make({
       }).run(...uploads);
     },
     ReceivedVoiceTranscript: ($, { text, target }) => receiveVoiceTranscript($, text, target),
+    ReportedAttachments: ($, { present }) => $.emit(ComposerEvents.ChangedAttachments({ present })),
     ChangedVoiceBusyElsewhere: ($, { busy }) =>
       $.model.voiceBusyElsewhere === busy ? $.model : $.evolve({ voiceBusyElsewhere: busy }),
     ChangedVoiceDestination: ($, { available, noDestination }) =>
@@ -10857,6 +10861,9 @@ export const ComposerNoDeps = ComposerDef.make({
       // apps/web: a dictation keeps recording into its draft when the thread is switched away
       // from; the only hidden composer with work here is the one that owns it.
       voiceShown(model) && voiceOwnerSubscription(model, props),
+      Subscription.make("attachments-present", String(holdsAttachments(model)), (present) =>
+        Stream.succeed(ComposerMessage.ReportedAttachments({ present: present === "true" })),
+      ),
       // apps/web: a draft keeps its recording and transcription when its composer leaves, takes
       // the recording back on return, and receives a transcript that lands meanwhile.
       storageKeyOf(props) !== null &&

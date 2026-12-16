@@ -1299,6 +1299,53 @@ describe("NewThreadView", () => {
       }),
     );
 
+    it.effect(
+      "a draft balanced to a machine that went offline with its config is balanced again, unless it holds attachments (#55121)",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* balancedStory;
+          s.subscription(machineCheck, NewThreadMessage.ElapsedMachineCheckInterval()).expectExact(
+            CheckMachines,
+          );
+          s.resolve(
+            CheckMachines,
+            NewThreadMessage.CheckedMachines({
+              environmentId: remoteEnvironmentId,
+              failed: false,
+              forSend: false,
+            }),
+          )
+            // The machine's config and catalog never arrive: it is gone.
+            .keepPending("catalog")
+            .keepPending("config")
+            .keepPending("repositories")
+            .keepPending("status")
+            .send(NewThreadMessage.SelectedComposerModel({ provider: claude, model: "haiku" }))
+            .resolve(PersistStoredValue, Component.noop);
+          const toLocal = NewThreadMessage.CheckedMachines({
+            environmentId: memoryEnvironmentId,
+            failed: false,
+            forSend: false,
+          });
+          s.props((current) => ({
+            ...current,
+            environments: [{ environmentId: memoryEnvironmentId, label: "Local" }],
+          }));
+          // Attachments uploaded there keep the draft where they are.
+          s.send(NewThreadMessage.ChangedComposerAttachments({ present: true }))
+            .send(NewThreadMessage.ElapsedMachineCheckInterval())
+            .expectExact(CheckMachines)
+            .resolve(CheckMachines, toLocal);
+          assert.strictEqual(s.model.loadBalancedEnvironmentId, remoteEnvironmentId);
+          s.send(NewThreadMessage.ChangedComposerAttachments({ present: false }))
+            .send(NewThreadMessage.ElapsedMachineCheckInterval())
+            .expectExact(CheckMachines);
+          assert.deepStrictEqual(checked(s)?.machines, [memoryEnvironmentId]);
+          s.resolve(CheckMachines, toLocal);
+          assert.strictEqual(s.model.loadBalancedEnvironmentId, memoryEnvironmentId);
+        }),
+    );
+
     it.effect("a send before any machine is picked stays in the composer", () =>
       Effect.gen(function* () {
         const s = yield* balancedStory;
