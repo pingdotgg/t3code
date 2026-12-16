@@ -231,6 +231,14 @@ effectIt.effect(
       yield* TestClock.adjust(Duration.seconds(1));
       expect(lsofRuns).toBe(5);
 
+      // Background agent-recovery scans keep the backed-off poll schedule intact.
+      yield* scanner.scan([], { refreshAgents: "backoff" });
+      expect(lsofRuns).toBe(6);
+      yield* TestClock.adjust(Duration.seconds(14));
+      expect(lsofRuns).toBe(6);
+      yield* TestClock.adjust(Duration.seconds(1));
+      expect(lsofRuns).toBe(7);
+
       // Re-registering identical terminal PIDs keeps the idle backoff intact.
       yield* scanner.registerTerminalProcesses({
         threadId: "scanner-thread",
@@ -238,7 +246,7 @@ effectIt.effect(
         processIds: [1234],
       });
       yield* TestClock.adjust(Duration.seconds(3));
-      expect(lsofRuns).toBe(5);
+      expect(lsofRuns).toBe(7);
 
       // A real terminal process change resets the idle sleep back to 3s without bursting immediately.
       yield* scanner.registerTerminalProcesses({
@@ -247,16 +255,16 @@ effectIt.effect(
         processIds: [1234, 5678],
       });
       yield* Effect.yieldNow;
-      expect(lsofRuns).toBe(5);
+      expect(lsofRuns).toBe(7);
       yield* TestClock.adjust(Duration.seconds(3));
-      expect(lsofRuns).toBe(6);
+      expect(lsofRuns).toBe(8);
 
       // Back off to 6s again, then verify a listener change resets the next poll back to 3s.
       stdout = `p1234\ncnode\nn*:${LSOF_TEST_PORT}\np5678\ncnode\nn*:${LSOF_TEST_PORT + 1}\n`;
       yield* TestClock.adjust(Duration.seconds(6));
-      expect(lsofRuns).toBe(7);
+      expect(lsofRuns).toBe(9);
       yield* TestClock.adjust(Duration.seconds(3));
-      expect(lsofRuns).toBe(8);
+      expect(lsofRuns).toBe(10);
     }).pipe(Effect.scoped, Effect.provide(layer));
   },
 );
@@ -1661,6 +1669,107 @@ effectIt.effect(
       yield* Fiber.interrupt(first);
       expect(yield* Fiber.join(waiter)).toBe(true);
       expect(yield* scanner.hasAgentServerForThreads(new Set([targetThread]))).toBe(true);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+effectIt.effect(
+  "backs off idle agent recovery scans up to 15m, discovers delayed listeners, and resets on activity or failure",
+  () => {
+    const delayedThread = ThreadId.make("delayed-agent-thread");
+    const delayedPort = 43_205;
+    let lsofStdout = "";
+    let lsofFails = false;
+    let lsofRuns = 0;
+    const layer = layerScanner().pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              if (input.command === "lsof") {
+                lsofRuns += 1;
+                return lsofFails
+                  ? Effect.fail(
+                      new ProcessRunner.ProcessTimeoutError({
+                        command: input.command,
+                        argumentCount: input.args.length,
+                        cwd: input.cwd,
+                        timeoutMs: 5_000,
+                      }),
+                    )
+                  : Effect.succeed(processOutput(lsofStdout));
+              }
+              return Effect.succeed(
+                processOutput(
+                  lsofStdout.length > 0
+                    ? `  5600 1 5600 node dev.js ${PortScanner.AGENT_THREAD_ENV}=${delayedThread} T3CODE_RESOURCE_OWNER=scanner-state\n`
+                    : "",
+                ),
+              );
+            },
+          }),
+          Layer.succeed(HostProcess.Platform, "darwin"),
+          Layer.succeed(HostProcess.Environment, {}),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+
+      // Initial startup scan runs once, then backs off: 1m -> 2m -> 4m -> 8m -> 15m cap.
+      expect(yield* scanner.scan([], { refreshAgents: "backoff" })).toEqual([]);
+      expect(lsofRuns).toBe(1);
+
+      for (const [index, minutes] of [1, 2, 4, 8, 15].entries()) {
+        yield* TestClock.adjust(Duration.seconds(minutes * 60 - 1));
+        expect(yield* scanner.scan([], { refreshAgents: "backoff" })).toEqual([]);
+        expect(lsofRuns).toBe(index + 1);
+
+        yield* TestClock.adjust(Duration.seconds(1));
+        expect(yield* scanner.scan([], { refreshAgents: "backoff" })).toEqual([]);
+        expect(lsofRuns).toBe(index + 2);
+      }
+
+      // Stays capped at 15m and discovers a delayed-binding agent listener once the window expires.
+      lsofStdout = `p5600\ncnode\nn127.0.0.1:${delayedPort}\n`;
+      yield* TestClock.adjust(Duration.seconds(15 * 60 - 1));
+      expect(yield* scanner.scan([], { refreshAgents: "backoff" })).toEqual([]);
+      expect(lsofRuns).toBe(6);
+
+      yield* TestClock.adjust(Duration.seconds(1));
+      expect(yield* scanner.scan([], { refreshAgents: "backoff" })).toMatchObject([
+        { port: delayedPort, pid: 5600, agent: { threadId: delayedThread } },
+      ]);
+      expect(lsofRuns).toBe(7);
+
+      // Once the listener disappears, scanning goes idle again and resets on trackAgent, refreshAgents: true, or probe failure.
+      lsofStdout = "";
+      expect(yield* scanner.scan([], { refreshAgents: "backoff" })).toEqual([]);
+      expect(lsofRuns).toBe(8);
+
+      const releaseAgent = scanner.trackAgent();
+      releaseAgent();
+      expect(yield* scanner.scan([], { refreshAgents: "backoff" })).toEqual([]);
+      expect(lsofRuns).toBe(9);
+
+      expect(yield* scanner.scan([], { refreshAgents: true })).toEqual([]);
+      expect(lsofRuns).toBe(10);
+
+      yield* TestClock.adjust(Duration.seconds(59));
+      expect(yield* scanner.scan([], { refreshAgents: "backoff" })).toEqual([]);
+      expect(lsofRuns).toBe(10);
+
+      lsofFails = true;
+      yield* TestClock.adjust(Duration.seconds(1));
+      expect(yield* scanner.scan([], { refreshAgents: "backoff" })).toEqual([]);
+      expect(lsofRuns).toBe(11);
+
+      lsofFails = false;
+      expect(yield* scanner.scan([], { refreshAgents: "backoff" })).toEqual([]);
+      expect(lsofRuns).toBe(12);
     }).pipe(Effect.provide(layer));
   },
 );
