@@ -3583,12 +3583,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               context.subagent === null &&
               context.providerThread.nativeThreadRef?.nativeId === nativeThreadId,
           );
+          // A run that saw an earlier snapshot keeps listening until this one clears it.
           yield* emitProviderEvent({
             type: "provider_thread.updated",
             driver: CODEX_PROVIDER,
             providerThread: updated,
-            // No run reads this stream between turns, so the session stores the snapshot itself.
-            ...(turnRunning ? {} : { sessionScoped: true }),
+          });
+          if (turnRunning) return;
+          // That run may be gone, so the session stores the snapshot itself too.
+          yield* emitProviderEvent({
+            type: "provider_thread.updated",
+            driver: CODEX_PROVIDER,
+            providerThread: updated,
+            sessionScoped: true,
           });
         });
         const releaseAwaitedCommands = Effect.fnUntraced(function* (itemIds: Iterable<string>) {

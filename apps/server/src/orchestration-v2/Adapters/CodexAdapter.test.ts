@@ -4749,10 +4749,15 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       );
       yield* Deferred.succeed(releaseCmd, undefined);
       yield* Queue.take(continuationSignal);
-      yield* harness.awaitEventOf(
-        "provider_thread.updated",
-        (e) => e.providerThread.pendingBackgroundTasks?.length === 0,
-      );
+      // The run that saw the mark hears the clear; the session stores it if that run is gone.
+      for (const sessionScoped of [undefined, true]) {
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) =>
+            e.sessionScoped === sessionScoped &&
+            e.providerThread.pendingBackgroundTasks?.length === 0,
+        );
+      }
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
