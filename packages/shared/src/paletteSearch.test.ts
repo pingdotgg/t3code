@@ -472,13 +472,24 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(typo("edietur", "e\u0301diteur")?.ranges).toEqual([{ start: 0, end: 8 }]);
   });
 
-  it.for([
-    ["composed", "パッケージ"],
-    ["decomposed", "パッケージ".normalize("NFD")],
-  ] as const)("matches a one-character typo in a %s kana title", ([, title]) => {
+  it("matches a one-character typo in a composed kana title", () => {
+    const title = "パッケージ";
     expect(
       scoreThreadSearch(foldSearchQuery("パッケジ"), thread(title), NOW, { typos: true }),
-    ).toMatchObject({ quality: 0.45, ranges: [{ start: 0, end: title.length }] });
+    ).toMatchObject({
+      quality: 0.45,
+      ranges: [{ start: 0, end: title.length }],
+    });
+  });
+
+  it("matches a one-character typo in a decomposed kana title", () => {
+    const title = "パッケージ".normalize("NFD");
+    expect(
+      scoreThreadSearch(foldSearchQuery("パッケジ"), thread(title), NOW, { typos: true }),
+    ).toMatchObject({
+      quality: 0.45,
+      ranges: [{ start: 0, end: title.length }],
+    });
   });
 });
 
