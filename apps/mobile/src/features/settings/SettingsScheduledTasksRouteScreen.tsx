@@ -7,6 +7,7 @@ import {
   AuthOrchestrationOperateScope,
   clampManagedRuntimeMode,
   resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
 } from "@t3tools/contracts";
 import { readEnvironmentScope } from "../../state/session";
 import type {
@@ -994,15 +995,24 @@ function TaskForm({
               const project = projects.find((item) => item.id === id);
               if (!project) return;
               setEnvironmentDraft((current) => {
+                const selectedProvider = config?.providers.find(
+                  (provider) => provider.instanceId === current.modelSelection?.instanceId,
+                );
                 const keepsExplicitModel =
                   current.modelSelectionIsExplicit &&
                   (current.modelSelection === null ||
                     !config?.settings ||
-                    resolveProjectProviderInstanceEnabled(
-                      config.settings,
-                      project.id,
-                      current.modelSelection.instanceId,
-                    ));
+                    (selectedProvider
+                      ? resolveReportedProviderEnabled(
+                          config.settings,
+                          project.id,
+                          selectedProvider,
+                        )
+                      : resolveProjectProviderInstanceEnabled(
+                          config.settings,
+                          project.id,
+                          current.modelSelection.instanceId,
+                        )));
                 return {
                   ...changeDraftProject(current, project.id),
                   modelSelection: keepsExplicitModel
