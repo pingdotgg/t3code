@@ -40,8 +40,8 @@ import {
   providerThreadUpdatedEvent,
   runEvent,
   threadCreatedEvent,
-} from "./testkit/PersistenceFixtures.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+} from "../../testkit/PersistenceFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const instanceId = ProviderInstanceId.make("antigravity");
 const driver = ProviderDriverKind.make("antigravity");

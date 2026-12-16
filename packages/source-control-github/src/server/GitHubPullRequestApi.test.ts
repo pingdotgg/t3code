@@ -1854,6 +1854,56 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("reads each listing row once when the fallback finds no match", () =>
+    Effect.gen(function* () {
+      const total = 1_500;
+      mockedExecute.mockImplementation((call) => {
+        if (call.kind !== "graphql" || call.operationName !== "PullRequestList") {
+          return Effect.succeed(emptySearch());
+        }
+        const vars = call.variables ?? {};
+        const start = typeof vars["after"] === "string" ? Number(vars["after"]) : 0;
+        const count = Math.min(Number(vars["first"]), total - start);
+        const end = start + count;
+        return Effect.succeed(
+          output(
+            encodeJson({
+              data: {
+                repository: {
+                  pullRequests: {
+                    pageInfo:
+                      end < total ? { hasNextPage: true, endCursor: String(end) } : lastPage,
+                    nodes: rows(count, start + 1, () => ({ state: "CLOSED" })),
+                  },
+                },
+              },
+            }),
+          ),
+        );
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const batch = yield* cli.listPullRequests({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 50,
+      });
+
+      const listed = mockedExecute.mock.calls.flatMap(([call]) =>
+        call.kind === "graphql" && call.operationName === "PullRequestList"
+          ? [Number(call.variables?.["first"])]
+          : [],
+      );
+      expect(batch.items).toEqual([]);
+      assert.isTrue(batch.truncated);
+      expect(listed).toEqual([51, 100, 100, 100, 100, 100, 100, 100, 100, 100, 49]);
+    }),
+  );
+
   const actionState = (
     pullRequest: Readonly<Record<string, unknown>> = {},
     autoMergeAllowed = true,
@@ -3211,6 +3261,64 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(slice.patch).not.toContain("diff --git a/a b/a");
       assert.isTrue(slice.withheldFilesReadable);
       assert.strictEqual(mockedExecute.mock.calls.length, 2);
+    }),
+  );
+
+  it.effect("pages conversation threads and reviews without restarting completed connections", () =>
+    Effect.gen(function* () {
+      const [issue, hidden] = threadComments(["issue", "hidden"], null).nodes;
+      const next = (endCursor: string) => ({ hasNextPage: true, endCursor });
+      const page = (date: string, pullRequest: Record<string, unknown>) =>
+        Effect.succeed(
+          output(encodeJson({ data: { repository: { pullRequest } } }), false, false, { date }),
+        );
+      mockedExecute.mockReturnValueOnce(
+        page("Mon, 14 Dec 2026 10:00:00 GMT", {
+          comments: { nodes: [issue, { ...hidden, isMinimized: true }], pageInfo: lastPage },
+          reviews: { nodes: [], pageInfo: next("reviews") },
+          reviewThreads: { nodes: [thread("t1", "first")], pageInfo: next("threads") },
+          reviewDismissals: { nodes: [], pageInfo: lastPage },
+        }),
+      );
+      mockedExecute.mockReturnValueOnce(
+        page("Mon, 14 Dec 2026 10:00:02 GMT", {
+          reviews: {
+            nodes: [
+              {
+                ...issue,
+                id: "approval",
+                body: "",
+                state: "APPROVED",
+                submittedAt: issue!.createdAt,
+              },
+            ],
+            pageInfo: lastPage,
+          },
+          reviewThreads: {
+            nodes: [{ ...thread("t2"), comments: threadComments(["second"], "replies", 2) }],
+            pageInfo: lastPage,
+          },
+        }),
+      );
+
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const conversation = yield* cli.getPullRequestConversation(pullRequestInput);
+      expect(conversation.remarksReadAt).toBe(Date.parse("2026-12-14T10:00:00Z"));
+      expect(varsAt(1)).toMatchObject({
+        withComments: false,
+        withDismissals: false,
+        reviewsAfter: "reviews",
+        threadsAfter: "threads",
+      });
+      expect(conversation.comments.map((comment) => comment.id)).toEqual([
+        "issue",
+        "approval",
+        "first",
+        "second",
+      ]);
+      expect(conversation.reviewThreads[1]?.nextCommentsCursor).toBe("replies");
+      assert.isTrue(conversation.commentsTruncated);
+      assert.isFalse(conversation.reviewThreadsTruncated);
     }),
   );
 

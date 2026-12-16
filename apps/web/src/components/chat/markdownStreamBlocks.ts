@@ -8,13 +8,15 @@ const HTML_BLOCK_PATTERN = /^ {0,3}<[A-Za-z!?/]/m;
 const REFERENCE_DEFINITION_PATTERN =
   /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*\[(?:\\[\s\S]|[^[\]\\])+\]:/m;
 // A backtick fence's info string cannot contain a backtick, so "```a``` is inline" is a code span.
-const FENCE_PATTERN = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/;
+// A fence inside a list can also open on the marker line or past column three.
+const FENCE_PATTERN = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}(?![^`\n]*`)|~{3,})/;
 // Raw HTML that closes or scopes a paragraph in wordsHast can stay open past the next blank line.
 const UNCLOSED_HTML_PATTERN =
   /<(?:address|applet|article|aside|blockquote|button|caption|center|d[dlt]|details|dialog|dir|div|fieldset|fig(?:caption|ure)|footer|form|h[1-6]|header|hgroup|hr|li|listing|main|marquee|menu|nav|object|ol|p|plaintext|pre|search|section|summary|t[dh]|table|template|ul|xmp)(?![\w:-])/i;
 const BLANK_LINE_PATTERN = /^[ \t]*$/;
 // After a blank line these still continue the previous block: a list item or indented content.
-const CONTINUATION_PATTERN = /^(?:[ \t]|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
+const LIST_ITEM_PATTERN = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
+const continuesBlock = (line: string) => /^[ \t]/.test(line) || LIST_ITEM_PATTERN.test(line);
 // Claude insight fences render as one callout, so they stay in one block until the closing rule.
 const INSIGHT_OPEN_PATTERN = /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u;
 const INSIGHT_CLOSE_PATTERN = /^( {0,3})(`?)─{3,}\2[ \t]*$/u;
@@ -97,8 +99,10 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   const blocks = base ? [...base.finishedBlocks] : [];
   let blockStart = 0;
   let lineStart = 0;
+  const hasFences = source.includes("```") || source.includes("~~~");
   let fence: string | null = null;
   let fenceIndent = 0;
+  let list: "item" | "fence" | null = null;
   let afterBlankLine = false;
   let insightIndent: string | null = null;
   const headingKeys = base ? new Set(base.headingKeys) : new Set<string>();
@@ -131,31 +135,36 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   // A code span can wrap lines, so raw HTML a line's spans seem to hide is rechecked per paragraph.
   let paragraphStart = 0;
   let paragraphHasHtml = false;
+  let previousLine = "";
   for (const line of source.split("\n")) {
-    const opener = FENCE_PATTERN.exec(line)?.[1];
+    const match: RegExpExecArray | null =
+      hasFences && (!fence || line.includes(fence)) ? FENCE_PATTERN.exec(line) : null;
+    const opener: string | undefined = match && /^ {0,3}$/.test(match[1]!) ? match[2] : undefined;
     // An insight's fences are left to the renderer, which quotes them.
     const isFencedCode = fence !== null && insightIndent === null;
     const mayUnderline = afterContentLine;
     afterContentLine = false;
     if (fence !== null) {
-      // A line left of an indented fence may end the list item holding it, which isn't tracked.
-      if (/\S/.test(line.slice(0, fenceIndent))) {
+      const closer =
+        match &&
+        match[2]!.startsWith(fence) &&
+        BLANK_LINE_PATTERN.test(match[1]!) &&
+        BLANK_LINE_PATTERN.test(line.slice(match[0].length));
+      // The scan doesn't track list depth. An indented fence can be a closer
+      // for a missed opener, or end at a deeper closer or an outdent.
+      if (
+        (fenceIndent > 0 && /^ *[^ \t]/.test(line.slice(0, fenceIndent))) ||
+        (fenceIndent >= 2 && (list === "fence" || (list === "item" && closer && !opener)))
+      ) {
         const rest = source.slice(lineStart);
-        if (HTML_BLOCK_PATTERN.test(rest)) return null;
+        if (HTML_BLOCK_PATTERN.test(rest) || UNCLOSED_HTML_PATTERN.test(rest)) return null;
         mayHaveHtml ||= rest.includes("<");
         for (const restLine of rest.split("\n")) {
           if (headingNeedsWholeDocument(restLine)) return null;
         }
         break;
       }
-      if (
-        opener &&
-        opener[0] === fence[0] &&
-        opener.length >= fence.length &&
-        BLANK_LINE_PATTERN.test(line.slice(line.indexOf(opener) + opener.length))
-      ) {
-        fence = null;
-      }
+      if (opener && closer) fence = null;
     } else if (insightIndent !== null && INSIGHT_CLOSE_PATTERN.exec(line)?.[1] === insightIndent) {
       insightIndent = null;
       afterBlankLine = false;
@@ -166,7 +175,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         afterBlankLine &&
         insightIndent === null &&
         lineStart > blockStart &&
-        !CONTINUATION_PATTERN.test(line) &&
+        !continuesBlock(line) &&
         // A block starting with a BOM would treat it as the document's leading one.
         !line.startsWith("\ufeff")
       ) {
@@ -177,10 +186,24 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         checkpointHadFormattedHeading = hadFormattedHeading;
         checkpointMayHaveHtml = mayHaveHtml;
       }
-      if (headingNeedsWholeDocument(line, mayUnderline)) return null;
+      // A trailing dash below a dash item starts its sibling. Keep the whole document for
+      // possible raw HTML, whose ids can change the slugs of earlier headings.
+      const opensEmptyItem =
+        lineStart + line.length === source.length &&
+        !mayHaveHtml &&
+        /^-[ \t]*$/.test(line) &&
+        /^-(?:[ \t]|$)/.test(previousLine);
+      if (headingNeedsWholeDocument(line, mayUnderline && !opensEmptyItem)) return null;
       if (UNCLOSED_HTML_PATTERN.test(line)) {
         if (UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line))) return null;
         paragraphHasHtml = true;
+      }
+      if (hasFences) {
+        // An outdent ends a nested fence, but wrapped prose can still belong
+        // to the same item until a blank line separates it from the list.
+        if (list && /^ ?[^ \t]/.test(line)) list = afterBlankLine ? null : "item";
+        if (!list && LIST_ITEM_PATTERN.test(line)) list = "item";
+        if (list && match && !opener) list = "fence";
       }
       afterContentLine = opener === undefined;
       afterBlankLine = false;
@@ -205,6 +228,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       paragraphStart = lineStart + line.length + 1;
     }
     lineStart += line.length + 1;
+    previousLine = line;
   }
   // Raw HTML can supply its own ids, which renumber the slugs the formatted headings were given.
   if (hadFormattedHeading && mayHaveHtml) return null;
@@ -236,7 +260,7 @@ function findMatchingCheckpoint(text: string): number {
       const firstLine = text.slice(prefix.length, firstNewline === -1 ? undefined : firstNewline);
       if (
         !BLANK_LINE_PATTERN.test(firstLine) &&
-        !CONTINUATION_PATTERN.test(firstLine) &&
+        !continuesBlock(firstLine) &&
         !firstLine.startsWith("\ufeff")
       ) {
         return index;

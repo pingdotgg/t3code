@@ -41,13 +41,13 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadPullRequestService from "./ThreadPullRequestService.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
   backgroundPolicyTestLayer,
   gitManagerTestLayer,
   pullRequestServiceTestLayer,
   repositoryIdentityResolverTestLayer,
-} from "./testkit/PullRequestFixtures.ts";
+} from "../../testkit/PullRequestFixtures.ts";
 
 describe("ThreadPullRequestServiceV2 reads", () => {
   const NOW = DateTime.makeUnsafe("2026-09-20T00:00:00.000Z");
