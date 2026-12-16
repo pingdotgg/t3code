@@ -25,7 +25,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { getDocumentActivity, subscribeDocumentActivity } from "~/lib/documentActivity";
 import { observeResize } from "~/lib/observeResize";
-import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
 function observeSyncedWave(wave: HTMLSpanElement | null) {
   return observeMinimapWave(wave, true);
@@ -193,7 +192,8 @@ export function TimelineMinimap({
   return (
     <div
       className={cn(
-        "pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40",
+        // Above the collapsed sidebar's restore handle (z-41), which overlaps the rail's start.
+        "pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-42",
         hasPersistentGutter
           ? "opacity-100"
           : "hidden opacity-0 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100 [@media(pointer:fine)]:block",
@@ -206,18 +206,10 @@ export function TimelineMinimap({
       <div
         className={cn(
           "grid h-full w-full items-center select-none",
-          // Keep the arrows clear of the collapsed sidebar handle, which ends at x=24px.
           hasNavigationRoom && "grid-cols-[minmax(0,max-content)_minmax(1rem,1fr)]",
         )}
       >
-        {hasNavigationRoom ? (
-          <span
-            className={cn(
-              "pl-(--workspace-gutter-start) [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-            )}
-          />
-        ) : null}
+        {hasNavigationRoom ? <span className="pl-(--workspace-gutter-start)" /> : null}
         <div
           className={cn(
             "relative w-full",
