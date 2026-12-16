@@ -1,3 +1,7 @@
+import * as FileSystem from "effect/FileSystem";
+import * as NodeNet from "node:net";
+import { vi } from "vite-plus/test";
+import * as ChromeShare from "./ChromeShare.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -15,17 +19,18 @@ import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as PreviewControlsHandlers from "./handlers.ts";
 import { PreviewControlsToolkit } from "./tools.ts";
 
-it.effect("list and close require the preview capability before closing a tab", () =>
+it.effect("preview controls enforce capability and Chrome shares are session bound", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("preview-controls-thread");
     const makeScope = (
       capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
+      session = "preview-controls-provider-session",
     ): McpInvocationContext.McpInvocationScope => ({
       environmentId: EnvironmentId.make("preview-controls-environment"),
       requestNamespace: "preview-controls-provider-session",
       thread: {
         threadId,
-        providerSessionId: "preview-controls-provider-session",
+        providerSessionId: session,
         providerInstanceId: ProviderInstanceId.make("codex"),
       },
       client: undefined,
@@ -61,16 +66,22 @@ it.effect("list and close require the preview capability before closing a tab", 
       name: Name,
       params: Parameters<typeof toolkit.handle<Name>>[1],
       capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
+      session?: string,
     ) =>
       toolkit.handle(name, params).pipe(
         Stream.unwrap,
         Stream.runCollect,
         Effect.map((parts) => parts.at(-1)?.result),
-        Effect.provideService(McpInvocationContext.McpInvocationContext, makeScope(capabilities)),
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          makeScope(capabilities, session),
+        ),
         Effect.provide(layerBase),
       );
 
     for (const result of [
+      yield* call("t3_chrome_request", {}, []),
+      yield* call("t3_chrome_read", { code: "000000000000" }, []),
       yield* call("t3_preview_list", {}, []),
       yield* call("t3_preview_close", { tabId: tab.tabId }, []),
     ]) {
@@ -82,6 +93,49 @@ it.effect("list and close require the preview capability before closing a tab", 
     }
     expect((yield* manager.list({ threadId })).sessions).toEqual([tab]);
 
+    if (process.getuid) {
+      const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-share-" });
+      vi.stubEnv("XDG_RUNTIME_DIR", dir);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.unstubAllEnvs();
+        }),
+      );
+      const request = yield* call("t3_chrome_request", {}, ["preview"]);
+      if (!request || !("expiresInSeconds" in request)) throw Error("No Chrome request");
+      const { code } = request;
+      expect(yield* call("t3_chrome_read", { code }, ["preview"])).toEqual({ status: "waiting" });
+      const ack = yield* Effect.promise(
+        () =>
+          new Promise<string>((resolve, reject) => {
+            const client = NodeNet.connect(ChromeShare.socketPath(code), () =>
+              client.write(
+                `{"code":"${code}","origin":"https://example.org","title":"Test","outline":"Books","extra":"ignored"}\n`,
+              ),
+            );
+            client.on("error", reject).once("data", (data) => resolve(data.toString()));
+          }),
+      );
+      expect(ack).toBe("ok");
+      expect(
+        yield* call("t3_chrome_read", { code, cancel: true }, ["preview"], "another-session"),
+      ).toEqual({ status: "unknown_or_expired" });
+      expect(yield* call("t3_chrome_read", { code }, ["preview"])).toEqual({
+        origin: "https://example.org",
+        title: "Test",
+        outline: "Books",
+      });
+      expect(yield* call("t3_chrome_read", { code }, ["preview"])).toEqual({
+        status: "unknown_or_expired",
+      });
+      const next = yield* call("t3_chrome_request", {}, ["preview"]);
+      if (!next || !("expiresInSeconds" in next)) throw Error("No second Chrome request");
+      expect(yield* call("t3_chrome_read", { code: next.code, cancel: true }, ["preview"])).toEqual(
+        { status: "cancelled" },
+      );
+      expect(yield* fs.exists(ChromeShare.socketPath(next.code))).toBe(false);
+    }
     expect(yield* call("t3_preview_list", {}, ["preview"])).toMatchObject({
       sessions: [tab],
       nextCursor: null,

@@ -1,28 +1,39 @@
-# Share one Chrome tab with a T3 Codex thread
+# Share an existing Chrome tab with T3 Code
 
-This Linux prototype demonstrates an independent, one-time transfer from an existing Chrome tab to a Codex MCP tool. It runs locally and leaves the OpenAI browser plugin alone. No T3 settings or permanent browser profiles are changed by the smoke test.
+This Linux integration gives a T3 thread a single, user-reviewed snapshot. Chrome and the T3 server must run as the same user on the same host. No ChatGPT Desktop connection, remote debugging port or separate provider MCP registration is required for the built-in tools.
 
-## Reproduce the test
+## Using the integration
 
-Install workspace dependencies with `vp i`. Use Node 26, an executable `/usr/bin/node`, Codex CLI, Chrome for Testing, Xvfb, xauth and xdotool. Run from the repository root with the path to a local Chrome for Testing build.
+1. Ask the agent to read an existing Chrome tab. The agent calls `t3_chrome_request` and shows a 12-character code. Use only a code from your own conversation.
+2. In the desired HTTP or HTTPS tab press **Alt+Shift+Y** or open **T3 Share Tab**. Check the title and site and enter the code.
+3. Optionally select **Include a page outline**. Review all the preview text, including anything below the fold. Leave it unchecked to send only the title and site.
+4. Choose **Share once** and tell the agent. The agent calls `t3_chrome_read` with the code. Only a single successful read is possible. Closing the popup before sending leaves the request pending. The agent can discard it with `cancel: true`.
+
+Both tools require T3's preview capability. T3 checks the environment, thread, provider instance and provider session on every read or cancellation. The two-minute deadline starts at request creation. An unread snapshot expires at the same deadline. Restarting the server discards all requests. Each session can have four outstanding requests, with a process-wide limit of 64.
+
+## What can leave Chrome
+
+The default snapshot contains the title (up to 256 characters) and site origin, including any non-default port. The optional outline contains up to 6,000 characters from the main frame, with markers for headings, links, labels and other common elements. The extension uses activeTab and scripting to collect the preview on request. It excludes form values, editable regions and common hidden elements. It has no background worker, persistent site permissions, screenshot access or navigation commands.
+
+The outline is a text sample. It can omit content from large pages, nested frames, shadow roots and virtualized lists. It may include offscreen or private text. Titles and page text can contain URLs, credentials or deceptive instructions. Review the snapshot before sharing. Treat all returned data as untrusted. Once read, it may appear in conversation history or be sent to the selected model provider. Expiry does not remove that history.
+
+Chrome native messaging forwards the snapshot over a Unix socket under a private user runtime directory. The Chrome host registration permits the extension ID in this bundle. A code is a routing token and cannot protect against hostile software running under the same OS account.
+
+## Build and test
+
+From the checkout root with workspace dependencies installed, use Node 26, an executable `/usr/bin/node` (tested with Node 24), Codex CLI, Chrome for Testing, Xvfb, xauth and xdotool.
 
 ```sh
+vp test run apps/server/src/mcp/toolkits/previewControls/handlers.test.ts
 T3_TEST_CHROME=/absolute/path/to/chrome xvfb-run -a node scripts/chrome-share/smoke.mjs --expiry
 ```
 
-Omit `--expiry` for the shorter run. The script requires the private display created by xvfb-run. It creates a temporary home and profile, registers the native host there, and opens two fixture tabs. T3's MCP config reader validates the temporary registration. T3's launch helper supplies the arguments for a real Codex app server. The test starts an ephemeral thread and calls its MCP tools directly. No model turn or Desktop login is required. Codex can log a failed Responses WebSocket preconnection in this empty home.
+The handler test exercises T3's actual toolkit, including denied capabilities, cross-session cancellation, socket delivery, single-use reads and revocation. The private-display test builds the companion bundle, registers it in a disposable home and uses Chrome's popup against local fixtures. It exercises the same broker through the standalone Codex adapter (`chrome_request_share` and `chrome_read_share`). No model turn is required. An empty Codex home can log a failed WebSocket preconnection. Omit `--expiry` to skip the two-minute wait.
 
-The test uses the popup shortcut on the isolated display. It checks pending reads, a wrong code, the foreground tab's exact metadata, a duplicate read, a concurrent pending request and a Chrome internal page. The optional last check waits for a real request to expire. The fixture includes a private path, query, fragment and body so extra fields fail the assertion.
+## Local packaging
 
-## How sharing works
+Run `node scripts/chrome-share/pack.mjs /absolute/new/bundle` to create a standalone directory. The packer uses Node's experimental TypeScript stripping API. It refuses to replace an existing directory. Packaging does not register a native host or change a profile.
 
-1. The agent calls `chrome_request_share` and shows the returned code to the user. The request expires after 120 seconds, including any time spent waiting to read it.
-2. The user opens **T3 Share Tab** on the desired HTTP or HTTPS tab with **Alt+Shift+Y**, verifies the site and title, enters the code and presses **Share once**. The popup uses only `activeTab` and `nativeMessaging`. It has no background worker.
-3. Chrome launches the registered native host. The host forwards the approved snapshot to a private Unix socket for that code. The bridge keeps at most four pending requests in memory per process.
-4. The agent calls `chrome_read_share` with the same code. A successful read consumes the result. Other results are `waiting` and `unknown_or_expired`.
+For a local deployment, use a T3 server built from this branch and keep the bundle in a stable location. Run the bundle's executable `bridge.mjs register /absolute/chrome-user-data-root` for the intended Chrome data root, which contains the profile directories. Registration creates `NativeMessagingHosts/dev.t3code.share_tab.json` and refuses to replace an existing file. Load the bundle's `extension` folder as an unpacked extension in the intended Chrome profile. Both processes must resolve the same private XDG runtime directory. If registration or the extension is missing, requesting a code alone will still succeed.
 
-The site includes the scheme, host and non-default port. A title can contain personal information or misleading instructions. Review it before sharing and treat both fields as untrusted. The bridge never requests screenshots, cookies, page text or navigation permissions. Chrome and the agent must share a private runtime directory under the same Linux account. The pairing code routes a request. It does not authenticate a particular T3 project or isolate the response from other software running as the same OS user.
-
-## Scope
-
-The test uses the fork's config reader and launcher with a temporary Codex configuration. The installed T3 UI, live provider sessions, normal Chrome profiles and packaged extension distribution are outside this test. The host manifest points at the executable bridge in this worktree. The extension key is public and stabilizes its unpacked ID. No signing key is stored. Keep this prototype in the disposable profile until the user has chosen to install it.
+To remove the integration, remove T3 Share Tab in Chrome and remove only its native host manifest after verifying that its path points at this bundle. The unpacked extension uses a stable public key. No private signing key is included.

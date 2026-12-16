@@ -16,7 +16,7 @@
       display: block;
       overflow-wrap: anywhere;
     }
-    input,
+    input:not([type="checkbox"]),
     button {
       box-sizing: border-box;
       width: 100%;
@@ -36,7 +36,7 @@
   <strong id="origin"></strong>
   <p id="title"></p>
   <form hidden>
-    <p>Send only the title and site shown above. Use a code from your own T3 conversation.</p>
+    <p>Share the title and site above. Use a code from your own T3 conversation.</p>
     <label
       >One-time code<input
         required
@@ -45,6 +45,21 @@
         maxlength="12"
         pattern="[a-fA-F0-9]{12}"
     /></label>
+    <label><input type="checkbox" id="include" /> Include a page outline</label>
+    <p id="notice" hidden>
+      Review this text for private information. Only the preview below will be added.
+    </p>
+    <pre
+      hidden
+      style="
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        max-height: 175px;
+        overflow: auto;
+        border: 1px solid #8888;
+        padding: 8px;
+      "
+    ></pre>
     <button>Share once</button>
   </form>
   <p role="status"></p>

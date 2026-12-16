@@ -6,11 +6,35 @@ import { unavailable } from "../../threadAccess.ts";
 import { PreviewControlsToolkit } from "./tools.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 
+import * as ChromeShare from "./ChromeShare.ts";
+const shareOwner = Effect.gen(function* () {
+  const scope = yield* requireThreadMcpCapability("preview");
+  return [
+    scope.environmentId,
+    scope.thread.threadId,
+    scope.thread.providerSessionId,
+    scope.thread.providerInstanceId,
+  ]
+    .map((value) => encodeURIComponent(String(value)))
+    .join("/");
+});
 const access = Effect.gen(function* () {
   const scope = yield* requireThreadMcpCapability("preview");
   return { scope, manager: yield* Preview.PreviewManager };
 });
 export const layer = McpToolAccess.toLayer(PreviewControlsToolkit, {
+  t3_chrome_request: McpToolAccess.actsAsCaller(() =>
+    Effect.gen(function* () {
+      const owner = yield* shareOwner;
+      return yield* Effect.tryPromise({ try: () => ChromeShare.begin(owner), catch: unavailable });
+    }),
+  ),
+  t3_chrome_read: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const owner = yield* shareOwner;
+      return ChromeShare.read(owner, input.code, input.cancel);
+    }),
+  ),
   t3_preview_list: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const { scope, manager } = yield* access;

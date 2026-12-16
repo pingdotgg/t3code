@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "T3 Share Tab (prototype)",
-  "version": "0.1.0",
+  "name": "T3 Share Tab",
+  "version": "0.2.0",
   "key": "MCowBQYDK2VwAyEAdnmgnfn/5ZOUvURMxvwb9ZCIfBV3GPoDu3SCu1d4QZw=",
-  "permissions": ["activeTab", "nativeMessaging"],
+  "permissions": ["activeTab", "nativeMessaging", "scripting"],
   "action": { "default_popup": "share.html", "default_title": "Share tab details with T3" },
   "commands": { "_execute_action": { "suggested_key": { "default": "Alt+Shift+Y" } } }
 }

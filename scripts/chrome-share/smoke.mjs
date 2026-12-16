@@ -5,7 +5,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 import * as NodePath from "node:path";
-import * as NodeURL from "node:url";
+import { pack } from "./pack.mjs";
 import * as NodeOS from "node:os";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeTimersPromises from "node:timers/promises";
@@ -17,9 +17,9 @@ if (
 )
   throw Error("Run with a dedicated Xvfb and Chrome for Testing");
 const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-share-"));
-const base = NodeURL.fileURLToPath(new URL(".", import.meta.url));
-const ext = NodePath.resolve(base, "extension");
-const bridge = NodePath.resolve(base, "bridge.mjs");
+const base = NodePath.join(root, "bundle");
+const bridge = pack(base);
+const ext = NodePath.join(base, "extension");
 const { DISPLAY, XAUTHORITY, PATH, LANG } = process.env;
 const env = {
   DISPLAY,
@@ -32,7 +32,9 @@ const env = {
   XDG_CONFIG_HOME: root,
 };
 const server = NodeHttp.createServer((req, res) =>
-  res.end("<title>Shared fixture</title>Hidden body"),
+  res.end(
+    "<title>Shared fixture</title><h1>Books</h1><a href='/private'>Next</a><label>Search<input value='private'></label><textarea>private</textarea><div hidden>private</div><div contenteditable>draft</div>",
+  ),
 );
 let context, app;
 try {
@@ -138,6 +140,26 @@ try {
   console.log("PASS: second read rejected");
   NodeAssert.equal((await tool("chrome_read_share", { code: other.code })).status, "waiting");
   console.log("PASS: concurrent request remains unapproved");
+  key("key", "Escape");
+  const outlineRequest = await tool("chrome_request_share");
+  key("key", "alt+shift+y");
+  await NodeTimersPromises.setTimeout(700);
+  key("type", outlineRequest.code);
+  key("key", "Tab", "space");
+  await NodeTimersPromises.setTimeout(800);
+  key("key", "shift+Tab", "Return");
+  let snapshot;
+  for (let n = 0; n < 25; n++) {
+    await NodeTimersPromises.setTimeout(200);
+    snapshot = await tool("chrome_read_share", { code: outlineRequest.code });
+    if (!snapshot.status) break;
+  }
+  NodeAssert.deepEqual(snapshot, {
+    origin: site,
+    title: "Shared fixture",
+    outline: "[h1] Books\n[a] Next\n[label] Search",
+  });
+  console.log("PASS: opt-in outline excludes hidden, editable and input data");
   key("key", "Escape");
   await page.goto("chrome://version/");
   key("key", "alt+shift+y");
