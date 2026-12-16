@@ -1,6 +1,6 @@
 import { assert, describe, it } from "vite-plus/test";
 
-import { getProjectFilePickerMatches } from "./ProjectFilePicker.logic";
+import { getProjectFilePickerMatches, groupMatchRanges } from "./ProjectFilePicker.logic";
 
 function pathsForQuery(entries: Parameters<typeof getProjectFilePickerMatches>[0], query: string) {
   return getProjectFilePickerMatches(entries, query).map(({ name, path }) => ({ name, path }));
@@ -28,5 +28,13 @@ describe("getProjectFilePickerMatches", () => {
       path: "src/TestFlags.tsx",
       pathMatchIndices: [4, 6, 8, 9],
     });
+  });
+
+  it("highlights the file name's match in the path, not letters scattered across folders", () => {
+    const [match] = getProjectFilePickerMatches(
+      [{ kind: "file", path: "benchmarks/NetworkTransferMeasurement.integration.ts" }],
+      "measurement",
+    );
+    assert.deepEqual(groupMatchRanges(match?.pathMatchIndices ?? []), [[26, 37]]);
   });
 });
