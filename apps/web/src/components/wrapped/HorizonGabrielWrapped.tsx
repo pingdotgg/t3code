@@ -189,7 +189,7 @@ const HG_CSS = `
 .hg-root .hg-chrome .hz-transport{pointer-events:auto}
 .hg-root .hg-chrome .hz-tbtn{color:var(--hg-chrome);background:color-mix(in srgb,var(--hg-bg) 86%,var(--hg-chrome));border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
 .hg-root .hg-chrome .hz-tbtn:hover{background:color-mix(in srgb,var(--hg-bg) 76%,var(--hg-chrome))}
-.hg-root .hg-chrome .hz-tbtn:focus-visible{outline-color:var(--hg-chrome)}
+.hg-root .hg-chrome .hz-tbtn:focus,.hg-root .hg-chrome .hz-tbtn:focus-visible{outline:none}
 .hg-root .hg-chrome .hz-ring-svg{inset:0}
 .hg-root .hg-chrome .hz-ver{background:color-mix(in srgb,var(--hg-bg) 84%,var(--hg-chrome));border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
 .hg-root .hg-chrome .hz-ver button{color:var(--hg-dim);font-weight:600}
@@ -1034,49 +1034,6 @@ function FleetBeat({ model, vp, onHold }: BeatProps) {
           {label}
         </div>
       ))}
-
-      <div
-        className="hz-abs hz-fade"
-        style={{
-          left: m,
-          top: hy + rule + 40,
-          display: "flex",
-          alignItems: "center",
-          gap: 10,
-          ...d(1000),
-        }}
-      >
-        <span style={{ width: 20, height: 3, background: "#FFFFFF" }} />
-        <span className="hz-mono">
-          {active === null ? (
-            <>
-              <b>{String(peakThreads).padStart(2, "0")}</b>{" "}
-              {peakThreads === 1 ? "thread" : "threads"}
-            </>
-          ) : (
-            <b>Thread {String(active + 1).padStart(2, "0")}</b>
-          )}
-        </span>
-        {active !== null || peakSubagents > 0 ? (
-          <>
-            <span className="hz-mono">·</span>
-            <span style={{ width: 20, height: 2, background: SKY }} />
-            <span className="hz-mono">
-              {active === null ? (
-                <>
-                  <b>{String(peakSubagents).padStart(2, "0")}</b>{" "}
-                  {peakSubagents === 1 ? "subagent" : "subagents"}
-                </>
-              ) : (
-                <>
-                  <b>{String(groups[active] ?? 0).padStart(2, "0")}</b>{" "}
-                  {groups[active] === 1 ? "subagent" : "subagents"}
-                </>
-              )}
-            </span>
-          </>
-        ) : null}
-      </div>
     </>
   );
 }
@@ -1090,8 +1047,6 @@ function TimeBeat({ model, vp }: BeatProps) {
   const heroInfo = formatHoursHero(model.activeAgentSeconds);
   const soloInfo = deriveSoloShare(model.longestTurnSeconds);
   const stops = Math.max(0, model.interruptedRuns);
-  const dotCount = Math.min(stops, 200);
-  const dotIds = Array.from({ length: dotCount }, (_, idx) => idx);
 
   const rule = portrait ? 4 : 5;
   const rw = Math.round(w - m * 2);
@@ -1104,23 +1059,6 @@ function TimeBeat({ model, vp }: BeatProps) {
   const solo = portrait ? clamp(34, w * 0.095, 50) : clamp(40, Math.min(w * 0.046, h * 0.078), 78);
   const labelSize = portrait ? "clamp(11px, 2.9cqw, 14px)" : "clamp(14px, 1.15cqw, 17px)";
   const copyBottom = top + hero + statement * 1.3 + 14;
-
-  const cols = portrait ? 20 : 25;
-  let gap = portrait ? 4 : w > 1700 ? 9 : 8;
-  const maxMatrixW = portrait ? rw : Math.min(w * 0.34, rw * 0.36);
-  let cell = Math.max(6, Math.floor((maxMatrixW + gap) / cols) - gap);
-  if (portrait && dotCount > 0) {
-    const rows = Math.ceil(dotCount / cols);
-    const matrixTop = Math.round(copyBottom + 20);
-    const soloTop = hy - 46 - solo - 28;
-    const availGridH = Math.max(36, soloTop - matrixTop - big - Math.round(big * 0.24) - 18);
-    const maxCellByH = Math.floor((availGridH + gap) / rows) - gap;
-    if (maxCellByH < cell) {
-      gap = 3;
-      cell = Math.max(5, Math.floor((availGridH + gap) / rows) - gap);
-    }
-  }
-  const matrixW = cols * (cell + gap) - gap;
 
   return (
     <>
@@ -1140,8 +1078,8 @@ function TimeBeat({ model, vp }: BeatProps) {
         className="hz-abs"
         style={
           portrait
-            ? { left: m, top: Math.round(copyBottom + 20), width: matrixW }
-            : { right: m, top: Math.round(top + hero * 0.06), width: matrixW }
+            ? { left: m, top: Math.round(copyBottom + 20) }
+            : { right: m, top: Math.round(top + hero * 0.06) }
         }
       >
         <div style={{ display: "flex", alignItems: "baseline", gap: "0.9em" }}>
@@ -1162,34 +1100,11 @@ function TimeBeat({ model, vp }: BeatProps) {
             <b>Stop pressed</b>
           </span>
         </div>
-        {dotCount > 0 ? (
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: `repeat(${cols}, ${cell}px)`,
-              gap,
-              marginTop: Math.round(big * 0.28),
-            }}
-          >
-            {dotIds.map((dotId) => (
-              <span
-                key={`stop-${dotId}`}
-                className="hz-pop"
-                style={{
-                  width: cell,
-                  height: cell,
-                  borderRadius: Math.max(2, Math.round(cell * 0.18)),
-                  background: CORAL,
-                  ...d(480 + (dotId % cols) * 16 + Math.floor(dotId / cols) * 55),
-                }}
-              />
-            ))}
-          </div>
-        ) : (
+        {stops === 0 ? (
           <div className="hz-mono hz-fade" style={{ marginTop: 12, ...d(520) }}>
             Uninterrupted · let every run finish
           </div>
-        )}
+        ) : null}
       </div>
 
       <div
@@ -1587,13 +1502,14 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
     ? clamp(46, w * 0.135, 76)
     : clamp(64, Math.min(w * 0.118, h * 0.21), 214);
   const runnerPctSize = portrait
-    ? clamp(30, w * 0.085, 46)
-    : clamp(36, Math.min(w * 0.04, h * 0.075), 72);
+    ? clamp(34, w * 0.095, 52)
+    : clamp(48, Math.min(w * 0.058, h * 0.108), 106);
   const runnerNameSize = portrait
-    ? clamp(15, w * 0.042, 20)
-    : clamp(17, Math.min(w * 0.0185, h * 0.034), 30);
-  const ledgerBottom = h - hy + stripH / 2 + (portrait ? 26 : 44);
+    ? clamp(16, w * 0.044, 22)
+    : clamp(20, Math.min(w * 0.023, h * 0.042), 36);
+  const ledgerBottom = h - hy + stripH / 2 + (portrait ? 30 : 54);
   const topAccent = topModel ? graphicModelInk(topModel.provider, 0)[1] : TERRACOTTA;
+  const totalModelsCount = model.horizonModels.length || models.length;
 
   const dir = conduit ? (conduit.x2 >= conduit.x1 ? 1 : -1) : 1;
   const conduitPath = conduit
@@ -1604,43 +1520,56 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
     <>
       <div className="hz-copy">
         {topModel ? (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: portrait ? "column" : "row",
-              justifyContent: "space-between",
-              alignItems: portrait ? "flex-start" : "baseline",
-              gap: portrait ? 4 : 24,
-            }}
-          >
+          <>
             <div
               style={{
-                fontSize: leadSize,
-                fontWeight: 700,
-                letterSpacing: "-0.058em",
-                lineHeight: 0.94,
-                marginLeft: "-0.03em",
-                whiteSpace: "nowrap",
+                display: "flex",
+                flexDirection: portrait ? "column" : "row",
+                justifyContent: "space-between",
+                alignItems: portrait ? "flex-start" : "baseline",
+                gap: portrait ? 4 : 24,
               }}
             >
-              <Mask ms={140}>{topModel.name}</Mask>
+              <div
+                style={{
+                  fontSize: leadSize,
+                  fontWeight: 700,
+                  letterSpacing: "-0.058em",
+                  lineHeight: 0.94,
+                  marginLeft: "-0.03em",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                <Mask ms={140}>{topModel.name}</Mask>
+              </div>
+              <div
+                className="hg-num"
+                style={{
+                  fontSize: leadPct,
+                  fontWeight: 700,
+                  letterSpacing: "-0.055em",
+                  lineHeight: 0.94,
+                  whiteSpace: "nowrap",
+                  color: topAccent,
+                }}
+              >
+                <Mask ms={220}>
+                  <Count to={topModel.pct} ms={300} />%
+                </Mask>
+              </div>
             </div>
-            <div
-              className="hg-num"
-              style={{
-                fontSize: leadPct,
-                fontWeight: 700,
-                letterSpacing: "-0.055em",
-                lineHeight: 0.94,
-                whiteSpace: "nowrap",
-                color: topAccent,
-              }}
-            >
-              <Mask ms={220}>
-                <Count to={topModel.pct} ms={300} />%
-              </Mask>
-            </div>
-          </div>
+            <p className="hz-statement hz-gap hz-fade" style={d(300)}>
+              {totalModelsCount > 1 ? (
+                <>
+                  your #1 model across <b>{totalModelsCount}</b> in your lineup.
+                </>
+              ) : (
+                <>
+                  your #1 model of <b>{model.year}</b>.
+                </>
+              )}
+            </p>
+          </>
         ) : (
           <div>
             <div className="hz-headline">
@@ -2122,6 +2051,7 @@ function Chrome({
           aria-label="Previous"
           tabIndex={tab}
           disabled={index === 0}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => onGo?.(index - 1)}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -2140,6 +2070,7 @@ function Chrome({
           className="hz-tbtn"
           aria-label={isLast ? "Replay" : paused ? "Play" : "Pause"}
           tabIndex={tab}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={onToggle}
         >
           <svg className="hz-ring-svg" viewBox="0 0 48 48" fill="none" aria-hidden="true">
@@ -2194,6 +2125,7 @@ function Chrome({
           aria-label="Next"
           tabIndex={tab}
           disabled={isLast}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => onGo?.(index + 1)}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -2312,13 +2244,17 @@ export function HorizonGabrielWrapped({
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
         goTo(cur.i - 1);
-      } else if (e.key === " ") {
+      } else if (e.key === " " || e.code === "Space") {
         e.preventDefault();
+        e.stopPropagation();
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
         toggle();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => window.removeEventListener("keydown", onKey, { capture: true });
   }, [cur.i, goTo, handleClose, toggle]);
 
   const base = metrics(size.w, size.h);
