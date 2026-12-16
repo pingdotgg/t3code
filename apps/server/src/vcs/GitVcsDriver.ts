@@ -1437,7 +1437,23 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       yield* fileSystem.writeFile(scratch, contents.value);
       const checksum = yield* captureIndexes.checksum(scratch);
       if (checksum === null) return;
-      const args = [...indexConfig, "-c", "core.hooksPath=" + workTree];
+      // Git 2.54 can run configured hooks independently of hooksPath. Only git config
+      // honors GIT_CONFIG, so clear it to see the same settings as read-tree.
+      const hooks = yield* execute({
+        operation: "GitVcsDriver.checkpoints.prepareCheckpoint",
+        cwd,
+        args: ["config", "--name-only", "--get-regexp", "^hook\\."],
+        env: { GIT_CONFIG: undefined },
+        allowNonZeroExit: true,
+      });
+      if (hooks.exitCode !== 1 || hooks.stdout !== "") return;
+      const args = [
+        ...indexConfig,
+        "-c",
+        "core.hooksPath=" + workTree,
+        "-c",
+        "hook.post-index-change.enabled=false",
+      ];
       const env = {
         GIT_INDEX_FILE: scratch,
         GIT_WORK_TREE: workTree,

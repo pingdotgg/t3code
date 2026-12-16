@@ -2,8 +2,10 @@ import { type CheckpointRef } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import type { CheckpointStoreError } from "./Errors.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import type {
   VcsCaptureCheckpointInput,
   VcsCheckpointOps,
@@ -112,6 +114,21 @@ export class CheckpointStore extends Context.Service<
     ) => Effect.Effect<void, CheckpointStoreError>;
   }
 >()("t3/checkpointing/CheckpointStore") {}
+
+export const makePrepareProjectCheckpoint = Effect.gen(function* () {
+  const projects = yield* ProjectService.ProjectService;
+  const vcsRegistry = yield* VcsDriverRegistry.VcsDriverRegistry;
+  return Effect.fn("CheckpointStore.prepareProjectCheckpoint")(
+    function* (cwd: string) {
+      const project = yield* projects.getByWorkspaceRoot(cwd);
+      if (Option.isNone(project)) return;
+      const root = project.value.workspaceRoot;
+      const handle = yield* vcsRegistry.detect({ cwd: root });
+      yield* handle?.driver.checkpoints.prepareCheckpoint?.(root) ?? Effect.void;
+    },
+    (effect) => Effect.ignore(effect),
+  );
+});
 
 /** @public */
 export const make = Effect.gen(function* () {

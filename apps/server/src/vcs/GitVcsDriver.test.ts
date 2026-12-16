@@ -1701,7 +1701,7 @@ it.effect.each(
 const captureRecordingGitCommands = Effect.fn("test.captureRecordingGitCommands")(function* (
   cwd: string,
   checkpointRef: CheckpointRef,
-  prepare: boolean,
+  preparation: "prepared" | "configured hook" | "committed" | "unborn",
 ) {
   const liveProcess = yield* VcsProcess.VcsProcess;
   const commands: Array<string | undefined> = [];
@@ -1715,15 +1715,16 @@ const captureRecordingGitCommands = Effect.fn("test.captureRecordingGitCommands"
       },
     }),
   );
-  if (prepare) {
+  if (preparation === "prepared" || preparation === "configured hook") {
     yield* driver.checkpoints.prepareCheckpoint!(cwd);
+    assert.strictEqual(commands.includes("read-tree"), preparation === "prepared");
     commands.length = 0;
   }
   yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
   return commands;
 });
 
-it.effect.each(["committed", "prepared", "unborn"] as const)(
+it.effect.each(["committed", "prepared", "configured hook", "unborn"] as const)(
   "checkpoint capture reads the repository with one rev-parse (HEAD=%s)",
   (head) =>
     Effect.gen(function* () {
@@ -1743,13 +1744,17 @@ it.effect.each(["committed", "prepared", "unborn"] as const)(
         yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "unstaged\n");
       }
 
-      const commands = yield* captureRecordingGitCommands(cwd, checkpointRef, head === "prepared");
+      if (head === "configured hook") {
+        yield* git(["config", "hook.example.event", "post-index-change"]);
+        yield* git(["config", "hook.example.command", "true"]);
+      }
+      const commands = yield* captureRecordingGitCommands(cwd, checkpointRef, head);
 
       assert.deepStrictEqual(commands, [
         "rev-parse",
         ...(head !== "unborn" ? ["log"] : []),
         "config",
-        ...(head === "committed" ? ["read-tree", "ls-files"] : []),
+        ...(head === "committed" || head === "configured hook" ? ["read-tree", "ls-files"] : []),
         "add",
         "write-tree",
         "commit-tree",

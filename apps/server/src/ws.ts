@@ -152,6 +152,7 @@ import {
 import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
+import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -2252,7 +2253,7 @@ export const layerServerConfigWsRpc = (options: {
   ServerConfigWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const { currentSession, settingsClient, directFileAttachments } = options;
-      const vcsRegistry = yield* VcsDriverRegistry.VcsDriverRegistry;
+      const prepareCheckpoint = yield* CheckpointStore.makePrepareProjectCheckpoint;
       const connectionScope = yield* Effect.scope;
       const keybindings = yield* Keybindings.Keybindings;
       const featureFlags = yield* FeatureFlags.FeatureFlags;
@@ -2277,16 +2278,6 @@ export const layerServerConfigWsRpc = (options: {
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
-      const prepareCheckpoint = Effect.fn("ws.prepareCheckpoint")(
-        function* (cwd: string) {
-          const project = yield* projectService.getByWorkspaceRoot(cwd);
-          if (Option.isNone(project)) return;
-          const root = project.value.workspaceRoot;
-          const handle = yield* vcsRegistry.detect({ cwd: root });
-          yield* handle?.driver.checkpoints.prepareCheckpoint?.(root) ?? Effect.void;
-        },
-        (effect) => Effect.ignore(effect),
-      );
       const withMcpFailures = (
         providers: ReadonlyArray<ServerProvider>,
         failures: Effect.Success<typeof mcpSessions.startupFailures>,
