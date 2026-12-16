@@ -4,6 +4,7 @@ import * as Battery from "expo-battery";
 import { AppState } from "react-native";
 
 import * as MobileStorage from "../persistence/mobile-storage";
+import { makeLowPowerModeSource } from "./low-power-mode";
 
 const activity = BackgroundActivity.makeBackgroundActivity({
   clientKind: "mobile",
@@ -19,25 +20,21 @@ const activity = BackgroundActivity.makeBackgroundActivity({
       return () => subscription.remove();
     },
   },
-  lowPowerMode: {
-    current: () => undefined,
-    onChange: (listener) => {
-      let active = true;
+  lowPowerMode: makeLowPowerModeSource({
+    read: Battery.isLowPowerModeEnabledAsync,
+    onEvent: (listener) => {
       const subscription = Battery.addLowPowerModeListener(({ lowPowerMode }) =>
         listener(lowPowerMode),
       );
-      Battery.isLowPowerModeEnabledAsync().then(
-        (enabled) => {
-          if (active) listener(enabled);
-        },
-        () => {},
-      );
-      return () => {
-        active = false;
-        subscription.remove();
-      };
+      return () => subscription.remove();
     },
-  },
+    onActive: (listener) => {
+      const subscription = AppState.addEventListener("change", (state) => {
+        if (state === "active") listener();
+      });
+      return () => subscription.remove();
+    },
+  }),
 });
 
 export const layerObserver = activity.layerObserver;
