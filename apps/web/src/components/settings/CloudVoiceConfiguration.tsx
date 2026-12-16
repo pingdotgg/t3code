@@ -16,6 +16,7 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   CloudSpeechApiKey,
+  CloudSpeechError,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   CLOUD_SPEECH_LABELS,
   CLOUD_SPEECH_PROVIDER_NAMES,
@@ -373,6 +374,8 @@ export function CloudVoiceConfiguration({
                   <T>Choose Off to stop sharing.</T>
                 ) : AsyncResult.isSuccess(presence) && presence.value && saved === undefined ? (
                   gt`Update the server to enable it.`
+                ) : AsyncResult.isSuccess(presence) && presence.value?.codexProfileUnreadable ? (
+                  new CloudSpeechError({ provider: "codex", reason: "unreadable-key" }).message
                 ) : saved === false ? (
                   <T>
                     Set T3_CODEX_DICTATION_HOME on the server to a Codex directory signed in with

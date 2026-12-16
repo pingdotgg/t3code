@@ -125,7 +125,13 @@ export const requireCloudSpeechKey = (
         : Effect.fail(
             new VoiceTranscriptionError({
               code: "unavailable",
-              message: new CloudSpeechError({ provider, reason: "missing-key" }).message,
+              message: new CloudSpeechError({
+                provider,
+                reason:
+                  provider === "codex" && keys.codexProfileUnreadable
+                    ? "unreadable-key"
+                    : "missing-key",
+              }).message,
             }),
           ),
     ),

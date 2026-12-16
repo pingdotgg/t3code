@@ -145,23 +145,34 @@ const codexTokens = Schema.Struct({
   access_token: Schema.NonEmptyString,
   account_id: Schema.NonEmptyString,
 });
-const decodeCodexLogin = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Union([
-      Schema.Struct({ auth_mode: Schema.Literal("chatgpt"), tokens: codexTokens }),
-      // Older profiles infer ChatGPT only in the absence of other credentials.
-      Schema.Struct({
-        auth_mode: Schema.optionalKey(Schema.Null),
-        OPENAI_API_KEY: Schema.optionalKey(Schema.Null),
-        personal_access_token: Schema.optionalKey(Schema.Null),
-        bedrock_api_key: Schema.optionalKey(Schema.Null),
-        bedrock_access_keys: Schema.optionalKey(Schema.Null),
-        agent_identity: Schema.optionalKey(Schema.Null),
-        tokens: codexTokens,
-      }),
-    ]),
-  ),
+const decodeCodexProfile = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
+const isChatGptProfile = Schema.is(
+  Schema.Union([
+    Schema.Struct({ auth_mode: Schema.Literal("chatgpt") }),
+    // Older profiles infer ChatGPT only in the absence of other credentials.
+    Schema.Struct({
+      auth_mode: Schema.optionalKey(Schema.Null),
+      OPENAI_API_KEY: Schema.optionalKey(Schema.Null),
+      personal_access_token: Schema.optionalKey(Schema.Null),
+      bedrock_api_key: Schema.optionalKey(Schema.Null),
+      bedrock_access_keys: Schema.optionalKey(Schema.Null),
+      agent_identity: Schema.optionalKey(Schema.Null),
+    }),
+  ]),
+);
+const decodeCodexTokens = Schema.decodeUnknownEffect(codexTokens);
+
+class CodexProfileError extends Schema.TaggedError<CodexProfileError>()("CodexProfileError", {
+  stage: Schema.Literals(["config", "read", "decode"]),
+  cause: Schema.Defect(),
+}) {
+  override get message() {
+    return `Codex profile ${this.stage} failed.`;
+  }
+}
+
 const endpoints = {
   codex: { url: "https://chatgpt.com/backend-api/transcribe" },
   openai: { url: "https://api.openai.com/v1/audio/transcriptions", model: "gpt-transcribe" },
@@ -360,12 +371,27 @@ export const layer = Layer.effect(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const codexLogin = Effect.gen(function* () {
-      const home = yield* Config.String("T3_CODEX_DICTATION_HOME").pipe(Config.withDefault(""));
+      const home = yield* Config.String("T3_CODEX_DICTATION_HOME").pipe(
+        Config.withDefault(""),
+        Effect.mapError((cause) => new CodexProfileError({ stage: "config", cause })),
+      );
       if (!path.isAbsolute(home)) return undefined;
-      const file = yield* fs.readFileString(path.join(home, "auth.json"));
-      const { tokens } = yield* decodeCodexLogin(file);
+      const file = yield* fs
+        .readFileString(path.join(home, "auth.json"))
+        .pipe(
+          Effect.catch((cause) =>
+            cause.reason._tag === "NotFound"
+              ? Effect.undefined
+              : Effect.fail(new CodexProfileError({ stage: "read", cause })),
+          ),
+        );
+      if (file === undefined) return undefined;
+      const decodeFailure = (cause: unknown) => new CodexProfileError({ stage: "decode", cause });
+      const profile = yield* decodeCodexProfile(file).pipe(Effect.mapError(decodeFailure));
+      if (!isChatGptProfile(profile)) return undefined;
+      const tokens = yield* decodeCodexTokens(profile.tokens).pipe(Effect.mapError(decodeFailure));
       return { token: Redacted.make(tokens.access_token), account: tokens.account_id };
-    }).pipe(Effect.orElseSucceed(() => undefined));
+    });
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       http
         .execute(request)
@@ -400,8 +426,14 @@ export const layer = Layer.effect(
     );
     const configured = Effect.fn("CloudSpeech.configured")(function* (warm?: CloudSpeechProvider) {
       const { openai, xai, openrouter, elevenlabs } = yield* credentials;
+      const codex = yield* codexLogin.pipe(
+        Effect.match({
+          onFailure: () => ({ codex: false, codexProfileUnreadable: true }),
+          onSuccess: (login) => ({ codex: Boolean(login) }),
+        }),
+      );
       const keys: CloudSpeechKeys = {
-        codex: Boolean(yield* codexLogin),
+        ...codex,
         openai: Boolean(openai),
         xai: Boolean(xai),
         openrouter: Boolean(openrouter),
@@ -882,7 +914,11 @@ export const layer = Layer.effect(
           new CloudSpeechError({ provider, reason: "unavailable", cause });
         let request: HttpClientRequest.HttpClientRequest;
         if (provider === "codex") {
-          const login = yield* codexLogin;
+          const login = yield* codexLogin.pipe(
+            Effect.mapError(
+              (cause) => new CloudSpeechError({ provider, reason: "unreadable-key", cause }),
+            ),
+          );
           if (!login) return yield* new CloudSpeechError({ provider, reason: "missing-key" });
           const form = new FormData();
           form.set("file", file());
