@@ -315,12 +315,7 @@ function modelBlocked({ modelResets }: Account, model: string | undefined) {
   );
 }
 
-function nextJob(account: Account) {
-  // The checkout lease serializes starts. Keep its remaining waiters in parent order here.
-  const waiting = new Set<string>();
-  for (const launch of account.launches.values()) {
-    if (launch.checkout) waiting.add(launch.checkout);
-  }
+function nextJob(account: Account, waiting: ReadonlySet<string>) {
   let selected: { parent: ThreadId; jobs: Set<Job>; job: Job } | undefined;
   let requeued = false;
   for (const [parent, jobs] of account.pending) {
@@ -622,8 +617,11 @@ const make = Effect.gen(function* () {
     // escape time, but still counts against its own account until acceptance.
     let occupied = 0;
     const starting = new Map<Account, number>();
+    // Checkout leases are shared even when a login change moves jobs to another account.
+    const waiting = new Set<string>();
     for (const account of accounts.values()) {
       for (const [id, launch] of account.launches) {
+        if (launch.checkout) waiting.add(launch.checkout);
         const { launchedAt, acceptedAt } = launch;
         const until = (acceptedAt ?? launchedAt) + OBSERVATION_MS;
         if (until > now) deadline = Math.min(deadline, until);
@@ -687,7 +685,7 @@ const make = Effect.gen(function* () {
           continue;
         }
       }
-      const selected = nextJob(account);
+      const selected = nextJob(account, waiting);
       if (!selected) continue;
       const { parent, jobs, job } = selected;
       const local = starting.get(account) ?? 0;
@@ -702,6 +700,7 @@ const make = Effect.gen(function* () {
       accounts.set(key, account);
       occupied++;
       starting.set(account, local + 1);
+      if (job.checkout) waiting.add(job.checkout);
       launches.set(job.attemptId, { launchedAt: now, phase: "granted", checkout: job.checkout });
       deadline = Math.min(deadline, now + OBSERVATION_MS);
       yield* Deferred.succeed(job.ready, undefined);
