@@ -60,13 +60,16 @@ export function BotShadeSheet({ target }: { readonly target: BotTarget }) {
             open={open}
             onOpenChange={(nextOpen, eventDetails) => {
               if (nextOpen) return;
-              // Base UI's dismiss handler fires on held Esc repeats, and on an Esc the composer
-              // already used to close its own menu.
-              if (
-                eventDetails.reason === "escape-key" &&
-                (eventDetails.event.repeat || eventDetails.event.defaultPrevented)
-              ) {
-                return eventDetails.cancel();
+              // Base UI's dismiss handler fires on held Esc repeats, and on an Esc a control
+              // already used. ProseMirror cancels every Esc in the editor, so there the composer
+              // stops the propagation of an Esc it used, and a cancelled one is still the shade's.
+              if (eventDetails.reason === "escape-key") {
+                const { event } = eventDetails;
+                const inEditor =
+                  event.target instanceof Element && event.target.closest(".ProseMirror");
+                if (event.repeat || (event.defaultPrevented && !inEditor)) {
+                  return eventDetails.cancel();
+                }
               }
               closeBotShade();
             }}

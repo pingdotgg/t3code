@@ -73,11 +73,22 @@ export function toggleBotShade(router: AnyRouter): boolean {
   return true;
 }
 
-/** Going to another page closes the shade, so it never covers the page the user went to. */
-export function startBotShadeRouteTracking(router: AnyRouter): () => void {
-  return router.subscribe("onBeforeLoad", ({ pathChanged }) => {
+/**
+ * Going to another page closes the shade, so it never covers the page the user went to. Losing
+ * the last bot closes it too, so an open shade always has a bot and the page behind never stays
+ * inert under a shade that is not there.
+ */
+export function startBotShadeTracking(router: AnyRouter): () => void {
+  const stopRoute = router.subscribe("onBeforeLoad", ({ pathChanged }) => {
     if (pathChanged) closeBotShade();
   });
+  const stopTarget = appAtomRegistry.subscribe(botTargetAtom, (target) => {
+    if (target === null) closeBotShade();
+  });
+  return () => {
+    stopRoute();
+    stopTarget();
+  };
 }
 
 /** Creates the bot thread, empty, the first time its shade opens; an attempt under way is kept. */

@@ -246,7 +246,8 @@ function registerThreadUndoCommands(
     {},
     {
       capture: true,
-      when: threadSidebarShown,
+      // The bot shade owns the keyboard while open, so its composer keeps its own undo.
+      when: () => threadSidebarShown() && !isBotShadeOpen(),
       onKeyDown: (event) => {
         // Cancel a held key's repeats so they cannot fall through to the
         // editor's own undo, even after the last notice is gone.
