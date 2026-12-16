@@ -345,6 +345,8 @@ export function ChoiceMenu<M>(
     readonly iconOnly?: boolean | undefined;
     /** apps/web's unoutlined compact menu: a quiet button with the picked option and a chevron. */
     readonly plain?: boolean | undefined;
+    /** apps/web's `small` outlined menu, as a panel heading's. */
+    readonly small?: boolean | undefined;
     readonly value: string;
     readonly options: ReadonlyArray<FilterOption>;
     readonly onOpen: M;
@@ -381,7 +383,14 @@ export function ChoiceMenu<M>(
           disabled: input.iconOnly !== true,
           control: Button(h, {
             variant: input.plain === true ? "ghost-muted" : "outline",
-            size: input.plain === true ? "sm" : input.iconOnly === true ? "icon" : "default",
+            size:
+              input.plain === true
+                ? "sm"
+                : input.iconOnly === true
+                  ? "icon"
+                  : input.small === true
+                    ? "xs"
+                    : "default",
             element: menu.trigger({ element: h.button }),
           })
             .class("min-w-0")

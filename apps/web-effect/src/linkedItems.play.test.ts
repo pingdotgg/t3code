@@ -2,7 +2,7 @@ import { ProjectId, ThreadId } from "@t3tools/contracts";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -98,4 +98,73 @@ it.effect("opens the branch's pull request and its linked items in the panel", (
       .expect(Locator.inside(Locator.tag("h2"), Locator.text("pingdotgg/t3code")))
       .toExist();
   }).pipe(Effect.provide(testLayer)),
+);
+
+const unchained = (number: number, linkedAt: string) => ({
+  ...link,
+  number,
+  url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+  source: "agent" as const,
+  linkedAt,
+});
+
+it.effect("sorts the thread's linked pull requests by number, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedDiffView, {
+      cwd: "/repo/codething-mvp",
+      files: [],
+      theme: "dark" as const,
+      threadId,
+      environmentId: memoryEnvironmentId,
+      turnCount: 0,
+    });
+    yield* play.click(HtmlLocator.role("button", { name: "Add panel surface" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: /^Linked items/ }));
+    const order = () =>
+      Locator.all(play.root.container, Locator.attr("data-linked-pull-request")).map(
+        (row) => row.attrs?.["data-linked-pull-request"],
+      );
+    yield* play.expect(HtmlLocator.role("button", { name: "Actions for #150" })).toExist();
+    assert.deepStrictEqual(order(), [
+      "github.com:pingdotgg/t3code#150",
+      "github.com:pingdotgg/t3code#120",
+      "github.com:pingdotgg/t3code#142",
+    ]);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Sort pull requests: Recently updated" }));
+    yield* play.click(HtmlLocator.role("menuitemradio", { name: "Number" }));
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Sort pull requests: Number" }))
+      .toExist();
+    assert.deepStrictEqual(order(), [
+      "github.com:pingdotgg/t3code#120",
+      "github.com:pingdotgg/t3code#142",
+      "github.com:pingdotgg/t3code#150",
+    ]);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/" },
+        Layer.mergeAll(
+          ThreadApiFixtures.makeMemory({
+            relations: {
+              [threadId]: {
+                projectId: ProjectId.make("proj-1"),
+                current: unchained(150, "2026-11-03T00:00:00.000Z"),
+                others: [
+                  unchained(120, "2026-11-02T00:00:00.000Z"),
+                  unchained(142, "2026-11-01T00:00:00.000Z"),
+                ],
+                lineage: [],
+                runningCount: 0,
+                issues: [],
+              },
+            },
+          }),
+          Confirmations.layer,
+          ImageLightbox.layer,
+        ),
+      ),
+    ),
+  ),
 );

@@ -1,6 +1,12 @@
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, UiAtom, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { planThreadPullRequestMutation } from "@t3tools/client-runtime/thread-pull-request-compatibility";
+import {
+  LINKED_PULL_REQUEST_SORTS,
+  pullRequestListLines,
+  resolveThreadPullRequestChains,
+  sortPullRequestListLines,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import {
   CommandId,
   EnvironmentId,
@@ -16,7 +22,16 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ArrowUpRight, Link, Link2, MoreHorizontal, Plus, Unlink2 } from "lucide";
+import {
+  ArrowDownUp,
+  ArrowUpRight,
+  Hash,
+  Link,
+  Link2,
+  MoreHorizontal,
+  Plus,
+  Unlink2,
+} from "lucide";
 import { msg, plural, part } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M } from "gt-i18n";
@@ -27,7 +42,9 @@ import * as ServerConfig from "../../services/ServerConfig.ts";
 import * as T3Rpc from "../../services/T3Rpc.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import { Button, ContextMenu, LucideIcon, Menu } from "../../ui/index.ts";
-import { OpenExternal } from "../pullRequest/listShared.ts";
+import { ChoiceMenu, OpenExternal } from "../pullRequest/listShared.ts";
+import { SORT_OPTIONS } from "../pullRequest/listSort.ts";
+import { storedAtom } from "../../lib/storage.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import {
@@ -50,11 +67,34 @@ export type LinkedItemsPanelProps = typeof LinkedItemsPanelProps.Type;
 const LinkedItemsPanelModel = Schema.Struct({
   /** The row whose actions menu is open, by its key; `context` opened at the pointer. */
   menu: Schema.NullOr(Schema.Struct({ key: Schema.String, context: Schema.Boolean })),
+  sortMenuOpen: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
 });
 
+const LinkedSort = Schema.Literals(LINKED_PULL_REQUEST_SORTS);
+
+/** apps/web's sort for a thread's linked pull requests, under its localStorage key. */
+export const StoredLinkedPullRequestsSort = UiAtom.share(
+  storedAtom("t3code.linkedPullRequestsSort", LinkedSort, (): typeof LinkedSort.Type => "updated"),
+  { name: "StoredLinkedPullRequestsSort", schema: LinkedSort },
+);
+
+const [readySort, blockedSort, updatedSort] = SORT_OPTIONS;
+const LINKED_SORT_OPTIONS = [
+  readySort,
+  blockedSort,
+  updatedSort,
+  {
+    value: "number",
+    label: msg({ context: "sort order, by pull request number" })`Number`,
+    icon: Hash,
+  },
+] as const;
+
 const LinkedItemsPanelMessage = UiSchema.TaggedEnum({
   RequestedMenu: { key: Schema.String, context: Schema.Boolean },
+  ToggledSortMenu: { open: Schema.Boolean },
+  PickedSort: { sort: Schema.String },
   RightClickedRow: { key: Schema.String, x: Schema.Number, y: Schema.Number },
   DismissedMenu: {},
   PickedAction: { key: Schema.String, action: Schema.String },
@@ -176,11 +216,17 @@ export const LinkedItemsPanelNoDeps = Html.component({
   model: LinkedItemsPanelModel,
   message: LinkedItemsPanelMessage,
   events: LinkedItemsPanelEvents,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, sort: StoredLinkedPullRequestsSort },
 }).make({
-  init: () => ({ menu: null, error: null }),
+  init: () => ({ menu: null, sortMenuOpen: false, error: null }),
   update: {
     RequestedMenu: ($, { key, context }) => $.evolve({ menu: { key, context } }),
+    ToggledSortMenu: ($, { open }) => $.evolve({ sortMenuOpen: open }),
+    PickedSort: ($, { sort }) => {
+      const closed = $.evolve({ sortMenuOpen: false });
+      const picked = LINKED_PULL_REQUEST_SORTS.find((value) => value === sort);
+      return picked === undefined ? closed : closed.run(StoredLinkedPullRequestsSort.set(picked));
+    },
     RightClickedRow: ($, { key, x, y }) => {
       const link = $.props.links.find((entry) => linkKey(entry) === key);
       if (link === undefined) return $;
@@ -254,7 +300,14 @@ export const LinkedItemsPanelNoDeps = Html.component({
   },
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
-    const { links, issues } = h.props;
+    const { issues } = h.props;
+    const sort = h.reads.sort;
+    const chains = resolveThreadPullRequestChains(h.props.links);
+    // "Recently updated" keeps the thread's order, the branch's pull request first.
+    const links =
+      sort === "updated"
+        ? h.props.links
+        : sortPullRequestListLines(pullRequestListLines(chains), sort).map((line) => line.link);
     const showRepository =
       new Set(links.map((link) => `${link.host.toLowerCase()}/${link.repository}`)).size > 1;
     const linkButton = (variant: "outline" | "ghost") =>
@@ -339,6 +392,7 @@ export const LinkedItemsPanelNoDeps = Html.component({
             h.button
               .attr("type", "button")
               .class("flex min-w-0 flex-1 flex-col text-left")
+              .attr("data-workspace-focus-default", issues.length === 0 ? "" : undefined)
               .on("click", () => LinkedItemsPanelMessage.PressedRow({ key }))
               .children(
                 h.span.class("flex min-w-0 items-center gap-1.5").children(
@@ -440,6 +494,29 @@ export const LinkedItemsPanelNoDeps = Html.component({
             .attr("title", sharedRepository)
             .class("min-w-0 truncate font-mono font-normal")
             .children(sharedRepository);
+    const sortMenu =
+      chains.length > 1
+        ? h.div.class("shrink-0").children(
+            ChoiceMenu(h, {
+              key: "linked-sort",
+              open: model.sortMenuOpen,
+              label: m(msg("Sort pull requests")),
+              triggerIcon: ArrowDownUp,
+              triggerLabel: m(msg({ context: "verb, sort a list" })`Sort`),
+              small: true,
+              value: sort,
+              options: LINKED_SORT_OPTIONS.map((option) => ({
+                value: option.value,
+                label: m(option.label),
+                icon: option.icon,
+              })),
+              onOpen: LinkedItemsPanelMessage.ToggledSortMenu({ open: true }),
+              onClose: LinkedItemsPanelMessage.ToggledSortMenu({ open: false }),
+              onPick: (value) => LinkedItemsPanelMessage.PickedSort({ sort: value }),
+              m,
+            }),
+          )
+        : null;
     const openCount = links.filter(
       (link) => link.snapshot === null || link.snapshot.state === "open",
     ).length;
@@ -478,18 +555,36 @@ export const LinkedItemsPanelNoDeps = Html.component({
               )
           : null,
         issues.length > 0 && links.length > 0
-          ? h.h2
+          ? h.div
               .class(
-                "mt-2 flex min-w-0 items-baseline justify-between gap-3 border-t border-border/60 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground",
+                "mt-2 flex min-w-0 items-center gap-2 border-t border-border/60 pr-1 pb-1 pl-3",
+                sortMenu === null ? "pt-2" : "pt-1",
               )
               .children(
-                h.span.class("shrink-0").children(m(msg("Pull requests"))),
-                sharedRepositoryLabel,
+                h.h2
+                  .class(
+                    "flex min-w-0 flex-1 items-baseline justify-between gap-3 text-xs font-medium text-muted-foreground",
+                  )
+                  .children(
+                    h.span.class("shrink-0").children(m(msg("Pull requests"))),
+                    sharedRepositoryLabel,
+                  ),
+                sortMenu,
               )
-          : sharedRepositoryLabel !== null
-            ? h.h2
-                .class("flex min-w-0 px-2 pt-0.5 pb-1 text-xs text-muted-foreground")
-                .children(sharedRepositoryLabel)
+          : sharedRepositoryLabel !== null || sortMenu !== null
+            ? h.div
+                .class(
+                  "flex min-w-0 items-center justify-end gap-2 pr-1 pl-2",
+                  sortMenu === null ? "pt-0.5 pb-1" : "pb-0.5",
+                )
+                .children(
+                  sharedRepositoryLabel === null
+                    ? null
+                    : h.h2
+                        .class("flex min-w-0 flex-1 text-xs text-muted-foreground")
+                        .children(sharedRepositoryLabel),
+                  sortMenu,
+                )
             : null,
         links.map((link) => h.div.key(linkKey(link)).children(row(link))),
       ),
