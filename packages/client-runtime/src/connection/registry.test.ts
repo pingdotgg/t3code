@@ -208,9 +208,11 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
   const storedDisabled = yield* Ref.make<ReadonlySet<EnvironmentId>>(
     new Set(options?.initialDisabled ?? []),
   );
+  const storedLastConnectedRoutes = yield* Ref.make<ReadonlyMap<EnvironmentId, string>>(new Map());
   const targetStore = Persistence.ConnectionTargetStore.of({
     list: Ref.get(storedTargets),
     listDisabled: Ref.get(storedDisabled).pipe(Effect.map((ids) => [...ids])),
+    listLastConnectedRoutes: Ref.get(storedLastConnectedRoutes),
   });
   const registrationStore = Persistence.ConnectionRegistrationStore.of({
     register: (registration, routes) =>
@@ -275,6 +277,16 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
           next.delete(environmentId);
         } else {
           next.add(environmentId);
+        }
+        return next;
+      }),
+    setLastConnectedRoute: (environmentId, routeId) =>
+      Ref.update(storedLastConnectedRoutes, (current) => {
+        const next = new Map(current);
+        if (routeId === null) {
+          next.delete(environmentId);
+        } else {
+          next.set(environmentId, routeId);
         }
         return next;
       }),
