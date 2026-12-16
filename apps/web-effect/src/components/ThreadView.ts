@@ -50,6 +50,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   EnvironmentId,
   ProviderApprovalDecision,
   type ResolvedKeybindingsConfig,
@@ -503,6 +504,8 @@ export const ThreadViewModel = Schema.Struct({
   confirmingArchive: ConfirmDialog.State(Schema.Null),
   /** Whether this session may change threads; null until the host answers. */
   operateGranted: Schema.NullOr(Schema.Boolean),
+  /** Whether this session may change the environment's settings, as remembering an approval does. */
+  settingsWriteGranted: Schema.Boolean,
   /** A side chat asked from a selection is starting; another waits for it, as apps/web's. */
   sideChatStarting: Schema.Boolean,
   /** What the thread's composer and right panel publish of apps/web's getShortcutContext. */
@@ -2284,6 +2287,7 @@ const ThreadViewBase = Html.component({
         confirmingDelete: null,
         confirmingArchive: null,
         operateGranted: null,
+        settingsWriteGranted: false,
         shortcutContext: {},
         findOpen: false,
         findAnnouncement: "",
@@ -3552,6 +3556,7 @@ const ThreadViewBase = Html.component({
       PressedScrollToBottom: ($) =>
         $.evolve({ scrollRequest: scrollToEnd, followRelease: "following", anchor: null }),
       ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
+      ReceivedSettingsWriteAccess: ($, { granted }) => $.evolve({ settingsWriteGranted: granted }),
       ReceivedOperateAccess: ($, { granted }) => {
         const step = $.evolve({ operateGranted: granted });
         // apps/web ChatHeader: losing the scope ends a rename.
@@ -3777,6 +3782,17 @@ const ThreadViewBase = Html.component({
                 environmentId,
                 AuthOrchestrationOperateScope,
               ).pipe(Effect.map((granted) => ThreadViewMessage.ReceivedOperateAccess({ granted }))),
+            ).pipe(Stream.catchCause(() => Stream.empty)),
+          ),
+        onScreen &&
+          Subscription.make("settings-write-access", props.environmentId, (environmentId) =>
+            Stream.fromEffect(
+              Environments.sessionGrantsScopeOnceConnected(
+                environmentId,
+                AuthSettingsWriteScope,
+              ).pipe(
+                Effect.map((granted) => ThreadViewMessage.ReceivedSettingsWriteAccess({ granted })),
+              ),
             ).pipe(Stream.catchCause(() => Stream.empty)),
           ),
         onScreen &&
@@ -4592,6 +4608,7 @@ const ThreadViewBase = Html.component({
                                               busy: busy || isWorking,
                                               findQuery: model.findOpen ? model.findQuery : "",
                                               readOnly: false,
+                                              canRememberApproval: model.settingsWriteGranted,
                                               guestShareId: null,
                                               hasEarlier: snapshot.meta.hasEarlier,
                                               loadingEarlier: snapshot.meta.loadingEarlier,

@@ -578,6 +578,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
           decision: Schema.String,
           label: Schema.String,
           warning: Schema.NullOr(Schema.String),
+          /** The choice remembers itself for the thread's project, a settings write. */
+          scope: Schema.optional(Schema.Literal("project")),
         }),
       ),
     ),
@@ -3164,6 +3166,7 @@ export function projectThreadSnapshot(
                   decision: option.decision,
                   label: option.label,
                   warning: option.warning ?? null,
+                  ...(option.scope === undefined ? {} : { scope: option.scope }),
                 })) ?? null,
               live,
               fullAccessOverride: item.fullAccessOverride ?? null,

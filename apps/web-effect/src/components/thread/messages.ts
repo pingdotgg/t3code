@@ -401,6 +401,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   FailedRename: { message: Schema.String },
   /** Whether this session may change threads on the thread's environment (the operate scope). */
   ReceivedOperateAccess: { granted: Schema.Boolean },
+  /** Whether this session may change the environment's settings (the settings-write scope). */
+  ReceivedSettingsWriteAccess: { granted: Schema.Boolean },
   ChangedShortcutContext: { values: Schema.Record(Schema.String, Schema.Boolean) },
   ConfirmedArchiveThread: {},
   CancelledArchiveThread: {},

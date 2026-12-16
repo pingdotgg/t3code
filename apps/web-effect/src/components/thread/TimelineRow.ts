@@ -115,6 +115,7 @@ import {
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
+  PROJECT_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
@@ -278,6 +279,8 @@ export const TimelineRowProps = Schema.Struct({
   findQuery: Schema.String,
   /** A viewer that cannot act on the thread: every control that would reach it is left out. */
   readOnly: Schema.Boolean,
+  /** The session may change the environment's settings, so an approval can be remembered. */
+  canRememberApproval: Schema.optional(Schema.Boolean),
   /** Set on the guest page: files and published pages load through that share's guest routes. */
   guestShareId: Schema.NullOr(GuestShareId),
   timestampFormat: TimestampFormat,
@@ -3384,15 +3387,24 @@ function renderApproval(
   const canAnswer = row.live && !props.readOnly;
   const options = (
     row.options ??
-    DEFAULT_APPROVAL_OPTIONS.map((option) => ({ ...option, label: m(option.label), warning: null }))
+    DEFAULT_APPROVAL_OPTIONS.map((option) => ({
+      ...option,
+      label: m(option.label),
+      warning: null,
+      scope: undefined,
+    }))
   ).flatMap((option) =>
     isApprovalDecision(option.decision) ? [{ ...option, decision: option.decision }] : [],
   );
   const primary = options.filter(
     (option) => option.decision === "decline" || option.decision === "accept",
   );
-  const more = options.filter(
-    (option) => option.decision !== "decline" && option.decision !== "accept",
+  const more = options.flatMap((option) =>
+    option.decision === "decline" ||
+    option.decision === "accept" ||
+    (option.scope === "project" && props.canRememberApproval !== true)
+      ? []
+      : [option.scope === "project" ? { ...option, label: m(PROJECT_APPROVAL_LABEL) } : option],
   );
   const decide = (decision: typeof ApprovalDecision.Type) =>
     TimelineRowMessage.PressedApproval({ requestId: row.requestId, decision });

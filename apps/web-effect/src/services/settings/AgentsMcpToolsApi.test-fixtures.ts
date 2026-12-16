@@ -84,6 +84,7 @@ export const makeMemory = Effect.fn("AgentsMcpToolsApiFixtures.makeMemory")(func
     removeProjectMcpServer: () => Effect.void,
     setAgentMcpServerOff: () => Effect.void,
     turnAgentMcpServerOn: () => Effect.void,
+    revokeToolApprovals: () => Effect.void,
   };
   return api;
 });

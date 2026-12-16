@@ -7,6 +7,8 @@ import type { M } from "gt-i18n";
 import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+  CodexMcpToolApproval,
+  codexMcpToolApprovalKey,
   McpServerConfig,
   mcpServerTransportSummary,
   suggestMcpServerName,
@@ -18,6 +20,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { alwaysAllowedCount, T3_TOOLS_TITLE } from "@t3tools/client-runtime/state/shared-settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -69,6 +72,7 @@ import {
   type McpVariableDraft,
 } from "./mcpServerForm.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { FoldedCard } from "./DataUi.ts";
 import {
   formatAgentSourcesCompact,
   formatAgentSourcesDetail,
@@ -177,6 +181,9 @@ const ToolsSettingsMessage = UiSchema.TaggedEnum({
   OpenedAgentFilter: {},
   ClosedAgentFilter: {},
   PickedAgentFilter: { value: Schema.String },
+  ToggledToolApprovals: {},
+  PressedRevokeToolApprovals: { approvals: Schema.Array(CodexMcpToolApproval) },
+  FailedRevokeToolApprovals: { message: Schema.String },
 });
 type Msg = typeof ToolsSettingsMessage.Type;
 type H = Html.H<Msg>;
@@ -245,6 +252,23 @@ class TurnOnAgentServer extends Command.Service<TurnOnAgentServer>()(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
       return ({ name }) => api.turnAgentMcpServerOn(name);
+    }),
+  );
+}
+
+class RevokeToolApprovals extends Command.Service<RevokeToolApprovals>()(
+  "settings/ToolsSettings/RevokeToolApprovals",
+  {
+    args: { approvals: Schema.Array(CodexMcpToolApproval) },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ approvals }) => api.revokeToolApprovals(approvals);
     }),
   );
 }
@@ -1189,6 +1213,7 @@ export const ToolsSettings = Html.component({
     ),
     agentFilter: Schema.String,
     agentFilterOpen: Schema.Boolean,
+    toolApprovalsOpen: Schema.Boolean,
   }),
   message: ToolsSettingsMessage,
   queries: {
@@ -1256,6 +1281,7 @@ export const ToolsSettings = Html.component({
       removing: null,
       agentFilter: ALL_AGENTS,
       agentFilterOpen: false,
+      toolApprovalsOpen: false,
     }),
     update: {
       PressedAddServer: ($) =>
@@ -1475,6 +1501,18 @@ export const ToolsSettings = Html.component({
             : toast(m(msg`Couldn't sign out of ${{ server }}`), "error", error),
         );
       },
+      ToggledToolApprovals: ($) => $.evolve({ toolApprovalsOpen: (open) => !open }),
+      PressedRevokeToolApprovals: ($, { approvals }) =>
+        $.run(
+          RevokeToolApprovals.make({ approvals }).pipe(
+            Command.match({
+              onSuccess: () => Component.noop,
+              onFailure: (error) =>
+                ToolsSettingsMessage.FailedRevokeToolApprovals({ message: errorText(error) }),
+            }),
+          ),
+        ),
+      FailedRevokeToolApprovals: ($, { message }) => $.send(Toast.Owner, toast(message, "error")),
       PressedRecheck: ($) => $.run(Recheck.make({})),
       PressedRetryAgents: ($) => $.run(RereadAgents.make({})),
       PressedTurnOnAgentServer: ($, { server }) =>
@@ -1865,6 +1903,63 @@ export const ToolsSettings = Html.component({
           }),
         });
       });
+      // apps/web's T3 Code tools: "Always allow in this project" answers, under the scope's projects.
+      const toolApprovals =
+        config?.settings.codexMcpToolApprovals.filter(
+          ({ projectId }) => !projectScoped || scopeMembers.includes(projectId),
+        ) ?? [];
+      const toolApprovalsSection =
+        toolApprovals.length > 0 &&
+        FoldedCard(h, {
+          id: "remembered-tool-approvals",
+          title: m(T3_TOOLS_TITLE),
+          summary: m(alwaysAllowedCount(toolApprovals.length)),
+          open: model.toolApprovalsOpen,
+          onToggle: ToolsSettingsMessage.ToggledToolApprovals(),
+          children: [
+            ...toolApprovals.map((approval) => {
+              const provider =
+                config?.settings.providerInstances[approval.instanceId]?.displayName ??
+                (approval.instanceId === "codex" ? "Codex" : approval.instanceId);
+              const detail = [
+                checkoutOf(approval.projectId)?.label ?? approval.projectId,
+                provider,
+              ].join(" · ");
+              return h.div.key(codexMcpToolApprovalKey(approval)).children(
+                Settings.Row(h, {
+                  title: approval.tool,
+                  description: detail,
+                  control: Button(h, {
+                    size: "sm",
+                    variant: "outline",
+                    disabled: !canWriteSettings,
+                    onPress: ToolsSettingsMessage.PressedRevokeToolApprovals({
+                      approvals: [approval],
+                    }),
+                  })
+                    .attr(
+                      "aria-label",
+                      `${m(msg`Revoke approval for ${{ tool: approval.tool }}`)} · ${detail}`,
+                    )
+                    .children(m(msg("Revoke"))),
+                }),
+              );
+            }),
+            h.div
+              .key("reset-all")
+              .class("flex justify-end px-3 py-2 sm:px-4")
+              .children(
+                Button(h, {
+                  size: "sm",
+                  variant: "ghost",
+                  disabled: !canWriteSettings,
+                  onPress: ToolsSettingsMessage.PressedRevokeToolApprovals({
+                    approvals: toolApprovals,
+                  }),
+                }).children(m(msg("Reset all"))),
+              ),
+          ],
+        });
       return Settings.Page(h).children(
         failures.length > 0 &&
           Settings.Section(h, {
@@ -2036,6 +2131,7 @@ export const ToolsSettings = Html.component({
               m,
             )
           : null,
+        toolApprovalsSection,
         model.form === null || !canEdit ? null : FormDialog(h, model.form, configs, m),
         model.signIn === null ? null : SignInDialog(h, model.signIn, m),
         model.removing === null
@@ -2058,6 +2154,7 @@ export const ToolsSettings = Html.component({
       StartSignIn.layer,
       CompleteSignIn.layer,
       CheckSignInNext.layer,
+      RevokeToolApprovals.layer,
       LiveServerConfig.layer,
     ]),
   );

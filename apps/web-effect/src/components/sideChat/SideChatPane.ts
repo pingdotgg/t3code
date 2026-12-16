@@ -1,6 +1,7 @@
 import {
   AssistantCitation,
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   EnvironmentId,
   ProviderApprovalDecision,
   type ServerConfig,
@@ -150,6 +151,8 @@ const SideChatPaneModel = Schema.Struct({
   fileDragActive: Schema.Boolean,
   /** Whether this session may change threads; null until the host answers. */
   operateGranted: Schema.NullOr(Schema.Boolean),
+  /** Whether this session may change the environment's settings, as remembering an approval does. */
+  settingsWriteGranted: Schema.Boolean,
   /** What the side chat's composer publishes of apps/web's getShortcutContext. */
   shortcutContext: ShortcutValues,
   /** As ThreadView's queue: the message loaded into the composer, and whether all are listed. */
@@ -210,6 +213,7 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   SucceededDelete: {},
   FailedDelete: { message: Schema.String },
   ReceivedOperateAccess: { granted: Schema.Boolean },
+  ReceivedSettingsWriteAccess: { granted: Schema.Boolean },
   ChangedShortcutContext: { values: ShortcutValues },
   PressedCancelQueued: { runId: RunId },
   /** apps/web QueuedRunsControl's Move up and Move down; `expand` shows the folded rest. */
@@ -574,6 +578,7 @@ const SideChatPaneBase = Html.component({
     confirmingDelete: null,
     fileDragActive: false,
     operateGranted: null,
+    settingsWriteGranted: false,
     shortcutContext: {},
     editingQueuedRunId: null,
     showAllQueued: false,
@@ -710,6 +715,7 @@ const SideChatPaneBase = Html.component({
       );
     },
     ReceivedOperateAccess: ($, { granted }) => $.evolve({ operateGranted: granted }),
+    ReceivedSettingsWriteAccess: ($, { granted }) => $.evolve({ settingsWriteGranted: granted }),
     ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
     PressedCancelQueued: ($, { runId }) =>
       $.run(
@@ -957,6 +963,13 @@ const SideChatPaneBase = Html.component({
           environmentId,
           AuthOrchestrationOperateScope,
         ).pipe(Effect.map((granted) => SideChatPaneMessage.ReceivedOperateAccess({ granted }))),
+      ).pipe(Stream.catchCause(() => Stream.empty)),
+    ),
+    Subscription.make("settings-write-access", props.environmentId, (environmentId) =>
+      Stream.fromEffect(
+        Environments.sessionGrantsScopeOnceConnected(environmentId, AuthSettingsWriteScope).pipe(
+          Effect.map((granted) => SideChatPaneMessage.ReceivedSettingsWriteAccess({ granted })),
+        ),
       ).pipe(Stream.catchCause(() => Stream.empty)),
     ),
   ],
@@ -1275,6 +1288,7 @@ const SideChatPaneBase = Html.component({
                             busy: isRunning || isWorking,
                             findQuery: model.findOpen ? model.findQuery : "",
                             readOnly: false,
+                            canRememberApproval: model.settingsWriteGranted,
                             guestShareId: null,
                             hasEarlier: snapshot.meta.hasEarlier,
                             loadingEarlier: snapshot.meta.loadingEarlier,

@@ -9,6 +9,8 @@ import {
 import { describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Component } from "effect/ui";
+// oxlint-disable-next-line no-restricted-imports -- a scene stands in for the approval menu's kit child
+import { Menu, MenuEvents } from "effect/ui/kit";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
@@ -215,6 +217,37 @@ describe("TimelineRow", () => {
           // "Always allow this session" waits behind the "More" menu, as apps/web's.
           .expect(HtmlLocator.role("button", { name: "Always allow this session" }))
           .toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "offers to remember a project approval only with the settings grant, as apps/web (#56425)",
+    () =>
+      Effect.gen(function* () {
+        const remembered = ThreadRow.ApprovalRequest({
+          ...approval,
+          options: [
+            { decision: "decline", label: "Decline", warning: null },
+            { decision: "accept", label: "Approve", warning: null },
+            { decision: "acceptAlways", label: "Always allow", warning: null, scope: "project" },
+          ],
+        });
+        const projectOption = HtmlLocator.role("menuitem", {
+          name: "Always allow in this project",
+        });
+        const open = MenuEvents.RequestedOpen({ triggerId: null, reason: "trigger-press" });
+        const denied = yield* HtmlScene.make(TimelineRow, { ...base, row: remembered });
+        denied.expect(HtmlLocator.role("button", { name: "More approval options" })).toBeAbsent();
+        const s = yield* HtmlScene.make(TimelineRow, {
+          ...base,
+          row: remembered,
+          canRememberApproval: true,
+        });
+        s.childEmit(Menu, "more-approval-options", open)
+          .expect(projectOption)
+          .toExist()
+          .childEmit(Menu, "more-approval-options", MenuEvents.Picked({ value: "acceptAlways" }))
+          .emitted(TimelineRowEvents.DecidedApproval({ requestId, decision: "acceptAlways" }));
       }),
   );
 

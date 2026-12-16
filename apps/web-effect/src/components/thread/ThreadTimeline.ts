@@ -44,6 +44,8 @@ export const ThreadTimelineProps = Schema.Struct({
   busy: Schema.Boolean,
   findQuery: Schema.String,
   readOnly: Schema.Boolean,
+  /** The session may change the environment's settings: approval rows offer to remember. */
+  canRememberApproval: Schema.optional(Schema.Boolean),
   guestShareId: Schema.NullOr(GuestShareId),
   hasEarlier: Schema.Boolean,
   loadingEarlier: Schema.Boolean,
@@ -425,6 +427,10 @@ function row(
       // Only a row the query hits gets it, so typing re-renders those rows alone.
       findQuery: hits.has(value.id) ? props.findQuery : "",
       readOnly: props.readOnly,
+      // Only an approval row reads it, so a grant change re-renders no other row.
+      ...(value._tag === "ApprovalRequest" && props.canRememberApproval === true
+        ? { canRememberApproval: true }
+        : {}),
       guestShareId: props.guestShareId,
       timestampFormat: props.timestampFormat ?? "locale",
       cwd: props.cwd ?? "",

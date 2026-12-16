@@ -439,6 +439,67 @@ it.effect(
   },
 );
 
+it.effect(
+  "tools: a project's remembered T3 Code tool approvals revoke one by one or all, as apps/web (#56425)",
+  () => {
+    const project = (id: string, title: string) => ({
+      id: ProjectId.make(id),
+      environmentId: memoryEnvironmentId,
+      title,
+      workspaceRoot: `/repo/${title}`,
+      defaultProvider: ProviderInstanceId.make("codex"),
+      defaultModel: "gpt-5",
+    });
+    const own = project("project-1", "codething");
+    const other = project("project-2", "website");
+    const approval = (projectId: string, tool: string) => ({
+      projectId: ProjectId.make(projectId),
+      instanceId: ProviderInstanceId.make("codex"),
+      server: "t3-code" as const,
+      tool,
+    });
+    const launch = approval("project-1", "t3_thread_launch");
+    const revoked: Array<ReadonlyArray<unknown>> = [];
+    return Effect.gen(function* () {
+      const play = yield* mount("tools", {
+        ...props,
+        projects: [own, other],
+        environmentId: memoryEnvironmentId,
+        projectScope: scopeProjectKey(own),
+      });
+      // Only the selected project's answers are listed, folded under a count.
+      yield* play.expect(Locator.text("1 always allowed")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: /T3 Code tools/ }));
+      yield* play.expect(Locator.text("t3_thread_list")).toBeAbsent();
+      yield* play.click(
+        HtmlLocator.role("button", {
+          name: "Revoke approval for t3_thread_launch · codething · Codex",
+        }),
+      );
+      yield* play.click(HtmlLocator.role("button", { name: "Reset all" }));
+      assert.deepStrictEqual(revoked, [[launch], [launch]]);
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          {},
+          Layer.merge(
+            SettingsAgentsApiFixtures.makeMemory({
+              onRevokeToolApprovals: (approvals) => revoked.push(approvals),
+            }),
+            ServerConfigFixtures.makeMemory(
+              ServerConfigFixtures.serverConfig({
+                settings: {
+                  codexMcpToolApprovals: [launch, approval("project-2", "t3_thread_list")],
+                },
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+  },
+);
+
 it.effect("secrets: add, validate and remove a 1Password provider", () =>
   Effect.gen(function* () {
     const play = yield* mount("secrets");

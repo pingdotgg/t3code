@@ -1,5 +1,6 @@
 import {
   AuthSessionId,
+  type CodexMcpToolApproval,
   EnvironmentId,
   type McpServerConfig,
   ProviderInstanceId,
@@ -117,6 +118,8 @@ export interface SettingsAgentsMemoryOptions {
     instanceId: ProviderInstanceId | null,
     options: { readonly reloadSecrets?: boolean } | undefined,
   ) => void;
+  /** Sees each "Always allow in this project" answer the page forgets. */
+  readonly onRevokeToolApprovals?: (approvals: ReadonlyArray<CodexMcpToolApproval>) => void;
 }
 
 const defaultMemoryAccess: AgentsAccess = {
@@ -491,6 +494,8 @@ export const makeMemory = (options: SettingsAgentsMemoryOptions = {}) =>
         ...(yield* AgentsDevicesApiFixtures.makeMemory),
         ...(yield* AgentsSourceControlApiFixtures.makeMemory),
         ...(yield* AgentsMcpToolsApiFixtures.makeMemory(options.projectMcpServers)),
+        revokeToolApprovals: (approvals) =>
+          Effect.sync(() => options.onRevokeToolApprovals?.(approvals)),
         ...(yield* AgentsProvidersApiFixtures.makeMemory),
       } satisfies SettingsAgentsApi["Service"];
     }),

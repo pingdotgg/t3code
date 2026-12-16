@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
+  type CodexMcpToolApproval,
   isManagedSettingPath,
   McpServerConfig,
   type ProjectId,
@@ -45,6 +46,7 @@ export class AgentsMcpToolsRequestError extends Schema.TaggedError<AgentsMcpTool
       "mcpSignOut",
       "removeMcpServer",
       "setAgentMcpServerOff",
+      "revokeToolApprovals",
     ]),
     server: Schema.optional(Schema.String),
     cause: Schema.Defect(),
@@ -126,6 +128,10 @@ export interface AgentsMcpToolsApi {
   readonly setAgentMcpServerOff: (name: string, off: boolean) => Effect.Effect<void, McpToolsError>;
   /** Turns an agent's own server back on, on servers with or without per-server updates. */
   readonly turnAgentMcpServerOn: (name: string) => Effect.Effect<void, McpToolsError>;
+  /** Forgets "Always allow in this project" answers for T3 Code's own tools. */
+  readonly revokeToolApprovals: (
+    approvals: ReadonlyArray<CodexMcpToolApproval>,
+  ) => Effect.Effect<void, McpToolsError>;
 }
 
 export const make = Effect.gen(function* () {
@@ -241,6 +247,14 @@ export const make = Effect.gen(function* () {
         client[WS_METHODS.serverUpdateSettings]({ patch }).pipe(
           Effect.mapError(fail("setAgentMcpServerOff", name)),
         ),
+      );
+    }),
+    revokeToolApprovals: Effect.fn("SettingsAgentsApi.revokeToolApprovals")(function* (approvals) {
+      const client = yield* getClient;
+      yield* serverConfig.saved(
+        client[WS_METHODS.serverUpdateSettings]({
+          patch: { revokeCodexMcpToolApprovals: approvals },
+        }).pipe(Effect.mapError(fail("revokeToolApprovals"))),
       );
     }),
   };
