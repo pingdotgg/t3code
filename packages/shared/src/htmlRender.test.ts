@@ -26,12 +26,22 @@ describe("createHtmlRenderHeightFilter", () => {
     expect(filter(300, 40 * 16)).toBe(300);
   });
 
-  it("passes growth, animations and slow toggles through to their final height", () => {
+  it("passes growth, animations and toggles through to their final height", () => {
     const reveal = Array.from({ length: 63 }, (_, index) => 400 + 8 * index);
     expect(filtered(reveal, 32)).toEqual(reveal);
     const transition = Array.from({ length: 76 }, (_, index) => 300 + Math.round(5.4 * index));
     expect(filtered(transition, 16).at(-1)).toBe(705);
     expect(filtered([200, 400, 200, 400, 200], 1000)).toEqual([200, 400, 200, 400, 200]);
+    for (const toggles of [
+      [200, 1000, 200, 1000, 200],
+      [1000, 200, 1000, 200, 1000, 200],
+    ]) {
+      const filter = createHtmlRenderHeightFilter();
+      const shown = toggles.map((height, index) =>
+        filter(height, index === toggles.length - 1 ? 8000 : index * 180),
+      );
+      expect(shown.findLast((height) => height !== undefined)).toBe(200);
+    }
   });
 });
 

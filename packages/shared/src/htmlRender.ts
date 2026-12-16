@@ -316,7 +316,8 @@ const HEIGHT_LOOP_RETURNS = 2;
 
 // A page that sizes itself from its frame (`100vh`) answers each frame height with the other of
 // two heights, so the frame and the chat shake. Filtered on the host so saved bridges are covered:
-// after quick returns to the height before last, keep the taller one until a third height arrives.
+// after quick returns to the height before last, keep the taller one until the page reports a
+// third height or reports again after a pause.
 export function createHtmlRenderHeightFilter() {
   let last: number | undefined;
   let previous: number | undefined;
@@ -327,7 +328,7 @@ export function createHtmlRenderHeightFilter() {
     const quick = now - lastAt < HEIGHT_LOOP_REPORT_MS;
     lastAt = now;
     if (held) {
-      if (height === last || height === previous) return undefined;
+      if (quick && (height === last || height === previous)) return undefined;
       held = false;
       returns = 0;
     }
@@ -339,6 +340,8 @@ export function createHtmlRenderHeightFilter() {
     if (returns < HEIGHT_LOOP_RETURNS) return height;
     held = true;
     const taller = Math.max(height, shown ?? 0);
+    previous = Math.min(height, shown ?? 0);
+    last = taller;
     return taller === shown ? undefined : taller;
   };
 }
