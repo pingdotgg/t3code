@@ -462,26 +462,39 @@ function drain(sending: ReadonlyArray<QueuedNewChat>) {
   }
 }
 
-let started: Promise<void> | undefined;
+let hydration: Promise<void> | undefined;
+let drainSubscribed = false;
+
+function hydrateOutbox(): Promise<void> {
+  hydration ??= t3Platform()
+    .readCacheFile(OUTBOX_FILE)
+    .then(
+      (raw) => {
+        const saved = raw === undefined ? Option.none() : decodeFile(raw);
+        // One unreadable chat drops only itself.
+        const chats = Option.isSome(saved) ? saved.value.chats.filter(isQueuedNewChat) : [];
+        if (chats.length > 0) {
+          const outbox = readOutbox();
+          const ids = new Set(outbox.map((chat) => chat.messageId));
+          const restored = chats.filter((chat) => !ids.has(chat.messageId));
+          if (restored.length > 0) publishOutbox([...outbox, ...restored]);
+        }
+        if (!drainSubscribed) {
+          drainSubscribed = true;
+          appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
+        }
+      },
+      (error) => {
+        hydration = undefined;
+        throw error;
+      },
+    );
+  return hydration;
+}
 
 /** Reads the saved outbox and sends whatever can go. Call once at app start. */
 export function startThreadOutbox(): Promise<void> {
-  started ??= t3Platform()
-    .readCacheFile(OUTBOX_FILE)
-    .catch(() => undefined)
-    .then((raw) => {
-      const saved = raw === undefined ? Option.none() : decodeFile(raw);
-      // One unreadable chat drops only itself.
-      const chats = Option.isSome(saved) ? saved.value.chats.filter(isQueuedNewChat) : [];
-      if (chats.length > 0) {
-        const outbox = readOutbox();
-        const ids = new Set(outbox.map((chat) => chat.messageId));
-        const restored = chats.filter((chat) => !ids.has(chat.messageId));
-        if (restored.length > 0) publishOutbox([...outbox, ...restored]);
-      }
-      appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
-    });
-  return started;
+  return hydrateOutbox().catch(() => undefined);
 }
 
 /**
@@ -490,7 +503,7 @@ export function startThreadOutbox(): Promise<void> {
  * ready, so it lists as Unsent rather than starting now.
  */
 export async function enqueueNewChat(chat: QueuedNewChat): Promise<{ readonly queued: boolean }> {
-  await startThreadOutbox();
+  await hydrateOutbox();
   const queued = !readEnvironmentReady(chat.environmentId);
   await setOutbox([...readOutbox(), chat]);
   return { queued };
