@@ -12064,7 +12064,6 @@
   "e97ae06dbdd1bb66": "访问权限",
   "11940688ec3a7047": "连接",
   "f5ccb1b5c018dcf4": "请先连接一个环境。",
-  "035b7343f23df8b2": "此版本不支持 T3 Connect。",
   "3086b6040d9dca6a": "此应用可以做什么？",
   "b3ef59c48894e675": [["app"], " 可以做什么？"],
   "d3be0244005cb3ff": "无需询问即可运行命令和编辑文件",
@@ -22668,10 +22667,7 @@
   "3c108ab0412f14e0": [["tracker"], " issue，", ["identifier"], "：", ["title"]],
   "41bac1a94e190990": [
     "附加时生成的快照；之后在 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " 中的修改不会包含在内。"
   ],
   "5c6d2bdababdf950": ["未知变量会留空：", ["variables"]],
@@ -22679,20 +22675,11 @@
   "4841c359c0d32f00": ["留空：使用 ", ["tracker"], " 自己的分支名称"],
   "ec57cbdf4e7a70fd": ["留空：", ["template"]],
   "f1731333328dc006": "来自 issue 的分支名称",
-  "502afcff4f953ecb": [
-    "例如 ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "502afcff4f953ecb": ["例如 ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
     "Start chat 和 Run pipeline 从 issue 创建的分支。变量：",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "issue 分支 名称 模板 start chat run pipeline linear jira github",
   "07ea34ffce6bb928": "请在“设置 → 共享与访问”中设置公开 URL 或启动隧道,以便外部服务能够访问此地址。",
@@ -22707,7 +22694,6 @@
   "3a4aa2530ed8abba": [["provider"], " 失败:", ["error"]],
   "68e532e9a48f99b6": ["此机器上未安装 ", ["provider"], " 命令。"],
   "27100ae53c4f7802": "其他设备和 Webhook 发送方从网络外部访问这台机器时使用的地址。",
-  "eb5335502063224c": "公开地址",
   "c2bb7bdea2c7834c": [["organization"], " 的策略不允许公开访问。"],
   "e96ae5c71eadd36c": "自定义 URL",
   "cda9f0dad3bbf130": "隧道",
@@ -22720,11 +22706,13 @@
   "4e01bda2d24c108c": "可选。zrok 预留共享在重启后保持相同的 URL。",
   "d55eb2797872cceb": "可选。ngrok 静态域名在重启后保持相同的 URL。",
   "9ed14e710f23028a": "Funnel 端口",
-  "d38a7b040f9acfae": "Tailscale Funnel 在 443、8443 或 10000 端口提供 HTTPS。",
-  "66496eaeeae5e720": "复制公开 URL",
   "cae7801f15290072": "请输入不含路径的绝对 http(s) 地址,例如 https://hooks.example.com。",
-  "02b86c3d4b149867": "此地址使用 http://,因此配对凭据将以未加密方式传输。",
-  "589a0bdfa1ea09ac": "没有预留名称时,每次启动隧道此 URL 都会变化,不适合用于 Webhook。",
   "b848773fd942cc02": "安装",
-  "fdef8400d13eb7f4": "公开 url 隧道 tailscale funnel zrok ngrok cloudflared webhook 配对链接 互联网 外部 地址"
+  "fdef8400d13eb7f4": "公开 url 隧道 tailscale funnel zrok ngrok cloudflared webhook 配对链接 互联网 外部 地址",
+  "b0e1e1453214d430": "请在“设置 → 共享与访问”中把此环境的 MCP URL 提供给另一个应用。若是托管应用,请先设置公开 URL。",
+  "02d22da0a62114a5": "Tailscale Funnel 在 8443 或 10000 端口提供 HTTPS。",
+  "6d2be52b4bcb211e": "没有预留的共享名称时,每次启动隧道此 URL 都会变化,Webhook 将无法再送达。",
+  "ebb9503242ece802": "没有静态域名时,每次启动隧道此 URL 都会变化,Webhook 将无法再送达。",
+  "66ce8a0c9b9a483b": "快速隧道每次启动都会获得新的 URL,因此不适合用于 Webhook。如需稳定地址,请自行运行命名隧道,并将其填写为自定义 URL。",
+  "9e93725751cb7f93": "此地址使用 http://,因此配对码和 Webhook 令牌将以未加密方式传输。建议使用 https://。"
 }

@@ -13132,7 +13132,6 @@
   "99d18c196f32dd0e": ["Ukryj ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Przenieś ", ["tab"], " wyżej"],
   "4f64e3b547e31a00": ["Przenieś ", ["tab"], " niżej"],
-  "c9c36170b18eddf7": "Powiadomienia push w tle nie są dostępne w tej aplikacji.",
   "ef321515d35aa916": "Zainstaluj nowszą wersję aplikacji, aby włączyć powiadomienia",
   "a4003c18149ab034": "Powiadomienia agenta są niedostępne na tej platformie.",
   "5446e5374cd0f737": "Szukaj licencji open source",
@@ -16059,5 +16058,7 @@
   "a4627c1533e29c7d": "Priorytet",
   "07ea34ffce6bb928": "Ustaw publiczny adres URL lub uruchom tunel w Ustawieniach → Udostępnianie i dostęp, aby usługi zewnętrzne mogły dotrzeć do tego adresu.",
   "921e77439f856dd0": "Tylko ten komputer może wywołać ten adres. Ustaw publiczny adres URL w Ustawieniach → Udostępnianie i dostęp.",
-  "1a523045037ebfc0": "Działa wszędzie tam, gdzie adres tego środowiska jest osiągalny, na przykład przez Tailscale. Ustaw publiczny adres URL dla usług zewnętrznych."
+  "1a523045037ebfc0": "Działa wszędzie tam, gdzie adres tego środowiska jest osiągalny, na przykład przez Tailscale. Ustaw publiczny adres URL dla usług zewnętrznych.",
+  "883286eb9834b768": "Aktywność agentów nie jest dostępna w tej kompilacji.",
+  "4778e1abfad31490": "Powiadomienia, Live Activities i widżety nie są dostępne w tej kompilacji aplikacji."
 }

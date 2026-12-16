@@ -541,16 +541,25 @@ export function SavedBackendListRow({
 }
 
 /** Copying the host's own MCP address, for hosted agents or agents on this machine. */
-export function LocalEnvironmentMcpUrlRow({ entry }: { readonly entry: ConnectionCatalogEntry }) {
+export function LocalEnvironmentMcpUrlRow({
+  entry,
+  publicUrl,
+}: {
+  readonly entry: ConnectionCatalogEntry;
+  /** The host's Public access URL; agent sign-in needs it to be https. */
+  readonly publicUrl?: string | undefined;
+}) {
   const cloudLink = usePrimaryCloudLinkState();
   const setting = useSearchableSetting();
   const gt = useGT();
   const { copyToClipboard: copyMcpUrl } = useCopyMcpUrl();
-  const tunnelMcpUrl = t3ConnectMcpUrl({
-    thisMachine: true,
-    tunnelHostname: cloudLink.data?.tunnelHostname,
-    relayEndpoint: undefined,
-  });
+  const tunnelMcpUrl = publicUrl?.startsWith("https://")
+    ? `${publicUrl}/mcp`
+    : t3ConnectMcpUrl({
+        thisMachine: true,
+        tunnelHostname: cloudLink.data?.tunnelHostname,
+        relayEndpoint: undefined,
+      });
   const mcpUrl = tunnelMcpUrl ?? localEnvironmentMcpUrl({ entry });
   if (mcpUrl === null) return null;
   const tunnelAvailable = tunnelMcpUrl !== null;

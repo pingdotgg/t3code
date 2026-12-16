@@ -663,6 +663,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Guest links"),
     to: "/settings/labs",
     scope: "environment-defaults",
+    cloudOnly: true,
     searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
   },
   {

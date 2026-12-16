@@ -12146,7 +12146,6 @@
   "99d18c196f32dd0e": [["tab"], " ausblenden"],
   "93e4cb5e21ff0d3c": [["tab"], " nach oben verschieben"],
   "4f64e3b547e31a00": [["tab"], " nach unten verschieben"],
-  "c9c36170b18eddf7": "Hintergrund-Push-Benachrichtigungen sind in dieser App nicht verfügbar.",
   "ef321515d35aa916": "Installiere einen neueren App-Build, um Benachrichtigungen zu aktivieren",
   "a4003c18149ab034": "Agenten-Benachrichtigungen sind auf dieser Plattform nicht verfügbar.",
   "5446e5374cd0f737": "Open-Source-Lizenzen durchsuchen",
@@ -15004,5 +15003,7 @@
   "a4627c1533e29c7d": "Priorität",
   "07ea34ffce6bb928": "Lege in Einstellungen → Freigabe & Zugriff eine öffentliche URL fest oder starte einen Tunnel, damit externe Dienste diese Adresse erreichen können.",
   "921e77439f856dd0": "Nur dieser Computer kann diese Adresse aufrufen. Lege in Einstellungen → Freigabe & Zugriff eine öffentliche URL fest.",
-  "1a523045037ebfc0": "Funktioniert überall dort, wo die Adresse dieser Umgebung erreichbar ist, zum Beispiel über Tailscale. Lege für externe Dienste eine öffentliche URL fest."
+  "1a523045037ebfc0": "Funktioniert überall dort, wo die Adresse dieser Umgebung erreichbar ist, zum Beispiel über Tailscale. Lege für externe Dienste eine öffentliche URL fest.",
+  "883286eb9834b768": "Agentenaktivität ist in diesem Build nicht verfügbar.",
+  "4778e1abfad31490": "Benachrichtigungen, Live-Aktivitäten und Widgets sind in diesem App-Build nicht verfügbar."
 }

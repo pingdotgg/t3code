@@ -199,7 +199,7 @@ export function SettingsNotificationsRouteScreen() {
           contentContainerClassName="px-5 pt-4"
         >
           <Text className="text-base text-foreground-muted">
-            {gt`Background push notifications are not available in this app.`}
+            {gt`Notifications, Live Activities and widgets are not available in this app build.`}
           </Text>
         </ScrollView>
       </SettingsScreen>

@@ -872,7 +872,17 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     visibleDesktopNetworkAdvertisedEndpoints,
     defaultAdvertisedEndpointKey,
   );
+  // Pairing links prefer the public URL unless the user picked another address.
+  const publicAccessEndpoint = publicAccessAdvertisedEndpoint(
+    accessEnvironment?.serverConfig?.publicAccess,
+    gt`Public access`,
+  );
+  const pairingEndpoints = publicAccessEndpoint
+    ? [publicAccessEndpoint, ...visibleDesktopAdvertisedEndpoints]
+    : visibleDesktopAdvertisedEndpoints;
   const defaultDesktopAdvertisedEndpoint =
+    (publicAccessEndpoint &&
+      selectPairingEndpoint(pairingEndpoints, defaultAdvertisedEndpointKey)) ??
     defaultDesktopNetworkAdvertisedEndpoint ??
     selectPairingEndpoint(
       tailscaleHttpsEndpoint ? [tailscaleHttpsEndpoint] : [],
@@ -881,11 +891,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const defaultDesktopAdvertisedEndpointKey = defaultDesktopAdvertisedEndpoint
     ? endpointDefaultPreferenceKey(defaultDesktopAdvertisedEndpoint)
     : null;
-  // Pairing links prefer the public address so they work off the local network.
-  const publicAccessEndpoint = publicAccessAdvertisedEndpoint(
-    accessEnvironment?.serverConfig?.publicAccess,
-    gt`Public access`,
-  );
   const handleSetDefaultAdvertisedEndpoint = (endpoint: AdvertisedEndpoint) => {
     setDefaultAdvertisedEndpointKey(endpointDefaultPreferenceKey(endpoint));
   };
@@ -1203,16 +1208,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     <PairingClientsList
       servedByEnvironment={isPrimaryAccess}
       endpointUrl={desktopServerExposureState?.endpointUrl}
-      endpoints={
-        publicAccessEndpoint
-          ? [publicAccessEndpoint, ...visibleDesktopAdvertisedEndpoints]
-          : visibleDesktopAdvertisedEndpoints
-      }
-      defaultEndpointKey={
-        publicAccessEndpoint
-          ? endpointDefaultPreferenceKey(publicAccessEndpoint)
-          : defaultDesktopAdvertisedEndpointKey
-      }
+      endpoints={pairingEndpoints}
+      defaultEndpointKey={defaultDesktopAdvertisedEndpointKey}
       isLoading={isLoadingDesktopAccessManagement}
       pairingLinks={pairingLinks}
       createdPairingCredentials={createdPairingCredentials}
@@ -1471,7 +1468,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               />
             ) : null}
             {isPrimaryAccess && accessEnvironment ? (
-              <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
+              <LocalEnvironmentMcpUrlRow
+                entry={accessEnvironment.entry}
+                publicUrl={accessEnvironment.serverConfig?.publicAccess?.effectiveUrl}
+              />
             ) : null}
             {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
               <SettingsRow

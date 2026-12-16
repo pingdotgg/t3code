@@ -13068,7 +13068,6 @@
   "e97ae06dbdd1bb66": "Acesso",
   "11940688ec3a7047": "Conectar",
   "f5ccb1b5c018dcf4": "Conecte-se a um ambiente primeiro.",
-  "035b7343f23df8b2": "O T3 Connect não está disponível nesta versão.",
   "3086b6040d9dca6a": "O que o app pode fazer?",
   "b3ef59c48894e675": ["O que ", ["app"], " pode fazer?"],
   "d3be0244005cb3ff": "Executa comandos e edita arquivos sem perguntar",
@@ -24285,10 +24284,7 @@
   "3c108ab0412f14e0": ["Issue de ", ["tracker"], ", ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Captura feita no momento do anexo; edições posteriores em ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " não são incluídas."
   ],
   "5c6d2bdababdf950": ["Variáveis desconhecidas ficam vazias: ", ["variables"]],
@@ -24296,20 +24292,11 @@
   "4841c359c0d32f00": ["Vazio: nome de branch nativo de ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Vazio: ", ["template"]],
   "f1731333328dc006": "Nomes de branch a partir de issues",
-  "502afcff4f953ecb": [
-    "Por exemplo ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "502afcff4f953ecb": ["Por exemplo ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
     "O branch que Start chat e Run pipeline criam a partir de uma issue. Variáveis:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "issue branch nome modelo start chat run pipeline linear jira github",
   "07ea34ffce6bb928": "Defina uma URL pública ou inicie um túnel em Configurações → Compartilhamento e acesso para que serviços externos alcancem este endereço.",
@@ -24324,7 +24311,6 @@
   "3a4aa2530ed8abba": [["provider"], " falhou: ", ["error"]],
   "68e532e9a48f99b6": ["O comando ", ["provider"], " não está instalado nesta máquina."],
   "27100ae53c4f7802": "O endereço que outros dispositivos e remetentes de webhooks usam para alcançar esta máquina de fora da sua rede.",
-  "eb5335502063224c": "Endereço público",
   "c2bb7bdea2c7834c": ["A política de ", ["organization"], " não permite acesso público."],
   "e96ae5c71eadd36c": "URL personalizada",
   "cda9f0dad3bbf130": "Túnel",
@@ -24337,11 +24323,13 @@
   "4e01bda2d24c108c": "Opcional. Um compartilhamento reservado do zrok mantém a mesma URL entre reinicializações.",
   "d55eb2797872cceb": "Opcional. Um domínio estático do ngrok mantém a mesma URL entre reinicializações.",
   "9ed14e710f23028a": "Porta do Funnel",
-  "d38a7b040f9acfae": "O Tailscale Funnel serve HTTPS na porta 443, 8443 ou 10000.",
-  "66496eaeeae5e720": "Copiar URL pública",
   "cae7801f15290072": "Informe um endereço http(s) absoluto sem caminho, como https://hooks.example.com.",
-  "02b86c3d4b149867": "Este endereço usa http://, então as credenciais de pareamento trafegam sem criptografia.",
-  "589a0bdfa1ea09ac": "Sem um nome reservado, esta URL muda a cada início do túnel e não serve para webhooks.",
   "b848773fd942cc02": "Instalar",
-  "fdef8400d13eb7f4": "url pública túnel tailscale funnel zrok ngrok cloudflared webhook link de pareamento internet externo endereço"
+  "fdef8400d13eb7f4": "url pública túnel tailscale funnel zrok ngrok cloudflared webhook link de pareamento internet externo endereço",
+  "b0e1e1453214d430": "Passe para o outro app a URL MCP deste ambiente em Configurações → Compartilhamento e acesso. Para um app hospedado, defina antes uma URL pública.",
+  "02d22da0a62114a5": "O Tailscale Funnel serve HTTPS na porta 8443 ou 10000.",
+  "6d2be52b4bcb211e": "Sem um nome de compartilhamento reservado, esta URL muda a cada início do túnel, e os webhooks deixam de alcançá-la.",
+  "ebb9503242ece802": "Sem um domínio estático, esta URL muda a cada início do túnel, e os webhooks deixam de alcançá-la.",
+  "66ce8a0c9b9a483b": "Um quick tunnel recebe uma URL nova a cada início, então não serve para webhooks. Para um endereço estável, execute você mesmo um túnel nomeado e informe-o como URL personalizada.",
+  "9e93725751cb7f93": "Este endereço usa http://, então os códigos de pareamento e os tokens de webhook trafegam sem criptografia. Prefira https://."
 }

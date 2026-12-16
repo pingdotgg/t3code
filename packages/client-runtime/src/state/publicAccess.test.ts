@@ -28,7 +28,7 @@ describe("resolvePublicAccessDraft", () => {
   });
 
   it("keeps only the fields the provider uses and clears when off", () => {
-    const base = { ...publicAccessDraftFromSettings(undefined), name: "x", port: 443 };
+    const base = { ...publicAccessDraftFromSettings(undefined), name: "x", port: 10000 };
     expect(resolvePublicAccessDraft({ ...base, mode: "tunnel", provider: "cloudflared" })).toEqual({
       ok: true,
       settings: { tunnel: { provider: "cloudflared" } },
@@ -36,8 +36,13 @@ describe("resolvePublicAccessDraft", () => {
     });
     expect(
       resolvePublicAccessDraft({ ...base, mode: "tunnel", provider: "tailscale-funnel" }),
-    ).toMatchObject({ settings: { tunnel: { provider: "tailscale-funnel", port: 443 } } });
+    ).toMatchObject({ settings: { tunnel: { provider: "tailscale-funnel", port: 10000 } } });
     expect(resolvePublicAccessDraft({ ...base, mode: "off" })).toMatchObject({ settings: null });
+  });
+
+  it("moves a saved port Funnel no longer offers to the default", () => {
+    const settings = { tunnel: { provider: "tailscale-funnel", port: 443 } } as const;
+    expect(publicAccessDraftFromSettings(settings).port).toBe(8443);
   });
 });
 

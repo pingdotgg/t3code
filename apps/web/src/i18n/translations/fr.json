@@ -13106,7 +13106,6 @@
   "e97ae06dbdd1bb66": "Accès",
   "11940688ec3a7047": "Connexion",
   "f5ccb1b5c018dcf4": "Connectez-vous d’abord à un environnement.",
-  "035b7343f23df8b2": "T3 Connect n’est pas disponible dans cette version.",
   "3086b6040d9dca6a": "Que peut faire l’app ?",
   "b3ef59c48894e675": ["Que peut faire ", ["app"], " ?"],
   "d3be0244005cb3ff": "Exécute des commandes et modifie des fichiers sans demander",
@@ -24388,10 +24387,7 @@
   "3c108ab0412f14e0": ["Ticket ", ["tracker"], ", ", ["identifier"], " : ", ["title"]],
   "41bac1a94e190990": [
     "Instantané pris lors de l’ajout ; les modifications ultérieures dans ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " ne sont pas incluses."
   ],
   "5c6d2bdababdf950": ["Les variables inconnues sont laissées vides : ", ["variables"]],
@@ -24399,20 +24395,11 @@
   "4841c359c0d32f00": ["Vide : nom de branche propre à ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Vide : ", ["template"]],
   "f1731333328dc006": "Noms de branche issus des tickets",
-  "502afcff4f953ecb": [
-    "Par exemple ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "502afcff4f953ecb": ["Par exemple ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
     "La branche que Start chat et Run pipeline créent à partir d’un ticket. Variables :",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "ticket branche nom modèle start chat run pipeline linear jira github",
   "07ea34ffce6bb928": "Définissez une URL publique ou démarrez un tunnel dans Réglages → Partage et accès pour que les services externes atteignent cette adresse.",
@@ -24427,7 +24414,6 @@
   "3a4aa2530ed8abba": [["provider"], " a échoué : ", ["error"]],
   "68e532e9a48f99b6": ["La commande ", ["provider"], " n'est pas installée sur cette machine."],
   "27100ae53c4f7802": "L'adresse qu'utilisent les autres appareils et les expéditeurs de webhooks pour joindre cette machine depuis l'extérieur de votre réseau.",
-  "eb5335502063224c": "Adresse publique",
   "c2bb7bdea2c7834c": ["La politique de ", ["organization"], " n'autorise pas l'accès public."],
   "e96ae5c71eadd36c": "URL personnalisée",
   "cda9f0dad3bbf130": "Tunnel",
@@ -24440,11 +24426,13 @@
   "4e01bda2d24c108c": "Facultatif. Un partage zrok réservé conserve la même URL d'un redémarrage à l'autre.",
   "d55eb2797872cceb": "Facultatif. Un domaine statique ngrok conserve la même URL d'un redémarrage à l'autre.",
   "9ed14e710f23028a": "Port Funnel",
-  "d38a7b040f9acfae": "Tailscale Funnel sert le HTTPS sur le port 443, 8443 ou 10000.",
-  "66496eaeeae5e720": "Copier l'URL publique",
   "cae7801f15290072": "Saisissez une adresse http(s) absolue sans chemin, par exemple https://hooks.example.com.",
-  "02b86c3d4b149867": "Cette adresse utilise http://, les identifiants d'appairage circulent donc sans chiffrement.",
-  "589a0bdfa1ea09ac": "Sans nom réservé, cette URL change à chaque démarrage du tunnel et ne convient pas aux webhooks.",
   "b848773fd942cc02": "Installer",
-  "fdef8400d13eb7f4": "url publique tunnel tailscale funnel zrok ngrok cloudflared webhook lien d'appairage internet extérieur adresse"
+  "fdef8400d13eb7f4": "url publique tunnel tailscale funnel zrok ngrok cloudflared webhook lien d'appairage internet extérieur adresse",
+  "b0e1e1453214d430": "Donnez à l'autre app l'URL MCP de cet environnement depuis Réglages → Partage et accès. Pour une app hébergée, définissez d'abord une URL publique.",
+  "02d22da0a62114a5": "Tailscale Funnel sert le HTTPS sur le port 8443 ou 10000.",
+  "6d2be52b4bcb211e": "Sans nom de partage réservé, cette URL change à chaque démarrage du tunnel et les webhooks ne l'atteignent plus.",
+  "ebb9503242ece802": "Sans domaine statique, cette URL change à chaque démarrage du tunnel et les webhooks ne l'atteignent plus.",
+  "66ce8a0c9b9a483b": "Un quick tunnel obtient une nouvelle URL à chaque démarrage et ne convient donc pas aux webhooks. Pour une adresse stable, lancez vous-même un tunnel nommé et saisissez-le comme URL personnalisée.",
+  "9e93725751cb7f93": "Cette adresse utilise http://, les codes d'appairage et les jetons de webhook circulent donc sans chiffrement. Préférez https://."
 }

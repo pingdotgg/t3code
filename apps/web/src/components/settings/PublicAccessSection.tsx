@@ -1,5 +1,5 @@
 import {
-  AuthSettingsWriteScope,
+  AuthAccessWriteScope,
   type EnvironmentId,
   type PublicAccessTunnelProvider,
 } from "@t3tools/contracts";
@@ -14,7 +14,7 @@ import {
   publicAccessTunnelIsEphemeral,
   resolvePublicAccessDraft,
 } from "@t3tools/client-runtime/state/public-access";
-import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
+import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
 import { T, useGT } from "gt-react";
 
@@ -53,7 +53,7 @@ export function PublicAccessSection({ environmentId }: { readonly environmentId:
   const providerLabel = useProviderLabel();
   const status = usePublicAccess(environmentId);
   const saved = usePublicAccessSettings(environmentId);
-  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canWrite = useEnvironmentScope(environmentId, AuthAccessWriteScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const [edited, setEdited] = useState<PublicAccessDraft | null>(null);
   const [saving, setSaving] = useState(false);
@@ -61,8 +61,15 @@ export function PublicAccessSection({ environmentId }: { readonly environmentId:
 
   const savedDraft = publicAccessDraftFromSettings(saved);
   const draft = edited ?? savedDraft;
-  const refused = status.refusedBy !== undefined;
-  const disabled = refused || !canWrite || saving;
+  const refusedReason =
+    status.refusedBy === undefined
+      ? undefined
+      : gt`${{ organization: status.refusedBy }}'s policy does not allow public access.`;
+  const refused = refusedReason !== undefined;
+  // Clearing stays possible under a refusing policy, so a stale URL or tunnel can be switched off.
+  const savedOff = savedDraft.mode === "off";
+  const locked = !canWrite || saving;
+  const disabled = locked || refused;
   const resolved = resolvePublicAccessDraft(draft);
   const dirty = edited !== null && !publicAccessDraftsEqual(draft, savedDraft);
   const info = publicAccessProviderInfo(draft.provider);
@@ -101,31 +108,39 @@ export function PublicAccessSection({ environmentId }: { readonly environmentId:
       description={gt`The address other devices and webhook senders use to reach this machine from outside your network.`}
     >
       <SettingsRow
-        title={gt`Public address`}
+        title={gt`Public URL`}
+        settingKeys={["publicAccess"]}
+        managed={savedOff && draft.mode === "off" ? refusedReason : undefined}
         description={
-          refused
-            ? gt`${{ organization: status.refusedBy }}'s policy does not allow public access.`
-            : undefined
+          !canWrite
+            ? gt`Your session does not have permission to manage access.`
+            : savedOff
+              ? undefined
+              : refusedReason
         }
         control={
           <ToggleGroup
-            aria-label={gt`Public address`}
+            aria-label={gt`Public URL`}
             value={[draft.mode]}
-            disabled={disabled}
+            disabled={locked}
             onValueChange={(next) => {
               const mode = next[0] as PublicAccessMode | undefined;
               if (mode !== undefined) edit({ mode });
             }}
           >
             <Toggle value="off">{gt`Off`}</Toggle>
-            <Toggle value="url">{gt`Custom URL`}</Toggle>
-            <Toggle value="tunnel">{gt`Tunnel`}</Toggle>
+            <Toggle value="url" disabled={refused}>
+              {gt`Custom URL`}
+            </Toggle>
+            <Toggle value="tunnel" disabled={refused}>
+              {gt`Tunnel`}
+            </Toggle>
           </ToggleGroup>
         }
       />
       {draft.mode === "url" ? (
         <SettingsRow
-          title={gt`URL`}
+          title={gt`Custom URL`}
           description={
             !resolved.ok && draft.url.trim() !== "" ? (
               <span className="text-destructive-foreground">
@@ -136,7 +151,10 @@ export function PublicAccessSection({ environmentId }: { readonly environmentId:
               </span>
             ) : resolved.ok && resolved.insecure ? (
               <span className="text-warning-foreground">
-                <T>This address uses http://, so pairing credentials travel unencrypted.</T>
+                <T>
+                  This address uses http://, so pairing codes and webhook tokens travel unencrypted.
+                  Prefer https://.
+                </T>
               </span>
             ) : (
               gt`Where a reverse proxy or your own tunnel already forwards to this machine.`
@@ -149,7 +167,7 @@ export function PublicAccessSection({ environmentId }: { readonly environmentId:
               value={draft.url}
               disabled={disabled}
               placeholder="https://hooks.example.com"
-              aria-label={gt`Public URL`}
+              aria-label={gt`Custom URL`}
               onChange={(event) => edit({ url: event.target.value })}
             />
           }
@@ -208,7 +226,7 @@ export function PublicAccessSection({ environmentId }: { readonly environmentId:
           {info.hasPort ? (
             <SettingsRow
               title={gt`Funnel port`}
-              description={gt`Tailscale Funnel serves HTTPS on port 443, 8443 or 10000.`}
+              description={gt`Tailscale Funnel serves HTTPS on port 8443 or 10000.`}
               control={
                 <Select
                   value={String(draft.port)}
@@ -236,27 +254,32 @@ export function PublicAccessSection({ environmentId }: { readonly environmentId:
           ) : null}
           {publicAccessTunnelIsEphemeral(draft) ? (
             <p className="px-4 py-3 text-xs text-warning-foreground">
-              <T>
-                Without a reserved name this URL changes every time the tunnel starts, so it does
-                not suit webhooks.
-              </T>
+              {draft.provider === "zrok"
+                ? gt`Without a reserved share name, this URL changes every time the tunnel starts, so webhooks stop reaching it.`
+                : draft.provider === "ngrok"
+                  ? gt`Without a static domain, this URL changes every time the tunnel starts, so webhooks stop reaching it.`
+                  : gt`A quick tunnel gets a new URL every time it starts, so it does not suit webhooks. For a stable address, run a named tunnel yourself and enter it as a Custom URL.`}
             </p>
           ) : null}
         </>
       ) : null}
       {dirty ? (
         <div className="flex justify-end gap-2 px-4 py-3">
-          <Button size="sm" variant="ghost" disabled={saving} onClick={() => setEdited(null)}>
+          <Button size="xs" variant="outline" disabled={saving} onClick={() => setEdited(null)}>
             <T>Discard</T>
           </Button>
-          <Button size="sm" disabled={disabled || !resolved.ok} onClick={save}>
-            <T>Save</T>
+          <Button
+            size="xs"
+            disabled={locked || !resolved.ok || (refused && draft.mode !== "off")}
+            onClick={save}
+          >
+            {saving ? gt`Saving…` : gt`Save`}
           </Button>
         </div>
       ) : null}
       {status.effectiveUrl !== undefined || statusLine !== null ? (
         <SettingsRow
-          title={gt`Status`}
+          title={statusLine === null ? gt`Public URL` : gt`Status`}
           description={
             statusLine !== null ? (
               <span className={tunnel.state === "starting" ? undefined : "text-warning-foreground"}>
@@ -280,11 +303,9 @@ export function PublicAccessSection({ environmentId }: { readonly environmentId:
               <Button
                 size="sm"
                 variant="outline"
-                aria-label={gt`Copy public URL`}
                 onClick={() => copyToClipboard(status.effectiveUrl!, status.effectiveUrl!)}
               >
-                {isCopied ? <CheckIcon /> : <CopyIcon />}
-                <T>Copy</T>
+                {isCopied ? gt`Copied` : gt`Copy`}
               </Button>
             ) : null
           }

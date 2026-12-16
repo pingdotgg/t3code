@@ -12172,7 +12172,6 @@
   "99d18c196f32dd0e": ["Masquer ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Monter ", ["tab"]],
   "4f64e3b547e31a00": ["Descendre ", ["tab"]],
-  "c9c36170b18eddf7": "Les notifications push en arrière-plan ne sont pas disponibles dans cette app.",
   "ef321515d35aa916": "Installez un build plus récent de l’app pour activer les notifications",
   "a4003c18149ab034": "Les notifications des agents ne sont pas disponibles sur cette plateforme.",
   "5446e5374cd0f737": "Rechercher dans les licences open source",
@@ -15023,5 +15022,7 @@
   "a4627c1533e29c7d": "Priorité",
   "07ea34ffce6bb928": "Définissez une URL publique ou démarrez un tunnel dans Réglages → Partage et accès pour que les services externes puissent joindre cette adresse.",
   "921e77439f856dd0": "Seul cet ordinateur peut appeler cette adresse. Définissez une URL publique dans Réglages → Partage et accès.",
-  "1a523045037ebfc0": "Fonctionne partout où l'adresse de cet environnement est joignable, par exemple via Tailscale. Définissez une URL publique pour les services externes."
+  "1a523045037ebfc0": "Fonctionne partout où l'adresse de cet environnement est joignable, par exemple via Tailscale. Définissez une URL publique pour les services externes.",
+  "883286eb9834b768": "L’activité des agents n’est pas disponible dans cette version.",
+  "4778e1abfad31490": "Les notifications, les Live Activities et les widgets ne sont pas disponibles dans cette version de l’app."
 }

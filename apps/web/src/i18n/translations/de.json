@@ -13157,7 +13157,6 @@
   "e97ae06dbdd1bb66": "Zugriff",
   "11940688ec3a7047": "Verbinden",
   "f5ccb1b5c018dcf4": "Verbinde dich zuerst mit einer Umgebung.",
-  "035b7343f23df8b2": "T3 Connect ist in diesem Build nicht verfügbar.",
   "3086b6040d9dca6a": "Was kann die App?",
   "b3ef59c48894e675": ["Was darf ", ["app"], " tun?"],
   "d3be0244005cb3ff": "Führt Befehle aus und bearbeitet Dateien, ohne zu fragen",
@@ -24336,10 +24335,7 @@
   "3c108ab0412f14e0": [["tracker"], "-Issue, ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Momentaufnahme beim Anhängen; spätere Änderungen in ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " sind nicht enthalten."
   ],
   "5c6d2bdababdf950": ["Unbekannte Variablen bleiben leer: ", ["variables"]],
@@ -24347,20 +24343,11 @@
   "4841c359c0d32f00": ["Leer: eigener Branch-Name von ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Leer: ", ["template"]],
   "f1731333328dc006": "Branch-Namen aus Issues",
-  "502afcff4f953ecb": [
-    "Zum Beispiel ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "502afcff4f953ecb": ["Zum Beispiel ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
     "Der Branch, den Start chat und Run pipeline aus einem Issue erstellen. Variablen:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "issue branch name namensvorlage vorlage start chat run pipeline linear jira github",
   "07ea34ffce6bb928": "Lege in Einstellungen → Freigabe & Zugriff eine öffentliche URL fest oder starte einen Tunnel, damit externe Dienste diese Adresse erreichen können.",
@@ -24375,7 +24362,6 @@
   "3a4aa2530ed8abba": [["provider"], " ist fehlgeschlagen: ", ["error"]],
   "68e532e9a48f99b6": ["Der Befehl ", ["provider"], " ist auf diesem Rechner nicht installiert."],
   "27100ae53c4f7802": "Die Adresse, über die andere Geräte und Webhook-Absender diesen Rechner von außerhalb deines Netzwerks erreichen.",
-  "eb5335502063224c": "Öffentliche Adresse",
   "c2bb7bdea2c7834c": [
     "Die Richtlinie von ",
     ["organization"],
@@ -24392,11 +24378,13 @@
   "4e01bda2d24c108c": "Optional. Ein reservierter zrok-Share behält dieselbe URL über Neustarts hinweg.",
   "d55eb2797872cceb": "Optional. Eine statische ngrok-Domain behält dieselbe URL über Neustarts hinweg.",
   "9ed14e710f23028a": "Funnel-Port",
-  "d38a7b040f9acfae": "Tailscale Funnel stellt HTTPS auf Port 443, 8443 oder 10000 bereit.",
-  "66496eaeeae5e720": "Öffentliche URL kopieren",
   "cae7801f15290072": "Gib eine absolute http(s)-Adresse ohne Pfad ein, zum Beispiel https://hooks.example.com.",
-  "02b86c3d4b149867": "Diese Adresse verwendet http://, daher werden Kopplungsdaten unverschlüsselt übertragen.",
-  "589a0bdfa1ea09ac": "Ohne reservierten Namen ändert sich diese URL bei jedem Start des Tunnels und eignet sich nicht für Webhooks.",
   "b848773fd942cc02": "Installieren",
-  "fdef8400d13eb7f4": "öffentliche url tunnel tailscale funnel zrok ngrok cloudflared webhook kopplungslink internet außen adresse"
+  "fdef8400d13eb7f4": "öffentliche url tunnel tailscale funnel zrok ngrok cloudflared webhook kopplungslink internet außen adresse",
+  "b0e1e1453214d430": "Gib der anderen App die MCP-URL dieser Umgebung aus Einstellungen → Freigabe & Zugriff. Lege für eine gehostete App zuerst eine öffentliche URL fest.",
+  "02d22da0a62114a5": "Tailscale Funnel stellt HTTPS auf Port 8443 oder 10000 bereit.",
+  "6d2be52b4bcb211e": "Ohne reservierten Share-Namen ändert sich diese URL bei jedem Start des Tunnels, sodass Webhooks sie nicht mehr erreichen.",
+  "ebb9503242ece802": "Ohne statische Domain ändert sich diese URL bei jedem Start des Tunnels, sodass Webhooks sie nicht mehr erreichen.",
+  "66ce8a0c9b9a483b": "Ein Quick Tunnel erhält bei jedem Start eine neue URL und eignet sich daher nicht für Webhooks. Für eine feste Adresse betreibe selbst einen benannten Tunnel und trage ihn als Eigene URL ein.",
+  "9e93725751cb7f93": "Diese Adresse verwendet http://, daher werden Kopplungscodes und Webhook-Tokens unverschlüsselt übertragen. Verwende besser https://."
 }

@@ -13,7 +13,7 @@ import type {
 import { normalizePublicUrl } from "@t3tools/shared/publicUrl";
 import { Atom } from "effect/reactivity";
 
-export const PUBLIC_ACCESS_FUNNEL_PORTS = [443, 8443, 10000] as const;
+export const PUBLIC_ACCESS_FUNNEL_PORTS = [8443, 10000] as const;
 const PUBLIC_ACCESS_DEFAULT_FUNNEL_PORT = 8443;
 
 interface PublicAccessProviderInfo {
@@ -82,7 +82,9 @@ export function publicAccessDraftFromSettings(
     url: settings?.url ?? "",
     provider: settings?.tunnel?.provider ?? "tailscale-funnel",
     name: settings?.tunnel?.name ?? "",
-    port: settings?.tunnel?.port ?? PUBLIC_ACCESS_DEFAULT_FUNNEL_PORT,
+    port:
+      PUBLIC_ACCESS_FUNNEL_PORTS.find((port) => port === settings?.tunnel?.port) ??
+      PUBLIC_ACCESS_DEFAULT_FUNNEL_PORT,
   };
 }
 

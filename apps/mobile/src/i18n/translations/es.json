@@ -12122,7 +12122,6 @@
   "99d18c196f32dd0e": ["Ocultar ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Subir ", ["tab"]],
   "4f64e3b547e31a00": ["Bajar ", ["tab"]],
-  "c9c36170b18eddf7": "Las notificaciones push en segundo plano no están disponibles en esta app.",
   "ef321515d35aa916": "Instala una compilación más reciente de la app para activar las notificaciones",
   "a4003c18149ab034": "Las notificaciones de agentes no están disponibles en esta plataforma.",
   "5446e5374cd0f737": "Buscar licencias de código abierto",
@@ -14962,5 +14961,7 @@
   "a4627c1533e29c7d": "Prioridad",
   "07ea34ffce6bb928": "Define una URL pública o inicia un túnel en Ajustes → Compartir y acceso para que los servicios externos puedan llegar a esta dirección.",
   "921e77439f856dd0": "Solo este ordenador puede llamar a esta dirección. Define una URL pública en Ajustes → Compartir y acceso.",
-  "1a523045037ebfc0": "Funciona dondequiera que se pueda alcanzar la dirección de este entorno, por ejemplo mediante Tailscale. Define una URL pública para los servicios externos."
+  "1a523045037ebfc0": "Funciona dondequiera que se pueda alcanzar la dirección de este entorno, por ejemplo mediante Tailscale. Define una URL pública para los servicios externos.",
+  "883286eb9834b768": "La actividad de los agentes no está disponible en esta compilación.",
+  "4778e1abfad31490": "Las notificaciones, las actividades en directo y los widgets no están disponibles en esta compilación de la app."
 }

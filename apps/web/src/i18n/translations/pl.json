@@ -14145,7 +14145,6 @@
   "e97ae06dbdd1bb66": "Dostęp",
   "11940688ec3a7047": "Połącz",
   "f5ccb1b5c018dcf4": "Najpierw połącz się ze środowiskiem.",
-  "035b7343f23df8b2": "T3 Connect nie jest dostępne w tej kompilacji.",
   "3086b6040d9dca6a": "Co może aplikacja?",
   "b3ef59c48894e675": ["Co może ", ["app"], "?"],
   "d3be0244005cb3ff": "Uruchamia polecenia i edytuje pliki bez pytania",
@@ -25947,10 +25946,7 @@
   "3c108ab0412f14e0": ["Zgłoszenie ", ["tracker"], ", ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Migawka wykonana przy dołączeniu; późniejsze zmiany w ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " nie są uwzględnione."
   ],
   "5c6d2bdababdf950": ["Nieznane zmienne zostaną puste: ", ["variables"]],
@@ -25958,20 +25954,11 @@
   "4841c359c0d32f00": ["Puste: własna nazwa gałęzi ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Puste: ", ["template"]],
   "f1731333328dc006": "Nazwy gałęzi ze zgłoszeń",
-  "502afcff4f953ecb": [
-    "Na przykład ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "502afcff4f953ecb": ["Na przykład ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
     "Gałąź tworzona ze zgłoszenia przez Start chat i Run pipeline. Zmienne:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "zgłoszenie gałąź nazwa szablon start chat run pipeline linear jira github",
   "07ea34ffce6bb928": "Ustaw publiczny adres URL lub uruchom tunel w Ustawienia → Udostępnianie i dostęp, aby usługi zewnętrzne mogły dotrzeć pod ten adres.",
@@ -25986,7 +25973,6 @@
   "3a4aa2530ed8abba": [["provider"], " nie powiódł się: ", ["error"]],
   "68e532e9a48f99b6": ["Polecenie ", ["provider"], " nie jest zainstalowane na tym komputerze."],
   "27100ae53c4f7802": "Adres, którego inne urządzenia i nadawcy webhooków używają, aby połączyć się z tym komputerem spoza Twojej sieci.",
-  "eb5335502063224c": "Adres publiczny",
   "c2bb7bdea2c7834c": [
     "Zasady organizacji ",
     ["organization"],
@@ -26003,11 +25989,13 @@
   "4e01bda2d24c108c": "Opcjonalnie. Zarezerwowany udział zrok zachowuje ten sam adres URL po restartach.",
   "d55eb2797872cceb": "Opcjonalnie. Stała domena ngrok zachowuje ten sam adres URL po restartach.",
   "9ed14e710f23028a": "Port Funnel",
-  "d38a7b040f9acfae": "Tailscale Funnel udostępnia HTTPS na porcie 443, 8443 lub 10000.",
-  "66496eaeeae5e720": "Kopiuj publiczny adres URL",
   "cae7801f15290072": "Wpisz bezwzględny adres http(s) bez ścieżki, na przykład https://hooks.example.com.",
-  "02b86c3d4b149867": "Ten adres używa http://, więc dane uwierzytelniające parowania są przesyłane bez szyfrowania.",
-  "589a0bdfa1ea09ac": "Bez zarezerwowanej nazwy ten adres URL zmienia się przy każdym uruchomieniu tunelu, więc nie nadaje się do webhooków.",
   "b848773fd942cc02": "Zainstaluj",
-  "fdef8400d13eb7f4": "publiczny url tunel tailscale funnel zrok ngrok cloudflared webhook link parowania internet zewnętrzny adres"
+  "fdef8400d13eb7f4": "publiczny url tunel tailscale funnel zrok ngrok cloudflared webhook link parowania internet zewnętrzny adres",
+  "b0e1e1453214d430": "Przekaż drugiej aplikacji adres URL MCP tego środowiska z Ustawienia → Udostępnianie i dostęp. W przypadku aplikacji hostowanej najpierw ustaw publiczny adres URL.",
+  "02d22da0a62114a5": "Tailscale Funnel udostępnia HTTPS na porcie 8443 lub 10000.",
+  "6d2be52b4bcb211e": "Bez zarezerwowanej nazwy udziału ten adres URL zmienia się przy każdym uruchomieniu tunelu, więc webhooki przestają do niego docierać.",
+  "ebb9503242ece802": "Bez stałej domeny ten adres URL zmienia się przy każdym uruchomieniu tunelu, więc webhooki przestają do niego docierać.",
+  "66ce8a0c9b9a483b": "Quick tunnel dostaje nowy adres URL przy każdym uruchomieniu, więc nie nadaje się do webhooków. Aby mieć stały adres, uruchom samodzielnie nazwany tunel i wpisz go jako własny adres URL.",
+  "9e93725751cb7f93": "Ten adres używa http://, więc kody parowania i tokeny webhooków są przesyłane bez szyfrowania. Lepiej użyj https://."
 }

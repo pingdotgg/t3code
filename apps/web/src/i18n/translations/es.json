@@ -13026,7 +13026,6 @@
   "e97ae06dbdd1bb66": "Acceso",
   "11940688ec3a7047": "Conectar",
   "f5ccb1b5c018dcf4": "Conéctate primero a un entorno.",
-  "035b7343f23df8b2": "T3 Connect no está disponible en esta compilación.",
   "3086b6040d9dca6a": "¿Qué puede hacer la app?",
   "b3ef59c48894e675": ["¿Qué puede hacer ", ["app"], "?"],
   "d3be0244005cb3ff": "Ejecuta comandos y edita archivos sin preguntar",
@@ -24276,10 +24275,7 @@
   "3c108ab0412f14e0": ["Issue de ", ["tracker"], ", ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Instantánea tomada al adjuntar; los cambios posteriores en ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " no se incluyen."
   ],
   "5c6d2bdababdf950": ["Las variables desconocidas se dejan vacías: ", ["variables"]],
@@ -24287,20 +24283,11 @@
   "4841c359c0d32f00": ["Vacío: nombre de rama propio de ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Vacío: ", ["template"]],
   "f1731333328dc006": "Nombres de rama a partir de issues",
-  "502afcff4f953ecb": [
-    "Por ejemplo ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "502afcff4f953ecb": ["Por ejemplo ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
     "La rama que Start chat y Run pipeline crean a partir de una issue. Variables:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "issue rama nombre plantilla start chat run pipeline linear jira github",
   "07ea34ffce6bb928": "Define una URL pública o inicia un túnel en Ajustes → Compartir y acceso para que los servicios externos lleguen a esta dirección.",
@@ -24315,7 +24302,6 @@
   "3a4aa2530ed8abba": [["provider"], " falló: ", ["error"]],
   "68e532e9a48f99b6": ["El comando ", ["provider"], " no está instalado en este equipo."],
   "27100ae53c4f7802": "La dirección que usan otros dispositivos y emisores de webhooks para llegar a este equipo desde fuera de tu red.",
-  "eb5335502063224c": "Dirección pública",
   "c2bb7bdea2c7834c": ["La política de ", ["organization"], " no permite el acceso público."],
   "e96ae5c71eadd36c": "URL personalizada",
   "cda9f0dad3bbf130": "Túnel",
@@ -24328,11 +24314,13 @@
   "4e01bda2d24c108c": "Opcional. Un share reservado de zrok mantiene la misma URL entre reinicios.",
   "d55eb2797872cceb": "Opcional. Un dominio estático de ngrok mantiene la misma URL entre reinicios.",
   "9ed14e710f23028a": "Puerto de Funnel",
-  "d38a7b040f9acfae": "Tailscale Funnel sirve HTTPS en el puerto 443, 8443 o 10000.",
-  "66496eaeeae5e720": "Copiar URL pública",
   "cae7801f15290072": "Introduce una dirección http(s) absoluta sin ruta, como https://hooks.example.com.",
-  "02b86c3d4b149867": "Esta dirección usa http://, por lo que las credenciales de emparejamiento viajan sin cifrar.",
-  "589a0bdfa1ea09ac": "Sin un nombre reservado, esta URL cambia cada vez que se inicia el túnel, así que no sirve para webhooks.",
   "b848773fd942cc02": "Instalar",
-  "fdef8400d13eb7f4": "url pública túnel tailscale funnel zrok ngrok cloudflared webhook enlace de emparejamiento internet exterior dirección"
+  "fdef8400d13eb7f4": "url pública túnel tailscale funnel zrok ngrok cloudflared webhook enlace de emparejamiento internet exterior dirección",
+  "b0e1e1453214d430": "Da a la otra app la URL MCP de este entorno desde Ajustes → Compartir y acceso. Para una app alojada, define primero una URL pública.",
+  "02d22da0a62114a5": "Tailscale Funnel sirve HTTPS en el puerto 8443 o 10000.",
+  "6d2be52b4bcb211e": "Sin un nombre de share reservado, esta URL cambia cada vez que se inicia el túnel, así que los webhooks dejan de llegar.",
+  "ebb9503242ece802": "Sin un dominio estático, esta URL cambia cada vez que se inicia el túnel, así que los webhooks dejan de llegar.",
+  "66ce8a0c9b9a483b": "Un quick tunnel obtiene una URL nueva cada vez que se inicia, así que no sirve para webhooks. Para una dirección estable, ejecuta tú mismo un túnel con nombre e introdúcelo como URL personalizada.",
+  "9e93725751cb7f93": "Esta dirección usa http://, por lo que los códigos de emparejamiento y los tokens de webhook viajan sin cifrar. Es mejor usar https://."
 }

@@ -12980,7 +12980,6 @@
   "e97ae06dbdd1bb66": "Åtkomst",
   "11940688ec3a7047": "Anslut",
   "f5ccb1b5c018dcf4": "Anslut till en miljö först.",
-  "035b7343f23df8b2": "T3 Connect är inte tillgängligt i den här versionen.",
   "3086b6040d9dca6a": "Vad får appen göra?",
   "b3ef59c48894e675": ["Vad kan ", ["app"], " göra?"],
   "d3be0244005cb3ff": "Kör kommandon och redigerar filer utan att fråga",
@@ -24110,10 +24109,7 @@
   "3c108ab0412f14e0": [["tracker"], "-ärende, ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Ögonblicksbild från när det bifogades; senare ändringar i ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " ingår inte."
   ],
   "5c6d2bdababdf950": ["Okända variabler lämnas tomma: ", ["variables"]],
@@ -24121,20 +24117,11 @@
   "4841c359c0d32f00": ["Tom: ", ["tracker"], "s eget grennamn"],
   "ec57cbdf4e7a70fd": ["Tom: ", ["template"]],
   "f1731333328dc006": "Grennamn från ärenden",
-  "502afcff4f953ecb": [
-    "Till exempel ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "502afcff4f953ecb": ["Till exempel ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
     "Grenen som Start chat och Run pipeline skapar från ett ärende. Variabler:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "ärende gren namn mall start chat run pipeline linear jira github",
   "07ea34ffce6bb928": "Ange en offentlig URL eller starta en tunnel i Inställningar → Delning och åtkomst så att externa tjänster når den här adressen.",
@@ -24149,7 +24136,6 @@
   "3a4aa2530ed8abba": [["provider"], " misslyckades: ", ["error"]],
   "68e532e9a48f99b6": ["Kommandot ", ["provider"], " är inte installerat på den här datorn."],
   "27100ae53c4f7802": "Adressen som andra enheter och webhook-avsändare använder för att nå den här datorn utanför ditt nätverk.",
-  "eb5335502063224c": "Offentlig adress",
   "c2bb7bdea2c7834c": [["organization"], "s policy tillåter inte offentlig åtkomst."],
   "e96ae5c71eadd36c": "Egen URL",
   "cda9f0dad3bbf130": "Tunnel",
@@ -24162,11 +24148,13 @@
   "4e01bda2d24c108c": "Valfritt. En reserverad zrok-delning behåller samma URL mellan omstarter.",
   "d55eb2797872cceb": "Valfritt. En statisk ngrok-domän behåller samma URL mellan omstarter.",
   "9ed14e710f23028a": "Funnel-port",
-  "d38a7b040f9acfae": "Tailscale Funnel serverar HTTPS på port 443, 8443 eller 10000.",
-  "66496eaeeae5e720": "Kopiera offentlig URL",
   "cae7801f15290072": "Ange en absolut http(s)-adress utan sökväg, till exempel https://hooks.example.com.",
-  "02b86c3d4b149867": "Den här adressen använder http://, så kopplingsuppgifter skickas okrypterade.",
-  "589a0bdfa1ea09ac": "Utan ett reserverat namn ändras den här URL:en varje gång tunneln startar, så den passar inte för webhooks.",
   "b848773fd942cc02": "Installera",
-  "fdef8400d13eb7f4": "offentlig url tunnel tailscale funnel zrok ngrok cloudflared webhook kopplingslänk internet utifrån adress"
+  "fdef8400d13eb7f4": "offentlig url tunnel tailscale funnel zrok ngrok cloudflared webhook kopplingslänk internet utifrån adress",
+  "b0e1e1453214d430": "Ge den andra appen den här miljöns MCP-URL från Inställningar → Delning och åtkomst. För en hostad app anger du först en offentlig URL.",
+  "02d22da0a62114a5": "Tailscale Funnel serverar HTTPS på port 8443 eller 10000.",
+  "6d2be52b4bcb211e": "Utan ett reserverat delningsnamn ändras den här URL:en varje gång tunneln startar, så webhooks når den inte längre.",
+  "ebb9503242ece802": "Utan en statisk domän ändras den här URL:en varje gång tunneln startar, så webhooks når den inte längre.",
+  "66ce8a0c9b9a483b": "En quick tunnel får en ny URL varje gång den startar, så den passar inte för webhooks. För en stabil adress kör du en namngiven tunnel själv och anger den som egen URL.",
+  "9e93725751cb7f93": "Den här adressen använder http://, så kopplingskoder och webhook-tokens skickas okrypterade. Använd hellre https://."
 }
