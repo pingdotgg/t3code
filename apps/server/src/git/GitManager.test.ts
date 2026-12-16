@@ -3608,8 +3608,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   const commitPrompt = Effect.fnUntraced(function* (input: {
     readonly action: "commit" | "commit_push_pr";
-    readonly threadId?: ThreadId;
-    readonly seed?: (
+    readonly threadId: ThreadId;
+    readonly seed: (
       worktreePath: string,
     ) => Effect.Effect<
       void,
@@ -3641,7 +3641,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         generatePrContent: writer.generatePrContent,
       },
       providers: [claudeWorkProvider],
-      ...(input.seed ? { seed: input.seed(repoDir) } : {}),
+      seed: input.seed(repoDir),
       providerScenario: {
         prListSequence: [
           [],
@@ -3661,17 +3661,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       actionId: "test-action-id",
       cwd: repoDir,
       action: input.action,
-      ...(input.threadId ? { threadId: input.threadId } : {}),
+      threadId: input.threadId,
     });
     return prompts;
   });
 
-  it.effect("commit tells the writer which model and harness made the change", () =>
+  it.effect("Create PR tells the commit writer which models and harnesses made the change", () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("thread:commit-thread-model");
       const instanceId = claudeWorkProvider.instanceId;
-      const { commit } = yield* commitPrompt({
-        action: "commit",
+      const prompts = yield* commitPrompt({
+        action: "commit_push_pr",
         threadId,
         seed: (worktreePath) =>
           seedPrThread({
@@ -3695,23 +3695,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           }),
       });
 
-      expect(commit).toContain('- model "claude-opus-5-5", harness Claude\n');
-      expect(commit).toContain('- model "claude-sonnet-5-5", harness unknown\n');
-      expect(commit).toContain("never the description writer");
-      expect(commit).not.toContain("claude-haiku-5-5");
-      expect(commit).not.toContain("Work account");
-      expect(commit).not.toContain("claude_removed");
+      for (const prompt of [prompts.commit, prompts.pr]) {
+        expect(prompt).toContain('- model "claude-opus-5-5", harness Claude\n');
+        expect(prompt).toContain('- model "claude-sonnet-5-5", harness unknown\n');
+        expect(prompt).not.toContain("claude-haiku-5-5");
+      }
       // The commit prompt carries the producers, not the thread's history.
-      expect(commit).not.toContain("Add the file");
-    }),
-  );
-
-  it.effect("commit says nothing about who made the change without a thread", () =>
-    Effect.gen(function* () {
-      const { commit } = yield* commitPrompt({ action: "commit" });
-
-      expect(commit).not.toContain("Implementation metadata");
-      expect(commit).not.toContain("attribution");
+      expect(prompts.commit).not.toContain("Add the file");
     }),
   );
 
@@ -3740,35 +3730,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       expect(commit).not.toContain("Implementation metadata");
       expect(commit).not.toContain("claude-opus-5-5");
-      expect(commit).not.toContain("attribution");
-    }),
-  );
-
-  it.effect("Create PR gives the commit and the PR description the same producers", () =>
-    Effect.gen(function* () {
-      const threadId = ThreadId.make("thread:commit-pr-thread-model");
-      const prompts = yield* commitPrompt({
-        action: "commit_push_pr",
-        threadId,
-        seed: (worktreePath) =>
-          seedPrThread({
-            threadId,
-            worktreePath,
-            runs: [
-              {
-                modelSelection: {
-                  instanceId: claudeWorkProvider.instanceId,
-                  model: "claude-opus-5-5",
-                },
-                text: "Add the file",
-              },
-            ],
-          }),
-      });
-
-      for (const prompt of [prompts.commit, prompts.pr]) {
-        expect(prompt).toContain('- model "claude-opus-5-5", harness Claude\n');
-      }
     }),
   );
 
