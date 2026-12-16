@@ -363,7 +363,10 @@ export function planScopedSettingsPatch(
       const provider = source.providers.find((entry) => entry.instanceId === selection.instanceId);
       if (!provider) continue; // Text generators do not have a provider snapshot.
       for (const { environmentId, label } of connectedEnvironments) {
-        const local = matchingProviderInstance(provider, source.providersFor(environmentId) ?? []);
+        // Like the picker's availability check, providers that have not loaded yet do not refuse the save.
+        const providers = source.providersFor(environmentId);
+        if (!providers) continue;
+        const local = matchingProviderInstance(provider, providers);
         if (!local) {
           return {
             clientPatch: {},
