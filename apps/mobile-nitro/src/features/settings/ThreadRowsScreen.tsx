@@ -46,6 +46,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useThreadRowMetrics } from "../home/threadRowMetrics.ts";
 import { threadCardLines } from "../home/ThreadListRow.tsx";
 import { SettingsPage } from "./controls.tsx";
 
@@ -188,6 +189,7 @@ export function ThreadRowsScreen() {
   const m = useMessages();
   const theme = useTheme();
   const preferences = useAtomValue(preferencesAtom);
+  const metrics = useThreadRowMetrics(preferences.baseFontSize);
   const swipes = preferences.threadSwipes;
   const swipeLabels = {
     settle: m(msg({ context: "verb, thread action" })`Settle`),
@@ -426,6 +428,7 @@ export function ThreadRowsScreen() {
               >
                 {threadCardLines(
                   {
+                    metrics,
                     thread: sample.thread,
                     wokeAt: sample.wokeAt,
                     pinned: sample.pinned,

@@ -165,6 +165,7 @@ import {
   threadJumpIndex,
   useHardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands.ts";
+import { ThreadRowMetricsContext, useThreadRowMetrics } from "./threadRowMetrics.ts";
 import { PendingTaskRow } from "./PendingTaskRow.tsx";
 import { useScreenSize } from "../thread/embedWidth.ts";
 import {
@@ -1338,6 +1339,7 @@ function ChatsContent() {
     height -
     listBottomPadding -
     (Platform.OS === "ios" ? verticalInsets.top + verticalInsets.bottom : 0);
+  const metrics = useThreadRowMetrics(preferences.baseFontSize);
   const [shelfGap, setShelfGap] = useState(0);
   const canFit = mightFitShelves && items.length * SHELF_MIN_HEIGHT < listHeight;
   if (!canFit && shelfGap > 0) setShelfGap(0);
@@ -1345,7 +1347,8 @@ function ChatsContent() {
     () => (canFit && width > 0 ? measureChatRows(rows, listHeight, setShelfGap) : null),
     [canFit, rows, listHeight, width],
   );
-  useLayoutEffect(() => spacing?.subscribe(), [spacing]);
+  // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Font changes resize native cells without publishing new list data.
+  useLayoutEffect(() => spacing?.subscribe(), [spacing, metrics, preferences.fontId]);
   const gap = spacing === null ? 0 : shelfGap;
   const renderers = spacing?.renderers ?? chatRenderers;
   const chatsList = useMemo(
@@ -1758,7 +1761,9 @@ function ChatsContent() {
         railCompose
       />
       {hasAnyThreads ? (
-        chatsList
+        <ThreadRowMetricsContext.Provider value={metrics}>
+          {chatsList}
+        </ThreadRowMetricsContext.Provider>
       ) : (
         <HomeEmptyState
           title={emptyState.title}

@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
+import { useContext } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -19,6 +20,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme, type Theme } from "../../ui/theme.ts";
+import { ThreadRowMetricsContext } from "./threadRowMetrics.ts";
 import { renameThreadGroup, ungroupThreadGroup } from "./threadGroupActions.ts";
 
 const SHELF_LABELS = {
@@ -41,6 +43,7 @@ export function ShelfHeader(props: {
   readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
+  const metrics = useContext(ThreadRowMetricsContext);
   const m = useMessages();
   const color = props.sidebarPane === true ? theme.drawerForegroundMuted : theme.muted;
   return (
@@ -56,7 +59,7 @@ export function ShelfHeader(props: {
       }}
     >
       <Text
-        fontSize={13}
+        {...metrics.label}
         fontWeight="medium"
         color={color}
         numberOfLines={1}
@@ -65,7 +68,7 @@ export function ShelfHeader(props: {
       >
         {m(SHELF_LABELS[props.kind])}
       </Text>
-      <Text fontSize={13} color={color}>
+      <Text {...metrics.label} color={color} numberOfLines={1} iosRenderer="core-text">
         {String(props.count)}
       </Text>
       <Icon name={props.expanded ? "chevron.down" : "chevron.right"} size={12} color={color} />
@@ -82,7 +85,6 @@ const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
 
 const GROUP_MENU_ACTION_IDS = { rename: "group:rename", ungroup: "group:ungroup" } as const;
 const GROUP_HEADER_MIN_HEIGHT = Platform.OS === "android" ? 48 : 44;
-const GROUP_CHEVRON_LAYOUT = { width: 20, alignItems: "flex-start" as const };
 const GROUP_TITLE_LAYOUT = { flex: 1 } as const;
 const GROUP_DOT_LAYOUT = { width: 6, height: 6 } as const;
 const GROUP_WAKE_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const, gap: 4 };
@@ -112,6 +114,7 @@ export function ThreadGroupHeader(props: {
   readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
+  const metrics = useContext(ThreadRowMetricsContext);
   const m = useMessages();
   const { heading } = props;
   const sidebarPane = props.sidebarPane === true;
@@ -163,7 +166,7 @@ export function ThreadGroupHeader(props: {
       <ContextMenu items={contextMenuItems} onSelect={handleMenuAction} layout={GROUP_TITLE_LAYOUT}>
         <Pressable onPress={props.onToggle} layout={GROUP_PRESSABLE_LAYOUT}>
           {/* As wide as a row's project icon, so the name starts where row titles do. */}
-          <View layout={GROUP_CHEVRON_LAYOUT}>
+          <View layout={metrics.groupChevron}>
             <Icon
               name={heading.collapsed ? "chevron.right" : "chevron.down"}
               size={12}
@@ -171,7 +174,7 @@ export function ThreadGroupHeader(props: {
             />
           </View>
           <Text
-            fontSize={14}
+            {...metrics.footnote}
             fontWeight="medium"
             color={heading.active ? titleColor : inactiveNameColor}
             numberOfLines={1}
@@ -189,7 +192,12 @@ export function ThreadGroupHeader(props: {
           {props.sharedWakeLabelText !== undefined ? (
             <View layout={GROUP_WAKE_LAYOUT}>
               <Icon name="clock" size={11} color={theme.working} />
-              <Text fontSize={12} color={theme.working} numberOfLines={1} iosRenderer="core-text">
+              <Text
+                {...metrics.label}
+                color={theme.working}
+                numberOfLines={1}
+                iosRenderer="core-text"
+              >
                 {props.sharedWakeLabelText}
               </Text>
             </View>
@@ -197,13 +205,13 @@ export function ThreadGroupHeader(props: {
           {heading.pullRequestCount > 0 ? (
             <View layout={GROUP_PR_LAYOUT}>
               <Icon name="pull-request" size={11} color={mutedColor} />
-              <Text fontSize={12} color={mutedColor} numberOfLines={1} iosRenderer="core-text">
+              <Text {...metrics.label} color={mutedColor} numberOfLines={1} iosRenderer="core-text">
                 {pullRequestLabel}
               </Text>
             </View>
           ) : null}
           <Text
-            fontSize={12}
+            {...metrics.label}
             color={mutedColor}
             textAlign="center"
             numberOfLines={1}
@@ -236,6 +244,7 @@ export function ProjectFolderHeader(props: {
   readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
+  const metrics = useContext(ThreadRowMetricsContext);
   const project = props.scope.representative;
   const sidebarPane = props.sidebarPane === true;
   const titleColor = sidebarPane ? theme.drawerForeground : theme.foreground;
@@ -271,11 +280,11 @@ export function ProjectFolderHeader(props: {
           fallbackProjects={groupIconFallbacks(props.scope.projects, project)}
         />
         <Text
-          fontSize={16}
+          {...metrics.body}
           fontWeight="medium"
           color={titleColor}
           numberOfLines={1}
-          iosRenderer="label"
+          iosRenderer="core-text"
           layout={{ flex: 1 }}
         >
           {props.scope.title}
@@ -287,7 +296,7 @@ export function ProjectFolderHeader(props: {
           />
         ) : null}
         {props.collapsed && props.hiddenCount > 0 ? (
-          <Text fontSize={12} color={mutedColor}>
+          <Text {...metrics.label} color={mutedColor} numberOfLines={1} iosRenderer="core-text">
             {String(props.hiddenCount)}
           </Text>
         ) : null}
@@ -320,6 +329,7 @@ export function ProjectFolderMoreRow(props: {
   readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
+  const metrics = useContext(ThreadRowMetricsContext);
   const m = useMessages();
   const sidebarPane = props.sidebarPane === true;
   const color = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
@@ -337,7 +347,7 @@ export function ProjectFolderMoreRow(props: {
       }}
     >
       <Icon name={count === 0 ? "chevron.up" : "chevron.down"} size={13} color={color} />
-      <Text fontSize={14} color={color} layout={{ flex: 1 }}>
+      <Text {...metrics.footnote} color={color} layout={{ flex: 1 }}>
         {count > 0
           ? m(
               msg`${plural({ count }, { one: part`Show ${{ count }} more`, other: part`Show ${{ count }} more` })}`,
@@ -357,6 +367,7 @@ export function ShowMoreRow(props: {
   readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
+  const metrics = useContext(ThreadRowMetricsContext);
   const m = useMessages();
   const color = props.sidebarPane === true ? theme.drawerForegroundMuted : theme.muted;
   const count = Math.min(props.hiddenCount, THREAD_LIST_SETTLED_PAGE_COUNT);
@@ -375,7 +386,7 @@ export function ShowMoreRow(props: {
       }}
     >
       <Icon name="chevron.down" size={14} color={color} />
-      <Text fontSize={14} color={color} layout={{ flex: 1 }}>
+      <Text {...metrics.footnote} color={color} layout={{ flex: 1 }}>
         {props.state === "loading"
           ? m(msg({ context: "older threads are loading" })`Loading`)
           : props.state === "failed"

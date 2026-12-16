@@ -12,7 +12,6 @@ import {
   type SearchTextPart,
 } from "@t3tools/shared/paletteSearch";
 import type { ReactNode } from "react";
-import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
@@ -20,10 +19,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon, type ProjectFaviconSource } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
-
-const TITLE_LINE_HEIGHT = 23;
-const METADATA_LINE_HEIGHT = 17;
-const PROJECT_ICON_SIZE = 20;
+import { readThreadRowMetrics, type ThreadRowMetrics } from "./threadRowMetrics.ts";
 
 const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
   server: "server.rack",
@@ -35,49 +31,6 @@ const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
   "mac-studio": "macstudio",
 };
 
-// One object per shape, so a re-rendered row hands the native view the layout it already has.
-const lineLayouts = new Map<number, ReturnType<typeof makeLineLayout>>();
-
-function makeLineLayout(isTitleLine: boolean, first: boolean, inset: boolean) {
-  return {
-    flexDirection: "row" as const,
-    alignItems: isTitleLine ? ("flex-start" as const) : ("center" as const),
-    gap: 8,
-    marginTop: first ? 0 : 4,
-    // A kept line holds its height even when it has nothing to show.
-    minHeight: isTitleLine ? TITLE_LINE_HEIGHT : METADATA_LINE_HEIGHT,
-    paddingLeft: inset ? PROJECT_ICON_SIZE + 8 : 0,
-  };
-}
-
-function lineLayout(isTitleLine: boolean, first: boolean, inset: boolean) {
-  const key = (isTitleLine ? 4 : 0) + (first ? 2 : 0) + (inset ? 1 : 0);
-  let layout = lineLayouts.get(key);
-  if (layout === undefined) {
-    layout = makeLineLayout(isTitleLine, first, inset);
-    lineLayouts.set(key, layout);
-  }
-  return layout;
-}
-
-const TITLE_TRAILING_LAYOUT = {
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: 6,
-  minHeight: TITLE_LINE_HEIGHT,
-  // apps/mobile's 17 pt label line sits 1 pt above the title line's center.
-  paddingBottom: 2,
-};
-// UIKit puts a tall line's extra leading above its text and apps/mobile splits it, so the title
-// drew 2 pt lower than there. The margins cancel, so the row keeps its height.
-export const TITLE_TEXT_LAYOUT =
-  Platform.OS === "ios" ? ({ marginTop: -2, marginBottom: 2 } as const) : undefined;
-const METADATA_TRAILING_LAYOUT = {
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: 6,
-  minHeight: METADATA_LINE_HEIGHT,
-};
 const INLINE_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
@@ -88,21 +41,10 @@ const PROVIDER_ROW_LAYOUT = {
   alignItems: "center" as const,
 };
 const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
-const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
+const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140, flexShrink: 1 } as const;
 const FLEX_GROW_LAYOUT = { flex: 1 } as const;
 const FLEX_SHRINK_LAYOUT = { flexShrink: 1 } as const;
 const FLEX_NONE_LAYOUT = { flexShrink: 0 } as const;
-// Title lines use flex-start so wrapped titles stay anchored; center sibling items on line 1.
-const TITLE_LINE_SHRINK_LAYOUT = {
-  flexShrink: 1,
-  minHeight: TITLE_LINE_HEIGHT,
-  justifyContent: "center",
-} as const;
-const TITLE_LINE_NONE_LAYOUT = {
-  flexShrink: 0,
-  minHeight: TITLE_LINE_HEIGHT,
-  justifyContent: "center",
-} as const;
 // The title keeps room for a few letters beside badges that do not shrink.
 const TITLE_GROW_LAYOUT = { flex: 1, minWidth: 48 } as const;
 const TITLE_SHRINK_LAYOUT = { flexShrink: 1, minWidth: 48 } as const;
@@ -118,12 +60,6 @@ const BADGE_PRESSABLE_LAYOUT = {
 };
 const FADE_OPACITY = 0.55;
 const FADE_STYLE = { opacity: FADE_OPACITY } as const;
-const HIGHLIGHTED_TITLE_LAYOUT = {
-  flexDirection: "row" as const,
-  overflow: "hidden" as const,
-  flexShrink: 1,
-  ...TITLE_TEXT_LAYOUT,
-};
 const TITLE_PART_SHRINK_LAYOUT = { flexShrink: 1 } as const;
 const TITLE_PART_KEEP_LAYOUT = { flexShrink: 0 } as const;
 
@@ -136,17 +72,17 @@ export function searchTitleParts(title: string, query: string | undefined) {
 
 /** A searched title on one line, the matches bold and the rest regular, like Claude's results. */
 export function HighlightedTitle(props: {
+  readonly metrics: ThreadRowMetrics;
   readonly parts: ReadonlyArray<SearchTextPart>;
   readonly color: string;
   readonly style?: { readonly opacity: number } | undefined;
 }) {
   return (
-    <View layout={HIGHLIGHTED_TITLE_LAYOUT}>
+    <View layout={props.metrics.highlightedTitle}>
       {props.parts.map((part) => (
         <Text
           key={part.start}
-          fontSize={16}
-          lineHeight={TITLE_LINE_HEIGHT}
+          {...props.metrics.body}
           fontWeight={part.highlighted ? "bold" : "regular"}
           color={props.color}
           numberOfLines={1}
@@ -246,6 +182,7 @@ export function renderThreadRowToken(
   token: SidebarRowToken,
   content: ThreadRowItemContent,
   theme: Theme,
+  metrics: ThreadRowMetrics = readThreadRowMetrics(),
 ): ReactNode {
   const fade = content.fade === true;
   const opacity = fade ? FADE_OPACITY : 1;
@@ -259,6 +196,7 @@ export function renderThreadRowToken(
       if (parts !== null) {
         return (
           <HighlightedTitle
+            metrics={metrics}
             parts={parts}
             color={foreground}
             style={content.titleDimmed || fade ? FADE_STYLE : undefined}
@@ -267,13 +205,12 @@ export function renderThreadRowToken(
       }
       return (
         <Text
-          fontSize={16}
-          lineHeight={TITLE_LINE_HEIGHT}
+          {...metrics.body}
           fontWeight={content.recede === true ? "regular" : "medium"}
           color={content.titleColor ?? foreground}
           numberOfLines={token.form === "truncate" ? 1 : 2}
           ellipsizeMode="tail"
-          {...(TITLE_TEXT_LAYOUT === undefined ? {} : { layout: TITLE_TEXT_LAYOUT })}
+          layout={metrics.titleText}
           style={content.titleDimmed || fade ? FADE_STYLE : undefined}
         >
           {content.title}
@@ -288,7 +225,7 @@ export function renderThreadRowToken(
           workspaceRoot={content.project.workspaceRoot}
           faviconPath={content.project.faviconPath}
           projectIcon={content.project.projectIcon}
-          size={PROJECT_ICON_SIZE}
+          size={metrics.projectIconSize}
           opacity={opacity}
           {...(content.projectIconFallbacks === undefined
             ? {}
@@ -299,8 +236,7 @@ export function renderThreadRowToken(
       if (!content.project?.title) return null;
       return (
         <Text
-          fontSize={13}
-          lineHeight={METADATA_LINE_HEIGHT}
+          {...metrics.label}
           color={tertiary}
           numberOfLines={1}
           iosRenderer="core-text"
@@ -316,14 +252,15 @@ export function renderThreadRowToken(
         ? MACHINE_SYMBOLS[content.environmentMachine]
         : "desktopcomputer";
       if (token.form === "compact") {
-        return <Icon name={iconName} size={13} color={tertiary} opacity={opacity} />;
+        return (
+          <Icon name={iconName} size={metrics.machineIconSize} color={tertiary} opacity={opacity} />
+        );
       }
       return (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name={iconName} size={13} color={tertiary} opacity={opacity} />
+          <Icon name={iconName} size={metrics.machineIconSize} color={tertiary} opacity={opacity} />
           <Text
-            fontSize={13}
-            lineHeight={METADATA_LINE_HEIGHT}
+            {...metrics.label}
             color={tertiary}
             numberOfLines={1}
             iosRenderer="core-text"
@@ -339,17 +276,21 @@ export function renderThreadRowToken(
     case "branch": {
       if (!content.branch) return null;
       const branchIcon = content.isWorktree ? (
-        <WorktreeIcon size={13} color={tertiary} opacity={opacity} />
+        <WorktreeIcon size={metrics.machineIconSize} color={tertiary} opacity={opacity} />
       ) : (
-        <Icon name="arrow.triangle.branch" size={13} color={tertiary} opacity={opacity} />
+        <Icon
+          name="arrow.triangle.branch"
+          size={metrics.machineIconSize}
+          color={tertiary}
+          opacity={opacity}
+        />
       );
       if (token.form === "compact") return branchIcon;
       return (
         <View layout={INLINE_ROW_LAYOUT}>
           {branchIcon}
           <Text
-            fontSize={13}
-            lineHeight={METADATA_LINE_HEIGHT}
+            {...metrics.label}
             color={tertiary}
             numberOfLines={1}
             iosRenderer="core-text"
@@ -368,7 +309,13 @@ export function renderThreadRowToken(
       const badge = (
         <View layout={INLINE_ROW_LAYOUT}>
           <Icon name={pr.icon} size={12} color={pr.color} opacity={opacity} />
-          <Text fontSize={13} lineHeight={METADATA_LINE_HEIGHT} color={pr.color} style={dimStyle}>
+          <Text
+            {...metrics.label}
+            numberOfLines={1}
+            iosRenderer="core-text"
+            color={pr.color}
+            style={dimStyle}
+          >
             {pr.label}
           </Text>
         </View>
@@ -383,8 +330,7 @@ export function renderThreadRowToken(
         <View layout={INLINE_ROW_LAYOUT}>
           <Icon name="git.issue" size={12} color={tertiary} opacity={opacity} />
           <Text
-            fontSize={13}
-            lineHeight={METADATA_LINE_HEIGHT}
+            {...metrics.label}
             color={tertiary}
             numberOfLines={1}
             iosRenderer="core-text"
@@ -424,7 +370,7 @@ export function renderThreadRowToken(
           />
           {nameLabel === null ? null : (
             <Text
-              fontSize={12}
+              {...metrics.label}
               color={tertiary}
               numberOfLines={1}
               iosRenderer="core-text"
@@ -443,7 +389,13 @@ export function renderThreadRowToken(
       return (
         <View layout={INLINE_ROW_LAYOUT}>
           <Icon name="robot" size={12} color={tertiary} opacity={opacity} />
-          <Text fontSize={13} lineHeight={METADATA_LINE_HEIGHT} color={tertiary} style={dimStyle}>
+          <Text
+            {...metrics.label}
+            numberOfLines={1}
+            iosRenderer="core-text"
+            color={tertiary}
+            style={dimStyle}
+          >
             {String(content.subagents)}
           </Text>
         </View>
@@ -452,8 +404,7 @@ export function renderThreadRowToken(
     case "time":
       return (
         <Text
-          fontSize={13}
-          lineHeight={METADATA_LINE_HEIGHT}
+          {...metrics.label}
           color={content.tone?.time ?? theme.tertiary}
           numberOfLines={1}
           iosRenderer="core-text"
@@ -471,6 +422,7 @@ export function renderThreadRowToken(
 
 /** The lines of a thread card, laid out as `layout` says. */
 export function ThreadRowLines(props: {
+  readonly metrics: ThreadRowMetrics;
   readonly content: ThreadRowItemContent;
   readonly layout: SidebarRowLayout;
   readonly projectIconReplacement?: ReactNode;
@@ -480,7 +432,7 @@ export function ThreadRowLines(props: {
   readonly belowTitle?: ReactNode;
 }) {
   const theme = useTheme();
-  const { content, layout } = props;
+  const { content, layout, metrics } = props;
   const status = props.status ?? null;
   const titleLine =
     VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
@@ -495,7 +447,7 @@ export function ThreadRowLines(props: {
             props.projectIconReplacement !== undefined &&
             content.project !== null
           ? props.projectIconReplacement
-          : renderThreadRowToken(token, content, theme);
+          : renderThreadRowToken(token, content, theme, metrics);
     nodes.set(token, node);
     return node;
   };
@@ -548,8 +500,8 @@ export function ThreadRowLines(props: {
                 ? FLEX_GROW_LAYOUT
                 : onTitleLine
                   ? isTextItem(token)
-                    ? TITLE_LINE_SHRINK_LAYOUT
-                    : TITLE_LINE_NONE_LAYOUT
+                    ? metrics.titleLineShrink
+                    : metrics.titleLineFixed
                   : isTextItem(token)
                     ? FLEX_SHRINK_LAYOUT
                     : FLEX_NONE_LAYOUT
@@ -573,7 +525,7 @@ export function ThreadRowLines(props: {
         return (
           <View key={line}>
             <View
-              layout={lineLayout(
+              layout={metrics.lineLayout(
                 isTitleLine,
                 first,
                 hasLeadingProjectIcon && lineIndex > titleLineIndex,
@@ -582,8 +534,7 @@ export function ThreadRowLines(props: {
               {line === errorLine && props.error ? (
                 <>
                   <Text
-                    fontSize={13}
-                    lineHeight={METADATA_LINE_HEIGHT}
+                    {...metrics.label}
                     color={props.error.color}
                     numberOfLines={1}
                     iosRenderer="core-text"
@@ -601,13 +552,17 @@ export function ThreadRowLines(props: {
                 renderItems(shown, isTitleLine)
               )}
               {line === "top" && showsTopTrailing ? (
-                <View layout={isTitleLine ? TITLE_TRAILING_LAYOUT : METADATA_TRAILING_LAYOUT}>
+                <View layout={isTitleLine ? metrics.titleTrailing : metrics.metadataTrailing}>
                   {props.topTrailing}
                   {trailing}
                 </View>
               ) : null}
             </View>
-            {isTitleLine && props.belowTitle ? props.belowTitle : null}
+            {isTitleLine && props.belowTitle ? (
+              <View layout={hasLeadingProjectIcon ? metrics.searchInset : { marginTop: 4 }}>
+                {props.belowTitle}
+              </View>
+            ) : null}
           </View>
         );
       })}

@@ -58,7 +58,7 @@ import {
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
-import { memo, type ReactNode } from "react";
+import { memo, type ReactNode, useContext } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Platform } from "nitro-ui-core";
@@ -103,14 +103,8 @@ import {
   searchTitleParts,
   ThreadRowLines,
   type ThreadRowItemContent,
-  TITLE_TEXT_LAYOUT,
 } from "./ThreadRowLines.tsx";
-
-// apps/mobile's ThreadListRow (features/threads/thread-list-items.tsx) and its metrics: body
-// text 16/23, label text 13/17, a 20 pt project icon, 20/10 row padding.
-const TITLE_LINE_HEIGHT = 23;
-const PROJECT_ICON_SIZE = 20;
-const TITLE_INSET = PROJECT_ICON_SIZE + 8;
+import { ThreadRowMetricsContext, type ThreadRowMetrics } from "./threadRowMetrics.ts";
 
 const CARD_CONTAINER_LAYOUT = {
   paddingLeft: 20,
@@ -148,7 +142,6 @@ const SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT = {
   minHeight: GROUP_ROW_MIN_HEIGHT,
   justifyContent: "center" as const,
 };
-const GROUP_CONTENT_LAYOUT = { paddingLeft: TITLE_INSET } as const;
 const GROUP_RAIL_ELBOW_WIDTH = 8;
 const GROUP_RAIL_RADIUS = 4;
 const GROUP_RAIL_STROKE = 1;
@@ -210,24 +203,20 @@ const SIDEBAR_FOLDER_ROW_LAYOUT = {
   paddingRight: 10.5,
 } as const;
 const TOP_ROW_LAYOUT = { flexDirection: "row" as const, alignItems: "flex-start" as const, gap: 8 };
-const PROJECT_ICON_WRAP_LAYOUT = { height: TITLE_LINE_HEIGHT, justifyContent: "center" as const };
 const FLEX_ONE_LAYOUT = { flex: 1 } as const;
-const CARD_TITLE_LAYOUT = { ...FLEX_ONE_LAYOUT, ...TITLE_TEXT_LAYOUT };
-const STATUS_CLUSTER_LAYOUT = {
+const ROW_CENTER_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 6,
-  minHeight: TITLE_LINE_HEIGHT,
-  // apps/mobile's 17 pt label line sits 1 pt above the title line's center.
-  paddingBottom: 2,
+  flexShrink: 1,
 };
-const ROW_CENTER_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const };
 const PROVIDER_CLUSTER_LAYOUT = {
+  flexShrink: 1,
   flexDirection: "row" as const,
   alignItems: "center" as const,
   marginLeft: 8,
 };
 const MARGIN_LEFT_4_LAYOUT = { marginLeft: 4 } as const;
+const STATUS_LABEL_LAYOUT = { marginLeft: 4, flexShrink: 1 } as const;
 const COLLAPSED_LAYOUT = { width: 0, height: 0 } as const;
 const ENV_ROW_LAYOUT = {
   flex: 1,
@@ -246,42 +235,18 @@ const PR_PRESSABLE_LAYOUT = {
   marginLeft: -2,
   padding: 10,
 };
-const SUB_ROW_INSET_LAYOUT = {
-  marginTop: 4,
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  paddingLeft: TITLE_INSET,
-};
-const SUB_ROW_FLUSH_LAYOUT = {
-  marginTop: 4,
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  paddingLeft: 0,
-};
-const SEARCH_INSET_LAYOUT = { marginTop: 4, paddingLeft: TITLE_INSET } as const;
 const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
 const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
-const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
+const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140, flexShrink: 1 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
 const SELECTION_WRAP_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "flex-start" as const,
   gap: 12,
 };
-const SELECTION_CHECKBOX_WRAP_LAYOUT = {
-  height: TITLE_LINE_HEIGHT,
-  justifyContent: "center" as const,
-};
 const SELECTION_CHECKBOX_LAYOUT = {
   width: 22,
   height: 22,
-  borderWidth: 2,
-  alignItems: "center" as const,
-  justifyContent: "center" as const,
-};
-const SELECTION_ICON_CHECKBOX_LAYOUT = {
-  width: PROJECT_ICON_SIZE,
-  height: PROJECT_ICON_SIZE,
   borderWidth: 2,
   alignItems: "center" as const,
   justifyContent: "center" as const,
@@ -618,6 +583,7 @@ function threadCardStatus(
 }
 
 function Duration(props: {
+  readonly label: ThreadRowMetrics["label"];
   readonly environmentId: EnvironmentId;
   readonly startedAt: string | null;
   readonly color: string;
@@ -631,7 +597,14 @@ function Duration(props: {
   );
   if (!active) return null;
   return (
-    <Text fontSize={13} fontWeight="bold" color={props.color} style={props.style}>
+    <Text
+      {...props.label}
+      numberOfLines={1}
+      iosRenderer="core-text"
+      fontWeight="bold"
+      color={props.color}
+      style={props.style}
+    >
       {formatWorkingDurationLabel(shownMs, m)}
     </Text>
   );
@@ -641,7 +614,7 @@ function Duration(props: {
 function SearchMatchExcerpt(props: {
   readonly match: EnvironmentThreadSearchMatch;
   readonly query: string;
-  readonly fontSize: number;
+  readonly label: ThreadRowMetrics["label"];
   readonly tone: ThreadRowTone;
   readonly style?: { readonly opacity: number };
 }) {
@@ -656,7 +629,7 @@ function SearchMatchExcerpt(props: {
   return (
     <View layout={{ flexDirection: "row", overflow: "hidden" }}>
       <Text
-        fontSize={props.fontSize}
+        {...props.label}
         fontWeight="medium"
         color={isUser ? tone.secondary : (tone.status ?? theme.online)}
         numberOfLines={1}
@@ -672,7 +645,7 @@ function SearchMatchExcerpt(props: {
       {parts.map((part) => (
         <Text
           key={part.start}
-          fontSize={props.fontSize}
+          {...props.label}
           fontWeight={part.highlighted ? "bold" : "regular"}
           color={part.highlighted ? tone.foreground : (tone.status ?? tone.muted)}
           numberOfLines={1}
@@ -740,6 +713,7 @@ interface ThreadCardLive {
 }
 
 interface ThreadCardProps {
+  readonly metrics: ThreadRowMetrics;
   readonly thread: EnvironmentThreadShell;
   readonly wokeAt: string | null;
   readonly pinned: boolean;
@@ -829,7 +803,7 @@ function threadCardError(
  * reads the theme and language once.
  */
 export function threadCardLines(props: ThreadCardProps, theme: Theme, m: MessageResolver) {
-  const { thread, context, live } = props;
+  const { thread, context, live, metrics } = props;
   const card = threadCardStatus(thread, props.wokeAt, context);
   const pr = threadPrBadge(thread);
   const outline = props.outline;
@@ -843,6 +817,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
     tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
   return (
     <ThreadRowLines
+      metrics={metrics}
       layout={outline?.differences.layout ?? context.rowLayout}
       projectIconReplacement={props.projectIconReplacement}
       content={{
@@ -899,10 +874,12 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
               opacity={fadeOpacity}
             />
             <Text
-              fontSize={13}
+              {...metrics.label}
+              numberOfLines={1}
+              iosRenderer="core-text"
               fontWeight="bold"
               color={statusColor}
-              layout={MARGIN_LEFT_4_LAYOUT}
+              layout={STATUS_LABEL_LAYOUT}
               style={fadeStyle}
             >
               {card.showsWoke
@@ -912,6 +889,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
             {card.showsTimer ? (
               <View layout={MARGIN_LEFT_4_LAYOUT}>
                 <Duration
+                  label={metrics.label}
                   environmentId={thread.environmentId}
                   startedAt={card.timerStartedAt}
                   color={statusColor}
@@ -944,15 +922,13 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
       error={threadCardError(thread, card.status, theme, tone)}
       belowTitle={
         context.searchMatch === undefined ? undefined : (
-          <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
-            <SearchMatchExcerpt
-              match={context.searchMatch}
-              query={context.searchQuery}
-              fontSize={13}
-              tone={tone}
-              style={fadeStyle}
-            />
-          </View>
+          <SearchMatchExcerpt
+            match={context.searchMatch}
+            query={context.searchQuery}
+            label={metrics.label}
+            tone={tone}
+            style={fadeStyle}
+          />
         )
       }
     />
@@ -960,6 +936,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
 }
 
 function renderStatusControl(input: {
+  readonly metrics: ThreadRowMetrics;
   readonly card: ReturnType<typeof threadCardStatus>;
   readonly environmentId: EnvironmentId;
   readonly timeLabel: string;
@@ -968,7 +945,7 @@ function renderStatusControl(input: {
   readonly m: MessageResolver;
   readonly onAcknowledgeWoke: () => void;
 }) {
-  const { card, theme, tone, m } = input;
+  const { card, theme, tone, m, metrics } = input;
   const hasStatus = card.showsWoke || card.entry !== undefined;
   const color =
     tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
@@ -989,10 +966,12 @@ function renderStatusControl(input: {
         opacity={fadeOpacity}
       />
       <Text
-        fontSize={13}
+        {...metrics.label}
+        numberOfLines={1}
+        iosRenderer="core-text"
         fontWeight={hasStatus ? "bold" : "regular"}
         color={color}
-        layout={hasStatus ? MARGIN_LEFT_4_LAYOUT : undefined}
+        layout={hasStatus ? STATUS_LABEL_LAYOUT : FLEX_SHRINK_ONE_LAYOUT}
         style={fadeStyle}
       >
         {card.showsWoke
@@ -1004,6 +983,7 @@ function renderStatusControl(input: {
       {card.showsTimer ? (
         <View layout={MARGIN_LEFT_4_LAYOUT}>
           <Duration
+            label={metrics.label}
             environmentId={input.environmentId}
             startedAt={card.timerStartedAt}
             color={color}
@@ -1024,7 +1004,7 @@ function defaultThreadCard(
   theme: Theme,
   m: MessageResolver,
 ) {
-  const { thread, context, live } = props;
+  const { thread, context, live, metrics } = props;
   const card = threadCardStatus(thread, props.wokeAt, context);
   const cardTitleParts = searchTitleParts(thread.title, context.titleQuery);
   const pr = threadPrBadge(thread);
@@ -1038,7 +1018,7 @@ function defaultThreadCard(
     <>
       <View layout={TOP_ROW_LAYOUT}>
         {project === null ? null : (
-          <View layout={PROJECT_ICON_WRAP_LAYOUT}>
+          <View layout={metrics.titleLine}>
             {props.projectIconReplacement ?? (
               <ProjectFavicon
                 environmentId={thread.environmentId}
@@ -1046,7 +1026,7 @@ function defaultThreadCard(
                 workspaceRoot={project.workspaceRoot}
                 faviconPath={project.faviconPath}
                 projectIcon={project.projectIcon}
-                size={PROJECT_ICON_SIZE}
+                size={metrics.projectIconSize}
                 opacity={fadeOpacity}
                 {...(context.projectIconFallbacks === undefined
                   ? {}
@@ -1057,12 +1037,11 @@ function defaultThreadCard(
         )}
         {cardTitleParts === null ? (
           <Text
-            fontSize={16}
-            lineHeight={TITLE_LINE_HEIGHT}
+            {...metrics.body}
             fontWeight={card.recede ? "regular" : "medium"}
             color={card.muteTitle ? tone.muted : tone.foreground}
             numberOfLines={2}
-            layout={CARD_TITLE_LAYOUT}
+            layout={metrics.cardTitle}
             style={
               card.fade || thread.titleRegeneration != null ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE
             }
@@ -1072,6 +1051,7 @@ function defaultThreadCard(
         ) : (
           <View layout={FLEX_ONE_LAYOUT}>
             <HighlightedTitle
+              metrics={metrics}
               parts={cardTitleParts}
               color={card.muteTitle ? tone.muted : tone.foreground}
               style={
@@ -1082,7 +1062,7 @@ function defaultThreadCard(
             />
           </View>
         )}
-        <View layout={STATUS_CLUSTER_LAYOUT}>
+        <View layout={metrics.titleTrailing}>
           {props.hasQueuedMessages ? (
             <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
           ) : null}
@@ -1097,6 +1077,7 @@ function defaultThreadCard(
             />
           )}
           {renderStatusControl({
+            metrics,
             card,
             environmentId: thread.environmentId,
             timeLabel: props.timeLabel,
@@ -1108,20 +1089,20 @@ function defaultThreadCard(
         </View>
       </View>
       {context.searchMatch === undefined ? null : (
-        <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
+        <View layout={project === null ? SEARCH_FLUSH_LAYOUT : metrics.searchInset}>
           <SearchMatchExcerpt
             match={context.searchMatch}
             query={context.searchQuery}
-            fontSize={13}
+            label={metrics.label}
             tone={tone}
             style={fadeStyle}
           />
         </View>
       )}
-      <View layout={project === null ? SUB_ROW_FLUSH_LAYOUT : SUB_ROW_INSET_LAYOUT}>
+      <View layout={project === null ? metrics.metadata : metrics.metadataInset}>
         {error !== null ? (
           <Text
-            fontSize={13}
+            {...metrics.label}
             color={error.color}
             numberOfLines={1}
             iosRenderer="core-text"
@@ -1135,13 +1116,13 @@ function defaultThreadCard(
             {context.machine === undefined ? null : (
               <Icon
                 name={ENVIRONMENT_MACHINE_SYMBOLS[context.machine]}
-                size={13}
+                size={metrics.machineIconSize}
                 color={tone.tertiary}
                 opacity={fadeOpacity}
               />
             )}
             <Text
-              fontSize={13}
+              {...metrics.label}
               color={tone.tertiary}
               numberOfLines={1}
               iosRenderer="core-text"
@@ -1168,7 +1149,9 @@ function defaultThreadCard(
             opacity={fadeOpacity}
           />
           <Text
-            fontSize={13}
+            {...metrics.label}
+            numberOfLines={1}
+            iosRenderer="core-text"
             color={pr === null ? theme.muted : prColor(theme, pr)}
             style={fadeStyle}
           >
@@ -1198,7 +1181,7 @@ function defaultThreadCard(
             />
             {provider.nameLabel === null ? null : (
               <Text
-                fontSize={12}
+                {...metrics.label}
                 color={tone.tertiary}
                 numberOfLines={1}
                 iosRenderer="core-text"
@@ -1262,6 +1245,7 @@ export function threadRowsEqual(left: ThreadRowData, right: ThreadRowData): bool
 }
 
 function ThreadListRowView(props: ThreadRowData) {
+  const metrics = useContext(ThreadRowMetricsContext);
   const theme = useTheme();
   const rowStyles = themeRowStyles(theme);
   const m = useMessages();
@@ -1557,9 +1541,17 @@ function ThreadListRowView(props: ThreadRowData) {
   const renderSelectionCheckbox = (matchProjectIcon: boolean) =>
     selectionMode ? (
       <View
-        layout={matchProjectIcon ? SELECTION_ICON_CHECKBOX_LAYOUT : SELECTION_CHECKBOX_LAYOUT}
+        layout={
+          matchProjectIcon
+            ? {
+                ...SELECTION_CHECKBOX_LAYOUT,
+                width: metrics.projectIconSize,
+                height: metrics.projectIconSize,
+              }
+            : SELECTION_CHECKBOX_LAYOUT
+        }
         style={{
-          cornerRadius: matchProjectIcon ? PROJECT_ICON_SIZE / 2 : 11,
+          cornerRadius: matchProjectIcon ? metrics.projectIconSize / 2 : 11,
           background: multiSelected ? theme.primary : undefined,
           borderColor: multiSelected ? theme.primary : theme.variables["--color-secondary-border"],
         }}
@@ -1669,9 +1661,10 @@ function ThreadListRowView(props: ThreadRowData) {
   const body =
     cardLayout !== null ? (
       grouped ? (
-        <View layout={GROUP_CONTENT_LAYOUT}>
+        <View layout={metrics.groupContent}>
           {threadCardLines(
             {
+              metrics,
               thread,
               wokeAt: item.item.wokeAt,
               pinned: item.item.pinned,
@@ -1686,7 +1679,7 @@ function ThreadListRowView(props: ThreadRowData) {
             m,
           )}
           {snoozedRow && item.snoozeWakeLabelText ? (
-            <Text fontSize={12} color={tone.muted}>
+            <Text {...metrics.label} numberOfLines={1} iosRenderer="core-text" color={tone.muted}>
               {item.snoozeWakeLabelText}
             </Text>
           ) : null}
@@ -1694,6 +1687,7 @@ function ThreadListRowView(props: ThreadRowData) {
       ) : (
         (usesCustomLayout ? threadCardLines : defaultThreadCard)(
           {
+            metrics,
             thread,
             wokeAt: item.item.wokeAt,
             pinned: item.item.pinned,
@@ -1733,7 +1727,7 @@ function ThreadListRowView(props: ThreadRowData) {
                 workspaceRoot={project.workspaceRoot}
                 faviconPath={project.faviconPath}
                 projectIcon={project.projectIcon}
-                size={PROJECT_ICON_SIZE}
+                size={metrics.projectIconSize}
                 opacity={context.selected && snoozedRow ? 1 : SLIM_ICON_OPACITY}
                 {...(context.projectIconFallbacks === undefined
                   ? {}
@@ -1745,8 +1739,7 @@ function ThreadListRowView(props: ThreadRowData) {
         <View layout={FLEX_ONE_LAYOUT}>
           {folderTitleParts === null ? (
             <Text
-              fontSize={16}
-              lineHeight={TITLE_LINE_HEIGHT}
+              {...metrics.body}
               fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
               color={
                 tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
@@ -1759,6 +1752,7 @@ function ThreadListRowView(props: ThreadRowData) {
             </Text>
           ) : (
             <HighlightedTitle
+              metrics={metrics}
               parts={folderTitleParts}
               color={
                 tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
@@ -1770,7 +1764,7 @@ function ThreadListRowView(props: ThreadRowData) {
             <SearchMatchExcerpt
               match={context.searchMatch}
               query={context.searchQuery}
-              fontSize={13}
+              label={metrics.label}
               tone={tone}
             />
           )}
@@ -1786,6 +1780,7 @@ function ThreadListRowView(props: ThreadRowData) {
               SLIM_ISSUES_TOKEN,
               slimIssuesContent(thread, openIssues, tone),
               theme,
+              metrics,
             )
           : null}
         {item.hasQueuedMessages ? (
@@ -1793,6 +1788,7 @@ function ThreadListRowView(props: ThreadRowData) {
         ) : null}
         {folderCard !== null ? (
           renderStatusControl({
+            metrics,
             card: folderCard,
             environmentId: thread.environmentId,
             timeLabel: item.timeLabel,
@@ -1808,12 +1804,22 @@ function ThreadListRowView(props: ThreadRowData) {
               size={12}
               color={tone.status === null ? theme.working : tone.muted}
             />
-            <Text fontSize={14} color={tone.status === null ? theme.working : tone.muted}>
+            <Text
+              {...metrics.footnote}
+              numberOfLines={1}
+              iosRenderer="core-text"
+              color={tone.status === null ? theme.working : tone.muted}
+            >
               {item.snoozeWakeLabelText}
             </Text>
           </View>
         ) : (
-          <Text fontSize={14} color={tone.tertiary}>
+          <Text
+            {...metrics.footnote}
+            numberOfLines={1}
+            iosRenderer="core-text"
+            color={tone.tertiary}
+          >
             {item.timeLabel}
           </Text>
         )}
@@ -1824,7 +1830,7 @@ function ThreadListRowView(props: ThreadRowData) {
     selectionMode && cardLayout && !replacesProjectIcon ? (
       <View layout={cardLayout} style={syncStyle}>
         <View layout={SELECTION_WRAP_LAYOUT}>
-          <View layout={SELECTION_CHECKBOX_WRAP_LAYOUT}>{selectionCheckbox}</View>
+          <View layout={metrics.titleLine}>{selectionCheckbox}</View>
           <View layout={FLEX_ONE_LAYOUT}>{body}</View>
         </View>
       </View>
