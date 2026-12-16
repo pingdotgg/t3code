@@ -520,6 +520,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
   const getDpopToken = Effect.fn("clientRuntime.connection.remote.getDpopToken")(function* (
     input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0],
+    getOptions?: { readonly bypassCache?: boolean },
   ) {
     const session = yield* cloudSession.identity;
     if (Option.isNone(session)) {
@@ -545,6 +546,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           .pipe(Effect.withSpan("environment.authorization.accessToken.cache"));
         const owner = tokenOwners.get(input.expectedEnvironmentId);
         if (
+          getOptions?.bypassCache !== true &&
           Option.isSome(cached) &&
           cached.value.environmentId === input.expectedEnvironmentId &&
           cached.value.accountId === identity.accountId &&
@@ -867,10 +869,14 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
       }
       yield* assertSession(selected.identity);
-      selected = yield* getDpopToken({
-        ...input,
-        rejectedAccessToken: selected.token.accessToken,
-      });
+      const shouldEvictCached =
+        staleRelayDescriptor || cachedSocket.failure._tag === "EnvironmentAuthInvalidError";
+      selected = yield* shouldEvictCached
+        ? getDpopToken({
+            ...input,
+            rejectedAccessToken: selected.token.accessToken,
+          })
+        : getDpopToken(input, { bypassCache: true });
     }
     const socket = yield* openSocket(selected);
     if (Result.isFailure(socket)) {
