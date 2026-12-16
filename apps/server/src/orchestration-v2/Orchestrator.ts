@@ -4049,9 +4049,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         continue;
       }
       // A provider switch mid-run hands the steers it still held to the new provider. Handoffs
-      // carry text only, so a steer with attachments still requeues.
+      // carry the raw text only, so a steer with attachments or context records still requeues.
       if (
         message.attachments.length === 0 &&
+        (message.context?.records.length ?? 0) === 0 &&
         (yield* contextHandoffs).some(
           (handoff) =>
             handoff.targetRunId === run.id &&
