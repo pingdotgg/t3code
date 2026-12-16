@@ -42,7 +42,7 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly onText: (text: SpeechStreamText) => void;
   readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
 }) {
-  return createBrowserPcmCapture(input, async (options, canStream) => {
+  return createBrowserPcmCapture(input, async (options, canStream, recording) => {
     const onStatus = input.getStatusListener?.();
     const recordingOptions = input.getTranscriptionOptions();
     const streamingEnabled = input.getStreamingEnabled();
@@ -129,6 +129,10 @@ export function createBrowserVoiceInputPlatform(input: {
     ) {
       return batch;
     }
+    // The environment closes a stream that hears nothing for 15 seconds, and the
+    // browser's microphone prompt can stay open longer than that.
+    await recording;
+    if (!canStream()) return batch;
     const url = await runEnvironmentSpeech(getEnvironmentSpeechStreamUrl(input.prepared), options);
     if (!canStream()) return batch;
     return {
