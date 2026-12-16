@@ -412,6 +412,8 @@ interface ThreadState {
 
 interface T3Mcp {
   readonly threadId: ThreadId;
+  /** The T3 provider session whose credential this registration carries. */
+  readonly providerSessionId: string;
   readonly name: string;
   readonly directory: string;
   readonly credential: string;
@@ -4816,6 +4818,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     // A restarted server forgot T3's MCP servers, and OpenCode may start a turn in a thread's
     // session before T3 does, so loaded and idle-unloaded threads get theirs back now.
+    // Only while the registering provider session still owns the thread, so no other session's credential leaks here.
     const restoreT3Mcp = Effect.gen(function* () {
       const loaded = [...threads.values()].filter((state) => state.mcp !== undefined);
       const restore = [
@@ -4823,19 +4826,34 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ...[...unloadedMcp.values()].map((mcp) => ({ mcp, state: undefined })),
       ];
       for (const state of loaded) state.mcp = undefined;
+      let restored = false;
       yield* Effect.forEach(
         restore,
         ({ mcp, state }) =>
           Effect.gen(function* () {
             const mcpSession = yield* mcpSessions.read(mcp.threadId);
-            if (mcpSession === undefined || connection.external) return;
+            if (
+              mcpSession === undefined ||
+              mcpSession.providerSessionId !== mcp.providerSessionId ||
+              connection.external
+            ) {
+              return;
+            }
             const fresh = { ...mcp, credential: mcpSession.authorizationHeader };
             if (!(yield* addT3Mcp(fresh, mcpSession.endpoint))) return;
-            if (state === undefined) unloadedMcp.set(`${fresh.directory}\0${fresh.name}`, fresh);
-            else state.mcp = fresh;
+            restored = true;
+            if (state !== undefined) state.mcp = fresh;
           }),
         { concurrency: 4, discard: true },
+      ).pipe(
+        // Reconnect, and the turns waiting on it, must not wait on every add; the rest come with their next turn.
+        Effect.timeout(INVENTORY_TIMEOUT),
+        Effect.ignore({ log: true }),
       );
+      // As in prepareTurn: before 2.2.6 a new server's tools load 100 ms after it connects.
+      if (restored && compareSemverVersions(connection.version, "2.2.6") < 0) {
+        yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
+      }
     });
 
     yield* Effect.addFinalizer(() =>
@@ -4936,6 +4954,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ? undefined
           : {
               threadId: turnInput.threadId,
+              providerSessionId: mcpSession.providerSessionId,
               name,
               directory,
               credential: mcpSession.authorizationHeader,
