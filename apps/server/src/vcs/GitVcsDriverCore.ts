@@ -9922,13 +9922,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return run(stallBoundedEnv).pipe(
         Effect.flatMap((result) => {
           if (result.exitCode === 0) return Effect.succeed(result);
-          // Another fetch in the same repository, such as the background status
-          // poll, can win the race for a remote-tracking ref. The loser fails, but
-          // the ref is free again by the time a rerun needs it, so retry once.
-          if (isRefLockFailure(result.stderr)) return run(stallBoundedEnv);
-          // The low-speed limit also aborts a remote that is slow but alive, so the
-          // one rerun drops it and keeps the whole timeout.
-          if (isHttpTransferFailure(result.stderr)) return run(options.env);
+          // A fetch that lost a ref to another fetch (say, the status poll) or a
+          // stalled socket succeeds on a rerun. The low-speed limit also aborts a
+          // remote that is slow but alive, so the one rerun drops it.
+          if (isRefLockFailure(result.stderr) || isHttpTransferFailure(result.stderr)) {
+            return run(options.env);
+          }
           return Effect.succeed(result);
         }),
       );

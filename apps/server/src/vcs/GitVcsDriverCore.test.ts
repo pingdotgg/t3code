@@ -79,6 +79,13 @@ const makeNonRepositoryHandle = () =>
     getOutputFd: () => Stream.empty,
   });
 
+// Only the keys: a failed assertion must not print the rest of the environment.
+const gitConfigKeys = (env: Record<string, unknown> | undefined) =>
+  Object.entries({ ...env })
+    .filter(([name]) => name.startsWith("GIT_CONFIG_KEY_"))
+    .map(([, value]) => String(value))
+    .join("\n");
+
 const makeSuccessfulHandle = (stdout: string) =>
   ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
@@ -2011,12 +2018,14 @@ it.effect.each([
 it.effect("retries a fetch that lost a ref update to another Git process", () =>
   Effect.gen(function* () {
     const attempts = yield* Ref.make(0);
+    const envs: Array<string> = [];
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
         if (!ChildProcess.isStandardCommand(command))
           return yield* Effect.die("expected Git command");
         if (command.args[0] !== "fetch") return makeNonRepositoryHandle();
         const attempt = yield* Ref.updateAndGet(attempts, (count) => count + 1);
+        envs.push(gitConfigKeys(command.options.env));
         if (attempt > 1) return makeSuccessfulHandle("");
         return ChildProcessSpawner.makeHandle({
           ...makeNonRepositoryHandle(),
@@ -2035,6 +2044,10 @@ it.effect("retries a fetch that lost a ref update to another Git process", () =>
     const cwd = yield* makeTmpDir();
     yield* driver.fetchRemote({ cwd, remoteName: "origin", refName: "main" });
     assert.equal(yield* Ref.get(attempts), 2);
+    // The one rerun may reach a slow but live remote, so it must not keep the low-speed abort.
+    assert.match(envs[0]!, /http\.lowSpeedLimit/i);
+    assert.match(envs[0]!, /http\.lowSpeedTime/i);
+    assert.notMatch(envs[1]!, /http\.lowSpeed/i);
   }).pipe(
     Effect.provide(
       layerServerConfig.pipe(
@@ -2080,7 +2093,7 @@ it.effect("bounds a worktree base fetch that stalls on a dead HTTPS socket", () 
 it.effect("retries a worktree base fetch once after a transient network stall", () =>
   Effect.gen(function* () {
     const attempts = yield* Ref.make(0);
-    const retried = yield* Deferred.make<Record<string, unknown>>();
+    const retried = yield* Deferred.make<string>();
     const finished = yield* Deferred.make<void>();
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
@@ -2091,7 +2104,7 @@ it.effect("retries a worktree base fetch once after a transient network stall", 
         if (attempt > 1) {
           return ChildProcessSpawner.makeHandle({
             ...makeSuccessfulHandle(""),
-            exitCode: Deferred.succeed(retried, { ...command.options.env }).pipe(
+            exitCode: Deferred.succeed(retried, gitConfigKeys(command.options.env)).pipe(
               Effect.andThen(Deferred.await(finished)),
               Effect.as(ChildProcessSpawner.ExitCode(0)),
             ),
@@ -2116,7 +2129,7 @@ it.effect("retries a worktree base fetch once after a transient network stall", 
       .fetchRemote({ cwd, remoteName: "origin", refName: "main" })
       .pipe(Effect.forkChild({ startImmediately: true }));
     // The rerun may be reaching a slow but live remote: no low-speed abort, the whole timeout.
-    assert.notMatch(Object.values(yield* Deferred.await(retried)).join("\n"), /http\.lowSpeed/i);
+    assert.notMatch(yield* Deferred.await(retried), /http\.lowSpeed/i);
     yield* TestClock.adjust("299 seconds");
     assert.isUndefined(fetching.pollUnsafe());
     yield* Deferred.succeed(finished, undefined);
